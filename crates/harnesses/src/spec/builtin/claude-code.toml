@@ -54,13 +54,14 @@ command_format = "claude-command-markdown"
 
 # Cursor also reads ~/.claude, Kitling's plugin skills folder included; it reads the same
 # `disable-model-invocation` key, so its copy needs nothing extra. Amp reads ~/.claude/skills
-# too, Kitling's plugin folder included (up to five folders deep).
+# too, Kitling's plugin folder included (up to five folders deep). omp reads only a Project's
+# .claude/skills.
 [skill]
 paths = { user = "skills/{slug}", project = ".claude/skills/{slug}" }
 capability_fields = ["allowed-tools", "hooks", "model", "context", "agent"]
 description_limit = 1024
 user_readers = ["cursor", "amp"]
-project_readers = ["cursor", "copilot", "cline"]
+project_readers = ["cursor", "copilot", "cline", "omp"]
 
 [agent]
 codec = "markdown-frontmatter"

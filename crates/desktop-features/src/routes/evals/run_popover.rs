@@ -95,8 +95,8 @@ impl Depth {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::QuickCheck => "Quick check · 1 per case",
-            Self::Standard => "Standard · 2 to 3 per case",
+            Self::QuickCheck => "Quick check (1 per case)",
+            Self::Standard => "Standard (2 to 3 per case)",
         }
     }
 }
@@ -301,13 +301,13 @@ impl PlannedRun {
     fn time_and_tokens(&self) -> String {
         if self.estimate.measured == eval_estimate::Measured::None {
             return format!(
-                "First run: rough estimate · {} · about {} tokens",
+                "First run: rough estimate, {}, about {} tokens",
                 about_duration(self.estimate.duration.low, self.estimate.duration.high),
                 token_range(self.estimate.tokens.low, self.estimate.tokens.high)
             );
         }
         format!(
-            "{} · about {} tokens",
+            "{}, about {} tokens",
             capitalised(&about_duration(
                 self.estimate.duration.low,
                 self.estimate.duration.high
@@ -414,7 +414,7 @@ pub(super) struct RunPopover {
     pub(super) depths: Vec<Choice<Depth>>,
     pub(super) cases: Vec<Choice<CaseChoice>>,
     pub(super) harnesses: Vec<HarnessRow>,
-    /// "v2 · results reused", only when the run compares two versions.
+    /// "v2 (results reused)", only when the run compares two versions.
     pub(super) compare: Option<SharedString>,
     pub(super) notes: Vec<SharedString>,
     pub(super) estimate: Option<SharedString>,
@@ -534,7 +534,7 @@ pub(super) fn run_popover(
             .chain(card.previous.iter())
             .find(|(revision, _)| revision == baseline)?;
         Some(if planned.baseline_reused() {
-            format!("v{number} · results reused").into()
+            format!("v{number} (results reused)").into()
         } else {
             format!("v{number}").into()
         })
@@ -576,7 +576,7 @@ pub(super) fn run_popover(
             details: Vec::new(),
             action: PopoverAction::UpToDate {
                 line: up_to_date(card, &planned.start).into(),
-                run_again: format!("Run again · {}", trials(again)).into(),
+                run_again: format!("Run again ({})", trials(again)).into(),
             },
         };
     }
@@ -793,13 +793,13 @@ pub(super) fn stale(
                 )
             } else if ran.model != now.model {
                 format!(
-                    "Ran on {name} · {}, now {}.",
+                    "Ran on {name} with {}, now {}.",
                     with_effort(&model(ran.model.as_deref()), ran.effort.as_ref()),
                     with_effort(&model(now.model.as_deref()), now.effort.as_ref())
                 )
             } else {
                 format!(
-                    "Ran on {name} · {} at {}, now at {}.",
+                    "Ran on {name} with {} at {}, now at {}.",
                     model(ran.model.as_deref()),
                     effort(ran.effort.as_ref()),
                     effort(now.effort.as_ref())
@@ -811,7 +811,7 @@ pub(super) fn stale(
     let start = RunChoices::opening(card, offered).start(card)?;
     let planned = plan(card, start, setup, stats);
     let action = format!(
-        "Run again · {}",
+        "Run again ({})",
         about_duration(
             planned.estimate.duration.low,
             planned.estimate.duration.high
@@ -831,7 +831,7 @@ pub(super) fn run_standard(
     let planned = plan(card, start, setup, stats);
     Some(
         format!(
-            "Run standard · {}",
+            "Run standard ({})",
             about_duration(
                 planned.estimate.duration.low,
                 planned.estimate.duration.high

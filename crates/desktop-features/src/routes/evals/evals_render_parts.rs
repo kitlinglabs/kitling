@@ -139,7 +139,7 @@ pub(super) const fn pass_icon(passed: bool) -> (IconName, Tone) {
     }
 }
 
-/// Work in flight that changes as it goes ("Running · 4 min left"): a spinner and a label that
+/// Work in flight that changes as it goes ("Running, 4 min left"): a spinner and a label that
 /// is read when reached, never announced as it changes.
 pub(super) fn running_line(
     id: impl Into<gpui::ElementId>,
@@ -200,7 +200,7 @@ pub(super) fn pause_mark(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The run strip's lead line ("Standard · 3 of 6 trials", "Paused at 3 of 6 trials: …"): its
+/// The run strip's lead line ("Standard: 3 of 6 trials", "Paused at 3 of 6 trials: …"): its
 /// `mark` and words at body size, the strip's main fact, wrapping in a narrow window rather
 /// than losing its end.
 pub(super) fn strip_line(

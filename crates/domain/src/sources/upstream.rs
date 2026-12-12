@@ -750,7 +750,7 @@ impl UpstreamSourceKind {
                 |path| format!("{}/{}", url.identity(), path),
             ),
             Self::Marketplace { location, .. } => location.kind().identity(),
-            Self::KitlingCatalog { entry } => format!("Kitling catalog · {entry}"),
+            Self::KitlingCatalog { entry } => format!("Kitling catalog: {entry}"),
         }
     }
 

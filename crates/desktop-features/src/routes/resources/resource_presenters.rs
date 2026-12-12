@@ -291,10 +291,10 @@ pub(crate) fn installation_facts(
             )
         };
         // A Target whose Project folder is a link to another harness's gets that harness's
-        // copy: its place says so ("Shared · Claude Code · reads Codex's folder").
+        // copy: its place says so ("Claude Code in Shared, reads Codex's folder").
         if let Some(owner) = folder_owner(detail, receipt) {
             fact.place = format!(
-                "{} · {}",
+                "{}, {}",
                 fact.place,
                 crate::routes::library::install_sheet_view::reads_folder_text(owner)
             );
@@ -473,7 +473,7 @@ fn location_tools(location: &ResourceLocation) -> String {
         .join(", ")
 }
 
-/// "Codex: Missing", or "Codex · kitling: Missing" for a Project's copy: a file that needs
+/// "Codex: Missing", or "Codex in kitling: Missing" for a Project's copy: a file that needs
 /// attention, by the tools that read it.
 pub(crate) fn attention_text(location: &ResourceLocation) -> String {
     let status = location.status.unwrap_or_default();
@@ -481,7 +481,7 @@ pub(crate) fn attention_text(location: &ResourceLocation) -> String {
     if location.place == "All projects" {
         format!("{tools}: {status}")
     } else {
-        format!("{tools} · {}: {status}", location.place)
+        format!("{tools} in {}: {status}", location.place)
     }
 }
 
@@ -726,7 +726,7 @@ pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
 /// Permissions row text when declined permissions were stripped cleanly.
 pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
 /// Permissions row text when declined permissions cannot be read or left out, so nothing is sent.
-pub(crate) const PERMISSIONS_UNREADABLE: &str = "Can't be read · not sent until allowed";
+pub(crate) const PERMISSIONS_UNREADABLE: &str = "Can't be read, so not sent until allowed";
 
 /// What the Permissions row shows while the Resource has declined permissions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -969,9 +969,10 @@ pub(crate) const fn turn_off_label(off: bool) -> &'static str {
     if off { TURN_ON } else { TURN_OFF }
 }
 
-/// The first line of an Off Resource's details: "Off · in your Library only", or, where Turn
-/// off left a copy in a harness folder (one changed there, or the user's own), "Off · Cursor
-/// still has your own copy". `None` while the Resource is on.
+/// Why an Off Resource is off where it is, for the first line of its details beside the Off
+/// badge: "In your Library only", or, where Turn off left a copy in a harness folder (one
+/// changed there, or the user's own), "Cursor still has your own copy". `None` while the
+/// Resource is on.
 pub(crate) fn off_fact(detail: &engine::read_models::ResourceDetail) -> Option<String> {
     if !detail.off {
         return None;
@@ -998,12 +999,9 @@ pub(crate) fn off_fact(detail: &engine::read_models::ResourceDetail) -> Option<S
             names
         });
     Some(match harnesses.as_slice() {
-        [] => format!("{OFF} · in your Library only"),
-        [one] => format!("{OFF} · {one} still has your own copy"),
-        [rest @ .., last] => format!(
-            "{OFF} · {} and {last} still have your own copies",
-            rest.join(", ")
-        ),
+        [] => "In your Library only".to_owned(),
+        [one] => format!("{one} still has your own copy"),
+        [rest @ .., last] => format!("{} and {last} still have your own copies", rest.join(", ")),
     })
 }
 
@@ -1471,20 +1469,20 @@ pub(crate) const UPDATE_AVAILABLE: &str = "Update available";
 /// The banner's buttons.
 pub(crate) const USE_UPDATE: &str = "Use update";
 
-/// The Versions fact: "3 versions · changed 2m ago", "1 version · added 30m ago",
-/// "1 version · 1 saved copy · added 30m ago", or "32+ versions · …" when `more` says the count
+/// The Versions fact: "3 versions, changed 2m ago", "1 version, added 30m ago",
+/// "1 version and 1 saved copy, added 30m ago", or "32+ versions, …" when `more` says the count
 /// stopped at its limit.
 pub(crate) fn versions_fact(count: usize, more: bool, saved_copies: usize, when: &str) -> String {
     let plus = if more { "+" } else { "" };
     let saved = match saved_copies {
         0 => String::new(),
-        1 => " · 1 saved copy".to_owned(),
-        saved_count => format!(" · {saved_count} saved copies"),
+        1 => " and 1 saved copy".to_owned(),
+        saved_count => format!(" and {saved_count} saved copies"),
     };
     if count == 1 && !more {
-        format!("1 version{saved} · added {when}")
+        format!("1 version{saved}, added {when}")
     } else {
-        format!("{count}{plus} versions{saved} · changed {when}")
+        format!("{count}{plus} versions{saved}, changed {when}")
     }
 }
 

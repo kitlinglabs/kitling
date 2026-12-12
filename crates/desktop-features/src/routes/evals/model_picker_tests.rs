@@ -84,23 +84,23 @@ fn a_harness_without_effort_offers_none() {
     assert!(catalog.efforts(&ModelPick::Unchosen).is_empty());
 }
 
-/// The button names the catalog's model and the effort ("Opus 5.5 · High"), only the model at
+/// The button names the catalog's model and the effort ("Opus 5.5 (High)"), only the model at
 /// Default, and the raw id of a model the catalog doesn't list.
 #[test]
 fn labels_name_the_catalog_model_and_its_effort() {
     let mut catalog = claude_code();
     assert_eq!(
         catalog.label(&chosen("opus", Some("high"))),
-        "Opus 5.5 · High"
+        "Opus 5.5 (High)"
     );
     assert_eq!(
         catalog.label(&chosen("opus", Some("xhigh"))),
-        "Opus 5.5 · Extra high"
+        "Opus 5.5 (Extra high)"
     );
     assert_eq!(catalog.label(&chosen("opus", None)), "Opus 5.5");
     assert_eq!(
         catalog.label(&chosen("claude-sonnet-9", Some("low"))),
-        "claude-sonnet-9 · Low"
+        "claude-sonnet-9 (Low)"
     );
     assert_eq!(catalog.label(&ModelValue::default()), CHOOSE_MODEL);
     catalog.offer("claude-sonnet-9");
@@ -120,7 +120,7 @@ fn labels_name_the_catalog_model_and_its_effort() {
         catalogs
             .choice(ClaudeCode, Some("opus"), Some(&high))
             .as_deref(),
-        Some("Opus 5.5 · High")
+        Some("Opus 5.5 (High)")
     );
     assert_eq!(
         catalogs.choice(ClaudeCode, Some("haiku"), None).as_deref(),

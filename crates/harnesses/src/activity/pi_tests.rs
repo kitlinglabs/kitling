@@ -315,3 +315,162 @@ fn a_large_image_line_is_skipped_without_losing_later_evidence() -> Result<()> {
     assert!(!report.truncated);
     Ok(())
 }
+
+/// omp's first line: a title slot padded to exactly 256 bytes, with no `timestamp`.
+fn omp_title() -> Value {
+    let mut title = json!({"type": "title", "v": 1, "title": "", "updatedAt": STARTED, "pad": ""});
+    let padding = 255 - title.to_string().len();
+    title["pad"] = Value::String(" ".repeat(padding));
+    title
+}
+
+fn omp_skill_prompt(id: &str, minute: u32, skill_md: &Path) -> Value {
+    json!({
+        "type": "custom_message",
+        "customType": "skill-prompt",
+        "content": "[IMPORTANT: User invoked the \"review\" skill; follow its instructions.]",
+        "display": true,
+        "details": {"name": "review", "path": skill_md, "lineCount": 3, "richText": []},
+        "id": id,
+        "parentId": null,
+        "timestamp": format!("2026-11-20T10:{minute:02}:00.000Z"),
+        "attribution": "user"
+    })
+}
+
+fn omp_read_result(call_id: &str, resolved: &Path, is_error: bool) -> Value {
+    json!({
+        "role": "toolResult",
+        "toolCallId": call_id,
+        "toolName": "read",
+        "content": [{"type": "text", "text": "---\nname: review\n---\n"}],
+        "details": {"resolvedPath": resolved, "totalLines": 3, "displayContent": {"text": "…"}},
+        "isError": is_error,
+        "timestamp": 0
+    })
+}
+
+/// omp writes Pi's sessions with a title slot first and a folder beside each session for its
+/// subagents' sessions; `/skill:` is a `skill-prompt` custom message naming the SKILL.md.
+#[test]
+fn an_omp_session_counts_its_skill_prompts_but_not_its_subagents() -> Result<()> {
+    let temporary = temporary()?;
+    let root = temporary.path().join("sessions");
+    let review = temporary.path().join("home/.omp/agent/skills/review");
+    let session = [
+        omp_title(),
+        header(),
+        omp_skill_prompt("e1", 1, &review.join("SKILL.md")),
+    ];
+    assert_eq!(session[0].to_string().len() + 1, 256);
+    write_jsonl(&root, SESSION, &session)?;
+    // A subagent's session, in the folder named after the parent's file.
+    write_jsonl(
+        &root,
+        &format!("{}/Reviewer.jsonl", SESSION.trim_end_matches(".jsonl")),
+        &[
+            header(),
+            omp_skill_prompt("f1", 2, &review.join("SKILL.md")),
+        ],
+    )?;
+
+    let report = observe(
+        FORMAT,
+        &root,
+        &[ActivityResource::skill_dir("review", &review)],
+        None,
+    )?;
+
+    assert_eq!(report.sessions.len(), 1);
+    assert_eq!(report.sessions[0].relative_path, SESSION);
+    assert_eq!(report.sessions[0].started_at_ms, STARTED_MS);
+    assert_eq!(
+        loads(&report),
+        [(
+            "review",
+            ActivityConfidence::Confirmed,
+            ActivityDetectionMethod::OmpSkillPrompt
+        )]
+    );
+    assert_eq!(report.events[0].observed_at_ms, STARTED_MS + 60_000);
+    Ok(())
+}
+
+/// omp's `read` resolves `skill://name` and relative paths; its result names the file opened. A
+/// call whose own path already matched and its result are one load; a failed read is none.
+#[test]
+fn an_omp_read_result_is_one_load_with_its_call() -> Result<()> {
+    let temporary = temporary()?;
+    let root = temporary.path().join("sessions");
+    let review = temporary.path().join("home/.omp/agent/skills/review");
+    let effect = temporary.path().join("home/.agents/skills/effect");
+    let missing = temporary.path().join("home/.agents/skills/missing");
+    write_jsonl(
+        &root,
+        SESSION,
+        &[
+            omp_title(),
+            header(),
+            entry(
+                "g1",
+                None,
+                1,
+                &tool_call("toolu_1", "read", &json!({"path": "skill://review"})),
+            ),
+            entry(
+                "g2",
+                Some("g1"),
+                1,
+                &omp_read_result("toolu_1", &review.join("SKILL.md"), false),
+            ),
+            entry(
+                "g3",
+                Some("g2"),
+                2,
+                &tool_call("toolu_2", "read", &json!({"path": effect.join("SKILL.md")})),
+            ),
+            entry(
+                "g4",
+                Some("g3"),
+                2,
+                &omp_read_result("toolu_2", &effect.join("SKILL.md"), false),
+            ),
+            entry(
+                "g5",
+                Some("g4"),
+                3,
+                &tool_call("toolu_3", "read", &json!({"path": "skill://missing"})),
+            ),
+            entry(
+                "g6",
+                Some("g5"),
+                3,
+                &omp_read_result("toolu_3", &missing.join("SKILL.md"), true),
+            ),
+        ],
+    )?;
+    let resources = [
+        ActivityResource::skill_dir("review", &review),
+        ActivityResource::skill_dir("effect", &effect),
+        ActivityResource::skill_dir("missing", &missing),
+    ];
+
+    let report = observe(FORMAT, &root, &resources, None)?;
+
+    assert_eq!(
+        loads(&report),
+        [
+            (
+                "effect",
+                ActivityConfidence::Inferred,
+                ActivityDetectionMethod::PiReadToolPath
+            ),
+            (
+                "review",
+                ActivityConfidence::Inferred,
+                ActivityDetectionMethod::PiReadToolPath
+            ),
+        ]
+    );
+    Ok(())
+}

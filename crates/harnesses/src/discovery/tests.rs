@@ -679,15 +679,16 @@ fn shared_agents_are_discovered_by_cursor_but_not_gated_harnesses() -> TestResul
         candidate.item.locations.iter().any(|location| {
             matches!(
                 location.harness,
-                HarnessId::Codex | HarnessId::DeepSeek | HarnessId::Pi
+                HarnessId::Codex | HarnessId::DeepSeek | HarnessId::Pi | HarnessId::Omp
             )
         })
     }));
     Ok(())
 }
 
-fn pi_candidate_names(
+fn candidate_names(
     scan: &DiscoveryScan,
+    harness: HarnessId,
     scope: Scope,
     kind: ResourceKind,
 ) -> std::collections::BTreeSet<String> {
@@ -699,7 +700,7 @@ fn pi_candidate_names(
                     .item
                     .locations
                     .iter()
-                    .any(|location| location.harness == HarnessId::Pi && location.scope == scope)
+                    .any(|location| location.harness == harness && location.scope == scope)
         })
         .map(|candidate| candidate.item.name.clone())
         .collect()
@@ -742,17 +743,17 @@ fn discovers_pi_user_skill_command_and_instruction_surfaces() -> TestResult {
     let scan = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
 
     assert_eq!(
-        pi_candidate_names(&scan, Scope::User, ResourceKind::Skill),
+        candidate_names(&scan, HarnessId::Pi, Scope::User, ResourceKind::Skill),
         ["folder", "loose", "nested", "shared"]
             .map(str::to_owned)
             .into()
     );
     assert_eq!(
-        pi_candidate_names(&scan, Scope::User, ResourceKind::Command),
+        candidate_names(&scan, HarnessId::Pi, Scope::User, ResourceKind::Command),
         ["review".to_owned()].into()
     );
     assert_eq!(
-        pi_candidate_names(&scan, Scope::User, ResourceKind::Instruction).len(),
+        candidate_names(&scan, HarnessId::Pi, Scope::User, ResourceKind::Instruction).len(),
         1
     );
     assert!(!scan.candidates.iter().any(|candidate| {
@@ -838,13 +839,74 @@ fn discovers_pi_project_skill_and_prompt_surfaces() -> TestResult {
     )?;
 
     assert_eq!(
-        pi_candidate_names(&scan, Scope::Project, ResourceKind::Skill),
+        candidate_names(&scan, HarnessId::Pi, Scope::Project, ResourceKind::Skill),
         ["agents-skill", "inner", "top"].map(str::to_owned).into()
     );
     assert_eq!(
-        pi_candidate_names(&scan, Scope::Project, ResourceKind::Command),
+        candidate_names(&scan, HarnessId::Pi, Scope::Project, ResourceKind::Command),
         ["ship".to_owned()].into()
     );
+    Ok(())
+}
+
+/// omp reads a Skill only directly inside a skills folder, its task agents and prompt templates,
+/// and AGENTS.md; its credential database is never read.
+#[test]
+fn discovers_omp_user_surfaces_one_skill_level_deep() -> TestResult {
+    let home = tempdir()?;
+    let omp = home.path().join(".omp/agent");
+    let skill = |path: &Path, name: &str| -> std::io::Result<()> {
+        fs::create_dir_all(path)?;
+        fs::write(
+            path.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name} skill\n---\n\n# {name}\n"),
+        )
+    };
+    skill(&omp.join("skills/folder"), "folder")?;
+    skill(&omp.join("skills/group/nested"), "nested")?;
+    skill(&home.path().join(".agents/skills/shared"), "shared")?;
+    skill(&home.path().join(".agents/skills/group/deep"), "deep")?;
+    fs::create_dir_all(omp.join("agents"))?;
+    fs::write(
+        omp.join("agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews diffs\ntools: read, grep\n---\nReview.\n",
+    )?;
+    fs::create_dir_all(omp.join("prompts"))?;
+    fs::write(
+        omp.join("prompts/ship.md"),
+        "---\ndescription: Ship it\n---\nShip $ARGUMENTS\n",
+    )?;
+    fs::write(omp.join("AGENTS.md"), "# omp instructions\n")?;
+    let secret = "omp-secret-token-never-read";
+    fs::write(omp.join("agent.db"), secret)?;
+
+    let scan = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+
+    let names = |kind| candidate_names(&scan, HarnessId::Omp, Scope::User, kind);
+    assert_eq!(
+        names(ResourceKind::Skill),
+        ["folder", "shared"].map(str::to_owned).into()
+    );
+    assert_eq!(names(ResourceKind::Agent), ["reviewer".to_owned()].into());
+    assert_eq!(names(ResourceKind::Command), ["ship".to_owned()].into());
+    assert_eq!(names(ResourceKind::Instruction).len(), 1);
+    let format_of = |name: &str| {
+        scan.candidates
+            .iter()
+            .filter(|candidate| candidate.item.name == name)
+            .flat_map(|candidate| &candidate.item.locations)
+            .find(|location| location.harness == HarnessId::Omp)
+            .map(|location| location.format)
+    };
+    assert_eq!(
+        format_of("reviewer"),
+        Some(domain::resource::RepresentationFormat::OmpAgentMarkdown)
+    );
+    assert_eq!(
+        format_of("ship"),
+        Some(domain::resource::RepresentationFormat::OmpPromptMarkdown)
+    );
+    assert!(!format!("{scan:?}").contains(secret));
     Ok(())
 }
 

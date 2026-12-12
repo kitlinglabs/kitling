@@ -501,22 +501,16 @@ impl ResourceCollectionView {
 
     fn render_edit_lead(
         lead: &SharedString,
-        has_description: bool,
         labels: &ResourceRowLabels,
         cx: &App,
     ) -> gpui::AnyElement {
-        let text: SharedString = if has_description {
-            format!("{lead} ·").into()
-        } else {
-            lead.clone()
-        };
         h_flex()
             .id(resource_item_id("resource-row-edit", labels))
             .flex_shrink_0()
             .gap_1()
             .text_xs()
             .text_color(cx.theme().foreground)
-            .child(text)
+            .child(lead.clone())
             .into_any_element()
     }
 
@@ -639,7 +633,7 @@ impl ResourceCollectionView {
                 h_flex()
                     .min_w_0()
                     .gap_1()
-                    .child(Self::render_edit_lead(lead, has_description, labels, cx))
+                    .child(Self::render_edit_lead(lead, labels, cx))
                     .children(description.map(|description| description.flex_1().min_w_0()))
                     .into_any_element(),
             ),

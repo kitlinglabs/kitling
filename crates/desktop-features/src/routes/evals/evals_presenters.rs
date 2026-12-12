@@ -115,8 +115,8 @@ pub(super) const MAKES_RESULTS_WORSE: &str = "Makes results worse";
 pub(super) fn how_score_works() -> [String; 3] {
     [
         format!(
-            "Score = {TRIGGERS_WEIGHT}% Triggers + {TASK_WEIGHT}% Task. {} {SCORE_BAND_GREAT}+ · \
-             {} {SCORE_BAND_GOOD}+ · {} {SCORE_BAND_NEEDS_WORK}+.",
+            "Score = {TRIGGERS_WEIGHT}% Triggers + {TASK_WEIGHT}% Task. {} {SCORE_BAND_GREAT}+, \
+             {} {SCORE_BAND_GOOD}+, {} {SCORE_BAND_NEEDS_WORK}+.",
             band_word(ScoreBand::Great),
             band_word(ScoreBand::Good),
             band_word(ScoreBand::NeedsWork)
@@ -397,17 +397,17 @@ pub(super) fn result_in_short(card: &EvalSkillCard) -> String {
             parts.push(format!("{} {passes}/{tries}", measure_name(measure)));
         }
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
-fn quick_check_counts(card: &EvalSkillCard, separator: &str) -> String {
+fn quick_check_counts(card: &EvalSkillCard) -> String {
     let [triggers, task] = kind_counts(card).map(Option::unwrap_or_default);
     let parts: Vec<String> = [("triggers", triggers), ("task", task)]
         .into_iter()
         .filter(|(_, (_, tries))| *tries > 0)
         .map(|(name, (passes, tries))| format!("{name} {passes} of {tries}"))
         .collect();
-    let line = parts.join(separator);
+    let line = parts.join(", ");
     let mut chars = line.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
@@ -463,7 +463,7 @@ pub(super) fn status(card: &EvalSkillCard) -> String {
         return format!("Stopped at {} of {}", run.finished, run.planned);
     }
     if is_quick_check(card) {
-        return quick_check_counts(card, " · ");
+        return quick_check_counts(card);
     }
     if card.summary.scored.is_none() && card.summary.infrastructure_failures == 0 {
         return match card.cases.len() {
@@ -497,7 +497,7 @@ pub(super) fn row_status(card: &EvalSkillCard) -> String {
         .rating()
         .filter(|_| stopped_run(card).is_none());
     match rating.map(rating_word) {
-        Some(band) if card.suite_error.is_none() => format!("{band} · {}", status(card)),
+        Some(band) if card.suite_error.is_none() => format!("{band}. {}", status(card)),
         _ => status(card),
     }
 }
@@ -571,9 +571,9 @@ pub(super) fn stopped_strip(card: &EvalSkillCard) -> Option<StoppedStrip> {
     let missing = run.missing.len();
     Some(StoppedStrip {
         line: format!("Stopped at {} of {} trials.", run.finished, run.planned).into(),
-        counts: (!counts.is_empty()).then(|| counts.join(" · ").into()),
+        counts: (!counts.is_empty()).then(|| counts.join(", ").into()),
         finish: format!(
-            "Finish run · {missing} {}",
+            "Finish run ({missing} {})",
             if missing == 1 { "trial" } else { "trials" }
         )
         .into(),
@@ -594,7 +594,7 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
         return "Kitling can't read this skill's eval.".to_owned();
     }
     if is_quick_check(card) {
-        return format!("{}.", quick_check_counts(card, ", "));
+        return format!("{}.", quick_check_counts(card));
     }
     // The run strip below says how far it got and offers to finish it.
     if stopped_run(card).is_some() {
@@ -615,7 +615,7 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
         return if card.cases.is_empty() {
             "Add an eval for a score.".to_owned()
         } else {
-            format!("{NOT_RUN_YET} · {}", tests(card.cases.len()))
+            format!("{NOT_RUN_YET}, {}", tests(card.cases.len()))
         };
     }
     // The tile beside it shows the score and band; the headline gives the one verdict, with
@@ -726,22 +726,33 @@ pub(super) fn result_label(card: &EvalSkillCard, catalogs: &ModelCatalogs) -> Op
     {
         let mut label = format!("On {}", model(ran));
         if let Some(version) = &version {
-            let _ = write!(label, " · {version}");
+            let _ = write!(label, " in {version}");
         }
         let _ = write!(
             label,
-            " · not compared with {} runs",
+            ", not compared with {} runs",
             catalogs.name(before.harness, &before.model)
         );
         return Some(label);
     }
-    let mut parts: Vec<String> = version.into_iter().collect();
-    parts.extend(
-        card.ran_on
-            .iter()
-            .map(|ran| format!("{} ({})", display_name(ran.harness), model(ran))),
-    );
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    let harnesses = card
+        .ran_on
+        .iter()
+        .map(|ran| {
+            let name = catalogs.name(ran.harness, &ran.model);
+            ran.effort.as_ref().map_or_else(
+                || format!("{} ({name})", display_name(ran.harness)),
+                |effort| format!("{} ({name}, {})", display_name(ran.harness), effort.label()),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (version, harnesses.is_empty()) {
+        (Some(version), false) => Some(format!("{version} on {harnesses}")),
+        (Some(version), true) => Some(version),
+        (None, false) => Some(harnesses),
+        (None, true) => None,
+    }
 }
 
 pub(super) fn score_from(card: &EvalSkillCard) -> Option<&'static str> {
@@ -828,7 +839,7 @@ pub(super) fn versions_value(card: &EvalSkillCard) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" → ");
     if let Some(verdict) = card.summary.comparison.verdict() {
-        let _ = write!(line, " · {}", verdict_word(verdict));
+        let _ = write!(line, ". {}", verdict_word(verdict));
     }
     Some(line)
 }
@@ -907,30 +918,26 @@ pub(super) fn test_rows(card: &EvalSkillCard) -> Vec<TestRow> {
             let change = case
                 .baseline
                 .zip(change_word(case.change))
-                .map(|(before, word)| format!("was {} · {word}", result_words(before)));
+                .map(|(before, word)| format!("was {}, {word}", result_words(before)));
             let interval = wilson(case.counts.passes(), case.counts.tries())
                 .map_or_else(|| "no graded trials".to_owned(), interval_words);
-            let mut detail = format!("{interval} · {}", pass_k_words(case.counts));
+            let mut detail = format!("{interval}, {}", pass_k_words(case.counts));
             if case.counts.infrastructure() > 0 {
-                let _ = write!(
-                    detail,
-                    " · {} couldn't finish",
-                    case.counts.infrastructure()
-                );
+                let _ = write!(detail, ", {} couldn't finish", case.counts.infrastructure());
             }
             let task = card
                 .cases
                 .iter()
                 .any(|shape| shape.id == case.case_id && shape.kind == TrialKind::Task);
             if let Some(undecided) = judge_undecided(case.indicators.judge_undecided) {
-                let _ = write!(detail, " · {undecided}");
+                let _ = write!(detail, ", {undecided}");
             }
             let mut summary = change
                 .as_ref()
-                .map_or_else(|| result.clone(), |change| format!("{result} · {change}"));
+                .map_or_else(|| result.clone(), |change| format!("{result} ({change})"));
             // Shown beside the task, never deciding it.
             if let Some(loaded) = task.then(|| loaded_in(case.indicators)).flatten() {
-                let _ = write!(summary, " · {loaded}");
+                let _ = write!(summary, ", {loaded}");
             }
             TestRow {
                 label: format!("{name}, {summary}, {detail}"),
@@ -986,7 +993,7 @@ pub(super) fn ran_on(
         .iter()
         .map(|ran| {
             format!(
-                "{} {} · {}",
+                "{} {} with {}",
                 display_name(ran.harness),
                 ran.version,
                 with_effort(catalogs.name(ran.harness, &ran.model), ran.effort.as_ref())
@@ -1077,7 +1084,7 @@ pub(super) fn token_range(low: u64, high: u64) -> String {
 
 pub(super) fn took(took: RunTook) -> String {
     format!(
-        "Took {} · {} tokens",
+        "Took {}, {} tokens",
         took_time(took),
         crate::routes::usage::usage_presenters::short_count(took.tokens)
     )
@@ -1100,7 +1107,7 @@ fn took_time(took: RunTook) -> String {
 
 pub(super) fn progress(progress: &TrialProgress) -> String {
     format!(
-        "Trial {} of {} · {} · {}",
+        "Trial {} of {} on {}: {}",
         progress.number,
         progress.total,
         display_name(progress.harness),
@@ -1125,7 +1132,7 @@ pub(super) fn started_by(actor: &str) -> String {
 
 pub(super) fn started_by_line(actor: &str, tokens: u64) -> String {
     format!(
-        "{} · {} tokens.",
+        "{}, {} tokens.",
         started_by(actor),
         crate::routes::usage::usage_presenters::short_count(tokens)
     )
@@ -1303,7 +1310,7 @@ pub(super) fn reason_groups(card: &EvalSkillCard) -> Vec<ReasonGroup> {
         .into_iter()
         .map(|(reason, rows)| ReasonGroup {
             reason,
-            title: format!("{} · {}", reason.words(), tests(rows.len())).into(),
+            title: format!("{} ({})", reason.words(), tests(rows.len())).into(),
             rows,
         })
         .collect()
@@ -1456,7 +1463,7 @@ pub(super) fn compare_options(
                 .history
                 .iter()
                 .find(|(version, _)| version == number)
-                .map_or_default(|(_, score)| format!(" · {score}"));
+                .map_or_default(|(_, score)| format!(" ({score})"));
             (revision_id.clone(), format!("v{number}{score}"))
         })
         .collect()
@@ -1469,7 +1476,7 @@ pub(super) fn repository_lines(card: &EvalSkillCard) -> Vec<String> {
         .map(|result| {
             let score = result.score.map_or_default(|score| format!(": {score}"));
             format!(
-                "v{} ran in the repository on {} {} · {}{score} ({})",
+                "v{} ran in the repository on {} {} with {}{score} ({})",
                 result.version,
                 display_name(result.harness),
                 result.harness_version,
@@ -1577,7 +1584,7 @@ pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
         .took
         .map_or_default(|run_took| format!(" Took {}.", took_time(run_took)));
     if is_quick_check(card) {
-        let counts = quick_check_counts(card, ", ");
+        let counts = quick_check_counts(card);
         let mut chars = counts.chars();
         let counts: String = chars.next().map_or_else(String::new, |first| {
             first.to_lowercase().chain(chars).collect()
@@ -2237,7 +2244,7 @@ pub(super) struct PickerRow {
     pub(super) resource_id: ResourceId,
     pub(super) name: SharedString,
     /// Under the name: "Used 41 times this week", and on a suggested row why it is suggested:
-    /// "Used 41 times this week · Doesn't say when to use it".
+    /// "Used 41 times this week. Doesn't say when to use it".
     pub(super) line: SharedString,
 }
 
@@ -2335,7 +2342,7 @@ impl PickerSkill<'_> {
         let usage = usage_line(self.loads);
         let line = reason.map_or_else(
             || usage.clone(),
-            |check| format!("{usage} · {}", check_failure(check)),
+            |check| format!("{usage}. {}", check_failure(check)),
         );
         PickerRow {
             resource_id: self.resource_id.clone(),
@@ -2575,7 +2582,7 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
         }
     }
     for group in &mut groups {
-        group.title = format!("{} · {}", group.group.label(), group.rows.len()).into();
+        group.title = format!("{} ({})", group.group.label(), group.rows.len()).into();
     }
     groups
 }
@@ -2709,7 +2716,7 @@ fn result_and_took(
     let took = card.took.filter(|_| stopped_run(card).is_none()).map(took);
     let label = result_label(card, catalogs).map(|label| {
         took.as_ref()
-            .map_or_else(|| label.clone(), |took| format!("{label} · {took}"))
+            .map_or_else(|| label.clone(), |took| format!("{label}. {took}"))
             .into()
     });
     (label, took.map(Into::into))

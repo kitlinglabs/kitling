@@ -43,7 +43,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::Click(Query::role(RoleName::Tab).named("All (3)")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group))
-                    .named("reviews a diff, 3 of 3, 44–100% · passed every time"),
+                    .named("reviews a diff, 3 of 3, 44–100%, passed every time"),
             )),
         // First-time Evals setup shows detected harnesses; drafting enables once a harness is
         // checked.

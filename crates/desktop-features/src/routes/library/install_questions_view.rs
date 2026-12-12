@@ -786,7 +786,7 @@ mod tests {
     fn section(name: &str, questions: InstallQuestions) -> BatchSection {
         BatchSection {
             name: name.into(),
-            subtitle: "acme/skills · 2 items".to_owned(),
+            subtitle: "acme/skills: 2 items".to_owned(),
             access: ToolAccess::of(&questions, Vec::new()),
             questions,
         }
@@ -900,7 +900,7 @@ mod tests {
         cx.update(|window, _| {
             assert_eq!(
                 rendered_node(window, "install-questions-subtitle").label(),
-                Some("4 plugins · 2 have something to decide")
+                Some("4 plugins, 2 have something to decide")
             );
             let heading = rendered_node(window, ("install-questions-plugin-heading", 0usize));
             assert_eq!(heading.label(), Some("review-kit"));

@@ -663,7 +663,7 @@ fn installing_a_pick_twice_is_refused_as_already_added() -> TestResult {
         error
             .already_added()
             .map(|already| already.identity.as_str()),
-        Some("Kitling catalog · release-notes")
+        Some("Kitling catalog: release-notes")
     );
     assert_eq!(sources_of(&library.runtime)?.len(), 1);
     Ok(())

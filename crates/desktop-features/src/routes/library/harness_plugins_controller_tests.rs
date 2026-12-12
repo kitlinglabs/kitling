@@ -55,7 +55,7 @@ fn every_end_is_recorded_for_the_summary() {
     let summary = queue.summary();
     assert_eq!(
         summary.line(),
-        "Added 2 of 5 (1 in part) · 2 couldn't be added"
+        "Added 2 of 5 (1 in part), 2 couldn't be added"
     );
     assert_eq!(
         summary.failure_lines(),
@@ -83,7 +83,7 @@ fn a_retry_keeps_earlier_successes_in_its_summary() {
     let first = queue.summary();
     assert_eq!(
         first.line(),
-        "Added 1 of 3 · 1 kept yours · 1 couldn't be added"
+        "Added 1 of 3, 1 kept yours, 1 couldn't be added"
     );
 
     let mut retry = PluginQueue::retrying(&first, Vec::new());
@@ -94,7 +94,7 @@ fn a_retry_keeps_earlier_successes_in_its_summary() {
     retry.ended(installed(false));
     assert!(retry.begin_read().is_none(), "only the failed one is tried");
     let summary = retry.summary();
-    assert_eq!(summary.line(), "Added 2 of 3 (1 in part) · 1 kept yours");
+    assert_eq!(summary.line(), "Added 2 of 3 (1 in part), 1 kept yours");
     assert_eq!(
         summary.added_lines(),
         ["added: Added", "failed: Added in part"]
@@ -417,7 +417,7 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
     assert!(!cx.has_pending_prompt(), "nothing asks to uninstall");
     assert_eq!(
         label_of("queue-summary-line", cx).as_deref(),
-        Some("Added 1 of 2 · 1 couldn't be added")
+        Some("Added 1 of 2, 1 couldn't be added")
     );
     assert_eq!(
         label_of(("queue-summary-failure", 0usize), cx).as_deref(),
@@ -429,7 +429,7 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
     // counts the one that came over before.
     assert_eq!(
         label_of("queue-summary-line", cx).as_deref(),
-        Some("Added 1 of 2 · 1 couldn't be added")
+        Some("Added 1 of 2, 1 couldn't be added")
     );
     assert_eq!(
         label_of(("queue-summary-added-plugin", 0usize), cx).as_deref(),
@@ -712,7 +712,7 @@ fn the_summary_sheet_offers_undo_replace(cx: &mut gpui::TestAppContext) {
     let (mine, view, cx) = queue_replacing_mine(&library, cx);
     assert_eq!(
         label_of("queue-summary-line", cx).as_deref(),
-        Some("Added 1 of 2 · 1 couldn't be added · review replaced")
+        Some("Added 1 of 2, 1 couldn't be added, review replaced")
     );
     assert_eq!(
         label_of("queue-summary-undo-replace", cx).as_deref(),

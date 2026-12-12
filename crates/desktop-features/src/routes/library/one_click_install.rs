@@ -1153,7 +1153,7 @@ pub(crate) const UNDO_FAILED: &str = "Couldn't undo the replace.";
 pub(crate) fn added_notice(name: &str, replaced: &[Replaced]) -> String {
     let added = format!("Added {}", visible_text(name));
     match replaced_words(replaced) {
-        Some(words) => format!("{added} · {words}"),
+        Some(words) => format!("{added}, {words}"),
         None => added,
     }
 }

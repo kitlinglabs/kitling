@@ -144,6 +144,7 @@ in_every_harness! {
     deepseek: DeepSeek,
     pi: Pi,
     antigravity: Antigravity,
+    omp: Omp,
     gemini: Gemini,
     copilot: Copilot,
     cline: Cline,
@@ -461,7 +462,7 @@ fn every_harness_observes_only_its_bounded_runtime_descriptor()
         // None of these ships a documented, inert version descriptor.
         if matches!(
             harness,
-            HarnessId::DeepSeek | HarnessId::Pi | HarnessId::Antigravity
+            HarnessId::DeepSeek | HarnessId::Pi | HarnessId::Antigravity | HarnessId::Omp
         ) || harness.is_skills_only()
         {
             assert_eq!(evidence, HarnessRuntimeEvidence::NotProbed);
@@ -758,7 +759,7 @@ fn a_project_whose_harness_folder_is_a_link_outside_it_receives_nothing()
         id: common::test_id("claude-code:project:project-1"),
         harness: HarnessId::ClaudeCode,
         scope: Scope::Project,
-        label: "Project · Claude Code".to_owned(),
+        label: "Claude Code in Project".to_owned(),
         root_path: project.to_string_lossy().into_owned(),
         install_roots: domain::installation::ResourceInstallRoots {
             skill: Some(skills.to_string_lossy().into_owned()),

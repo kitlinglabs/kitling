@@ -355,6 +355,7 @@ fn install_harness_stubs_for_home(home: &Path) -> Result<(), SandboxError> {
         (".config/opencode", "opencode"),
         (".dsh", "dsh"),
         (".pi/agent", "pi"),
+        (".omp/agent", "omp"),
         (".gemini", "gemini"),
         (".copilot", "copilot"),
         (".cline", "cline"),

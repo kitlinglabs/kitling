@@ -182,10 +182,7 @@ pub fn run_suite(
             let mut counts = CaseCounts::default();
             let trials = (1..=options.trials)
                 .map(|number| {
-                    eprint!(
-                        "\r\x1b[2K{} · trial {number} of {}",
-                        case.id, options.trials
-                    );
+                    eprint!("\r\x1b[2K{}: trial {number} of {}", case.id, options.trials);
                     let (outcome, trial, model) = run_one(suite, case, setup, options, env, cancel);
                     reported_model = reported_model.take().or(model);
                     counts.record(&outcome);
@@ -365,8 +362,8 @@ fn text_report(report: &McpEvalReport) -> String {
     }
     let _ = writeln!(
         text,
-        "\n{every_time} of {} cases passed every trial · {calls} tool calls · {errors} tool \
-         errors · {tokens} tokens · {}s",
+        "\n{every_time} of {} cases passed every trial. {calls} tool calls, {errors} tool \
+         errors, {tokens} tokens, {}s",
         report.cases.len(),
         wall / 1000
     );

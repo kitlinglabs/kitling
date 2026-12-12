@@ -285,7 +285,7 @@ pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
         ),
         SourceState::Repository(preview) => (
             format!(
-                "Repository · {}",
+                "Repository with {}",
                 library_size_label(preview_count(preview))
             ),
             Tone::Neutral,
@@ -295,11 +295,11 @@ pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
             chosen,
             ..
         } => {
-            let plugins = plugins_label(marketplace.catalog.plugins.len(), "Marketplace · ");
+            let plugins = plugins_label(marketplace.catalog.plugins.len(), "Marketplace with ");
             let line = if chosen.is_empty() {
                 plugins
             } else {
-                format!("{plugins} · {} chosen", chosen.len())
+                format!("{plugins}, {} chosen", chosen.len())
             };
             (line, Tone::Neutral)
         }
@@ -328,15 +328,15 @@ pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
 }
 
 fn added_status(items: usize, replaced: &[Replaced], undo: UndoReplace) -> (String, Tone) {
-    let added = format!("Added · {}", items_label(items));
+    let added = format!("Added {}", items_label(items));
     let Some(replaced_words) = replaced_words(replaced) else {
         return (added, Tone::Success);
     };
     match (undo, undo_words(replaced, undo)) {
         (UndoReplace::Undoing, Some(words)) => (words, Tone::Neutral),
-        (UndoReplace::Done, Some(words)) => (format!("{added} · {words}"), Tone::Success),
+        (UndoReplace::Done, Some(words)) => (format!("{added}, {words}"), Tone::Success),
         (UndoReplace::Failed, Some(words)) => (words, Tone::Warning),
-        _ => (format!("{added} · {replaced_words}"), Tone::Success),
+        _ => (format!("{added}, {replaced_words}"), Tone::Success),
     }
 }
 
@@ -465,10 +465,7 @@ mod tests {
         let done = row(state);
         assert_eq!(
             row_status(&done),
-            (
-                "Added · 14 items · study replaced".to_owned(),
-                Tone::Success
-            )
+            ("Added 14 items, study replaced".to_owned(), Tone::Success)
         );
         assert_eq!(row_action(&done.state), Some(RowAction::UndoReplace));
         assert_eq!(RowAction::UndoReplace.label(), "Undo replace");
@@ -480,7 +477,7 @@ mod tests {
             }],
             SourceState::Suggested,
         ));
-        assert_eq!(row_status(&plain).0, "Added · 1 item");
+        assert_eq!(row_status(&plain).0, "Added 1 item");
         assert_eq!(row_action(&plain.state), None, "nothing to undo");
     }
 
@@ -501,7 +498,7 @@ mod tests {
         assert_eq!(
             row_status(&back),
             (
-                "Added · 14 items · your study is back".to_owned(),
+                "Added 14 items, your study is back".to_owned(),
                 Tone::Success
             )
         );
@@ -554,7 +551,7 @@ mod tests {
         ));
         assert_eq!(
             row_status(&some).0,
-            "Added · 3 items",
+            "Added 3 items",
             "one plugin added is added"
         );
         assert!(!removable(&some.state), "what was added stays listed");

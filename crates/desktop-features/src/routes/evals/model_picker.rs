@@ -1,5 +1,5 @@
 //! The model picker: one button per harness,
-//! labelled with the model and effort it holds ("Opus 5.5 · High"), that opens a popover with a
+//! labelled with the model and effort it holds ("Opus 5.5 (High)"), that opens a popover with a
 //! search field over the harness's own models (each its name over its description, the current
 //! one checked), Other model ID…, and the reasoning efforts the chosen model takes.
 //!
@@ -141,7 +141,7 @@ impl ModelCatalog {
             .collect()
     }
 
-    /// The button's label: "Opus 5.5 · High", "Opus 5.5" at Default, the id of a model the
+    /// The button's label: "Opus 5.5 (High)", "Opus 5.5" at Default, the id of a model the
     /// harness doesn't name, Other model ID…, or Choose a model.
     #[must_use]
     pub(crate) fn label(&self, value: &ModelValue) -> String {
@@ -157,7 +157,7 @@ impl ModelCatalog {
 pub(crate) fn with_effort(model: &str, effort: Option<&EvalEffort>) -> String {
     effort.map_or_else(
         || model.to_owned(),
-        |effort| format!("{model} · {}", effort.label()),
+        |effort| format!("{model} ({})", effort.label()),
     )
 }
 

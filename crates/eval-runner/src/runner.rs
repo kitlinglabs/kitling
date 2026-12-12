@@ -117,7 +117,7 @@ pub struct EvalRunRequest {
     pub expected_trial_tokens: Option<u64>,
 }
 
-/// Progress for the run strip: "Quick check · 7 of 13 trials".
+/// Progress for the run strip: "Quick check: 7 of 13 trials".
 ///
 /// Trials are counted once across the whole run: a later pass (tie breaks, confirm trials)
 /// adds to the count, which never restarts at 1.

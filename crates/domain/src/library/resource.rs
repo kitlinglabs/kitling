@@ -130,6 +130,8 @@ string_enum!(RepresentationFormat {
     OpenCodeCommandMarkdown => "opencode-command-markdown",
     PiPromptMarkdown => "pi-prompt-markdown",
     AntigravityAgentMarkdown => "antigravity-agent-markdown",
+    OmpAgentMarkdown => "omp-agent-markdown",
+    OmpPromptMarkdown => "omp-prompt-markdown",
     KitlingContent => "kitling-content",
     KitlingText => "kitling-text",
     KitlingMarkdown => "kitling-markdown",

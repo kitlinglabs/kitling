@@ -89,6 +89,7 @@ fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
         home.join(".config/opencode"),
         home.join(".dsh"),
         home.join(".pi/agent"),
+        home.join(".omp/agent"),
         home.join(".gemini/config"),
         project.join(".claude"),
     ] {
@@ -535,6 +536,47 @@ fn inventory_keeps_custom_config_roots_and_codex_shared_skills_separate() -> Tes
     Ok(())
 }
 
+/// omp honours Pi's `PI_CODING_AGENT_DIR`: with it set both resolve one folder, and Pi's Target
+/// (first in built-in order) writes the Skills, prompts and AGENTS.md there while omp's keeps
+/// only its Agents, so no path has two writers.
+#[test]
+fn pi_and_omp_sharing_one_agent_folder_never_both_write_a_path() -> TestResult {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let shared = fixture.path().join("agent");
+    let project = fixture.path().join("project");
+    for path in [&home, &shared, &project] {
+        fs::create_dir_all(path)?;
+    }
+    let mut environment = HarnessEnvironment::for_home(&home);
+    environment.set_root_for_test(HarnessId::Pi, "config", shared.clone());
+    environment.set_root_for_test(HarnessId::Omp, "config", shared.clone());
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    let user_target = |harness| {
+        snapshot
+            .targets
+            .iter()
+            .find(|target| target.harness == harness && target.scope == Scope::User)
+            .ok_or_else(|| std::io::Error::other(format!("missing {harness:?} user target")))
+    };
+    let pi = user_target(HarnessId::Pi)?;
+    let omp = user_target(HarnessId::Omp)?;
+    assert!(pi.available && omp.available);
+    for kind in [
+        ResourceKind::Skill,
+        ResourceKind::Command,
+        ResourceKind::Instruction,
+    ] {
+        assert!(pi.supports_kind(kind), "{kind:?}");
+        assert!(!omp.supports_kind(kind), "{kind:?}");
+    }
+    assert_eq!(omp.install_root(ResourceKind::Agent), shared);
+    Ok(())
+}
+
 #[test]
 #[should_panic(expected = "tests must use")]
 fn unit_tests_cannot_resolve_the_process_home() {
@@ -552,6 +594,7 @@ fn codexs_skills_folder_is_shared_with_its_declared_readers() {
                 HarnessId::Cursor,
                 HarnessId::DeepSeek,
                 HarnessId::Pi,
+                HarnessId::Omp,
                 HarnessId::Gemini,
                 HarnessId::Copilot,
                 HarnessId::Amp,

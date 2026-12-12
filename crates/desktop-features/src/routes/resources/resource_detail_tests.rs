@@ -951,7 +951,7 @@ fn off_resource_details_show_neutral_off_pill_and_keep_off_line_label(
     cx.update(|window, _| {
         let line = desktop_ui::rendered_node(window, "resource-off");
         assert_eq!(line.role(), Some(gpui::Role::Group));
-        assert_eq!(line.label(), Some("Off · in your Library only"));
+        assert_eq!(line.label(), Some("Off. In your Library only"));
         let badge = desktop_ui::rendered_node(window, "resource-off-badge");
         assert_eq!(badge.role(), Some(gpui::Role::Label));
         assert_eq!(badge.label(), Some("Off"));

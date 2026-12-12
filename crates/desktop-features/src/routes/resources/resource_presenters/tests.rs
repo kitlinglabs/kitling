@@ -277,7 +277,7 @@ fn the_attention_lines_leave_out_only_what_another_line_names() {
     let attention = attention_locations(&[facts[0].clone(), missing], &[], exception.as_ref());
     assert_eq!(
         attention.iter().map(attention_text).collect::<Vec<_>>(),
-        ["Codex · kitling: Missing"]
+        ["Codex in kitling: Missing"]
     );
 }
 
@@ -827,13 +827,13 @@ fn a_target_reading_another_harness_folder_says_so() {
     let owner = receipt(
         "owner",
         HarnessId::Codex,
-        "kitling · Codex",
+        "Codex in kitling",
         "/work/kitling/.agents/skills/review",
     );
     let mut reader = receipt(
         "reader",
         HarnessId::ClaudeCode,
-        "kitling · Claude Code",
+        "Claude Code in kitling",
         "/work/kitling/.claude/skills/review",
     );
     reader.linked_alias = Some(domain::installation::LinkedAlias {
@@ -858,10 +858,10 @@ fn a_target_reading_another_harness_folder_says_so() {
         vec![
             (
                 HarnessId::ClaudeCode,
-                "kitling · Claude Code · reads Codex's folder",
+                "Claude Code in kitling, reads Codex's folder",
                 None
             ),
-            (HarnessId::Codex, "kitling · Codex", None),
+            (HarnessId::Codex, "Codex in kitling", None),
         ]
     );
 }
@@ -1244,10 +1244,7 @@ fn the_off_fact_says_where_a_copy_was_left() {
         "a Resource that is on has no Off line"
     );
     detail.off = true;
-    assert_eq!(
-        off_fact(&detail).as_deref(),
-        Some("Off · in your Library only")
-    );
+    assert_eq!(off_fact(&detail).as_deref(), Some("In your Library only"));
 
     let changed = InstallationReceipt {
         target_id: desktop_app::test_id("cursor:user:user"),
@@ -1262,7 +1259,7 @@ fn the_off_fact_says_where_a_copy_was_left() {
     detail.installation_receipts = vec![changed.clone()];
     assert_eq!(
         off_fact(&detail).as_deref(),
-        Some("Off · Cursor still has your own copy")
+        Some("Cursor still has your own copy")
     );
     detail.installation_receipts = vec![
         changed.clone(),
@@ -1273,7 +1270,7 @@ fn the_off_fact_says_where_a_copy_was_left() {
     ];
     assert_eq!(
         off_fact(&detail).as_deref(),
-        Some("Off · Cursor and Claude Code still have your own copies")
+        Some("Cursor and Claude Code still have your own copies")
     );
 }
 
@@ -1342,8 +1339,8 @@ fn names(names: &[&str]) -> Vec<String> {
 }
 
 /// One banner per paused or waiting state, in words, with the actions that state offers; a
-/// skill that follows its source as usual shows none. A waiting update ("You edited it · Use
-/// update") also offers See changes.
+/// skill that follows its source as usual shows none. A waiting update ("You edited it" with Use
+/// update) also offers See changes.
 #[test]
 fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
     use engine::upstream::{FollowState, PauseReason, WaitingBecause};
@@ -1429,27 +1426,27 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
 fn the_versions_fact_counts_versions_and_the_last_change() {
     assert_eq!(
         versions_fact(3, false, 0, "2m ago"),
-        "3 versions · changed 2m ago"
+        "3 versions, changed 2m ago"
     );
     assert_eq!(
         versions_fact(1, false, 0, "30m ago"),
-        "1 version · added 30m ago"
+        "1 version, added 30m ago"
     );
     assert_eq!(
         versions_fact(1, false, 1, "Dec 7"),
-        "1 version · 1 saved copy · added Dec 7"
+        "1 version and 1 saved copy, added Dec 7"
     );
     assert_eq!(
         versions_fact(2, false, 2, "2m ago"),
-        "2 versions · 2 saved copies · changed 2m ago"
+        "2 versions and 2 saved copies, changed 2m ago"
     );
     assert_eq!(
         versions_fact(32, true, 0, "yesterday"),
-        "32+ versions · changed yesterday"
+        "32+ versions, changed yesterday"
     );
     assert_eq!(
         versions_fact(32, true, 1, "yesterday"),
-        "32+ versions · 1 saved copy · changed yesterday"
+        "32+ versions and 1 saved copy, changed yesterday"
     );
 }
 

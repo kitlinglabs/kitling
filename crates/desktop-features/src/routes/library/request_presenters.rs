@@ -159,7 +159,7 @@ pub(crate) fn waiting_details(resource: &WaitingResource) -> Vec<String> {
         .filter_map(|decision| {
             decision.permissions.as_ref().map(|ask| {
                 format!(
-                    "{} · {}",
+                    "{}: {}",
                     visible_text(&decision.path),
                     permission_sentence(ask)
                 )
@@ -256,7 +256,7 @@ mod tests {
             files.map(|banner| (banner.title, banner.asks)),
             Some((
                 "release-notes wants to do more without asking".to_owned(),
-                vec!["SKILL.md · Uses the opus model".to_owned()]
+                vec!["SKILL.md: Uses the opus model".to_owned()]
             ))
         );
         requests.update(cx, |requests, cx| {

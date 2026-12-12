@@ -26,7 +26,7 @@ pub(crate) fn preview() -> InstallPreview {
         targets: vec![PreviewTarget {
             target_id: "cursor:user:user".into(),
             harness: HarnessId::Cursor,
-            label: "Cursor · User".into(),
+            label: "Cursor (User)".into(),
             reads_folder_of: None,
         }],
         project_name: None,
@@ -231,13 +231,13 @@ fn nothing_to_install_is_typed_and_has_no_retry(cx: &mut TestAppContext) {
 fn a_target_reading_another_harness_folder_says_so() {
     use super::super::install_sheet_view::preview_target_label;
     let mut target = preview().targets[0].clone();
-    target.label = "kitling · Claude Code".into();
+    target.label = "Claude Code in kitling".into();
     target.harness = HarnessId::ClaudeCode;
-    assert_eq!(preview_target_label(&target), "kitling · Claude Code");
+    assert_eq!(preview_target_label(&target), "Claude Code in kitling");
     target.reads_folder_of = Some(HarnessId::Codex);
     assert_eq!(
         preview_target_label(&target),
-        "kitling · Claude Code · reads Codex's folder"
+        "Claude Code in kitling, reads Codex's folder"
     );
 }
 

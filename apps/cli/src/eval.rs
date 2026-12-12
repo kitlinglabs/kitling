@@ -194,7 +194,7 @@ fn print_progress(progress: &EvalProgress<'_>) {
             case_id,
             harness,
         } => eprint!(
-            "\r\x1b[2KTry {number} of {total} · {} · {case_id}",
+            "\r\x1b[2KTry {number} of {total}: {case_id} on {}",
             harnesses::spec::display_name(*harness)
         ),
         EvalProgress::TrialFinished { record, .. } => {
@@ -253,11 +253,7 @@ fn display_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
-fn drafting_target() -> (
-    HarnessId,
-    EvalModel,
-    Option<domain::eval_suite::EvalEffort>,
-) {
+fn drafting_target() -> (HarnessId, EvalModel, Option<domain::eval_suite::EvalEffort>) {
     let setup = runtime::preferences::eval_setup::load_eval_setup();
     let harness = setup
         .as_ref()
@@ -420,7 +416,7 @@ fn text_report(
     if with_baseline && let Some(before) = summary.baseline_score {
         parts.push(format!("Baseline {before}"));
     }
-    let _ = writeln!(out, "  {}", parts.join(" · "));
+    let _ = writeln!(out, "  {}", parts.join("; "));
     if let Some(from) = summary
         .scored
         .and_then(|scored| eval_words::score_from(scored.from))
@@ -431,7 +427,7 @@ fn text_report(
         let changes = summary.change_counts();
         let _ = writeln!(
             out,
-            "  {} worse · {} better · {} same · {} too close to call",
+            "  {} worse, {} better, {} same, {} too close to call",
             changes.worse, changes.better, changes.same, changes.too_close
         );
     }
@@ -445,7 +441,7 @@ fn text_report(
             .unwrap_or("default");
         let _ = writeln!(
             out,
-            "\n  {} {} · {model}",
+            "\n  {} {} ({model})",
             harnesses::spec::display_name(setup.harness),
             setup.version
         );

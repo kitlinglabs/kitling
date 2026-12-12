@@ -288,7 +288,7 @@ impl ReportProblemSheet {
             .into_any_element()
     }
 
-    /// "Diagnostics included · Kitling 0.2.0, macOS 26.1, …" with Preview (or Hide).
+    /// "Diagnostics included: Kitling 0.2.0, macOS 26.1, …" with Preview (or Hide).
     fn diagnostics_row(&self, cx: &Context<Self>) -> AnyElement {
         let summary = self.diagnostics_summary();
         let shown = self.shown.diagnostics;
@@ -313,9 +313,8 @@ impl ReportProblemSheet {
                         div()
                             .flex_none()
                             .text_color(cx.theme().foreground)
-                            .child(DIAGNOSTICS_INCLUDED),
+                            .child(format!("{DIAGNOSTICS_INCLUDED}:")),
                     )
-                    .child("·")
                     .child(div().min_w_0().truncate().child(summary)),
             )
             .child(

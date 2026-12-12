@@ -21,6 +21,7 @@ pub const fn icon_path(harness: HarnessId) -> &'static str {
         HarnessId::Kiro => "harnesses/kiro.svg",
         HarnessId::Amp => "harnesses/amp.svg",
         HarnessId::Antigravity => "harnesses/antigravity.svg",
+        HarnessId::Omp => "harnesses/omp.svg",
         HarnessId::Custom(_) => CUSTOM_ICON_PATH,
     }
 }
@@ -41,6 +42,7 @@ const fn uses_foreground_color(harness: HarnessId, is_dark: bool) -> bool {
     match harness {
         HarnessId::OpenCode
         | HarnessId::Pi
+        | HarnessId::Omp
         | HarnessId::Copilot
         | HarnessId::Cline
         | HarnessId::Kiro

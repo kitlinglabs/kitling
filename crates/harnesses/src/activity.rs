@@ -89,7 +89,7 @@ impl TranscriptFormat {
         match self {
             Self::CodexRollout => collect_rollout_candidates(root, max_directory_entries, since_ms),
             // Pi's `<cwd folder>/<session>.jsonl` is Claude Code's layout; Pi writes no subagent
-            // folders.
+            // folders, and omp's (beside each session) hold no session `accepts_path` takes.
             Self::ClaudeCodeProjects | Self::PiSessions => {
                 collect_claude_candidates(root, max_directory_entries, since_ms)
             }
@@ -102,12 +102,13 @@ impl TranscriptFormat {
     /// The version of the rules that read this format's transcripts. A Library whose checkpoint
     /// records an older version reads the history again and drops what the older rules
     /// recorded, so a rule that changes how loads are keyed never counts a load twice. Claude
-    /// Code 3: `Skill` tool calls count, keyed with their `Base directory` record.
+    /// Code 3: `Skill` tool calls count, keyed with their `Base directory` record. Pi 3: a `read`
+    /// is keyed by its tool call, so omp's result for it is the same load.
     #[must_use]
     pub const fn observer_version(self) -> u32 {
         match self {
-            Self::ClaudeCodeProjects => 3,
-            Self::CodexRollout | Self::CursorAgentTranscripts | Self::PiSessions => 2,
+            Self::ClaudeCodeProjects | Self::PiSessions => 3,
+            Self::CodexRollout | Self::CursorAgentTranscripts => 2,
         }
     }
 
@@ -197,6 +198,7 @@ pub enum ActivityDetectionMethod {
     PiSkillBlock,
     PiReadToolPath,
     PiBashInputPath,
+    OmpSkillPrompt,
 }
 
 impl ActivityDetectionMethod {
@@ -219,6 +221,7 @@ impl ActivityDetectionMethod {
             Self::PiSkillBlock => "pi-skill-block-v1",
             Self::PiReadToolPath => "pi-read-tool-path-v1",
             Self::PiBashInputPath => "pi-bash-input-path-v1",
+            Self::OmpSkillPrompt => "omp-skill-prompt-v1",
         }
     }
 }

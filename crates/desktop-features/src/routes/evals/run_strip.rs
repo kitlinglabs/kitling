@@ -1,7 +1,7 @@
 //! The person's run while it goes, in words: the run strip
-//! ("Quick check · 7 of 13 trials", "about 4 min left", the counts so far and each failure as
+//! ("Quick check: 7 of 13 trials", "about 4 min left", the counts so far and each failure as
 //! it lands), a paused run's line ("Paused at 7 of 13 trials: Claude Code usage limit. Resumes
-//! at 15:00."), the list row ("Running · 4 min left", "Paused · resumes 15:00", "Queued · starts
+//! at 15:00."), the list row ("Running, 4 min left", "Paused until 15:00", "Queued, starts
 //! in about 6 min"), and the sidebar's Evals item.
 //!
 //! One count across the run: a later pass (a third trial where two disagree, confirm trials)
@@ -135,7 +135,7 @@ fn so_far(live: &LiveRun) -> Option<String> {
             counts.map(|(passed, tries)| format!("{name} {passed} of {tries} so far"))
         })
         .collect();
-    (!counts.is_empty()).then(|| counts.join(" · "))
+    (!counts.is_empty()).then(|| counts.join(", "))
 }
 
 pub(super) fn running_strip(
@@ -202,7 +202,7 @@ pub(super) fn running_strip(
     let several = harnesses.len() > 1;
     let (failures, tries) = failures(card, &failed, several, tries_before);
     let going = format!(
-        "{label} · {finished} of {planned} {}",
+        "{label}: {finished} of {planned} {}",
         if planned == 1 { "trial" } else { "trials" }
     );
     let is_paused = pause_text.is_some();
@@ -230,7 +230,7 @@ pub(super) fn running_strip(
             .unwrap_or(100),
             passed: (!live.finished.is_empty()).then(|| format!("{passed} passed").into()),
             failed: (!failed.is_empty()).then(|| format!("{} failed", failed.len()).into()),
-            tokens: tokens.map(|tokens| format!("· {} tokens so far", short_count(tokens)).into()),
+            tokens: tokens.map(|tokens| format!("{} tokens so far", short_count(tokens)).into()),
             so_far: is_paused
                 .then(|| so_far(live))
                 .flatten()
@@ -251,12 +251,12 @@ pub(super) fn running_row(
     if let Some(pause) = &run.paused {
         return match pause {
             RunPause::UsageLimit { resumes_at_ms, .. } => {
-                format!("Paused · resumes {}", clock_time(*resumes_at_ms, zone))
+                format!("Paused until {}", clock_time(*resumes_at_ms, zone))
             }
             RunPause::SignedOut { harness } => {
-                format!("Paused · {} signed out", display_name(*harness))
+                format!("Paused: {} signed out", display_name(*harness))
             }
-            RunPause::Budget { .. } => "Paused · token budget reached".to_owned(),
+            RunPause::Budget { .. } => "Paused: token budget reached".to_owned(),
         };
     }
     let (doing, alone) = checked.map_or_else(
@@ -267,19 +267,19 @@ pub(super) fn running_row(
         },
     );
     match run.time_left(now_ms) {
-        Some(TimeLeft::About(_)) if rough(run) => format!("{doing} · first run"),
-        Some(TimeLeft::About(left)) => format!("{doing} · {} left", short_time(left)),
-        Some(TimeLeft::LongerThanUsual) => format!("{doing} · taking longer than usual"),
+        Some(TimeLeft::About(_)) if rough(run) => format!("{doing} (first run)"),
+        Some(TimeLeft::About(left)) => format!("{doing}, {} left", short_time(left)),
+        Some(TimeLeft::LongerThanUsual) => format!("{doing}, taking longer than usual"),
         None => alone,
     }
 }
 
-/// The list row's status of a run queued behind others: "Queued · starts in about 6 min", or
+/// The list row's status of a run queued behind others: "Queued, starts in about 6 min", or
 /// "Queued" when the runs before it can't say how long they take.
 pub(super) fn queued_row(starts_in: Option<Duration>) -> String {
     starts_in.map_or_else(
         || QUEUED.to_owned(),
-        |wait| format!("{QUEUED} · starts in about {}", short_time(wait)),
+        |wait| format!("{QUEUED}, starts in about {}", short_time(wait)),
     )
 }
 
@@ -380,7 +380,7 @@ fn per_harness(live: &LiveRun, harnesses: &[HarnessId]) -> String {
             format!("{} {finished} of {planned}", display_name(*harness))
         })
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(", ")
 }
 
 fn failures(

@@ -472,11 +472,11 @@ fn row_controls_have_names_that_say_which_row() {
 fn the_selection_bar_totals_what_deleting_frees() {
     assert_eq!(
         selection_summary(2, 1_500),
-        "2 selected · frees 1,500 tokens a session"
+        "2 selected, frees 1,500 tokens a session"
     );
     assert_eq!(
         selection_summary(1, 1),
-        "1 selected · frees 1 token a session"
+        "1 selected, frees 1 token a session"
     );
     assert_eq!(delete_count_label(3), "Delete 3");
 }
@@ -1036,13 +1036,13 @@ fn the_trim_list_groups_rows_by_what_is_known() {
         [
             (
                 TrimGroupKind::Suggested,
-                "Suggested to delete · 3",
+                "Suggested to delete (3)",
                 Some(
                     "Not used in the last 30 days. A skill can go unused when its description \
                      doesn’t match how you ask."
                 )
             ),
-            (TrimGroupKind::Used, "Used · 2", None),
+            (TrimGroupKind::Used, "Used (2)", None),
         ]
     );
     let suggested = group_rows(&section, TrimGroupKind::Suggested);
@@ -1231,7 +1231,7 @@ fn rows_without_a_verdict_say_how_much_evidence_they_have() {
         [
             (
                 TrimGroupKind::LikelyUnused,
-                "Likely unused · 1",
+                "Likely unused (1)",
                 Some(
                     "No uses in 10 or more sessions of a harness, but not every harness can \
                      confirm it yet"
@@ -1240,13 +1240,13 @@ fn rows_without_a_verdict_say_how_much_evidence_they_have() {
             ),
             (
                 TrimGroupKind::TooEarly,
-                "Too early to tell · 3",
+                "Too early to tell (3)",
                 None,
                 "Sessions offered"
             ),
             (
                 TrimGroupKind::Kept,
-                "Kept · 1",
+                "Kept (1)",
                 Some("Usage won’t suggest deleting it until it changes."),
                 "Sessions offered"
             ),
@@ -1420,7 +1420,7 @@ fn a_capped_group_says_how_much_it_shows() {
         section.groups[0].showing.as_deref(),
         Some("Showing 3 of 1,340")
     );
-    assert_eq!(section.groups[0].title, "Suggested to delete · 1,340");
+    assert_eq!(section.groups[0].title, "Suggested to delete (1,340)");
     assert_eq!(section.groups[1].showing, None, "every used row is listed");
 }
 

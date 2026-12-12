@@ -199,7 +199,7 @@ fn waiting_permissions_show_on_the_resource_and_allow_delivers_them(cx: &mut gpu
         );
         assert_eq!(
             label_of("resource-request-asks", cx).as_deref(),
-            Some("SKILL.md · Runs Bash(git push:*) without asking")
+            Some("SKILL.md: Runs Bash(git push:*) without asking")
         );
         assert!(
             !drawn("resource-awaiting-approval", cx),

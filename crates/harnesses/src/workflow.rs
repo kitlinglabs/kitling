@@ -331,7 +331,7 @@ pub(crate) fn plan_rendered_install(
             let preview = if is_text(&file.media_type) {
                 String::from_utf8_lossy(&file.content[..file.content.len().min(360)]).into_owned()
             } else {
-                format!("Binary file · {} bytes", file.content.len())
+                format!("Binary file ({} bytes)", file.content.len())
             };
             FileChange {
                 path: desired.path.clone(),

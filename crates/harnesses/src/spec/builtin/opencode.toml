@@ -51,8 +51,10 @@ scan_commands = true
 agent_format = "opencode-agent-markdown"
 command_format = "opencode-command-markdown"
 
+# omp reads a Project's .opencode/skills too, with its own `disable-model-invocation` key.
 [skill]
 paths = { user = "skills/{slug}", project = ".opencode/skills/{slug}" }
+project_readers = ["omp"]
 
 [agent]
 codec = "markdown-frontmatter"

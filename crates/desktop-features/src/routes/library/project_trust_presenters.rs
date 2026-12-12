@@ -116,7 +116,7 @@ pub(crate) fn trust_project_counts(summary: &ProjectTrustSummary) -> String {
             count(summary.capability_fields, "permission", "permissions")
         ));
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 pub(crate) fn trust_project_script_lines(summary: &ProjectTrustSummary) -> Vec<String> {
@@ -195,7 +195,7 @@ mod tests {
     fn counts_match_the_design_copy() {
         assert_eq!(
             trust_project_counts(&summary()),
-            "4 skills · 1 agent · ⚑ 2 scripts"
+            "4 skills, 1 agent, ⚑ 2 scripts"
         );
         let trusted = ProjectTrustSummary {
             trusted: true,
@@ -204,7 +204,7 @@ mod tests {
         };
         assert_eq!(
             trust_project_counts(&trusted),
-            "4 skills · 1 agent · ⚑ 1 new script"
+            "4 skills, 1 agent, ⚑ 1 new script"
         );
         let permissions = ProjectTrustSummary {
             capability_fields: 1,
@@ -213,7 +213,7 @@ mod tests {
         };
         assert_eq!(
             trust_project_counts(&permissions),
-            "4 skills · 1 agent · ⚑ 1 permission"
+            "4 skills, 1 agent, ⚑ 1 permission"
         );
         assert_eq!(
             trust_project_title("comfy-app"),

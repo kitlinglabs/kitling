@@ -158,7 +158,7 @@ fn tabs_choose_the_group_and_leaving_suggested_clears_the_selection(cx: &mut gpu
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-trim-used").label(),
-            Some("Used · 2")
+            Some("Used (2)")
         );
         assert!(
             rendered_node(window, nth("usage-trim-row", 0, window))
@@ -478,7 +478,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
         );
         assert_eq!(
             rendered_node(window, "usage-trim-suggested").label(),
-            Some("Suggested to delete · 3")
+            Some("Suggested to delete (3)")
         );
     });
     assert!(!drawn("usage-selection-bar", cx), "nothing selected");
@@ -500,7 +500,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("2 selected · frees 1,500 tokens a session")
+            Some("2 selected, frees 1,500 tokens a session")
         );
         assert_eq!(
             rendered_node(window, "usage-selection-delete").label(),
@@ -518,7 +518,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("3 selected · frees 1,590 tokens a session")
+            Some("3 selected, frees 1,590 tokens a session")
         );
     });
     view.update(cx, |view, cx| view.select_all(false, cx));
@@ -581,7 +581,7 @@ fn the_trim_list_shows_eight_rows_until_asked_for_all(cx: &mut gpui::TestAppCont
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("9 selected · frees 1,950 tokens a session")
+            Some("9 selected, frees 1,950 tokens a session")
         );
     });
 }
@@ -647,7 +647,7 @@ fn reading_history_shows_its_status_and_only_used_rows(cx: &mut gpui::TestAppCon
         );
         assert_eq!(
             rendered_node(window, "usage-trim-used").label(),
-            Some("Used so far · 2")
+            Some("Used so far (2)")
         );
     });
     assert!(!drawn("usage-trim-suggested", cx), "no use yet may change");
@@ -759,7 +759,7 @@ fn the_trim_list_says_when_it_is_capped_or_too_early(cx: &mut gpui::TestAppConte
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-trim-too-early").label(),
-            Some("Too early to tell · 150")
+            Some("Too early to tell (150)")
         );
     });
 }

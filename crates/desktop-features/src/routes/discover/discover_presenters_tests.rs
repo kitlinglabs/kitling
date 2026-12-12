@@ -59,10 +59,10 @@ fn reasons_read_as_sentences() {
 fn show_more_says_how_many_are_left() {
     use super::super::discover_picks::MAX_CARDS;
     assert_eq!(MAX_CARDS, 12);
-    assert_eq!(show_more_label(14), "Show 12 more · 14 left");
+    assert_eq!(show_more_label(14), "Show 12 more (14 left)");
     assert_eq!(show_more_label(12), "Show 12 more");
     assert_eq!(show_more_label(4), "Show 4 more");
-    assert_eq!(show_more_page_label(30, 21), "Show 21 more · 30 left");
+    assert_eq!(show_more_page_label(30, 21), "Show 21 more (30 left)");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn fit_says_only_what_is_known() {
     assert_eq!(
         plugin_fit(&claude, &parts).line(),
         Some((
-            "Skills only · no hooks or MCP servers".to_owned(),
+            "Skills only, no hooks or MCP servers".to_owned(),
             "Kitling installs a plugin's skills, agents, and commands, not its hooks or MCP \
              servers."
                 .to_owned()
@@ -224,7 +224,7 @@ fn a_pick_card_names_its_licence_and_review_day() {
         domain::catalog::CatalogCategory::Writing,
     );
     let line = pick_provenance(&entry);
-    assert_eq!(line, "MIT · reviewed Oct 30, 2026");
+    assert_eq!(line, "MIT, reviewed Oct 30, 2026");
     assert!(line.split_whitespace().count() <= 8, "{line}");
     assert!(!line.to_lowercase().contains("safe"));
 }

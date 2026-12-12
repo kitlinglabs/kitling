@@ -1207,7 +1207,7 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     for turned_off in store.turn_off(std::slice::from_ref(&turned_off_skill.id))? {
         turned_off?;
     }
-    // Skills · On: only On user-level skills count, never Off skills, Agents, or project-only skills.
+    // Skills, On: only On user-level skills count, never Off skills, Agents, or project-only skills.
     let skills_on = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),
@@ -1219,7 +1219,7 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     );
     assert_eq!(skills_on.untagged_count, 1);
 
-    // Skills · Off shares the cache entry and returns only Off skills' tag counts.
+    // Skills, Off shares the cache entry and returns only Off skills' tag counts.
     let skills_off = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOff),
@@ -1244,7 +1244,7 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
         skills_on.untagged_count
     );
 
-    // Agents · On: only Agents count.
+    // Agents, On: only Agents count.
     let agents_on = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Agent))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),

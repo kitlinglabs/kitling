@@ -224,7 +224,7 @@ fn the_instructions_page_shows_the_inline_editor(cx: &mut gpui::TestAppContext) 
         let length = rendered_node(window, "instruction-length");
         let label = length.label().unwrap_or_default().to_owned();
         assert!(
-            label.starts_with("1 line · ~") && label.ends_with(" idle tokens"),
+            label.starts_with("1 line, ~") && label.ends_with(" idle tokens"),
             "the footer counts the file's cost: {label}"
         );
     });
@@ -310,8 +310,8 @@ fn an_instruction_opens_to_read_and_edit_shows_its_markdown(cx: &mut gpui::TestA
     assert_eq!(surface(&shell, cx), Some(EditorSurface::Preview));
 }
 
-/// Open in hands the file to the person's editor, never to macOS's default for its type (Xcode,
-/// for Markdown, on a Mac that has it).
+/// More actions' Open in hands the file to the person's editor, never to macOS's default for
+/// its type (Xcode, for Markdown, on a Mac that has it).
 #[gpui::test]
 fn an_instruction_opens_in_the_persons_editor(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::RecordedEditors;
@@ -344,20 +344,141 @@ fn an_instruction_opens_in_the_persons_editor(cx: &mut gpui::TestAppContext) {
         });
     });
     cx.run_until_parked();
-    let button =
-        cx.update(|window, _| desktop_ui::rendered_node(window, "instruction-open-in-editor"));
-    assert_eq!(button.label(), Some("Open in Cursor"));
-    cx.simulate_click(button.bounds().center(), gpui::Modifiers::default());
+    // Opens More actions and returns the item named `label`, if it lists one.
+    let menu_item = |label: &str, cx: &mut gpui::VisualTestContext| {
+        let more = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            desktop_ui::rendered_node(window, "instruction-more-actions")
+        });
+        cx.simulate_click(more.bounds().center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.label() == Some(label))
+        })
+    };
+    let item = menu_item("Open in Cursor", cx)
+        .unwrap_or_else(|| panic!("More actions lists Open in Cursor"));
+    cx.simulate_click(item.bounds().center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert_eq!(editors.opened(), [(file, OpenWith::Editor(Editor::Cursor))]);
 
-    // Another editor chosen in Settings renames the button.
+    // Another editor chosen in Settings renames the item.
     cx.update(|_, cx| desktop_app::preference_writer::set_editor(Some(Editor::Xcode), cx));
     crate::test_harness::settle_library(cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            desktop_ui::rendered_node(window, "instruction-open-in-editor").label(),
-            Some("Open in Xcode")
+    assert!(
+        menu_item("Open in Xcode", cx).is_some(),
+        "More actions names the chosen editor"
+    );
+}
+
+/// The page's summary gives an instruction's versions as a Resource's details do, and the
+/// Versions fact opens Version history.
+#[gpui::test]
+fn an_instructions_versions_fact_opens_its_history(cx: &mut gpui::TestAppContext) {
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(domain::harness::HarnessId::Codex, "First rules.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let head = library.head(&id).unwrap_or_else(|error| panic!("{error}"));
+    library
+        .update_skill(&id, "Codex instructions", "Second rules.", &head)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        shell.resource_editor(window, cx).update(cx, |editor, cx| {
+            editor.open_harness_instruction(domain::harness::HarnessId::Codex, id, window, cx);
+        });
+    });
+    crate::test_harness::settle_library(cx);
+    let versions = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        desktop_ui::rendered_node(window, "instruction-version-history")
+    });
+    assert_eq!(versions.label(), Some("2 versions, changed just now"));
+    cx.simulate_click(versions.bounds().center(), gpui::Modifiers::default());
+    crate::test_harness::settle_library(cx);
+    shell.read_with(cx, |shell, cx| {
+        let editor = shell
+            .resource_editor
+            .as_ref()
+            .unwrap_or_else(|| panic!("the instruction is open"));
+        assert!(editor.read(cx).state().read(cx).instruction_history_open);
+    });
+}
+
+/// Saving an edit on the Instructions page leaves the saved file open to read: the page reopens
+/// it once the save lands, never stuck on "Loading instructions" behind a "change in progress"
+/// refusal.
+#[gpui::test]
+fn a_saved_instruction_reopens_to_read_on_its_page(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resource_editor::state::EditorSurface;
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(domain::harness::HarnessId::Codex, "First rules.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        shell.resource_editor(window, cx).update(cx, |editor, cx| {
+            editor.open_harness_instruction(
+                domain::harness::HarnessId::Codex,
+                id.clone(),
+                window,
+                cx,
+            );
+        });
+    });
+    crate::test_harness::settle_library(cx);
+    let editor = shell.update_in(cx, |shell, window, cx| shell.resource_editor(window, cx));
+    editor.update_in(cx, |editor, window, cx| editor.edit_instruction(window, cx));
+    let content = editor.read_with(cx, |editor, cx| {
+        editor.state().read(cx).content_input().clone()
+    });
+    content.update_in(cx, |content, window, cx| {
+        content.set_value("Saved rules.", window, cx);
+    });
+    crate::test_harness::settle_library(cx);
+    editor.update_in(cx, |editor, window, cx| editor.save_resource(window, cx));
+    crate::test_harness::settle_library(cx);
+    assert_eq!(
+        library
+            .revision_count(&id)
+            .unwrap_or_else(|error| panic!("{error}")),
+        2,
+        "the save committed"
+    );
+    editor.read_with(cx, |editor, cx| {
+        let state = editor.state().read(cx);
+        assert!(
+            matches!(
+                state.intent(),
+                Some(desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent::Update { resource_id, .. })
+                    if *resource_id == id
+            ),
+            "the saved file is open again"
+        );
+        assert_eq!(state.surface(), EditorSurface::Preview, "it opens to read");
+        assert_eq!(state.content_input().read(cx).value(), "Saved rules.");
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let labels = gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect::<Vec<_>>();
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("already has a change in progress")),
+            "reopening is not refused: {labels:?}"
+        );
+        assert!(
+            gpui_base::test_support::find(window, &[], &"instruction-content".into()).is_some(),
+            "the page shows the saved text, not Loading instructions"
         );
     });
 }

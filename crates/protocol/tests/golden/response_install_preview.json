@@ -14,7 +14,7 @@
       { "path": "scripts/x.sh", "size": 20, "mode": "0755", "digest": "d1" }
     ],
     "skipped": [{ "path": ".git", "reason": "version_control" }],
-    "targets": [{ "id": "cursor:user:user", "harness": "cursor", "label": "Cursor · User" }],
+    "targets": [{ "id": "cursor:user:user", "harness": "cursor", "label": "Cursor (User)" }],
     "flags": [
       { "kind": "executable", "label": "Script that can run", "path": "scripts/x.sh" }
     ],

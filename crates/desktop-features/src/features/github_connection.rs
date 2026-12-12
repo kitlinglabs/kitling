@@ -123,7 +123,7 @@ pub(crate) fn github_line(state: &GitHubState, place: Place, shown: usize) -> Op
         Place::Settings => "GitHub",
     };
     let signed_in = |login: &str| match place {
-        Place::Setup => format!("GitHub · @{login}"),
+        Place::Setup => format!("GitHub (@{login})"),
         Place::Settings => "GitHub".to_owned(),
     };
     Some(match state {
@@ -164,7 +164,7 @@ pub(crate) fn github_line(state: &GitHubState, place: Place, shown: usize) -> Op
                 GitHubLine::new(
                     "GitHub",
                     format!(
-                        "Connected as @{} · {count} {}",
+                        "Connected as @{} with {count} {}",
                         found.login,
                         if count == 1 {
                             "organization"
@@ -313,7 +313,7 @@ mod tests {
     fn setup_says_what_it_found() {
         let none =
             github_line(&connected(&[]), Place::Setup, 0).unwrap_or_else(|| panic!("a line"));
-        assert_eq!(none.title, "GitHub · @adamf");
+        assert_eq!(none.title, "GitHub (@adamf)");
         assert_eq!(
             none.status,
             "Kitling can’t see any of your organizations yet."
@@ -330,7 +330,7 @@ mod tests {
         let line = github_line(&connected(&["acme", "globex"]), Place::Settings, 0)
             .unwrap_or_else(|| panic!("a line"));
         assert_eq!(line.title, "GitHub");
-        assert_eq!(line.status, "Connected as @adamf · 2 organizations");
+        assert_eq!(line.status, "Connected as @adamf with 2 organizations");
         assert_eq!(line.tone, Tone::Success);
         assert_eq!(line.action, None, "Settings acts from the row's menu");
     }

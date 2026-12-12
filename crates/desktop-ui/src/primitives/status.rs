@@ -326,7 +326,7 @@ mod tests {
                     .child(ticking_busy_line(
                         "draft-status",
                         "Drafting",
-                        "Drafting · 0:24",
+                        "Drafting (0:24)",
                         cx,
                     ))
             }

@@ -228,7 +228,7 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     let finished = ok(status(&host, CLAUDE, &run_id, 50, None))?;
     assert_eq!(finished["state"], "done", "{finished}");
     assert_eq!(finished["finished"]["trials"], 4);
-    assert_eq!(finished["progress"], "trial 4 of 4 · Claude Code");
+    assert_eq!(finished["progress"], "trial 4 of 4 on Claude Code");
     // The times a tasks client reads (`createdAt`, `lastUpdatedAt`), in RFC 3339 UTC.
     let started_at = finished["started_at"].as_str().ok_or("started_at")?;
     let updated_at = finished["updated_at"].as_str().ok_or("updated_at")?;
@@ -570,7 +570,7 @@ fn a_run_is_found_from_another_session_and_only_its_starter_stops_it() -> TestRe
     // A new session as the same agent: the run is there, on its first trial.
     let going = ok(status(&host, CLAUDE, &run_id, 50, Some(0)))?;
     assert_eq!(going["state"], "running", "{going}");
-    assert_eq!(going["progress"], "trial 1 of 2 · Claude Code");
+    assert_eq!(going["progress"], "trial 1 of 2 on Claude Code");
     assert_eq!(going["started_by"], CLAUDE);
 
     let busy = send(&host, CODEX, Request::EvalStart(run_fields(None)));

@@ -85,7 +85,7 @@ impl ResourceEditorController {
         resource_route: Entity<ResourceRoute>,
         settings_route: Entity<SettingsRoute>,
         shell_state: Entity<ShellState>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let library_route = library.read(cx).library_route().clone();
@@ -128,6 +128,13 @@ impl ResourceEditorController {
         // The sheet's title and the Settings page header show Version history once earlier
         // versions load; neither observes the history, so the window redraws.
         subscriptions.push(cx.observe(&instruction_history, |_, _, cx| cx.refresh_windows()));
+        // An instruction file waits on a change still writing to it, such as its own save: it
+        // opens once the Library settles that change.
+        subscriptions.push(
+            cx.observe_in(&library_route, window, |this, _, window, cx| {
+                this.finish_harness_instruction_open(window, cx);
+            }),
+        );
         Self {
             state,
             creation: ResourceCreation::default(),

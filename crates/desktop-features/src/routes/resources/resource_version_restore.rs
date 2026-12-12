@@ -46,7 +46,7 @@ pub(crate) fn restore_notice(name: &str, after: AfterRestore, attempt_by: Option
         |agent| format!("Using {agent}'s version of {name}"),
     );
     match after {
-        AfterRestore::ResumeUpdates => format!("{done} · updates paused"),
+        AfterRestore::ResumeUpdates => format!("{done}, updates paused"),
         AfterRestore::Undo => done,
     }
 }
@@ -679,7 +679,7 @@ mod tests {
     fn the_restore_notice_says_whether_updates_paused() {
         assert_eq!(
             restore_notice("study", AfterRestore::ResumeUpdates, None),
-            "Restored study · updates paused"
+            "Restored study, updates paused"
         );
         assert_eq!(AfterRestore::ResumeUpdates.label(), "Resume updates");
         assert_eq!(

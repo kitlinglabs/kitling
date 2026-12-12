@@ -97,7 +97,7 @@ pub(crate) fn changes_body(project: &ProjectSummary) -> String {
     if more > 0 {
         lines.push(format!("and {more} more"));
     }
-    lines.join(" · ")
+    lines.join(", ")
 }
 
 /// What a Project adds, by kind: its tabs. It outlives the page it was read from, so the tabs
@@ -442,7 +442,7 @@ mod tests {
         );
         assert_eq!(
             changes_body(&project),
-            "deploy deleted · a changed · b changed · and 1 more"
+            "deploy deleted, a changed, b changed, and 1 more"
         );
     }
 

@@ -42,7 +42,7 @@ Kitling solves this without inserting itself between you and your tools:
 
 ## What you get
 
-- **Multi-harness delivery.** Full support (skills, agents, commands, instructions) for **Claude Code**, **Codex**, **Cursor**, **OpenCode**, **DeepSeek**, and **Pi**; skills delivery for **Gemini CLI**, **GitHub Copilot**, **Cline**, **Kiro**, and **Amp**; plus custom harnesses via **Settings › Harnesses › Add a harness** or user TOML specs.
+- **Multi-harness delivery.** Full support (skills, agents, commands, instructions) for **Claude Code**, **Codex**, **Cursor**, **OpenCode**, **DeepSeek**, **Pi**, and **omp**; skills delivery for **Gemini CLI**, **GitHub Copilot**, **Cline**, **Kiro**, and **Amp**; plus custom harnesses via **Settings › Harnesses › Add a harness** or user TOML specs.
 - **Follow sources & share with teams.** Install from local folders, git repositories pinned to a commit, marketplace plugins, or curated picks—and publish skills back into your team's git marketplace repository.
 - **Built-in safety gates.** Heuristic trust flags highlight scripts, hidden instructions, or lookalike names. Capability fields that grant tool permissions stay off until you explicitly approve them.
 - **Usage & cross-harness evals.** See what your skills cost in idle context tokens, which ones go unused, and run repeatable trigger and task evals across harnesses before accepting an edit or update.

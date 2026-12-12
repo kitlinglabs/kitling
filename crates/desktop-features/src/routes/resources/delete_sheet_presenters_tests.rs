@@ -240,7 +240,7 @@ fn harnesses_and_projects_are_named_and_counted() {
             .iter()
             .map(|row| row.detail.as_str())
             .collect::<Vec<_>>(),
-        ["Codex", "Claude Code · comfy-app", "Claude Code · web"]
+        ["Codex", "Claude Code in comfy-app", "Claude Code in web"]
     );
     assert_eq!(show_folders(folders.len()), "Show 3 folders");
 }
@@ -289,7 +289,7 @@ fn a_changed_copy_goes_to_the_trash() {
             .collect::<Vec<_>>(),
         [(
             "~/.codex/skills/code-review",
-            Some("Changed in Codex · goes to the Trash")
+            Some("Changed in Codex, goes to the Trash")
         )]
     );
     assert_eq!(folders.len(), 1, "the clean copy is still listed");

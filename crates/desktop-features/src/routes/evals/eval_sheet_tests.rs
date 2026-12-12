@@ -8,10 +8,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::eval_sheet::{
-    AfterSave, CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen,
-    READING, SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN,
-    draft_failed, drafting_line, drafting_note, files_line, passes_when_label, prompt_label,
-    read_failed, remove_label, save_failed, save_label, saving_makes, title,
+    AfterSave, CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen, READING,
+    SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN, draft_failed,
+    drafting_line, drafting_note, files_line, passes_when_label, prompt_label, read_failed,
+    remove_label, save_failed, save_label, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_presenters::tests::{case_id, model, resource, revision};
@@ -176,11 +176,11 @@ fn drafting_says_how_long_it_has_taken() {
     );
     assert_eq!(
         drafting_line(Duration::from_secs(24)),
-        "Drafting cases from SKILL.md · 0:24"
+        "Drafting cases from SKILL.md (0:24)"
     );
     assert_eq!(
         drafting_line(Duration::from_secs(72)),
-        "Drafting cases from SKILL.md · 1:12"
+        "Drafting cases from SKILL.md (1:12)"
     );
     assert_eq!(
         drafting_note(
@@ -244,7 +244,7 @@ fn reading_and_drafting_show_a_busy_line_and_no_save() {
     assert_eq!(sheet.phase, SheetPhase::Drafting);
     assert_eq!(
         sheet.busy(Duration::from_secs(24)).as_deref(),
-        Some("Drafting cases from SKILL.md · 0:24")
+        Some("Drafting cases from SKILL.md (0:24)")
     );
     assert_eq!(
         sheet
@@ -273,7 +273,7 @@ fn cases_written_while_drafting_stay_when_the_draft_arrives() {
     assert!(sheet.is_drafting(), "the draft goes on");
     assert_eq!(
         sheet.busy(Duration::from_secs(10)).as_deref(),
-        Some("Drafting cases from SKILL.md · 0:10")
+        Some("Drafting cases from SKILL.md (0:10)")
     );
     assert_eq!(
         sheet.drafting_note(
@@ -750,7 +750,7 @@ fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestA
         busy(cx),
         (
             announced.clone(),
-            Some("Drafting cases from SKILL.md · 0:24".to_owned())
+            Some("Drafting cases from SKILL.md (0:24)".to_owned())
         )
     );
     assert_eq!(
@@ -763,7 +763,7 @@ fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestA
         busy(cx),
         (
             announced,
-            Some("Drafting cases from SKILL.md · 1:12".to_owned())
+            Some("Drafting cases from SKILL.md (1:12)".to_owned())
         )
     );
     assert_eq!(

@@ -387,7 +387,7 @@ impl SourcesState {
     /// A Resource's row line about its source: "From plugin grepika" for a plugin member, then
     /// "Updates paused" or "Update available" when its updates wait, in words rather than a
     /// mark, or `update_check` instead when its update waits on its eval check ("Update waits:
-    /// checking · about 4 min"). `None` for a Resource that follows no source, or a git member
+    /// check paused"). `None` for a Resource that follows no source, or a git member
     /// following as usual.
     pub(crate) fn row_line(
         &self,
@@ -405,7 +405,7 @@ impl SourcesState {
             })
             .map(|marker| update_check.unwrap_or_else(|| marker.to_owned()));
         match (self.plugin_line(resource_id), marker) {
-            (Some(plugin), Some(marker)) => Some(format!("{plugin} · {marker}")),
+            (Some(plugin), Some(marker)) => Some(format!("{plugin}. {marker}")),
             (plugin, marker) => plugin.or(marker),
         }
     }
@@ -995,7 +995,7 @@ pub(crate) mod tests {
         plugin.members[0].updates = FollowState::Paused(PauseReason::Chosen);
         assert_eq!(
             line(&plugin).as_deref(),
-            Some("From plugin grepika · Updates paused")
+            Some("From plugin grepika. Updates paused")
         );
         plugin.members[0].updates = FollowState::Following;
         assert_eq!(line(&plugin).as_deref(), Some("From plugin grepika"));

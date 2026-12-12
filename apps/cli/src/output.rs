@@ -308,11 +308,11 @@ mod tests {
                 "agent_writes": "on",
                 "harnesses": [
                     { "id": "claude-code", "targets": [
-                        { "id": "t1", "label": "Claude Code · User", "scope": "user" },
-                        { "id": "t2", "label": "App · Claude Code", "scope": "project" }
+                        { "id": "t1", "label": "Claude Code (User)", "scope": "user" },
+                        { "id": "t2", "label": "Claude Code in App", "scope": "project" }
                     ] },
                     { "id": "codex", "targets": [
-                        { "id": "t3", "label": "Codex · User", "scope": "user" }
+                        { "id": "t3", "label": "Codex (User)", "scope": "user" }
                     ] }
                 ],
                 "running_operations": [
@@ -323,8 +323,8 @@ mod tests {
         );
         assert!(
             text.contains(
-                "harnesses           claude-code: Claude Code · User, App · Claude Code; codex: \
-                 Codex · User"
+                "harnesses           claude-code: Claude Code (User), Claude Code in App; codex: \
+                 Codex (User)"
             ),
             "{text}"
         );

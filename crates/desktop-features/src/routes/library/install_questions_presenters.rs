@@ -37,12 +37,16 @@ pub(crate) fn plugins_title(count: usize, first: Option<&str>) -> String {
 }
 
 pub(crate) fn add_subtitle(source: Option<&str>, plugins: usize, items: usize) -> String {
-    let mut parts: Vec<String> = source.map(visible_text).into_iter().collect();
-    if plugins > 0 {
-        parts.push(counted(plugins, "plugin", "plugins"));
+    let items = counted(items, "item", "items");
+    let counts = if plugins > 0 {
+        format!("{}, {items}", counted(plugins, "plugin", "plugins"))
+    } else {
+        items
+    };
+    match source {
+        Some(source) => format!("{}: {counts}", visible_text(source)),
+        None => counts,
     }
-    parts.push(counted(items, "item", "items"));
-    parts.join(" · ")
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -468,7 +472,7 @@ impl BatchQuestions {
             .count();
         let verb = if deciding == 1 { "has" } else { "have" };
         format!(
-            "{} · {deciding} {verb} something to decide",
+            "{}, {deciding} {verb} something to decide",
             counted(self.sections.len(), "plugin", "plugins")
         )
     }
@@ -819,11 +823,11 @@ mod tests {
         assert_eq!(add_title("grepika"), "Add grepika");
         assert_eq!(
             add_subtitle(Some("adamthewilliam/grepika"), 1, 14),
-            "adamthewilliam/grepika · 1 plugin · 14 items"
+            "adamthewilliam/grepika: 1 plugin, 14 items"
         );
         assert_eq!(
             add_subtitle(Some("acme/skills"), 0, 1),
-            "acme/skills · 1 item"
+            "acme/skills: 1 item"
         );
         assert_eq!(add_subtitle(None, 0, 3), "3 items");
     }

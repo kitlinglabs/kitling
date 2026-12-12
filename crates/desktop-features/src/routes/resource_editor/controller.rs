@@ -392,6 +392,15 @@ impl ResourceEditorController {
         {
             return;
         }
+        // The file cannot open for editing while a change to it is still writing: it stays
+        // pending, and the Library settling that change opens it.
+        if self
+            .library_route
+            .read(cx)
+            .resource_mutation_pending(&resource_id)
+        {
+            return;
+        }
         let Some(context) = self.global_instruction_context(&resource_id, Some(harness), cx) else {
             return;
         };

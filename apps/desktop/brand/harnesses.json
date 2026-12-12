@@ -111,6 +111,22 @@
       }
     },
     {
+      "id": "omp",
+      "name": "omp",
+      "installUrl": "https://omp.sh/docs/install",
+      "kinds": [
+        "skill",
+        "agent",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/omp.svg",
+        "monochrome": true
+      }
+    },
+    {
       "id": "gemini",
       "name": "Gemini CLI",
       "installUrl": "https://geminicli.com/docs/get-started/installation/",

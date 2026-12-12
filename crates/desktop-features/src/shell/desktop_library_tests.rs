@@ -1728,7 +1728,7 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
         assert!(!rendered("resource-follow-banner-use-update", cx));
         assert_eq!(
             rendered_label("resource-versions-fact", cx),
-            "2 versions · changed just now"
+            "2 versions, changed just now"
         );
         cx.update(|window, _| {
             assert!(
@@ -1834,7 +1834,7 @@ fn an_update_the_banner_offers_is_not_repeated_on_the_source_line(cx: &mut gpui:
         assert!(!rendered("resource-follow-banner", cx));
         assert_eq!(
             rendered_label("resource-source-line", cx),
-            "acme/skills · Update available"
+            "acme/skills: Update available"
         );
         assert!(rendered("resource-source-line-action", cx));
         Ok(())

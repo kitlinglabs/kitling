@@ -112,7 +112,7 @@ pub(crate) enum ResourceDetailEvent {
     ),
     /// More actions → Add eval or Edit eval: the Skill's eval sheet on the Evals page.
     OpenEvalSheet,
-    /// The body's "Title appears twice · Remove one": remove the repeated opening title.
+    /// The body's "Title appears twice" with Remove one: remove the repeated opening title.
     RemoveDuplicateTitle,
     /// A moved plugin's source line: open Discover on its marketplace to install it again.
     OpenMarketplace,
@@ -663,8 +663,8 @@ impl ResourceDetailView {
             ),
             permissions: crate::routes::resources::resource_presenters::permissions_fact(&detail),
             permissions_unreadable: detail.permissions_unreadable,
-            off_line: off_fact(&detail).map(|line| facts::OffLine {
-                text: line.into(),
+            off_line: off_fact(&detail).map(|reason| facts::OffLine {
+                reason: reason.into(),
                 busy: mutation_pending,
             }),
             excluded_targets: derived.excluded_targets,
@@ -1037,7 +1037,7 @@ fn render_unsaved_row(compact: bool, cx: &Context<ResourceDetailView>) -> impl I
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .child(div().size_2().rounded_full().bg(cx.theme().warning))
-            .child("Unsaved edits · not in your harnesses yet"),
+            .child("Unsaved edits, not in your harnesses yet"),
     )
 }
 
@@ -1548,13 +1548,13 @@ fn excluded_target_labels(detail: &engine::read_models::ResourceDetail) -> Vec<S
 }
 
 #[path = "resource_detail_body.rs"]
-mod body;
+pub(crate) mod body;
 #[path = "resource_detail_description.rs"]
 mod description;
 #[path = "resource_detail_facts.rs"]
-mod facts;
+pub(crate) mod facts;
 #[path = "resource_detail_header.rs"]
-mod header;
+pub(crate) mod header;
 
 #[cfg(test)]
 mod detail_derivations_tests {

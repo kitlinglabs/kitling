@@ -1,0 +1,133 @@
+# omp (oh-my-pi, a fork of Pi): PI_CODING_AGENT_DIR (default ~/.omp/agent) plus shared user
+# Skills in ~/.agents. Checked 2026-12-12 against omp 19.4.7 and its source
+# (github.com/can1357/oh-my-pi, packages/coding-agent). Named profiles (OMP_PROFILE, `--profile`,
+# ~/.omp/profiles/<name>/agent) and a renamed ~/.omp (PI_CONFIG_DIR) are not followed. RULES.md,
+# SYSTEM.md, rules/, extensions, themes, config.yml and mcp.json are not managed; agent.db holds
+# credentials and is never read: discovery only reads the layout paths below. managed-skills/
+# (omp's auto-learned Skills) sits outside skills/ and is never scanned.
+id = "omp"
+name = "omp"
+install_url = "https://omp.sh/docs/install"
+kinds = ["skill", "agent", "command", "instruction"]
+skill_command = "/skill:{slug}"
+
+# omp honours Pi's variable. Kitling follows it for both, so with it set Pi and omp resolve one
+# folder, as the two harnesses themselves do: inventory gives each install path to one Target
+# (Pi's, first in built-in order) and omp keeps only its Agents, while both read every copy.
+# omp exports the variable to every process it starts, so a `kitling` run from inside omp
+# resolves Pi's folder to omp's too.
+[roots.config]
+env = "PI_CODING_AGENT_DIR"
+default = ["~/.omp/agent"]
+
+[roots.shared_agents]
+default = ["~/.agents"]
+
+[user]
+discover = [{ root = "config" }, { root = "shared_agents", require_dir = true }]
+watch = [{ root = "config" }, { root = "shared_agents", when_primary_dir = true }]
+layouts = [{ root = "shared_agents", layout = "user-shared" }]
+default_layout = "user"
+
+# Skills install to omp's own skills folder, as Pi's do: ~/.agents/skills is Codex's, and two
+# Targets never write one folder. Codex's copies there are rendered with omp's fields too
+# (codex.toml `user_readers`). ~/.agent (singular), which omp also reads, is not discovered.
+[[user.targets]]
+identity = "user"
+root = "config"
+
+# omp reads the nearest .omp/ plus .agents/skills, .claude/skills and .opencode/skills in a
+# Project; Claude Code, Codex and OpenCode name it among their `project_readers`. Their command
+# folders, which omp reads too, are not discovered for omp.
+[project]
+config_dirs = [".omp", ".agents"]
+removal_roots = [".omp", ".agents"]
+layouts = [{ layout = "project" }]
+
+# omp finds a Skill only directly inside a skills folder (`skills/<name>/SKILL.md`), never
+# deeper. Kitling's direct-child walk still lists a top-level *.md there, which omp ignores.
+# Only the global AGENTS.md is an Instruction; Projects carry none. Commands are prompt
+# templates (prompts/, Pi's surface): commands/ takes the same files with only extras Kitling
+# never writes (`argument-hint`, `side`), so it is not discovered.
+[layouts.user]
+agents = "agents"
+commands = "prompts"
+scan_agents = true
+scan_commands = true
+agent_format = "omp-agent-markdown"
+command_format = "omp-prompt-markdown"
+instruction_roots = ["."]
+instruction_files = ["AGENTS.md"]
+direct_child_skills = true
+
+[layouts.user-shared]
+direct_child_skills = true
+
+[layouts.project]
+base = ".omp"
+skills = ".omp/skills"
+additional_skills = [".agents/skills", ".claude/skills", ".opencode/skills"]
+agents = ".omp/agents"
+commands = ".omp/prompts"
+scan_agents = true
+scan_commands = true
+agent_format = "omp-agent-markdown"
+command_format = "omp-prompt-markdown"
+direct_child_skills = true
+
+[skill]
+paths = { user = "skills/{slug}", project = ".omp/skills/{slug}" }
+
+# omp's task agents need `name` and `description`; with no `model`, `tools` or `spawns` an agent
+# runs on omp's default subagent model with every built-in tool and spawns nothing.
+[agent]
+codec = "markdown-frontmatter"
+native_format = "omp-agent-markdown"
+media_type = "text/markdown"
+paths = { user = "agents/{slug}.md", project = ".omp/agents/{slug}.md" }
+fields = [
+    { key = "name", value = "{slug}" },
+    { key = "description", value = "{description}" },
+]
+body = "{instructions}"
+mapped_compatibility = "mapped"
+mapped_note = "Mapped to omp's agent Markdown format; review tool and model fields."
+capability_fields = ["tools", "spawns"]
+
+# Prompt templates take Claude Code's `$ARGUMENTS` as well as `$1`, `$@` and Jinja `{{ args }}`.
+# Their own format, not Pi's: Pi would read omp's Jinja as text.
+[command]
+codec = "markdown-frontmatter"
+native_format = "omp-prompt-markdown"
+compatibility = "exact"
+user = { path = "prompts/{slug}.md", note = "Rendered as a native omp prompt template." }
+project = { path = ".omp/prompts/{slug}.md", note = "Rendered as a native omp prompt template." }
+fields = [{ key = "description", value = "{description}" }]
+body = "{content}"
+
+# omp loads AGENTS.md here; ~/.agents/AGENTS.md is a fallback Kitling neither reads nor writes.
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+
+[invocation.model]
+key = "disable-model-invocation"
+denied = "true"
+
+# Pi's session files, with a title record first and a folder beside each session for its
+# artifacts and subagents' sessions, which are not read. Sessions follow PI_CODING_AGENT_DIR;
+# ones moved under $XDG_DATA_HOME/omp (`omp config init-xdg`) are not read.
+[[usage]]
+source_id = "sessions-jsonl-v1"
+root = "config"
+path = "sessions"
+parser = "pi-sessions-jsonl"
+
+# No headless eval trials: omp keeps its login in agent.db, a live SQLite database sealed with a
+# key in the OS keychain, so a trial home can neither link it safely nor sign in without it.
+
+# Marketplaces (read 2026-12-12 in omp's docs, not installed by hand): omp adds Claude Code's
+# `.claude-plugin/` marketplaces (`/marketplace add`) and installs Skills from its own registry
+# (`omp skill install`); Kitling writes nothing omp-specific when it publishes.
+
+[detect]
+commands = ["omp"]

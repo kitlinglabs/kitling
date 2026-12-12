@@ -104,13 +104,13 @@ use crate::presenters::counted;
 pub(crate) fn diagnostics_lines(diagnostics: &Diagnostics) -> Vec<String> {
     let mut kitling = format!("Kitling {} ({})", diagnostics.version, diagnostics.arch);
     if let Some(macos) = &diagnostics.macos {
-        let _ = write!(kitling, " · macOS {macos}");
+        let _ = write!(kitling, ", macOS {macos}");
     }
     let mut library = format!("Library schema {}", diagnostics.schema);
     if let Some((resources, projects)) = diagnostics.counts {
         let _ = write!(
             library,
-            " · {} · {}",
+            ", {}, {}",
             counted(resources, "resource", "resources"),
             counted(projects, "project", "projects")
         );
@@ -277,8 +277,8 @@ mod tests {
         assert_eq!(
             diagnostics_lines(&diagnostics()),
             [
-                "Kitling 0.2.0 (arm64) · macOS 26.1",
-                "Library schema 31 · 11 resources · 2 projects",
+                "Kitling 0.2.0 (arm64), macOS 26.1",
+                "Library schema 31, 11 resources, 2 projects",
                 "AI harnesses: Claude Code 2.1.330, Codex",
                 "Last error: Couldn't read Codex's folder (~/.codex)",
             ]
@@ -305,7 +305,7 @@ mod tests {
             diagnostics_lines(&unknown),
             [
                 "Kitling 0.2.0 (arm64)",
-                "Library schema 31 · 1 resource · 1 project",
+                "Library schema 31, 1 resource, 1 project",
                 "AI harnesses: none",
             ]
         );

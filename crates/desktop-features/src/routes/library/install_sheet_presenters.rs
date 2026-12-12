@@ -6,7 +6,7 @@ use super::install_sheet::{SheetSource, SheetSubject};
 use domain::trust::{TrustFlag, visible_text};
 use engine::install_preview::{
     CLEAN_PREVIEW_NOTE, FLAGS_ARE_HINTS, InstallDecision, InstallPreview, InstallRefusal,
-    NO_LICENCE, NOTHING_TO_INSTALL, PermissionsAsk, PreviewFile,
+    NO_LICENCE, NOTHING_TO_INSTALL, Permission, PermissionsAsk, PreviewFile,
 };
 
 pub(crate) const INSTALL_CONFIRM: &str = "Install";
@@ -305,9 +305,13 @@ pub(crate) fn decision_heading(decision: &InstallDecision) -> String {
 }
 
 pub(crate) fn permission_sentence(ask: &PermissionsAsk) -> String {
-    let PermissionsAsk::Fields(fields) = ask else {
-        return "Its permissions can't be read".to_owned();
-    };
+    match ask {
+        PermissionsAsk::Fields(fields) => permission_sentences(fields).join(". "),
+        PermissionsAsk::Unreadable => "Its permissions can't be read".to_owned(),
+    }
+}
+
+fn permission_sentences(fields: &[Permission]) -> Vec<String> {
     let mut sentences = Vec::new();
     for permission in fields {
         let value = visible_text(&permission.value);
@@ -325,7 +329,7 @@ pub(crate) fn permission_sentence(ask: &PermissionsAsk) -> String {
             sentences.push(sentence);
         }
     }
-    sentences.join(" · ")
+    sentences
 }
 
 fn permission_summary(field: &str) -> &'static str {
@@ -344,27 +348,27 @@ fn permission_summary(field: &str) -> &'static str {
 pub(crate) const MAX_LABEL_WORDS: usize = 8;
 
 pub(crate) fn permission_label(file: Option<&str>, ask: &PermissionsAsk) -> String {
-    let words = |text: &str| text.split_whitespace().filter(|word| *word != "·").count();
-    let prefix = file.map(|file| format!("{} · ", visible_text(file)));
+    let PermissionsAsk::Fields(fields) = ask else {
+        return permission_sentence(ask);
+    };
+    let words = |text: &str| text.split_whitespace().count();
+    let prefix = file.map(|file| format!("{}: ", visible_text(file)));
     let budget = MAX_LABEL_WORDS - usize::from(prefix.is_some());
-    let full = permission_sentence(ask);
+    let sentences = permission_sentences(fields);
+    let full = sentences.join(". ");
     let label = if words(&full) <= budget {
         full
     } else {
-        let PermissionsAsk::Fields(fields) = ask else {
-            return full;
-        };
-        let parts = full.split(" · ").collect::<Vec<_>>();
-        let more = parts.len().saturating_sub(1);
-        let suffix_words = if more > 0 { 2 } else { 0 };
-        let first = parts.first().copied().unwrap_or_default();
+        let more = sentences.len().saturating_sub(1);
+        let suffix_words = if more > 0 { 3 } else { 0 };
+        let first = sentences.first().map_or("", String::as_str);
         let lead = if words(first) + suffix_words <= budget {
             first.to_owned()
         } else {
             permission_summary(fields.first().map_or("", |field| field.field.as_str())).to_owned()
         };
         if more > 0 {
-            format!("{lead} · {more} more")
+            format!("{lead} and {more} more")
         } else {
             lead
         }
@@ -384,7 +388,7 @@ pub(crate) fn details_label(preview: &InstallPreview, open: bool) -> String {
     match preview.flags.len() {
         0 => verb.to_owned(),
         flags => format!(
-            "{verb} · {}",
+            "{verb} ({})",
             crate::presenters::counted(flags, "flag", "flags")
         ),
     }
@@ -395,20 +399,22 @@ pub(crate) fn flag_line(flag: &TrustFlag) -> String {
     let detail = flag
         .detail
         .as_deref()
-        .map_or_default(|detail| format!(" · {}", visible_text(detail)));
+        .map_or_default(|detail| format!(": {}", visible_text(detail)));
     format!(
-        "{} · {}{line}{detail}",
+        "{} ({}{line}){detail}",
         flag.kind.label(),
         visible_text(&flag.path)
     )
 }
 
 pub(crate) fn file_line(file: &PreviewFile) -> String {
-    let mut line = format!("{} · {}", visible_text(&file.path), byte_count(file.size));
+    let size = byte_count(file.size);
+    let path = visible_text(&file.path);
     if file.executable {
-        line.push_str(" · Executable");
+        format!("{path} ({size}, executable)")
+    } else {
+        format!("{path} ({size})")
     }
-    line
 }
 
 fn byte_count(size: u64) -> String {
@@ -426,9 +432,9 @@ pub(crate) fn honesty_line(preview: &InstallPreview) -> String {
         .as_deref()
         .map_or_else(|| NO_LICENCE.to_owned(), visible_text);
     if preview.flags.is_empty() {
-        format!("{licence} · {CLEAN_PREVIEW_NOTE}")
+        format!("{licence}. {CLEAN_PREVIEW_NOTE}")
     } else {
-        format!("{licence} · {FLAGS_ARE_HINTS}")
+        format!("{licence}. {FLAGS_ARE_HINTS}")
     }
 }
 

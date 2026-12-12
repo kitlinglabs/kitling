@@ -10,9 +10,7 @@
 
 use std::time::Duration;
 
-use domain::eval_suite::{
-    CaseFixture, CaseKind, EvalSuite, Grader, TriggerExpectation,
-};
+use domain::eval_suite::{CaseFixture, CaseKind, EvalSuite, Grader, TriggerExpectation};
 use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use domain::harness::HarnessId;
 use runtime::harness_catalog::display_name;
@@ -51,7 +49,7 @@ pub(super) fn drafting_line(elapsed: Duration) -> String {
     }
     let seconds = elapsed.as_secs();
     format!(
-        "Drafting cases from SKILL.md · {}:{:02}",
+        "Drafting cases from SKILL.md ({}:{:02})",
         seconds / 60,
         seconds % 60
     )
@@ -638,4 +636,3 @@ impl SheetModel {
         section.label(self.cases.filled(section))
     }
 }
-

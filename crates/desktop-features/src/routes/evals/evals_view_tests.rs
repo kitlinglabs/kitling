@@ -559,11 +559,11 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
         );
         assert_eq!(
             rendered_node(window, "evals-run-stopped-counts").label(),
-            Some("Triggers 5 of 6 so far · Task 1 of 1 so far")
+            Some("Triggers 5 of 6 so far, Task 1 of 1 so far")
         );
         rendered_node(window, "evals-finish-run")
     });
-    assert_eq!(finish.label(), Some("Finish run · 6 trials"));
+    assert_eq!(finish.label(), Some("Finish run (6 trials)"));
     click("evals-finish-run", cx);
     settle(cx);
     assert!(

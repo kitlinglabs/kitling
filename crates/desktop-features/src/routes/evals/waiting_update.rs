@@ -1,5 +1,5 @@
 //! What Evals says of a skill's update that waits on its before-update check, where the Library
-//! shows the skill: the list row ("Update waits: checking · about 4
+//! shows the skill: the list row ("Update waits: checking, about 4
 //! min") and the details' card ("Update to v6 waits for its check", what the check runs and how
 //! long is left). A check that passes applies the update as any update would, with no notice;
 //! one that finds it worse, too close to call, or couldn't finish holds it for the person.
@@ -100,7 +100,7 @@ pub(crate) fn library_row(
             }) => "Update waits: check paused".to_owned(),
             Some(run) => run.left(now_ms).map_or_else(
                 || "Update waits: checking".to_owned(),
-                |left| format!("Update waits: checking · about {}", short_time(left)),
+                |left| format!("Update waits: checking, about {}", short_time(left)),
             ),
             None if waiting.check_stopped => "Update waits: check stopped".to_owned(),
             None => "Update waits: checking".to_owned(),

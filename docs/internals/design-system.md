@@ -25,6 +25,7 @@ When changing tokens or primitives:
 - **Sentence case** for labels, buttons, in-window menus, and headings (only the native macOS menu bar and status-bar menu use Title Case); keep proper names, acronyms, and user-authored resource names verbatim.
 - Use plain verbs (`add`, `check`, `open`, `fix`, `use`). Foreground the selected harness, scope, health, affected files, and next action.
 - Use ellipses (`…`) only for truncated text—never in action labels, placeholders, status lines, or more-options controls.
+- Join pieces of text with words or punctuation (commas, parentheses, a colon, a new sentence), never with a middle dot or bullet glyph (`·`, `•`). Lists render one item per line, without bullet glyphs.
 
 ## Logo system
 

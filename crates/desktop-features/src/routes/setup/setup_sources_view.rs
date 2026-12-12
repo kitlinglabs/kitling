@@ -722,7 +722,7 @@ impl SetupSourcesView {
                 .items_baseline()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!("@{} ·", visible_text(&found.login)))
+                .child(format!("@{}", visible_text(&found.login)))
                 .child(
                     app_button("setup-choose-organizations", ButtonRole::Neutral)
                         .label(CHOOSE_ORGANIZATIONS)

@@ -41,7 +41,7 @@ pub(crate) fn publication_line(state: PublicationState, name: &str) -> Publicati
     let (text, flagged, action) = match state {
         // The next step is the user's commit and push, in the clone Show in Finder opens.
         PublicationState::WaitingToCommit => (
-            format!("{name} · waiting for you to commit"),
+            format!("{name} is waiting for you to commit"),
             false,
             Some(PublicationAction::ShowInFinder),
         ),
@@ -269,7 +269,7 @@ mod tests {
         let cases = [
             (
                 PublicationState::WaitingToCommit,
-                "team-plugins · waiting for you to commit",
+                "team-plugins is waiting for you to commit",
                 false,
                 Some(PublicationAction::ShowInFinder),
             ),

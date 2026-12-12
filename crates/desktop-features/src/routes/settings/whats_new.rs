@@ -149,12 +149,6 @@ fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElemen
                                 .items_start()
                                 .gap_2()
                                 .text_sm()
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("•"),
-                                )
                                 .child(div().flex_1().min_w_0().child(*line))
                         }),
                 ),

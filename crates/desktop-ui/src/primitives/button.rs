@@ -99,7 +99,7 @@ fn sidebar_button_variant(foreground: Hsla, cx: &App) -> ButtonCustomVariant {
 ///
 /// Transparent at rest, the toolbar's neutral fill on hover, when its words turn to the
 /// foreground. For quiet prompts such as "Add tag…"; a fact's value that opens something
-/// ("2 versions · changed 2m ago ›") is a [`quiet_open_button`].
+/// ("2 versions, changed 2m ago ›") is a [`quiet_open_button`].
 pub fn quiet_button(id: impl Into<ElementId>, cx: &App) -> Button {
     compact(id).custom(quiet_variant(cx))
 }
@@ -138,7 +138,7 @@ pub fn disclosure_button(
 
 /// A quiet button that goes to another place in the app, with a trailing chevron.
 ///
-/// For a fact's value that opens something ("2 versions · changed 2m ago") and a count that
+/// For a fact's value that opens something ("2 versions, changed 2m ago") and a count that
 /// opens what it counts. A web page is an [`external_link`].
 pub fn quiet_open_button(
     id: impl Into<ElementId>,

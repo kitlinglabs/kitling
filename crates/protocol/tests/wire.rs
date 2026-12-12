@@ -945,7 +945,7 @@ fn golden_install_preview_response() -> TestResult {
         targets: vec![PreviewTarget {
             target_id: "cursor:user:user".to_owned(),
             harness: domain::harness::HarnessId::Cursor,
-            label: "Cursor · User".to_owned(),
+            label: "Cursor (User)".to_owned(),
             reads_folder_of: None,
         }],
         project_name: None,

@@ -430,7 +430,7 @@ fn a_project_shared_folder_that_links_out_is_refused_before_writing()
         id: test_id("cursor:project:project-1"),
         harness: HarnessId::Cursor,
         scope: Scope::Project,
-        label: "Project · Cursor".to_owned(),
+        label: "Cursor in Project".to_owned(),
         root_path: root.clone(),
         install_roots: domain::installation::ResourceInstallRoots {
             skill: Some(root),

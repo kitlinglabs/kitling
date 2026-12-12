@@ -67,7 +67,7 @@ agent_format = "codex-agent-toml"
 command_format = "codex-prompt-markdown"
 agent_extension = "toml"
 
-# Cursor, DeepSeek and Pi also read ~/.agents/skills, and so do the skills-only Gemini CLI,
+# Cursor, DeepSeek, Pi and omp also read ~/.agents/skills, and so do the skills-only Gemini CLI,
 # GitHub Copilot and Amp. A user Skill written there carries their
 # invocation fields in SKILL.md (`disable-model-invocation`) as well as Codex's own in
 # agents/openai.yaml; Codex ignores SKILL.md keys it does not know. While Codex is set up it is
@@ -75,8 +75,8 @@ agent_extension = "toml"
 [skill]
 paths = { user = ".agents/skills/{slug}", project = ".agents/skills/{slug}" }
 description_limit = 1024
-user_readers = ["cursor", "deepseek", "pi", "gemini", "copilot", "amp"]
-project_readers = ["cursor", "deepseek", "pi", "gemini", "copilot", "antigravity"]
+user_readers = ["cursor", "deepseek", "pi", "omp", "gemini", "copilot", "amp"]
+project_readers = ["cursor", "deepseek", "pi", "omp", "gemini", "copilot", "antigravity"]
 capability_files = [{ path = "agents/openai.yaml", keys = ["dependencies"] }]
 
 [[skill.supplemental]]

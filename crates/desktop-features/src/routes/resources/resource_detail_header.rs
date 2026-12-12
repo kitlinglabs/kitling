@@ -336,7 +336,7 @@ fn wide_header(
 /// The panel's header row, shared by the details and the views shown in their place (Version
 /// history), so they keep one height, padding, and left edge: `leading` in the kind tile's
 /// slot, then `title`. The caller adds the controls on the right.
-pub(super) fn panel_header(
+pub(crate) fn panel_header(
     id: &'static str,
     leading: AnyElement,
     title: AnyElement,
@@ -378,7 +378,7 @@ pub(super) fn panel_header(
 
 /// The panel's title: the Resource's name as a level 2 heading (the panel is a section of the
 /// Resources page), in the details' title style.
-pub(super) fn panel_title(
+pub(crate) fn panel_title(
     id: &'static str,
     text: SharedString,
 ) -> gpui_base::ObservedElement<Stateful<Div>> {
@@ -394,7 +394,7 @@ pub(super) fn panel_title(
 
 /// How far an icon button's glyph sits in from the button's edge. The last control moves out by
 /// this much, so its glyph, not its empty box, ends at the gutter.
-pub(super) const CONTROL_GLYPH_INSET: f32 = 9.;
+pub(crate) const CONTROL_GLYPH_INSET: f32 = 9.;
 
 /// Close details, at the right end of the panel's header.
 pub(super) fn close_button(view: &WeakEntity<ResourceDetailView>, cx: &App) -> AnyElement {

@@ -125,7 +125,7 @@ impl SidebarHarnesses {
         if self.missing.is_empty() {
             count.into()
         } else {
-            format!("{count} · {} missing", self.missing.len()).into()
+            format!("{count}, {} missing", self.missing.len()).into()
         }
     }
 
@@ -919,14 +919,14 @@ mod tests {
         assert!(!two.needs_attention());
 
         let missing = harnesses(&[HarnessId::ClaudeCode], &[HarnessId::Cursor], true);
-        assert_eq!(missing.label().as_ref(), "1 harness · 1 missing");
+        assert_eq!(missing.label().as_ref(), "1 harness, 1 missing");
         assert_eq!(
             missing.tooltip().as_ref(),
             "Cursor is turned on but isn’t on this Mac. Open Harnesses to turn it off."
         );
         assert_eq!(
             missing.accessible_label().as_ref(),
-            "1 harness · 1 missing. Cursor is turned on but isn’t on this Mac. Open Harnesses \
+            "1 harness, 1 missing. Cursor is turned on but isn’t on this Mac. Open Harnesses \
              to turn it off."
         );
         assert!(missing.needs_attention());

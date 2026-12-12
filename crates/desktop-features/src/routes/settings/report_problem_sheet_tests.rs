@@ -96,7 +96,7 @@ fn the_report_carries_redacted_logs_only_while_included(cx: &mut TestAppContext)
         let sheet = sheet.read(cx);
         (sheet.diagnostics_lines(), sheet.report(cx))
     });
-    assert!(lines[0].ends_with("· macOS 26.1"), "{lines:?}");
+    assert!(lines[0].ends_with(", macOS 26.1"), "{lines:?}");
     assert_eq!(
         lines.last().map(String::as_str),
         Some("Last warning: failed to read: permission denied at ~/.codex")

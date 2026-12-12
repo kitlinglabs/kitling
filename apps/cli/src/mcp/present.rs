@@ -174,6 +174,8 @@ fn content_format(kind: Option<&str>, format: RepresentationFormat) -> &'static 
         | RepresentationFormat::OpenCodeCommandMarkdown
         | RepresentationFormat::PiPromptMarkdown
         | RepresentationFormat::AntigravityAgentMarkdown
+        | RepresentationFormat::OmpAgentMarkdown
+        | RepresentationFormat::OmpPromptMarkdown
         | RepresentationFormat::KitlingContent
         | RepresentationFormat::KitlingMarkdown
         | RepresentationFormat::PortableMarkdown => "markdown",

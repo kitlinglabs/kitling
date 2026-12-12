@@ -7,12 +7,13 @@
 = 69dbcf1a3f0676d4e769e4b0 static/deepseek
 = acec5cccaca14e06c016a45c static/pi
 = e940ec5aec25e8a2704e489f static/antigravity
+= 80ff2bb03e634ee8b3440a72 static/omp
 = 3d0d6e0e330681555eb20648 static/gemini
 = aab82b3837f8c6812dc36ff8 static/copilot
 = 444e4f7ef0c6999c0becd2fd static/cline
 = d3a7e3be17f97b6ca865d32d static/kiro
 = cf5b35e82fa1b64e9704d974 static/amp
-= c5b0e08b15ca2cf949b7a751 env-empty
+= 957d1dd35e0b71a27e655e38 env-empty
 = 2b1d58160c0ff127c3275db2 env-empty/claude-code
 = 1bd725985edef22f5c649176 env-empty/codex
 = b97db4c8d38d40fdc5c6c784 env-empty/cursor
@@ -20,13 +21,14 @@
 = 03f6c094c246010b5b9ae894 env-empty/deepseek
 = 5a42d65d6c3b8ad4ffd0ba8b env-empty/pi
 = 91e84431e869be2855b7bc70 env-empty/antigravity
+= 31205c743c31f9701aae805a env-empty/omp
 = d8fc0e996094da0476d5d10b env-empty/gemini
 = fa03d6d82d355f539f83ff33 env-empty/copilot
 = 01490014059228e46cb04dd1 env-empty/cline
 = f7ff171edceb37de87b895eb env-empty/kiro
 = 154922a2ffe1ed6ac8c70207 env-empty/amp
 = e3b0c44298fc1c149afbf4c8 env-empty/candidates
-= e2a9fef33444d1fcad380fd0 env-populated
+= f665446ed0f8dda2d9db351a env-populated
 = 495930129fa1e7c6c0880370 env-populated/claude-code
 = 967dc84ee10685afae890358 env-populated/codex
 = 8c3e48eaead292ab11779525 env-populated/cursor
@@ -34,13 +36,14 @@
 = 7ff0649204ec57a79cb46bb5 env-populated/deepseek
 = a3fd5d9d42c979d3c9e3211d env-populated/pi
 = 514d6e244ab6cf41a07d7eae env-populated/antigravity
+= 2cbcbda91dcb4b33e68cd96c env-populated/omp
 = d8fc0e996094da0476d5d10b env-populated/gemini
 = fa03d6d82d355f539f83ff33 env-populated/copilot
 = 01490014059228e46cb04dd1 env-populated/cline
 = f7ff171edceb37de87b895eb env-populated/kiro
 = 154922a2ffe1ed6ac8c70207 env-populated/amp
-= 259f2c5cd810da28ff8dc74e env-populated/candidates
-= f4d0bfdb357460ae74196720 env-overrides
+= 42e5c1433f7ed2f3e7dd1d6c env-populated/candidates
+= c127dc1694f128edf3787cec env-overrides
 = 0d8e732f98ddc9f753aeebd9 env-overrides/claude-code
 = 07e39037012847cadb12b1aa env-overrides/codex
 = 8c3e48eaead292ab11779525 env-overrides/cursor
@@ -48,12 +51,13 @@
 = b0cdb79e35e2678b66c59b96 env-overrides/deepseek
 = c0c6562cb1f378c15f031a9d env-overrides/pi
 = 514d6e244ab6cf41a07d7eae env-overrides/antigravity
+= 2cbcbda91dcb4b33e68cd96c env-overrides/omp
 = d8fc0e996094da0476d5d10b env-overrides/gemini
 = fa03d6d82d355f539f83ff33 env-overrides/copilot
 = 01490014059228e46cb04dd1 env-overrides/cline
 = f7ff171edceb37de87b895eb env-overrides/kiro
 = 154922a2ffe1ed6ac8c70207 env-overrides/amp
-= 9970dcb4dea2608ba10138d0 env-overrides/candidates
+= 6fdfb449aaa3591f48767075 env-overrides/candidates
 + skill-plain/m1-inherit/claude-code
     render User
       root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
@@ -247,6 +251,33 @@
         |
         |Review the diff.
         |
++ skill-plain/m1-inherit/omp
+    render User
+      root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.omp/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
 + skill-plain/m1-inherit/gemini
     render User
       root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
@@ -406,6 +437,7 @@
 = 5a11845bc4190df2064929c7 skill-plain/m1-allow/deepseek
 = 7cea20e91cd2605c4ff00288 skill-plain/m1-allow/pi
 = 4381710c02cec3eb4e69cf62 skill-plain/m1-allow/antigravity
+= cdbbd2dadd23b4909119bfd0 skill-plain/m1-allow/omp
 = 4252776005a6389e5de2a22d skill-plain/m1-allow/gemini
 = 20927d701954b28b8d446839 skill-plain/m1-allow/copilot
 = ebedcf2a449d375682bccf8a skill-plain/m1-allow/cline
@@ -423,6 +455,7 @@
 = 3b0536a99ca053831d3493a3 skill-plain/m1-deny/deepseek
 = 7cea20e91cd2605c4ff00288 skill-plain/m1-deny/pi
 = 4381710c02cec3eb4e69cf62 skill-plain/m1-deny/antigravity
+= cdbbd2dadd23b4909119bfd0 skill-plain/m1-deny/omp
 = 4252776005a6389e5de2a22d skill-plain/m1-deny/gemini
 = 20927d701954b28b8d446839 skill-plain/m1-deny/copilot
 = ebedcf2a449d375682bccf8a skill-plain/m1-deny/cline
@@ -436,10 +469,11 @@
 = fbfb3410b49ca6c10c8b440d skill-plain/m0-inherit/claude-code
 = 31918c1fcc862d4c95b76b32 skill-plain/m0-inherit/codex
 = 7ec7015e3429f043b0536479 skill-plain/m0-inherit/cursor
-= 78c8bb90539901eeae57767d skill-plain/m0-inherit/opencode
+= 7fb6988ca7372c7e0e86ab3f skill-plain/m0-inherit/opencode
 = 31e930950c3a3fdf1168aa76 skill-plain/m0-inherit/deepseek
 = 63e7b83423352656033aa762 skill-plain/m0-inherit/pi
 = a1f653fbc6d868bc83f475a7 skill-plain/m0-inherit/antigravity
+= 1fc208fa8b85cdccad56426f skill-plain/m0-inherit/omp
 = 6d5092b4cb047be5ffb28a79 skill-plain/m0-inherit/gemini
 = b38557ef12b5cbb7d08e10c0 skill-plain/m0-inherit/copilot
 = fe2a2fef811e7f18826ee4a8 skill-plain/m0-inherit/cline
@@ -453,10 +487,11 @@
 = 92b664a1140ca462f9a46d8a skill-plain/m0-allow/claude-code
 = 462e9db4f194686ed62f46cb skill-plain/m0-allow/codex
 = 7f41cb61c342ab1aaf492084 skill-plain/m0-allow/cursor
-= 0360a233d957a4c8b1a54e12 skill-plain/m0-allow/opencode
+= 9df65d50623dfe304ed8947a skill-plain/m0-allow/opencode
 = 0d8fddbc08d911183402fc57 skill-plain/m0-allow/deepseek
 = 0963259fc8372580ee0da486 skill-plain/m0-allow/pi
 = 4381710c02cec3eb4e69cf62 skill-plain/m0-allow/antigravity
+= eaf42f2123bb68a6d5823545 skill-plain/m0-allow/omp
 = 4252776005a6389e5de2a22d skill-plain/m0-allow/gemini
 = 20927d701954b28b8d446839 skill-plain/m0-allow/copilot
 = ebedcf2a449d375682bccf8a skill-plain/m0-allow/cline
@@ -470,10 +505,11 @@
 = 55b2ca41bf068b5fde87e41c skill-plain/m0-deny/claude-code
 = a597b27bcf03c38eb6c94fc8 skill-plain/m0-deny/codex
 = 7f41cb61c342ab1aaf492084 skill-plain/m0-deny/cursor
-= 0360a233d957a4c8b1a54e12 skill-plain/m0-deny/opencode
+= 9df65d50623dfe304ed8947a skill-plain/m0-deny/opencode
 = 1009b5f62dc574666cfa6d60 skill-plain/m0-deny/deepseek
 = 0963259fc8372580ee0da486 skill-plain/m0-deny/pi
 = 4381710c02cec3eb4e69cf62 skill-plain/m0-deny/antigravity
+= eaf42f2123bb68a6d5823545 skill-plain/m0-deny/omp
 = 4252776005a6389e5de2a22d skill-plain/m0-deny/gemini
 = 20927d701954b28b8d446839 skill-plain/m0-deny/copilot
 = ebedcf2a449d375682bccf8a skill-plain/m0-deny/cline
@@ -491,6 +527,7 @@
 = 1ff9b3849a1575437a4f9f18 skill-frontmatter/m1-inherit/deepseek
 = 3572de63e4da85ff8d7ff1c8 skill-frontmatter/m1-inherit/pi
 = cdbf14e556e55f200e72625f skill-frontmatter/m1-inherit/antigravity
+= da66dc44c23b8bea5dbd2976 skill-frontmatter/m1-inherit/omp
 = f09e2817ec896d034ff8594a skill-frontmatter/m1-inherit/gemini
 = 2348672a2e84d4ad660695c2 skill-frontmatter/m1-inherit/copilot
 = 4cefdedc6ec4f2867d33a7a1 skill-frontmatter/m1-inherit/cline
@@ -508,6 +545,7 @@
 = 6bb56ca1ef7b0935ef902ee9 skill-frontmatter/m1-allow/deepseek
 = 4cfb2d2cc4823e66c951a798 skill-frontmatter/m1-allow/pi
 = 03a89660932751f966b8b903 skill-frontmatter/m1-allow/antigravity
+= 3882dabdfa24e19149062c3c skill-frontmatter/m1-allow/omp
 = 213a5c3365d9cb26d4f260e0 skill-frontmatter/m1-allow/gemini
 = 68d8094c755c3d38c0bb2a89 skill-frontmatter/m1-allow/copilot
 = fdcc7a76e93c229555881417 skill-frontmatter/m1-allow/cline
@@ -525,6 +563,7 @@
 = 886dc5aa8ee9df6fee0b62d0 skill-frontmatter/m1-deny/deepseek
 = 4cfb2d2cc4823e66c951a798 skill-frontmatter/m1-deny/pi
 = 03a89660932751f966b8b903 skill-frontmatter/m1-deny/antigravity
+= 3882dabdfa24e19149062c3c skill-frontmatter/m1-deny/omp
 = 213a5c3365d9cb26d4f260e0 skill-frontmatter/m1-deny/gemini
 = 68d8094c755c3d38c0bb2a89 skill-frontmatter/m1-deny/copilot
 = fdcc7a76e93c229555881417 skill-frontmatter/m1-deny/cline
@@ -538,10 +577,11 @@
 = d6e32de5b375a5e1df23b7a7 skill-frontmatter/m0-inherit/claude-code
 = 5bcabe10935c5db139876888 skill-frontmatter/m0-inherit/codex
 = 667e497a163fa235d1146621 skill-frontmatter/m0-inherit/cursor
-= 475c8f9aedbc268fae3cfbcd skill-frontmatter/m0-inherit/opencode
+= be7d854ad8360ae5280b6416 skill-frontmatter/m0-inherit/opencode
 = a29231bff8b7910ebac5075e skill-frontmatter/m0-inherit/deepseek
 = 3d555e4b883d0ee3df94b1fb skill-frontmatter/m0-inherit/pi
 = cdbf14e556e55f200e72625f skill-frontmatter/m0-inherit/antigravity
+= 991c2b94819585fe6ce563ce skill-frontmatter/m0-inherit/omp
 = f09e2817ec896d034ff8594a skill-frontmatter/m0-inherit/gemini
 = 2348672a2e84d4ad660695c2 skill-frontmatter/m0-inherit/copilot
 = 4cefdedc6ec4f2867d33a7a1 skill-frontmatter/m0-inherit/cline
@@ -555,10 +595,11 @@
 = fa879165a6c1947477b04dbb skill-frontmatter/m0-allow/claude-code
 = 3629edb59d73514d205b770e skill-frontmatter/m0-allow/codex
 = 02c2d0d7d98d66a34068fd09 skill-frontmatter/m0-allow/cursor
-= b341dcecb3007c7725d5b826 skill-frontmatter/m0-allow/opencode
+= f7eec46cc9334bc62b7c98ef skill-frontmatter/m0-allow/opencode
 = bd89b128e304875232ecb1b3 skill-frontmatter/m0-allow/deepseek
 = 4c5d907d954e8f605f152b3a skill-frontmatter/m0-allow/pi
 = 03a89660932751f966b8b903 skill-frontmatter/m0-allow/antigravity
+= acbebf1b061da539be2c33c5 skill-frontmatter/m0-allow/omp
 = 213a5c3365d9cb26d4f260e0 skill-frontmatter/m0-allow/gemini
 = 68d8094c755c3d38c0bb2a89 skill-frontmatter/m0-allow/copilot
 = fdcc7a76e93c229555881417 skill-frontmatter/m0-allow/cline
@@ -572,10 +613,11 @@
 = 47ac2cfed142f6c54995e1af skill-frontmatter/m0-deny/claude-code
 = 65363288e1078090ea82a6f1 skill-frontmatter/m0-deny/codex
 = 02c2d0d7d98d66a34068fd09 skill-frontmatter/m0-deny/cursor
-= b341dcecb3007c7725d5b826 skill-frontmatter/m0-deny/opencode
+= f7eec46cc9334bc62b7c98ef skill-frontmatter/m0-deny/opencode
 = 7a54e0169954d1279cad6c40 skill-frontmatter/m0-deny/deepseek
 = 4c5d907d954e8f605f152b3a skill-frontmatter/m0-deny/pi
 = 03a89660932751f966b8b903 skill-frontmatter/m0-deny/antigravity
+= acbebf1b061da539be2c33c5 skill-frontmatter/m0-deny/omp
 = 213a5c3365d9cb26d4f260e0 skill-frontmatter/m0-deny/gemini
 = 68d8094c755c3d38c0bb2a89 skill-frontmatter/m0-deny/copilot
 = fdcc7a76e93c229555881417 skill-frontmatter/m0-deny/cline
@@ -593,6 +635,7 @@
 = f57b1340b00a64f33b90602e skill-partial-frontmatter/m1-inherit/deepseek
 = 47512806dadc7fda6491e20a skill-partial-frontmatter/m1-inherit/pi
 = 423ada4dd821d90fefc639fd skill-partial-frontmatter/m1-inherit/antigravity
+= 99540b4b516b7167ce0a1cdc skill-partial-frontmatter/m1-inherit/omp
 = aba4c65967d5cbf7a7bfda70 skill-partial-frontmatter/m1-inherit/gemini
 = f2310e3634e35915ee333ae4 skill-partial-frontmatter/m1-inherit/copilot
 = 9534eebdd695217a0650d8a9 skill-partial-frontmatter/m1-inherit/cline
@@ -610,6 +653,7 @@
 = 022ba8fb53e771a2528fcf53 skill-partial-frontmatter/m1-allow/deepseek
 = 063de977911764332daef649 skill-partial-frontmatter/m1-allow/pi
 = 87872e26bb538bbd7240160b skill-partial-frontmatter/m1-allow/antigravity
+= 3668a9b296eac8747fcd0efa skill-partial-frontmatter/m1-allow/omp
 = 4242a3ac492588d5f784a9f4 skill-partial-frontmatter/m1-allow/gemini
 = b13ac21790e062827f6346a7 skill-partial-frontmatter/m1-allow/copilot
 = 4f236c9001d02970f81fe1e2 skill-partial-frontmatter/m1-allow/cline
@@ -627,6 +671,7 @@
 = e8af9ad06bf404b5c20f0432 skill-partial-frontmatter/m1-deny/deepseek
 = 063de977911764332daef649 skill-partial-frontmatter/m1-deny/pi
 = 87872e26bb538bbd7240160b skill-partial-frontmatter/m1-deny/antigravity
+= 3668a9b296eac8747fcd0efa skill-partial-frontmatter/m1-deny/omp
 = 4242a3ac492588d5f784a9f4 skill-partial-frontmatter/m1-deny/gemini
 = b13ac21790e062827f6346a7 skill-partial-frontmatter/m1-deny/copilot
 = 4f236c9001d02970f81fe1e2 skill-partial-frontmatter/m1-deny/cline
@@ -640,10 +685,11 @@
 = 3e7679a5b8ad5e148bd55a81 skill-partial-frontmatter/m0-inherit/claude-code
 = 3efc602ce12b967ef0f611a0 skill-partial-frontmatter/m0-inherit/codex
 = f52589a0404f36e3d8f80743 skill-partial-frontmatter/m0-inherit/cursor
-= 1529f7d013b419ad4443b4ff skill-partial-frontmatter/m0-inherit/opencode
+= 44ec42bb7e3b5810263d0ec9 skill-partial-frontmatter/m0-inherit/opencode
 = 0f8a7b8e1cde18c9becfa421 skill-partial-frontmatter/m0-inherit/deepseek
 = 130701310c63fb0294336d91 skill-partial-frontmatter/m0-inherit/pi
 = 423ada4dd821d90fefc639fd skill-partial-frontmatter/m0-inherit/antigravity
+= 1616fee6ebefedeb15ad02ad skill-partial-frontmatter/m0-inherit/omp
 = aba4c65967d5cbf7a7bfda70 skill-partial-frontmatter/m0-inherit/gemini
 = f2310e3634e35915ee333ae4 skill-partial-frontmatter/m0-inherit/copilot
 = 9534eebdd695217a0650d8a9 skill-partial-frontmatter/m0-inherit/cline
@@ -657,10 +703,11 @@
 = 55526dbaacbdfb469c737b95 skill-partial-frontmatter/m0-allow/claude-code
 = 8fb49cc7948937fc898fc455 skill-partial-frontmatter/m0-allow/codex
 = 216d306e44fa40331bf1d059 skill-partial-frontmatter/m0-allow/cursor
-= 15e756b6f255b986d2819b83 skill-partial-frontmatter/m0-allow/opencode
+= 2094ddc130321c33336d9ef7 skill-partial-frontmatter/m0-allow/opencode
 = 7ff36653de704f2f2e67c740 skill-partial-frontmatter/m0-allow/deepseek
 = c6537e46411f2e980ef7ceeb skill-partial-frontmatter/m0-allow/pi
 = 87872e26bb538bbd7240160b skill-partial-frontmatter/m0-allow/antigravity
+= 6f666f99efcbee96b27a9f7f skill-partial-frontmatter/m0-allow/omp
 = 4242a3ac492588d5f784a9f4 skill-partial-frontmatter/m0-allow/gemini
 = b13ac21790e062827f6346a7 skill-partial-frontmatter/m0-allow/copilot
 = 4f236c9001d02970f81fe1e2 skill-partial-frontmatter/m0-allow/cline
@@ -674,10 +721,11 @@
 = 44d769b28dcab34cc6e293e8 skill-partial-frontmatter/m0-deny/claude-code
 = 22db8271a11f5bd7993a5fcd skill-partial-frontmatter/m0-deny/codex
 = 216d306e44fa40331bf1d059 skill-partial-frontmatter/m0-deny/cursor
-= 15e756b6f255b986d2819b83 skill-partial-frontmatter/m0-deny/opencode
+= 2094ddc130321c33336d9ef7 skill-partial-frontmatter/m0-deny/opencode
 = e3bb2709c26746f9805c4a07 skill-partial-frontmatter/m0-deny/deepseek
 = c6537e46411f2e980ef7ceeb skill-partial-frontmatter/m0-deny/pi
 = 87872e26bb538bbd7240160b skill-partial-frontmatter/m0-deny/antigravity
+= 6f666f99efcbee96b27a9f7f skill-partial-frontmatter/m0-deny/omp
 = 4242a3ac492588d5f784a9f4 skill-partial-frontmatter/m0-deny/gemini
 = b13ac21790e062827f6346a7 skill-partial-frontmatter/m0-deny/copilot
 = 4f236c9001d02970f81fe1e2 skill-partial-frontmatter/m0-deny/cline
@@ -695,6 +743,7 @@
 = b3bcbaaef51e712d87c04318 skill-openai-no-policy/m1-inherit/deepseek
 = 2e0e8154f49d4aa2a95782d0 skill-openai-no-policy/m1-inherit/pi
 = 54a270857f9d7eb97416e74f skill-openai-no-policy/m1-inherit/antigravity
+= 1e5163171c8025613d3c3759 skill-openai-no-policy/m1-inherit/omp
 = 26176734fe7ffb6c40f5d68b skill-openai-no-policy/m1-inherit/gemini
 = 14f0a720ed6c1415b7960053 skill-openai-no-policy/m1-inherit/copilot
 = 89981e933f1f99182f401980 skill-openai-no-policy/m1-inherit/cline
@@ -712,6 +761,7 @@
 = 4d77b56ada621923624987f1 skill-openai-no-policy/m1-allow/deepseek
 = 8a4250b1b834c314b9b5d514 skill-openai-no-policy/m1-allow/pi
 = 4c94100a8a690d17206f7eed skill-openai-no-policy/m1-allow/antigravity
+= 64c1368407a185e141c84b53 skill-openai-no-policy/m1-allow/omp
 = 9f09c497326dbc8ab9faae64 skill-openai-no-policy/m1-allow/gemini
 = 6949e44d188ef4ee286c6dfa skill-openai-no-policy/m1-allow/copilot
 = f81cda29d3ce33b872615ae3 skill-openai-no-policy/m1-allow/cline
@@ -729,6 +779,7 @@
 = 499be79bfe789ee20b7c42c2 skill-openai-no-policy/m1-deny/deepseek
 = 8a4250b1b834c314b9b5d514 skill-openai-no-policy/m1-deny/pi
 = 4c94100a8a690d17206f7eed skill-openai-no-policy/m1-deny/antigravity
+= 64c1368407a185e141c84b53 skill-openai-no-policy/m1-deny/omp
 = 9f09c497326dbc8ab9faae64 skill-openai-no-policy/m1-deny/gemini
 = 6949e44d188ef4ee286c6dfa skill-openai-no-policy/m1-deny/copilot
 = f81cda29d3ce33b872615ae3 skill-openai-no-policy/m1-deny/cline
@@ -742,10 +793,11 @@
 = a5f9ccf6fce19e46d5e0cb24 skill-openai-no-policy/m0-inherit/claude-code
 = 5c4a8006585efe60dca420ba skill-openai-no-policy/m0-inherit/codex
 = cbc33ae2ffed6bab4503e34d skill-openai-no-policy/m0-inherit/cursor
-= 66e292c148eba268e70d4e5d skill-openai-no-policy/m0-inherit/opencode
+= 151fa4f1568d3dbcfba01b93 skill-openai-no-policy/m0-inherit/opencode
 = cfd6475df1a89ddcf8f2913f skill-openai-no-policy/m0-inherit/deepseek
 = e1d83eda54d3d77f919f3023 skill-openai-no-policy/m0-inherit/pi
 = 54a270857f9d7eb97416e74f skill-openai-no-policy/m0-inherit/antigravity
+= 0feb67ced4ac0bcefb109240 skill-openai-no-policy/m0-inherit/omp
 = 26176734fe7ffb6c40f5d68b skill-openai-no-policy/m0-inherit/gemini
 = 14f0a720ed6c1415b7960053 skill-openai-no-policy/m0-inherit/copilot
 = 89981e933f1f99182f401980 skill-openai-no-policy/m0-inherit/cline
@@ -759,10 +811,11 @@
 = 5eb9b0d57e92b4d007f3bbba skill-openai-no-policy/m0-allow/claude-code
 = 5cba00e35d819e972aac85c8 skill-openai-no-policy/m0-allow/codex
 = 251ddbfaddfd67652894ac86 skill-openai-no-policy/m0-allow/cursor
-= 5eb99482cfb732e01e82c26d skill-openai-no-policy/m0-allow/opencode
+= 0a1f86651463852ca70e83b1 skill-openai-no-policy/m0-allow/opencode
 = d7bb9d67d490d4257b59d6da skill-openai-no-policy/m0-allow/deepseek
 = 8fdd8dc2a7fb70984d404c2a skill-openai-no-policy/m0-allow/pi
 = 4c94100a8a690d17206f7eed skill-openai-no-policy/m0-allow/antigravity
+= 1ac88113c77b7e9f6972f8a3 skill-openai-no-policy/m0-allow/omp
 = 9f09c497326dbc8ab9faae64 skill-openai-no-policy/m0-allow/gemini
 = 6949e44d188ef4ee286c6dfa skill-openai-no-policy/m0-allow/copilot
 = f81cda29d3ce33b872615ae3 skill-openai-no-policy/m0-allow/cline
@@ -776,10 +829,11 @@
 = 6c2a220fd7f23cba47fd113d skill-openai-no-policy/m0-deny/claude-code
 = 01d4b16f88ebfe94083c4428 skill-openai-no-policy/m0-deny/codex
 = 251ddbfaddfd67652894ac86 skill-openai-no-policy/m0-deny/cursor
-= 5eb99482cfb732e01e82c26d skill-openai-no-policy/m0-deny/opencode
+= 0a1f86651463852ca70e83b1 skill-openai-no-policy/m0-deny/opencode
 = b87f94aa42b29e3978aa3cac skill-openai-no-policy/m0-deny/deepseek
 = 8fdd8dc2a7fb70984d404c2a skill-openai-no-policy/m0-deny/pi
 = 4c94100a8a690d17206f7eed skill-openai-no-policy/m0-deny/antigravity
+= 1ac88113c77b7e9f6972f8a3 skill-openai-no-policy/m0-deny/omp
 = 9f09c497326dbc8ab9faae64 skill-openai-no-policy/m0-deny/gemini
 = 6949e44d188ef4ee286c6dfa skill-openai-no-policy/m0-deny/copilot
 = f81cda29d3ce33b872615ae3 skill-openai-no-policy/m0-deny/cline
@@ -797,6 +851,7 @@
 = 5440d505b08f3bfc6d4813d5 skill-executable-extra/m1-inherit/deepseek
 = b9969a7477241766c54b38a7 skill-executable-extra/m1-inherit/pi
 = 41b938e962080df266af64fd skill-executable-extra/m1-inherit/antigravity
+= 7c60a934dd3e69c422208194 skill-executable-extra/m1-inherit/omp
 = 12bb87e3a33023ebb4c27d03 skill-executable-extra/m1-inherit/gemini
 = 330fc82b38ce3987dd8966f8 skill-executable-extra/m1-inherit/copilot
 = 3a1cf95a9a4138a5de8812a2 skill-executable-extra/m1-inherit/cline
@@ -814,6 +869,7 @@
 = d103b4f0e24c49585ed0c253 skill-executable-extra/m1-allow/deepseek
 = 9987e7d250a78cf729483818 skill-executable-extra/m1-allow/pi
 = 528c61a81056de40115a9927 skill-executable-extra/m1-allow/antigravity
+= dc31a5d1127cf681c939d938 skill-executable-extra/m1-allow/omp
 = 1ba2b4a20a72349dbce753b3 skill-executable-extra/m1-allow/gemini
 = ba909fc89b4b57a6156cc8ae skill-executable-extra/m1-allow/copilot
 = 39aa4b4fdc08cdec5f4518be skill-executable-extra/m1-allow/cline
@@ -831,6 +887,7 @@
 = 8f7f0cfddaa8c576a44fedca skill-executable-extra/m1-deny/deepseek
 = 9987e7d250a78cf729483818 skill-executable-extra/m1-deny/pi
 = 528c61a81056de40115a9927 skill-executable-extra/m1-deny/antigravity
+= dc31a5d1127cf681c939d938 skill-executable-extra/m1-deny/omp
 = 1ba2b4a20a72349dbce753b3 skill-executable-extra/m1-deny/gemini
 = ba909fc89b4b57a6156cc8ae skill-executable-extra/m1-deny/copilot
 = 39aa4b4fdc08cdec5f4518be skill-executable-extra/m1-deny/cline
@@ -844,10 +901,11 @@
 = fce44b46e83307ffc749b92b skill-executable-extra/m0-inherit/claude-code
 = 4e82b1a807bee9ead62243c9 skill-executable-extra/m0-inherit/codex
 = a60bf235adf09eb53bafcf6b skill-executable-extra/m0-inherit/cursor
-= 7beff5e46dc8cea5b7ca4778 skill-executable-extra/m0-inherit/opencode
+= 54de73ebe2d71711daa3d100 skill-executable-extra/m0-inherit/opencode
 = 414c18373b8c54f3e6344acb skill-executable-extra/m0-inherit/deepseek
 = 1fdb9ae5bfff35200d225314 skill-executable-extra/m0-inherit/pi
 = 41b938e962080df266af64fd skill-executable-extra/m0-inherit/antigravity
+= 129f3b373792b884e65abcaf skill-executable-extra/m0-inherit/omp
 = 12bb87e3a33023ebb4c27d03 skill-executable-extra/m0-inherit/gemini
 = 330fc82b38ce3987dd8966f8 skill-executable-extra/m0-inherit/copilot
 = 3a1cf95a9a4138a5de8812a2 skill-executable-extra/m0-inherit/cline
@@ -861,10 +919,11 @@
 = fe6aeaa4e59f863dbbe078a0 skill-executable-extra/m0-allow/claude-code
 = 5a02ad4eb9cf58d378862db7 skill-executable-extra/m0-allow/codex
 = 6071ced840b1c387585e0d0b skill-executable-extra/m0-allow/cursor
-= 458e6a22060a4da6a510033d skill-executable-extra/m0-allow/opencode
+= 8145f62cae4d369c0bb2b934 skill-executable-extra/m0-allow/opencode
 = 5e272c9913e2a941e6e516e6 skill-executable-extra/m0-allow/deepseek
 = 8fba9d5a077e4fe6e8b4970c skill-executable-extra/m0-allow/pi
 = 528c61a81056de40115a9927 skill-executable-extra/m0-allow/antigravity
+= c264459e58d6337a92b1c7e8 skill-executable-extra/m0-allow/omp
 = 1ba2b4a20a72349dbce753b3 skill-executable-extra/m0-allow/gemini
 = ba909fc89b4b57a6156cc8ae skill-executable-extra/m0-allow/copilot
 = 39aa4b4fdc08cdec5f4518be skill-executable-extra/m0-allow/cline
@@ -878,10 +937,11 @@
 = bf9dd09315cbc12b94312abd skill-executable-extra/m0-deny/claude-code
 = f918332f8579a9ec28cb359d skill-executable-extra/m0-deny/codex
 = 6071ced840b1c387585e0d0b skill-executable-extra/m0-deny/cursor
-= 458e6a22060a4da6a510033d skill-executable-extra/m0-deny/opencode
+= 8145f62cae4d369c0bb2b934 skill-executable-extra/m0-deny/opencode
 = d3321d1fbfcb22561b9bdd94 skill-executable-extra/m0-deny/deepseek
 = 8fba9d5a077e4fe6e8b4970c skill-executable-extra/m0-deny/pi
 = 528c61a81056de40115a9927 skill-executable-extra/m0-deny/antigravity
+= c264459e58d6337a92b1c7e8 skill-executable-extra/m0-deny/omp
 = 1ba2b4a20a72349dbce753b3 skill-executable-extra/m0-deny/gemini
 = ba909fc89b4b57a6156cc8ae skill-executable-extra/m0-deny/copilot
 = 39aa4b4fdc08cdec5f4518be skill-executable-extra/m0-deny/cline
@@ -1024,6 +1084,30 @@
         |
         |Review agent instructions.
         |
++ agent-portable/m1-inherit/omp
+    agent_document Some(HarnessDocument { content: "---\nname: code-reviewer\ndescription: \"Reviews: code # carefully\"\n---\n\nReview agent instructions.\n", media_type: "text/markdown" })
+    render User
+      root=/agents-root path=agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Mapped
+      note=Mapped to omp's agent Markdown format; review tool and model fields.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Review agent instructions.
+        |
+    render Project
+      root=/agents-root path=.omp/agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Mapped
+      note=Mapped to omp's agent Markdown format; review tool and model fields.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Review agent instructions.
+        |
 + agent-portable/m1-inherit/gemini
     agent_document None
     render User
@@ -1061,6 +1145,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-portable/m1-allow/deepseek
 = 5166210d55c6a4f974504cae agent-portable/m1-allow/pi
 = e1d7cd762af30e715cb359a3 agent-portable/m1-allow/antigravity
+= 2f70fa2bfd7fc57918bfaf93 agent-portable/m1-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-portable/m1-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-portable/m1-allow/copilot
 = 1e9165a63762f59113f87d2e agent-portable/m1-allow/cline
@@ -1073,6 +1158,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-portable/m1-deny/deepseek
 = 5166210d55c6a4f974504cae agent-portable/m1-deny/pi
 = e1d7cd762af30e715cb359a3 agent-portable/m1-deny/antigravity
+= 2f70fa2bfd7fc57918bfaf93 agent-portable/m1-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-portable/m1-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-portable/m1-deny/copilot
 = 1e9165a63762f59113f87d2e agent-portable/m1-deny/cline
@@ -1085,6 +1171,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-portable/m0-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-portable/m0-inherit/pi
 = e1d7cd762af30e715cb359a3 agent-portable/m0-inherit/antigravity
+= 2f70fa2bfd7fc57918bfaf93 agent-portable/m0-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-portable/m0-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-portable/m0-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-portable/m0-inherit/cline
@@ -1097,6 +1184,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-portable/m0-allow/deepseek
 = 5166210d55c6a4f974504cae agent-portable/m0-allow/pi
 = e1d7cd762af30e715cb359a3 agent-portable/m0-allow/antigravity
+= 2f70fa2bfd7fc57918bfaf93 agent-portable/m0-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-portable/m0-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-portable/m0-allow/copilot
 = 1e9165a63762f59113f87d2e agent-portable/m0-allow/cline
@@ -1109,6 +1197,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-portable/m0-deny/deepseek
 = 5166210d55c6a4f974504cae agent-portable/m0-deny/pi
 = e1d7cd762af30e715cb359a3 agent-portable/m0-deny/antigravity
+= 2f70fa2bfd7fc57918bfaf93 agent-portable/m0-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-portable/m0-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-portable/m0-deny/copilot
 = 1e9165a63762f59113f87d2e agent-portable/m0-deny/cline
@@ -1121,6 +1210,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-claude/m1-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-claude/m1-inherit/pi
 = 9d3177a5845ae741dd06b972 agent-claude/m1-inherit/antigravity
+= 857828c5e0ac84651f27e1a8 agent-claude/m1-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-claude/m1-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-claude/m1-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-claude/m1-inherit/cline
@@ -1133,6 +1223,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-claude/m1-allow/deepseek
 = 5166210d55c6a4f974504cae agent-claude/m1-allow/pi
 = 9d3177a5845ae741dd06b972 agent-claude/m1-allow/antigravity
+= 857828c5e0ac84651f27e1a8 agent-claude/m1-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-claude/m1-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-claude/m1-allow/copilot
 = 1e9165a63762f59113f87d2e agent-claude/m1-allow/cline
@@ -1145,6 +1236,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-claude/m1-deny/deepseek
 = 5166210d55c6a4f974504cae agent-claude/m1-deny/pi
 = 9d3177a5845ae741dd06b972 agent-claude/m1-deny/antigravity
+= 857828c5e0ac84651f27e1a8 agent-claude/m1-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-claude/m1-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-claude/m1-deny/copilot
 = 1e9165a63762f59113f87d2e agent-claude/m1-deny/cline
@@ -1157,6 +1249,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-claude/m0-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-claude/m0-inherit/pi
 = 9d3177a5845ae741dd06b972 agent-claude/m0-inherit/antigravity
+= 857828c5e0ac84651f27e1a8 agent-claude/m0-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-claude/m0-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-claude/m0-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-claude/m0-inherit/cline
@@ -1169,6 +1262,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-claude/m0-allow/deepseek
 = 5166210d55c6a4f974504cae agent-claude/m0-allow/pi
 = 9d3177a5845ae741dd06b972 agent-claude/m0-allow/antigravity
+= 857828c5e0ac84651f27e1a8 agent-claude/m0-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-claude/m0-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-claude/m0-allow/copilot
 = 1e9165a63762f59113f87d2e agent-claude/m0-allow/cline
@@ -1181,6 +1275,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-claude/m0-deny/deepseek
 = 5166210d55c6a4f974504cae agent-claude/m0-deny/pi
 = 9d3177a5845ae741dd06b972 agent-claude/m0-deny/antigravity
+= 857828c5e0ac84651f27e1a8 agent-claude/m0-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-claude/m0-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-claude/m0-deny/copilot
 = 1e9165a63762f59113f87d2e agent-claude/m0-deny/cline
@@ -1193,6 +1288,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-cursor/m1-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-cursor/m1-inherit/pi
 = 41fe678c174051835dc70395 agent-cursor/m1-inherit/antigravity
+= 5b6fbccea0c762e95a858ee3 agent-cursor/m1-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-cursor/m1-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-cursor/m1-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-cursor/m1-inherit/cline
@@ -1205,6 +1301,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-cursor/m1-allow/deepseek
 = 5166210d55c6a4f974504cae agent-cursor/m1-allow/pi
 = 41fe678c174051835dc70395 agent-cursor/m1-allow/antigravity
+= 5b6fbccea0c762e95a858ee3 agent-cursor/m1-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-cursor/m1-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-cursor/m1-allow/copilot
 = 1e9165a63762f59113f87d2e agent-cursor/m1-allow/cline
@@ -1217,6 +1314,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-cursor/m1-deny/deepseek
 = 5166210d55c6a4f974504cae agent-cursor/m1-deny/pi
 = 41fe678c174051835dc70395 agent-cursor/m1-deny/antigravity
+= 5b6fbccea0c762e95a858ee3 agent-cursor/m1-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-cursor/m1-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-cursor/m1-deny/copilot
 = 1e9165a63762f59113f87d2e agent-cursor/m1-deny/cline
@@ -1229,6 +1327,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-cursor/m0-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-cursor/m0-inherit/pi
 = 41fe678c174051835dc70395 agent-cursor/m0-inherit/antigravity
+= 5b6fbccea0c762e95a858ee3 agent-cursor/m0-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-cursor/m0-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-cursor/m0-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-cursor/m0-inherit/cline
@@ -1241,6 +1340,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-cursor/m0-allow/deepseek
 = 5166210d55c6a4f974504cae agent-cursor/m0-allow/pi
 = 41fe678c174051835dc70395 agent-cursor/m0-allow/antigravity
+= 5b6fbccea0c762e95a858ee3 agent-cursor/m0-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-cursor/m0-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-cursor/m0-allow/copilot
 = 1e9165a63762f59113f87d2e agent-cursor/m0-allow/cline
@@ -1253,6 +1353,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-cursor/m0-deny/deepseek
 = 5166210d55c6a4f974504cae agent-cursor/m0-deny/pi
 = 41fe678c174051835dc70395 agent-cursor/m0-deny/antigravity
+= 5b6fbccea0c762e95a858ee3 agent-cursor/m0-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-cursor/m0-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-cursor/m0-deny/copilot
 = 1e9165a63762f59113f87d2e agent-cursor/m0-deny/cline
@@ -1265,6 +1366,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-opencode/m1-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-opencode/m1-inherit/pi
 = 8b5838a482929248c84c9929 agent-opencode/m1-inherit/antigravity
+= cdf55be88e970fc84d0d1cb1 agent-opencode/m1-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-opencode/m1-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-opencode/m1-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-opencode/m1-inherit/cline
@@ -1277,6 +1379,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-opencode/m1-allow/deepseek
 = 5166210d55c6a4f974504cae agent-opencode/m1-allow/pi
 = 8b5838a482929248c84c9929 agent-opencode/m1-allow/antigravity
+= cdf55be88e970fc84d0d1cb1 agent-opencode/m1-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-opencode/m1-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-opencode/m1-allow/copilot
 = 1e9165a63762f59113f87d2e agent-opencode/m1-allow/cline
@@ -1289,6 +1392,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-opencode/m1-deny/deepseek
 = 5166210d55c6a4f974504cae agent-opencode/m1-deny/pi
 = 8b5838a482929248c84c9929 agent-opencode/m1-deny/antigravity
+= cdf55be88e970fc84d0d1cb1 agent-opencode/m1-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-opencode/m1-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-opencode/m1-deny/copilot
 = 1e9165a63762f59113f87d2e agent-opencode/m1-deny/cline
@@ -1301,6 +1405,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-opencode/m0-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-opencode/m0-inherit/pi
 = 8b5838a482929248c84c9929 agent-opencode/m0-inherit/antigravity
+= cdf55be88e970fc84d0d1cb1 agent-opencode/m0-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-opencode/m0-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-opencode/m0-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-opencode/m0-inherit/cline
@@ -1313,6 +1418,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-opencode/m0-allow/deepseek
 = 5166210d55c6a4f974504cae agent-opencode/m0-allow/pi
 = 8b5838a482929248c84c9929 agent-opencode/m0-allow/antigravity
+= cdf55be88e970fc84d0d1cb1 agent-opencode/m0-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-opencode/m0-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-opencode/m0-allow/copilot
 = 1e9165a63762f59113f87d2e agent-opencode/m0-allow/cline
@@ -1325,6 +1431,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-opencode/m0-deny/deepseek
 = 5166210d55c6a4f974504cae agent-opencode/m0-deny/pi
 = 8b5838a482929248c84c9929 agent-opencode/m0-deny/antigravity
+= cdf55be88e970fc84d0d1cb1 agent-opencode/m0-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-opencode/m0-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-opencode/m0-deny/copilot
 = 1e9165a63762f59113f87d2e agent-opencode/m0-deny/cline
@@ -1337,6 +1444,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex/m1-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-codex/m1-inherit/pi
 = 6d01a033a04c33b242dbe5d9 agent-codex/m1-inherit/antigravity
+= b7e30bab5e0c528b223670f7 agent-codex/m1-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-codex/m1-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex/m1-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-codex/m1-inherit/cline
@@ -1349,6 +1457,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex/m1-allow/deepseek
 = 5166210d55c6a4f974504cae agent-codex/m1-allow/pi
 = 6d01a033a04c33b242dbe5d9 agent-codex/m1-allow/antigravity
+= b7e30bab5e0c528b223670f7 agent-codex/m1-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-codex/m1-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex/m1-allow/copilot
 = 1e9165a63762f59113f87d2e agent-codex/m1-allow/cline
@@ -1361,6 +1470,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex/m1-deny/deepseek
 = 5166210d55c6a4f974504cae agent-codex/m1-deny/pi
 = 6d01a033a04c33b242dbe5d9 agent-codex/m1-deny/antigravity
+= b7e30bab5e0c528b223670f7 agent-codex/m1-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-codex/m1-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex/m1-deny/copilot
 = 1e9165a63762f59113f87d2e agent-codex/m1-deny/cline
@@ -1373,6 +1483,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex/m0-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-codex/m0-inherit/pi
 = 6d01a033a04c33b242dbe5d9 agent-codex/m0-inherit/antigravity
+= b7e30bab5e0c528b223670f7 agent-codex/m0-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-codex/m0-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex/m0-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-codex/m0-inherit/cline
@@ -1385,6 +1496,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex/m0-allow/deepseek
 = 5166210d55c6a4f974504cae agent-codex/m0-allow/pi
 = 6d01a033a04c33b242dbe5d9 agent-codex/m0-allow/antigravity
+= b7e30bab5e0c528b223670f7 agent-codex/m0-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-codex/m0-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex/m0-allow/copilot
 = 1e9165a63762f59113f87d2e agent-codex/m0-allow/cline
@@ -1397,6 +1509,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex/m0-deny/deepseek
 = 5166210d55c6a4f974504cae agent-codex/m0-deny/pi
 = 6d01a033a04c33b242dbe5d9 agent-codex/m0-deny/antigravity
+= b7e30bab5e0c528b223670f7 agent-codex/m0-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-codex/m0-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex/m0-deny/copilot
 = 1e9165a63762f59113f87d2e agent-codex/m0-deny/cline
@@ -1409,6 +1522,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m1-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-codex-invalid/m1-inherit/pi
 = 76a34733996021bba2e6b010 agent-codex-invalid/m1-inherit/antigravity
+= bf10ef84c90a6b99ebd59875 agent-codex-invalid/m1-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-codex-invalid/m1-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex-invalid/m1-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-codex-invalid/m1-inherit/cline
@@ -1421,6 +1535,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m1-allow/deepseek
 = 5166210d55c6a4f974504cae agent-codex-invalid/m1-allow/pi
 = 76a34733996021bba2e6b010 agent-codex-invalid/m1-allow/antigravity
+= bf10ef84c90a6b99ebd59875 agent-codex-invalid/m1-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-codex-invalid/m1-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex-invalid/m1-allow/copilot
 = 1e9165a63762f59113f87d2e agent-codex-invalid/m1-allow/cline
@@ -1433,6 +1548,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m1-deny/deepseek
 = 5166210d55c6a4f974504cae agent-codex-invalid/m1-deny/pi
 = 76a34733996021bba2e6b010 agent-codex-invalid/m1-deny/antigravity
+= bf10ef84c90a6b99ebd59875 agent-codex-invalid/m1-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-codex-invalid/m1-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex-invalid/m1-deny/copilot
 = 1e9165a63762f59113f87d2e agent-codex-invalid/m1-deny/cline
@@ -1445,6 +1561,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m0-inherit/deepseek
 = 5166210d55c6a4f974504cae agent-codex-invalid/m0-inherit/pi
 = 76a34733996021bba2e6b010 agent-codex-invalid/m0-inherit/antigravity
+= bf10ef84c90a6b99ebd59875 agent-codex-invalid/m0-inherit/omp
 = 3ca0735605b512cdfb93bf55 agent-codex-invalid/m0-inherit/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex-invalid/m0-inherit/copilot
 = 1e9165a63762f59113f87d2e agent-codex-invalid/m0-inherit/cline
@@ -1457,6 +1574,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m0-allow/deepseek
 = 5166210d55c6a4f974504cae agent-codex-invalid/m0-allow/pi
 = 76a34733996021bba2e6b010 agent-codex-invalid/m0-allow/antigravity
+= bf10ef84c90a6b99ebd59875 agent-codex-invalid/m0-allow/omp
 = 3ca0735605b512cdfb93bf55 agent-codex-invalid/m0-allow/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex-invalid/m0-allow/copilot
 = 1e9165a63762f59113f87d2e agent-codex-invalid/m0-allow/cline
@@ -1469,6 +1587,7 @@
 = c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m0-deny/deepseek
 = 5166210d55c6a4f974504cae agent-codex-invalid/m0-deny/pi
 = 76a34733996021bba2e6b010 agent-codex-invalid/m0-deny/antigravity
+= bf10ef84c90a6b99ebd59875 agent-codex-invalid/m0-deny/omp
 = 3ca0735605b512cdfb93bf55 agent-codex-invalid/m0-deny/gemini
 = aaf0e5774cb0abc7eaf6a946 agent-codex-invalid/m0-deny/copilot
 = 1e9165a63762f59113f87d2e agent-codex-invalid/m0-deny/cline
@@ -1607,6 +1726,28 @@
       error resource kind Command is unsupported by harness Antigravity
     render Project
       error resource kind Command is unsupported by harness Antigravity
++ command-portable/m1-inherit/omp
+    command_document "---\ndescription: \"Reviews: code # carefully\"\n---\n\nRun the review.\n"
+    render User
+      root=/root path=prompts/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native omp prompt template.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
+    render Project
+      root=/root path=.omp/prompts/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native omp prompt template.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
 + command-portable/m1-inherit/gemini
     command_document "Run the review.\n"
     render User
@@ -1644,6 +1785,7 @@
 = a26e0371cd8552b780892116 command-portable/m1-allow/deepseek
 = 7491c8a42b71dc75da74d5c8 command-portable/m1-allow/pi
 = de6c6e46c78b147e782cacd8 command-portable/m1-allow/antigravity
+= 6b9d0f3691bce9adfe83aa18 command-portable/m1-allow/omp
 = 9a9759523aa145637151be43 command-portable/m1-allow/gemini
 = b1a00084fa95deeafe688eda command-portable/m1-allow/copilot
 = d46c091ce31ecc026325a1a5 command-portable/m1-allow/cline
@@ -1656,6 +1798,7 @@
 = 57dc3bbffb2798c7ad741223 command-portable/m1-deny/deepseek
 = 7491c8a42b71dc75da74d5c8 command-portable/m1-deny/pi
 = de6c6e46c78b147e782cacd8 command-portable/m1-deny/antigravity
+= 6b9d0f3691bce9adfe83aa18 command-portable/m1-deny/omp
 = 9a9759523aa145637151be43 command-portable/m1-deny/gemini
 = b1a00084fa95deeafe688eda command-portable/m1-deny/copilot
 = d46c091ce31ecc026325a1a5 command-portable/m1-deny/cline
@@ -1668,6 +1811,7 @@
 = e76e072800ee6af82c9d5b5d command-portable/m0-inherit/deepseek
 = 67ef5c1991889e3d23f17d2d command-portable/m0-inherit/pi
 = de6c6e46c78b147e782cacd8 command-portable/m0-inherit/antigravity
+= 1c6db9820ffa300e1e48f179 command-portable/m0-inherit/omp
 = 9a9759523aa145637151be43 command-portable/m0-inherit/gemini
 = b1a00084fa95deeafe688eda command-portable/m0-inherit/copilot
 = d46c091ce31ecc026325a1a5 command-portable/m0-inherit/cline
@@ -1680,6 +1824,7 @@
 = 0c934205e56f18cb65dac67f command-portable/m0-allow/deepseek
 = 67ef5c1991889e3d23f17d2d command-portable/m0-allow/pi
 = de6c6e46c78b147e782cacd8 command-portable/m0-allow/antigravity
+= 1c6db9820ffa300e1e48f179 command-portable/m0-allow/omp
 = 9a9759523aa145637151be43 command-portable/m0-allow/gemini
 = b1a00084fa95deeafe688eda command-portable/m0-allow/copilot
 = d46c091ce31ecc026325a1a5 command-portable/m0-allow/cline
@@ -1692,6 +1837,7 @@
 = 5cc7d8b64a706de9df7b40ee command-portable/m0-deny/deepseek
 = 67ef5c1991889e3d23f17d2d command-portable/m0-deny/pi
 = de6c6e46c78b147e782cacd8 command-portable/m0-deny/antigravity
+= 1c6db9820ffa300e1e48f179 command-portable/m0-deny/omp
 = 9a9759523aa145637151be43 command-portable/m0-deny/gemini
 = b1a00084fa95deeafe688eda command-portable/m0-deny/copilot
 = d46c091ce31ecc026325a1a5 command-portable/m0-deny/cline
@@ -1704,6 +1850,7 @@
 = 2914bb12a5a7bda11729a7de command-claude/m1-inherit/deepseek
 = de8c6b91bfd101f685765f67 command-claude/m1-inherit/pi
 = f93486603dfcf897b48618ad command-claude/m1-inherit/antigravity
+= 5dcbe8817632c0200955f06a command-claude/m1-inherit/omp
 = d52e4807c088cef334af6ecb command-claude/m1-inherit/gemini
 = 14604e35c16225852b518f1d command-claude/m1-inherit/copilot
 = 903013604a9431e3069ef7a9 command-claude/m1-inherit/cline
@@ -1716,6 +1863,7 @@
 = 2914bb12a5a7bda11729a7de command-claude/m1-allow/deepseek
 = de8c6b91bfd101f685765f67 command-claude/m1-allow/pi
 = f93486603dfcf897b48618ad command-claude/m1-allow/antigravity
+= 5dcbe8817632c0200955f06a command-claude/m1-allow/omp
 = d52e4807c088cef334af6ecb command-claude/m1-allow/gemini
 = 14604e35c16225852b518f1d command-claude/m1-allow/copilot
 = 903013604a9431e3069ef7a9 command-claude/m1-allow/cline
@@ -1728,6 +1876,7 @@
 = 764ffaa6b9fe5b18e4c3bc65 command-claude/m1-deny/deepseek
 = de8c6b91bfd101f685765f67 command-claude/m1-deny/pi
 = f93486603dfcf897b48618ad command-claude/m1-deny/antigravity
+= 5dcbe8817632c0200955f06a command-claude/m1-deny/omp
 = d52e4807c088cef334af6ecb command-claude/m1-deny/gemini
 = 14604e35c16225852b518f1d command-claude/m1-deny/copilot
 = 903013604a9431e3069ef7a9 command-claude/m1-deny/cline
@@ -1740,6 +1889,7 @@
 = 5ec20f8aa77e33a7e1fc3aa4 command-claude/m0-inherit/deepseek
 = f18ad9a7974b56d481cf896c command-claude/m0-inherit/pi
 = f93486603dfcf897b48618ad command-claude/m0-inherit/antigravity
+= 91b6213d2f2e8423d13ef264 command-claude/m0-inherit/omp
 = d52e4807c088cef334af6ecb command-claude/m0-inherit/gemini
 = 14604e35c16225852b518f1d command-claude/m0-inherit/copilot
 = 903013604a9431e3069ef7a9 command-claude/m0-inherit/cline
@@ -1752,6 +1902,7 @@
 = c6a8482b8c3c242320cf6151 command-claude/m0-allow/deepseek
 = f18ad9a7974b56d481cf896c command-claude/m0-allow/pi
 = f93486603dfcf897b48618ad command-claude/m0-allow/antigravity
+= 91b6213d2f2e8423d13ef264 command-claude/m0-allow/omp
 = d52e4807c088cef334af6ecb command-claude/m0-allow/gemini
 = 14604e35c16225852b518f1d command-claude/m0-allow/copilot
 = 903013604a9431e3069ef7a9 command-claude/m0-allow/cline
@@ -1764,6 +1915,7 @@
 = 8286a992b00d4422ae09ff31 command-claude/m0-deny/deepseek
 = f18ad9a7974b56d481cf896c command-claude/m0-deny/pi
 = f93486603dfcf897b48618ad command-claude/m0-deny/antigravity
+= 91b6213d2f2e8423d13ef264 command-claude/m0-deny/omp
 = d52e4807c088cef334af6ecb command-claude/m0-deny/gemini
 = 14604e35c16225852b518f1d command-claude/m0-deny/copilot
 = 903013604a9431e3069ef7a9 command-claude/m0-deny/cline
@@ -1776,6 +1928,7 @@
 = 3df70079e20518005de33cc5 command-opencode/m1-inherit/deepseek
 = 28a6a04ba570fba5a7b5a26a command-opencode/m1-inherit/pi
 = 5deb4c8d44e28091bca98fdb command-opencode/m1-inherit/antigravity
+= 4241ad7182f7b9094c8f9db4 command-opencode/m1-inherit/omp
 = c0577f322ba9944b30750ace command-opencode/m1-inherit/gemini
 = bff5184ffd5ea827d1e4a702 command-opencode/m1-inherit/copilot
 = b89af10694be03d9a5153b9e command-opencode/m1-inherit/cline
@@ -1788,6 +1941,7 @@
 = 3df70079e20518005de33cc5 command-opencode/m1-allow/deepseek
 = 28a6a04ba570fba5a7b5a26a command-opencode/m1-allow/pi
 = 5deb4c8d44e28091bca98fdb command-opencode/m1-allow/antigravity
+= 4241ad7182f7b9094c8f9db4 command-opencode/m1-allow/omp
 = c0577f322ba9944b30750ace command-opencode/m1-allow/gemini
 = bff5184ffd5ea827d1e4a702 command-opencode/m1-allow/copilot
 = b89af10694be03d9a5153b9e command-opencode/m1-allow/cline
@@ -1800,6 +1954,7 @@
 = 2cbfc92792648610b931def2 command-opencode/m1-deny/deepseek
 = 28a6a04ba570fba5a7b5a26a command-opencode/m1-deny/pi
 = 5deb4c8d44e28091bca98fdb command-opencode/m1-deny/antigravity
+= 4241ad7182f7b9094c8f9db4 command-opencode/m1-deny/omp
 = c0577f322ba9944b30750ace command-opencode/m1-deny/gemini
 = bff5184ffd5ea827d1e4a702 command-opencode/m1-deny/copilot
 = b89af10694be03d9a5153b9e command-opencode/m1-deny/cline
@@ -1812,6 +1967,7 @@
 = 67cf7dbce90c8fd1c3a744b7 command-opencode/m0-inherit/deepseek
 = 2e4ef2168063e8cdc3a6955c command-opencode/m0-inherit/pi
 = 5deb4c8d44e28091bca98fdb command-opencode/m0-inherit/antigravity
+= 47b0b7edd0fbd59939662c4b command-opencode/m0-inherit/omp
 = c0577f322ba9944b30750ace command-opencode/m0-inherit/gemini
 = bff5184ffd5ea827d1e4a702 command-opencode/m0-inherit/copilot
 = b89af10694be03d9a5153b9e command-opencode/m0-inherit/cline
@@ -1824,6 +1980,7 @@
 = 5ee64879d8ffa774fc4e39d6 command-opencode/m0-allow/deepseek
 = 2e4ef2168063e8cdc3a6955c command-opencode/m0-allow/pi
 = 5deb4c8d44e28091bca98fdb command-opencode/m0-allow/antigravity
+= 47b0b7edd0fbd59939662c4b command-opencode/m0-allow/omp
 = c0577f322ba9944b30750ace command-opencode/m0-allow/gemini
 = bff5184ffd5ea827d1e4a702 command-opencode/m0-allow/copilot
 = b89af10694be03d9a5153b9e command-opencode/m0-allow/cline
@@ -1836,6 +1993,7 @@
 = d828cdc982b88afead400dbe command-opencode/m0-deny/deepseek
 = 2e4ef2168063e8cdc3a6955c command-opencode/m0-deny/pi
 = 5deb4c8d44e28091bca98fdb command-opencode/m0-deny/antigravity
+= 47b0b7edd0fbd59939662c4b command-opencode/m0-deny/omp
 = c0577f322ba9944b30750ace command-opencode/m0-deny/gemini
 = bff5184ffd5ea827d1e4a702 command-opencode/m0-deny/copilot
 = b89af10694be03d9a5153b9e command-opencode/m0-deny/cline
@@ -1848,6 +2006,7 @@
 = ed4d59cdd68b650f1882a69a command-frontmatter/m1-inherit/deepseek
 = 15f1984284b56b8c54889326 command-frontmatter/m1-inherit/pi
 = 57da1cfb50a729e1bf2b9936 command-frontmatter/m1-inherit/antigravity
+= 14f233167e1dc23895da2639 command-frontmatter/m1-inherit/omp
 = 9d54e709b7faf48f6b3893ae command-frontmatter/m1-inherit/gemini
 = 1a4e42c2cbcd1bce68a6fc4d command-frontmatter/m1-inherit/copilot
 = defd93f6b1134b7bb344d559 command-frontmatter/m1-inherit/cline
@@ -1860,6 +2019,7 @@
 = ed4d59cdd68b650f1882a69a command-frontmatter/m1-allow/deepseek
 = 15f1984284b56b8c54889326 command-frontmatter/m1-allow/pi
 = 57da1cfb50a729e1bf2b9936 command-frontmatter/m1-allow/antigravity
+= 14f233167e1dc23895da2639 command-frontmatter/m1-allow/omp
 = 9d54e709b7faf48f6b3893ae command-frontmatter/m1-allow/gemini
 = 1a4e42c2cbcd1bce68a6fc4d command-frontmatter/m1-allow/copilot
 = defd93f6b1134b7bb344d559 command-frontmatter/m1-allow/cline
@@ -1872,6 +2032,7 @@
 = a4ddd0c067ab9a230800097b command-frontmatter/m1-deny/deepseek
 = 15f1984284b56b8c54889326 command-frontmatter/m1-deny/pi
 = 57da1cfb50a729e1bf2b9936 command-frontmatter/m1-deny/antigravity
+= 14f233167e1dc23895da2639 command-frontmatter/m1-deny/omp
 = 9d54e709b7faf48f6b3893ae command-frontmatter/m1-deny/gemini
 = 1a4e42c2cbcd1bce68a6fc4d command-frontmatter/m1-deny/copilot
 = defd93f6b1134b7bb344d559 command-frontmatter/m1-deny/cline
@@ -1884,6 +2045,7 @@
 = 79962d39c0c136f96902f49d command-frontmatter/m0-inherit/deepseek
 = bf1ddefd12f2ba689d987424 command-frontmatter/m0-inherit/pi
 = 57da1cfb50a729e1bf2b9936 command-frontmatter/m0-inherit/antigravity
+= b3f0d4134cd0bf85375059fd command-frontmatter/m0-inherit/omp
 = 9d54e709b7faf48f6b3893ae command-frontmatter/m0-inherit/gemini
 = 1a4e42c2cbcd1bce68a6fc4d command-frontmatter/m0-inherit/copilot
 = defd93f6b1134b7bb344d559 command-frontmatter/m0-inherit/cline
@@ -1896,6 +2058,7 @@
 = 4cb42cdb2ab4f600dd86dd29 command-frontmatter/m0-allow/deepseek
 = bf1ddefd12f2ba689d987424 command-frontmatter/m0-allow/pi
 = 57da1cfb50a729e1bf2b9936 command-frontmatter/m0-allow/antigravity
+= b3f0d4134cd0bf85375059fd command-frontmatter/m0-allow/omp
 = 9d54e709b7faf48f6b3893ae command-frontmatter/m0-allow/gemini
 = 1a4e42c2cbcd1bce68a6fc4d command-frontmatter/m0-allow/copilot
 = defd93f6b1134b7bb344d559 command-frontmatter/m0-allow/cline
@@ -1908,6 +2071,7 @@
 = 252f0da43108317a67f26083 command-frontmatter/m0-deny/deepseek
 = bf1ddefd12f2ba689d987424 command-frontmatter/m0-deny/pi
 = 57da1cfb50a729e1bf2b9936 command-frontmatter/m0-deny/antigravity
+= b3f0d4134cd0bf85375059fd command-frontmatter/m0-deny/omp
 = 9d54e709b7faf48f6b3893ae command-frontmatter/m0-deny/gemini
 = 1a4e42c2cbcd1bce68a6fc4d command-frontmatter/m0-deny/copilot
 = defd93f6b1134b7bb344d559 command-frontmatter/m0-deny/cline
@@ -2004,6 +2168,19 @@
       file AGENTS.md -> AGENTS.md exec=false media=text/markdown
         |# Instructions
         |
++ instruction/m0-inherit/-/omp
+    render User
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
 + instruction/m0-inherit/-/gemini
     render User
       error resource kind Instruction is unsupported by harness Gemini CLI
@@ -2036,6 +2213,7 @@
 = 62f8720023cb3113dd11d019 instruction/m0-inherit/"docs/CUSTOM.md"/deepseek
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/pi
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/antigravity
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/omp
 = f674419e1fd56aca9ed14815 instruction/m0-inherit/"docs/CUSTOM.md"/gemini
 = 23e4e0bbb466fc25e162e12b instruction/m0-inherit/"docs/CUSTOM.md"/copilot
 = b00c9286644d64cb6983ff4d instruction/m0-inherit/"docs/CUSTOM.md"/cline
@@ -2048,6 +2226,7 @@
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/deepseek
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/pi
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/antigravity
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/omp
 = f674419e1fd56aca9ed14815 instruction/m0-inherit/"../escape.md"/gemini
 = 23e4e0bbb466fc25e162e12b instruction/m0-inherit/"../escape.md"/copilot
 = b00c9286644d64cb6983ff4d instruction/m0-inherit/"../escape.md"/cline
@@ -2060,6 +2239,7 @@
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/deepseek
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/pi
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/antigravity
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/omp
 = f674419e1fd56aca9ed14815 instruction/m0-inherit/"/absolute.md"/gemini
 = 23e4e0bbb466fc25e162e12b instruction/m0-inherit/"/absolute.md"/copilot
 = b00c9286644d64cb6983ff4d instruction/m0-inherit/"/absolute.md"/cline
@@ -2072,6 +2252,7 @@
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/""/deepseek
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/""/pi
 = 628b102563aa38c99d37ab70 instruction/m0-inherit/""/antigravity
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/""/omp
 = f674419e1fd56aca9ed14815 instruction/m0-inherit/""/gemini
 = 23e4e0bbb466fc25e162e12b instruction/m0-inherit/""/copilot
 = b00c9286644d64cb6983ff4d instruction/m0-inherit/""/cline

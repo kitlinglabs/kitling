@@ -3,7 +3,9 @@
 //! whenever no file is open (the page was just entered, a save or Discard closed the editor),
 //! the page opens the one last shown, else the first.
 
-use crate::features::collection_route::{PaneLayout, pane_toolbar, route_root};
+use crate::features::collection_route::{
+    PaneLayout, PaneWidths, list_column, pane_toolbar, route_root, split_or_stacked,
+};
 use crate::features::retry::load_failed;
 use crate::routes::library::library_projection::{
     GlobalInstructionSummary, global_instruction_summaries_from_read_model,
@@ -24,7 +26,7 @@ use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::PAGE_GUTTER;
+use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_ROW_HEIGHT, WINDOW_TOOLBAR_HEIGHT};
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
@@ -32,13 +34,21 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Role,
     SharedString, Window, div, prelude::*, px,
 };
+use gpui_base::TestSupportExt as _;
+use gpui_component::resizable::ResizableState;
 use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 
 pub(crate) const INSTRUCTIONS_TITLE: &str = "Instructions";
 
 const INSTRUCTIONS_LOAD_FAILED: &str = "Couldn’t load these instructions";
 
-const LIST_WIDTH: f32 = 236.;
+/// As the Prompts and Contexts lists: resizable, beside the open file.
+const INSTRUCTION_PANES: PaneWidths = PaneWidths {
+    list: 280.,
+    list_min: 200.,
+    list_max: 440.,
+    detail_min: 380.,
+};
 
 pub(crate) struct InstructionsView {
     library_route: Entity<LibraryRoute>,
@@ -50,6 +60,7 @@ pub(crate) struct InstructionsView {
     /// The file last shown, which the page reopens after a save or Discard closes it.
     selected: Option<ResourceId>,
     pane_layout: PaneLayout,
+    panel_sizes: Entity<ResizableState>,
     window_drag: WindowDrag,
     focus_handle: FocusHandle,
 }
@@ -128,6 +139,9 @@ impl InstructionsView {
         })
         .detach();
         cx.observe(&resource_route, |_, _, cx| cx.notify()).detach();
+        let panel_sizes = cx.new(|_| ResizableState::default());
+        // The shell caches this view, so a dragged divider must re-render it.
+        cx.observe(&panel_sizes, |_, _, cx| cx.notify()).detach();
         Self {
             library_route,
             resource_route,
@@ -137,6 +151,7 @@ impl InstructionsView {
             editor_body: None,
             selected: None,
             pane_layout: PaneLayout::default(),
+            panel_sizes,
             window_drag: WindowDrag::default(),
             focus_handle: cx.focus_handle(),
         }
@@ -297,30 +312,112 @@ impl InstructionsView {
         }
     }
 
+    /// The list's header, as the Library's: the page's name and how many files it lists.
+    fn render_list_header(&self, count: usize, cx: &Context<Self>) -> impl IntoElement {
+        self.window_drag.apply(
+            h_flex()
+                .id("instructions-list-header")
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .h(px(WINDOW_TOOLBAR_HEIGHT))
+                .px(px(PAGE_GUTTER))
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .whitespace_nowrap()
+                        .child(INSTRUCTIONS_TITLE),
+                )
+                .child(
+                    div()
+                        .id("instructions-count")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(if count == 1 {
+                            "1 file".to_owned()
+                        } else {
+                            format!("{count} files")
+                        })
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(count.to_string()),
+                ),
+        )
+    }
+
+    /// One file, as a Library row: its name, then who reads it; a hairline under every row but
+    /// the last.
+    fn render_list_row(
+        &self,
+        entry: &GlobalInstructionSummary,
+        rule_below: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let selected = self.selected.as_ref() == Some(&entry.id);
+        let readers = readers_label(entry);
+        let open_entry = entry.clone();
+        list_row_selection(
+            SharedString::from(format!("instruction-entry-{}", entry.id.as_str())),
+            format!("{}, used by {readers}", entry.filename),
+            selected,
+            cx,
+        )
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .h(px(RESOURCE_ROW_HEIGHT))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open(&open_entry, window, cx);
+        }))
+        .child(
+            v_flex()
+                .flex_1()
+                .justify_center()
+                .min_w_0()
+                .px(px(PAGE_GUTTER))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .truncate()
+                        .child(entry.filename.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child(readers),
+                ),
+        )
+        .when(rule_below, |this| {
+            this.child(
+                div()
+                    .mx(px(PAGE_GUTTER))
+                    .h(px(1.))
+                    .flex_none()
+                    .bg(cx.theme().border.opacity(0.7)),
+            )
+        })
+    }
+
+    /// The list column, as the Library's beside a Resource's details: a row each with who
+    /// reads the file.
     fn render_list(
         &self,
         entries: &[GlobalInstructionSummary],
         missing: &[HarnessId],
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        v_flex()
+    ) -> gpui::AnyElement {
+        let count = entries.len();
+        let header = self.render_list_header(count, cx);
+        list_column(header, cx)
             .id("instructions-list-pane")
-            .w(px(LIST_WIDTH))
-            .flex_none()
-            .h_full()
             .min_h_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().sidebar)
-            .child(
-                pane_toolbar(
-                    &self.window_drag,
-                    Some(div().text_sm().font_semibold().child(INSTRUCTIONS_TITLE)),
-                    div(),
-                )
-                .border_b_1()
-                .border_color(cx.theme().border),
-            )
             .child(
                 v_flex()
                     .id("instructions-list")
@@ -338,41 +435,11 @@ impl InstructionsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .py_1()
-                    .children(entries.iter().map(|entry| {
-                        let selected = self.selected.as_ref() == Some(&entry.id);
-                        let readers = readers_label(entry);
-                        let open_entry = entry.clone();
-                        list_row_selection(
-                            SharedString::from(format!("instruction-entry-{}", entry.id.as_str())),
-                            format!("{}, used by {readers}", entry.filename),
-                            selected,
-                            cx,
-                        )
-                        .px(px(PAGE_GUTTER))
-                        .py_2()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open(&open_entry, window, cx);
-                        }))
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_medium()
-                                        .truncate()
-                                        .child(entry.filename.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .truncate()
-                                        .child(readers),
-                                ),
-                        )
-                    })),
+                    .children(
+                        entries.iter().enumerate().map(|(index, entry)| {
+                            self.render_list_row(entry, index + 1 < count, cx)
+                        }),
+                    ),
             )
             .when(!missing.is_empty(), |this| {
                 this.child(
@@ -402,6 +469,7 @@ impl InstructionsView {
                         })),
                 )
             })
+            .into_any_element()
     }
 
     fn render_switcher(
@@ -446,9 +514,8 @@ impl InstructionsView {
         let stacked = self.pane_layout == PaneLayout::Stacked;
         v_flex()
             .id("instructions-editor-pane")
-            .flex_1()
+            .size_full()
             .min_w_0()
-            .h_full()
             .min_h_0()
             .when(stacked && entries.len() > 1, |this| {
                 this.child(
@@ -543,42 +610,43 @@ impl Render for InstructionsView {
             let settings = self.settings_route.read(cx);
             settings.instruction_target().is_some() || settings.pending_instruction().is_some()
         };
-        let stacked = self.pane_layout == PaneLayout::Stacked;
-        route_root(
+        let route = route_root(
             "instructions-route",
             "instructions-heading",
             INSTRUCTIONS_TITLE,
         )
-        .flex_col()
-        .bg(cx.theme().background)
-        .child(if entries.is_empty() && !busy {
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
+        .bg(cx.theme().background);
+        if entries.is_empty() && !busy {
+            return route
+                .flex_col()
                 .child(
                     pane_toolbar(
                         &self.window_drag,
-                        Some(div().text_sm().font_semibold().child(INSTRUCTIONS_TITLE)),
+                        Some(div().text_base().font_semibold().child(INSTRUCTIONS_TITLE)),
                         div(),
                     )
                     .border_b_1()
                     .border_color(cx.theme().border),
                 )
                 .child(Self::render_empty(&missing, cx))
-                .into_any_element()
-        } else {
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .items_start()
-                .when(!stacked && !entries.is_empty(), |this| {
-                    this.child(self.render_list(&entries, &missing, cx))
-                })
+                .into_any_element();
+        }
+        // A new file with nothing to list yet stands alone.
+        if entries.is_empty() {
+            return route
                 .child(self.render_editor_pane(&entries, cx))
-                .into_any_element()
-        })
+                .into_any_element();
+        }
+        split_or_stacked(
+            route,
+            self.pane_layout,
+            true,
+            "instruction-panes",
+            &self.panel_sizes,
+            INSTRUCTION_PANES,
+            || self.render_list(&entries, &missing, cx),
+            || self.render_editor_pane(&entries, cx).into_any_element(),
+        )
     }
 }
 

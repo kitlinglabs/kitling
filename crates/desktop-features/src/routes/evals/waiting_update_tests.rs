@@ -49,7 +49,7 @@ fn an_update_waiting_on_its_running_check_says_what_runs_and_how_long(
     assert_eq!(
         read(&checking, EvalTrigger::BeforeUpdate, None, cx),
         (
-            Some("Update waits: checking · about 4 min".to_owned()),
+            Some("Update waits: checking, about 4 min".to_owned()),
             Some(UpdateCheckBanner {
                 title: "Update to v6 waits for its check".to_owned(),
                 body: "Running the 8 cases v5 passed every time, in Claude Code, sonnet. About \

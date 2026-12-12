@@ -237,15 +237,15 @@ fn the_install_notice_says_what_was_added_and_replaced() {
     assert_eq!(added_notice("grepika", &[]), "Added grepika");
     assert_eq!(
         added_notice("grepika", &[skill("study")]),
-        "Added grepika · study replaced"
+        "Added grepika, study replaced"
     );
     assert_eq!(
         added_notice("grepika", &[skill("study"), skill("notes")]),
-        "Added grepika · study and notes replaced"
+        "Added grepika, study and notes replaced"
     );
     assert_eq!(
         added_notice("grepika", &[skill("a"), skill("b"), skill("c")]),
-        "Added grepika · 3 skills replaced"
+        "Added grepika, 3 skills replaced"
     );
 }
 
@@ -555,7 +555,7 @@ mod asking {
             );
             assert_eq!(
                 label_of("install-questions-subtitle", cx).as_deref(),
-                Some("acme/plugins · 1 plugin · 1 item")
+                Some("acme/plugins: 1 plugin, 1 item")
             );
             assert_eq!(
                 label_of("install-questions-permissions-heading", cx).as_deref(),

@@ -132,10 +132,10 @@ impl QueueSummary {
             let _ = write!(counts, " ({partial} in part)");
         }
         if self.kept > 0 {
-            let _ = write!(counts, " · {} kept yours", self.kept);
+            let _ = write!(counts, ", {} kept yours", self.kept);
         }
         if !self.failed.is_empty() {
-            let _ = write!(counts, " · {} couldn't be added", self.failed.len());
+            let _ = write!(counts, ", {} couldn't be added", self.failed.len());
         }
         counts
     }
@@ -143,7 +143,7 @@ impl QueueSummary {
     pub(crate) fn line(&self) -> String {
         let counts = self.counts();
         match replaced_words(&self.replaced) {
-            Some(words) => format!("{counts} · {words}"),
+            Some(words) => format!("{counts}, {words}"),
             None => counts,
         }
     }
@@ -630,7 +630,7 @@ mod tests {
                 .collect(),
             ..QueueSummary::default()
         };
-        assert_eq!(summary.line(), "Added 12 of 19 · 7 couldn't be added");
+        assert_eq!(summary.line(), "Added 12 of 19, 7 couldn't be added");
         assert_eq!(
             summary.failure_lines()[0],
             "p0: Couldn't install. Nothing changed."
@@ -684,7 +684,7 @@ mod tests {
         };
         assert_eq!(
             summary.line(),
-            "Added 13 of 19 (3 in part) · 2 kept yours · 4 couldn't be added"
+            "Added 13 of 19 (3 in part), 2 kept yours, 4 couldn't be added"
         );
         assert_eq!(summary.added_lines()[0], "m0: Added in part");
         assert_eq!(summary.added_lines()[12], "m12: Added");
@@ -707,7 +707,7 @@ mod tests {
             replaced: vec![replaced("study")],
             ..QueueSummary::default()
         };
-        assert_eq!(summary.line(), "Added 3 plugins · study replaced");
+        assert_eq!(summary.line(), "Added 3 plugins, study replaced");
         for (undo, undoable) in [
             (UndoReplace::Offered, true),
             (UndoReplace::Undoing, false),

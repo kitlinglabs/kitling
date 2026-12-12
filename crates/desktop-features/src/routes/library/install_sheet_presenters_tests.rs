@@ -21,7 +21,7 @@ fn permission_rows_stay_within_eight_words() {
     );
     assert_eq!(
         permission_label(Some("agents/openai.yaml"), &ask(&[("model", "gpt-5")])),
-        "agents/openai.yaml · Uses the gpt-5 model"
+        "agents/openai.yaml: Uses the gpt-5 model"
     );
     for (file, fields) in [
         (
@@ -48,7 +48,7 @@ fn permission_rows_stay_within_eight_words() {
         ),
     ] {
         let label = permission_label(file, &ask(&fields));
-        let words = label.split_whitespace().filter(|word| *word != "·").count();
+        let words = label.split_whitespace().count();
         assert!(words <= 8, "{label}");
     }
     assert_eq!(
@@ -60,7 +60,7 @@ fn permission_rows_stay_within_eight_words() {
                 ("hooks", "PreToolUse"),
             ])
         ),
-        "Runs Bash(git push:*) without asking · 2 more"
+        "Runs Bash(git push:*) without asking and 2 more"
     );
 }
 use domain::{identifiers::BundleDigest, resource::ResourceKind, trust::TrustFlagKind};
@@ -143,12 +143,12 @@ fn install_copy_never_reassures_and_shows_hidden_characters() {
     assert!(source_line(&subject).contains("⟦U+202E⟧"));
     assert_eq!(
         honesty_line(&clean),
-        "No licence · No flags. Flags are hints. Read what you install."
+        "No licence. No flags. Flags are hints. Read what you install."
     );
-    assert_eq!(details_label(&flagged, false), "Show details · 1 flag");
+    assert_eq!(details_label(&flagged, false), "Show details (1 flag)");
     assert_eq!(
         file_line(&clean.files[0]),
-        "scripts/x.sh · 20 bytes · Executable"
+        "scripts/x.sh (20 bytes, executable)"
     );
     assert_eq!(permission_sentence(&tools), "Runs Bash(*) without asking");
 }
@@ -243,7 +243,7 @@ fn a_changed_copy_names_the_skill_and_its_harness() {
     );
 }
 
-/// A behaviour flag reads "label · path:line · detail"; the detail is untrusted text from the
+/// A behaviour flag reads "label (path:line): detail"; the detail is untrusted text from the
 /// file, shown with hidden characters made visible.
 #[test]
 fn behaviour_flags_read_as_label_path_and_detail() {
@@ -255,7 +255,7 @@ fn behaviour_flags_read_as_label_path_and_detail() {
     };
     assert_eq!(
         flag_line(&settings),
-        "Changes agent settings · SKILL.md:10 · ~/.claude/settings.json"
+        "Changes agent settings (SKILL.md:10): ~/.claude/settings.json"
     );
     let link = TrustFlag {
         kind: TrustFlagKind::SuspiciousUrl,
@@ -265,7 +265,7 @@ fn behaviour_flags_read_as_label_path_and_detail() {
     };
     assert_eq!(
         flag_line(&link),
-        "Unusual link · SKILL.md:7 · bit.ly⟦U+202E⟧"
+        "Unusual link (SKILL.md:7): bit.ly⟦U+202E⟧"
     );
 }
 

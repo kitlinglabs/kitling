@@ -319,7 +319,7 @@ impl ResourceCollectionView {
         let label: SharedString = if active == 0 {
             FILTER.into()
         } else {
-            format!("{FILTER} · {active}").into()
+            crate::presenters::counted(active, "filter", "filters").into()
         };
         resource_filter_button("resource-filter", label, cx)
             .icon(Icon::empty().path(FILTER_ICON_PATH))
@@ -667,7 +667,7 @@ impl ResourceCollectionView {
         let uses_activity = resource_sort_uses_activity(selected);
         let trigger = if uses_activity {
             format!(
-                "{} · {}",
+                "{} ({})",
                 resource_sort_label(selected),
                 activity_period_short_label(period)
             )
@@ -792,12 +792,6 @@ impl ResourceCollectionView {
                     )
                     .when_some(labels.select_all, |bar, select_all| {
                         bar.child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("·"),
-                        )
-                        .child(
                             Button::new("resource-select-all")
                                 .ghost()
                                 .small()

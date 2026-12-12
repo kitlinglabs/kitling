@@ -87,7 +87,7 @@ fn every_card_ends_with_one_action(cx: &mut TestAppContext) {
     }
     assert!(
         label_of(cx, &format!("{BUNDLE}-open"))
-            .is_some_and(|label| label.contains("Collection · 2 skills")),
+            .is_some_and(|label| label.contains("Collection of 2 skills")),
         "a bundle says what it is"
     );
 }

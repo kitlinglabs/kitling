@@ -908,6 +908,10 @@ mod tests {
                     HarnessId::Antigravity,
                     vec![PathBuf::from("/tmp/home/.gemini/antigravity")]
                 ),
+                (
+                    HarnessId::Omp,
+                    vec![PathBuf::from("/tmp/home/.omp/agent/sessions")]
+                ),
             ]
         );
         Ok(())

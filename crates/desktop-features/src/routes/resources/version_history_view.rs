@@ -372,7 +372,7 @@ impl VersionHistory {
             .into_any_element()
     }
 
-    /// "Claude tried 3 versions · Review in Evals": unpublished attempts on the current version
+    /// "Claude tried 3 versions" with Review in Evals: unpublished attempts on the current version
     /// are reviewed in Evals, not listed among the published versions.
     fn render_attempts_bridge(
         &self,
@@ -1047,11 +1047,7 @@ mod tests {
             [
                 ("SKILL.md", "+1 −1", false),
                 ("image.png", "changed", false),
-                (
-                    "scripts/check.sh",
-                    "new · runs code · not allowed yet",
-                    true
-                ),
+                ("scripts/check.sh", "new, runs code, not allowed yet", true),
             ]
         );
         assert!(!listing.has_more());

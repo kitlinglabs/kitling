@@ -226,7 +226,7 @@ impl AddFromGitView {
     }
 
     fn progress(received: &str, cx: &App) -> AnyElement {
-        let label = format!("{GETTING_FILES} · {received}");
+        let label = format!("{GETTING_FILES} ({received})");
         v_flex()
             .id("add-from-git-progress")
             .role(Role::Status)

@@ -14,7 +14,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             crate::routes::usage::usage_presenters::COST_HEADING,
         )))
         .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Group)).named("Too early to tell · 10"),
+            Query::role(RoleName::Native(gpui::Role::Group)).named("Too early to tell (10)"),
         ));
     for range in ["7 days", "30 days", "90 days"] {
         overview = overview.expect(Expectation::Absent(Query::role(RoleName::Tab).named(range)));

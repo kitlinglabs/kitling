@@ -326,7 +326,7 @@ impl gpui::RenderOnce for GlobalSearchView {
                                     .py_2()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("↑↓ Navigate · ↵ Open · Esc Clear, then close"),
+                                    .child("↑↓ to navigate, ↵ to open, Esc to clear, then close"),
                             )
                     }),
             )

@@ -595,7 +595,7 @@ fn render_create_fields(
                 div().flex().child(
                     disclosure_button(
                         "create-resource-options",
-                        "Options · Tags & automatic loading",
+                        "Options (tags & automatic loading)",
                         options_open,
                         cx,
                     )

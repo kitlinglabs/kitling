@@ -2038,7 +2038,7 @@ fn status_data(run: &AgentRun, progress: &RunProgress) -> Handled<Value> {
         started_at: utc_text(run.started_at_ms),
         updated_at: utc_text(progress.updated_at_ms),
         progress: last.map(|(number, total, harness)| {
-            format!("trial {number} of {total} · {}", harness_name(harness))
+            format!("trial {number} of {total} on {}", harness_name(harness))
         }),
         trial: last.map(|(number, _, _)| number),
         of: last.map(|(_, total, _)| total),

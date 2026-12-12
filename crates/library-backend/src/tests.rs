@@ -32,7 +32,7 @@ use engine::{
     usage::{ActivityScanRequest, UsageRepositorySnapshot},
 };
 use storage::test_support::{skill_input, source_ref};
-const SUPPORTED_HARNESSES: [domain::harness::HarnessId; 12] = domain::harness::HarnessId::BUILT_IN;
+const SUPPORTED_HARNESSES: [domain::harness::HarnessId; 13] = domain::harness::HarnessId::BUILT_IN;
 use harnesses::inventory::native_source_removal_roots;
 use harnesses::{
     discovery::{discover_native_resources, discover_native_resources_for_harness},
@@ -316,6 +316,7 @@ fn installed_home_environment(home: impl AsRef<Path>) -> HarnessEnvironment {
         (".config/opencode", "opencode"),
         (".dsh", "dsh"),
         (".pi/agent", "pi"),
+        (".omp/agent", "omp"),
         (".gemini", "gemini"),
         (".copilot", "copilot"),
         (".cline", "cline"),

@@ -105,7 +105,7 @@ fn a_card_installs_from_the_keyboard(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, "discover-pick-notes-open").as_deref(),
-        Some("Release notes, Release notes in one line., MIT · reviewed Oct 30, 2026"),
+        Some("Release notes, Release notes in one line., MIT, reviewed Oct 30, 2026"),
         "the card names where the pick comes from before Install"
     );
     focus(&view, cx, "discover-pick-notes-install");

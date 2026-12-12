@@ -429,7 +429,7 @@ fn the_activity_period_is_part_of_the_sort_control(cx: &mut gpui::TestAppContext
     assert!(!rendered("resource-activity-window", cx));
     cx.update(|window, _| {
         let sort = desktop_ui::rendered_node(window, "resource-sort");
-        assert_eq!(sort.label(), Some("Sort by Recently used · 30 days"));
+        assert_eq!(sort.label(), Some("Sort by Recently used (30 days)"));
     });
 }
 

@@ -1381,7 +1381,7 @@ pub(crate) fn trim_section(
             Some(TrimGroup {
                 kind,
                 heading,
-                title: format!("{heading} · {count_text}"),
+                title: format!("{heading} ({count_text})"),
                 count: count_text,
                 description,
                 reasons: if kind == TrimGroupKind::TooEarly {
@@ -1447,7 +1447,7 @@ pub(crate) fn edit_label(name: &str) -> String {
 
 pub(crate) fn selection_summary(count: usize, idle_tokens: u64) -> String {
     format!(
-        "{count} selected · frees {} a session",
+        "{count} selected, frees {} a session",
         tokens_label(idle_tokens)
     )
 }

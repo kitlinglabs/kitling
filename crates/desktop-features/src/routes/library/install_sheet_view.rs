@@ -72,7 +72,7 @@ fn place_item(
 pub(crate) fn preview_target_label(target: &PreviewTarget) -> String {
     let label = visible_text(&target.label);
     match target.reads_folder_of {
-        Some(owner) => format!("{label} · {}", reads_folder_text(owner)),
+        Some(owner) => format!("{label}, {}", reads_folder_text(owner)),
         None => label,
     }
 }
@@ -444,7 +444,7 @@ impl InstallSheetView {
             });
         if projects.is_empty() || self.sheet.read(cx).request().is_some() {
             return address
-                .child(format!("{line} · {place}"))
+                .child(format!("{line} ({place})"))
                 .into_any_element();
         }
         let chosen = subject
@@ -477,7 +477,7 @@ impl InstallSheetView {
         h_flex()
             .min_w_0()
             .gap_1()
-            .child(address.child(format!("{line} ·")))
+            .child(address.child(line))
             .child(picker)
             .into_any_element()
     }

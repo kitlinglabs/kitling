@@ -109,7 +109,7 @@ pub(crate) fn resource_list_insight_label(
     insights: &ResourceInsightSummary,
     now_ms: i64,
 ) -> String {
-    resource_list_insight_parts(insights, now_ms).join(" · ")
+    resource_list_insight_parts(insights, now_ms).join(", ")
 }
 
 pub(crate) fn resource_list_insight_parts(
@@ -250,13 +250,13 @@ pub(crate) fn resource_usage_label(insights: &ResourceInsightSummary, now_ms: i6
             if count == 1 { "use" } else { "uses" }
         )
     };
-    let usage = format!("{usage} · {}", activity_window_label(insights.window));
+    let usage = format!("{usage} ({})", activity_window_label(insights.window));
     // Only an observed use adds recency; "No observed uses" would repeat "No recorded uses".
     match insights
         .last_observed_at_ms
         .and_then(|_| resource_recency_part(insights, now_ms))
     {
-        Some(recency) => format!("{recency} · {usage}"),
+        Some(recency) => format!("{recency}, {usage}"),
         None => usage,
     }
 }
@@ -293,12 +293,12 @@ pub struct ResourceRowLabels {
     pub edit_lead: Option<SharedString>,
 }
 
-/// The row's lead for an edit `row` took in from a harness ("Edited in Claude Code · just now");
+/// The row's lead for an edit `row` took in from a harness ("Edited in Claude Code just now");
 /// `None` otherwise. `now_ms` is the clock the time reads against.
 pub(crate) fn edit_lead(row: &ResourceListEntry, now_ms: i64) -> Option<SharedString> {
     row.edited_in.as_ref().map(|edited| {
         format!(
-            "Edited in {} · {}",
+            "Edited in {} {}",
             runtime::harness_catalog::display_name(edited.harness),
             crate::features::relative_time::ago(
                 edited.at_ms,
@@ -315,7 +315,7 @@ pub(crate) fn row_description(description: &str, plugin: &str) -> String {
     if description.is_empty() {
         plugin.to_owned()
     } else {
-        format!("{plugin} · {description}")
+        format!("{plugin}. {description}")
     }
 }
 
@@ -377,7 +377,7 @@ pub(crate) fn resource_row_labels(
             let edit_lead = edit_lead(row, now_ms);
             if let Some(lead) = &edit_lead {
                 accessible_label.push_str(", ");
-                accessible_label.push_str(&lead.replace(" · ", ", "));
+                accessible_label.push_str(lead);
             }
             let summary = resource_description_summary(&row.description);
             let (description, full_description) = match &origin {
@@ -416,7 +416,7 @@ mod row_description_tests {
     fn a_plugin_leads_the_description_so_truncation_keeps_it() {
         assert_eq!(
             row_description("Writes notes", "From plugin tools"),
-            "From plugin tools · Writes notes"
+            "From plugin tools. Writes notes"
         );
         assert_eq!(
             row_description("", "From plugin tools"),

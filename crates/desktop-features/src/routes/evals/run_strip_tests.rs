@@ -215,14 +215,14 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
         strip,
         RunningStrip {
             announcement: "Standard of frontend-design started.".into(),
-            line: "Standard · 3 of 6 trials".into(),
+            line: "Standard: 3 of 6 trials".into(),
             paused: false,
             pause_note: None,
             time: Some("about 4 min left".into()),
             percent: 50,
             passed: Some("2 passed".into()),
             failed: Some("1 failed".into()),
-            tokens: Some("· 25k tokens so far".into()),
+            tokens: Some("25k tokens so far".into()),
             so_far: None,
             harnesses: None,
             failures: vec![FailureGroup {
@@ -234,7 +234,7 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
             }],
         }
     );
-    assert_eq!(row, "Running · 4 min left");
+    assert_eq!(row, "Running, 4 min left");
     assert_eq!(
         tries
             .iter()
@@ -257,8 +257,8 @@ fn several_harnesses_count_each_and_name_the_harness_of_each_failure(
             strip.failed.as_deref()
         ),
         (
-            "Standard · 5 of 12 trials",
-            Some("Claude Code 3 of 6 · Codex 2 of 6"),
+            "Standard: 5 of 12 trials",
+            Some("Claude Code 3 of 6, Codex 2 of 6"),
             Some("2 failed")
         )
     );
@@ -292,9 +292,9 @@ fn a_later_pass_keeps_counting_and_a_long_run_stops_guessing(cx: &mut gpui::Test
     assert_eq!(
         (strip.line.as_ref(), strip.time.as_deref(), row.as_str()),
         (
-            "Confirming 2 changed cases · 3 of 6 trials",
+            "Confirming 2 changed cases: 3 of 6 trials",
             Some(LONGER_THAN_USUAL),
-            "Running · taking longer than usual"
+            "Running, taking longer than usual"
         )
     );
 
@@ -345,10 +345,10 @@ fn a_paused_run_says_where_it_stopped_why_and_what_it_waits_for(cx: &mut gpui::T
             true,
             None,
             None,
-            Some("Triggers 1 of 1 so far · Task 1 of 2 so far"),
+            Some("Triggers 1 of 1 so far, Task 1 of 2 so far"),
         )
     );
-    assert_eq!(row, "Paused · resumes 3:00 PM");
+    assert_eq!(row, "Paused until 3:00 PM");
 
     let table = [
         (
@@ -357,13 +357,13 @@ fn a_paused_run_says_where_it_stopped_why_and_what_it_waits_for(cx: &mut gpui::T
             },
             "Paused at 3 of 6 trials: Claude Code is signed out.",
             Some("Resumes on its own once Claude Code is signed in again."),
-            "Paused · Claude Code signed out",
+            "Paused: Claude Code signed out",
         ),
         (
             RunPause::Budget { used: 25_000 },
             "Paused at 3 of 6 trials: token budget reached.",
             Some("Raise the token budget in Settings › Evals to go on."),
-            "Paused · token budget reached",
+            "Paused: token budget reached",
         ),
     ];
     for (pause, line, note, expected_row) in table {
@@ -384,7 +384,7 @@ fn a_paused_run_says_where_it_stopped_why_and_what_it_waits_for(cx: &mut gpui::T
 fn a_queued_run_says_when_it_starts_and_after_what() {
     assert_eq!(
         queued_row(Some(Duration::from_secs(330))),
-        "Queued · starts in about 6 min"
+        "Queued, starts in about 6 min"
     );
     assert_eq!(queued_row(None), "Queued");
     assert_eq!(

@@ -620,7 +620,7 @@ impl LibrarySessionController {
             .as_deref()
             .map_or_else(|| "no folder".to_owned(), |root| root.display().to_string());
         format!(
-            "{failure}\n{folder} · Kitling {}",
+            "{failure}\n{folder} (Kitling {})",
             env!("CARGO_PKG_VERSION")
         )
     }

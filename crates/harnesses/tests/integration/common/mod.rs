@@ -94,6 +94,7 @@ pub fn native_root_name(harness: HarnessId) -> &'static str {
         HarnessId::Kiro => ".kiro",
         HarnessId::Amp => ".config/amp",
         HarnessId::Antigravity => ".gemini/config",
+        HarnessId::Omp => ".omp/agent",
         HarnessId::Custom(_) => panic!("built-in fixtures only"),
     }
 }
@@ -108,7 +109,7 @@ pub fn target(
         id: test_id(format!("{harness:?}:user")),
         harness,
         scope: Scope::User,
-        label: format!("{harness:?} · User"),
+        label: format!("{harness:?} (User)"),
         root_path: root
             .to_str()
             .ok_or("temporary root is not UTF-8")?

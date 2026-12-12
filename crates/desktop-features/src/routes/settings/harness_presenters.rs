@@ -27,7 +27,7 @@ pub(crate) const TAKES_EFFECT_ON_RESTART: &str = "Takes effect when Kitling rest
 pub(crate) const RESTART_NOW: &str = "Restart now";
 pub(crate) const EDIT: &str = "Edit";
 pub(crate) const REMOVE: &str = "Remove";
-pub(crate) const REMOVED_WAITS: &str = "Removed · Takes effect when Kitling restarts";
+pub(crate) const REMOVED_WAITS: &str = "Removed. Takes effect when Kitling restarts";
 pub(crate) const REMOVE_DETAIL: &str = "Kitling stops sending skills there once it restarts. \
                                         The skills it already sent there stay.";
 
@@ -93,7 +93,7 @@ pub(crate) fn installed_status(
 ) -> Option<String> {
     let state = enabled.then(|| folder.unwrap_or(ON));
     match (state, skills_only) {
-        (Some(state), true) => Some(format!("{state} · {SKILLS_ONLY}")),
+        (Some(state), true) => Some(format!("{state}, skills only")),
         (Some(state), false) => Some(state.to_owned()),
         (None, true) => Some(SKILLS_ONLY.to_owned()),
         (None, false) => None,
@@ -109,9 +109,9 @@ pub(crate) fn not_installed_status(skills_only: bool) -> Option<String> {
 /// A built-in still on but gone from this Mac: the warning its row carries above Turn off.
 pub(crate) fn missing_status(skills_only: bool) -> String {
     if skills_only {
-        format!("Not found on this Mac · Still enabled · {SKILLS_ONLY}")
+        format!("Not found on this Mac, still enabled. {SKILLS_ONLY}")
     } else {
-        "Not found on this Mac · Still enabled".to_owned()
+        "Not found on this Mac, still enabled".to_owned()
     }
 }
 
@@ -122,9 +122,9 @@ pub(crate) fn other_supported_label(count: usize) -> String {
 
 pub(crate) fn your_own_description(folder: &str, waits_for_restart: bool) -> String {
     if waits_for_restart {
-        format!("Yours · {folder} · {TAKES_EFFECT_ON_RESTART}")
+        format!("Yours, in {folder}. {TAKES_EFFECT_ON_RESTART}")
     } else {
-        format!("Yours · {folder}")
+        format!("Yours, in {folder}")
     }
 }
 
@@ -226,7 +226,7 @@ pub(crate) const fn plugin_detail_explanation(
     }
 }
 
-/// The muted line under Claude Code's or Codex's row: "22 plugins in your Library · 2 stay in
+/// The muted line under Claude Code's or Codex's row: "22 plugins in your Library, 2 stay in
 /// Claude Code". `None` while the harness loads no non-bundled plugin at user scope.
 pub(crate) fn plugins_line(harness: HarnessId, summary: &HarnessPluginSummary) -> Option<String> {
     let harness_name = runtime::harness_catalog::display_name(harness);
@@ -272,7 +272,7 @@ pub(crate) fn plugins_line(harness: HarnessId, summary: &HarnessPluginSummary) -
         };
         parts.push(part);
     }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// Plugins not in the Library, grouped by reason (actionable waiting ones first, then local-only)
@@ -311,7 +311,7 @@ pub(crate) fn plugin_detail_groups(summary: &HarnessPluginSummary) -> Vec<Plugin
 }
 
 /// The muted line under Pi's, Kiro's, or Cline's row while it has plugins whose skills Kitling
-/// can't read yet: "2 packages · Kitling can't see the skills they add yet". Kitling neither
+/// can't read yet: "2 packages. Kitling can't see the skills they add yet". Kitling neither
 /// shows those skills as loaded nor offers to uninstall them.
 pub(crate) fn unread_plugins_line(harness: HarnessId, count: usize) -> Option<String> {
     let (one, many) = match harness {
@@ -322,8 +322,8 @@ pub(crate) fn unread_plugins_line(harness: HarnessId, count: usize) -> Option<St
     };
     Some(match count {
         0 => return None,
-        1 => format!("1 {one} · Kitling can't see the skills it adds yet"),
-        count => format!("{count} {many} · Kitling can't see the skills they add yet"),
+        1 => format!("1 {one}. Kitling can't see the skills it adds yet"),
+        count => format!("{count} {many}. Kitling can't see the skills they add yet"),
     })
 }
 
@@ -338,15 +338,15 @@ mod tests {
     fn unread_plugins_are_counted_in_each_harnesses_own_word() {
         assert_eq!(
             unread_plugins_line(HarnessId::Pi, 2).as_deref(),
-            Some("2 packages · Kitling can't see the skills they add yet")
+            Some("2 packages. Kitling can't see the skills they add yet")
         );
         assert_eq!(
             unread_plugins_line(HarnessId::Kiro, 1).as_deref(),
-            Some("1 power · Kitling can't see the skills it adds yet")
+            Some("1 power. Kitling can't see the skills it adds yet")
         );
         assert_eq!(
             unread_plugins_line(HarnessId::Cline, 3).as_deref(),
-            Some("3 plugins · Kitling can't see the skills they add yet")
+            Some("3 plugins. Kitling can't see the skills they add yet")
         );
         assert_eq!(unread_plugins_line(HarnessId::Cline, 0), None);
         assert_eq!(unread_plugins_line(HarnessId::ClaudeCode, 2), None);
@@ -385,7 +385,7 @@ mod tests {
                 &summary(22, vec![local("a"), local("b")])
             )
             .as_deref(),
-            Some("22 plugins in your Library · 2 stay in Claude Code")
+            Some("22 plugins in your Library, 2 stay in Claude Code")
         );
         assert_eq!(
             plugins_line(
@@ -393,7 +393,7 @@ mod tests {
                 &summary(1, vec![local("scratchpad")])
             )
             .as_deref(),
-            Some("1 plugin in your Library · 1 stays in Claude Code")
+            Some("1 plugin in your Library, 1 stays in Claude Code")
         );
         assert_eq!(
             plugins_line(HarnessId::Codex, &summary(0, vec![local("scratchpad")])).as_deref(),
@@ -417,7 +417,7 @@ mod tests {
             )
             .as_deref(),
             Some(
-                "2 plugins in your Library · 2 waiting for automatic checks · 2 stay in Claude Code"
+                "2 plugins in your Library, 2 waiting for automatic checks, 2 stay in Claude Code"
             )
         );
     }
@@ -477,11 +477,11 @@ mod tests {
         );
         assert_eq!(
             your_own_description("~/.hermes/skills", false),
-            "Yours · ~/.hermes/skills"
+            "Yours, in ~/.hermes/skills"
         );
         assert_eq!(
             your_own_description("~/.hermes/skills", true),
-            "Yours · ~/.hermes/skills · Takes effect when Kitling restarts"
+            "Yours, in ~/.hermes/skills. Takes effect when Kitling restarts"
         );
     }
 
@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(installed_status(true, None, false).as_deref(), Some("On"));
         assert_eq!(
             installed_status(true, Some("~/.gemini (default)"), true).as_deref(),
-            Some("~/.gemini (default) · Skills only")
+            Some("~/.gemini (default), skills only")
         );
         assert_eq!(
             installed_status(false, None, true).as_deref(),
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(not_installed_status(false), None);
         assert_eq!(
             missing_status(true),
-            "Not found on this Mac · Still enabled · Skills only"
+            "Not found on this Mac, still enabled. Skills only"
         );
         assert_eq!(other_supported_label(8), "Other supported harnesses (8)");
     }
@@ -631,6 +631,7 @@ mod tests {
                 HarnessId::OpenCode,
                 HarnessId::Pi,
                 HarnessId::Antigravity,
+                HarnessId::Omp,
                 HarnessId::Gemini,
                 HarnessId::Cline,
                 HarnessId::Amp,

@@ -534,7 +534,7 @@ fn folder_row(
         .collect::<Vec<_>>();
     if !project_names.is_empty() {
         if !detail.is_empty() {
-            detail.push_str(" · ");
+            detail.push_str(" in ");
         }
         detail.push_str(&project_names.join(", "));
     }
@@ -706,7 +706,7 @@ fn single_body(plan: &ResourceDeletionPlan, projects: &[Project], home: Option<&
         // Only changed copies: each row says it goes to the Trash.
         for row in &mut blocking {
             if let Some(reason) = &mut row.reason {
-                reason.push_str(" · goes to the Trash");
+                reason.push_str(", goes to the Trash");
             }
         }
     } else if let [only] = blocking.as_mut_slice() {

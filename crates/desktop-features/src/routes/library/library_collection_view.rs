@@ -491,7 +491,6 @@ impl ResourceCollectionView {
                 line.aria_label(NO_HARNESS_YET)
                     .child(Icon::new(IconName::Info).size_4())
                     .child(NO_HARNESS_YET)
-                    .child("·")
                     .child(
                         // It leads to Settings' Harnesses page.
                         quiet_open_button("library-set-up-harnesses", SET_UP_HARNESSES, cx)

@@ -154,8 +154,8 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
             .map(|option| (option.label.as_ref(), option.selected))
             .collect::<Vec<_>>(),
         [
-            ("Quick check · 1 per case", false),
-            ("Standard · 2 to 3 per case", true)
+            ("Quick check (1 per case)", false),
+            ("Standard (2 to 3 per case)", true)
         ]
     );
     assert_eq!(
@@ -189,7 +189,7 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
     assert_eq!(popover.compare.as_deref(), Some("v5"));
     assert_eq!(
         popover.estimate.as_deref(),
-        Some("First run: rough estimate · about 25–35 min · about 360k–540k tokens")
+        Some("First run: rough estimate, about 25–35 min, about 360k–540k tokens")
     );
     assert_eq!(
         strings(&popover.details),
@@ -354,10 +354,10 @@ fn changing_only_the_effort_pins_the_model_shown() {
     let start = choices.start(&tested).unwrap_or_else(|| panic!("a start"));
     assert_eq!(start.models.model_for(HarnessId::ClaudeCode), Some("haiku"));
     assert_eq!(start.models.effort_for(HarnessId::ClaudeCode), Some(&high));
-    assert_eq!(shown(&choices).label.as_ref(), "haiku · High");
+    assert_eq!(shown(&choices).label.as_ref(), "haiku (High)");
     assert_eq!(
         strings(&run_popover(&tested, &choices, &models, &TrialStats::default(), None).notes)[0],
-        "Runs once on haiku · High. Compared only with runs on haiku · High."
+        "Runs once on haiku (High). Compared only with runs on haiku (High)."
     );
     choices.choose(&tested, &models, HarnessId::ClaudeCode, &eval_s);
     assert_eq!(choices.harnesses[0].choice, None, "the eval's own again");
@@ -375,7 +375,7 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
         popover.action,
         PopoverAction::UpToDate {
             line: "Up to date: every case ran on v6 in Claude Code 2.1.330.".into(),
-            run_again: "Run again · 4 trials".into(),
+            run_again: "Run again (4 trials)".into(),
         }
     );
     assert_eq!(popover.estimate, None);
@@ -446,7 +446,7 @@ fn a_long_run_names_the_quicker_option() {
     let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.estimate.as_deref(),
-        Some("First run: rough estimate · about 1 h 30 min–2 h 30 min · about 2.9M–4.3M tokens")
+        Some("First run: rough estimate, about 1 h 30 min–2 h 30 min, about 2.9M–4.3M tokens")
     );
     assert_eq!(
         popover.details[0].as_ref(),
@@ -510,7 +510,7 @@ fn a_stale_result_says_what_changed() {
         ),
         Some((
             "Ran on Claude Code 2.1.329, now 2.1.331.".into(),
-            "Run again · about 15–25 min".into()
+            "Run again (about 15–25 min)".into()
         ))
     );
     tested.stale[0].now = ran("2.1.329", "opus");
@@ -522,7 +522,7 @@ fn a_stale_result_says_what_changed() {
             &TrialStats::default()
         )
         .map(|(line, _)| line),
-        Some("Ran on Claude Code · sonnet, now opus.".into())
+        Some("Ran on Claude Code with sonnet, now opus.".into())
     );
     tested.stale.clear();
     assert_eq!(

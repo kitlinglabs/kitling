@@ -47,7 +47,7 @@ pub(crate) fn tag_page_summary(tag: &TagSummary) -> String {
     let count = resource_count_label(tag.resource_count);
     match tag.idle_tokens {
         Some((_, tokens)) if tokens > 0 => format!(
-            "{count} · about {} at the start of every session",
+            "{count}, about {} at the start of every session",
             tokens_label(tokens)
         ),
         _ => count,
@@ -73,7 +73,7 @@ pub(crate) fn tag_switch(tag: &TagSummary) -> Option<TagSwitch> {
             turn_on: false,
         }),
         (total, off) if off == total => Some(TagSwitch {
-            status: Some("Off · costs nothing now".to_owned()),
+            status: Some("Off, costs nothing now".to_owned()),
             action: format!("Turn on {}", these(total)),
             turn_on: true,
         }),
@@ -195,7 +195,7 @@ mod tests {
     fn a_tag_page_says_what_its_resources_cost_when_known() {
         assert_eq!(
             tag_page_summary(&tag(4, &[], Some(520))),
-            "4 resources · about 520 tokens at the start of every session"
+            "4 resources, about 520 tokens at the start of every session"
         );
         assert_eq!(tag_page_summary(&tag(4, &[], None)), "4 resources");
         assert_eq!(tag_page_summary(&tag(1, &[], Some(0))), "1 resource");
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(
             switch(&[true; 4]),
             Some(TagSwitch {
-                status: Some("Off · costs nothing now".into()),
+                status: Some("Off, costs nothing now".into()),
                 action: "Turn on these 4".into(),
                 turn_on: true,
             })

@@ -52,8 +52,8 @@ pub enum McpConnection {
 /// The AI tools Kitling shows MCP setup for: every built-in harness that can run MCP servers.
 ///
 /// Pi runs them through the `pi-mcp-adapter` extension. The `DeepSeek` harness documents no MCP
-/// setup. [`McpClient::for_harness`] names every harness, so a new one must decide here whether
-/// Agent access lists it.
+/// setup; omp reads `mcp.json`, which Kitling leaves alone. [`McpClient::for_harness`] names
+/// every harness, so a new one must decide here whether Agent access lists it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum McpClient {
     ClaudeCode,
@@ -136,7 +136,7 @@ impl McpClient {
             HarnessId::Kiro => Some(Self::Kiro),
             HarnessId::Amp => Some(Self::Amp),
             HarnessId::Antigravity => Some(Self::Antigravity),
-            HarnessId::DeepSeek | HarnessId::Custom(_) => None,
+            HarnessId::DeepSeek | HarnessId::Omp | HarnessId::Custom(_) => None,
         }
     }
 

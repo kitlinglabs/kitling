@@ -337,7 +337,7 @@ impl ContextView {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join(", ");
         v_flex()
             .gap_1()
             .child(

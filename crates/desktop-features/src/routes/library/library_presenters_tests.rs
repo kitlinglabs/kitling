@@ -85,17 +85,17 @@ fn usage_bars_have_stable_boundaries() {
     let mut insights = ResourceInsightSummary::empty(ActivityWindow::Days30);
     assert_eq!(
         super::resource_usage_label(&insights, now),
-        "No recorded uses · Last 30 days"
+        "No recorded uses (Last 30 days)"
     );
     insights.load_count = 1;
     assert_eq!(
         super::resource_usage_label(&insights, now),
-        "1 recorded use · Last 30 days"
+        "1 recorded use (Last 30 days)"
     );
     insights.last_observed_at_ms = Some(i64::MAX);
     assert_eq!(
         super::resource_usage_label(&insights, now),
-        "Used just now · 1 recorded use · Last 30 days"
+        "Used just now, 1 recorded use (Last 30 days)"
     );
 }
 
@@ -113,12 +113,12 @@ fn usage_summary_omits_period_and_handles_singular_use() {
         insights.load_count = 1;
         assert_eq!(
             resource_list_insight_label(&insights, now),
-            "Used just now · 1 use"
+            "Used just now, 1 use"
         );
         insights.load_count = 4;
         assert_eq!(
             resource_list_insight_label(&insights, now),
-            "Used just now · 4 uses"
+            "Used just now, 4 uses"
         );
     }
 }
@@ -271,20 +271,20 @@ fn an_edited_row_says_where_it_was_edited() {
     };
     assert_eq!(
         edited.edit_lead.as_deref(),
-        Some("Edited in Claude Code · just now")
+        Some("Edited in Claude Code just now")
     );
     assert_eq!(edited.description, "Reviews code.");
     assert_eq!(
         edited.full_description,
-        "Edited in Claude Code · just now · Reviews code."
+        "Edited in Claude Code just now. Reviews code."
     );
     assert_eq!(
         edited.accessible_label,
-        "edited, Skill in the Library, Edited in Claude Code, just now"
+        "edited, Skill in the Library, Edited in Claude Code just now"
     );
     assert_eq!(
         later.edit_lead.as_deref(),
-        Some("Edited in Codex · 3 hours ago")
+        Some("Edited in Codex 3 hours ago")
     );
     assert_eq!(plain.edit_lead, None);
 }
@@ -325,11 +325,8 @@ fn rows_sharing_a_name_say_where_each_came_from() {
         first.accessible_label,
         "agent-browser, Skill in the Library, From /work/one/skills"
     );
-    assert_eq!(first.description, "From /work/one/skills · Drive a browser");
-    assert_eq!(
-        second.description,
-        "From /work/two/skills · Drive a browser"
-    );
+    assert_eq!(first.description, "From /work/one/skills. Drive a browser");
+    assert_eq!(second.description, "From /work/two/skills. Drive a browser");
     assert_eq!(first.full_description, first.description);
     // A name that appears once needs no lead.
     assert_eq!(unique.description, "Drive a browser");
@@ -337,7 +334,7 @@ fn rows_sharing_a_name_say_where_each_came_from() {
     // One with no folder of its own says the identifier harnesses call it by, never its id.
     assert_eq!(
         own.description,
-        "Identifier agent-browser-2 · Drive a browser"
+        "Identifier agent-browser-2. Drive a browser"
     );
 }
 

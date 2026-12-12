@@ -838,7 +838,7 @@ impl HarnessesView {
     }
 
     /// What Kitling did with the plugins `harness` loads, under its row: "22 plugins in your
-    /// Library · 2 stay in Claude Code", and, when any are not in the Library, that line opens
+    /// Library, 2 stay in Claude Code", and, when any are not in the Library, that line opens
     /// to explain why once per reason with plugins grouped by marketplace. Plugins waiting on
     /// Check automatically offer a button to turn it on in place. Pi, Kiro and Cline instead say
     /// how many plugins they have whose skills Kitling can't see yet ([`Self::render_unread_line`]).
@@ -971,7 +971,7 @@ impl HarnessesView {
     }
 
     /// Under Pi's, Kiro's, or Cline's row while it has plugins whose skills Kitling can't see
-    /// yet: "2 packages · Kitling can't see the skills they add yet".
+    /// yet: "2 packages. Kitling can't see the skills they add yet".
     fn render_unread_line(&self, harness: HarnessId, cx: &Context<Self>) -> Option<AnyElement> {
         let count = self.plugins.read(cx).report()?.unread(harness)?;
         let line = copy::unread_plugins_line(harness, count)?;
@@ -1498,7 +1498,7 @@ mod tests {
             );
             assert_eq!(
                 description("kiro").description(),
-                Some("~/.kiro (default) · Skills only")
+                Some("~/.kiro (default), skills only")
             );
             assert!(present(window, "open-harness-instructions-codex"));
             assert!(
@@ -1511,7 +1511,7 @@ mod tests {
             );
             assert_eq!(
                 rendered_node(window, "harness-others-disclosure").label(),
-                Some("Other supported harnesses (9)")
+                Some("Other supported harnesses (10)")
             );
             assert_eq!(
                 rendered_node(window, "harness-install-note").label(),
@@ -1589,7 +1589,7 @@ mod tests {
             window.draw(cx).clear(cx);
             assert_eq!(
                 rendered_node(window, "harness-missing-gemini").label(),
-                Some("Not found on this Mac · Still enabled · Skills only")
+                Some("Not found on this Mac, still enabled. Skills only")
             );
             assert_eq!(
                 rendered_node(window, "turn-off-harness-gemini").label(),
@@ -1713,9 +1713,7 @@ mod tests {
             let disclosure = rendered_node(window, "harness-plugins-details-codex");
             assert_eq!(
                 disclosure.label(),
-                Some(
-                    "1 plugin in your Library · 2 waiting for automatic checks · 1 stays in Codex"
-                )
+                Some("1 plugin in your Library, 2 waiting for automatic checks, 1 stays in Codex")
             );
             assert!(!present(window, "harness-plugins-waiting-codex-0"));
         });

@@ -640,8 +640,8 @@ pub fn discover_targets(
                 .enumerate()
                 .filter_map(move |(index, descriptor)| {
                     let label = descriptor.label_suffix.as_deref().map_or_else(
-                        || format!("{harness_name} · User"),
-                        |suffix| format!("{harness_name} · User · {suffix}"),
+                        || format!("{harness_name} (User)"),
+                        |suffix| format!("{harness_name} (User, {suffix})"),
                     );
                     let mut user_target = target_with_identity(
                         harness,
@@ -674,7 +674,7 @@ pub fn discover_targets(
                 Scope::Project,
                 Path::new(&project.path),
                 install_roots,
-                format!("{} · {}", project.name, crate::spec::display_name(harness)),
+                format!("{} in {}", crate::spec::display_name(harness), project.name),
                 Some(project.id.clone()),
             )?;
             let has_supported_surface = PROJECT_TARGET_KINDS.into_iter().any(|kind| {

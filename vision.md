@@ -1,6 +1,6 @@
 # Kitling vision
 
-Kitling is a local-first desktop app for people who use more than one AI coding harness. You keep your skills, agents, commands, and instructions in one Library, and Kitling delivers them natively to Claude Code, Codex, Cursor, OpenCode, DeepSeek, and Pi—and skills to Gemini CLI, GitHub Copilot, Cline, Kiro, and Amp, plus custom harnesses—so switching tools never means rebuilding your setup.
+Kitling is a local-first desktop app for people who use more than one AI coding harness. You keep your skills, agents, commands, and instructions in one Library, and Kitling delivers them natively to Claude Code, Codex, Cursor, OpenCode, DeepSeek, Pi, and omp—and skills to Gemini CLI, GitHub Copilot, Cline, Kiro, and Amp, plus custom harnesses—so switching tools never means rebuilding your setup.
 
 You own your resources. Kitling never silently overwrites user files, never claims an incompatible resource is identical, and does not require you to memorize each harness's folder layout.
 
@@ -21,7 +21,7 @@ flowchart LR
   lib["Library on this Mac<br/>canonical copy · versions · undo<br/>works offline · no account · no git"]
 
   subgraph to["Each harness, native files"]
-    harnesses["Claude Code · Codex · Cursor<br/>OpenCode · DeepSeek · Pi<br/>+ skills-only &amp; custom harnesses"]
+    harnesses["Claude Code · Codex · Cursor<br/>OpenCode · DeepSeek · Pi · omp<br/>+ skills-only &amp; custom harnesses"]
   end
 
   market["Marketplace repo<br/>your local clone · you commit &amp; push"]
@@ -69,7 +69,7 @@ When sharing back, **Share → Add to a marketplace** writes into your local git
 - **Sharing your personal Library through sync.** Personal sync is strictly between your own Macs; sharing with others goes through git marketplaces (and later, an organisation library).
 - **Selling or hosting public skills.** Discovery and the catalog point at original upstream sources; publishing writes to your own repository.
 - **Automated quality scores.** Picks are chosen by people; the directory displays public metrics with their origin and never merges them into a composite score.
-- **Translating runtime policy across harnesses.** Model selection, permissions, hooks, MCP servers, and secrets stay harness-native.
+- **Translating runtime policy across harnesses.** Model selection, permissions, hooks, MCP servers, and other settings stay harness-native: Kitling never delivers one harness's settings to another, and secrets never leave the Mac.
 
 ## Roadmap
 

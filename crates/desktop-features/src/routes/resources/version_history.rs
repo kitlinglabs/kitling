@@ -12,10 +12,10 @@
 //! The Version history lists published versions only ([`HistoryScope::Published`]). Versions an
 //! agent tried and left unpublished are reviewed on the Evals page, which shows the same entity
 //! in [`HistoryScope::Attempts`]; the Version history keeps one line pointing there ("Claude
-//! tried 4 versions · best: Better on evals · Review in Evals"). An attempt opens like an earlier
-//! version, and its Use this version publishes it: the same fast-forward as the agent's
+//! tried 4 versions, best: Better on evals" with Review in Evals). An attempt opens like an
+//! earlier version, and its Use this version publishes it: the same fast-forward as the agent's
 //! `publish`. A published agent change reads with the eval result of the run that compared it
-//! with the version before it ("Changed by Claude · Eval 93 · Better"), and offers Open in Evals.
+//! with the version before it ("Changed by Claude (Eval 93, Better)"), and offers Open in Evals.
 //!
 //! Harness copies saved before syncing sit directly after the published version they were saved
 //! against, ungrouped and never marked current; Use this version restores one as a new head.
@@ -238,8 +238,8 @@ pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) 
         .copied()
         .max_by_key(|verdict| verdict_rank(*verdict));
     match best {
-        Some(best) if count == 1 => format!("{tried} · {}", verdict_words(best)),
-        Some(best) => format!("{tried} · best: {}", verdict_words(best)),
+        Some(best) if count == 1 => format!("{tried}, {}", verdict_words(best)),
+        Some(best) => format!("{tried}, best: {}", verdict_words(best)),
         None => tried,
     }
 }
@@ -254,7 +254,7 @@ pub(crate) fn history_rows(items: &[VersionHistoryItem], scope: HistoryScope) ->
         .collect()
 }
 
-/// "Claude tried 3 versions · best: Better on evals": the attempts on the current version, for
+/// "Claude tried 3 versions, best: Better on evals": the attempts on the current version, for
 /// the line pointing to their review in Evals.
 pub(crate) fn current_attempts_summary(items: &[VersionHistoryItem]) -> Option<String> {
     let current = items.iter().find(|item| item.is_current)?;
@@ -304,7 +304,7 @@ pub(crate) fn version_comparisons(
         .collect()
 }
 
-/// A published agent change with its eval: "Changed by Claude · Eval 93 · Better". Words, not
+/// A published agent change with its eval: "Changed by Claude (Eval 93, Better)". Words, not
 /// only colour, say how it went.
 pub(crate) fn agent_change_label(label: String, comparison: Option<&RunComparison>) -> String {
     match comparison {
@@ -312,8 +312,8 @@ pub(crate) fn agent_change_label(label: String, comparison: Option<&RunCompariso
             verdict,
             scores: Some((_, after)),
             ..
-        }) => format!("{label} · Eval {after} · {}", verdict_word(*verdict)),
-        Some(compared) => format!("{label} · {}", verdict_words(compared.verdict)),
+        }) => format!("{label} (Eval {after}, {})", verdict_word(*verdict)),
+        Some(compared) => format!("{label} ({})", verdict_words(compared.verdict)),
         None => label,
     }
 }
@@ -492,7 +492,7 @@ fn project_attempts_for(
             },
             revision_id: attempt.revision_id().clone(),
             label: format!(
-                "Attempt {} · tried {}",
+                "Attempt {}, tried {}",
                 number + 1,
                 version_date_label(&attempt.created_at, now)
             ),
@@ -539,7 +539,7 @@ pub(crate) enum VersionListState {
 pub(crate) const CHANGED_FROM_BEFORE: &str = "Changed from the version before";
 pub(crate) const FIRST_VERSION_FILES: &str = "Its files";
 pub(crate) const CHANGED_FROM_CURRENT: &str = "What the update changes";
-pub(crate) const WAITING_UPDATE_ROW: &str = "Update waiting · not used yet";
+pub(crate) const WAITING_UPDATE_ROW: &str = "Update waiting, not used yet";
 pub(crate) const NO_CHANGES: &str = "Nothing changed in its files.";
 pub(crate) const NO_WAITING_UPDATE: &str = "No update is waiting.";
 pub(crate) const RUNS_CODE: &str = "runs code";
@@ -567,7 +567,7 @@ pub(crate) fn file_change_summary(file: &FileChanges, not_allowed: bool) -> Stri
     if not_allowed {
         parts.push(NOT_ALLOWED_YET.to_owned());
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 pub(crate) fn binary_file_line(path: &str, presence: FilePresence) -> String {

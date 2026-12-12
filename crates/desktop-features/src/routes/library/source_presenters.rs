@@ -202,7 +202,7 @@ pub(crate) fn source_line(
         (_, SourceCondition::NewMembers { count: 1 }) => "1 new skill".to_owned(),
         (_, SourceCondition::NewMembers { count }) => format!("{count} new skills"),
         (UpstreamSourceKind::Marketplace { catalog, .. }, _) => {
-            format!("{status} · {}", visible_text(&catalog.url.short_name()))
+            format!("{status} ({})", visible_text(&catalog.url.short_name()))
         }
         _ => status.clone(),
     };
@@ -211,7 +211,7 @@ pub(crate) fn source_line(
         status.clone()
     } else {
         format!(
-            "{mark}{} · {}",
+            "{mark}{}: {}",
             source_name(kind),
             page_status.unwrap_or(status.as_str())
         )
@@ -252,8 +252,8 @@ pub(crate) fn source_name_line(kind: &UpstreamSourceKind) -> SourceLine {
 
 pub(crate) const fn partly_works(reason: LossyReason) -> &'static str {
     match reason {
-        LossyReason::UsesPluginFolder => "Partly works · Uses files from its plugin.",
-        LossyReason::UsesOutsideFiles => "Partly works · Uses files outside its folder.",
+        LossyReason::UsesPluginFolder => "Partly works. Uses files from its plugin.",
+        LossyReason::UsesOutsideFiles => "Partly works. Uses files outside its folder.",
     }
 }
 
@@ -309,7 +309,7 @@ pub(crate) fn detail_source_line(
 
 pub(crate) fn stopped_line(source: &str) -> SourceLine {
     SourceLine {
-        text: format!("{} · {UPDATES_STOPPED}", visible_text(source)),
+        text: format!("{}: {UPDATES_STOPPED}", visible_text(source)),
         mark: "",
         status: UPDATES_STOPPED.to_owned(),
         title: visible_text(source),
@@ -359,7 +359,7 @@ mod tests {
             .kind();
         assert_eq!(
             source_line(&git, &SourceCondition::UpToDate, 0).text,
-            "✓ acme/agent-skills · Up to date"
+            "✓ acme/agent-skills: Up to date"
         );
         let update = source_line(&git, &SourceCondition::UpdateAvailable, 0);
         assert_eq!(update.action, Some(SourceAction::Update));
@@ -374,7 +374,7 @@ mod tests {
                 2 * 60 * 60 * 1000
             )
             .text,
-            "acme/agent-skills · Offline",
+            "acme/agent-skills: Offline",
             "no check ever reached it"
         );
         assert_eq!(
@@ -386,30 +386,30 @@ mod tests {
                 3 * 60 * 60 * 1000
             )
             .text,
-            "acme/agent-skills · Checked 2h ago"
+            "acme/agent-skills: Checked 2h ago"
         );
         let paused = source_line(&git, &SourceCondition::Paused, 0);
-        assert_eq!(paused.text, "‖ acme/agent-skills · Updates paused");
+        assert_eq!(paused.text, "‖ acme/agent-skills: Updates paused");
         assert_eq!((paused.mark, paused.status.as_str()), ("‖ ", "Paused"));
         assert_eq!(
             stopped_line("acme/agent-skills").text,
-            "acme/agent-skills · Updates stopped"
+            "acme/agent-skills: Updates stopped"
         );
         assert_eq!(
             source_line(&git, &SourceCondition::NotChecked, 0).text,
-            "acme/agent-skills · Not checked",
+            "acme/agent-skills: Not checked",
             "never checked claims nothing"
         );
         assert_eq!(
             source_line(&git, &SourceCondition::Checking, 0).text,
-            "acme/agent-skills · Checking"
+            "acme/agent-skills: Checking"
         );
         let pick = UpstreamSourceKind::KitlingCatalog {
             entry: UpstreamName::parse("notes").unwrap_or_else(|error| panic!("{error}")),
         };
         assert_eq!(
             source_line(&pick, &SourceCondition::UpToDate, 0).text,
-            "✓ Kitling pick · Up to date"
+            "✓ Kitling pick: Up to date"
         );
         for condition in [
             SourceCondition::Checking,
@@ -444,13 +444,13 @@ mod tests {
         };
         let line = source_line(&plugin, &SourceCondition::UpToDate, 0);
         assert_eq!(line.title, "✓ release-tools");
-        assert_eq!(line.detail, "Up to date · acme/plugins");
+        assert_eq!(line.detail, "Up to date (acme/plugins)");
         assert!(
             !format!("{} {}", line.title, line.detail).contains("Marketplace"),
             "no pill: the muted line already names the marketplace"
         );
         assert_eq!(line.status, "Up to date", "the status stays as it is");
-        assert_eq!(line.text, "✓ From plugin release-tools · Up to date");
+        assert_eq!(line.text, "✓ From plugin release-tools: Up to date");
         assert_eq!(list_name(&plugin), "release-tools");
         let moved = source_line(
             &plugin,
@@ -459,7 +459,7 @@ mod tests {
             },
             0,
         );
-        assert_eq!(moved.text, "⚑ From plugin release-tools · Plugin moved");
+        assert_eq!(moved.text, "⚑ From plugin release-tools: Plugin moved");
         assert!(moved.flagged);
         assert_eq!(moved.action, Some(SourceAction::OpenMarketplace));
         assert!(moved.text.split_whitespace().count() <= 8, "{}", moved.text);
@@ -513,7 +513,7 @@ mod tests {
         let lossy = detail("Run ${CLAUDE_PLUGIN_ROOT}/scripts/notes.sh");
         assert_eq!(
             member_lossy_reason(&lossy.resource).map(partly_works),
-            Some("Partly works · Uses files from its plugin.")
+            Some("Partly works. Uses files from its plugin.")
         );
         assert_eq!(member_lossy_reason(&detail("# Notes\n").resource), None);
     }

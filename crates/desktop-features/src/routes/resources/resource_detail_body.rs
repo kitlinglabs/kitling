@@ -121,7 +121,7 @@ fn body_label(cx: &App) -> impl IntoElement {
 
 /// The frontmatter band: the summary on a tinted surface, full-bleed, with a hairline below
 /// that separates it from the open document canvas.
-fn frontmatter_band(
+pub(crate) fn frontmatter_band(
     resource_name: &SharedString,
     cx: &App,
 ) -> gpui_base::ObservedElement<gpui::Stateful<Div>> {
@@ -149,7 +149,7 @@ const CANVAS_PADDING_TOP_PX: f32 = 18.;
 /// The details' one column, which the header, the rows under it, the summary, and the body all
 /// sit in, so they share a left edge and a right edge. Compact, the pane is the window, so the
 /// column fills it; otherwise it starts from the left and stops at a reading width.
-pub(super) fn reader_column(compact: bool) -> Div {
+pub(crate) fn reader_column(compact: bool) -> Div {
     div()
         .w_full()
         .when(!compact, |column| {

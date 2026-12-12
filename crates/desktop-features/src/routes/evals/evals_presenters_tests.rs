@@ -226,8 +226,8 @@ fn a_stopped_run_offers_to_finish_and_shows_no_score() {
             stopped_strip(&card),
             Some(StoppedStrip {
                 line: "Stopped at 7 of 13 trials.".into(),
-                counts: Some("Triggers 5 of 6 so far · Task 1 of 1 so far".into()),
-                finish: "Finish run · 6 trials".into(),
+                counts: Some("Triggers 5 of 6 so far, Task 1 of 1 so far".into()),
+                finish: "Finish run (6 trials)".into(),
             })
         );
         assert_eq!(row_status(&card), "Stopped at 7 of 13");
@@ -255,7 +255,7 @@ fn a_stopped_run_offers_to_finish_and_shows_no_score() {
         stopped_strip(&one_left).map(|strip| (strip.counts, strip.finish)),
         Some((
             Some("Task 1 of 1 so far".into()),
-            "Finish run · 1 trial".into()
+            "Finish run (1 trial)".into()
         ))
     );
 
@@ -331,10 +331,10 @@ fn a_quick_check_shows_its_counts_and_no_score() {
     });
     assert_eq!(group_of(&card), EvalGroup::QuickChecks);
     assert_eq!(EvalGroup::QuickChecks.label(), "Quick checks");
-    assert_eq!(row_status(&card), "Triggers 1 of 2 · task 1 of 1");
+    assert_eq!(row_status(&card), "Triggers 1 of 2, task 1 of 1");
     assert_eq!(
         row_label(&card),
-        "frontend-design, Triggers 1 of 2 · task 1 of 1"
+        "frontend-design, Triggers 1 of 2, task 1 of 1"
     );
     assert_eq!(headline(&card), "Triggers 1 of 2, task 1 of 1.");
     let shown = inspector(
@@ -355,12 +355,12 @@ fn a_quick_check_shows_its_counts_and_no_score() {
         quick
             .run_standard
             .as_deref()
-            .is_some_and(|label| label.starts_with("Run standard · about ")),
+            .is_some_and(|label| label.starts_with("Run standard (about ")),
         "{:?}",
         quick.run_standard
     );
     assert_eq!((shown.tile, shown.status), (None, None));
-    assert_eq!(shown.took.as_deref(), Some("Took 9 min · 130k tokens"));
+    assert_eq!(shown.took.as_deref(), Some("Took 9 min, 130k tokens"));
 
     let mut triggers_only = card;
     triggers_only.summary.cases.pop();
@@ -433,8 +433,8 @@ fn what_failed_groups_cases_by_reason_with_their_prompts() {
             .map(|group| group.title.as_ref())
             .collect::<Vec<_>>(),
         [
-            "Didn't load when it should · 2 cases",
-            "Task partly met · 1 case"
+            "Didn't load when it should (2 cases)",
+            "Task partly met (1 case)"
         ]
     );
     assert_eq!(
@@ -464,7 +464,7 @@ fn what_failed_groups_cases_by_reason_with_their_prompts() {
     );
     assert_eq!(
         result_in_short(&card),
-        "68 Needs work · Triggers 0/6 · Task 1/9",
+        "68 Needs work, Triggers 0/6, Task 1/9",
         "the last result in one line"
     );
 }
@@ -586,7 +586,7 @@ fn a_worse_version_reads_as_a_number_and_needs_you() {
         row_label(&worse),
         "frontend-design, 86 Good, Down 11 from v5"
     );
-    assert_eq!(row_status(&worse), "Good · Down 11 from v5");
+    assert_eq!(row_status(&worse), "Good. Down 11 from v5");
     assert_eq!(
         go_back_and_keep(&worse),
         Some(("Go back to v5".to_owned(), "Keep v6".to_owned()))
@@ -604,11 +604,11 @@ fn a_worse_version_reads_as_a_number_and_needs_you() {
     assert_eq!(status(&held), "Update would be worse");
     let rows = test_rows(&worse);
     assert_eq!(rows[0].name, "asks");
-    assert_eq!(rows[0].change.as_deref(), Some("was 3 of 3 · worse"));
-    assert_eq!(rows[0].detail, "0–56% · failed 3 of 3");
+    assert_eq!(rows[0].change.as_deref(), Some("was 3 of 3, worse"));
+    assert_eq!(rows[0].detail, "0–56%, failed 3 of 3");
     assert_eq!(
         versions_value(&worse).as_deref(),
-        Some("v5 97 → v6 86 · Worse")
+        Some("v5 97 → v6 86. Worse")
     );
     assert_eq!(quality_value(&worse), "0/1");
 }
@@ -688,7 +688,7 @@ fn a_result_reads_its_measures_under_one_verdict() {
     let same = same_as_before();
     assert_eq!(
         result_label(&same, &ModelCatalogs::default()).as_deref(),
-        Some("v6 · Claude Code (haiku)")
+        Some("v6 on Claude Code (haiku)")
     );
     assert_eq!(headline(&same), "Same as v5.");
     assert_eq!(triggers_value(&same).as_deref(), Some("27/30"));
@@ -710,7 +710,7 @@ fn a_result_reads_its_measures_under_one_verdict() {
     assert!(shown.breakdown.see_checks);
     assert_eq!(
         shown.result_label.as_deref(),
-        Some("v6 · Claude Code (haiku)")
+        Some("v6 on Claude Code (haiku)")
     );
 
     // Worse: the measure that decided it, with Go back and Keep.
@@ -770,7 +770,7 @@ fn a_result_reads_its_measures_under_one_verdict() {
     }];
     assert_eq!(
         result_label(&other, &ModelCatalogs::default()).as_deref(),
-        Some("On opus · v6 · not compared with sonnet runs")
+        Some("On opus in v6, not compared with sonnet runs")
     );
     let shown = inspector(
         &other,
@@ -813,11 +813,11 @@ fn a_task_reads_where_the_skill_loaded_and_the_judge_undecided_count() {
         .collect();
     let rows = test_rows(&card);
     assert_eq!(rows[0].summary, "3 of 3");
-    assert_eq!(rows[1].summary, "1 of 3 · loaded in 2 of 3");
+    assert_eq!(rows[1].summary, "1 of 3, loaded in 2 of 3");
     assert!(
         rows[1]
             .detail
-            .ends_with(" · 2 trials the judge couldn't decide"),
+            .ends_with(", 2 trials the judge couldn't decide"),
         "{}",
         rows[1].detail
     );
@@ -835,7 +835,7 @@ fn untested_skills_say_their_next_step() {
     assert_eq!(group_of(&untested), EvalGroup::NotTested);
     assert_eq!(
         headline(&untested),
-        "Not run yet · 2 cases",
+        "Not run yet, 2 cases",
         "Run eval is the next step; Quality sits in the stat bar"
     );
     let shown = inspector(
@@ -888,7 +888,7 @@ fn a_run_reads_its_age_and_progress() {
     // The result's label names the harness and model, so the footer says only the age.
     assert_eq!(
         result_label(&first, &ModelCatalogs::default()).as_deref(),
-        Some("v6 · Claude Code (haiku)")
+        Some("v6 on Claude Code (haiku)")
     );
     assert_eq!(
         ran_on(&first, 3 * 60_000, &ModelCatalogs::default()).as_deref(),
@@ -898,7 +898,7 @@ fn a_run_reads_its_age_and_progress() {
     unscored.summary.scored = None;
     assert_eq!(
         ran_on(&unscored, 3 * 60_000, &ModelCatalogs::default()).as_deref(),
-        Some("Ran on Claude Code 2.1.330 · haiku, 3 minutes ago."),
+        Some("Ran on Claude Code 2.1.330 with haiku, 3 minutes ago."),
         "with no label to name them, the footer does"
     );
     assert_eq!(headline(&first), "1 of 1 case passed every time.");
@@ -910,7 +910,7 @@ fn a_run_reads_its_age_and_progress() {
             harness: HarnessId::Codex,
             case_id: case_id("writes-a-poem"),
         }),
-        "Trial 7 of 20 · Codex · writes a poem"
+        "Trial 7 of 20 on Codex: writes a poem"
     );
 }
 
@@ -932,7 +932,7 @@ fn compare_grid_repository_and_notification_read_as_words() {
     );
     worse.versions = vec![(revision('b'), 6), (revision('a'), 5)];
     assert_eq!(compare_label(&worse).as_deref(), Some("Compared with v5"));
-    assert_eq!(compare_options(&worse)[0].1, "v5 · 97");
+    assert_eq!(compare_options(&worse)[0].1, "v5 (97)");
     let grid = harness_grid(&worse).unwrap_or_else(|| panic!("two harnesses ran"));
     assert_eq!(
         grid,
@@ -964,7 +964,7 @@ fn compare_grid_repository_and_notification_read_as_words() {
     }];
     assert_eq!(
         repository_lines(&worse),
-        ["v5 ran in the repository on Claude Code 2.1.330 · haiku: 92 (evals/results/v5.json)"]
+        ["v5 ran in the repository on Claude Code 2.1.330 with haiku: 92 (evals/results/v5.json)"]
     );
 }
 
@@ -973,7 +973,7 @@ fn the_engine_s_numbers_read_as_words() {
     assert_eq!(
         how_score_works(),
         [
-            "Score = 50% Triggers + 50% Task. Great 90+ · Good 75+ · Needs work 50+.",
+            "Score = 50% Triggers + 50% Task. Great 90+, Good 75+, Needs work 50+.",
             "Quality and Security are shown beside it, not averaged in.",
             "Better or worse only when the change is beyond chance.",
         ]
@@ -1474,7 +1474,7 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
         .iter()
         .map(|group| group.title.as_ref())
         .collect();
-    assert_eq!(headings, ["Needs you · 1", "Scored · 2", "Not run yet · 1"]);
+    assert_eq!(headings, ["Needs you (1)", "Scored (2)", "Not run yet (1)"]);
     let order: Vec<&str> = page.rows().map(|row| row.name.as_ref()).collect();
     assert_eq!(order, ["gamma", "Alpha", "beta", "zeta"]);
     assert_eq!(page.selected().map(ResourceId::as_str), Some("gamma"));
@@ -1670,10 +1670,10 @@ fn the_picker_suggests_the_most_used_skills_that_fail_a_quality_check() {
         [
             (
                 "commit-message",
-                "Used 41 times this week · Doesn't say when to use it"
+                "Used 41 times this week. Doesn't say when to use it"
             ),
             ("code-review", "Used 27 times this week"),
-            ("sql-review", "Used 9 times this week · No worked example"),
+            ("sql-review", "Used 9 times this week. No worked example"),
         ],
         "two fail a check; the most used other fills the third place"
     );
@@ -1703,15 +1703,15 @@ fn the_picker_suggests_the_most_used_skills_that_fail_a_quality_check() {
         [
             (
                 "says-what",
-                "Used 5 times this week · Doesn't say what it does"
+                "Used 5 times this week. Doesn't say what it does"
             ),
             (
                 "bad-name",
-                "Used 9 times this month · Name isn't lowercase words joined by hyphens"
+                "Used 9 times this month. Name isn't lowercase words joined by hyphens"
             ),
             (
                 "first-person",
-                "Used 2 times this month · Description isn't in the third person"
+                "Used 2 times this month. Description isn't in the third person"
             ),
         ],
         "at most 3, failing a check before used more"
@@ -1769,11 +1769,11 @@ fn the_inspector_reads_its_footer_and_try_columns() {
     );
     assert_eq!(
         inspector.took,
-        Some(SharedString::from("Took 9 min · 130k tokens"))
+        Some(SharedString::from("Took 9 min, 130k tokens"))
     );
     assert_eq!(
         inspector.result_label.as_deref(),
-        Some("v6 · Claude Code (haiku) · Took 9 min · 130k tokens"),
+        Some("v6 on Claude Code (haiku). Took 9 min, 130k tokens"),
         "what it ran and took, said once"
     );
     assert_eq!(
@@ -1823,7 +1823,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     let plain = |message: &str| Some((message.to_owned(), None));
     assert_eq!(
         said(&finished(EvalRunStatus::Done, 39)),
-        plain("Took 24 min · 410k tokens")
+        plain("Took 24 min, 410k tokens")
     );
     assert_eq!(finish_notice(&finished(EvalRunStatus::Cancelled, 7)), None);
     assert_eq!(
@@ -1925,14 +1925,14 @@ fn estimates_round_and_took_says_what_it_measured() {
             duration_ms: 42_000,
             tokens: 18_400,
         }),
-        "Took 42 s · 18.4k tokens"
+        "Took 42 s, 18.4k tokens"
     );
     assert_eq!(
         took(RunTook {
             duration_ms: 3_900_000,
             tokens: 1_250_000,
         }),
-        "Took 1 h 5 min · 1.3M tokens"
+        "Took 1 h 5 min, 1.3M tokens"
     );
 }
 
@@ -1962,7 +1962,7 @@ fn an_unmeasured_model_names_the_model_it_was_estimated_from() {
     );
     assert_eq!(
         popover.estimate.as_deref(),
-        Some("About 10–20 min · about 200k–300k tokens")
+        Some("About 10–20 min, about 200k–300k tokens")
     );
     assert!(
         popover
@@ -1980,7 +1980,7 @@ fn a_run_an_agent_started_names_the_agent_and_its_spend() {
     assert_eq!(started_by("agent:codex-mcp-client"), "Started by Codex");
     assert_eq!(
         started_by_line("agent:claude-code", 412_300),
-        "Started by Claude · 412k tokens."
+        "Started by Claude, 412k tokens."
     );
     let mut card = card(summary(Some(86), None, Vec::new()), true);
     let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
@@ -1989,7 +1989,7 @@ fn a_run_an_agent_started_names_the_agent_and_its_spend() {
     card.started_by_agent = Some(("agent:claude-code".to_owned(), 1_250_000));
     let lines = footer(&card, 60_000, &claude);
     assert_eq!(lines.len(), own.len() + 1);
-    assert_eq!(lines[1].text.as_ref(), "Started by Claude · 1.3M tokens.");
+    assert_eq!(lines[1].text.as_ref(), "Started by Claude, 1.3M tokens.");
 }
 
 #[test]
@@ -2016,7 +2016,7 @@ fn a_queued_run_reads_when_it_starts_and_can_be_cancelled() {
     assert_eq!(
         inspector.queued,
         Some(QueuedLine {
-            line: "Queued · starts in about 6 min".into(),
+            line: "Queued, starts in about 6 min".into(),
             cancel: "Cancel".into(),
             cancel_label: format!("Cancel the queued run of {}", queued_card.name).into(),
         })
@@ -2075,15 +2075,15 @@ fn an_automatic_run_says_which_version_it_checks(cx: &mut gpui::TestAppContext) 
     };
     assert_eq!(
         checked(EvalTrigger::OnSave, cx),
-        (Some(6), "Checking v6 · 4 min left".to_owned())
+        (Some(6), "Checking v6, 4 min left".to_owned())
     );
     assert_eq!(
         checked(EvalTrigger::BeforeUpdate, cx),
-        (Some(7), "Checking v7 · 4 min left".to_owned())
+        (Some(7), "Checking v7, 4 min left".to_owned())
     );
     assert_eq!(
         checked(EvalTrigger::Manual, cx),
-        (None, "Running · 4 min left".to_owned())
+        (None, "Running, 4 min left".to_owned())
     );
 }
 

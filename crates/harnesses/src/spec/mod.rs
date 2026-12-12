@@ -102,7 +102,7 @@ pub struct HarnessSpec {
     #[serde(default)]
     pub install_url: Option<String>,
     /// A built-in that gets only Skills (no Agents, Commands or Instructions). Settings lists it
-    /// under "More AI harnesses · skills only", and one detected on this Mac is never turned on
+    /// under "More AI harnesses (skills only)", and one detected on this Mac is never turned on
     /// by itself: it waits for Turn on (`HarnessId::is_skills_only`, which a spec test keeps
     /// equal to this flag).
     #[serde(default)]
@@ -920,7 +920,7 @@ pub fn load_user_specs(dir: &Path) -> UserSpecs {
     loaded
 }
 
-const BUILTIN_SOURCES: [(HarnessId, &str, &str); 12] = [
+const BUILTIN_SOURCES: [(HarnessId, &str, &str); 13] = [
     (
         HarnessId::ClaudeCode,
         "builtin/claude-code.toml",
@@ -955,6 +955,11 @@ const BUILTIN_SOURCES: [(HarnessId, &str, &str); 12] = [
         HarnessId::Antigravity,
         "builtin/antigravity.toml",
         include_str!("builtin/antigravity.toml"),
+    ),
+    (
+        HarnessId::Omp,
+        "builtin/omp.toml",
+        include_str!("builtin/omp.toml"),
     ),
     (
         HarnessId::Gemini,

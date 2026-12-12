@@ -419,7 +419,7 @@ fn file_summaries_say_what_changed_in_words() {
     );
     assert_eq!(
         summary(FilePresence::Added, text(2, 0), unchanged, true, true),
-        "new · runs code · not allowed yet"
+        "new, runs code, not allowed yet"
     );
     assert_eq!(
         summary(FilePresence::Added, text(2, 0), unchanged, false, false),
@@ -559,14 +559,14 @@ fn an_agent_change_reads_with_its_eval_result() {
             "Changed by Claude".to_owned(),
             Some(&comparison(ChangeVerdict::Better, &before, Some((86, 93))))
         ),
-        "Changed by Claude · Eval 93 · Better"
+        "Changed by Claude (Eval 93, Better)"
     );
     assert_eq!(
         agent_change_label(
             "Changed by Claude".to_owned(),
             Some(&comparison(ChangeVerdict::Same, &before, None))
         ),
-        "Changed by Claude · Same on evals"
+        "Changed by Claude (Same on evals)"
     );
     assert_eq!(
         agent_change_label("Changed by Claude".to_owned(), None),
@@ -574,12 +574,12 @@ fn an_agent_change_reads_with_its_eval_result() {
     );
     // Read aloud, the scores say "to" rather than the arrow's name.
     let changed = VersionHistoryItem {
-        label: "Changed by Claude · Better on evals (86 → 93)".into(),
+        label: "Changed by Claude (Better on evals, 86 → 93)".into(),
         ..item("sha256:head", true)
     };
     assert_eq!(
         version_accessible_name(&changed),
-        "Changed by Claude · Better on evals (86 to 93), 4m ago, current version"
+        "Changed by Claude (Better on evals, 86 to 93), 4m ago, current version"
     );
 }
 
@@ -638,7 +638,7 @@ fn a_published_attempt_reads_with_its_comparison_to_the_version_before()
     };
     assert_eq!(
         label(&compared(&first)).as_deref(),
-        Some("Changed by Claude · Eval 93 · Better")
+        Some("Changed by Claude (Eval 93, Better)")
     );
     assert_eq!(
         label(&compared(&revision("sha256:other"))).as_deref(),
@@ -979,7 +979,7 @@ fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
     );
     assert_eq!(
         attempts_summary("Claude", &[Some(Worse)]),
-        "Claude tried 1 version · Worse on evals"
+        "Claude tried 1 version, Worse on evals"
     );
     assert_eq!(
         attempts_summary("Claude", &[None, None, None, None]),
@@ -987,11 +987,11 @@ fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
     );
     assert_eq!(
         attempts_summary("Claude", &[Some(Worse), None, Some(Better), Some(TooClose)]),
-        "Claude tried 4 versions · best: Better on evals"
+        "Claude tried 4 versions, best: Better on evals"
     );
     assert_eq!(
         attempts_summary("Codex", &[Some(TooClose), Some(Same)]),
-        "Codex tried 2 versions · best: Same on evals"
+        "Codex tried 2 versions, best: Same on evals"
     );
     assert_eq!(
         attempts_summary("an agent", &[None, None]),
@@ -1017,7 +1017,7 @@ fn version_history_lists_published_versions_and_evals_lists_attempts() {
     );
     assert_eq!(
         current_attempts_summary(&items).as_deref(),
-        Some("Claude tried 2 versions · best: Better on evals")
+        Some("Claude tried 2 versions, best: Better on evals")
     );
     assert_eq!(
         version_accessible_name(&items[1]),
@@ -1124,11 +1124,11 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
     // Numbered in the order shown, so two tried the same minute read apart.
     assert_eq!(
         listed(tries[0].revision_id()).label,
-        "Attempt 2 · tried just now"
+        "Attempt 2, tried just now"
     );
     assert_eq!(
         listed(tries[1].revision_id()).label,
-        "Attempt 1 · tried just now"
+        "Attempt 1, tried just now"
     );
     assert_eq!(
         listed(tries[0].revision_id()).use_state,
@@ -1146,7 +1146,7 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
     );
     assert_eq!(
         current_attempts_summary(&items).as_deref(),
-        Some("Claude tried 2 versions · best: Better on evals")
+        Some("Claude tried 2 versions, best: Better on evals")
     );
     Ok(())
 }
@@ -1408,7 +1408,7 @@ fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
             ),
             (
                 attempt.revision_id(),
-                "Attempt 1 · tried just now",
+                "Attempt 1, tried just now",
                 false,
                 true,
             ),

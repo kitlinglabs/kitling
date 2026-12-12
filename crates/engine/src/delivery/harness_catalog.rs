@@ -127,6 +127,7 @@ pub const fn harness_bit(harness: HarnessId) -> Option<u16> {
         HarnessId::Kiro => Some(1 << 9),
         HarnessId::Amp => Some(1 << 10),
         HarnessId::Antigravity => Some(1 << 11),
+        HarnessId::Omp => Some(1 << 12),
         HarnessId::Custom(_) => None,
     }
 }

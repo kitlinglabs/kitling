@@ -84,7 +84,7 @@ pub(crate) fn refresh_failure_copy(
             .map(|folder| {
                 path(folder).map_or_else(
                     || folder.harness_name.clone(),
-                    |path| format!("{} · {path}", folder.harness_name),
+                    |path| format!("{} ({path})", folder.harness_name),
                 )
             })
             .collect()
@@ -152,8 +152,8 @@ mod tests {
                 message: "Couldn’t read 2 AI harness folders. Your skills there are unchanged."
                     .to_owned(),
                 folders: vec![
-                    "Codex · ~/.codex".to_owned(),
-                    "Cursor · /Volumes/work/.cursor".to_owned(),
+                    "Codex (~/.codex)".to_owned(),
+                    "Cursor (/Volumes/work/.cursor)".to_owned(),
                 ],
             }
         );

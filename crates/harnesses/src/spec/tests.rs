@@ -10,7 +10,7 @@ use super::*;
 use crate::test_fixtures::TestResult;
 use registry::HarnessRegistry;
 
-const SUPPORTED_HARNESSES: [HarnessId; 12] = HarnessId::BUILT_IN;
+const SUPPORTED_HARNESSES: [HarnessId; 13] = HarnessId::BUILT_IN;
 
 fn builtin_specs() -> Vec<&'static HarnessSpec> {
     HarnessRegistry::built_in().specs().collect()
@@ -112,6 +112,7 @@ fn harnesses_with_usage_evidence_declare_registered_parsers() {
             "claude-code",
             "codex",
             "cursor",
+            "omp",
             "opencode",
             "pi"
         ]
@@ -133,6 +134,7 @@ fn harnesses_with_usage_evidence_declare_registered_parsers() {
             "projects",
         ),
         (HarnessId::Pi, crate::usage::PI_USAGE_SOURCE_ID, "sessions"),
+        (HarnessId::Omp, crate::usage::PI_USAGE_SOURCE_ID, "sessions"),
     ] {
         let source = &super::spec(harness).usage[0];
         assert_eq!(source.source_id, source_id);
@@ -970,6 +972,7 @@ fn declared_skill_folder_readers_are_the_harnesses_that_discover_the_folder() ->
         ".config/opencode",
         ".dsh",
         ".pi/agent",
+        ".omp/agent",
         ".agents",
         ".gemini",
         ".copilot",
@@ -1047,6 +1050,8 @@ fn declared_project_skill_folder_readers_cover_discovered_readers_and_are_acycli
         ".agents",
         ".cursor",
         ".pi",
+        ".omp",
+        ".opencode",
         ".dsh",
         ".gemini",
         ".github/skills",

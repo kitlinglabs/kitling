@@ -67,7 +67,7 @@ pub(super) struct FactsStrip {
     /// How Claude Code invokes this Resource (`/kitling:<slug>` or `kitling:<slug>`). `None` for
     /// Instructions, which have no invocation command.
     pub(super) invocation: Option<SharedString>,
-    /// "3 versions · changed 2m ago": opens the version history. None until the count is read,
+    /// "3 versions, changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
     /// The Resource's tags: a row of chips, each opening its tag's page, then Add tag.
@@ -298,31 +298,20 @@ impl RenderOnce for FactsStrip {
 /// The Off line as the details show it.
 #[derive(Clone, Debug)]
 pub(super) struct OffLine {
-    /// "Off · in your Library only", or "Off · Cursor still has your own copy".
-    pub(super) text: SharedString,
+    /// "In your Library only", or "Cursor still has your own copy": said after the Off badge.
+    pub(super) reason: SharedString,
     /// A change of this Resource is in flight, so Turn on waits.
     pub(super) busy: bool,
 }
 
-/// "[Off] In your Library only · Turn on": the first line of an Off Resource's facts.
-fn off_line_reason(text: &str) -> String {
-    let rest = text
-        .strip_prefix(OFF)
-        .and_then(|rest| rest.strip_prefix(" · "))
-        .unwrap_or(text);
-    let mut chars = rest.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
+/// "[Off] In your Library only [Turn on]": the first line of an Off Resource's facts.
 fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
-    let reason = SharedString::from(off_line_reason(&line.text));
+    let label = SharedString::from(format!("{OFF}. {}", line.reason));
     h_flex()
         .id("resource-off")
         .test_support()
         .role(Role::Group)
-        .aria_label(line.text)
+        .aria_label(label)
         .flex_wrap()
         .items_center()
         .gap_2()
@@ -333,7 +322,7 @@ fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -
                 .gap_2()
                 .text_color(cx.theme().foreground)
                 .child(status_badge("resource-off-badge", OFF, Tone::Neutral))
-                .child(div().min_w_0().child(reason)),
+                .child(div().min_w_0().child(line.reason)),
         )
         .child(
             app_button("resource-turn-on", ButtonRole::Neutral)
@@ -354,9 +343,9 @@ pub(super) struct PublicationRow {
     pub(super) failure: Option<String>,
 }
 
-/// "team-plugins · waiting for you to commit", or a state that needs the user with its one
-/// action ("team-plugins has an older version · Update it there"). A flagged state is said in
-/// words beside a warning mark, never by colour alone.
+/// A Marketplace's state, "team-plugins: waiting for you to commit", or a state that needs the
+/// user with its one action ("team-plugins has an older version" with Update it there). A
+/// flagged state is said in words beside a warning mark, never by colour alone.
 fn publication_row(
     index: usize,
     row: PublicationRow,
@@ -443,18 +432,18 @@ const MARKETPLACE_LABEL: &str = "Shared";
 
 /// The width of a fact's label, so the values line up (fits "Harnesses" and "Command");
 /// the wider one fits "Permissions".
-const FACT_LABEL_WIDTH: f32 = 64.;
+pub(crate) const FACT_LABEL_WIDTH: f32 = 64.;
 const WIDE_FACT_LABEL_WIDTH: f32 = 76.;
 
 /// An `xsmall` button's own side padding. A borderless button that starts a value moves out by
 /// this much, so its words start where every other value's do.
-const FACT_BUTTON_PADDING: f32 = 4.;
+pub(crate) const FACT_BUTTON_PADDING: f32 = 4.;
 
 /// One fact: its muted label in a column `labels` wide, then its value. `value_id` names the
 /// value's cell. The cell is a row, so a value such as the Versions text keeps its own width and
 /// starts right after the label; in a plain block it would stretch and centre its words in the
 /// space left.
-fn fact_row(
+pub(crate) fn fact_row(
     value_id: &'static str,
     label: &'static str,
     labels: Pixels,
@@ -607,8 +596,8 @@ fn tags_row(
     )
 }
 
-/// The Versions row: "3 versions · changed 2m ago ›" (or "1 version · 1 saved copy · added Dec 7
-/// ›" when pre-sync harness backups exist on the current head), one quiet button that opens
+/// The Versions row: "3 versions, changed 2m ago ›" (or "1 version and 1 saved copy, added Dec
+/// 7 ›" when pre-sync harness backups exist on the current head), one quiet button that opens
 /// Version history; its tooltip says so.
 fn versions_row(
     versions: Option<String>,
@@ -666,7 +655,7 @@ fn versions_placeholder(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// About as wide as "2 versions · changed just now ›".
+/// About as wide as "2 versions, changed just now ›".
 const VERSIONS_PLACEHOLDER_WIDTH: f32 = 160.;
 
 /// The banner over the facts when the source's updates wait (`follow_banner`): what happened in
@@ -924,9 +913,9 @@ fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement 
     fact_row("resource-harnesses-fact-value", "Harnesses", labels, value)
 }
 
-/// The source line (S4a): "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills ·
-/// Update available" with Update as the page's primary, "⚑ acme/skills · Unavailable · Try
-/// again", "⚑ … · Folder moved · Change source folder", "… · Offline · Checked 2h ago", or "… ·
+/// The source line (S4a): "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills:
+/// Update available" with Update as the page's primary, "⚑ acme/skills: Unavailable" with Try
+/// again, "⚑ …: Folder moved" with Change source folder, "…: Offline, checked 2h ago", or "…:
 /// Checking".
 #[allow(clippy::too_many_lines)] // One line and its actions, read top to bottom.
 fn source_status_line(
@@ -951,7 +940,7 @@ fn source_status_line(
         .to_owned();
     let shown = if up_to_date {
         spoken
-            .strip_suffix(&format!(" · {status}"))
+            .strip_suffix(&format!(": {status}"))
             .unwrap_or(&spoken)
             .to_owned()
     } else {
@@ -1098,8 +1087,10 @@ fn source_status_line(
 }
 
 /// The Permissions row:
-/// - `AsksBeforeRunning`: "Asks before running · Allow", quiet button like the Versions row's;
-/// - `Unreadable`: warning icon + "Can't be read · not sent until allowed" + neutral Allow button.
+/// - `AsksBeforeRunning`: "Asks before running" with Allow, a quiet button like the Versions
+///   row's;
+/// - `Unreadable`: warning icon + "Can't be read, so not sent until allowed" + neutral Allow
+///   button.
 fn permissions_row(
     state: PermissionsFact,
     labels: Pixels,
@@ -1176,7 +1167,7 @@ const PERMISSIONS: &str = "Permissions";
 const ALLOW_PERMISSIONS: &str = "Allow";
 pub(crate) const ALLOW_PERMISSIONS_LABEL: &str = "Allow its tool permissions";
 
-/// "Not sent to Cursor · Send": a Target deselected at install, and the way back.
+/// "Not sent to Cursor" with Send: a Target deselected at install, and the way back.
 fn excluded_line(
     index: usize,
     label: &str,
@@ -1205,7 +1196,7 @@ fn excluded_line(
         )
 }
 
-/// "Claude Code already has a CLAUDE.md · Replace · Keep": the harness's global instruction
+/// "Claude Code already has a CLAUDE.md" with Replace and Keep: the harness's global instruction
 /// file holds content Kitling did not write for this Instruction, so nothing was written there.
 /// Replace writes it (the previous content stays in the Library); Keep stops sending it there.
 fn taken_file_line(
@@ -1351,7 +1342,7 @@ fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// "Claude Code plugin ⓘ · Remove copy · Uninstall plugin" (S4b): the harness loads the
+/// "Claude Code plugin ⓘ" with Remove copy and Uninstall plugin (S4b): the harness loads the
 /// Resource from its own plugin, and Kitling's copy there can go. The reason is the ⓘ tooltip,
 /// which keyboard users reach by focusing it. What follows replaces itself in place: Remove copy
 /// (asks first), busy while it runs, then "Copy removed", or why nothing was removed with Try

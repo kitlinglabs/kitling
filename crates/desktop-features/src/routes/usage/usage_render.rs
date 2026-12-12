@@ -414,7 +414,6 @@ impl UsageView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let bullet = if reasons.len() > 1 { "• " } else { "" };
         v_flex()
             .id(SharedString::from(format!("usage-trim-reasons-{slug}")))
             .test_support()
@@ -430,7 +429,7 @@ impl UsageView {
                     .aria_label(reason.clone())
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(format!("{bullet}{reason}"))
+                    .child(reason)
             }))
     }
 

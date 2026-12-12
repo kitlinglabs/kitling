@@ -101,7 +101,8 @@ pub(crate) fn settings_row_text(line: &SourceLine) -> SettingsRowText {
     let detail = if up_to_date {
         line.detail
             .strip_prefix(line.status.as_str())
-            .map(|rest| rest.trim_start_matches(" · ").to_owned())
+            .and_then(|rest| rest.strip_prefix(" (")?.strip_suffix(')'))
+            .map(str::to_owned)
             .filter(|rest| !rest.is_empty())
     } else {
         Some(line.detail.clone())
@@ -1206,7 +1207,7 @@ mod tests {
         assert_eq!(unavailable.title, "⚑ release-tools");
         assert_eq!(
             unavailable.detail.as_deref(),
-            Some("Unavailable · acme/plugins")
+            Some("Unavailable (acme/plugins)")
         );
         assert_eq!(unavailable.name, "release-tools, Unavailable");
     }

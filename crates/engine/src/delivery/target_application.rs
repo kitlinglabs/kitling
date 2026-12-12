@@ -2196,7 +2196,7 @@ mod tests {
     #[test]
     fn project_instructions_are_never_delivered_automatically() {
         let project_target = HarnessTarget {
-            label: "Claude Code · Project".into(),
+            label: "Claude Code in Project".into(),
             root_path: "/project".into(),
             ..harness_target("claude-project", HarnessId::ClaudeCode, Some("project"))
         };

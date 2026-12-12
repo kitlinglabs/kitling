@@ -162,11 +162,11 @@ fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppCont
         .replace(" tokens", "")
     };
     for (lines, expected) in [
-        (3, format!("3 lines · ~{} idle tokens", tokens(3))),
+        (3, format!("3 lines, ~{} idle tokens", tokens(3))),
         (
             212,
             format!(
-                "212 lines · ~{} idle tokens — long instructions load on every session",
+                "212 lines, ~{} idle tokens — long instructions load on every session",
                 tokens(212)
             ),
         ),

@@ -128,7 +128,7 @@ pub(crate) fn show_more_label(more: usize) -> String {
 
 pub(crate) fn show_more_page_label(more: usize, page: usize) -> String {
     if more > page {
-        format!("Show {page} more · {more} left")
+        format!("Show {page} more ({more} left)")
     } else {
         format!("Show {more} more")
     }
@@ -274,7 +274,7 @@ pub(crate) fn plugin_fit(marketplace: &Marketplace, plugin: &CatalogPlugin) -> P
         PluginSource::Folder(_) | PluginSource::Repository(_) => {
             let parts = parts_in_words(&plugin.declares, "or");
             PluginFit::Partial {
-                line: format!("Skills only · no {parts}"),
+                line: format!("Skills only, no {parts}"),
                 reason: format!(
                     "Kitling installs a plugin's skills, agents, and commands, not its {parts}."
                 ),
@@ -397,12 +397,12 @@ pub(crate) fn pick_line(entry: &CatalogEntry) -> String {
     visible_text(&entry.summary)
 }
 
-/// A pick's provenance, the card's one muted line before Install: "MIT · reviewed 2026-10-30",
+/// A pick's provenance, the card's one muted line before Install: "MIT, reviewed 2026-10-30",
 /// the licence and the day Kitling reviewed its pinned commit. It never claims the pick is
 /// safe; the repository is on its detail.
 pub(crate) fn pick_provenance(entry: &CatalogEntry) -> String {
     format!(
-        "{} · reviewed {}",
+        "{}, reviewed {}",
         visible_text(&entry.licence),
         reviewed_day(&entry.reviewed)
     )
@@ -620,7 +620,7 @@ pub(crate) const NO_MATCHES_HINT: &str = "Try fewer or broader words, like the t
 
 pub(crate) fn collection_line(skills: usize) -> String {
     format!(
-        "Collection · {}",
+        "Collection of {}",
         skills_count(u32::try_from(skills).unwrap_or(u32::MAX))
     )
 }
@@ -638,8 +638,8 @@ pub(crate) fn entry_kind_line(entry: &DirectoryEntry) -> String {
 
 pub(crate) fn plugin_collection_line(plugins: usize) -> String {
     match plugins {
-        1 => format!("{PLUGIN_COLLECTION} · 1 plugin"),
-        count => format!("{PLUGIN_COLLECTION} · {count} plugins"),
+        1 => format!("{PLUGIN_COLLECTION} of 1 plugin"),
+        count => format!("{PLUGIN_COLLECTION} of {count} plugins"),
     }
 }
 
@@ -905,8 +905,8 @@ mod popular_tests {
         assert_eq!(results_heading(7, "review"), "7 results for “review”");
         assert_eq!(results_heading(1, "review"), "1 result for “review”");
         assert_eq!(no_matches_title("skills", "helm"), "No skills match “helm”");
-        assert_eq!(collection_line(37), "Collection · 37 skills");
-        assert_eq!(plugin_collection_line(1), "Plugin collection · 1 plugin");
+        assert_eq!(collection_line(37), "Collection of 37 skills");
+        assert_eq!(plugin_collection_line(1), "Plugin collection of 1 plugin");
         assert_eq!(install_all_count(37), "Install all 37");
     }
 
@@ -1023,7 +1023,7 @@ mod popular_tests {
         entry.kind = EntryKind::Repository;
         entry.skills = Some(12);
         assert_eq!(popular_title(&entry), "acme/kit");
-        assert_eq!(entry_kind_line(&entry), "Collection · 12 skills");
+        assert_eq!(entry_kind_line(&entry), "Collection of 12 skills");
         assert_eq!(
             sort_number(&entry, PopularSort::MostInstalls),
             CardNumber::new(Stat::Stars, "1.2k".to_owned())

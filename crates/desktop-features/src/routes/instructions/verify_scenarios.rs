@@ -12,8 +12,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::heading("Instructions")))
             .expect(Expectation::Present(Query::id("instructions-empty")))
             .expect(Expectation::Absent(Query::button("Save changes"))),
-        // New instructions for Claude Code open the inline editor: Cancel and Save above, as
-        // in the Library, and the file's length and idle cost below.
+        // New instructions for Claude Code open the inline editor: Cancel and Save in the
+        // header, and the file's length and idle cost in the summary above the text.
         Scenario::new(
             ScenarioRoute::Instructions,
             "new",

@@ -838,7 +838,7 @@ fn tools() -> Vec<Value> {
             title: "Wait for an eval run",
             effect: Effect::Read,
             description: "Wait for an eval run eval_run started, up to wait_seconds, and say how \
-                far it is (\"trial 7 of 20 · Codex\") or how it ended. It returns as soon as the \
+                far it is (\"trial 7 of 20 on Codex\") or how it ended. It returns as soon as the \
                 run ends; call it again while state is running. Runs live in the Kitling app, so \
                 this finds a run started in an earlier session.",
             required: &["run_id"],

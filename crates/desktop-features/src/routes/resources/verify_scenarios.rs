@@ -96,7 +96,7 @@ fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
                 count: 6,
             })
             .expect(Expectation::Present(Query::button(
-                "Options · Tags & automatic loading",
+                "Options (tags & automatic loading)",
             )))
             .expect(Expectation::Focused(
                 Query::role(RoleName::Textbox).named("Name"),
