@@ -47,9 +47,9 @@ nodes, not only on the view's fields:
   backoff, never sleep): no error or retry is drawn after any step while it recovers, and only a
   read still busy past the backoff becomes an error.
 
-The route's `verify_scenarios.rs` covers the same states end to end with read faults
-(`loading`, `load-failed`, `refresh-failed`, `busy-recovers`; see
-[agent-verification.md](agent-verification.md#faults)).
+The route's `verify_scenarios.rs` covers canonical visual states end to end; put new behavioral
+and edge-case coverage in fast `#[gpui::test]` route/presenter tests rather than adding one-off
+`Seed` variants to `apps/desktop/src/verify_app.rs` (see [agent-verification.md](agent-verification.md#faults)).
 
 ## Keep these, even when they look repetitive
 

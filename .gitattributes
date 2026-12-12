@@ -1,5 +1,2 @@
 # Fixture SQLite database: never text-diff or merge it.
 apps/desktop/tests/fixtures/library/workspace.db binary -diff
-
-# Reference screenshots recorded by `xtask verify`: review them as images, not as test code.
-apps/desktop/tests/visual-baselines/** linguist-generated

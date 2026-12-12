@@ -1,30 +1,10 @@
-//! File helpers: copies, removal, and JSON writes that never leave a half-written file.
+//! File helpers: removal and JSON writes that never leave a half-written file.
 
 use anyhow::{Context, Result, bail};
 use std::{fs, io::Write as _, path::Path};
 use tempfile::NamedTempFile;
 
 use crate::{EXIT_INVALID_ARTIFACT, failure};
-
-pub fn copy_file(source: &Path, destination: &Path) -> Result<()> {
-    let metadata = fs::symlink_metadata(source)
-        .with_context(|| format!("required file is missing: {}", source.display()))?;
-    if !metadata.file_type().is_file() {
-        bail!("required path is not a regular file: {}", source.display());
-    }
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("could not create {}", parent.display()))?;
-    }
-    fs::copy(source, destination).with_context(|| {
-        format!(
-            "could not copy {} to {}",
-            source.display(),
-            destination.display()
-        )
-    })?;
-    Ok(())
-}
 
 pub fn remove_file(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {

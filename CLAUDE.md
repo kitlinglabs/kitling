@@ -6,8 +6,9 @@ After changing anything under `apps/desktop/` or `crates/`, finish with one
 `cargo xtask verify --changed` and read every changed screenshot it reports. If verification
 genuinely cannot run (for example, no Metal device), tell the user so.
 
-Two speeds:
+Three speeds:
 
+- Explore & visually check interactively: build once (`cargo build -p kitling --bin kitling-bombadil --features bombadil`), then drive a sandboxed session (`kitling-bombadil session start/snapshot/click/hover/type/key/fault/screenshot --grid/stop`) to inspect any state across light/dark and compact/regular without adding a new `Seed` or scenario.
 - Iterate: `cargo xtask verify --skip-gates --scenario '<route>/*'` (or `--adhoc <file>`) for
   shots, and filtered tests in the crate you changed (`desktop-features`, `desktop-app`,
   `desktop-ui`, `kitling`, …): `cargo test -p <crate> <name>` or
@@ -17,7 +18,7 @@ Two speeds:
   reaches (it prints the scope), and steps that already passed on the identical tree are
   cached. `cargo xtask verify --full` (whole workspace, every scenario) is for CI and before
   merging.
-
+- Property-based fuzzing (on demand / nightly): `bombadil external fuzz --specification bombadil/kitling.spec.ts -- ./target/debug/kitling-bombadil serve --seed library` explores unanticipated interaction sequences, fault combinations, and compact/regular transitions against LTL properties.
 While iterating, keep each round trip short:
 
 - Finish every edit a route needs, then run its scenarios once. One edit per verify run costs a
@@ -40,9 +41,8 @@ not change; only verify changes your own session made.
 - Contract: `docs/agent-verification.md`. Workflow: the `kitling-verify` skill.
 - Writing tests: `docs/testing.md` (assert exact outcomes, no real waits, keep crash and sandbox
   tests).
-- Never run the desktop app outside the verify sandbox.
-- The `verify` cargo feature (`gpui/test-support`, the `kitling-desktop verify` runner) is
-  dev-only and never part of a release bundle.
+- Never run the desktop app outside `cargo xtask verify` or `kitling-bombadil` (both run inside fail-closed sandboxes).
+- The `verify` and `bombadil` cargo features (`gpui/test-support`, `kitling-desktop verify`, `kitling-bombadil`) are dev-only and never part of a release bundle.
 
 ## GPUI and gpui-component
 
@@ -71,14 +71,8 @@ The website lives in the separate `cloud` repository (`kitlinglabs/cloud`), chec
 this one at `../cloud`; the page is `apps/landing`. Read and follow that repository's own
 `AGENTS.md` when working there, and never describe its implementation in this public repository.
 
-Two things there depend on this tree:
-
 - `bun run sync:kitling` copies the skills directory, the brand files in `public/` and the
   harness marks from here. Change them here, never in the copies.
-- `scripts/build-app-media.ts` renders the page's app recordings and posters from this tree's
-  `cargo xtask verify` shots. Renaming or reshaping a scenario it lists (in
-  `crates/desktop-features/src/routes/{resources,evals,discover}/verify_scenarios.rs`) changes or
-  breaks the website's recordings.
 
 ## Library database
 

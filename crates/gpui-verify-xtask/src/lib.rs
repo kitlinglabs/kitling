@@ -1,13 +1,12 @@
 //! The `cargo xtask verify` orchestrator for apps verified with `gpui-verify`: gates, a
-//! sandboxed run of the app's `verify` runner, visual baselines, a report, and the stamp a
-//! coding agent's Stop hook checks.
+//! sandboxed run of the app's `verify` runner, a report, and the stamp a coding agent's Stop hook
+//! checks.
 //!
 //! An app's own xtask describes itself once in a [`config::Config`] and calls [`run`] (for
 //! `cargo xtask verify`) and [`check_stamp`] (for the hidden `cargo xtask verify-stamp` the
 //! Stop hook runs), flattening [`VerifyOptions`] and [`StampOptions`] into its command line.
 //! Errors carry the exit code to leave with: read it with [`exit_code`].
 
-mod baseline;
 mod cache;
 mod checks;
 pub mod config;
@@ -36,7 +35,6 @@ use serde::Serialize;
 
 use crate::config::Config;
 pub use crate::support::{write_json_atomic, write_json_replacing};
-use baseline::{BaselineEntry, BaselineStatus};
 use cache::{CacheMode, GateCache};
 use checks::StepRecord;
 use plan::GateLevel;
@@ -48,7 +46,7 @@ use workspace::Workspace;
 
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_REGRESSION: u8 = 4;
-/// Exit code when a report or baseline file cannot be written as required.
+/// Exit code when a report cannot be written as required.
 pub const EXIT_INVALID_ARTIFACT: u8 = 6;
 pub const EXIT_RUNTIME: u8 = 7;
 
@@ -99,8 +97,6 @@ pub struct VerifyOptions {
     /// Run one scenario read from a JSON file instead of the registry.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["changed", "scenarios"])]
     pub adhoc: Option<PathBuf>,
-    #[arg(long, conflicts_with_all = ["no_shots", "adhoc"])]
-    pub update_baselines: bool,
     #[arg(long)]
     pub no_shots: bool,
     /// Skip fmt, clippy, and tests while iterating on one scenario. Such a run never records
@@ -146,19 +142,6 @@ impl StampOptions {
 pub enum Shots {
     Capture,
     Skip,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BaselineUpdate {
-    Requested,
-    NotRequested,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BaselinePlan {
-    Compare,
-    Update,
-    RefuseUpdate { failed: u32, errored: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +193,6 @@ struct Report {
     gates: Vec<StepRecord>,
     results: Vec<ScenarioResult>,
     summary: Option<Summary>,
-    baselines: Vec<BaselineEntry>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -225,14 +207,11 @@ enum SelectionReport {
 /// `cargo xtask verify`: runs the selected scenarios in a fresh sandbox and records the verdict.
 ///
 /// It builds the runner, runs the gates (unless skipped), runs the scenarios under
-/// `target/verify/<run-id>/`, compares or updates the baselines, writes `report.json`, and
-/// stamps `target/verify/last-pass` when the run covered the whole change. `root` is the
-/// repository root.
+/// `target/verify/<run-id>/`, writes `report.json`, and stamps `target/verify/last-pass` when the
+/// run covered the whole change. `root` is the repository root.
 pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> {
     let target = target_dir(root);
-    let update = update_mode(options);
-    let scope = stamp_scope(config, update);
-    let before = stamp::current_excluding(root, config.verified_paths, &scope)?;
+    let before = stamp::current(root, config.verified_paths)?;
 
     let adhoc = adhoc_file(options)?;
     let changed = changed_paths(root, options.changed.as_deref().unwrap_or("HEAD"))?;
@@ -312,19 +291,16 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
         Frames::Ran(results.len())
     };
 
-    let plan = baseline_plan(update, summary.as_ref());
-    let baselines = baselines(config, root, plan, &selection, &results, summary.as_ref())?;
-    let verdict = verdict(summary.as_ref(), &results, &baselines);
+    let verdict = verdict(summary.as_ref(), &results);
     let report = Report {
         schema: config.schema,
-        ok: verdict == Verdict::Pass && !matches!(plan, BaselinePlan::RefuseUpdate { .. }),
+        ok: verdict == Verdict::Pass,
         run_id,
         selection,
         gate_scope,
         gates: gate_records,
         results,
         summary,
-        baselines,
     };
     let report_path = sandbox_root.join("report.json");
     write_json_atomic(&report_path, &report)?;
@@ -335,9 +311,9 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
         print_human(&report, &report_path);
     }
 
-    outcome(plan, verdict, &report_path)?;
+    outcome(verdict, &report_path)?;
 
-    record_pass(config, root, options, gates, frames, &before, &scope)
+    record_pass(config, root, options, gates, frames, &before)
 }
 
 fn record_pass(
@@ -347,7 +323,6 @@ fn record_pass(
     gates: Gates,
     frames: Frames,
     before: &stamp::Stamp,
-    excluded: &[&str],
 ) -> Result<()> {
     let coverage =
         if options.adhoc.is_none() && (options.changed.is_some() || options.scenarios.is_empty()) {
@@ -355,7 +330,7 @@ fn record_pass(
         } else {
             Coverage::Partial
         };
-    let after = stamp::current_excluding(root, config.verified_paths, excluded)?;
+    let after = stamp::current(root, config.verified_paths)?;
     let shots = if options.no_shots {
         Shots::Skip
     } else {
@@ -441,19 +416,8 @@ fn run_scenarios(
     Ok((output.results, Some(output.summary)))
 }
 
-/// The exit for a written report: a refused baseline update exits 4, then an errored frame 7,
-/// a failure or regression 4.
-fn outcome(plan: BaselinePlan, verdict: Verdict, report_path: &Path) -> Result<()> {
-    if let BaselinePlan::RefuseUpdate { failed, errored } = plan {
-        return Err(failure(
-            EXIT_REGRESSION,
-            format!(
-                "not updating baselines: {failed} frames failed and {errored} errored; fix them \
-                 and rerun --update-baselines (see {})",
-                report_path.display()
-            ),
-        ));
-    }
+/// The exit for a written report: an errored frame exits 7, a failure 4.
+fn outcome(verdict: Verdict, report_path: &Path) -> Result<()> {
     match verdict {
         Verdict::Pass => Ok(()),
         Verdict::Regression => Err(failure(
@@ -470,54 +434,17 @@ fn outcome(plan: BaselinePlan, verdict: Verdict, report_path: &Path) -> Result<(
     }
 }
 
-const fn update_mode(options: &VerifyOptions) -> BaselineUpdate {
-    if options.update_baselines {
-        BaselineUpdate::Requested
-    } else {
-        BaselineUpdate::NotRequested
-    }
-}
-
-/// The directories whose edits during the run do not stop it from stamping: the baselines
-/// `--update-baselines` rewrites, and nothing otherwise.
-fn stamp_scope(config: &Config, update: BaselineUpdate) -> Vec<&'static str> {
-    match update {
-        BaselineUpdate::Requested => vec![config.baseline_dir],
-        BaselineUpdate::NotRequested => Vec::new(),
-    }
-}
-
-fn verdict(
-    summary: Option<&Summary>,
-    results: &[ScenarioResult],
-    baselines: &[BaselineEntry],
-) -> Verdict {
+fn verdict(summary: Option<&Summary>, results: &[ScenarioResult]) -> Verdict {
     let errored = summary.is_some_and(|summary| summary.errored > 0)
         || results.iter().any(|result| result.status == Status::Error);
     let failed = summary.is_some_and(|summary| summary.failed > 0)
-        || results.iter().any(|result| result.status == Status::Fail)
-        || baselines
-            .iter()
-            .any(|entry| entry.status == BaselineStatus::Regressed);
+        || results.iter().any(|result| result.status == Status::Fail);
     if errored {
         Verdict::Runtime
     } else if failed {
         Verdict::Regression
     } else {
         Verdict::Pass
-    }
-}
-
-const fn baseline_plan(update: BaselineUpdate, summary: Option<&Summary>) -> BaselinePlan {
-    match (update, summary) {
-        (BaselineUpdate::NotRequested, _) => BaselinePlan::Compare,
-        (BaselineUpdate::Requested, Some(summary)) if summary.failed > 0 || summary.errored > 0 => {
-            BaselinePlan::RefuseUpdate {
-                failed: summary.failed,
-                errored: summary.errored,
-            }
-        }
-        (BaselineUpdate::Requested, _) => BaselinePlan::Update,
     }
 }
 
@@ -812,12 +739,7 @@ fn run_gates(
             reason: "--full".to_owned(),
         },
         GateLevel::Changed => {
-            // Baselines are pixels, not code: rewriting them never needs a test.
-            let mut code: Vec<String> = changed
-                .iter()
-                .filter(|path| !path.starts_with(config.baseline_dir))
-                .cloned()
-                .collect();
+            let mut code: Vec<String> = changed.to_vec();
             scope_lock_change(
                 root,
                 options.changed.as_deref().unwrap_or("HEAD"),
@@ -834,7 +756,7 @@ fn run_gates(
     }
     let runner = checks::detect_runner();
     let steps = plan::plan(level, &scope, runner, config.checks);
-    let tree = || gate_tree(config, root);
+    let tree = || gate_tree(root);
     let mode = if options.no_cache {
         CacheMode::Ignore
     } else {
@@ -845,8 +767,8 @@ fn run_gates(
     Ok((described, records))
 }
 
-fn gate_tree(config: &Config, root: &Path) -> Result<stamp::Stamp> {
-    stamp::current_excluding(root, &["."], &[config.baseline_dir])
+fn gate_tree(root: &Path) -> Result<stamp::Stamp> {
+    stamp::current(root, &["."])
 }
 
 fn guard_disk(config: &Config, workspace: &Workspace) -> Result<()> {
@@ -1067,41 +989,6 @@ pub fn build_runner_with(config: &Config, root: &Path, profile: Profile) -> Resu
     }
 }
 
-fn baselines(
-    config: &Config,
-    root: &Path,
-    plan: BaselinePlan,
-    selection: &SelectionReport,
-    results: &[ScenarioResult],
-    summary: Option<&Summary>,
-) -> Result<Vec<BaselineEntry>> {
-    let directory = root.join(config.baseline_dir);
-    let fingerprint = summary.and_then(|summary| summary.fingerprint.as_deref());
-    if plan != BaselinePlan::Update {
-        return baseline::compare_all(&directory, results, fingerprint);
-    }
-    let fingerprint = fingerprint.ok_or_else(|| {
-        failure(
-            EXIT_RUNTIME,
-            "cannot update baselines: the runner reported no fingerprint",
-        )
-    })?;
-    let recorded = baseline::read_manifest(&directory)?;
-    let rebaselining = recorded.is_some_and(|manifest| manifest.fingerprint != fingerprint);
-    if rebaselining && *selection != SelectionReport::All {
-        return Err(failure(
-            EXIT_USAGE,
-            format!(
-                "baselines were recorded on another fingerprint; run `{command} \
-                 --update-baselines` without --changed or --scenario to re-record all of them \
-                 for {fingerprint}",
-                command = config.command
-            ),
-        ));
-    }
-    baseline::update_all(&directory, results, fingerprint)
-}
-
 fn print_human(report: &Report, report_path: &Path) {
     for result in &report.results {
         if result.status == Status::Pass {
@@ -1122,30 +1009,6 @@ fn print_human(report: &Report, report_path: &Path) {
             result.status, result.scenario, result.theme, result.width
         );
     }
-    for entry in &report.baselines {
-        if matches!(
-            entry.status,
-            BaselineStatus::Regressed | BaselineStatus::Missing
-        ) {
-            let detail = match (entry.differing_pixels, entry.total_pixels, &entry.note) {
-                (Some(differing), Some(total), _) => format!("{differing}/{total} pixels differ"),
-                (_, _, Some(note)) => note.clone(),
-                _ => "no baseline".to_owned(),
-            };
-            let diff = entry
-                .diff
-                .as_ref()
-                .map_or_else(String::new, |diff| format!(", diff {}", diff.display()));
-            println!(
-                "baseline {:?} {} [{} {}]: {detail} (shot {}{diff})",
-                entry.status,
-                entry.scenario,
-                entry.theme,
-                entry.width,
-                entry.shot.display()
-            );
-        }
-    }
     match &report.summary {
         Some(summary) => println!(
             "{} passed, {} failed, {} errored",
@@ -1153,32 +1016,14 @@ fn print_human(report: &Report, report_path: &Path) {
         ),
         None => println!("no scenarios selected"),
     }
-    let count = |status| {
-        report
-            .baselines
-            .iter()
-            .filter(|entry| entry.status == status)
-            .count()
-    };
-    if !report.baselines.is_empty() {
-        println!(
-            "baselines: {} match, {} regressed, {} missing, {} skipped, {} updated",
-            count(BaselineStatus::Match),
-            count(BaselineStatus::Regressed),
-            count(BaselineStatus::Missing),
-            count(BaselineStatus::Skipped),
-            count(BaselineStatus::Updated)
-        );
-    }
     println!("report: {}", report_path.display());
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        BaselinePlan, BaselineUpdate, Coverage, Frames, GateLevel, Gates, StampDecision, StampMode,
-        StampScope, Verdict, baseline_plan, prune_runs, run_id, stage_runner, stamp,
-        stamp_decision, verdict,
+        Coverage, Frames, GateLevel, Gates, StampDecision, StampMode, StampScope, Verdict,
+        prune_runs, run_id, stage_runner, stamp, stamp_decision, verdict,
     };
     use super::{StampOptions, VerifyOptions};
     use crate::runner::{ScenarioResult, Status, Summary};
@@ -1292,44 +1137,12 @@ mod tests {
     #[test]
     fn an_errored_scenario_is_a_runtime_failure() {
         let pass = [result(Status::Pass)];
-        assert_eq!(verdict(Some(&summary(0, 0)), &pass, &[]), Verdict::Pass);
-        assert_eq!(verdict(None, &[], &[]), Verdict::Pass);
+        assert_eq!(verdict(Some(&summary(0, 0)), &pass), Verdict::Pass);
+        assert_eq!(verdict(None, &[]), Verdict::Pass);
         let failed = [result(Status::Pass), result(Status::Fail)];
-        assert_eq!(
-            verdict(Some(&summary(1, 0)), &failed, &[]),
-            Verdict::Regression
-        );
+        assert_eq!(verdict(Some(&summary(1, 0)), &failed), Verdict::Regression);
         let errored = [result(Status::Fail), result(Status::Error)];
-        assert_eq!(
-            verdict(Some(&summary(1, 1)), &errored, &[]),
-            Verdict::Runtime
-        );
-    }
-
-    #[test]
-    fn baselines_update_only_from_a_clean_run() {
-        assert_eq!(
-            baseline_plan(BaselineUpdate::Requested, Some(&summary(0, 0))),
-            BaselinePlan::Update
-        );
-        assert_eq!(
-            baseline_plan(BaselineUpdate::Requested, Some(&summary(2, 0))),
-            BaselinePlan::RefuseUpdate {
-                failed: 2,
-                errored: 0
-            }
-        );
-        assert_eq!(
-            baseline_plan(BaselineUpdate::Requested, Some(&summary(0, 1))),
-            BaselinePlan::RefuseUpdate {
-                failed: 0,
-                errored: 1
-            }
-        );
-        assert_eq!(
-            baseline_plan(BaselineUpdate::NotRequested, Some(&summary(2, 0))),
-            BaselinePlan::Compare
-        );
+        assert_eq!(verdict(Some(&summary(1, 1)), &errored), Verdict::Runtime);
     }
 
     /// The Stop gate trusts `last-pass` to mean the screens were rendered and compared, so a
@@ -1394,8 +1207,7 @@ mod tests {
             decide(changed, Coverage::Partial, Frames::Ran(4), &same),
             StampDecision::Skip(_)
         ));
-        // An edit outside the baselines while `--update-baselines` ran (the stamps passed in
-        // already exclude the baseline directory, so any difference is an unrelated edit).
+        // An edit while verification ran prevents stamping.
         assert!(matches!(
             decide(changed, Coverage::Complete, Frames::Ran(4), &tree("2")),
             StampDecision::Skip(_)
@@ -1443,11 +1255,7 @@ mod tests {
         use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
         for (arguments, kind) in [
             (
-                &["xtask", "verify", "--update-baselines", "--no-shots"][..],
-                ArgumentConflict,
-            ),
-            (
-                &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
+                &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"][..],
                 ArgumentConflict,
             ),
             (&["xtask", "verify-stamp"], MissingRequiredArgument),
@@ -1541,10 +1349,6 @@ mod tests {
                 "{conflicting}"
             );
         }
-        assert!(
-            Cli::try_parse_from(["xtask", "verify", "--full", "--update-baselines"]).is_ok(),
-            "a full run may re-record baselines"
-        );
         Ok(())
     }
 }

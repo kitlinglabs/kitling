@@ -102,7 +102,7 @@ pub fn prepare_app(
     // Drafting an eval answers fixed cases: no Claude Code runs in the sandbox.
     desktop_app::eval_drafts::EvalDrafts::install_sandbox(cx);
     // Set up evals finds Claude Code and Codex installed: no harness runs in the sandbox.
-    install_eval_harnesses(EvalHarnessesSeed::Installed, cx);
+    install_eval_harnesses(cx);
     // Relative times read a fixed instant, so a frame renders the same on every day.
     cx.set_global(crate::features::relative_time::PinnedClock(
         crate::features::relative_time::VERIFY_NOW_MS,
@@ -116,30 +116,12 @@ pub fn prepare_app(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EvalHarnessesSeed {
-    Installed,
-    Updated,
-    None,
-}
-
-pub fn install_eval_harnesses(seed: EvalHarnessesSeed, cx: &mut App) {
+pub fn install_eval_harnesses(cx: &mut App) {
     use domain::harness::HarnessId;
-    let installed = match seed {
-        EvalHarnessesSeed::Installed => {
-            vec![
-                (HarnessId::ClaudeCode, "2.1.330"),
-                (HarnessId::Codex, "0.98"),
-            ]
-        }
-        EvalHarnessesSeed::Updated => {
-            vec![
-                (HarnessId::ClaudeCode, "2.1.331"),
-                (HarnessId::Codex, "0.98"),
-            ]
-        }
-        EvalHarnessesSeed::None => Vec::new(),
-    };
+    let installed = vec![
+        (HarnessId::ClaudeCode, "2.1.330"),
+        (HarnessId::Codex, "0.98"),
+    ];
     desktop_app::eval_harnesses::EvalHarnesses::install_fixed(installed, cx);
 }
 
@@ -320,6 +302,22 @@ pub fn app_root(
     (root, shell, catalog.and(shown))
 }
 
+/// Wraps an existing [`KitlingDesktop`] shell inside a fresh [`Root`] on `window` without
+/// re-seeding or re-opening the Library (used when moving the live shell to a resized offscreen
+/// window).
+pub fn wrap_shell(
+    shell: Entity<KitlingDesktop>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Root> {
+    crate::shell::editor_lifecycle::register_window(&shell, window, cx);
+    let frame = cx.new(|cx| AppFrame::new(shell, cx));
+    cx.new(|cx| {
+        let background = SidebarSurfaceMode::Solid.background(cx.theme().background);
+        Root::new(frame, window, cx).bg(background)
+    })
+}
+
 /// Opens `url` in `shell` as the app opens a URL the system hands it.
 ///
 /// An approval link shows where its decision is made once the Library is read, a Discover link
@@ -345,329 +343,20 @@ pub fn open_url(shell: &Entity<KitlingDesktop>, url: String, window: &mut Window
     }
 }
 
-#[derive(Default)]
-struct HeldAgentRun(Option<runtime::scheduling::eval_lane::EvalAdmission>);
-
-impl gpui::Global for HeldAgentRun {}
-
-/// Holds the eval lane of `shell`'s Library, once registered, with a stand-in agent run.
-///
-/// The run is Claude Code's on `resource_id` (Commit Message's eval), at trial 3 of 12 in
-/// Codex. Nothing runs: the app follows the lane as it follows any agent's run.
-/// [`release_library`] frees it.
-pub fn hold_agent_eval_run(shell: &Entity<KitlingDesktop>, resource_id: ResourceId, cx: &mut App) {
-    use crate::routes::library::library_session_controller::LibrarySessionEvent;
-    let library = shell.read(cx).library.clone();
-    let hold = move |handle: &desktop_app::supervisor::LibraryRequestHandle, cx: &mut App| {
-        if cx
-            .try_global::<HeldAgentRun>()
-            .is_some_and(|held| held.0.is_some())
-        {
-            return;
-        }
-        let (Ok(run_id), Ok(case_id)) = (
-            domain::eval_run::EvalRunId::try_new("seeded-agent-run"),
-            domain::eval_suite::CaseId::try_new("follows-conventional-commits"),
-        ) else {
-            return;
-        };
-        let label = runtime::scheduling::eval_lane::RunLabel {
-            started_by: Some("agent:claude-code".to_owned()),
-            skill: "commit-message".to_owned(),
-            resource_id: Some(resource_id.clone()),
-        };
-        let admission = handle.hold_eval_lane(run_id, label);
-        if let Some(admission) = &admission {
-            admission.reached((3, 12), domain::harness::HarnessId::Codex, &case_id);
-        }
-        cx.set_global(HeldAgentRun(admission));
-    };
-    if let Some(handle) = library.read(cx).request_handle() {
-        hold(&handle, cx);
-        return;
-    }
-    cx.subscribe(&library, move |_, event, cx| {
-        if let LibrarySessionEvent::Attached(handle) = event {
-            hold(handle, cx);
-        }
-    })
-    .detach();
+/// Applies `preference` to `window` live, as Settings does when switching Light/Dark theme.
+pub fn set_theme(preference: ThemePreference, window: &mut Window, cx: &mut App) {
+    crate::routes::settings::settings_route::SettingsRoute::apply_theme(preference, window, cx);
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SeededRunHarnesses {
-    ClaudeCode,
-    ClaudeCodeAndCodex,
+/// Returns the active route currently displayed by `shell`.
+#[must_use]
+pub fn current_route(shell: &Entity<KitlingDesktop>, cx: &App) -> Route {
+    shell.read(cx).route(cx)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SeededRunState {
-    Going,
-    PausedOnLimit,
-    Queuing { resource_id: ResourceId },
-    CheckingSave,
-    CheckingUpdate,
-    CheckStopped,
-}
-
-impl SeededRunState {
-    const fn trigger(&self) -> domain::eval_run::EvalTrigger {
-        match self {
-            Self::Going | Self::PausedOnLimit | Self::Queuing { .. } => {
-                domain::eval_run::EvalTrigger::Manual
-            }
-            Self::CheckingSave => domain::eval_run::EvalTrigger::OnSave,
-            Self::CheckingUpdate | Self::CheckStopped => {
-                domain::eval_run::EvalTrigger::BeforeUpdate
-            }
-        }
-    }
-}
-
-#[derive(Default)]
-struct HeldPersonRun(Option<runtime::scheduling::eval_lane::EvalAdmission>);
-
-impl gpui::Global for HeldPersonRun {}
-
-/// Shows the person's own Standard run of `resource_id` (Commit Message) going in `harnesses`.
-///
-/// Shown once `shell`'s Library is registered: started four minutes before the pinned clock,
-/// with trials landed and one case failing with its steps and tokens, standing as `state` says.
-/// The lane is held so nothing else starts; nothing runs.
-pub fn show_eval_run(
-    shell: &Entity<KitlingDesktop>,
-    resource_id: ResourceId,
-    head: domain::identifiers::RevisionId,
-    harnesses: SeededRunHarnesses,
-    state: SeededRunState,
-    cx: &mut App,
-) {
-    use crate::routes::library::library_session_controller::LibrarySessionEvent;
-    let library = shell.read(cx).library.clone();
-    let show = move |handle: &desktop_app::supervisor::LibraryRequestHandle, cx: &mut App| {
-        if cx
-            .try_global::<HeldPersonRun>()
-            .is_some_and(|held| held.0.is_some())
-        {
-            return;
-        }
-        if state == SeededRunState::CheckStopped {
-            let runs = desktop_app::eval_runs::EvalRuns::for_library(handle, cx);
-            runs.update(cx, |runs, cx| runs.show_check_stopped(&resource_id, cx));
-            return;
-        }
-        let Ok(run_id) = domain::eval_run::EvalRunId::try_new("seeded-person-run") else {
-            return;
-        };
-        let Some(live) = seeded_live_run(&head, harnesses) else {
-            return;
-        };
-        let label = runtime::scheduling::eval_lane::RunLabel {
-            started_by: None,
-            skill: "commit-message".to_owned(),
-            resource_id: Some(resource_id.clone()),
-        };
-        let admission = handle.hold_eval_lane(run_id.clone(), label);
-        cx.set_global(HeldPersonRun(admission));
-        let runs = desktop_app::eval_runs::EvalRuns::for_library(handle, cx);
-        runs.update(cx, |runs, cx| {
-            runs.show_run(resource_id.clone(), run_id, live, state.trigger(), cx);
-            match &state {
-                SeededRunState::Going
-                | SeededRunState::CheckingSave
-                | SeededRunState::CheckingUpdate
-                | SeededRunState::CheckStopped => {}
-                SeededRunState::PausedOnLimit => {
-                    let now = crate::features::relative_time::VERIFY_NOW_MS;
-                    runs.show_paused(
-                        Some(engine::eval_run::RunPause::UsageLimit {
-                            harness: domain::harness::HarnessId::ClaudeCode,
-                            resumes_at_ms: now + 30 * 60_000,
-                        }),
-                        now - 60_000,
-                        cx,
-                    );
-                }
-                SeededRunState::Queuing {
-                    resource_id: queued,
-                } => {
-                    if let Ok(queued_run) =
-                        domain::eval_run::EvalRunId::try_new("seeded-queued-run")
-                    {
-                        runs.show_queued(queued.clone(), queued_run, seeded_quick_check(), cx);
-                    }
-                }
-            }
-        });
-    };
-    if let Some(handle) = library.read(cx).request_handle() {
-        show(&handle, cx);
-        return;
-    }
-    cx.subscribe(&library, move |_, event, cx| {
-        if let LibrarySessionEvent::Attached(handle) = event {
-            show(handle, cx);
-        }
-    })
-    .detach();
-}
-
-fn seeded_quick_check() -> desktop_app::eval_runs::LiveRun {
-    use engine::eval_estimate::{Parallelism, PlannedGroup, PlannedWork, TrialStats};
-    let mut live = desktop_app::eval_runs::LiveRun::new(
-        engine::eval_run::RunDepth::QuickCheck,
-        Parallelism::ONE_PER_HARNESS,
-        TrialStats::default(),
-    );
-    live.first_pass = Some(PlannedWork {
-        groups: vec![PlannedGroup {
-            harness: domain::harness::HarnessId::ClaudeCode,
-            model: Some("haiku".to_owned()),
-            kind: domain::eval_suite::TrialKind::Task,
-            trials: 4,
-            judge_calls: 0,
-        }],
-        confirm_up_to: 0,
-    });
-    live
-}
-
-fn seeded_live_run(
-    head: &domain::identifiers::RevisionId,
-    harnesses: SeededRunHarnesses,
-) -> Option<desktop_app::eval_runs::LiveRun> {
-    use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
-    use domain::eval_suite::{CaseId, TrialKind};
-    use domain::harness::HarnessId;
-    use engine::eval_estimate::{Parallelism, PlannedGroup, PlannedWork, TrialStats};
-    use engine::eval_run::{RunDepth, RunPass};
-    use runtime::evals::FinishedTrial;
-
-    let on = match harnesses {
-        SeededRunHarnesses::ClaudeCode => vec![(HarnessId::ClaudeCode, "haiku")],
-        SeededRunHarnesses::ClaudeCodeAndCodex => vec![
-            (HarnessId::ClaudeCode, "haiku"),
-            (HarnessId::Codex, "gpt-5"),
-        ],
-    };
-    let groups = on
-        .iter()
-        .flat_map(|(harness, model)| {
-            [(TrialKind::ShouldNotLoad, 2), (TrialKind::Task, 4)].map(|(kind, trials)| {
-                PlannedGroup {
-                    harness: *harness,
-                    model: Some((*model).to_owned()),
-                    kind,
-                    trials,
-                    judge_calls: 0,
-                }
-            })
-        })
-        .collect();
-    let ended = |harness, case: &str, kind, outcome, tokens, steps| {
-        CaseId::try_new(case).ok().map(|case_id| FinishedTrial {
-            arm: Arm::Revision(head.clone()),
-            harness,
-            case_id,
-            trial_no: 1,
-            kind,
-            outcome,
-            tokens: Some(tokens),
-            duration_ms: 50_000,
-            steps,
-        })
-    };
-    let failed = || TrialOutcome::Fail {
-        failed: vec![GraderFailure {
-            check: "the subject follows Conventional Commits".to_owned(),
-            observed: "the subject has no type prefix".to_owned(),
-        }],
-    };
-    let mut finished = Vec::new();
-    for (harness, _) in &on {
-        finished.push(ended(
-            *harness,
-            "skips-a-css-question",
-            TrialKind::ShouldNotLoad,
-            TrialOutcome::Pass,
-            4_000,
-            Vec::new(),
-        )?);
-        finished.push(ended(
-            *harness,
-            "follows-conventional-commits",
-            TrialKind::Task,
-            failed(),
-            12_000,
-            seeded_failing_steps(),
-        )?);
-    }
-    finished.insert(
-        1,
-        ended(
-            HarnessId::ClaudeCode,
-            "writes-from-staged-changes",
-            TrialKind::Task,
-            TrialOutcome::Pass,
-            9_000,
-            Vec::new(),
-        )?,
-    );
-    let mut live = desktop_app::eval_runs::LiveRun::new(
-        RunDepth::Standard,
-        Parallelism::ONE_PER_HARNESS,
-        TrialStats::default(),
-    );
-    live.started_at_ms = Some(crate::features::relative_time::VERIFY_NOW_MS - 4 * 60_000);
-    live.planned = PlannedWork {
-        groups,
-        confirm_up_to: 0,
-    };
-    live.pass = Some((RunPass::First, 3));
-    live.finished = finished;
-    Some(live)
-}
-
-fn seeded_failing_steps() -> Vec<engine::eval_trial::TryStep> {
-    use domain::eval_run::TryStepKind;
-    use engine::eval_trial::TryStep;
-    vec![
-        TryStep {
-            exit_code: None,
-            kind: TryStepKind::SkillLoaded,
-            text: "commit-message".to_owned(),
-        },
-        TryStep {
-            exit_code: Some(0),
-            kind: TryStepKind::Command,
-            text: "git diff --staged".to_owned(),
-        },
-        TryStep {
-            exit_code: None,
-            kind: TryStepKind::Reply,
-            text: "Update the parser to read empty lines".to_owned(),
-        },
-    ]
-}
-
-pub fn settings_opened(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: &mut App) {
-    use crate::routes::library::library_session_controller::LibrarySessionEvent;
-    let library = shell.read(cx).library.clone();
-    if library.read(cx).request_handle().is_some() {
-        library.update(cx, |library, cx| {
-            library.settings_opened(cx);
-        });
-        return;
-    }
-    window
-        .subscribe(&library, cx, |library, event, _, cx| {
-            if let LibrarySessionEvent::Attached(_) = event {
-                library.update(cx, |library, cx| {
-                    library.settings_opened(cx);
-                });
-            }
-        })
-        .detach();
+/// Switches `shell` to `route`, updating the active view and navigation state.
+pub fn set_route(shell: &Entity<KitlingDesktop>, route: Route, window: &mut Window, cx: &mut App) {
+    shell.update(cx, |view, cx| view.set_route(route, window, cx));
 }
 
 /// Stops the process-owned registration of the Library `shell` shows, as switching Library
@@ -676,13 +365,6 @@ pub fn settings_opened(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: 
 /// Closing a window alone keeps it registered (the app keeps serving it), and a copy of
 /// the same Library (the next scenario's) is refused while the original is registered.
 pub fn release_library(shell: &Entity<KitlingDesktop>, cx: &mut App) {
-    // A held run frees the lane first.
-    if cx.has_global::<HeldAgentRun>() {
-        cx.remove_global::<HeldAgentRun>();
-    }
-    if cx.has_global::<HeldPersonRun>() {
-        cx.remove_global::<HeldPersonRun>();
-    }
     let library = shell.read(cx).library.clone();
     library.update(cx, |library, _| library.session_mut().switch_library());
 }

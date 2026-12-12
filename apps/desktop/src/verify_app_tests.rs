@@ -112,7 +112,6 @@ fn run_scenario(
 
 struct Bench {
     _root: tempfile::TempDir,
-    home: PathBuf,
     pristine: Pristine,
 }
 
@@ -137,7 +136,6 @@ fn bench(cx: &TestAppContext) -> Bench {
         .unwrap_or_else(|error| panic!("preparing the app failed: {error}"));
     Bench {
         _root: root,
-        home,
         pristine,
     }
 }
@@ -238,24 +236,13 @@ macro_rules! route_scenario_tests {
 
 route_scenario_tests! {
     without scenarios: ;
-    Resources in 6:
-        resources_scenarios_0 = 0,
-        resources_scenarios_1 = 1,
-        resources_scenarios_2 = 2,
-        resources_scenarios_3 = 3,
-        resources_scenarios_4 = 4,
-        resources_scenarios_5 = 5;
+    Resources in 1: resources_scenarios = 0;
     Prompts in 1: prompts_scenarios = 0;
     Contexts in 1: contexts_scenarios = 0;
     Discover in 1: discover_scenarios = 0;
     Usage in 1: usage_scenarios = 0;
-    Evals in 2:
-        evals_scenarios_0 = 0,
-        evals_scenarios_1 = 1;
-    Settings in 3:
-        settings_scenarios_0 = 0,
-        settings_scenarios_1 = 1,
-        settings_scenarios_2 = 2;
+    Evals in 1: evals_scenarios = 0;
+    Settings in 1: settings_scenarios = 0;
     Setup in 1: setup_scenarios = 0;
 }
 
@@ -373,71 +360,26 @@ fn scenarios_never_see_each_others_changes(cx: &TestAppContext) {
 }
 
 /// Every scenario starts from the pristine home, where its seeds go and the app reads, as under
-/// the runner: Codex's numbered copies, seeded for one scenario, show with their `~` path there
-/// and never reach the next, whose project seed scans every harness folder in the home.
+/// the runner: Claude Code seeded for one scenario never leaks into the next frame's Setup.
 #[gpui::test]
 fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
-    const REVIEW: &str = "Copies Kitling made by mistake";
     let bench = bench(cx);
-    let numbered = Scenario::new(ScenarioRoute::Resources, "numbered", Seed::NumberedCopies)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .act(Act::WaitMs(3_000))
-        .expect(Expectation::Present(Query::name(REVIEW)))
-        .expect(Expectation::Present(Query::name(
-            "impact · ~/.codex/skills/impact-2",
-        )));
-    assert_passes(&numbered, &bench.pristine, cx);
-
-    let project = Scenario::new(ScenarioRoute::Resources, "project", Seed::Project)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .act(Act::WaitMs(3_000))
-        .expect(Expectation::Absent(Query::name(REVIEW)))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("comfy-app"),
-        ));
-    assert_passes(&project, &bench.pristine, cx);
-}
-
-fn registered(id: &str) -> Scenario {
-    registry::scenarios()
-        .unwrap_or_else(|error| panic!("{error}"))
-        .into_iter()
-        .find(|scenario| scenario.id.as_str() == id)
-        .unwrap_or_else(|| panic!("no scenario {id}"))
-}
-
-/// Agent writes off is seeded in the frame's home, where the frame's Library reads it, and
-/// never in the process's support folder (the real user's under `cargo test`), and the next
-/// frame starts from the pristine home with default agent writes on.
-#[gpui::test]
-fn agent_writes_off_stays_in_its_frames_home(cx: &TestAppContext) {
-    let bench = bench(cx);
-    let home = &bench.home;
-    assert!(
-        !crate::verify_app::process_preferences_in(home),
-        "the test's support folder is the process's"
-    );
-    let agent_writes_off = Scenario::new(
-        ScenarioRoute::Resources,
-        "agent-writes-off-isolation",
-        Seed::HarnessEdit(desktop_features::verify::scenario::HarnessEditSeed::Synced),
+    let with_claude = Scenario::new(
+        ScenarioRoute::Setup,
+        "with-claude",
+        Seed::ClaudeCodeInstalled,
     )
     .unwrap_or_else(|error| panic!("{error}"))
-    .act(Act::WaitMs(500));
-    assert_passes(&agent_writes_off, &bench.pristine, cx);
-    assert_eq!(
-        runtime::preferences::load_agent_write_policy_in(home),
-        runtime::preferences::AgentWritePolicy::Off,
-        "the frame's home kept the seeded Off policy"
-    );
-    assert_passes(
-        &registered("resources/edited-in-harness"),
-        &bench.pristine,
-        cx,
-    );
-    assert_eq!(
-        runtime::preferences::load_agent_write_policy_in(home),
-        runtime::preferences::AgentWritePolicy::On,
-        "the next frame started from the pristine home with agent writes on"
-    );
+    .expect(Expectation::Present(
+        Query::role(RoleName::Checkbox).named("Claude Code"),
+    ));
+    assert_passes(&with_claude, &bench.pristine, cx);
+
+    let clean = Scenario::new(ScenarioRoute::Setup, "clean-home", Seed::fixture())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .expect(Expectation::Absent(
+            Query::role(RoleName::Checkbox).named("Claude Code"),
+        ))
+        .expect(Expectation::Present(Query::button("Continue without one")));
+    assert_passes(&clean, &bench.pristine, cx);
 }

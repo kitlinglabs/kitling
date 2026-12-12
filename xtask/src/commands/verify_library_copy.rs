@@ -7,7 +7,7 @@
 //! `target/verify/library-snapshot/`. Each run clones that snapshot into a fresh sandbox,
 //! rewrites every path under the real home into the sandbox, and scans the copy; one place
 //! still naming somewhere outside the sandbox refuses the run (exit 2) before the app starts.
-//! Nothing here records baselines or stamps `last-pass`.
+//! Nothing here stamps `last-pass`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -42,7 +42,7 @@ pub struct Options {
         long,
         value_name = "LIBRARY",
         requires = "adhoc",
-        conflicts_with_all = ["full", "changed", "update_baselines", "scenarios"]
+        conflicts_with_all = ["full", "changed", "scenarios"]
     )]
     pub library_copy: Option<PathBuf>,
     /// Runs of the scenario, each on a fresh copy; the report gives the median and slowest.

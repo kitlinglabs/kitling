@@ -23,7 +23,7 @@ change by default (fmt, clippy on the changed packages and the plain workspace b
 of the changed packages and their dependents, narrowed to changed modules where the app says it
 can be, under cargo-nextest when installed) or the whole workspace with `--full`, a cache of
 passed gate steps per tree, a disk-space guard before cold builds, a sandbox, scenario selection
-from the diff, visual baselines, a report, and a Stop-hook gate for coding agents.
+from the diff, a report, and a Stop-hook gate for coding agents.
 
 ## Requirements
 
@@ -125,7 +125,7 @@ from the diff, visual baselines, a report, and a Stop-hook gate for coding agent
    ```
 
 5. Add `gpui-verify-xtask` to your xtask with a `config::Config` (package, features, binary,
-   schema, sandbox variable and marker, baseline folder, verified paths, route-to-scenario
+   schema, sandbox variable and marker, verified paths, route-to-scenario
    rules, test scoping (`TestRules`: workspace-wide paths, and per module-scoped package its
    source directory, shared infrastructure, and always-run modules), the disk guard's
    thresholds, and how to fill the data template), and wire `run` and `check_stamp` to

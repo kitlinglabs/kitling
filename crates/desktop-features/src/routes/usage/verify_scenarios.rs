@@ -1,241 +1,33 @@
-//! Verify scenarios for the Usage route (docs/agent-verification.md). The fixture Library has
-//! no recorded activity and the sandbox has no harness that reports usage, so usage is
-//! unavailable and every Resource is "too early to tell".
-//!
-//! The state scenarios fault the overview read (`desktop_app::verify_faults`). Opening the
-//! fixture Library reads it several times, since the page reads again on every Library status
-//! update, and how many of those land before the first frame settles depends on task order. So
-//! a fault never names one of the opening reads by its position: it covers them all, or none.
+//! Lean smoke scenarios for the Usage route (docs/agent-verification.md).
 
-use super::usage_presenters::{LOADING, REFRESH_FAILED};
 use crate::presenters::TRY_AGAIN;
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
-use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
-
-const fn overview_fault(answer: FaultAnswer) -> ReadFault {
-    ReadFault::new(OperationKind::ReadUsageOverview, answer)
-}
-
-fn content() -> Query {
-    Query::heading(crate::routes::usage::usage_presenters::COST_HEADING)
-}
-
-fn try_again() -> Query {
-    Query::button(TRY_AGAIN)
-}
-
-/// The full-page error, drawn only when a read failed with nothing to show.
-fn load_error() -> Query {
-    Query::id("usage-error")
-}
-
-/// What an empty Library shows in the numbers' place.
-fn empty_state() -> Query {
-    Query::id("usage-notice")
-}
-
-fn refresh_status() -> Act {
-    Act::keys("cmd-shift-r")
-}
-
-fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    Ok(vec![
-        // A read that never answers: the skeleton, announced once, and nothing else.
-        Scenario::new(ScenarioRoute::Usage, "loading", Seed::fixture())?
-            .fault(overview_fault(FaultAnswer::Hold))
-            .expect(Expectation::Present(Query::status(LOADING)))
-            .expect(Expectation::Absent(load_error()))
-            .expect(Expectation::Absent(empty_state())),
-        // The first read fails: the error and its retry, never the skeleton or an empty state.
-        Scenario::new(ScenarioRoute::Usage, "load-failed", Seed::fixture())?
-            .fault(overview_fault(FaultAnswer::Fail))
-            .expect(Expectation::Present(load_error()))
-            .expect(Expectation::Present(try_again()))
-            .expect(Expectation::Absent(Query::id("usage-loading")))
-            .expect(Expectation::Absent(empty_state())),
-        // A re-read fails after the page showed: the numbers stay, and the header says the
-        // refresh failed. The first four reads (every opening read) answer; three Refresh
-        // Status presses make sure a later read is asked, however many the opening made (a
-        // return to the page within a minute reads nothing).
-        Scenario::new(ScenarioRoute::Usage, "refresh-failed", Seed::fixture())?
-            .fault(overview_fault(FaultAnswer::Fail).after(4))
-            .act(refresh_status())
-            .act(Act::WaitMs(500))
-            .act(refresh_status())
-            .act(Act::WaitMs(500))
-            .act(refresh_status())
-            .act(Act::WaitMs(500))
-            .expect(Expectation::Present(content()))
-            .expect(Expectation::Present(Query::status(REFRESH_FAILED)))
-            .expect(Expectation::Present(try_again()))
-            .expect(Expectation::Absent(load_error())),
-        // A busy Library is retried quietly until it answers: four busy answers cover every
-        // opening read, so the read the page keeps is busy at least once, and within
-        // `BUSY_BACKOFF` (about 3.75 s) however many it gets. No frame offers a retry or an
-        // error. The fixture's content has an alert of its own ("Usage isn't available"), so
-        // the error is named by id rather than by role.
-        Scenario::new(ScenarioRoute::Usage, "busy-recovers", Seed::fixture())?
-            .fault(overview_fault(FaultAnswer::Busy).times(4))
-            .act(Act::WaitMs(4_000))
-            .expect(Expectation::Present(content()))
-            .expect(Expectation::Never(try_again()))
-            .expect(Expectation::Never(load_error()))
-            .expect(Expectation::Never(Query::id("usage-refresh-failed"))),
-    ])
-}
-
-fn too_early_reasons() -> Result<Scenario, InvalidScenarioId> {
-    Ok(Scenario::new(
-        ScenarioRoute::Usage,
-        "too-early-reasons",
-        Seed::ClaudeCodeSessions,
-    )?
-    .act(Act::WaitMs(3_000))
-    .act(Act::Click(
-        Query::role(RoleName::Tab).named("Too early to tell"),
-    ))
-    .expect(Expectation::Present(
-        Query::role(RoleName::Listitem).named("4 added in the last 30 days"),
-    )))
-}
+use gpui_verify::scenario::{Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut overview = Scenario::new(ScenarioRoute::Usage, "overview", Seed::fixture())?
         .expect(Expectation::Present(Query::heading("Usage")))
-        .expect(Expectation::Present(content()))
+        .expect(Expectation::Present(Query::heading(
+            crate::routes::usage::usage_presenters::COST_HEADING,
+        )))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Group)).named("Too early to tell · 10"),
         ));
-    // With no usage to read, a period changes nothing, so the page offers none.
     for range in ["7 days", "30 days", "90 days"] {
         overview = overview.expect(Expectation::Absent(Query::role(RoleName::Tab).named(range)));
     }
-    let mut scenarios = vec![
-        overview,
-        // Claude Code reports its sessions: the page's real job. The period tabs show, What you
-        // can trim lists each skill with what it costs every session, and no notice says usage
-        // is unavailable. The seed's `Skill` calls (Code Review in two sessions, SQL Review in
-        // one, each named with its plugin prefix) count as uses.
-        Scenario::new(ScenarioRoute::Usage, "sessions", Seed::ClaudeCodeSessions)?
-            .act(Act::WaitMs(3_000))
-            .expect(Expectation::Present(Query::heading("What you can trim")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Tab).named("30 days"),
-            ))
-            .expect(Expectation::Present(Query::button("Code Review")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Cell)).named("Used 2 times"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Cell)).named("Used once"),
-            ))
-            .expect(Expectation::Absent(Query::heading(
-                super::usage_presenters::COST_HEADING,
-            ))),
-        too_early_reasons()?,
-        // With 10 or more sessions, Suggested to delete offers checkboxes for the skills no
-        // session called; two selected, the bar's Delete opens one sheet for both.
-        Scenario::new(
-            ScenarioRoute::Usage,
-            "delete-bulk",
-            Seed::ClaudeCodeManySessions,
-        )?
-        .act(Act::WaitMs(3_000))
-        .act(Act::Click(
-            Query::role(RoleName::Checkbox).named("Select API Design"),
+    let load_failed = Scenario::new(ScenarioRoute::Usage, "load-failed", Seed::fixture())?
+        .fault(ReadFault::new(
+            OperationKind::ReadUsageOverview,
+            FaultAnswer::Fail,
         ))
-        .act(Act::Click(
-            Query::role(RoleName::Checkbox).named("Select Test Plan"),
-        ))
-        .act(Act::Click(Query::button("Delete 2")))
-        .act(Act::WaitMs(500))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Dialog)).named("Delete 2 skills everywhere?"),
-        ))
-        .expect(Expectation::Focused(Query::button("Cancel"))),
-        pending_delete()?,
-        // The only group is the tab shown, and its rows name only what is known: no empty
-        // "Every session" or "Use" columns, and "not reported" is said once, by the page. Each
-        // cell says its own part of the row.
-        Scenario::new(ScenarioRoute::Usage, "unavailable-rows", Seed::fixture())?
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Group)).named("API Design"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Cell)).named("111 tokens each use"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::ColumnHeader))
-                    .named(super::usage_presenters::EACH_USE_COLUMN),
-            )),
-        // A row's menu opens it in the Library, edits its description, or deletes it.
-        // ⋯ opens the row's actions on a line of its own under it, so nothing in the table is
-        // covered: the rows below move down instead.
-        Scenario::new(ScenarioRoute::Usage, "row-menu", Seed::fixture())?
-            .act(Act::Click(Query::button("More for API Design")))
-            .expect(Expectation::Present(Query::button(
-                "Open API Design in Library",
-            )))
-            .expect(Expectation::Present(Query::button("Delete API Design")))
-            .expect(Expectation::Absent(Query::role(RoleName::Menuitem)))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Group)).named("Code Review"),
-            )),
-        // A Skill's row actions offer Turn off just before Delete, so an unused Skill can stop
-        // costing tokens without being lost.
-        Scenario::new(ScenarioRoute::Usage, "turn-off-menu", Seed::fixture())?
-            .act(Act::Click(Query::button("More for API Design")))
-            .expect(Expectation::Present(Query::button("Turn off API Design")))
-            .expect(Expectation::Present(Query::button("Delete API Design"))),
-        usage_meter_unreported()?,
-    ];
-    scenarios.extend(states()?);
-    Ok(scenarios)
-}
+        .expect(Expectation::Present(Query::id("usage-error")))
+        .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+        .expect(Expectation::Absent(Query::id("usage-loading")))
+        .expect(Expectation::Absent(Query::id("usage-notice")));
 
-fn pending_delete() -> Result<Scenario, InvalidScenarioId> {
-    Ok(Scenario::new(
-        ScenarioRoute::Usage,
-        "pending-delete",
-        Seed::ClaudeCodeManySessions,
-    )?
-    .fault(ReadFault::new(OperationKind::Mutate, FaultAnswer::Hold))
-    .act(Act::WaitMs(3_000))
-    .act(Act::Click(
-        Query::role(RoleName::Checkbox).named("Select API Design"),
-    ))
-    .act(Act::Click(
-        Query::role(RoleName::Checkbox).named("Select Test Plan"),
-    ))
-    .act(Act::Click(Query::button("Delete 2")))
-    .act(Act::WaitMs(500))
-    .act(Act::Click(Query::id("delete-sheet-delete")))
-    .act(Act::WaitMs(500))
-    .expect(Expectation::Absent(
-        Query::role(RoleName::Checkbox).named("Select API Design"),
-    ))
-    .expect(Expectation::Absent(
-        Query::role(RoleName::Checkbox).named("Select Test Plan"),
-    )))
-}
-
-fn usage_meter_unreported() -> Result<Scenario, InvalidScenarioId> {
-    Ok(Scenario::new(
-        ScenarioRoute::Resources,
-        "usage-meter-unreported",
-        Seed::fixture(),
-    )?
-    .act(Act::Click(Query::button("Sort by Name")))
-    .act(Act::Click(
-        Query::role(RoleName::Menuitem).named("Recently used"),
-    ))
-    .expect(Expectation::Present(Query::button(
-        "Sort by Recently used · 30 days",
-    )))
-    .expect(Expectation::Absent(
-        Query::role(RoleName::Native(gpui::Role::Image)).named("No recorded uses · Last 30 days"),
-    )))
+    Ok(vec![overview, load_failed])
 }

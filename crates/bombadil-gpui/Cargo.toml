@@ -1,0 +1,33 @@
+[package]
+name = "bombadil-gpui"
+description = "Grey-box GPUI driver and JSONL protocol for Bombadil and interactive agent sessions"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Everything in this crate uses GPUI's test support (`TestAppContext`, `VisualTestAppContext`,
+# `capture_screenshot`, and `gpui_base::test_support`). Without this feature the crate is empty,
+# so a plain `cargo build --workspace` never activates test support for dependent apps.
+test-support = [
+    "gpui/test-support",
+    "gpui-base/test-support",
+]
+
+[dependencies]
+gpui.workspace = true
+gpui-base.workspace = true
+image.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui-base = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

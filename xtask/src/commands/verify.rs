@@ -20,7 +20,6 @@ pub const CONFIG: Config = Config {
     schema: "kitling.verify/1",
     sandbox_env: "KITLING_VERIFY_SANDBOX",
     sandbox_marker: ".kitling-verify-sandbox",
-    baseline_dir: "apps/desktop/tests/visual-baselines",
     verified_paths: &["apps/desktop", "crates"],
     selection: SelectionRules {
         app_dir: "apps/desktop/",
@@ -273,11 +272,7 @@ mod tests {
         use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
         for (arguments, kind) in [
             (
-                &["xtask", "verify", "--update-baselines", "--no-shots"][..],
-                ArgumentConflict,
-            ),
-            (
-                &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
+                &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"][..],
                 ArgumentConflict,
             ),
             (&["xtask", "verify-stamp"], MissingRequiredArgument),
@@ -295,18 +290,6 @@ mod tests {
                     "--adhoc",
                     "a.json",
                     "--changed",
-                ],
-                ArgumentConflict,
-            ),
-            (
-                &[
-                    "xtask",
-                    "verify",
-                    "--library-copy",
-                    "/L",
-                    "--adhoc",
-                    "a.json",
-                    "--update-baselines",
                 ],
                 ArgumentConflict,
             ),

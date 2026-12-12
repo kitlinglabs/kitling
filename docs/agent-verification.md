@@ -17,7 +17,7 @@ gate once at the end.
 ## Architecture
 
 ```
-cargo xtask verify            orchestrator: gates, sandbox, scenario selection, report, baselines
+cargo xtask verify            orchestrator: gates, sandbox, scenario selection, report
  ├─ cargo test                semantic executor: every scenario's expectations under TestAppContext
  └─ kitling-desktop verify    pixel executor: same scenarios on real Metal, main thread, PNGs
        (feature `verify`)
@@ -33,8 +33,8 @@ The mechanism is two app-agnostic crates; Kitling only supplies its hooks and se
   semantic executor (`semantic::run_scenario`). An app plugs in by implementing
   `app::VerifyApp`; Kitling's is `apps/desktop/src/verify_app.rs` (`KitlingVerify`). See
   `crates/gpui-verify/README.md` to adopt it in another GPUI app.
-- `crates/gpui-verify-xtask`: the orchestrator below (gates, sandbox, selection, baselines,
-  report, stamp, Stop gate), configured by `xtask/src/commands/verify.rs` (`CONFIG`).
+- `crates/gpui-verify-xtask`: the orchestrator below (gates, sandbox, selection, report, stamp,
+  Stop gate), configured by `xtask/src/commands/verify.rs` (`CONFIG`).
 
 Why two executors: GPUI's macOS platform must be created on the main thread
 (`MacPlatform::new` asserts it), and `cargo test` runs tests on worker threads. Real rendering
@@ -423,8 +423,8 @@ The same shape as JSON. Unknown fields anywhere are rejected (exit 2, naming the
 
 ```
 cargo xtask verify [--changed[=<base>]] [--scenario <glob>]... [--adhoc <file>]
-                   [--update-baselines] [--no-shots] [--skip-gates] [--no-cache] [--json]
-cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json]
+                   [--no-shots] [--skip-gates] [--no-cache] [--json]
+cargo xtask verify --full [--no-shots] [--no-cache] [--json]
 ```
 
 1. Disk guard: before any build, `cargo metadata` names this workspace's build directory. If it
@@ -449,7 +449,7 @@ cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json
 
    Scope (`CONFIG.tests`, decided by `gpui_verify_xtask`'s `scope::select` and printed as
    `verify: gate scope: …` lines and `gate_scope` in the report): the diff against `<base>`
-   (default `HEAD`, uncommitted and untracked files included, baselines ignored) maps each path
+   (default `HEAD`, uncommitted and untracked files included) maps each path
    to the workspace package whose directory holds it (`cargo metadata --no-deps`). A changed
    package is linted with every target; it and every workspace package that depends on it,
    directly or not, are tested. A path in `CONFIG.tests.workspace_wide` (`Cargo.toml`,
@@ -475,10 +475,10 @@ cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json
 
    Cache: each passed step is recorded in `target/verify/gates.json`, keyed by its full command
    line (so a different scope is a different step) and the tree (`HEAD` plus a SHA-256 of the
-   whole repository's diff and untracked files, ignoring the baselines). A later run on an
-   identical tree prints `verify: gate <name> cached` and skips it, so a rerun or
-   `--update-baselines` after a passing run does not run the gates again. Any tree change drops
-   every entry; a step that passed while the tree changed is not recorded. `--no-cache` runs
+   whole repository's diff and untracked files). A later run on an identical tree prints
+   `verify: gate <name> cached` and skips it, so a rerun after a passing run does not run the gates
+   again. Any tree change drops every entry; a step that passed while the tree changed is not
+   recorded. `--no-cache` runs
    every step (and records them again).
 3. Sandbox: `target/verify/<run-id>/` holding `home/`, `data/` (filled by `CONFIG.prepare_data`:
    a copy of `apps/desktop/tests/fixtures/library`, validated and regenerated when its schema is
@@ -506,28 +506,24 @@ cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json
    a mistyped glob fails in seconds.
 5. Run the runner, stream its lines, and write `target/verify/<run-id>/report.json`
    (`{ "schema", "ok", "selection", "gate_scope", "gates": [{"name", "command", "status":
-   "passed"|"cached", "seconds", "slowest"}], "results": [...], "summary": {...},
-   "baselines": [...] }`). Runner exit 7 with a complete summary still writes the report
+   "passed"|"cached", "seconds", "slowest"}], "results": [...], "summary": {...} }`). Runner exit 7
+   with a complete summary still writes the report
    (`ok: false`) before xtask exits 7. A runner still going after `CONFIG.runner_timeout`
    (30 minutes) is killed and xtask exits 7 without a report.
-6. Baselines: `apps/desktop/tests/visual-baselines/<scenario-with-dashes>.<theme>.<width>.png`
-   plus `manifest.json` (`{"fingerprint": "…"}`). Compared only when the fingerprint matches;
-   otherwise `skipped`. A pixel differs when any channel differs by more than 8; a shot fails when
-   more than 0.1% of its pixels differ, and a diff PNG is written beside it.
-   `--update-baselines` rewrites them and the manifest, and refuses (exit 4, nothing written)
-   unless every frame passed.
+6. Screenshots: committed pixel-exact PNG baselines are not checked into the repository. Visual
+   regressions are caught by universal frame rules, semantic `#[gpui::test]` assertions, and
+   inspecting fresh screenshots directly (including 2×2 light/dark × regular/compact contact sheets
+   via `kitling-bombadil session screenshot --grid`).
 7. `target/verify/last-pass` (`{"head", "diff_sha256", "scope"}`: `HEAD` plus a SHA-256 of the
    `apps/desktop` and `crates` diff and untracked files) is written only when the gates ran, the
    selection was complete, at least one frame ran (unless no scenario was needed), screenshots
    were captured (a `--no-shots` run that had frames never stamps), and the tree did not change
-   during the run. Under `--update-baselines` that check ignores the baseline
-   folder, then the full tree is stamped. `scope` is `changed` for the default gates and `full`
-   for `--full`; `cargo xtask verify-stamp --check` and the Stop gate accept either for the
-   current tree (a stamp without `scope`, from before scopes, counts as `full`).
+   during the run. `scope` is `changed` for the default gates and `full` for `--full`;
+   `cargo xtask verify-stamp --check` and the Stop gate accept either for the current tree (a stamp
+   without `scope`, from before scopes, counts as `full`).
 
-Exit codes: `0` pass, `2` usage (or a refused cold build), `4` a gate or frame failed or a
-baseline regressed, `6` an artifact could not be written, `7` a scenario or the runner could not
-run.
+Exit codes: `0` pass, `2` usage (or a refused cold build), `4` a gate or frame failed, `6` an
+artifact could not be written, `7` a scenario or the runner could not run.
 
 ### Library copies (`--library-copy`)
 
@@ -572,7 +568,7 @@ rules:
    then scans it, and the frame never mounts if anything is outside), and refuses a
    `"library_copy"` scenario in any sandbox without the copy's `library-copy.json`.
 5. **Keep it local.** Shots and reports show the person's Resource names: a copy run never
-   compares or records baselines, never stamps `last-pass`, never runs in CI, and nothing from
+   stamps `last-pass`, never runs in CI, and nothing from
    it is committed. After each run only its `out/` (shots) and `performance.jsonl` stay; the
    copied Library and home are removed.
 
@@ -606,8 +602,7 @@ removing harness copies goes unmeasured.
 - `CLAUDE.md` tells agents to iterate with `--skip-gates` and filtered tests, finish with one
   `cargo xtask verify --changed`, read every changed shot, and never give parallel agents their
   own compiling worktrees.
-- `.claude/skills/kitling-verify/SKILL.md` covers the loop, writing scenarios, ad hoc runs, and
-  baseline updates.
+- `.claude/skills/kitling-verify/SKILL.md` covers the loop, interactive sessions, and ad hoc runs.
 - `scripts/verify-gate.sh` and the `verify-gate` binary
   (`crates/gpui-verify-xtask/src/bin/verify-gate.rs`) implement a Claude Code Stop gate that
   blocks a session until `last-pass` matches its tree. `.claude/settings.json` wires them

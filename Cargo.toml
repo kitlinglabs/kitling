@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "apps/cli",
   "apps/desktop",
+  "crates/bombadil-gpui",
   "crates/desktop-app",
   "crates/desktop-features",
   "crates/desktop-ui",
@@ -33,6 +34,7 @@ publish = false
 # Shared versions and single-source revisions.
 [workspace.dependencies]
 # First-party crates
+bombadil-gpui = { path = "crates/bombadil-gpui" }
 desktop-app = { path = "crates/desktop-app" }
 desktop-features = { path = "crates/desktop-features" }
 desktop-ui = { path = "crates/desktop-ui" }

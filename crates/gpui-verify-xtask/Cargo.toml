@@ -1,6 +1,6 @@
 [package]
 name = "gpui-verify-xtask"
-description = "The `cargo xtask verify` orchestrator for gpui-verify apps: gates, sandbox, scenario selection, baselines, and the agent Stop gate"
+description = "The `cargo xtask verify` orchestrator for gpui-verify apps: gates, sandbox, scenario selection, report, and the agent Stop gate"
 edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
@@ -11,7 +11,6 @@ publish.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
-image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -698,6 +698,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bombadil-gpui"
+version = "0.1.0"
+dependencies = [
+ "gpui-base",
+ "gpui-pre",
+ "image",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tracing",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3373,7 +3386,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "image",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4311,9 +4323,12 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kitling"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-channel",
  "base64 0.22.1",
+ "bombadil-gpui",
  "chrono",
+ "clap",
  "desktop-app",
  "desktop-features",
  "desktop-ui",
@@ -4327,6 +4342,7 @@ dependencies = [
  "gpui-updater-pre",
  "gpui-verify",
  "harnesses",
+ "image",
  "json5",
  "library-backend",
  "notify",

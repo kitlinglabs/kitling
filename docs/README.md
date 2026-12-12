@@ -26,7 +26,7 @@ Internal docs record durable ownership boundaries, invariants, and cross-cutting
 - [Development guide](./development.md) — Local setup, fixtures, validation checks, MCP dev setup, and build caches
 - [Release guide](./release.md) — macOS bundling, signing, notarization, minisign, and cutting releases
 - [Testing guide](./testing.md) — Test rules, route transition tests, and keeping the suite fast
-- [Agent verification](./agent-verification.md) — Sandboxed `cargo xtask verify` scenarios, baselines, and faults
+- [Agent verification](./agent-verification.md) — Sandboxed `cargo xtask verify` scenarios, screenshots, and faults
 - [Performance workflow](./performance.md) — Fixture-based `cargo xtask perf` benchmarks and binary size checks
 - [Developer observability](./observability.md) — Span ownership, logging levels, and redaction rules
 

@@ -1,7 +1,6 @@
 //! `target/verify/gates.json`: the gate steps that passed on the current tree, so a later run
-//! on an identical tree (a rerun, or `--update-baselines` after a passing run) skips them. A
-//! step is keyed by its full command line, so a different scope is a different step; any tree
-//! change invalidates every entry.
+//! on an identical tree skips them. A step is keyed by its full command line, so a different scope
+//! is a different step; any tree change invalidates every entry.
 
 use std::{collections::BTreeSet, fs, path::PathBuf};
 

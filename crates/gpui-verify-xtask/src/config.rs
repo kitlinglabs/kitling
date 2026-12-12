@@ -1,5 +1,5 @@
-//! What the orchestrator needs to know about one app: how to build its runner, where its
-//! baselines live, which paths it verifies, and how changed paths map to scenarios.
+//! What the orchestrator needs to know about one app: how to build its runner, which paths it
+//! verifies, and how changed paths map to scenarios.
 
 use std::{path::Path, time::Duration};
 
@@ -12,7 +12,6 @@ pub struct Config {
     pub schema: &'static str,
     pub sandbox_env: &'static str,
     pub sandbox_marker: &'static str,
-    pub baseline_dir: &'static str,
     pub verified_paths: &'static [&'static str],
     pub selection: SelectionRules,
     pub tests: TestRules,

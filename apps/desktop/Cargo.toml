@@ -14,6 +14,11 @@ publish.workspace = true
 name = "kitling-desktop"
 path = "src/main.rs"
 
+[[bin]]
+name = "kitling-bombadil"
+path = "src/bin/bombadil/main.rs"
+required-features = ["bombadil"]
+
 [features]
 # Compiles the Metal shaders at launch so dev and CI builds don't need Xcode's separately
 # downloaded Metal toolchain. Release bundles build without it and precompile the shaders.
@@ -36,8 +41,24 @@ verify = [
     "gpui-component/test-support",
     "storage/test-support",
 ]
+# `kitling-bombadil`: Bombadil JSONL v0 driver + interactive sandboxed agent session CLI.
+# Reuses `verify`'s exact feature set so `desktop-features` and `gpui` never rebuild twice.
+bombadil = [
+    "verify",
+    "dep:anyhow",
+    "dep:bombadil-gpui",
+    "bombadil-gpui/test-support",
+    "dep:clap",
+    "dep:image",
+    "dep:tempfile",
+]
 
 [dependencies]
+anyhow = { workspace = true, optional = true }
+bombadil-gpui = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 async-channel.workspace = true
 base64 = "0.22"
 chrono.workspace = true

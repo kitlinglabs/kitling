@@ -25,22 +25,17 @@ pub struct Stamp {
 /// blob, and status) with the hash of its working-tree contents, plus every untracked,
 /// non-ignored file there with the hash of its contents, so a new file counts as a change.
 ///
-/// Files are hashed directly instead of diffed: `git diff --binary` base85-encodes both sides
-/// of every changed screenshot baseline (170 MB and 9 s for 442 baselines), and the gate hooks
-/// stamp the tree around every shell command.
+/// Files are hashed directly instead of diffed: `git diff --binary` base85-encodes both sides of
+/// binary changes, and the gate hooks stamp the tree around every shell command.
 pub fn current(root: &Path, verified: &[&str]) -> Result<Stamp> {
-    current_excluding(root, verified, &[])
-}
-
-pub fn current_excluding(root: &Path, verified: &[&str], excluded: &[&str]) -> Result<Stamp> {
-    tree(root, verified, excluded, Contents::Hashed)
+    tree(root, verified, Contents::Hashed)
 }
 
 /// A cheap fingerprint of the same files [`current`] covers, from their size and modification
 /// time instead of their contents: two fingerprints differ when a file there was written in
 /// between. For telling whether one shell command changed the tree, never as proof of a pass.
 pub fn fingerprint(root: &Path, verified: &[&str]) -> Result<Stamp> {
-    tree(root, verified, &[], Contents::Metadata)
+    tree(root, verified, Contents::Metadata)
 }
 
 #[derive(Clone, Copy)]
@@ -49,12 +44,9 @@ enum Contents {
     Metadata,
 }
 
-fn tree(root: &Path, verified: &[&str], excluded: &[&str], contents: Contents) -> Result<Stamp> {
+fn tree(root: &Path, verified: &[&str], contents: Contents) -> Result<Stamp> {
     let head = git(root, &["rev-parse", "HEAD"])?;
     let head = String::from_utf8_lossy(&head).trim().to_owned();
-    let mut pathspecs: Vec<String> = verified.iter().map(|path| (*path).to_owned()).collect();
-    pathspecs.extend(excluded.iter().map(|path| format!(":(exclude){path}")));
-    let pathspecs: Vec<&str> = pathspecs.iter().map(String::as_str).collect();
 
     // `--raw -z` entries are `:<old mode> <new mode> <old blob> <new blob> <status>` then the
     // path; git compares sizes and contents itself, so a file only touched is not listed.
@@ -67,10 +59,10 @@ fn tree(root: &Path, verified: &[&str], excluded: &[&str], contents: Contents) -
         "-z",
         "--",
     ];
-    raw_args.extend(&pathspecs);
+    raw_args.extend(verified);
     let raw = git(root, &raw_args)?;
     let mut untracked_args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
-    untracked_args.extend(&pathspecs);
+    untracked_args.extend(verified);
     let untracked = git(root, &untracked_args)?;
     let mut untracked: Vec<&[u8]> = untracked
         .split(|byte| *byte == 0)
@@ -191,8 +183,7 @@ pub fn init_test_repo(root: &Path, files: &[(&str, &str)]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        STAMP_FILE, Stamp, StampScope, current, current_excluding, init_test_repo, matches,
-        matching_scope, write,
+        STAMP_FILE, Stamp, StampScope, current, init_test_repo, matches, matching_scope, write,
     };
 
     const VERIFIED: &[&str] = &["apps/desktop", "crates"];
@@ -262,42 +253,10 @@ mod tests {
     }
 
     #[test]
-    fn excluded_directories_do_not_change_the_stamp() -> anyhow::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        let baselines = "apps/desktop/tests/visual-baselines";
-        init_test_repo(
-            root,
-            &[
-                ("apps/desktop/view.rs", "fn a() {}"),
-                ("apps/desktop/tests/visual-baselines/a.png", "old"),
-            ],
-        )?;
-
-        let excluding = |root| current_excluding(root, VERIFIED, &[baselines]);
-        let (before, before_all) = (excluding(root)?, current(root, VERIFIED)?);
-        fs::write(root.join(baselines).join("a.png"), "new")?;
-        fs::write(root.join(baselines).join("b.png"), "added")?;
-        assert_eq!(excluding(root)?, before, "baseline edits are ignored");
-        assert_ne!(
-            current(root, VERIFIED)?,
-            before_all,
-            "but count in the full stamp"
-        );
-
-        fs::write(root.join("apps/desktop/view.rs"), "fn b() {}")?;
-        assert_ne!(excluding(root)?, before, "a tracked edit counts");
-        fs::write(root.join("apps/desktop/view.rs"), "fn a() {}")?;
-        fs::write(root.join("apps/desktop/new.rs"), "")?;
-        assert_ne!(excluding(root)?, before, "an untracked file counts");
-        Ok(())
-    }
-
-    #[test]
     fn every_edit_to_a_tracked_binary_file_changes_the_stamp() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        let shot = "apps/desktop/tests/visual-baselines/a.png";
+        let shot = "apps/desktop/tests/fixtures/sample.bin";
         init_test_repo(root, &[(shot, "\0old")])?;
 
         fs::write(root.join(shot), "\0first")?;

@@ -1,19 +1,25 @@
 ---
 name: kitling-verify
-description: Verify Kitling desktop app changes with sandboxed scenarios and screenshots. Use whenever you change, add, or review desktop UI (anything under apps/desktop/ or crates/), need a screenshot of the app, want to check a route renders correctly, write or update a verify scenario, or update visual baselines.
+description: Verify Kitling desktop app changes with sandboxed scenarios and screenshots. Use whenever you change, add, or review desktop UI (anything under apps/desktop/ or crates/), need a screenshot of the app, want to check a route renders correctly, or write or update a verify scenario.
 ---
 
 # Verifying desktop changes
 
 The full contract is `docs/agent-verification.md`. Never launch the desktop app outside
-`cargo xtask verify`: the sandbox is what keeps the real Library, Harness folders, and Keychain
-untouched.
+`cargo xtask verify` or `kitling-bombadil`: their sandboxes keep the real Library, Harness folders,
+and Keychain untouched.
 
 ## The loop
 
-1. Make the change. New UI ships with a scenario (see below).
+1. Make the change. Put behavioral edge-case tests in fast `#[gpui::test]` route/presenter tests;
+   avoid adding one-off `Seed` variants in `apps/desktop/src/verify_app.rs` just to screenshot a
+   niche state.
 2. Iterate fast, without gates:
-   - Shots: `cargo xtask verify --skip-gates --scenario 'settings/*'` (a glob that matches no
+   - Interactive sandbox (fastest for probing any state or flow):
+     `cargo build -p kitling --bin kitling-bombadil --features bombadil`, then
+     `kitling-bombadil session start --name dev --seed library`, `snapshot`, `click`/`hover`/`type`/`key`/`fault`,
+     `screenshot --grid target/bombadil/grid.png` (one 2×2 light/dark × regular/compact PNG), and `stop`.
+   - Registered shots: `cargo xtask verify --skip-gates --scenario 'settings/*'` (a glob that matches no
      registered scenario exits 2 and lists the ids), or `--adhoc <file>` (below).
    - Tests: only the ones you touched, `cargo test -p <crate> <name filter>` (the crate you
      changed: `desktop-features`, `desktop-app`, `desktop-ui`, `kitling`, …) or
@@ -23,8 +29,8 @@ untouched.
      <crate>` before a test build. Run long commands in the background and wait for their
      completion notice instead of `sleep`/`until` polling, and never retry `verify` in a loop
      (a run that failed because another session changed the tree is reported, not retried).
-     Mid-task, read only the regressed, missing, and new shots; sweep `--scenario '*'` once at
-     the end.
+    Mid-task, read only the shots for the routes you changed; sweep `--scenario '*'` once at
+    the end.
 3. Finish with one `cargo xtask verify --changed`. Its gates are scoped to the change: fmt,
    clippy on every target of the changed packages, clippy on the workspace's plain build, then
    the tests of the changed packages and every package depending on them. A change confined to
@@ -36,12 +42,11 @@ untouched.
    `--no-cache` forces them.
 4. Read `target/verify/<run-id>/report.json` (the last line of output prints its path). Each
    result has `status`, `failures` (`expectation` vs `actual`), `a11y_summary`, `logs`, and
-   `shot.path`; `baselines` lists `regressed` shots with a `diff` PNG (red = changed pixels);
-   `gates` lists each step (passed or cached) and nextest's slowest tests.
+   `shot.path`; `gates` lists each step (passed or cached) and nextest's slowest tests.
 5. Open every changed shot with the Read tool and look at it: layout, clipping, contrast, both
    themes, both widths. A passing status is not proof the screen looks right.
 6. For UI changes, run the `ui-ux-review` skill on the shots before reporting done.
-7. Exit codes: `0` pass, `4` a gate or frame failed or a baseline regressed, `7` a scenario
+7. Exit codes: `0` pass, `4` a gate or frame failed, `7` a scenario
    errored (could not run; the report still lists every result), `2` usage or a refused cold
    build (too little disk for a new build directory). If verification cannot run here (no Metal
    device, for example), tell the user why.
@@ -108,15 +113,18 @@ Rules (`docs/agent-verification.md`, Library copies):
 - A run that exits 2 with "refusing the copy" found a place still naming somewhere outside the
   sandbox: stop and report it. Never work around the scan.
 - Keep the scenario files and everything the run writes out of the repository (they name the
-  person's Resources): no baselines, no `last-pass`, no CI. Put scenarios under `target/`.
+  person's Resources): no `last-pass`, no CI. Put scenarios under `target/`.
 - Start the scenario with a `wait_ms` (the copy's first open reconciles its harness folders),
   use `--release` for timings, and read the report's median and slowest, never one run.
 
-## Baselines
+## Screenshots
 
-`apps/desktop/tests/visual-baselines/` holds reference PNGs for one machine fingerprint; on
-another machine they are `skipped`, and a scenario without one is `missing` (reported, not a
-failure). Run `--update-baselines` only when the visual change is intended, after reading the
-new shots, and say in the commit message what changed and why. It refuses (exit 4, nothing
-written) unless every frame passed, and only passing shots are ever recorded. Never update
-baselines to make an unexplained regression go away.
+Committed pixel-exact baselines are not stored in the repository. Inspect fresh screenshots
+directly with the Read tool — use `kitling-bombadil session screenshot --grid <out.png>` for a 2×2
+overview across themes and widths, and a single-frame `screenshot <out.png>` when inspecting fine
+typography or icons.
+## Property-based UI fuzzing (Bombadil)
+
+For autonomous exploration of unanticipated sequences, fault combinations, and compact/regular
+transitions, run the external `bombadil` CLI against `kitling-bombadil serve` with
+`bombadil/kitling.spec.ts` (backed by `crates/bombadil-gpui`).

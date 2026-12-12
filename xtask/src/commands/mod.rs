@@ -91,7 +91,7 @@ pub enum Command {
     Refusals,
     /// Check that the agent skills in `.claude/skills` still match the repository.
     Skills,
-    /// Verify desktop changes: gates, sandboxed scenarios, screenshots, and baselines.
+    /// Verify desktop changes: gates, sandboxed scenarios, and screenshots.
     Verify(verify::VerifyArgs),
     /// Check `target/verify/last-pass` against the tree (`--check`) or decide a Stop (`--gate`).
     #[command(hide = true)]
