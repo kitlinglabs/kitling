@@ -108,10 +108,33 @@ pub struct HarnessConfigurationReadModel {
     pub harnesses: Vec<DeviceHarnessState>,
 }
 
+/// Stable bit for a built-in harness in persisted `enabled_harnesses_mask` values.
+///
+/// Each new built-in takes the next unused bit even when it sorts ahead of skills-only harnesses
+/// in [`HarnessId::BUILT_IN`], so existing preferences never shift.
+#[must_use]
+pub const fn harness_bit(harness: HarnessId) -> Option<u16> {
+    match harness {
+        HarnessId::ClaudeCode => Some(1 << 0),
+        HarnessId::Codex => Some(1 << 1),
+        HarnessId::Cursor => Some(1 << 2),
+        HarnessId::OpenCode => Some(1 << 3),
+        HarnessId::DeepSeek => Some(1 << 4),
+        HarnessId::Pi => Some(1 << 5),
+        HarnessId::Gemini => Some(1 << 6),
+        HarnessId::Copilot => Some(1 << 7),
+        HarnessId::Cline => Some(1 << 8),
+        HarnessId::Kiro => Some(1 << 9),
+        HarnessId::Amp => Some(1 << 10),
+        HarnessId::Antigravity => Some(1 << 11),
+        HarnessId::Custom(_) => None,
+    }
+}
+
 #[must_use]
 pub fn harnesses_to_mask(harnesses: impl IntoIterator<Item = HarnessId>) -> u16 {
     harnesses.into_iter().fold(0, |mask, harness| {
-        harness_index(harness).map_or(mask, |index| mask | (1 << index))
+        harness_bit(harness).map_or(mask, |bit| mask | bit)
     })
 }
 
@@ -119,13 +142,6 @@ pub fn harnesses_to_mask(harnesses: impl IntoIterator<Item = HarnessId>) -> u16 
 pub fn harnesses_from_mask(mask: u16) -> Vec<HarnessId> {
     HarnessId::BUILT_IN
         .into_iter()
-        .enumerate()
-        .filter_map(|(index, harness)| (mask & (1 << index) != 0).then_some(harness))
+        .filter(|&harness| harness_bit(harness).is_some_and(|bit| mask & bit != 0))
         .collect()
-}
-
-fn harness_index(harness: HarnessId) -> Option<usize> {
-    HarnessId::BUILT_IN
-        .iter()
-        .position(|candidate| *candidate == harness)
 }

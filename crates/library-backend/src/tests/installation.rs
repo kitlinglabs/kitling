@@ -7,7 +7,7 @@ fn install_mutation_revalidates_a_dynamically_observed_target() -> Result<(), Bo
     let library = tempdir()?;
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".cursor"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input("Dynamic target", "# Dynamic target\n"),
@@ -41,7 +41,7 @@ fn disabled_harness_rejects_native_delivery_before_writing() -> Result<(), Box<d
     let library = tempdir()?;
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".cursor"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input("Disabled delivery", "# Disabled delivery\n"),
@@ -81,7 +81,7 @@ fn delivered_skill_document(name: &str, content: &str) -> Result<String, Box<dyn
     let library = tempdir()?;
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".cursor"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource =
         ResourceAuthoring::default().create_resource(library.path(), skill_input(name, content))?;
     let mut observed = load_test_snapshot(library.path())?;
@@ -168,7 +168,7 @@ fn check_linked_group_recovery(
             home.path().join(".claude/CLAUDE.md"),
         )
     };
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let configuration = HarnessConfiguration::new(
         true,
         [HarnessId::Codex, HarnessId::ClaudeCode, HarnessId::Cursor],
@@ -326,7 +326,7 @@ fn project_instruction_delivers_regular_files_instead_of_links() -> Result<(), B
     fs::create_dir_all(project.path().join(".claude"))?;
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Library seed", "# Seed\n"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let configuration = HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]);
     let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         library.path(),
@@ -419,7 +419,7 @@ fn check_linked_instruction_recovery(
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".codex"))?;
     fs::create_dir_all(home.path().join(".claude"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let configuration = HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]);
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
@@ -642,7 +642,7 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     let home = tempdir()?;
     let cursor_root = home.path().join(".cursor");
     fs::create_dir_all(&cursor_root)?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input("Engine install resource", "# Engine install\n"),
@@ -735,7 +735,9 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         .find(|operation| operation.state == OperationLedgerState::RecoveryRequired)
         .ok_or("target-write failure was not marked for recovery")?;
     assert_eq!(
-        store.read_model(&AwaitedDelivery::Nothing)?.attention_count,
+        store
+            .read_model(&AwaitedDelivery::Nothing, None)?
+            .attention_count,
         1
     );
     drop(store);
@@ -851,7 +853,9 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         .find(|operation| operation.state == OperationLedgerState::RecoveryRequired)
         .ok_or("receipt failure was not marked for recovery")?;
     assert_eq!(
-        store.read_model(&AwaitedDelivery::Nothing)?.attention_count,
+        store
+            .read_model(&AwaitedDelivery::Nothing, None)?
+            .attention_count,
         1
     );
     // The install finished (target, receipt, no journal): no resolution may record it failed.
@@ -964,7 +968,7 @@ fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Erro
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".codex"))?;
     fs::create_dir_all(home.path().join(".claude"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let configuration = HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]);
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
@@ -1112,7 +1116,7 @@ fn plan_first_of_two(
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".claude"))?;
     fs::create_dir_all(home.path().join(".cursor"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let authoring = ResourceAuthoring::default();
     let planned =
         authoring.create_resource(library.path(), skill_input("Planned", "# Planned\n"))?;

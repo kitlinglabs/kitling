@@ -20,6 +20,7 @@ pub const fn icon_path(harness: HarnessId) -> &'static str {
         HarnessId::Cline => "harnesses/cline.svg",
         HarnessId::Kiro => "harnesses/kiro.svg",
         HarnessId::Amp => "harnesses/amp.svg",
+        HarnessId::Antigravity => "harnesses/antigravity.svg",
         HarnessId::Custom(_) => CUSTOM_ICON_PATH,
     }
 }
@@ -46,7 +47,10 @@ const fn uses_foreground_color(harness: HarnessId, is_dark: bool) -> bool {
         | HarnessId::Amp
         | HarnessId::Custom(_) => true,
         HarnessId::Codex | HarnessId::Cursor => is_dark,
-        HarnessId::ClaudeCode | HarnessId::DeepSeek | HarnessId::Gemini => false,
+        HarnessId::ClaudeCode
+        | HarnessId::DeepSeek
+        | HarnessId::Gemini
+        | HarnessId::Antigravity => false,
     }
 }
 

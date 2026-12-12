@@ -237,7 +237,7 @@ fn dont_allow_drops_the_tools_and_keeps_the_change() -> Result<(), Box<dyn Error
     };
     let mut backend = SqliteLibraryBackend::new(
         fixture.library.path(),
-        HarnessEnvironment::for_home(fixture.library.path().join("home")),
+        installed_home_environment(fixture.library.path().join("home")),
     );
     backend.mutate_context(
         &ContextMutation::DismissProposal {

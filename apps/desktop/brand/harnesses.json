@@ -96,6 +96,21 @@
       }
     },
     {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "installUrl": "https://antigravity.google/docs/cli/install",
+      "kinds": [
+        "skill",
+        "agent",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/antigravity.svg",
+        "monochrome": false
+      }
+    },
+    {
       "id": "gemini",
       "name": "Gemini CLI",
       "installUrl": "https://geminicli.com/docs/get-started/installation/",

@@ -554,6 +554,8 @@ fn replace_never_leaves_an_agent_half_replaced() -> Result<(), Box<dyn Error>> {
         fs::create_dir_all(copy.parent().ok_or("a folder")?)?;
         fs::write(copy, REVIEWER)?;
     }
+    install_harness_stub(fixture.home.path(), "claude");
+    install_harness_stub(fixture.home.path(), "opencode");
     adopt_harness_copies(&fixture)?;
     let agent = load_test_snapshot(fixture.library.path())?
         .resources
@@ -680,6 +682,7 @@ fn skill_kitling_also_delivered(
         .path()
         .join(".config/opencode/skills/own-skill");
     fs::create_dir_all(&copy)?;
+    install_harness_stub(fixture.home.path(), "opencode");
     fs::write(copy.join("SKILL.md"), entrypoint_text(fixture, &existing)?)?;
     adopt_harness_copies(fixture)?;
     let mut snapshot = load_test_snapshot(fixture.library.path())?;

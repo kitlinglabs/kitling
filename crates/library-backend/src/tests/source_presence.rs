@@ -57,7 +57,7 @@ fn source_status(library: &Path, harness: HarnessId) -> Result<SourceStatus, Box
 fn coordinator_for(library: &Path, home: &Path) -> LibraryCoordinator<SqliteLibraryBackend> {
     test_coordinator(SqliteLibraryBackend::new(
         library,
-        HarnessEnvironment::for_home(home),
+        installed_home_environment(home),
     ))
 }
 
@@ -79,7 +79,7 @@ fn dangling_symlinked_user_source_is_reported_missing() -> Result<(), Box<dyn Er
     fs::create_dir_all(&skills)?;
     symlink(&target, skills.join("linked"))?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
     // A live link is present.
@@ -124,7 +124,7 @@ fn the_status_names_the_first_resources_that_need_a_fix() -> Result<(), Box<dyn 
         )?;
     }
     let coordinator = coordinator_for(library.path(), home.path());
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     adopt(&coordinator, initial.candidates)?;
     // A delivered copy changed in a harness for three of them, two of docs's.
@@ -170,7 +170,7 @@ fn the_status_names_the_first_resources_that_need_a_fix() -> Result<(), Box<dyn 
     }
     store.publish_authoritative_snapshot(&snapshot, "test-changed-copies")?;
 
-    let status = store.read_model(&AwaitedDelivery::Nothing)?;
+    let status = store.read_model(&AwaitedDelivery::Nothing, None)?;
     assert_eq!(status.attention_names, ["docs", "pdf"]);
     assert_eq!(status.attention_resource_count, 3);
     Ok(())
@@ -187,7 +187,7 @@ fn exclusions_of(library: &Path, name: &str) -> Result<Vec<String>, Box<dyn Erro
 }
 
 fn user_target_ids(home: &Path, harness: HarnessId) -> Vec<String> {
-    harnesses::inventory::discover_targets(&[], &HarnessEnvironment::for_home(home))
+    harnesses::inventory::discover_targets(&[], &installed_home_environment(home))
         .into_iter()
         .filter(|target| target.harness == harness && target.scope == Scope::User)
         .map(|target| target.id.to_string())
@@ -213,7 +213,7 @@ fn a_copy_gone_beside_another_live_copy_is_forgotten() -> Result<(), Box<dyn Err
     // Cursor reads Codex's folder too; set up, it observes the copies it reads.
     fs::create_dir_all(home.path().join(".cursor"))?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
     let before = load_test_snapshot(library.path())?;
     assert_eq!(before.resources.len(), 1, "both copies are one Skill");
@@ -259,7 +259,7 @@ fn deleting_a_harness_only_copy_stops_sending_it_there() -> Result<(), Box<dyn E
     write_skill(&skills, "gone", "gone")?;
     write_skill(&skills, "kept", "kept")?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
     fs::remove_dir_all(skills.join("gone"))?;
@@ -288,7 +288,7 @@ fn a_harness_losing_most_copies_at_once_keeps_getting_them() -> Result<(), Box<d
         write_skill(&skills, name, name)?;
     }
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
     for name in &names[..5] {
@@ -327,7 +327,7 @@ fn linked_claude_alias_whose_codex_owner_was_deleted_becomes_missing() -> Result
     // owner (`linked_delivery::link_paths`).
     symlink("../../.agents/skills/linked-skill", &alias)?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
     let live = observe(&coordinator)?;
     assert!(
@@ -390,7 +390,7 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
         "---\nname: tracked\ndescription: Tracked\n---\n\n# Tracked\n",
     )?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
     observe(&coordinator)?;
 
@@ -442,7 +442,7 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     fs::create_dir_all(&skill)?;
     fs::write(skill.join("SKILL.md"), original)?;
     let coordinator = coordinator_for(library.path(), home.as_path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.as_path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.as_path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
     fs::remove_dir_all(&skill)?;
@@ -510,7 +510,7 @@ fn adopted_revisions_record_no_machine_paths() -> Result<(), Box<dyn Error>> {
         "---\nname: portable\ndescription: Portable\n---\n\n# Original\n",
     )?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
     let resource = load_test_snapshot(library.path())?.resources[0].clone();
@@ -639,7 +639,7 @@ fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
     }
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Library seed", "# Seed\n"))?;
-    let environment = HarnessEnvironment::for_home(&home);
+    let environment = installed_home_environment(&home);
     let coordinator = coordinator_for(library.path(), &home);
     let project_id = add_app_project(&coordinator, &project)?;
     let projects = load_test_snapshot(library.path())?.projects;
@@ -803,7 +803,7 @@ fn unreadable_harness_folder_leaves_its_sources_unchanged() -> Result<(), Box<dy
         "---\nname: kept\ndescription: Kept\n---\n\n# Kept\n",
     )?;
     let coordinator = coordinator_for(library.path(), home.path());
-    let initial = discover_native_resources(&HarnessEnvironment::for_home(home.path()), &[])?;
+    let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
     let root = home.path().join(".cursor");
@@ -837,5 +837,215 @@ fn unreadable_harness_folder_leaves_its_sources_unchanged() -> Result<(), Box<dy
         })?;
     assert_eq!(unavailable.harness, Some(HarnessId::Cursor));
     assert_eq!(unavailable.path.as_deref(), Some(root.as_path()));
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_models()
+-> Result<(), Box<dyn Error>> {
+    use domain::installation::{InstallationReceipt, InstallationStatus};
+    use engine::commands::{CommandResult, LibraryCommand};
+    use engine::queries::ResourcePageRequest;
+    use harnesses::configuration::HarnessConfiguration;
+
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let claude_skill = home.path().join(".claude/skills/code-review");
+    let opencode_skill = home.path().join(".config/opencode/skills/code-review");
+    fs::create_dir_all(&claude_skill)?;
+    fs::create_dir_all(&opencode_skill)?;
+    let body = "---\nname: Code Review\ndescription: Review code\n---\n\n# Code Review\n";
+    fs::write(claude_skill.join("SKILL.md"), body)?;
+    fs::write(opencode_skill.join("SKILL.md"), body)?;
+
+    let environment = installed_home_environment(home.path());
+    let initial = discover_native_resources(&environment, &[])?;
+    let configuration = HarnessConfiguration::new(true, [HarnessId::ClaudeCode]);
+    let backend = SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        configuration.clone(),
+    );
+    let coordinator = test_coordinator(backend);
+    adopt(&coordinator, initial.candidates)?;
+
+    // Record an InSync Claude Code receipt and a stale Outdated OpenCode receipt.
+    let mut store = LibraryStore::open(library.path())?;
+    let mut snapshot = store.authoritative_snapshot()?;
+    let resource = snapshot.resources[0].clone();
+    let targets = harnesses::inventory::discover_targets(&[], &environment);
+    let claude_target = targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+        .ok_or("missing Claude Code user target")?;
+    let opencode_target = targets
+        .iter()
+        .find(|target| target.harness == HarnessId::OpenCode && target.scope == Scope::User)
+        .ok_or("missing OpenCode user target")?;
+    snapshot.targets = vec![claude_target.clone(), opencode_target.clone()];
+    snapshot.installation_receipts = vec![
+        InstallationReceipt {
+            id: domain::identifiers::InstallationId::try_new("install-claude")?,
+            resource_id: resource.id.clone(),
+            target_id: claude_target.id.clone(),
+            harness: HarnessId::ClaudeCode,
+            scope: Scope::User,
+            target_label: claude_target.label.clone(),
+            absolute_path: claude_skill.join("SKILL.md").to_string_lossy().into_owned(),
+            artifact_root: claude_skill.to_string_lossy().into_owned(),
+            digest: resource.bundle_digest.to_string(),
+            files: Vec::new(),
+            installed_at: "2026-12-11T00:00:00Z".into(),
+            status: InstallationStatus::InSync,
+            shared_skill_harnesses: Vec::new(),
+            linked_alias: None,
+        },
+        InstallationReceipt {
+            id: domain::identifiers::InstallationId::try_new("install-opencode")?,
+            resource_id: resource.id.clone(),
+            target_id: opencode_target.id.clone(),
+            harness: HarnessId::OpenCode,
+            scope: Scope::User,
+            target_label: opencode_target.label.clone(),
+            absolute_path: opencode_skill
+                .join("SKILL.md")
+                .to_string_lossy()
+                .into_owned(),
+            artifact_root: opencode_skill.to_string_lossy().into_owned(),
+            digest: "sha256:stale".into(),
+            files: Vec::new(),
+            installed_at: "2026-12-03T00:00:00Z".into(),
+            status: InstallationStatus::Outdated,
+            shared_skill_harnesses: Vec::new(),
+            linked_alias: None,
+        },
+    ];
+    store.publish_authoritative_snapshot(&snapshot, "test-inactive-harness-scope")?;
+    drop(store);
+
+    let read_status = || -> Result<engine::read_models::LibraryStatusReadModel, Box<dyn Error>> {
+        let CommandResult::Completed { read_model, .. } =
+            coordinator.execute(LibraryCommand::ReadStatus {
+                generation: coordinator.current_generation()?,
+            })?
+        else {
+            return Err("expected status read".into());
+        };
+        Ok(read_model)
+    };
+    // With only Claude Code active, OpenCode is excluded from status, list page, and detail review.
+    let status = read_status()?;
+    assert_eq!(status.attention_count, 0);
+    assert!(status.attention_names.is_empty());
+    assert_eq!(status.installed_target_count, 1);
+
+    let CommandResult::Page { page, .. } =
+        coordinator.execute(LibraryCommand::ReadResourcePage {
+            generation: coordinator.current_generation()?,
+            request: ResourcePageRequest::new(0, 25, "", None),
+        })?
+    else {
+        return Err("expected resource page".into());
+    };
+    assert_eq!(
+        page.entries[0].available_harnesses,
+        vec![HarnessId::ClaudeCode]
+    );
+    assert_eq!(page.harness_counts, vec![(HarnessId::ClaudeCode, 1)]);
+
+    let CommandResult::Resource { detail, .. } =
+        coordinator.execute(LibraryCommand::ReadResourceReview {
+            generation: coordinator.current_generation()?,
+            resource_id: resource.id.clone(),
+        })?
+    else {
+        return Err("expected resource review detail".into());
+    };
+    assert_eq!(detail.installation_receipts.len(), 1);
+    assert_eq!(
+        detail.installation_receipts[0].harness,
+        HarnessId::ClaudeCode
+    );
+    assert!(
+        detail
+            .resource
+            .sources
+            .iter()
+            .all(|source| source.harness == HarnessId::ClaudeCode),
+        "inactive sources must be omitted from detail review: {:?}",
+        detail.resource.sources
+    );
+
+    // Durable DB rows remain intact for ownership, deletion, and clean re-enable.
+    let stored = load_test_snapshot(library.path())?;
+    assert_eq!(stored.installation_receipts.len(), 2);
+    assert!(
+        stored.resources[0]
+            .sources
+            .iter()
+            .any(|source| source.harness == HarnessId::OpenCode)
+    );
+
+    // Re-enabling OpenCode restores it across status, list page, and detail review immediately.
+    configuration.replace(true, [HarnessId::ClaudeCode, HarnessId::OpenCode]);
+    let status = read_status()?;
+    assert_eq!(status.attention_count, 1);
+    assert_eq!(status.attention_names, ["Code Review"]);
+    assert_eq!(status.installed_target_count, 2);
+
+    let CommandResult::Page { page, .. } =
+        coordinator.execute(LibraryCommand::ReadResourcePage {
+            generation: coordinator.current_generation()?,
+            request: ResourcePageRequest::new(0, 25, "", None),
+        })?
+    else {
+        return Err("expected resource page".into());
+    };
+    assert_eq!(
+        page.entries[0].available_harnesses,
+        vec![HarnessId::ClaudeCode, HarnessId::OpenCode]
+    );
+    assert_eq!(
+        page.harness_counts,
+        vec![(HarnessId::ClaudeCode, 1), (HarnessId::OpenCode, 1)]
+    );
+
+    let CommandResult::Resource { detail, .. } =
+        coordinator.execute(LibraryCommand::ReadResourceReview {
+            generation: coordinator.current_generation()?,
+            resource_id: resource.id.clone(),
+        })?
+    else {
+        return Err("expected resource review detail".into());
+    };
+    assert_eq!(detail.installation_receipts.len(), 2);
+    assert!(
+        detail
+            .resource
+            .sources
+            .iter()
+            .any(|source| source.harness == HarnessId::OpenCode)
+    );
+
+    // Uninstalling OpenCode while it remains enabled in preferences hides it again without
+    // deleting the durable DB rows.
+    fs::remove_file(home.path().join(".local/bin/opencode"))?;
+    let status = read_status()?;
+    assert_eq!(status.attention_count, 0);
+    assert_eq!(status.installed_target_count, 1);
+    let CommandResult::Page { page, .. } =
+        coordinator.execute(LibraryCommand::ReadResourcePage {
+            generation: coordinator.current_generation()?,
+            request: ResourcePageRequest::new(0, 25, "", None),
+        })?
+    else {
+        return Err("expected resource page".into());
+    };
+    assert_eq!(
+        page.entries[0].available_harnesses,
+        vec![HarnessId::ClaudeCode]
+    );
+    assert_eq!(page.harness_counts, vec![(HarnessId::ClaudeCode, 1)]);
     Ok(())
 }

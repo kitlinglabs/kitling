@@ -18,6 +18,7 @@ use crate::error::{HarnessError, IoContext as _, Result};
 use crate::filesystem::confinement::validate_confined_absolute;
 use crate::filesystem::inspection::file_identity;
 
+pub mod antigravity_database;
 pub mod claude_collector;
 mod cursor_collector;
 mod event_collector;
@@ -191,6 +192,8 @@ pub enum ActivityDetectionMethod {
     OpenCodeSkillTool,
     OpenCodeSkillCommand,
     OpenCodeReadToolPath,
+    AntigravityReadToolPath,
+    AntigravitySubagentTool,
     PiSkillBlock,
     PiReadToolPath,
     PiBashInputPath,
@@ -211,6 +214,8 @@ impl ActivityDetectionMethod {
             Self::OpenCodeSkillTool => "opencode-skill-tool-v1",
             Self::OpenCodeSkillCommand => "opencode-skill-command-v1",
             Self::OpenCodeReadToolPath => "opencode-read-tool-path-v1",
+            Self::AntigravityReadToolPath => "antigravity-read-tool-path-v1",
+            Self::AntigravitySubagentTool => "antigravity-subagent-tool-v1",
             Self::PiSkillBlock => "pi-skill-block-v1",
             Self::PiReadToolPath => "pi-read-tool-path-v1",
             Self::PiBashInputPath => "pi-bash-input-path-v1",
@@ -766,6 +771,8 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
     }
 }
 
+#[cfg(test)]
+mod antigravity_tests;
 #[cfg(test)]
 mod claude_tests;
 #[cfg(test)]

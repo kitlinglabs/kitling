@@ -188,6 +188,8 @@ pub(crate) const KIRO_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"ki
 
 pub(crate) const AMP_MCP_COMMAND: &str = "amp mcp add kitling -- kitling mcp --agent amp";
 
+pub(crate) const ANTIGRAVITY_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"antigravity\"]\n    }\n  }\n}";
+
 pub(crate) const fn mcp_snippet(client: McpClient) -> &'static str {
     match client {
         McpClient::ClaudeCode => CLAUDE_CODE_MCP_COMMAND,
@@ -200,6 +202,7 @@ pub(crate) const fn mcp_snippet(client: McpClient) -> &'static str {
         McpClient::Cline => CLINE_MCP_SERVERS_JSON,
         McpClient::Kiro => KIRO_MCP_SERVERS_JSON,
         McpClient::Amp => AMP_MCP_COMMAND,
+        McpClient::Antigravity => ANTIGRAVITY_MCP_SERVERS_JSON,
     }
 }
 
@@ -215,6 +218,7 @@ pub(crate) fn mcp_instruction(client: McpClient, settings_path: Option<&Path>) -
         McpClient::Copilot => "~/.copilot/mcp-config.json",
         McpClient::Cline => "~/.cline/data/settings/cline_mcp_settings.json",
         McpClient::Kiro => "~/.kiro/settings/mcp.json",
+        McpClient::Antigravity => "~/.gemini/config/mcp_config.json",
     };
     format!(
         "Add this to {}:",

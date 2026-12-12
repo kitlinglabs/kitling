@@ -29,7 +29,7 @@ impl MoveFixture {
         let own_folder = home.path().join(own);
         fs::create_dir_all(&own_folder)?;
         fs::write(own_folder.join("SKILL.md"), SKILL)?;
-        let environment = HarnessEnvironment::for_home(home.path());
+        let environment = installed_home_environment(home.path());
         let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
             library.path(),
             environment.clone(),
@@ -448,7 +448,7 @@ impl MoveFixture {
 
     fn attention_count(&self) -> Result<usize, Box<dyn Error>> {
         Ok(LibraryStore::open(self.library.path())?
-            .read_model(&AwaitedDelivery::Nothing)?
+            .read_model(&AwaitedDelivery::Nothing, None)?
             .attention_count)
     }
 }

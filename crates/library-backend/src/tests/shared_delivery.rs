@@ -39,7 +39,7 @@ impl SharedFixture {
                 home.path().join(root).join("skills/shared-review"),
             )?;
         }
-        let environment = HarnessEnvironment::for_home(home.path());
+        let environment = installed_home_environment(home.path());
         let scan = harnesses::discovery::discover_native_resources(&environment, &[])?;
         let coordinator = test_coordinator(SqliteLibraryBackend::new(
             library.path(),
@@ -390,7 +390,7 @@ fn codex_folder_delivery_converges_beside_deepseek() -> Result<(), Box<dyn Error
     for root in [".codex", ".dsh", ".agents"] {
         fs::create_dir_all(home.path().join(root))?;
     }
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input("Careful review", "# Careful review\n"),

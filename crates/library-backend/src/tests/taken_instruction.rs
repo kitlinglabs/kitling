@@ -35,7 +35,7 @@ fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
     fs::create_dir_all(home.path().join(".codex"))?;
     fs::create_dir_all(home.path().join(".claude"))?;
     fs::write(home.path().join(".claude/CLAUDE.md"), USER_NOTES)?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let configuration = HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]);
     let conventions = ResourceAuthoring::default().create_resource(
         library.path(),
@@ -469,7 +469,7 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
 fn automatic_linked_delivery_leaves_the_taken_file_alone() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
     let mut snapshot = load_test_snapshot(taken.library.path())?;
-    let environment = HarnessEnvironment::for_home(taken.home.path());
+    let environment = installed_home_environment(taken.home.path());
     apply_harness_inventory(&mut snapshot, &environment);
     let owner_receipt = snapshot
         .installation_receipts
@@ -648,7 +648,7 @@ fn interrupt_replace(
 ) -> Result<std::path::PathBuf, Box<dyn Error>> {
     let backend = SqliteLibraryBackend::with_harness_configuration(
         taken.library.path(),
-        HarnessEnvironment::for_home(taken.home.path()),
+        installed_home_environment(taken.home.path()),
         HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
     );
     let (plan, _) =
@@ -676,7 +676,7 @@ fn interrupt_replace(
 fn reopen_and_refresh(taken: &Taken) -> Result<(), Box<dyn Error>> {
     let reopened = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         taken.library.path(),
-        HarnessEnvironment::for_home(taken.home.path()),
+        installed_home_environment(taken.home.path()),
         HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
     ));
     reopened.execute(LibraryCommand::Refresh {
@@ -747,7 +747,7 @@ fn resolve_blocked_replace_as_failed(taken: &Taken) -> Result<(), Box<dyn Error>
     reopen_and_refresh(taken)?;
     let backend = SqliteLibraryBackend::with_harness_configuration(
         taken.library.path(),
-        HarnessEnvironment::for_home(taken.home.path()),
+        installed_home_environment(taken.home.path()),
         HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
     );
     let operation = LibraryStore::open(taken.library.path())?

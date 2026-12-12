@@ -2612,6 +2612,16 @@ fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext
     let home = temp_root();
     fs::create_dir_all(home.path().join(".codex"))
         .unwrap_or_else(|error| panic!("codex folder: {error}"));
+    let codex_bin = home.path().join(".local/bin/codex");
+    fs::create_dir_all(codex_bin.parent().unwrap_or_else(|| panic!("bin dir")))
+        .unwrap_or_else(|error| panic!("bin dir: {error}"));
+    fs::write(&codex_bin, "#!/bin/sh\n").unwrap_or_else(|error| panic!("codex bin: {error}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&codex_bin, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|error| panic!("chmod codex: {error}"));
+    }
     let root = temp_root();
     let environment = HarnessEnvironment::for_home(home.path());
     let mut targets = harnesses::inventory::discover_targets(&[], &environment);

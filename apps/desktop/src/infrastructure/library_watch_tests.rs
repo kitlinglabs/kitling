@@ -564,6 +564,16 @@ fn activity_roots_are_typed_and_scoped_to_session_logs() {
     else {
         panic!("static Pi usage source id is invalid");
     };
+    let Ok(antigravity_cli_source_id) =
+        engine::usage::UsageSourceId::try_new(harnesses::usage::ANTIGRAVITY_CLI_USAGE_SOURCE_ID)
+    else {
+        panic!("static Antigravity CLI usage source id is invalid");
+    };
+    let Ok(antigravity_app_source_id) =
+        engine::usage::UsageSourceId::try_new(harnesses::usage::ANTIGRAVITY_APP_USAGE_SOURCE_ID)
+    else {
+        panic!("static Antigravity App usage source id is invalid");
+    };
     assert_eq!(
         activity_watch_roots_for_harnesses(&environment, supported_harnesses()),
         vec![
@@ -593,6 +603,20 @@ fn activity_roots_are_typed_and_scoped_to_session_logs() {
                 source: UsageSourceKey::new(domain::harness::HarnessId::Pi, pi_source_id),
                 path: home.path().join(".pi/agent/sessions"),
             },
+            ActivityWatchRoot {
+                source: UsageSourceKey::new(
+                    domain::harness::HarnessId::Antigravity,
+                    antigravity_cli_source_id,
+                ),
+                path: home.path().join(".gemini/antigravity-cli"),
+            },
+            ActivityWatchRoot {
+                source: UsageSourceKey::new(
+                    domain::harness::HarnessId::Antigravity,
+                    antigravity_app_source_id,
+                ),
+                path: home.path().join(".gemini/antigravity"),
+            },
         ]
     );
 }
@@ -604,16 +628,9 @@ fn passive_detection_remains_watched_when_deeper_work_is_disabled() {
 
     assert!(activity_watch_roots_for_harnesses(&environment, []).is_empty());
     assert!(discovery_watch_roots_for_harnesses(&environment, &[], []).is_empty());
-    let mut expected_detection_roots = supported_harnesses()
-        .into_iter()
-        .filter_map(|harness| environment.configuration_root(harness))
-        .map(Path::to_path_buf)
-        .collect::<Vec<_>>();
-    expected_detection_roots.sort();
-    expected_detection_roots.dedup();
     assert_eq!(
         harness_detection_watch_roots(&environment),
-        expected_detection_roots
+        environment.detection_watch_roots()
     );
 }
 

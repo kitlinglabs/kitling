@@ -64,7 +64,9 @@ descriptions in `test_support` snapshots.
 - `src/notification.rs`: `Notification::close_button_inline`, the close button is named
   "Dismiss notification", and the alert is named by its title, else its message.
 - `src/sidebar/menu.rs`, `src/sidebar/group.rs`: `SidebarMenuItem::id` (a stable element ID in
-  place of the positional one) and `SidebarGroup::show_label(bool)`.
+  place of the positional one), `SidebarGroup::show_label(bool)`, and a softer `SidebarMenuItem`
+  hover fill (`sidebar_accent.opacity(0.5)`) so hovered rows stay clearly subordinate to the
+  active pill.
 - `src/table/table.rs`: `TableHead::accessibility_label` and `TableCell::accessibility_label`.
 - `src/form/field.rs`, `src/form/tests.rs`: `Field::id`, `Field::error` (a `Role::Alert` row),
   `accessibility_label` and `accessibility_description`.

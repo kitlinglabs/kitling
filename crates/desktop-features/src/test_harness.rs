@@ -730,6 +730,21 @@ pub(crate) fn open_library_at<'a>(
     (view, cx)
 }
 
+/// Installs a stub executable under `home/.local/bin` so strict install detection treats the
+/// corresponding built-in harness as installed in hermetic tests.
+pub(crate) fn install_harness_stub(home: &Path, command: &str) {
+    let bin = home.join(".local/bin").join(command);
+    if let Some(parent) = bin.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("bin dir: {error}"));
+    }
+    std::fs::write(&bin, "#!/bin/sh\n").unwrap_or_else(|error| panic!("stub {command}: {error}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|error| panic!("chmod {command}: {error}"));
+    }
+}
 pub(crate) fn open_library_at_home<'a>(
     cx: &'a mut TestAppContext,
     library: &TempLibrary,

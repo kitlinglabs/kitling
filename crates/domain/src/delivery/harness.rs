@@ -59,6 +59,7 @@ pub enum HarnessId {
     OpenCode,
     DeepSeek,
     Pi,
+    Antigravity,
     Gemini,
     Copilot,
     Cline,
@@ -68,13 +69,14 @@ pub enum HarnessId {
 }
 
 impl HarnessId {
-    pub const BUILT_IN: [Self; 11] = [
+    pub const BUILT_IN: [Self; 12] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Cursor,
         Self::OpenCode,
         Self::DeepSeek,
         Self::Pi,
+        Self::Antigravity,
         Self::Gemini,
         Self::Copilot,
         Self::Cline,
@@ -96,6 +98,7 @@ impl HarnessId {
             Self::Cline => "cline",
             Self::Kiro => "kiro",
             Self::Amp => "amp",
+            Self::Antigravity => "antigravity",
             Self::Custom(key) => key.as_str(),
         }
     }
@@ -321,6 +324,7 @@ mod tests {
     #[test]
     fn skills_only_built_ins_follow_the_full_ones() -> Result<(), ValidationError> {
         assert_eq!(HarnessId::parse("pi")?, HarnessId::Pi);
+        assert_eq!(HarnessId::parse("antigravity")?, HarnessId::Antigravity);
         assert_eq!(HarnessId::parse("gemini")?, HarnessId::Gemini);
         assert_eq!(HarnessId::parse("amp")?, HarnessId::Amp);
         let full = HarnessId::BUILT_IN
@@ -328,8 +332,8 @@ mod tests {
             .take_while(|harness| !harness.is_skills_only())
             .copied()
             .collect::<Vec<_>>();
-        assert_eq!(full.last(), Some(&HarnessId::Pi));
-        assert_eq!(full.len(), 6);
+        assert_eq!(full.last(), Some(&HarnessId::Antigravity));
+        assert_eq!(full.len(), 7);
         assert!(
             HarnessId::BUILT_IN[full.len()..]
                 .iter()

@@ -995,6 +995,7 @@ fn only_a_trigger_trial_caps_its_turns() -> TestResult {
         Ok(super::trial::harness_arguments(
             &request,
             Path::new("/trial/ws"),
+            Path::new("/trial/home"),
             None,
             None,
         ))
@@ -1044,6 +1045,7 @@ fn a_filled_placeholder_is_never_filled_again() -> TestResult {
     let arguments = super::trial::harness_arguments(
         &request,
         workspace,
+        Path::new("/trials/home"),
         Some(Path::new("/trials/plugin")),
         None,
     );
@@ -1090,7 +1092,13 @@ fn the_effort_is_passed_only_when_chosen() -> TestResult {
             judge: None,
             mcp: None,
         };
-        super::trial::harness_arguments(&request, Path::new("/trials/ws"), None, None)
+        super::trial::harness_arguments(
+            &request,
+            Path::new("/trials/ws"),
+            Path::new("/trials/home"),
+            None,
+            None,
+        )
     };
     let high = arguments(Some("high"));
     assert!(

@@ -8,7 +8,7 @@ fn usage_snapshot_does_not_acquire_the_writer_lock() -> Result<(), Box<dyn Error
     let missing_home = tempdir()?;
     let mut missing_backend = SqliteLibraryBackend::new(
         missing_root.path(),
-        HarnessEnvironment::for_home(missing_home.path()),
+        installed_home_environment(missing_home.path()),
     );
     assert_eq!(
         missing_backend.load_usage_snapshot()?,
@@ -42,7 +42,7 @@ fn usage_snapshot_does_not_acquire_the_writer_lock() -> Result<(), Box<dyn Error
         }),
     )?;
     drop(store);
-    let backend = SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+    let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     let _session = LibraryWriteSession::acquire(root.path())?;
     let mut backend = backend;
     let snapshot = backend.load_usage_snapshot()?;
@@ -71,7 +71,7 @@ fn clear_activity_history_uses_metadata_only_mutation_ledger() -> Result<(), Box
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let effective_at_ms = 1_735_689_600_000;
     let result = coordinator.mutate(LibraryMutation::ClearActivityHistory { effective_at_ms })?;
@@ -126,7 +126,7 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
             "harnesses": []
         }))?,
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     let created = coordinator.mutate(LibraryMutation::CreateResource {
         input: skill_input(
@@ -204,7 +204,7 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
 
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     let generation = coordinator.request_refresh()?;
     assert!(matches!(
@@ -283,7 +283,7 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
     for name in ["Changed skill", "Unchanged skill"] {
         resources.push(authoring.create_resource(root.path(), skill_input(name, "# Short skill"))?);
     }
-    let backend = SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+    let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     backend.refresh_current_token_footprints(None)?;
     let unaffected = &resources[1];
     let retained = backend.with_index_store(|store| {
@@ -358,7 +358,7 @@ fn adoption_token_footprints_preserve_unrelated_cache_rows() -> Result<(), Box<d
         root.path(),
         skill_input("Unrelated resource", "# Existing skill"),
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let mut scan = discover_native_resources(&environment, &[])?;
     assert_eq!(scan.candidates.len(), 1);
     let mut blocked = scan.candidates[0].clone();
@@ -426,7 +426,7 @@ fn token_footprint_scan_reuses_the_current_target_cache_key() -> Result<(), Box<
         root.path(),
         skill_input("Cacheable skill", "# Cacheable skill\n\nUse this skill."),
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let mut snapshot = LibraryStore::open(root.path())?.authoritative_snapshot()?;
     apply_harness_inventory(&mut snapshot, &environment);
     let backend = SqliteLibraryBackend::new(root.path(), environment);
@@ -574,7 +574,7 @@ fn committed_claude_skill_load_carries_its_current_footprint_tokens() -> Result<
     drop(store);
 
     let mut backend =
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     backend.commit_usage_batch(&claude_skill_load_batch(&[
         (measured.id.as_str(), "measured-load", 1_000),
         (unmeasured.id.as_str(), "unmeasured-load", 1_000),
@@ -626,7 +626,7 @@ fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn E
     drop(store);
 
     let mut backend =
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     // Small is loaded more often but costs less in total (3 x 10 < 1 x 900).
     backend.commit_usage_batch(&claude_skill_load_batch(&[
         (small.id.as_str(), "small-1", 1_000),
@@ -638,7 +638,7 @@ fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn E
     let mut store = LibraryStore::open(root.path())?;
     let mut request = ResourcePageRequest::new(0, 10, "", None);
     request.sort = ResourceSort::ContextImpactDescending;
-    let page = store.indexed_resource_page(&request)?;
+    let page = store.indexed_resource_page(&request, None)?;
     let names = page
         .entries
         .iter()
@@ -686,7 +686,7 @@ fn sessions_are_counted_once_per_window_and_cleared_with_history() -> Result<(),
     drop(LibraryStore::open(root.path())?);
     let now = 100 * DAY_MS;
     let mut backend =
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     let claude = [
         (session_key('a'), now - DAY_MS),
         (session_key('b'), now - 20 * DAY_MS),
@@ -803,7 +803,7 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
             ..skill_input("House rules", "# House rules\n\nAlways run the tests.\n")
         },
     )?;
-    let backend = SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+    let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     backend.refresh_current_token_footprints(None)?;
     let store = LibraryStore::open(root.path())?;
     let claude = |resource: &domain::resource::Resource| {
@@ -873,7 +873,7 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
     drop(store);
     let now = chrono::Utc::now().timestamp_millis();
     let mut backend =
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
     backend.commit_usage_batch(&claude_skill_load_batch(&[(
         used.id.as_str(),
         "used-load",
@@ -968,7 +968,7 @@ fn a_skill_loaded_through_a_claude_plugin_is_used() -> Result<(), Box<dyn Error>
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     coordinator.execute(LibraryCommand::ObserveActivity {
         generation: coordinator.current_generation()?,
@@ -1221,7 +1221,7 @@ fn activity_observation_records_todays_context_snapshot() -> Result<(), Box<dyn 
     drop(LibraryStore::open(root.path())?);
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     let count = || -> Result<(i64, i64), Box<dyn Error>> {
         Ok(
@@ -1285,7 +1285,7 @@ fn activity_observation_prunes_history_past_retention() -> Result<(), Box<dyn Er
     }
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     coordinator.execute(LibraryCommand::ObserveActivity {
         generation: coordinator.current_generation()?,

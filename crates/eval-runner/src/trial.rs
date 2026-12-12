@@ -256,7 +256,7 @@ fn harness_command(
         .delivery
         .as_ref()
         .map(|delivery| delivery.skill.folder.as_path());
-    let arguments = harness_arguments(request, &prepared.workspace, plugin, skill);
+    let arguments = harness_arguments(request, &prepared.workspace, &prepared.home, plugin, skill);
 
     let mut command = Command::new(&setup.command);
     command
@@ -367,8 +367,18 @@ fn run_harness(
         .delivery
         .as_ref()
         .map(|delivery| delivery.skill.clone());
-    let mut transport =
-        harnesses::trial::transport(&spec.transport, prompt, &prepared.workspace, skill);
+    let acp_model = spec
+        .model_args
+        .is_empty()
+        .then_some(request.model)
+        .flatten();
+    let mut transport = harnesses::trial::transport(
+        &spec.transport,
+        prompt,
+        &prepared.workspace,
+        skill,
+        acp_model,
+    );
     let stdin = match &spec.transport {
         HeadlessTransport::Acp { .. } => Stdin::Conversation(transport.start()),
         HeadlessTransport::Print {
@@ -531,14 +541,17 @@ fn prepare(request: &TrialRequest<'_>, folder: &Path) -> Result<Prepared, TrialS
 pub(super) fn harness_arguments(
     request: &TrialRequest<'_>,
     workspace: &Path,
+    home: &Path,
     plugin: Option<&Path>,
     skill: Option<&Path>,
 ) -> Vec<String> {
     let workspace_text = workspace.to_string_lossy().into_owned();
+    let home_text = home.to_string_lossy().into_owned();
     let plugin_text = plugin.map(|folder| folder.to_string_lossy().into_owned());
     let skill_text = skill.map(|folder| folder.to_string_lossy().into_owned());
     request.setup.spec.trial_arguments(&|name| match name {
         "workspace" => Some(workspace_text.as_str()),
+        "home" => Some(home_text.as_str()),
         "model" => request.model,
         "effort" => request.effort,
         "plugin" => plugin_text.as_deref(),

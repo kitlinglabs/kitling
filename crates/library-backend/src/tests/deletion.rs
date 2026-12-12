@@ -17,7 +17,7 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
         native_skill.join("SKILL.md"),
         "---\nname: delete-me\ndescription: Delete me\n---\n\n# Delete me\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
@@ -138,7 +138,7 @@ fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dy
         cursor.join("SKILL.md"),
         "---\nname: zero-cost\ndescription: Zero-cost abstractions\ndisable-model-invocation: true\n---\n\n# Zero cost\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -193,7 +193,7 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
         "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n\nAn older version.\n";
     fs::write(shared.join("SKILL.md"), library_text)?;
     fs::write(opencode.join("SKILL.md"), library_text)?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(
         SqliteLibraryBackend::new(library.path(), environment.clone())
             .with_trash_folder(trash.path()),
@@ -262,7 +262,7 @@ fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dy
     let library_text = "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n";
     fs::write(shared.join("SKILL.md"), library_text)?;
     fs::write(opencode.join("SKILL.md"), library_text)?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(
         SqliteLibraryBackend::new(library.path(), environment.clone())
             .with_trash_folder(trash.path()),
@@ -397,7 +397,7 @@ fn removal_recovery_counts_a_trashed_copy_as_removed() -> Result<(), Box<dyn Err
         let (plan, delivered) =
             confirmed_edited_delivery(&coordinator, &resource, "The person's note.\n")?;
         let backend =
-            SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+            SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
         backend.inject_failure(point);
         let failed = test_coordinator(backend);
         let result = failed.mutate(LibraryMutation::DeleteResource {
@@ -418,7 +418,7 @@ fn removal_recovery_counts_a_trashed_copy_as_removed() -> Result<(), Box<dyn Err
             .find(|record| recovery::is_removal(&record.kind))
             .ok_or("recovery missing")?;
         let inspection =
-            SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()))
+            SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()))
                 .inspect_operation(&operation)?;
         assert_eq!(
             (inspection.recommendation, inspection.target),
@@ -442,7 +442,7 @@ fn shared_symlink_availability_removal_keeps_the_library_resource() -> Result<()
         "---\nname: shared-skill\ndescription: Shared skill\n---\n\n# Shared skill\n",
     )?;
     std::os::unix::fs::symlink(&shared_skill, claude_skills.join("shared-skill"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
@@ -539,7 +539,7 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     symlink("../../.agents/skills/delete-shared", &claude_alias)?;
     fs::create_dir_all(home.path().join(".codex"))?;
 
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
     let shared_real = shared_skill.canonicalize()?.to_string_lossy().into_owned();
     let candidate = discovery
@@ -716,7 +716,7 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
         }
     };
     let backend =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     backend.inject_failure(point);
     let failed = test_coordinator(backend);
     assert_backend_refused(
@@ -732,7 +732,7 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
         .find(|record| recovery::is_removal(&record.kind))
         .ok_or("recovery missing")?;
     let reopened =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     let inspection = reopened.inspect_operation(&operation)?;
     let untouched = matches!(point, FailurePoint::TargetWritten);
     // The metadata publication committed before the failure: the removal is done.
@@ -924,7 +924,7 @@ fn delete_resource_records_recovery_after_a_later_native_root_fails() -> Result<
     assert_eq!(plan.artifacts.len(), 2);
 
     let failing_backend =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     failing_backend.inject_failure(FailurePoint::NativeArtifactRemoved);
     let failing_coordinator = test_coordinator(failing_backend);
     let failed = failing_coordinator.mutate(LibraryMutation::DeleteResource {
@@ -950,7 +950,7 @@ fn delete_resource_records_recovery_after_a_later_native_root_fails() -> Result<
         .ok_or("partial native deletion was not marked for recovery")?;
     assert!(operation.details_json.contains("artifactId"));
     let reopened =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     let inspection = reopened.inspect_operation(&operation)?;
     assert_eq!(inspection.recommendation, RecoveryRecommendation::Review);
     assert_eq!(
@@ -1106,7 +1106,7 @@ fn deleting_a_project_source_never_follows_a_link_out_of_the_project() -> Result
     let project = project.canonicalize()?;
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),
@@ -1186,7 +1186,7 @@ fn delete_resource_removes_an_adopted_shared_skill_with_codex_openai_yaml()
         native_skill.join("agents/openai.yaml"),
         "policy:\n  allow_implicit_invocation: false\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -1326,7 +1326,7 @@ fn a_copy_that_stops_a_deletion_says_why() -> Result<(), Box<dyn Error>> {
             &source,
             &allowed_roots,
             &[],
-            &HarnessEnvironment::for_home(&home),
+            &installed_home_environment(&home),
         );
         assert_eq!((view.state, view.reason), (state, Some(reason)), "{case}");
     }

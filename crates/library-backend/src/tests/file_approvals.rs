@@ -25,7 +25,7 @@ pub(super) fn fixture() -> Result<Fixture, Box<dyn Error>> {
     fs::create_dir_all(home.path().join(".cursor"))?;
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),
@@ -1031,6 +1031,7 @@ fn adopt_native_skill(
     use std::os::unix::fs::PermissionsExt as _;
     let skill = fixture.home.path().join(".claude/skills/deploy");
     fs::create_dir_all(skill.join("scripts"))?;
+    install_harness_stub(fixture.home.path(), "claude");
     fs::write(
         skill.join("SKILL.md"),
         entrypoint.replace("release-notes", "deploy"),
@@ -1078,6 +1079,7 @@ fn adopt_native_skill(
 fn a_natively_adopted_script_is_delivered_0755_without_an_approval() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     fs::create_dir_all(fixture.home.path().join(".codex"))?;
+    install_harness_stub(fixture.home.path(), "codex");
     let (adopted, _) = adopt_native_skill(&fixture, SKILL, true)?;
     assert!(
         approvals(&fixture, &adopted.id)?.is_empty(),
@@ -1108,6 +1110,7 @@ fn a_natively_adopted_script_is_delivered_0755_without_an_approval() -> Result<(
 fn natively_adopted_capability_fields_are_approved_and_delivered() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     fs::create_dir_all(fixture.home.path().join(".codex"))?;
+    install_harness_stub(fixture.home.path(), "codex");
     let (adopted, _) = adopt_native_skill(&fixture, SKILL_WITH_TOOLS, false)?;
     let approved = approvals(&fixture, &adopted.id)?;
     assert!(

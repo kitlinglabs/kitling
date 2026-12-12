@@ -22,6 +22,9 @@ use engine::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::activity::antigravity_database::{
+    ANTIGRAVITY_SUMMARIES_FILE, AntigravityLimits, observe_antigravity_database,
+};
 use crate::activity::opencode_database::{
     OPENCODE_DATABASE_FILE, OpenCodeLimits, observe_opencode_database,
 };
@@ -55,11 +58,18 @@ pub const PI_USAGE_SOURCE_ID: &str = "sessions-jsonl-v1";
 
 pub const PI_SESSIONS_JSONL_PARSER: &str = "pi-sessions-jsonl";
 
+pub const ANTIGRAVITY_CLI_USAGE_SOURCE_ID: &str = "antigravity-cli-sqlite-v1";
+
+pub const ANTIGRAVITY_APP_USAGE_SOURCE_ID: &str = "antigravity-app-sqlite-v1";
+
+pub const ANTIGRAVITY_SQLITE_PARSER: &str = "antigravity-sqlite";
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(try_from = "String")]
 pub enum UsageParser {
     Transcripts(TranscriptFormat),
     OpenCodeDatabase,
+    AntigravityDatabase,
 }
 
 impl TryFrom<String> for UsageParser {
@@ -75,6 +85,7 @@ impl TryFrom<String> for UsageParser {
                 Self::Transcripts(TranscriptFormat::CursorAgentTranscripts)
             }
             OPENCODE_SQLITE_PARSER => Self::OpenCodeDatabase,
+            ANTIGRAVITY_SQLITE_PARSER => Self::AntigravityDatabase,
             PI_SESSIONS_JSONL_PARSER => Self::Transcripts(TranscriptFormat::PiSessions),
             _ => return Err(format!("unknown usage parser {id}")),
         })
@@ -86,7 +97,7 @@ impl UsageParser {
     pub const fn transcripts(self) -> Option<TranscriptFormat> {
         match self {
             Self::Transcripts(format) => Some(format),
-            Self::OpenCodeDatabase => None,
+            Self::OpenCodeDatabase | Self::AntigravityDatabase => None,
         }
     }
 
@@ -96,7 +107,7 @@ impl UsageParser {
     pub const fn records_offered_skills(self) -> bool {
         match self {
             Self::Transcripts(format) => format.records_offered_skills(),
-            Self::OpenCodeDatabase => false,
+            Self::OpenCodeDatabase | Self::AntigravityDatabase => false,
         }
     }
 
@@ -104,7 +115,7 @@ impl UsageParser {
     pub const fn times_loads(self) -> bool {
         match self {
             Self::Transcripts(format) => format.times_loads(),
-            Self::OpenCodeDatabase => true,
+            Self::OpenCodeDatabase | Self::AntigravityDatabase => true,
         }
     }
 }
@@ -439,6 +450,11 @@ impl UsageEvidenceGateway for NativeUsageEvidenceGateway {
                 self.source_root(harness, source),
                 OpenCodeLimits::default(),
             )),
+            UsageParser::AntigravityDatabase => Ok(observe_antigravity(
+                scan,
+                self.source_root(harness, source),
+                AntigravityLimits::default(),
+            )),
         }
     }
 }
@@ -482,6 +498,79 @@ fn observe_opencode(
         .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
     let since_ms = scan.history_start_ms.max(last_scan_ms);
     let Ok(found) = observe_opencode_database(&database, &resources, since_ms, limits) else {
+        return unavailable_batch(
+            scan,
+            observing_since_ms,
+            UsageCoverageReason::SourceUnreadable,
+        );
+    };
+    let (observations, sessions, offers) = batch_evidence(scan, &found.report);
+    let coverage = if found.resume_from_ms.is_none() {
+        UsageSourceCoverage::Complete {
+            available_since_ms: Some(observing_since_ms),
+            covered_through_ms: scan.observed_at_ms,
+        }
+    } else {
+        UsageSourceCoverage::Partial {
+            available_since_ms: Some(observing_since_ms),
+            covered_through_ms: last_scan_ms,
+            reason: UsageCoverageReason::Bounded,
+        }
+    };
+    let cursor = TranscriptUsageCursor {
+        continuation: None,
+        bindings: Some(bindings),
+    };
+    UsageObservationBatch {
+        source: scan.source.key.clone(),
+        observations,
+        sessions,
+        offers,
+        file_states: Vec::new(),
+        checkpoint: UsageCheckpoint {
+            source: scan.source.key.clone(),
+            observer_version: 2,
+            cursor: serde_json::to_string(&cursor).unwrap_or_else(|_| "{}".to_owned()),
+            observing_since_ms,
+            last_scan_at_ms: Some(found.resume_from_ms.unwrap_or(scan.observed_at_ms)),
+            coverage,
+        },
+        resume_recommended: found.resume_from_ms.is_some(),
+    }
+}
+
+/// Reads an Antigravity CLI or App data folder's `conversation_summaries.db` and
+/// `conversations/<id>.db` files.
+fn observe_antigravity(
+    scan: &UsageSourceScan,
+    fallback_root: Option<PathBuf>,
+    limits: AntigravityLimits,
+) -> UsageObservationBatch {
+    let observing_since_ms = observing_since_ms(scan);
+    let data_dir = scan
+        .source
+        .watch_roots
+        .first()
+        .cloned()
+        .or(fallback_root)
+        .filter(|dir| dir.join(ANTIGRAVITY_SUMMARIES_FILE).is_file());
+    let Some(data_dir) = data_dir else {
+        return unavailable_batch(scan, observing_since_ms, UsageCoverageReason::SourceMissing);
+    };
+    let resources = activity_resources(&scan.resources, scan.source.key.harness, true);
+    let bindings = bindings_digest(&resources);
+    let stored_bindings = scan.checkpoint.as_ref().and_then(|checkpoint| {
+        serde_json::from_str::<TranscriptUsageCursor>(&checkpoint.cursor)
+            .ok()
+            .and_then(|cursor| cursor.bindings)
+    });
+    let last_scan_ms = scan
+        .checkpoint
+        .as_ref()
+        .and_then(|checkpoint| checkpoint.last_scan_at_ms)
+        .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
+    let since_ms = scan.history_start_ms.max(last_scan_ms);
+    let Ok(found) = observe_antigravity_database(&data_dir, &resources, since_ms, limits) else {
         return unavailable_batch(
             scan,
             observing_since_ms,
@@ -810,6 +899,14 @@ mod tests {
                 (
                     HarnessId::Pi,
                     vec![PathBuf::from("/tmp/home/.pi/agent/sessions")]
+                ),
+                (
+                    HarnessId::Antigravity,
+                    vec![PathBuf::from("/tmp/home/.gemini/antigravity-cli")]
+                ),
+                (
+                    HarnessId::Antigravity,
+                    vec![PathBuf::from("/tmp/home/.gemini/antigravity")]
                 ),
             ]
         );

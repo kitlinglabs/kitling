@@ -26,6 +26,17 @@ impl Scratch {
         let home = temp_root();
         std::fs::create_dir_all(home.path().join(".claude"))
             .unwrap_or_else(|error| panic!("Claude Code folder: {error}"));
+        let claude_bin = home.path().join(".local/bin/claude");
+        std::fs::create_dir_all(claude_bin.parent().unwrap_or_else(|| panic!("bin dir")))
+            .unwrap_or_else(|error| panic!("bin dir: {error}"));
+        std::fs::write(&claude_bin, "#!/bin/sh\n")
+            .unwrap_or_else(|error| panic!("claude bin: {error}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&claude_bin, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|error| panic!("chmod claude: {error}"));
+        }
         let (handle, subscription) = register_with(cx, library.path(), |handle| {
             handle.use_scratch_home_for_test(home.path());
         });

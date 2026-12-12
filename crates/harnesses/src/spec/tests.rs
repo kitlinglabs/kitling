@@ -10,7 +10,7 @@ use super::*;
 use crate::test_fixtures::TestResult;
 use registry::HarnessRegistry;
 
-const SUPPORTED_HARNESSES: [HarnessId; 11] = HarnessId::BUILT_IN;
+const SUPPORTED_HARNESSES: [HarnessId; 12] = HarnessId::BUILT_IN;
 
 fn builtin_specs() -> Vec<&'static HarnessSpec> {
     HarnessRegistry::built_in().specs().collect()
@@ -107,7 +107,14 @@ fn harnesses_with_usage_evidence_declare_registered_parsers() {
     declaring.sort_unstable();
     assert_eq!(
         declaring,
-        vec!["claude-code", "codex", "cursor", "opencode", "pi"]
+        vec![
+            "antigravity",
+            "claude-code",
+            "codex",
+            "cursor",
+            "opencode",
+            "pi"
+        ]
     );
     for (harness, source_id, path) in [
         (
@@ -142,6 +149,32 @@ fn harnesses_with_usage_evidence_declare_registered_parsers() {
         ("data", "opencode")
     );
     assert_eq!(opencode.parser, crate::usage::UsageParser::OpenCodeDatabase);
+    let antigravity = &super::spec(HarnessId::Antigravity).usage;
+    assert_eq!(antigravity.len(), 2);
+    assert_eq!(
+        antigravity[0].source_id,
+        crate::usage::ANTIGRAVITY_CLI_USAGE_SOURCE_ID
+    );
+    assert_eq!(
+        (antigravity[0].root.as_str(), antigravity[0].path.as_str()),
+        ("gemini_home", "antigravity-cli")
+    );
+    assert_eq!(
+        antigravity[0].parser,
+        crate::usage::UsageParser::AntigravityDatabase
+    );
+    assert_eq!(
+        antigravity[1].source_id,
+        crate::usage::ANTIGRAVITY_APP_USAGE_SOURCE_ID
+    );
+    assert_eq!(
+        (antigravity[1].root.as_str(), antigravity[1].path.as_str()),
+        ("gemini_home", "antigravity")
+    );
+    assert_eq!(
+        antigravity[1].parser,
+        crate::usage::UsageParser::AntigravityDatabase
+    );
 }
 
 #[test]
@@ -549,6 +582,20 @@ fn every_headless_spec_drops_mcp_servers() {
                     "{harness:?}"
                 );
             }
+            HarnessId::Antigravity => {
+                assert!(
+                    matches!(headless.transport, HeadlessTransport::Acp { .. }),
+                    "{harness:?}"
+                );
+                assert!(
+                    has(&headless.args, &["--gemini-dir", "{home}/.gemini"]),
+                    "{harness:?}"
+                );
+                assert!(
+                    has(&headless.args, &["--include-default-customizations=false"]),
+                    "{harness:?}"
+                );
+            }
             other => panic!("{other:?} runs trials: say how it drops MCP servers"),
         }
         checked.push(harness);
@@ -560,7 +607,8 @@ fn every_headless_spec_drops_mcp_servers() {
             HarnessId::Codex,
             HarnessId::Cursor,
             HarnessId::OpenCode,
-            HarnessId::Pi
+            HarnessId::Pi,
+            HarnessId::Antigravity,
         ],
         "every harness that runs trials is checked"
     );
@@ -647,6 +695,16 @@ fn built_in_headless_sections_read_their_tagged_shapes() {
             .is_some_and(|line| line.contains(r#""subtype":"initialize""#))
     );
     assert_eq!(headless(HarnessId::Pi).model_catalog, None);
+    assert_eq!(
+        headless(HarnessId::Antigravity)
+            .model_catalog
+            .map(|catalog| (catalog.kind, catalog.args, catalog.stdin)),
+        Some((
+            crate::spec::ModelCatalogKind::AgyModels,
+            vec!["models".to_owned()],
+            None
+        ))
+    );
 }
 
 const HEADLESS: &str = r#"
@@ -698,8 +756,8 @@ fn validation_rejects_unsafe_headless_sections() {
         ),
         (
             r#"sandbox = ["-s", "workspace-write"]"#,
-            r#"sandbox = ["-s", "{home}"]"#,
-            r#"headless argument "{home}": unknown placeholder {home}"#,
+            r#"sandbox = ["-s", "{unknown}"]"#,
+            r#"headless argument "{unknown}": unknown placeholder {unknown}"#,
         ),
         (
             r#""--model", "{model}", "--schema""#,

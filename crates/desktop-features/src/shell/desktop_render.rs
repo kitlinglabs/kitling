@@ -17,7 +17,7 @@ use crate::{
     actions::ToggleSidebar, actions::ZoomWindow,
 };
 use desktop_app::navigation::Route;
-use desktop_ui::primitives::button::{icon_button, keyshortcut};
+use desktop_ui::primitives::button::{keyshortcut, sidebar_icon_button};
 use desktop_ui::primitives::cached_view::cached_unless_a11y;
 use desktop_ui::tokens::{SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT};
 use domain::resource::ResourceKind;
@@ -134,7 +134,7 @@ impl TitlebarControlsView {
         let history = self.shell_state.read(cx).history();
         let back_focus = self.root_focus(cx);
         let forward_focus = back_focus.clone();
-        let back = icon_button("navigate-back", "Back", IconName::ArrowLeft, cx)
+        let back = sidebar_icon_button("navigate-back", "Back", IconName::ArrowLeft, cx)
             .disabled(!history.can_go_back())
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -145,7 +145,7 @@ impl TitlebarControlsView {
                 gpui::StatefulInteractiveElement::aria_keyshortcuts,
             );
 
-        let forward = icon_button("navigate-forward", "Forward", IconName::ArrowRight, cx)
+        let forward = sidebar_icon_button("navigate-forward", "Forward", IconName::ArrowRight, cx)
             .disabled(!history.can_go_forward())
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -168,7 +168,7 @@ impl TitlebarControlsView {
     }
 
     fn render_search_action(root_focus: FocusHandle, cx: &App) -> gpui::AnyElement {
-        icon_button("titlebar-search", "Search Library", IconName::Search, cx)
+        sidebar_icon_button("titlebar-search", "Search Library", IconName::Search, cx)
             .when_some(
                 keyshortcut(&OpenGlobalSearch, "Kitling", cx),
                 gpui::StatefulInteractiveElement::aria_keyshortcuts,
@@ -187,7 +187,7 @@ impl TitlebarControlsView {
             Route::Contexts => "New context",
             _ => "New resource",
         };
-        icon_button(
+        sidebar_icon_button(
             "titlebar-create-resource",
             label,
             Icon::empty().path("ui/compose.svg"),
@@ -246,7 +246,7 @@ pub(crate) fn sidebar_toggle(
     root_focus: FocusHandle,
     cx: &App,
 ) -> gpui::AnyElement {
-    icon_button(
+    sidebar_icon_button(
         "toggle-primary-sidebar",
         if collapsed {
             "Expand sidebar"
@@ -627,7 +627,9 @@ impl KitlingDesktop {
             DesktopShellOptions {
                 sidebar: self.render_sidebar(route, sidebar_collapsed, window, cx),
                 sidebar_visible,
-                sidebar_background: shell_state.surface_mode().background(cx.theme().sidebar),
+                sidebar_background: shell_state
+                    .surface_mode()
+                    .sidebar_background(cx.theme().sidebar, cx.theme().mode.is_dark()),
                 content,
                 content_background: cx.theme().background,
                 titlebar_controls: cached_unless_a11y(

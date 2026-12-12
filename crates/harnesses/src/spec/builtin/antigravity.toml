@@ -1,0 +1,143 @@
+# Antigravity (App and CLI): shared customizations under ~/.gemini/config (skills, custom
+# subagents, AGENTS.md/GEMINI.md, plugins, and mcp_config.json). Checked 2026-12-12 against
+# Antigravity docs (antigravity.google/docs/customization-discovery), agy 1.5.30, and
+# Antigravity.app 2.40.0.
+id = "antigravity"
+name = "Antigravity"
+install_url = "https://antigravity.google/docs/cli/install"
+kinds = ["skill", "agent", "instruction"]
+skill_command = "/{slug}"
+
+[roots.config]
+default = ["~/.gemini/config"]
+
+# CLI and App keep separate runtime/conversation directories (with identical SQLite schemas)
+# and separate builtin/ folders; keeping `watch` on `config` alone avoids firing recursive
+# FSEvents on conversation logs and databases.
+[roots.cli_data]
+default = ["~/.gemini/antigravity-cli"]
+
+[roots.gemini_home]
+default = ["~/.gemini"]
+
+[user]
+discover = [
+    { root = "config" },
+    { root = "cli_data", require_dir = true },
+]
+watch = [{ root = "config" }]
+layouts = [{ root = "cli_data", layout = "cli-skills" }]
+default_layout = "native"
+
+[[user.targets]]
+identity = "user"
+root = "config"
+
+# Antigravity reads `.agents/` (preferred) and `.agent/` in a workspace. Codex owns
+# `.agents/skills/` when active (codex.toml `project_readers` includes `"antigravity"`), so
+# Antigravity steps aside there and writes `.agent/skills/` only when Codex is off. Project
+# subagents live under `.agents/agents/`, which no other built-in harness owns.
+[project]
+config_dirs = [".agents", ".agent"]
+removal_roots = [".agents", ".agent"]
+layouts = [
+    { layout = "project", prefix = ".agents" },
+    { layout = "project-legacy", prefix = ".agent" },
+]
+
+# Global instructions live at ~/.gemini/config/{AGENTS,GEMINI}.md and ~/.gemini/{AGENTS,GEMINI}.md
+# (`{parent}` of ~/.gemini/config). Project instruction files belong to their repositories and
+# are not discovered.
+[layouts.native]
+skills = "skills"
+direct_child_skills = true
+agents = "agents"
+scan_agents = true
+agent_format = "antigravity-agent-markdown"
+instruction_roots = [".", "{parent}"]
+instruction_files = ["AGENTS.md", "GEMINI.md"]
+
+[layouts.cli-skills]
+skills = "skills"
+direct_child_skills = true
+
+[layouts.project]
+skills = "skills"
+direct_child_skills = true
+agents = "agents"
+scan_agents = true
+agent_format = "antigravity-agent-markdown"
+
+[layouts.project-legacy]
+skills = "skills"
+direct_child_skills = true
+agents = "agents"
+scan_agents = true
+agent_format = "antigravity-agent-markdown"
+
+[skill]
+paths = { user = "skills/{slug}", project = ".agent/skills/{slug}" }
+description_limit = 1024
+
+[agent]
+codec = "markdown-frontmatter"
+native_format = "antigravity-agent-markdown"
+media_type = "text/markdown"
+paths = { user = "agents/{slug}.md", project = ".agents/agents/{slug}.md" }
+fields = [
+    { key = "name", value = "{slug}" },
+    { key = "description", value = "{description}" },
+    { key = "model", raw = "inherit" },
+]
+body = "{instructions}"
+capability_fields = ["tools", "commandExecutionPolicy", "mcpServers", "skills", "plugins"]
+
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+
+# Plugins (checked 2026-12-12 against Antigravity docs, agy 1.5.30, and Antigravity.app 2.40.0):
+# installed under ~/.gemini/config/plugins/<name>/ with shared enablement in config.json
+# (`plugins.<name>.enabled`). See `plugins/antigravity.rs`.
+[plugins]
+reader = "antigravity"
+root = "config"
+cache = "plugins"
+kinds = ["skill", "agent"]
+user_settings = "config.json"
+
+# Session databases: Antigravity CLI (~/.gemini/antigravity-cli) and Antigravity App
+# (~/.gemini/antigravity) each keep conversation_summaries.db + conversations/<id>.db.
+[[usage]]
+source_id = "antigravity-cli-sqlite-v1"
+root = "gemini_home"
+path = "antigravity-cli"
+parser = "antigravity-sqlite"
+
+[[usage]]
+source_id = "antigravity-app-sqlite-v1"
+root = "gemini_home"
+path = "antigravity"
+parser = "antigravity-sqlite"
+
+# Headless eval trials over ACP (checked 2026-12-12 against agy 1.5.30):
+# `--gemini-dir {home}/.gemini` isolates skills, agents, plugins, and mcp_config.json into the
+# trial home while keeping HOME untouched so agy inherits its macOS OAuth login; `--sandbox`
+# enables terminal restrictions; `--include-default-customizations=false` drops user defaults;
+# and ACP `session/new` sends `mcpServers: []` and picks the model via `session/set_model`.
+[headless]
+command = "agy"
+subcommand = ["acp"]
+transport = { kind = "acp" }
+args = ["--gemini-dir", "{home}/.gemini", "--app-data-dir", "kitling-eval", "--include-default-customizations=false"]
+sandbox = ["--sandbox"]
+auth = { kind = "inherit" }
+min_version = "1.5.30"
+login_check_args = ["login", "--status"]
+model_catalog = { kind = "agy-models", args = ["models"] }
+login_errors = ["not logged in", "not signed in", "authentication required", "please run agy login", "401 unauthorized", "unauthenticated"]
+model_errors = ["unknown model", "model not found", "invalid model"]
+limit_errors = ["rate limit", "quota exceeded", "resource_exhausted", "too many requests", "429"]
+
+[detect]
+commands = ["agy"]
+apps = ["Antigravity.app"]

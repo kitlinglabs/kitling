@@ -112,3 +112,6 @@ min_version = "0.78.0"
 # (recorded as a package). Kitling writes a root `package.json` with
 # `"pi": {"skills": ["./skills"]}` only when the folder has none; Skill loading itself needs a
 # model run and was not exercised.
+
+[detect]
+commands = ["pi"]

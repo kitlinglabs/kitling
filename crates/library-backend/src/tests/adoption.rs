@@ -13,7 +13,7 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     let native_content = "---\nname: review\ndescription: Review code\n---\n\n# Review\n";
     fs::write(native_skill.join("SKILL.md"), native_content)?;
     let before = fs::read(native_skill.join("SKILL.md"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let scan = discover_native_resources(&environment, &[])?;
     assert_eq!(scan.report.items.len(), 1);
     assert_eq!(scan.report.items[0].status, DiscoveryStatus::New);
@@ -66,7 +66,7 @@ fn a_candidate_whose_folder_is_gone_is_not_adopted() -> Result<(), Box<dyn Error
             format!("---\nname: {name}\ndescription: A skill\n---\n\n# {name}\n"),
         )?;
     }
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let scan = discover_native_resources(&environment, &[])?;
     assert_eq!(scan.report.items.len(), 2);
     fs::remove_dir_all(&gone)?;
@@ -210,7 +210,7 @@ fn deliver_command_to_claude_code(
         prompts.join("explain-error.md"),
         "---\ndescription: Explain Stripe error codes\nargument-hint: [error_code]\n---\n\n# Explain Stripe Error\n\nExplain the given error code.\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home);
+    let environment = installed_home_environment(home);
 
     let coordinator = adopt_home(earlier, &environment)?;
     // Claude Code loads Commands from plugins, so an install there waits for the first plugin
@@ -279,7 +279,7 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
     // Never resolve the process HOME: scan an explicitly named home, or an empty temporary one.
     let temporary_home = tempdir()?;
     let environment =
-        HarnessEnvironment::for_home(std::env::var_os("KITLING_SMOKE_HOME").map_or_else(
+        installed_home_environment(std::env::var_os("KITLING_SMOKE_HOME").map_or_else(
             || temporary_home.path().to_path_buf(),
             std::path::PathBuf::from,
         ));

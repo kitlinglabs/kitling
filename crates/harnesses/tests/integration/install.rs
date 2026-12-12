@@ -143,6 +143,7 @@ in_every_harness! {
     opencode: OpenCode,
     deepseek: DeepSeek,
     pi: Pi,
+    antigravity: Antigravity,
     gemini: Gemini,
     copilot: Copilot,
     cline: Cline,
@@ -458,7 +459,11 @@ fn every_harness_observes_only_its_bounded_runtime_descriptor()
         let evidence =
             observe_runtime_catalog(harness, &environment, RuntimeProbeLimits::default());
         // None of these ships a documented, inert version descriptor.
-        if matches!(harness, HarnessId::DeepSeek | HarnessId::Pi) || harness.is_skills_only() {
+        if matches!(
+            harness,
+            HarnessId::DeepSeek | HarnessId::Pi | HarnessId::Antigravity
+        ) || harness.is_skills_only()
+        {
             assert_eq!(evidence, HarnessRuntimeEvidence::NotProbed);
             continue;
         }

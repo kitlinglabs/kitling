@@ -231,4 +231,81 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn sidebar_foreground_and_muted_ink_meet_aa_contrast_across_backdrops() -> Result<()> {
+        // Simulated macOS `NSVisualEffectMaterial::Sidebar` backdrops: solid fallback,
+        // bare wallpaper / neutral glass, and worst-case opposing window behind the sidebar.
+        let backdrops = |is_dark: bool| -> [([f32; 3], bool); 3] {
+            if is_dark {
+                [
+                    ([29., 28., 27.], true),
+                    ([90., 69., 37.], false),
+                    ([102., 102., 102.], false),
+                ]
+            } else {
+                [
+                    ([245., 244., 242.], true),
+                    ([205., 202., 198.], false),
+                    ([185., 185., 185.], false),
+                ]
+            }
+        };
+        for (name, colors) in theme_colors()? {
+            let is_dark = name.contains("Dark");
+            let sidebar = colors["sidebar.background"]
+                .as_str()
+                .map(rgb)
+                .context("sidebar.background")?;
+            let fg = colors["sidebar.foreground"]
+                .as_str()
+                .map(rgb)
+                .context("sidebar.foreground")?;
+            let pill_fill = colors["sidebar.accent.background"]
+                .as_str()
+                .map(rgba)
+                .context("sidebar.accent.background")?;
+            let pill_label = colors["sidebar.accent.foreground"]
+                .as_str()
+                .map(rgb)
+                .context("sidebar.accent.foreground")?;
+            let scrim_alpha = if is_dark { 0.34 } else { 0.20 };
+            let muted_ink = [fg[0], fg[1], fg[2], 0.72];
+
+            for (backdrop, is_solid) in backdrops(is_dark) {
+                let surface = if is_solid {
+                    sidebar
+                } else {
+                    blend([sidebar[0], sidebar[1], sidebar[2], scrim_alpha], backdrop)
+                };
+                let surface_lum = luminance(surface);
+                let primary_lum = luminance(fg);
+                let primary_ratio =
+                    (primary_lum.max(surface_lum) + 0.05) / (primary_lum.min(surface_lum) + 0.05);
+                assert!(
+                    primary_ratio >= 4.5,
+                    "{name}: sidebar primary contrast {primary_ratio:.2}:1 (< 4.5:1)"
+                );
+
+                let muted_lum = luminance(blend(muted_ink, surface));
+                let muted_ratio =
+                    (muted_lum.max(surface_lum) + 0.05) / (muted_lum.min(surface_lum) + 0.05);
+                assert!(
+                    muted_ratio >= 4.5,
+                    "{name}: sidebar muted ink contrast {muted_ratio:.2}:1 (< 4.5:1)"
+                );
+
+                let pill = blend(pill_fill, surface);
+                let pill_lum = luminance(pill);
+                let accent_lum = luminance(pill_label);
+                let accent_ratio =
+                    (accent_lum.max(pill_lum) + 0.05) / (accent_lum.min(pill_lum) + 0.05);
+                assert!(
+                    accent_ratio >= 4.5,
+                    "{name}: sidebar active pill contrast {accent_ratio:.2}:1 (< 4.5:1)"
+                );
+            }
+        }
+        Ok(())
+    }
 }

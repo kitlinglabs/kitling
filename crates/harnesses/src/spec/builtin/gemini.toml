@@ -52,3 +52,6 @@ cache = "extensions"
 records = "extensions/extension-enablement.json"
 kinds = ["skill"]
 user_settings = "settings.json"
+
+[detect]
+commands = ["gemini"]

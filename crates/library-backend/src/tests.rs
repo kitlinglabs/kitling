@@ -32,7 +32,7 @@ use engine::{
     usage::{ActivityScanRequest, UsageRepositorySnapshot},
 };
 use storage::test_support::{skill_input, source_ref};
-const SUPPORTED_HARNESSES: [domain::harness::HarnessId; 11] = domain::harness::HarnessId::BUILT_IN;
+const SUPPORTED_HARNESSES: [domain::harness::HarnessId; 12] = domain::harness::HarnessId::BUILT_IN;
 use harnesses::inventory::native_source_removal_roots;
 use harnesses::{
     discovery::{discover_native_resources, discover_native_resources_for_harness},
@@ -290,6 +290,45 @@ fn test_coordinator(backend: SqliteLibraryBackend) -> LibraryCoordinator<SqliteL
     )
 }
 
+/// Installs a stub executable under `home/.local/bin` so strict install detection treats the
+/// corresponding built-in harness as installed in hermetic tests.
+fn install_harness_stub(home: &Path, command: &str) {
+    let bin = home.join(".local/bin").join(command);
+    if let Some(parent) = bin.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&bin, "#!/bin/sh\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&bin, fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Builds a hermetic [`HarnessEnvironment`] for `home` after installing stub executables for every
+/// built-in harness whose primary config folder already exists under `home`.
+fn installed_home_environment(home: impl AsRef<Path>) -> HarnessEnvironment {
+    let home = home.as_ref();
+    for (dir, command) in [
+        (".claude", "claude"),
+        (".codex", "codex"),
+        (".cursor", "cursor-agent"),
+        (".config/opencode", "opencode"),
+        (".dsh", "dsh"),
+        (".pi/agent", "pi"),
+        (".gemini", "gemini"),
+        (".copilot", "copilot"),
+        (".cline", "cline"),
+        (".kiro", "kiro-cli"),
+        (".config/amp", "amp"),
+    ] {
+        if home.join(dir).is_dir() {
+            install_harness_stub(home, command);
+        }
+    }
+    HarnessEnvironment::for_home(home)
+}
+
 /// The user-scope target of `harness`.
 fn user_target(
     targets: &[HarnessTarget],
@@ -326,7 +365,7 @@ fn setup_installed_cursor_resource() -> Result<InstalledCursorFixture, Box<dyn E
     let library = tempdir()?;
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".cursor"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input(
@@ -375,7 +414,7 @@ fn setup_cursor_preview_fixture(
     let home = tempdir()?;
     let cursor_root = home.path().join(".cursor");
     fs::create_dir_all(&cursor_root)?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input("Cursor preview resource", "# Cursor preview\n"),
@@ -414,7 +453,7 @@ fn resolve_recovery_with_mutation(
         LibraryId::from_u128(1),
         SqliteLibraryBackend::new(
             root.to_path_buf(),
-            HarnessEnvironment::for_home(root.join("home")),
+            installed_home_environment(root.join("home")),
         ),
         CoordinatorConfig::default(),
     );

@@ -206,3 +206,69 @@ fn upstream_canary_dropdown_menu_keyboard_contract(cx: &mut gpui::TestAppContext
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(builds.get(), 3);
 }
+
+struct SidebarButtonsHarness {
+    footer_clicks: Rc<Cell<usize>>,
+    row_clicks: Rc<Cell<usize>>,
+}
+
+impl Render for SidebarButtonsHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let footer_clicks = self.footer_clicks.clone();
+        let row_clicks = self.row_clicks.clone();
+        div()
+            .tab_group()
+            .child(
+                sidebar_icon_button("sidebar-settings", "Settings", IconName::Settings, cx)
+                    .on_click(move |_, _, _| footer_clicks.set(footer_clicks.get() + 1)),
+            )
+            .child(
+                sidebar_row_icon_button("sidebar-dismiss", "Don't suggest", IconName::Close, cx)
+                    .on_click(move |_, _, _| row_clicks.set(row_clicks.get() + 1)),
+            )
+    }
+}
+
+#[gpui::test]
+fn sidebar_icon_buttons_preserve_keyboard_contract_and_compact_row_geometry(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        init(cx);
+    });
+    let footer_clicks = Rc::new(Cell::new(0));
+    let row_clicks = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view({
+        let footer_clicks = footer_clicks.clone();
+        let row_clicks = row_clicks.clone();
+        move |_, _| SidebarButtonsHarness {
+            footer_clicks,
+            row_clicks,
+        }
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let footer = cx.update(|window, _| rendered_node(window, "sidebar-settings"));
+    assert_eq!(footer.role(), Some(Role::Button));
+    assert_eq!(footer.label(), Some("Settings"));
+    assert_eq!(footer.bounds().size.height, px(CONTROL_HEIGHT));
+    press(cx, "enter");
+    assert_eq!(footer_clicks.get(), 1);
+
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    let row = cx.update(|window, _| rendered_node(window, "sidebar-dismiss"));
+    assert_eq!(row.role(), Some(Role::Button));
+    assert_eq!(row.label(), Some("Don't suggest"));
+    assert_eq!(row.bounds().size.width, px(20.));
+    assert_eq!(row.bounds().size.height, px(20.));
+    press(cx, "space");
+    assert_eq!(row_clicks.get(), 1);
+}

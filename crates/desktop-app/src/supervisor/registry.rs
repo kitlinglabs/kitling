@@ -820,6 +820,20 @@ impl LibraryRegistry {
         // A pass that changed nothing active (a rescan after dropped FSEvents) keeps every
         // watcher whose roots are unchanged: a rearm restarts the native stream and loses events.
         let active_changed = current_active != previous_active;
+        if active_changed {
+            // Read models (status, resource pages, detail review) are scoped to active harnesses
+            // in the backend; invalidate cached queries so turning a harness on or off updates
+            // every open view immediately.
+            let libraries: Vec<LibraryId> = self.libraries.keys().cloned().collect();
+            for library in libraries {
+                super::subscriber_delivery::invalidate_and_deliver(
+                    self,
+                    &library,
+                    None,
+                    invalidate_resource_mutation_queries,
+                );
+            }
+        }
         self.refresh_harness_source_roots(handle, cx, &current_active, active_changed);
     }
 

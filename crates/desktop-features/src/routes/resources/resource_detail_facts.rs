@@ -1509,9 +1509,10 @@ fn plugin_uninstall_controls(
     }
 }
 
-/// The one delivery exception: "Not in Codex yet" in words, or an outside change with View
-/// change, which opens the version history. An outside change is information, not a warning,
-/// so it reads muted with View change as its button; accent stays reserved for selection.
+/// The one delivery exception: "Latest version not in Codex yet" / "Needs review in Codex", or
+/// an outside change with View change, which opens the version history. An outside change is
+/// information, not a warning, so it reads muted with View change as its button; accent stays
+/// reserved for selection.
 fn exception_line(
     exception: &DeliveryException,
     view: WeakEntity<ResourceDetailView>,

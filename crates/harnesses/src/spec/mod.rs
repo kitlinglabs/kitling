@@ -141,6 +141,37 @@ pub struct HarnessSpec {
     /// `None`: the harness can't be evaluated.
     #[serde(default)]
     pub headless: Option<HeadlessSpec>,
+    /// How Kitling detects whether this harness is actually installed on this Mac (pure `stat`
+    /// checks; never runs a binary). Empty for custom specs, which fall back to checking whether
+    /// the `config` root directory exists.
+    #[serde(default)]
+    pub detect: DetectSpec,
+}
+
+/// Strict install-detection signals for a harness (pure `stat` checks; never runs a binary).
+///
+/// When all lists are empty (custom user harnesses that only declare a skills folder), Kitling
+/// falls back to checking whether the primary `config` root directory exists.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DetectSpec {
+    /// Executable names to locate on `PATH` and standard installer folders.
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// macOS `.app` bundle names under `/Applications` or `~/Applications`.
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// VS Code / Cursor extension directory prefixes under `~/.vscode/extensions`,
+    /// `~/.vscode-insiders/extensions`, and `~/.cursor/extensions`.
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+impl DetectSpec {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.commands.is_empty() && self.apps.is_empty() && self.extensions.is_empty()
+    }
 }
 
 /// How a harness runs one prompt headless: its command, arguments, isolation and login.
@@ -257,6 +288,7 @@ pub struct ModelCatalogSpec {
 pub enum ModelCatalogKind {
     ClaudeInitialize,
     CodexDebugModels,
+    AgyModels,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -888,7 +920,7 @@ pub fn load_user_specs(dir: &Path) -> UserSpecs {
     loaded
 }
 
-const BUILTIN_SOURCES: [(HarnessId, &str, &str); 11] = [
+const BUILTIN_SOURCES: [(HarnessId, &str, &str); 12] = [
     (
         HarnessId::ClaudeCode,
         "builtin/claude-code.toml",
@@ -918,6 +950,11 @@ const BUILTIN_SOURCES: [(HarnessId, &str, &str); 11] = [
         HarnessId::Pi,
         "builtin/pi.toml",
         include_str!("builtin/pi.toml"),
+    ),
+    (
+        HarnessId::Antigravity,
+        "builtin/antigravity.toml",
+        include_str!("builtin/antigravity.toml"),
     ),
     (
         HarnessId::Gemini,

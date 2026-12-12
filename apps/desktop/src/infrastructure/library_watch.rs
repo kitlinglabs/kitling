@@ -14,9 +14,10 @@ use engine::usage::UsageSourceKey;
 use engine::usage::{UsageChangedPath, UsageSourceChange};
 #[cfg(test)]
 use harnesses::discovery::discovery_watch_roots_for_harnesses;
+#[cfg(test)]
+use harnesses::inventory::supported_harnesses;
 use harnesses::{
-    configuration::HarnessConfiguration,
-    inventory::{HarnessEnvironment, supported_harnesses},
+    configuration::HarnessConfiguration, inventory::HarnessEnvironment,
     usage::NativeUsageEvidenceGateway,
 };
 #[cfg(test)]
@@ -492,14 +493,7 @@ pub fn activity_watch_roots_for_harnesses(
 }
 
 pub fn harness_detection_watch_roots(harness_environment: &HarnessEnvironment) -> Vec<PathBuf> {
-    let mut roots = supported_harnesses()
-        .into_iter()
-        .filter_map(|harness| harness_environment.configuration_root(harness))
-        .map(Path::to_path_buf)
-        .collect::<Vec<_>>();
-    roots.sort();
-    roots.dedup();
-    roots
+    harness_environment.detection_watch_roots()
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, LibraryWatchError> {

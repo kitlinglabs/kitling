@@ -49,6 +49,7 @@ const fn program(harness: HarnessId) -> Option<&'static str> {
         HarnessId::Codex => Some("codex"),
         HarnessId::Gemini => Some("gemini"),
         HarnessId::Copilot => Some("copilot"),
+        HarnessId::Antigravity => Some("agy"),
         _ => None,
     }
 }
@@ -65,6 +66,7 @@ const fn uninstall_command(
     match harness {
         HarnessId::ClaudeCode => Some(("claude", &["plugin", "uninstall"], &["--scope", "user"])),
         HarnessId::Codex => Some(("codex", &["plugin", "remove"], &[])),
+        HarnessId::Antigravity => Some(("agy", &["plugin", "uninstall"], &[])),
         _ => None,
     }
 }

@@ -32,7 +32,7 @@ fn adopted_skills(count: usize) -> Result<AdoptedSkills, Box<dyn Error>> {
             format!("---\nname: {name}\ndescription: Deletion run\n---\n\n# {name}\n"),
         )?;
     }
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -80,7 +80,7 @@ fn run_deletion(
     plans: Vec<ResourceDeletionPlan>,
     arm: impl FnOnce(&SqliteLibraryBackend),
 ) -> Result<CommandResult, Box<dyn Error>> {
-    let backend = SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home));
+    let backend = SqliteLibraryBackend::new(library, installed_home_environment(home));
     arm(&backend);
     let coordinator = test_coordinator(backend);
     Ok(coordinator.mutate(LibraryMutation::DeleteResources { plans })?)
@@ -137,7 +137,7 @@ fn recovery_by_resource(
     std::collections::BTreeMap<String, (OperationLedgerState, RecoveryRecommendation)>,
     Box<dyn Error>,
 > {
-    let reopened = SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home));
+    let reopened = SqliteLibraryBackend::new(library, installed_home_environment(home));
     deletion_records(library)?
         .into_iter()
         .map(|record| {

@@ -55,3 +55,7 @@ records = "config.json"
 kinds = ["skill"]
 user_settings = "settings.json"
 project_settings = [".github/copilot/settings.json"]
+
+[detect]
+commands = ["copilot"]
+extensions = ["github.copilot-", "github.copilot-chat-"]

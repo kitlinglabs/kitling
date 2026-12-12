@@ -605,6 +605,7 @@ mod tests {
                 HarnessId::OpenCode,
                 HarnessId::DeepSeek,
                 HarnessId::Pi,
+                HarnessId::Antigravity,
                 HarnessId::Gemini,
                 HarnessId::Cline,
                 HarnessId::Amp,

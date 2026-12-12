@@ -1041,6 +1041,7 @@ fn a_script_is_delivered_executable_and_approving_permissions_redelivers_the_fie
 {
     let fixture = fixture(AgentWritePolicy::On)?;
     std::fs::create_dir_all(fixture.root.path().join("home/.cursor"))?;
+    crate::test_support::install_test_harness_stub(&fixture.root.path().join("home"), ".cursor")?;
     let (path, preview) = previewed_folder(&fixture)?;
     assert!(
         preview
@@ -1320,6 +1321,7 @@ fn a_cli_create_writes_no_copy_where_an_enabled_plugin_provides_it() -> TestResu
         let library = root.join("library");
         std::fs::create_dir_all(&library)?;
         std::fs::create_dir_all(root.join("home/.claude"))?;
+        crate::test_support::install_test_harness_stub(&root.join("home"), ".claude")?;
         let runtime = LibraryRuntime::open(
             resolve_library_location(&library)?,
             claude_only(),
@@ -1438,6 +1440,7 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     // Claude Code appears with a plugin that ships the same bytes, enabled.
     let plugin = home.join(".claude/plugins/cache/acme/acme-tools/1.0.0");
     std::fs::create_dir_all(plugin.join("skills/notes"))?;
+    crate::test_support::install_test_harness_stub(&home, ".claude")?;
     std::fs::write(plugin.join("skills/notes/SKILL.md"), &entrypoint)?;
     std::fs::write(
         home.join(".claude/plugins/installed_plugins.json"),

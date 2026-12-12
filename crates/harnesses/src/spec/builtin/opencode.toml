@@ -111,3 +111,7 @@ subcommand = ["acp"]
 # Marketplaces (docs/internals/04-sources-and-trust.md, Marketplaces and publishing, 2026-11-23): no git
 # marketplace (plugins are npm or git code packages; skills install over HTTP from an
 # `index.json`). A published Skill reaches OpenCode through Kitling, or by cloning the repository.
+
+[detect]
+commands = ["opencode"]
+apps = ["OpenCode.app"]

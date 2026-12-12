@@ -36,6 +36,7 @@
 //! nothing, so delivery decisions never touch a record. An observation whose files and plugin
 //! folders all keep their `(path, size, mtime, inode)` reads nothing either.
 
+mod antigravity;
 mod claude;
 mod claude_cache;
 mod codex;
@@ -94,6 +95,7 @@ pub enum PluginReader {
     Copilot,
     Cursor,
     ClaudeCache,
+    Antigravity,
 }
 
 impl TryFrom<String> for PluginReader {
@@ -107,6 +109,7 @@ impl TryFrom<String> for PluginReader {
             "copilot" => Ok(Self::Copilot),
             "cursor" => Ok(Self::Cursor),
             "claude-cache" => Ok(Self::ClaudeCache),
+            "antigravity" => Ok(Self::Antigravity),
             _ => Err(format!("unknown plugin reader {id}")),
         }
     }
@@ -121,6 +124,7 @@ impl PluginReader {
             Self::Copilot => copilot::read,
             Self::Cursor => cursor::read,
             Self::ClaudeCache => claude_cache::read,
+            Self::Antigravity => antigravity::read,
         }
     }
 
@@ -188,7 +192,7 @@ pub fn linked_plugin(
             // folder is the cache itself: an extension's folder in it (Gemini), or a plugin's
             // folder in its marketplace's (Copilot).
             let depth = match reader.spec.reader {
-                PluginReader::Gemini => Some(0),
+                PluginReader::Gemini | PluginReader::Antigravity => Some(0),
                 PluginReader::Copilot => Some(1),
                 PluginReader::ClaudeCode
                 | PluginReader::Codex

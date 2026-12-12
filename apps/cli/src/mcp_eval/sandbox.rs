@@ -304,6 +304,7 @@ fn run_step(sandbox: &Sandbox, step: &SeedStep) -> Result<(), SandboxError> {
         }
         std::fs::write(&path, content).map_err(io("write", &path))?;
     }
+    install_harness_stubs_for_home(&home)?;
     if !step.adopt && step.requests.is_empty() && step.uninstall.is_empty() {
         return Ok(());
     }
@@ -334,6 +335,45 @@ fn run_step(sandbox: &Sandbox, step: &SeedStep) -> Result<(), SandboxError> {
     }
     for removal in &step.uninstall {
         library.uninstall(removal)?;
+    }
+    Ok(())
+}
+
+fn install_harness_stubs_for_home(home: &Path) -> Result<(), SandboxError> {
+    let io = |action, path: &Path| {
+        let path = path.to_path_buf();
+        move |source| SandboxError::Io {
+            action,
+            path,
+            source,
+        }
+    };
+    for (dir, command) in [
+        (".claude", "claude"),
+        (".codex", "codex"),
+        (".cursor", "cursor-agent"),
+        (".config/opencode", "opencode"),
+        (".dsh", "dsh"),
+        (".pi/agent", "pi"),
+        (".gemini", "gemini"),
+        (".copilot", "copilot"),
+        (".cline", "cline"),
+        (".kiro", "kiro-cli"),
+        (".config/amp", "amp"),
+    ] {
+        if home.join(dir).is_dir() {
+            let bin = home.join(".local/bin").join(command);
+            if let Some(parent) = bin.parent() {
+                std::fs::create_dir_all(parent).map_err(io("make", parent))?;
+            }
+            std::fs::write(&bin, "#!/bin/sh\n").map_err(io("write", &bin))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                    .map_err(io("chmod", &bin))?;
+            }
+        }
     }
     Ok(())
 }

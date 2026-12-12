@@ -68,3 +68,6 @@ cache = "plugins/cache"
 marketplaces = "plugins/known_marketplaces.json"
 kinds = ["skill"]
 user_settings = "settings.json"
+
+[detect]
+commands = ["amp"]

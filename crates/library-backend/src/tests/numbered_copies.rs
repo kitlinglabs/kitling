@@ -16,7 +16,7 @@ fn adopted_library(
     home: &Path,
     library: &Path,
 ) -> Result<LibraryCoordinator<SqliteLibraryBackend>, Box<dyn Error>> {
-    let environment = HarnessEnvironment::for_home(home);
+    let environment = installed_home_environment(home);
     let scan = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library, environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {

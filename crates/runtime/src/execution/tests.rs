@@ -55,6 +55,8 @@ impl CreateHarness {
     fn new(home: &Path, library: &Path, configuration: &HarnessConfiguration) -> Self {
         let location = storage::library_location::resolve_library_location(library)
             .unwrap_or_else(|error| panic!("library location: {error}"));
+        crate::test_support::install_test_harness_stubs_for_home(home)
+            .unwrap_or_else(|error| panic!("harness stubs: {error}"));
         let runtime = LibraryRuntime::open(
             location,
             configuration.clone(),
@@ -3652,6 +3654,7 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     std::fs::create_dir_all(home.join(".codex"))?;
     std::fs::create_dir_all(home.join(".cursor"))?;
     std::fs::create_dir_all(home.join(".config/opencode"))?;
+    crate::test_support::install_test_harness_stubs_for_home(&home)?;
     let resource_id = install_unreadable_ai_daily(&library)?;
 
     let config = HarnessConfiguration::new(

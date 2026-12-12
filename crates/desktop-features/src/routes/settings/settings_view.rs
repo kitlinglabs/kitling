@@ -14,7 +14,9 @@ use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePla
 use crate::features::settings_layout::{
     SettingsGroup, settings_group, settings_panel, settings_row,
 };
-use crate::features::sidebar::{sidebar_frame, sidebar_labeled_section, sidebar_section};
+use crate::features::sidebar::{
+    sidebar_frame, sidebar_labeled_section, sidebar_menu_item, sidebar_section,
+};
 use crate::presenters::library_watch_error_message;
 use crate::presenters::{display_settings_scan_timestamp, settings_last_checked_label};
 use crate::routes::library::library_route::LibraryRoute;
@@ -1509,7 +1511,12 @@ impl SettingsSidebarView {
         let _ = parent.update(cx, |_, cx| cx.emit(event));
     }
 
-    fn render_nav_item(&self, page: SettingsPage, selected: bool) -> SidebarMenuItem {
+    fn render_nav_item(
+        &self,
+        page: SettingsPage,
+        selected: bool,
+        cx: &gpui::App,
+    ) -> SidebarMenuItem {
         let id = match page {
             SettingsPage::General => "settings-nav-general",
             SettingsPage::Harnesses => "settings-nav-harnesses",
@@ -1521,10 +1528,9 @@ impl SettingsSidebarView {
             SettingsPage::About => "settings-nav-about",
         };
         let parent = self.parent.clone();
-        SidebarMenuItem::new(page.label())
+        sidebar_menu_item(page.label(), selected, cx)
             .id(id)
             .icon(Icon::empty().path(page.icon_path()))
-            .active(selected)
             .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::ShowPage(page), cx))
     }
 }
@@ -1539,16 +1545,22 @@ pub(crate) fn settings_sidebar_width(window: &Window) -> gpui::Pixels {
 
 impl Render for SettingsSidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = self.surface_mode.background(cx.theme().sidebar);
+        let background = self
+            .surface_mode
+            .sidebar_child_background(cx.theme().sidebar);
         let (current_page, return_route) = {
             let settings = self.settings_route.read(cx);
             (settings.page(), settings.return_route())
         };
         let parent = self.parent.clone();
-        let back_item = SidebarMenuItem::new(format!(
-            "Back to {}",
-            crate::shell::navigation::route_label(return_route)
-        ))
+        let back_item = sidebar_menu_item(
+            format!(
+                "Back to {}",
+                crate::shell::navigation::route_label(return_route)
+            ),
+            false,
+            cx,
+        )
         .id("leave-settings")
         .icon(Icon::new(IconName::ArrowLeft))
         .accessibility_label(format!(
@@ -1558,7 +1570,7 @@ impl Render for SettingsSidebarView {
         .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::Leave, cx));
         let settings_items = SettingsPage::ALL
             .into_iter()
-            .map(|page| self.render_nav_item(page, page == current_page))
+            .map(|page| self.render_nav_item(page, page == current_page, cx))
             .collect::<Vec<_>>();
         let sidebar_width = settings_sidebar_width(window);
         let sidebar = Sidebar::new("settings-navigation")

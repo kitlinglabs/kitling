@@ -30,8 +30,9 @@ use std::sync::OnceLock;
 pub(super) fn read(
     store: &mut LibraryStore,
     request: &ResourcePageRequest,
+    active_harnesses: Option<&[HarnessId]>,
 ) -> Result<LibraryResourcePage, LibraryError> {
-    let query = ResourcePageQuery::from_request(request);
+    let query = ResourcePageQuery::from_request(request, active_harnesses);
     query.execute(store)
 }
 
@@ -69,6 +70,7 @@ struct HarnessCountsKey {
     exclude_global_instructions: bool,
     project_id: Option<String>,
     project_lens: ProjectLens,
+    active_harnesses_mask: Option<u32>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -83,6 +85,7 @@ struct FilterKey {
     source: Option<String>,
     project_id: Option<String>,
     project_lens: ProjectLens,
+    active_harnesses_mask: Option<u32>,
 }
 
 struct PageCounts {
@@ -107,8 +110,20 @@ fn read_generation(store: &LibraryStore) -> Result<(i64, i64), LibraryError> {
         .context("read library read-model generation")
 }
 
+fn harnesses_mask(harnesses: &[HarnessId]) -> u32 {
+    harnesses.iter().fold(0u32, |mask, harness| {
+        HarnessId::BUILT_IN
+            .iter()
+            .position(|candidate| candidate == harness)
+            .map_or(mask, |index| mask | (1u32 << index))
+    })
+}
+
 struct ResourcePageQuery<'a> {
     request: &'a ResourcePageRequest,
+    active_harnesses: Option<&'a [HarnessId]>,
+    active_harnesses_mask: Option<u32>,
+    harness_inactive: bool,
     search_query: Option<String>,
     kind_wire: Option<&'static str>,
     harness_wire: Option<&'static str>,
@@ -122,10 +137,19 @@ struct ResourcePageQuery<'a> {
 }
 
 impl<'a> ResourcePageQuery<'a> {
-    fn from_request(request: &'a ResourcePageRequest) -> Self {
+    fn from_request(
+        request: &'a ResourcePageRequest,
+        active_harnesses: Option<&'a [HarnessId]>,
+    ) -> Self {
         let activity_now_ms = Utc::now().timestamp_millis();
+        let harness_inactive = request.harness.is_some_and(|harness| {
+            active_harnesses.is_some_and(|active| !active.contains(&harness))
+        });
         Self {
             request,
+            active_harnesses,
+            active_harnesses_mask: active_harnesses.map(harnesses_mask),
+            harness_inactive,
             search_query: fts_query(&request.query),
             kind_wire: request.kind.map(ResourceKind::wire_value),
             harness_wire: request.harness.map(HarnessId::wire_value),
@@ -155,6 +179,7 @@ impl<'a> ResourcePageQuery<'a> {
             source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
+            active_harnesses_mask: self.active_harnesses_mask,
         }
     }
 
@@ -249,6 +274,7 @@ impl<'a> ResourcePageQuery<'a> {
             entries.len(),
             &resource_ids_json,
             self.project_id,
+            self.active_harnesses,
         )?;
         let mut entries = entries;
         for entry in &mut entries {
@@ -263,6 +289,7 @@ impl<'a> ResourcePageQuery<'a> {
                 &resource_ids_json,
                 harness,
                 self.project_id,
+                self.active_harnesses,
             )?;
             for entry in &mut entries {
                 if let Some((source_status, installation_status)) = statuses.get(entry.id.as_str())
@@ -286,6 +313,9 @@ impl<'a> ResourcePageQuery<'a> {
         &self,
         store: &LibraryStore,
     ) -> Result<Vec<(HarnessId, usize)>, LibraryError> {
+        if self.active_harnesses.is_some_and(<[HarnessId]>::is_empty) {
+            return Ok(Vec::new());
+        }
         let sql = format!(
             "SELECT harness.value, COUNT(*)
              FROM json_each(?1) AS harness, resources AS resource
@@ -299,6 +329,7 @@ impl<'a> ResourcePageQuery<'a> {
                 search_parameter: "NULL",
                 harness_parameter: "harness.value",
                 harness_operator: engine::queries::ResourceFilterOperator::Is,
+                harness_inactive: false,
                 exclude_global_parameter: "?2",
                 project_parameter: "?3",
                 project_lens: self.project_lens,
@@ -308,7 +339,12 @@ impl<'a> ResourcePageQuery<'a> {
                 source: None,
             })
         );
-        let harnesses = built_in_harnesses_json()?;
+        let scoped_harnesses =
+            super::authority_metadata::active_harnesses_json(self.active_harnesses)?;
+        let harnesses = match scoped_harnesses.as_deref() {
+            Some(json) => json,
+            None => built_in_harnesses_json()?,
+        };
         let mut by_wire = HashMap::new();
         for (wire, count) in super::query_vec(
             &store.connection,
@@ -321,6 +357,12 @@ impl<'a> ResourcePageQuery<'a> {
         }
         let mut counts = Vec::new();
         for harness in HarnessId::BUILT_IN {
+            if self
+                .active_harnesses
+                .is_some_and(|active| !active.contains(&harness))
+            {
+                continue;
+            }
             let count = by_wire.get(harness.wire_value()).copied().unwrap_or(0);
             if count > 0 {
                 counts.push((harness, usize_from_i64(count, "indexed harness count")?));
@@ -358,6 +400,7 @@ impl<'a> ResourcePageQuery<'a> {
             exclude_global_instructions: self.exclude_global_instructions,
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
+            active_harnesses_mask: self.active_harnesses_mask,
         };
         let harness_counts = if let Some(counts) = store.page_cache.harness_counts.get(&harness_key)
         {
@@ -413,6 +456,7 @@ impl<'a> ResourcePageQuery<'a> {
                 search_parameter: "?1",
                 harness_parameter: "?2",
                 harness_operator: self.request.harness_operator,
+                harness_inactive: self.harness_inactive,
                 exclude_global_parameter: "?3",
                 project_parameter: "?4",
                 project_lens: self.project_lens,
@@ -519,6 +563,7 @@ impl<'a> ResourcePageQuery<'a> {
             search_parameter: "?6",
             harness_parameter: "?7",
             harness_operator: self.request.harness_operator,
+            harness_inactive: self.harness_inactive,
             exclude_global_parameter: "?8",
             project_parameter: "?11",
             project_lens: self.project_lens,
@@ -681,6 +726,7 @@ struct ResourceFilterSql<'a> {
     search_parameter: &'a str,
     harness_parameter: &'a str,
     harness_operator: engine::queries::ResourceFilterOperator,
+    harness_inactive: bool,
     exclude_global_parameter: &'a str,
     project_parameter: &'a str,
     project_lens: ProjectLens,
@@ -705,6 +751,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         search_parameter,
         harness_parameter,
         harness_operator,
+        harness_inactive,
         exclude_global_parameter,
         project_parameter,
         project_lens,
@@ -748,27 +795,39 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
     } else {
         "!="
     };
-    let harness_negation = if harness_operator == engine::queries::ResourceFilterOperator::Is {
-        ""
+    let harness_filter = if harness_inactive {
+        match harness_operator {
+            engine::queries::ResourceFilterOperator::Is => format!("({harness_parameter} IS NULL)"),
+            engine::queries::ResourceFilterOperator::IsNot => {
+                format!("({harness_parameter} IS NOT NULL)")
+            }
+        }
     } else {
-        "NOT"
+        let harness_negation = if harness_operator == engine::queries::ResourceFilterOperator::Is {
+            ""
+        } else {
+            "NOT"
+        };
+        format!(
+            "({harness_parameter} IS NULL OR {harness_negation} (EXISTS (
+                SELECT 1 FROM native_sources AS source
+                WHERE source.resource_id = {resource_alias}.id
+                  AND source.harness = {harness_parameter}
+                  AND source.status != 'missing'
+            ) OR EXISTS (
+                SELECT 1 FROM installations AS installation
+                WHERE installation.resource_id = {resource_alias}.id
+                  AND installation.harness = {harness_parameter}
+                  AND installation.status NOT IN ('missing', 'not-installed')
+            )))"
+        )
     };
     format!(
         "({kind_all_parameter} OR {resource_alias}.kind {kind_comparison} {kind_parameter})
          AND ({search_parameter} IS NULL OR {resource_alias}.rowid IN (
              SELECT rowid FROM resource_search WHERE resource_search MATCH {search_parameter}
          ))
-         AND ({harness_parameter} IS NULL OR {harness_negation} (EXISTS (
-             SELECT 1 FROM native_sources AS source
-             WHERE source.resource_id = {resource_alias}.id
-               AND source.harness = {harness_parameter}
-               AND source.status != 'missing'
-         ) OR EXISTS (
-             SELECT 1 FROM installations AS installation
-             WHERE installation.resource_id = {resource_alias}.id
-               AND installation.harness = {harness_parameter}
-               AND installation.status NOT IN ('missing', 'not-installed')
-         )))
+         AND {harness_filter}
          AND {project_scope_filter}
          AND {off_filter}
          AND {tag_filter}
@@ -952,10 +1011,12 @@ fn resource_harness_availability(
     entry_count: usize,
     resource_ids_json: &str,
     project_id: Option<&str>,
+    active_harnesses: Option<&[HarnessId]>,
 ) -> Result<HashMap<String, Vec<HarnessId>>, LibraryError> {
-    if entry_count == 0 {
+    if entry_count == 0 || active_harnesses.is_some_and(<[HarnessId]>::is_empty) {
         return Ok(HashMap::new());
     }
+    let active = super::authority_metadata::active_harnesses_json(active_harnesses)?;
     // The page's ids arrive as one JSON array so the statement text is fixed and cached; each
     // branch of the union joins on an indexed prefix: `(resource_id, harness, status)` for sources,
     // `(resource_id, target_id)` for receipts.
@@ -966,6 +1027,7 @@ fn resource_harness_availability(
          JOIN native_sources AS source
            ON source.resource_id = page.value
          WHERE source.status != 'missing'
+           AND (?3 IS NULL OR source.harness IN (SELECT value FROM json_each(?3)))
            AND (?2 IS NULL
              OR source.scope = 'user'
              OR (source.scope = 'project' AND source.project_id = ?2))
@@ -976,10 +1038,11 @@ fn resource_harness_availability(
            ON installation.resource_id = page.value
          JOIN targets AS target ON target.id = installation.target_id
          WHERE installation.status NOT IN ('missing', 'not-installed')
+           AND (?3 IS NULL OR installation.harness IN (SELECT value FROM json_each(?3)))
            AND (?2 IS NULL
              OR target.scope = 'user'
              OR (target.scope = 'project' AND target.project_id = ?2))",
-        params![resource_ids_json, project_id],
+        params![resource_ids_json, project_id, active],
         "query resource harness availability",
         |row| {
             Ok((
@@ -1034,8 +1097,9 @@ fn harness_resource_statuses(
     page: &str,
     harness: HarnessId,
     project_id: Option<&str>,
+    active_harnesses: Option<&[HarnessId]>,
 ) -> Result<HarnessResourceStatuses, LibraryError> {
-    if entry_count == 0 {
+    if entry_count == 0 || active_harnesses.is_some_and(|active| !active.contains(&harness)) {
         return Ok(HashMap::new());
     }
     let harness = harness.wire_value();
@@ -1219,8 +1283,9 @@ mod tests {
             None,
         )?;
 
-        let first = store.indexed_resource_page(&ResourcePageRequest::new(0, 1, "", None))?;
-        let second = store.indexed_resource_page(&ResourcePageRequest::new(1, 1, "", None))?;
+        let first = store.indexed_resource_page(&ResourcePageRequest::new(0, 1, "", None), None)?;
+        let second =
+            store.indexed_resource_page(&ResourcePageRequest::new(1, 1, "", None), None)?;
         assert_eq!(first.entries.len(), 1);
         assert_eq!(second.entries.len(), 1);
         assert_eq!(first.entries[0].name, "Alpha");
@@ -1237,7 +1302,7 @@ mod tests {
         let alpha = authoring.create_resource(root.path(), skill_input("Alpha", "# Alpha"))?;
         let head = crate::test_support::head_revision_id(root.path(), alpha.id.as_str())?;
         let mut store = LibraryStore::open(root.path())?;
-        let page = store.indexed_resource_page(&ResourcePageRequest::new(0, 10, "", None))?;
+        let page = store.indexed_resource_page(&ResourcePageRequest::new(0, 10, "", None), None)?;
         assert_eq!(
             page.entries[0].head,
             Some(ListedHead {

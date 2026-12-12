@@ -20,6 +20,7 @@ const INITIALIZE: u64 = 1;
 const AUTHENTICATE: u64 = 2;
 const NEW_SESSION: u64 = 3;
 const PROMPT: u64 = 4;
+const SET_MODEL: u64 = 5;
 
 const MAX_REPLY_BYTES: usize = MAX_EVENT_CHARS * 4;
 
@@ -72,6 +73,8 @@ struct PendingTool {
 pub struct AcpClient {
     prompt: String,
     auth_method: Option<String>,
+    model: Option<String>,
+    session_id: Option<String>,
     sink: EventSink,
     reply: String,
     tools: Vec<PendingTool>,
@@ -79,10 +82,17 @@ pub struct AcpClient {
 
 impl AcpClient {
     #[must_use]
-    pub fn new(prompt: &str, auth_method: Option<String>, sink: EventSink) -> Self {
+    pub fn new(
+        prompt: &str,
+        auth_method: Option<String>,
+        model: Option<String>,
+        sink: EventSink,
+    ) -> Self {
         Self {
             prompt: prompt.to_owned(),
             auth_method,
+            model,
+            session_id: None,
             sink,
             reply: String::new(),
             tools: Vec::new(),
@@ -94,6 +104,14 @@ impl AcpClient {
             NEW_SESSION,
             "session/new",
             &json!({ "cwd": self.sink.roots().workspace().to_string_lossy(), "mcpServers": [] }),
+        )
+    }
+
+    fn prompt_request(&self, session: &str) -> String {
+        request(
+            PROMPT,
+            "session/prompt",
+            &json!({ "sessionId": session, "prompt": [{ "type": "text", "text": self.prompt }] }),
         )
     }
 
@@ -113,7 +131,6 @@ impl AcpClient {
             message.get("method").and_then(Value::as_str),
         ) {
             (Some(INITIALIZE), None) => {
-                self.sink.started(None);
                 send.push(self.auth_method.as_ref().map_or_else(
                     || self.new_session(),
                     |method| request(AUTHENTICATE, "authenticate", &json!({ "methodId": method })),
@@ -124,14 +141,32 @@ impl AcpClient {
                 let session = message
                     .pointer("/result/sessionId")
                     .and_then(Value::as_str)
-                    .unwrap_or_default();
-                send.push(request(
-                    PROMPT,
-                    "session/prompt",
-                    &json!({ "sessionId": session, "prompt": [{ "type": "text", "text": self.prompt }] }),
-                ));
+                    .unwrap_or_default()
+                    .to_owned();
+                self.session_id = Some(session.clone());
+                if let Some(model) = self.model.as_deref() {
+                    send.push(request(
+                        SET_MODEL,
+                        "session/set_model",
+                        &json!({ "sessionId": session, "modelId": model }),
+                    ));
+                } else {
+                    let current = message
+                        .pointer("/result/models/currentModelId")
+                        .and_then(Value::as_str);
+                    self.sink.started(current);
+                    send.push(self.prompt_request(&session));
+                }
+            }
+            (Some(SET_MODEL), None) => {
+                self.sink.started(self.model.as_deref());
+                let session = self.session_id.as_deref().unwrap_or_default();
+                send.push(self.prompt_request(session));
             }
             (Some(PROMPT), None) => {
+                if let Some((input, output)) = prompt_usage(message) {
+                    self.sink.usage(input, output);
+                }
                 if !self.reply.trim().is_empty() {
                     let reply = std::mem::take(&mut self.reply);
                     self.sink.assistant_text(&reply);
@@ -271,6 +306,26 @@ fn request(id: u64, method: &str, params: &Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
 }
 
+fn prompt_usage(message: &Value) -> Option<(u64, u64)> {
+    for pointer in ["/result/usage", "/result/_meta/antigravity/turnUsage"] {
+        let Some(usage) = message.pointer(pointer) else {
+            continue;
+        };
+        let input = usage
+            .get("inputTokens")
+            .or_else(|| usage.get("input_tokens"))
+            .and_then(Value::as_u64);
+        let output = usage
+            .get("outputTokens")
+            .or_else(|| usage.get("output_tokens"))
+            .and_then(Value::as_u64);
+        if let (Some(input), Some(output)) = (input, output) {
+            return Some((input, output));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -284,6 +339,7 @@ mod tests {
         AcpClient::new(
             "Write a haiku",
             Some("cursor_login".to_owned()),
+            None,
             EventSink::new(
                 Path::new("/trial/ws"),
                 Some(SkillUnderTest {
@@ -402,7 +458,7 @@ mod tests {
         std::fs::create_dir_all(&workspace)?;
         std::fs::create_dir_all(&outside)?;
         std::os::unix::fs::symlink(&outside, workspace.join("link"))?;
-        let mut client = AcpClient::new("p", None, EventSink::new(&workspace, None));
+        let mut client = AcpClient::new("p", None, None, EventSink::new(&workspace, None));
         let through_link = workspace.join("link/poem.md");
         let new_file = workspace.join("poem.md");
         assert_ne!(
@@ -511,5 +567,36 @@ mod tests {
             assert_eq!(text.chars().count(), MAX_EVENT_CHARS + 1, "{event:?}");
         }
         assert_eq!(events.len(), 4, "{events:?}");
+    }
+
+    #[test]
+    fn set_model_runs_before_prompt_and_records_usage_and_reported_model() {
+        let mut client = AcpClient::new(
+            "Check",
+            None,
+            Some("gemini-4-neon-low".to_owned()),
+            EventSink::new(Path::new("/trial/ws"), None),
+        );
+        let init = client.on_line(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#);
+        assert!(init.send[0].contains("\"session/new\""));
+        let session = client.on_line(
+            r#"{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s-agy","models":{"currentModelId":"gemini-4-neon-high"}}}"#,
+        );
+        assert!(session.send[0].contains("\"session/set_model\""));
+        assert!(session.send[0].contains("gemini-4-neon-low"));
+        let set = client.on_line(r#"{"jsonrpc":"2.0","id":5,"result":{}}"#);
+        assert!(set.send[0].contains("\"session/prompt\""));
+        assert!(set.events.contains(&TrialEvent::Started {
+            model: Some("gemini-4-neon-low".to_owned()),
+        }));
+        let done = client.on_line(
+            r#"{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn","_meta":{"antigravity":{"turnUsage":{"inputTokens":120,"outputTokens":45}}}}}"#,
+        );
+        assert!(done.events.contains(&TrialEvent::Usage {
+            input_tokens: 120,
+            output_tokens: 45,
+        }));
+        assert_eq!(done.events.last(), Some(&TrialEvent::TurnEnded));
+        assert_eq!(done.next, Next::Stop);
     }
 }

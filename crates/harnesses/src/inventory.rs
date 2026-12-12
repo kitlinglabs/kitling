@@ -24,6 +24,12 @@ pub fn supported_harnesses() -> Vec<HarnessId> {
     HarnessRegistry::current().harnesses().collect()
 }
 
+/// Executable names declared under `[detect]` for `harness`.
+#[must_use]
+pub fn detect_commands(harness: HarnessId) -> Vec<String> {
+    spec(harness).detect.commands.clone()
+}
+
 /// Resolved native configuration locations for the current process.
 ///
 /// Roots are resolved once from the `roots` table of every spec in a
@@ -265,6 +271,112 @@ impl HarnessEnvironment {
 
     pub(crate) fn user_configuration_exists(&self, harness: HarnessId) -> bool {
         spec(harness).user_configuration_exists(self)
+    }
+
+    /// Whether `harness` is strictly installed on this Mac (binary, `.app` bundle, IDE extension,
+    /// explicit config env override, or config dir for custom specs without `[detect]`).
+    #[must_use]
+    pub fn is_installed(&self, harness: HarnessId) -> bool {
+        spec(harness).is_installed(self)
+    }
+
+    /// Paths whose presence changes can alter harness detection across all supported harnesses.
+    #[must_use]
+    pub fn detection_watch_roots(&self) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = supported_harnesses()
+            .into_iter()
+            .flat_map(|harness| spec(harness).detection_watch_roots(self))
+            .collect();
+        roots.sort();
+        roots.dedup();
+        roots
+    }
+
+    const fn uses_system_roots(&self) -> bool {
+        matches!(self.managed, ManagedRoot::System)
+    }
+
+    pub(crate) fn has_explicit_configuration_root(&self, spec_id: &str) -> bool {
+        self.roots
+            .get(spec_id)
+            .and_then(|roots| roots.get(crate::spec::PRIMARY_ROOT))
+            .and_then(|root| root.from_env.as_deref())
+            .is_some()
+    }
+
+    pub(crate) fn has_installed_command(&self, command: &str) -> bool {
+        if self.uses_system_roots() {
+            crate::command_path::find_command(
+                command,
+                env::var_os("PATH").as_deref(),
+                self.home_dir.as_deref(),
+            )
+            .is_some()
+        } else {
+            self.home_dir.as_deref().is_some_and(|home| {
+                crate::command_path::find_command_in_home(command, home).is_some()
+            })
+        }
+    }
+
+    pub(crate) fn command_watch_paths(&self, command: &str) -> Vec<PathBuf> {
+        let path = self
+            .uses_system_roots()
+            .then(|| env::var_os("PATH"))
+            .flatten();
+        crate::command_path::candidate_paths(
+            command,
+            path.as_deref(),
+            self.home_dir.as_deref(),
+            self.uses_system_roots(),
+        )
+    }
+
+    pub(crate) fn app_watch_paths(&self, app_bundle: &str) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        if self.uses_system_roots() {
+            paths.push(Path::new("/Applications").join(app_bundle));
+        }
+        if let Some(home) = self.home_dir.as_deref() {
+            paths.push(home.join("Applications").join(app_bundle));
+        }
+        paths
+    }
+
+    pub(crate) fn has_installed_app(&self, app_bundle: &str) -> bool {
+        self.app_watch_paths(app_bundle)
+            .into_iter()
+            .any(|path| path.is_dir())
+    }
+
+    pub(crate) fn extension_watch_dirs(&self) -> Vec<PathBuf> {
+        let Some(home) = self.home_dir.as_deref() else {
+            return Vec::new();
+        };
+        [
+            ".vscode/extensions",
+            ".vscode-insiders/extensions",
+            ".cursor/extensions",
+        ]
+        .into_iter()
+        .map(|relative| home.join(relative))
+        .collect()
+    }
+
+    pub(crate) fn has_installed_extension(&self, prefix: &str) -> bool {
+        let expected = prefix.to_ascii_lowercase();
+        self.extension_watch_dirs().into_iter().any(|dir| {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                return false;
+            };
+            entries.filter_map(Result::ok).any(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.to_ascii_lowercase().starts_with(&expected))
+                    && entry.path().is_dir()
+            })
+        })
     }
 
     /// Every folder a harness manages itself (its spec's `managed` folders below each resolved

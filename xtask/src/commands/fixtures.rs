@@ -238,7 +238,7 @@ mod tests {
         store.validate_current_schema()?;
         assert_eq!(
             store
-                .read_model(&storage::library_store::AwaitedDelivery::Nothing)?
+                .read_model(&storage::library_store::AwaitedDelivery::Nothing, None)?
                 .resource_count,
             count
         );

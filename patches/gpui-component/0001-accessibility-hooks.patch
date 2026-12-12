@@ -1693,6 +1693,15 @@ index 98eb80c..4d61b84 100644
                      .overflow_x_hidden()
                      .flex_shrink_0()
                      .p_2()
+@@ -319,7 +343,7 @@ impl SidebarItem for SidebarMenuItem {
+                     .refine_style(&self.style)
+                     .when(is_hoverable, |this| {
+                         this.hover(|this| {
+-                            this.bg(cx.theme().sidebar_accent.opacity(0.8))
++                            this.bg(cx.theme().sidebar_accent.opacity(0.5))
+                                 .text_color(cx.theme().sidebar_accent_foreground)
+                         })
+                     })
 @@ -396,6 +420,22 @@ impl SidebarItem for SidebarMenuItem {
                                  )
                              })

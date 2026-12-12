@@ -48,7 +48,7 @@ fn missing_sources_on_one_resource_share_one_authoritative_publication()
         },
     ];
     let backend =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
 
     assert!(backend.persist_source_statuses(
         &missing_sources,
@@ -125,7 +125,7 @@ fn source_observation_runs_without_a_window_and_ignores_safe_new_resources()
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path(),
-        HarnessEnvironment::for_home(&home),
+        installed_home_environment(&home),
     ));
     let generation = coordinator.request_refresh()?;
     let _ = coordinator.execute(LibraryCommand::Refresh { generation })?;
@@ -169,7 +169,7 @@ fn disabled_harnesses_are_detected_without_deeper_source_discovery() -> Result<(
             "harnesses": []
         }))?,
     )?;
-    let environment = HarnessEnvironment::for_home(&home);
+    let environment = installed_home_environment(&home);
     let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         root.path(),
         environment,
@@ -223,7 +223,7 @@ fn catalog_runtime_observation_publishes_bounded_evidence() -> Result<(), Box<dy
             "harnesses": []
         }))?,
     )?;
-    let environment = HarnessEnvironment::for_home(&home);
+    let environment = installed_home_environment(&home);
     let coordinator = test_coordinator(SqliteLibraryBackend::new(root.path(), environment));
     let generation = coordinator.request_refresh()?;
     coordinator.execute(LibraryCommand::Refresh { generation })?;
@@ -272,7 +272,7 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
     let native_content = "---\nname: agents-sdk\ndescription: Build agents\n---\n\n# Agents SDK\n";
     fs::write(shared_skill.join("SKILL.md"), native_content)?;
     let before = fs::read(shared_skill.join("SKILL.md"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     assert_eq!(initial.candidates.len(), 1);
     assert_eq!(initial.candidates[0].item.locations.len(), 3);
@@ -300,6 +300,7 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
 
     let claude_skills = home.path().join(".claude/skills");
     fs::create_dir_all(&claude_skills)?;
+    install_harness_stub(home.path(), "claude");
     let claude_alias = claude_skills.join("agents-sdk");
     symlink("../../.agents/skills/agents-sdk", &claude_alias)?;
 
@@ -369,7 +370,7 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
         native_skill.join("SKILL.md"),
         "---\nname: baseline\ndescription: Baseline\n---\n\n# Original\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -438,7 +439,7 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
         skill.join("SKILL.md"),
         "---\nname: shared\ndescription: Shared\n---\n\n# Shared\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources_for_harness(&environment, &[], HarnessId::DeepSeek)?;
     assert_eq!(initial.candidates.len(), 1);
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
@@ -447,6 +448,7 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
     })?;
 
     fs::remove_dir_all(home.path().join(".dsh"))?;
+    fs::remove_file(home.path().join(".local/bin/dsh"))?;
     let (_, result) = coordinator.observe_sources()?;
     assert_eq!(
         result.missing_sources,
@@ -460,6 +462,7 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
     }));
     let page = LibraryStore::open(library.path())?.indexed_resource_page(
         &ResourcePageRequest::new(0, 100, "", None).for_harness(HarnessId::DeepSeek),
+        None,
     )?;
     assert_eq!(page.total_count, 1);
     Ok(())
@@ -476,7 +479,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
         native_skill.join("SKILL.md"),
         "---\nname: canonical\ndescription: Canonical\n---\n\n# Native baseline\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -548,7 +551,7 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
     fs::create_dir_all(&claude)?;
     let content = "---\nname: shared\ndescription: Shared\n---\n# Shared instructions\n";
     fs::write(claude.join("SKILL.md"), content)?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     assert_eq!(initial.candidates.len(), 1);
     let candidate = &initial.candidates[0];
@@ -642,7 +645,7 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
     }
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     let (_, result) = coordinator.observe_sources()?;
     assert_eq!(result.candidates.len(), 2);
@@ -686,7 +689,7 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
     drop(coordinator);
     let reopened = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     let (_, result) = reopened.observe_sources()?;
     assert_eq!(result.candidates.len(), 2);
@@ -724,7 +727,7 @@ fn indexed_refresh_preserves_unaffected_source_bytes() -> Result<(), Box<dyn Err
     }
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     let generation = coordinator.request_refresh()?;
     coordinator.execute(LibraryCommand::Refresh { generation })?;
@@ -779,7 +782,7 @@ fn indexed_refresh_preserves_unaffected_source_bytes() -> Result<(), Box<dyn Err
 fn source_inventory_localizes_cursor_changes_and_retains_unaffected_harnesses()
 -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let roots = [
         (
             HarnessId::ClaudeCode,
@@ -865,7 +868,7 @@ fn source_inventory_localizes_cursor_changes_and_retains_unaffected_harnesses()
 #[test]
 fn source_inventory_localizes_layout_root_changes() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let cursor = home.path().join(".cursor/skills/cursor");
     let claude = home.path().join(".claude/skills/claude");
     for root in [&cursor, &claude] {
@@ -972,7 +975,7 @@ fn warnings_logged(run: impl FnOnce()) -> Vec<String> {
 #[test]
 fn two_scans_of_a_broken_link_log_one_warning() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let skills = home.path().join(".cursor/skills");
     fs::create_dir_all(&skills)?;
     let broken = skills.join("gone");
@@ -1013,7 +1016,7 @@ fn two_scans_of_a_broken_link_log_one_warning() -> Result<(), Box<dyn Error>> {
 fn source_inventory_full_fallback_handles_deletion_and_ambiguous_dirty_roots()
 -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let cursor = home.path().join(".cursor/skills/deleted");
     fs::create_dir_all(&cursor)?;
     fs::write(
@@ -1086,7 +1089,7 @@ fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
         "---\nname: emptied\ndescription: Emptied\n---\n\n# Original\n",
     )?;
     fs::write(native_skill.join("references/notes.md"), "# Notes\n")?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -1140,7 +1143,7 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
         "---\nname: emptied\ndescription: Emptied\n---\n\n# Original\n",
     )?;
     fs::write(native_skill.join("references/notes.md"), "# Notes\n")?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.mutate(LibraryMutation::AdoptNativeResources {

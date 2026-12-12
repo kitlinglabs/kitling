@@ -61,6 +61,7 @@ pub enum McpClient {
     Cursor,
     OpenCode,
     Pi,
+    Antigravity,
     Gemini,
     Copilot,
     Cline,
@@ -69,12 +70,13 @@ pub enum McpClient {
 }
 
 impl McpClient {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Cursor,
         Self::OpenCode,
         Self::Pi,
+        Self::Antigravity,
         Self::Gemini,
         Self::Copilot,
         Self::Cline,
@@ -90,11 +92,12 @@ impl McpClient {
             Self::Cursor => 2,
             Self::OpenCode => 3,
             Self::Pi => 4,
-            Self::Gemini => 5,
-            Self::Copilot => 6,
-            Self::Cline => 7,
-            Self::Kiro => 8,
-            Self::Amp => 9,
+            Self::Antigravity => 5,
+            Self::Gemini => 6,
+            Self::Copilot => 7,
+            Self::Cline => 8,
+            Self::Kiro => 9,
+            Self::Amp => 10,
         }
     }
 
@@ -112,6 +115,7 @@ impl McpClient {
             Self::Cline => HarnessId::Cline,
             Self::Kiro => HarnessId::Kiro,
             Self::Amp => HarnessId::Amp,
+            Self::Antigravity => HarnessId::Antigravity,
         }
     }
 
@@ -131,6 +135,7 @@ impl McpClient {
             HarnessId::Cline => Some(Self::Cline),
             HarnessId::Kiro => Some(Self::Kiro),
             HarnessId::Amp => Some(Self::Amp),
+            HarnessId::Antigravity => Some(Self::Antigravity),
             HarnessId::DeepSeek | HarnessId::Custom(_) => None,
         }
     }
@@ -151,7 +156,8 @@ impl McpClient {
             | Self::Gemini
             | Self::Copilot
             | Self::Cline
-            | Self::Kiro => true,
+            | Self::Kiro
+            | Self::Antigravity => true,
             Self::ClaudeCode | Self::OpenCode | Self::Amp => false,
         }
     }
@@ -173,7 +179,8 @@ impl McpClient {
             | Self::Copilot
             | Self::Cline
             | Self::Kiro
-            | Self::Amp => None,
+            | Self::Amp
+            | Self::Antigravity => None,
         }
     }
 }

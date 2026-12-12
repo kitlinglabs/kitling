@@ -7,7 +7,7 @@
 use crate::features::resource_components::tag_icon;
 use crate::features::sidebar::{
     EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH, sidebar_divided_section, sidebar_frame,
-    sidebar_labeled_section, sidebar_section,
+    sidebar_labeled_section, sidebar_menu_item, sidebar_muted_foreground, sidebar_section,
 };
 use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_route::LibraryRoute;
@@ -29,18 +29,19 @@ use desktop_app::navigation::Route;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::keyed_id;
-use desktop_ui::primitives::button::icon_button;
+use desktop_ui::primitives::button::{sidebar_icon_button, sidebar_row_icon_button};
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use gpui::{
-    Action, AnyElement, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    Action, AnyElement, Context, Entity, EventEmitter, FocusHandle, FontFeatures, Hsla,
+    IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    ActiveTheme as _, Icon, IconName, Placement, Sizable as _, h_flex,
     sidebar::{Sidebar, SidebarCollapsible, SidebarMenuItem},
 };
 use gpui_updater::{UpdateStatus, Updater};
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PrimarySidebarEvent {
@@ -236,16 +237,17 @@ impl PrimarySidebarView {
                 let sidebar = cx.weak_entity();
                 let name = tag.name.clone();
                 let count = SharedString::from(tag.resource_count.to_string());
-                SidebarMenuItem::new(tag.name.clone())
+                let active = on_library && self.tag_page.as_deref() == Some(tag.name.as_str());
+                sidebar_menu_item(tag.name.clone(), active, cx)
                     .id(keyed_id("primary-nav-tag", tag.name.clone()))
                     .py_1()
                     .icon(tag_icon())
                     .accessibility_label(sidebar_tag_label(tag))
-                    .active(on_library && self.tag_page.as_deref() == Some(tag.name.as_str()))
                     .suffix(move |_, cx| {
                         div()
                             .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .font_features(tabular_nums())
+                            .text_color(sidebar_muted_foreground(cx))
                             .child(count.clone())
                     })
                     .on_click(move |_, _, cx| {
@@ -262,13 +264,12 @@ impl PrimarySidebarView {
             } else {
                 IconName::ChevronDown
             };
-            let item = SidebarMenuItem::new(toggle)
+            let muted = sidebar_muted_foreground(cx);
+            let item = sidebar_menu_item(toggle, false, cx)
                 .id("primary-nav-tags-toggle")
                 .py_1()
-                .icon(Icon::new(icon).text_color(cx.theme().muted_foreground))
-                .label_style(
-                    gpui::StyleRefinement::default().text_color(cx.theme().muted_foreground),
-                )
+                .icon(Icon::new(icon).text_color(muted))
+                .label_style(gpui::StyleRefinement::default().text_color(muted))
                 .on_click(move |_, _, cx| {
                     let _ = sidebar.update(cx, |sidebar, cx| {
                         sidebar.tags_expanded = !sidebar.tags_expanded;
@@ -302,11 +303,10 @@ impl PrimarySidebarView {
                 );
                 let sidebar = cx.weak_entity();
                 let id = project.id.clone();
-                SidebarMenuItem::new(project.name.clone())
+                sidebar_menu_item(project.name.clone(), active, cx)
                     .id(keyed_id("primary-nav-project", project.id.clone()))
                     .icon(Icon::new(IconName::FolderClosed))
                     .accessibility_label(label)
-                    .active(active)
                     .when(project.attention.is_some(), |item| {
                         item.suffix(|_, cx| attention_dot(cx.theme().warning))
                     })
@@ -317,13 +317,13 @@ impl PrimarySidebarView {
                     })
             })
             .collect::<Vec<_>>();
-        items.push(Self::render_add_project(root_focus));
+        items.push(Self::render_add_project(root_focus, cx));
         items
     }
 
-    fn render_add_project(root_focus: &FocusHandle) -> SidebarMenuItem {
+    fn render_add_project(root_focus: &FocusHandle, cx: &gpui::App) -> SidebarMenuItem {
         let focus = root_focus.clone();
-        SidebarMenuItem::new(ADD_PROJECT_SIDEBAR_LABEL)
+        sidebar_menu_item(ADD_PROJECT_SIDEBAR_LABEL, false, cx)
             .id("primary-nav-add-project")
             .icon(Icon::new(IconName::Plus))
             .on_click(move |_, window, cx| {
@@ -350,25 +350,27 @@ impl PrimarySidebarView {
                 let path = suggestion.path.clone();
                 let dismiss_label = labels.dismiss.clone();
                 let dismiss_tooltip = labels.dismiss_tooltip.clone();
-                SidebarMenuItem::new(suggestion.name.clone())
+                let muted = sidebar_muted_foreground(cx);
+                sidebar_menu_item(suggestion.name.clone(), false, cx)
                     .id(keyed_id("primary-nav-suggested-project", key.clone()))
-                    .icon(Icon::new(IconName::FolderClosed).text_color(cx.theme().muted_foreground))
-                    .label_style(
-                        gpui::StyleRefinement::default().text_color(cx.theme().muted_foreground),
-                    )
+                    // Match the 8px trailing glyph rail of tag counts and attention dots while
+                    // giving the 20×20px button 4px breathing room inside the 28px row pill.
+                    .pr_1()
+                    .icon(Icon::new(IconName::FolderClosed).text_color(muted))
+                    .label_style(gpui::StyleRefinement::default().text_color(muted))
                     .accessibility_label(labels.add)
                     .on_click(add)
                     .suffix(move |_, cx| {
                         let sidebar = sidebar.clone();
                         let path = path.clone();
-                        icon_button(
+                        sidebar_row_icon_button(
                             keyed_id("primary-nav-dismiss-suggestion", key.clone()),
                             dismiss_label.clone(),
                             Icon::new(IconName::Close),
                             cx,
                         )
-                        .xsmall()
                         .tooltip(dismiss_tooltip.clone())
+                        .tooltip_placement(Placement::Right)
                         .on_click(move |_, _, cx| {
                             // The row behind adds the Project; this control only dismisses.
                             cx.stop_propagation();
@@ -388,11 +390,11 @@ impl PrimarySidebarView {
         icon: Icon,
         show: impl Action,
         root_focus: FocusHandle,
+        cx: &gpui::App,
     ) -> SidebarMenuItem {
-        SidebarMenuItem::new(label)
+        sidebar_menu_item(label, active, cx)
             .id(id)
             .icon(icon)
-            .active(active)
             .on_click(move |_, window, cx| root_focus.dispatch_action(&show, window, cx))
     }
 
@@ -407,7 +409,7 @@ impl PrimarySidebarView {
             account.auth_error().is_some(),
         );
         let sidebar = cx.weak_entity();
-        let button = icon_button(
+        let button = sidebar_icon_button(
             "primary-nav-settings",
             "Settings",
             Icon::new(IconName::Settings),
@@ -434,7 +436,7 @@ impl PrimarySidebarView {
             || SharedString::from("Help"),
             |pending| SharedString::from(format!("Help, {pending}")),
         );
-        let button = icon_button(
+        let button = sidebar_icon_button(
             "primary-nav-help",
             "Help",
             Icon::empty().path(HELP_ICON_PATH),
@@ -464,6 +466,12 @@ fn suggestion_labels(suggestion: &SidebarSuggestion) -> SuggestionLabels {
         )
         .into(),
     }
+}
+
+fn tabular_nums() -> FontFeatures {
+    static TNUM: LazyLock<Arc<Vec<(String, u32)>>> =
+        LazyLock::new(|| Arc::new(vec![("tnum".into(), 1)]));
+    FontFeatures(TNUM.clone())
 }
 
 pub(crate) const ADD_PROJECT_SIDEBAR_LABEL: &str = "Add project";
@@ -507,6 +515,7 @@ impl PrimarySidebarView {
             Icon::empty().path(EVALS_ICON_PATH),
             ShowEvals,
             root_focus,
+            cx,
         );
         let running = (route != Route::Evals)
             .then(|| {
@@ -533,7 +542,7 @@ impl PrimarySidebarView {
                 .gap_1()
                 .items_center()
                 .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(sidebar_muted_foreground(cx))
                 .child(if paused {
                     Icon::empty()
                         .path(crate::features::sidebar::PAUSE_ICON_PATH)
@@ -559,7 +568,7 @@ impl Render for PrimarySidebarView {
                 state.surface_mode(),
             )
         };
-        let background = surface_mode.background(cx.theme().sidebar);
+        let background = surface_mode.sidebar_child_background(cx.theme().sidebar);
         if collapsed {
             return sidebar_frame(
                 "primary-navigation-frame",
@@ -604,6 +613,7 @@ impl PrimarySidebarView {
             Icon::new(IconName::LayoutDashboard),
             ShowResources,
             root_focus.clone(),
+            cx,
         );
         let prompts_item = Self::render_route_item(
             route == Route::Prompts,
@@ -612,6 +622,7 @@ impl PrimarySidebarView {
             Icon::empty().path(PROMPTS_ICON_PATH),
             ShowPrompts,
             root_focus.clone(),
+            cx,
         );
         let contexts_item = Self::render_route_item(
             route == Route::Contexts,
@@ -620,6 +631,7 @@ impl PrimarySidebarView {
             Icon::new(IconName::FolderOpen),
             ShowContexts,
             root_focus.clone(),
+            cx,
         );
         let discover_item = Self::render_route_item(
             route == Route::Discover,
@@ -628,6 +640,7 @@ impl PrimarySidebarView {
             Icon::new(IconName::Globe),
             ShowDiscover,
             root_focus.clone(),
+            cx,
         );
         let usage_item = Self::render_route_item(
             route == Route::Usage,
@@ -636,6 +649,7 @@ impl PrimarySidebarView {
             Icon::empty().path(USAGE_ICON_PATH),
             ShowUsage,
             root_focus.clone(),
+            cx,
         );
         let evals_item = self.render_evals_item(route, root_focus.clone(), cx);
 

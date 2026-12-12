@@ -3,29 +3,67 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// A harness command `name`, found where harnesses install.
-///
-/// `PATH` comes first (absolute entries only: a relative one would resolve against whatever
-/// folder the app runs in), then the folders installers use under `home` (`~/.local/bin`,
-/// `~/.claude/local`, `~/.bun/bin`), then Homebrew's: an app started from the Dock has a short
-/// `PATH`.
-#[must_use]
-pub fn find_command(name: &str, path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
+/// Folders where harness installers and version managers place user executables under `home`.
+pub(crate) fn user_bin_folders(home: &Path) -> Vec<PathBuf> {
+    [
+        ".local/bin",
+        ".claude/local",
+        ".bun/bin",
+        ".opencode/bin",
+        ".volta/bin",
+        ".local/share/mise/shims",
+        ".asdf/shims",
+        ".npm-global/bin",
+        ".cargo/bin",
+    ]
+    .into_iter()
+    .map(|relative| home.join(relative))
+    .collect()
+}
+
+pub(crate) fn candidate_paths(
+    name: &str,
+    path: Option<&OsStr>,
+    home: Option<&Path>,
+    include_system: bool,
+) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = path.map_or_default(|path| {
         std::env::split_paths(path)
             .filter(|folder| folder.is_absolute())
             .collect()
     });
     if let Some(home) = home {
-        folders.push(home.join(".local/bin"));
-        folders.push(home.join(".claude/local"));
-        folders.push(home.join(".bun/bin"));
+        folders.extend(user_bin_folders(home));
     }
-    folders.push(PathBuf::from("/opt/homebrew/bin"));
-    folders.push(PathBuf::from("/usr/local/bin"));
+    if include_system {
+        folders.push(PathBuf::from("/opt/homebrew/bin"));
+        folders.push(PathBuf::from("/usr/local/bin"));
+    }
     folders
         .into_iter()
         .map(|folder| folder.join(name))
+        .collect()
+}
+
+/// A harness command `name`, found where harnesses install.
+///
+/// `PATH` comes first (absolute entries only: a relative one would resolve against whatever
+/// folder the app runs in), then the folders installers use under `home` (`~/.local/bin`,
+/// `~/.claude/local`, `~/.bun/bin`, `~/.opencode/bin`, version-manager shims), then Homebrew's:
+/// an app started from the Dock has a short `PATH`.
+#[must_use]
+pub fn find_command(name: &str, path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
+    candidate_paths(name, path, home, true)
+        .into_iter()
+        .find(|candidate| is_executable(candidate))
+}
+
+/// A harness command `name` installed strictly under `home`, without reading host `PATH` or
+/// system directories. Used by hermetic test and verification sandboxes.
+#[must_use]
+pub(crate) fn find_command_in_home(name: &str, home: &Path) -> Option<PathBuf> {
+    candidate_paths(name, None, Some(home), false)
+        .into_iter()
         .find(|candidate| is_executable(candidate))
 }
 

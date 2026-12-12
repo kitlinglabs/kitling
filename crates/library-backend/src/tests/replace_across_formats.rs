@@ -38,6 +38,9 @@ fn write_home(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(), Box<dyn E
     for root in [".claude", ".codex", ".cursor", ".config/opencode"] {
         fs::create_dir_all(home.join(root))?;
     }
+    for command in ["claude", "codex", "cursor-agent", "opencode"] {
+        install_harness_stub(home, command);
+    }
     for (path, content) in files {
         let path = home.join(path);
         fs::create_dir_all(path.parent().ok_or("a folder")?)?;

@@ -1,8 +1,8 @@
 //! Shared action-button appearance. Feature views own labels and behavior.
 
 use gpui::{
-    Action, App, AsKeystroke as _, ElementId, InteractiveElement as _, KeyBinding, KeyContext,
-    Keystroke, NoAction, ParentElement as _, SharedString, Styled as _, px,
+    Action, App, AsKeystroke as _, ElementId, Hsla, InteractiveElement as _, KeyBinding,
+    KeyContext, Keystroke, NoAction, ParentElement as _, SharedString, Styled as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
@@ -77,6 +77,20 @@ pub fn toolbar_button(id: impl Into<ElementId>, cx: &App) -> Button {
             .hover(theme.secondary_hover)
             .active(theme.secondary_active),
     )
+}
+
+/// Translucent hover/active fill for icon buttons rendered over the sidebar (native glass or
+/// solid fallback) so hover lifts brightness instead of punching an opaque dark rectangle.
+fn sidebar_button_variant(foreground: Hsla, cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let is_dark = theme.mode.is_dark();
+    let base = theme.sidebar_foreground;
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(foreground)
+        .hover_foreground(base)
+        .hover(base.opacity(if is_dark { 0.14 } else { 0.08 }))
+        .active(base.opacity(if is_dark { 0.22 } else { 0.14 }))
 }
 
 /// A borderless button whose words read as the muted text around them.
@@ -193,6 +207,51 @@ pub fn icon_button(
 ) -> Button {
     let label = label.into();
     toolbar_button(id, cx)
+        .icon(icon.into())
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .claim_activation_keys()
+}
+
+/// An icon-only button for the sidebar chrome (titlebar strip and footer).
+///
+/// Uses translucent foreground-alpha hover and active fills so hovering lifts cleanly over
+/// native macOS sidebar glass instead of punching an opaque darker box.
+pub fn sidebar_icon_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: impl Into<Icon>,
+    cx: &App,
+) -> Button {
+    let label = label.into();
+    compact(id)
+        .custom(sidebar_button_variant(cx.theme().sidebar_foreground, cx))
+        .icon(icon.into())
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .claim_activation_keys()
+}
+
+/// A compact `20×20px` trailing action button inside a `28px` sidebar row (such as a suggestion
+/// dismiss control).
+///
+/// Quietly dimmed at rest (`0.45` foreground) and lifted to full `sidebar_foreground` with a
+/// translucent wash on hover, with a concentric `5px` radius that leaves breathing room inside
+/// the row pill.
+pub fn sidebar_row_icon_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: impl Into<Icon>,
+    cx: &App,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .xsmall()
+        .rounded(px(5.))
+        .custom(sidebar_button_variant(
+            cx.theme().sidebar_foreground.opacity(0.45),
+            cx,
+        ))
         .icon(icon.into())
         .accessibility_label(label.clone())
         .tooltip(label)

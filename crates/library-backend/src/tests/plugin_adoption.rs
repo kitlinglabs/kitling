@@ -42,7 +42,7 @@ impl AdoptionFixture {
         fs::create_dir_all(home.path().join(".claude"))?;
         let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
             library.path(),
-            HarnessEnvironment::for_home(home.path()),
+            installed_home_environment(home.path()),
             HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
         ));
         Ok(Self {
@@ -168,7 +168,7 @@ impl AdoptionFixture {
     }
 
     fn user_targets(&self, harness: HarnessId) -> Vec<String> {
-        harnesses::inventory::discover_targets(&[], &HarnessEnvironment::for_home(self.home.path()))
+        harnesses::inventory::discover_targets(&[], &installed_home_environment(self.home.path()))
             .into_iter()
             .filter(|target| {
                 target.harness == harness && target.scope == domain::resource::Scope::User
@@ -1132,7 +1132,7 @@ fn codex_bundled_plugins_are_excluded_from_the_unfollowable_report() -> Result<(
     fs::create_dir_all(home.path().join(".codex"))?;
     let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         library.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
         HarnessConfiguration::new(true, [HarnessId::Codex]),
     ));
     let fixture = AdoptionFixture {

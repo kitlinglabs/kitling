@@ -1060,13 +1060,14 @@ fn codex_reads_only_the_skills_of_a_plugin() -> TestResult {
     assert_eq!(kinds, [(HarnessId::Codex, ResourceKind::Skill)]);
     assert_eq!(
         plugin_harnesses_loading(ResourceKind::Agent),
-        [HarnessId::ClaudeCode]
+        [HarnessId::ClaudeCode, HarnessId::Antigravity]
     );
     assert_eq!(
         plugin_harnesses_loading(ResourceKind::Skill),
         [
             HarnessId::ClaudeCode,
             HarnessId::Codex,
+            HarnessId::Antigravity,
             HarnessId::Gemini,
             HarnessId::Copilot
         ],
@@ -1859,5 +1860,74 @@ fn pi_kiro_and_cline_plugins_are_counted_and_a_new_one_is_a_change() -> TestResu
     let changed = read_plugins(&fixture.environment, &active, &[], Some(&first.state))
         .ok_or("a new Cline plugin is a change")?;
     assert_eq!(changed.plugins.unread[2], (HarnessId::Cline, 2));
+    Ok(())
+}
+
+#[test]
+fn antigravity_plugins_respect_config_json_enablement_and_fail_closed() -> TestResult {
+    let fixture = Fixture::new()?;
+    let active = [HarnessId::Antigravity];
+    let enabled_plugin = fixture.home.join(".gemini/config/plugins/firebase");
+    write(
+        &enabled_plugin.join(".antigravity-plugin/plugin.json"),
+        r#"{"name": "firebase", "version": "1.0.3"}"#,
+    )?;
+    write(&enabled_plugin.join("skills/release-notes/SKILL.md"), SKILL)?;
+    write(
+        &enabled_plugin.join("agents/auditor.md"),
+        "---\nname: auditor\ndescription: Audits code\n---\n\nAudit everything.\n",
+    )?;
+    let disabled_plugin = fixture.home.join(".gemini/config/plugins/off-pack");
+    write(
+        &disabled_plugin.join("plugin.json"),
+        r#"{"name": "off-pack", "version": "0.1.0"}"#,
+    )?;
+    write(&disabled_plugin.join("skills/hidden-skill/SKILL.md"), SKILL)?;
+    write(
+        &fixture.home.join(".gemini/config/config.json"),
+        r#"{"plugins": {"firebase": {"enabled": true}, "off-pack": {"enabled": false}}}"#,
+    )?;
+
+    let first = read_plugins(&fixture.environment, &active, &[], None).ok_or("first read")?;
+    let mut members: Vec<_> = first
+        .plugins
+        .members
+        .iter()
+        .map(|member| {
+            (
+                member.kind,
+                member.path.as_deref(),
+                member.plugin.as_str(),
+                member.version.as_deref(),
+            )
+        })
+        .collect();
+    members.sort_by_key(|member| member.1);
+    assert_eq!(
+        members,
+        [
+            (
+                ResourceKind::Agent,
+                Some("agents/auditor.md"),
+                "firebase",
+                Some("1.0.3")
+            ),
+            (
+                ResourceKind::Skill,
+                Some("skills/release-notes"),
+                "firebase",
+                Some("1.0.3")
+            ),
+        ]
+    );
+    assert_eq!(first.plugins.disabled.len(), 1);
+    assert_eq!(first.plugins.disabled[0].plugin, "off-pack");
+    assert!(read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none());
+
+    // Malformed config.json fails closed: yields no provided members.
+    write(&fixture.home.join(".gemini/config/config.json"), "{broken")?;
+    let broken = read_plugins(&fixture.environment, &active, &[], Some(&first.state))
+        .ok_or("broken config is a change")?;
+    assert!(broken.plugins.members.is_empty());
     Ok(())
 }

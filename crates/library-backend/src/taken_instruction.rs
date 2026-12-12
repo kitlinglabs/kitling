@@ -40,6 +40,7 @@ impl SqliteLibraryBackend {
     pub(super) fn taken_instruction_files(
         &self,
         detail: &ResourceDetail,
+        active_harnesses: &[domain::harness::HarnessId],
     ) -> Vec<TakenInstructionFile> {
         if detail.resource.kind != ResourceKind::Instruction {
             return Vec::new();
@@ -49,6 +50,7 @@ impl SqliteLibraryBackend {
             .iter()
             .filter(|target| {
                 target.scope == Scope::User
+                    && active_harnesses.contains(&target.harness)
                     && engine::target_application::automatic_target_is_eligible(detail, target)
                     && !detail
                         .installation_receipts
@@ -349,7 +351,10 @@ pub(super) fn same_path(left: &Path, right: &Path) -> bool {
         )
 }
 
-pub(super) fn instruction_overrides(detail: &ResourceDetail) -> Vec<InstructionOverride> {
+pub(super) fn instruction_overrides(
+    detail: &ResourceDetail,
+    active_harnesses: &[domain::harness::HarnessId],
+) -> Vec<InstructionOverride> {
     if detail.resource.kind != ResourceKind::Instruction {
         return Vec::new();
     }
@@ -358,6 +363,7 @@ pub(super) fn instruction_overrides(detail: &ResourceDetail) -> Vec<InstructionO
         .iter()
         .filter(|target| {
             target.scope == Scope::User
+                && active_harnesses.contains(&target.harness)
                 && engine::target_application::automatic_target_is_eligible(detail, target)
         })
         .filter_map(|target| {
@@ -386,14 +392,20 @@ impl SqliteLibraryBackend {
     /// user/harness copies that automatic sync backs up and overwrites are no longer listed here.
     /// Targets that write one folder share one entry. Inspects the files on disk, so only the
     /// app's detail read asks.
-    pub(super) fn taken_copies(&self, detail: &ResourceDetail) -> Vec<TakenCopy> {
+    pub(super) fn taken_copies(
+        &self,
+        detail: &ResourceDetail,
+        active_harnesses: &[domain::harness::HarnessId],
+    ) -> Vec<TakenCopy> {
         if detail.resource.kind == ResourceKind::Instruction {
             return Vec::new();
         }
         let edits = self.waiting_edits(detail);
         let mut copies = Vec::<TakenCopy>::new();
         for target in detail.targets.iter().filter(|target| {
-            target.scope == Scope::User || edited_receipt(detail, target.id.as_str()).is_some()
+            active_harnesses.contains(&target.harness)
+                && (target.scope == Scope::User
+                    || edited_receipt(detail, target.id.as_str()).is_some())
         }) {
             let Some((path, reason)) = self.residual_taken_copy(detail, target, &edits) else {
                 continue;

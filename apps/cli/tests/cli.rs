@@ -1445,6 +1445,7 @@ fn uninstall_with_a_stale_etag_is_a_conflict() -> TestResult {
     )?;
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let installed = fixture.run(&[
         "install",
         "review",
@@ -1866,6 +1867,7 @@ fn an_mcp_session_keeps_its_runtime_between_calls() -> TestResult {
 fn install_discovers_the_harness_target_and_lists_ambiguous_candidates() -> TestResult {
     let fixture = Fixture::new()?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let project = fixture.home.root().join("app");
     std::fs::create_dir_all(&project)?;
     let body = fixture.file("review.md", "# Review\n")?;
@@ -1940,6 +1942,7 @@ fn policy_changes_need_an_interactive_confirmation() -> TestResult {
 fn plan_out_is_written_locally_and_never_overwrites_by_default() -> TestResult {
     let fixture = Fixture::new()?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let body = fixture.file("review.md", "# Review\n")?;
     let created = fixture.run(&[
         "skill",
@@ -2002,6 +2005,7 @@ fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     // Claude Code appears only now, so the install, not delivery on create, writes the file.
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let installed = fixture.run(&[
         "install",
         "review",
@@ -2048,6 +2052,7 @@ fn a_renamed_plugin_moves_its_skills_into_the_new_folder() -> TestResult {
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     let claude = fixture.home.home().join(".claude");
     std::fs::create_dir_all(&claude)?;
+    install_claude_stub(fixture.home.home())?;
     let install = || {
         fixture.run(&[
             "install",
@@ -2418,6 +2423,7 @@ fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
         json!({ "kind": "skill", "from_path": file.to_string_lossy() }),
     )?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let target = json!({ "kind": "skill", "slug_or_id": "fresh", "harness": "claude-code",
         "scope": "user" });
     call("install", target.clone())?;
@@ -3260,7 +3266,7 @@ fn mcp_failures_say_what_to_do_next() -> TestResult {
     assert_eq!(
         said(3)?.0,
         "Say which harness to install into: harness is one of claude-code, codex, cursor, \
-         opencode, deepseek, pi, gemini, copilot, cline, kiro, amp."
+         opencode, deepseek, pi, antigravity, gemini, copilot, cline, kiro, amp."
     );
     assert_eq!(
         said(4)?.0,
@@ -3330,6 +3336,7 @@ fn mcp_failures_say_what_to_do_next() -> TestResult {
 fn mcp_states_the_write_policy_targets_and_what_waits_for_the_user() -> TestResult {
     let fixture = Fixture::new()?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let responses = mcp_session(
         &fixture,
         &[
@@ -3532,6 +3539,7 @@ fn mcp_save_from_path_imports_a_local_file() -> TestResult {
 fn mcp_delete_removes_every_kind_after_a_dry_run() -> TestResult {
     let fixture = Fixture::new()?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     for create in [
         json!({ "kind": "skill", "name": "Doomed", "content": "# Doomed\n" }),
         json!({ "kind": "prompt", "name": "Doomed", "content": "Doomed.\n" }),
@@ -3628,6 +3636,7 @@ fn mcp_install_plans_writes_and_reports_already_installed() -> TestResult {
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     // Claude Code appears only now, so the install, not delivery on create, writes the file.
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    install_claude_stub(fixture.home.home())?;
     let skill = fixture
         .home
         .home()
@@ -4024,5 +4033,19 @@ fn mcp_get_says_where_content_came_from() -> TestResult {
         read["result"]["_meta"]["untrusted_content_notice"], theirs["untrusted_content_notice"],
         "{read}"
     );
+    Ok(())
+}
+
+fn install_claude_stub(home: impl AsRef<std::path::Path>) -> TestResult {
+    let bin = home.as_ref().join(".local/bin/claude");
+    if let Some(parent) = bin.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&bin, "#!/bin/sh\n")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
+    }
     Ok(())
 }

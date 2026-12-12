@@ -79,7 +79,7 @@ pub(crate) fn compact_read_model(
                 );
                 HarnessObservationSummary {
                     harness: observation.harness,
-                    detected: observation.available,
+                    detected: harness_environment.is_installed(observation.harness),
                     runtime_version: runtime.version.clone(),
                     runtime_evidence: runtime,
                     capabilities: HarnessCapabilitySummary {

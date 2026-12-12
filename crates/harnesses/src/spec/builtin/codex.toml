@@ -76,7 +76,7 @@ agent_extension = "toml"
 paths = { user = ".agents/skills/{slug}", project = ".agents/skills/{slug}" }
 description_limit = 1024
 user_readers = ["cursor", "deepseek", "pi", "gemini", "copilot", "amp"]
-project_readers = ["cursor", "deepseek", "pi", "gemini", "copilot"]
+project_readers = ["cursor", "deepseek", "pi", "gemini", "copilot", "antigravity"]
 capability_files = [{ path = "agents/openai.yaml", keys = ["dependencies"] }]
 
 [[skill.supplemental]]
@@ -169,3 +169,7 @@ min_version = "0.140.0"
 # `{"source": "local", "path": "./"}` form installs too) and `.codex-plugin/plugin.json` with
 # `"skills": "./skills/"`, which lists every Skill. A root `plugin.json` counts only with the
 # agent-plugins.org `$schema`.
+
+[detect]
+commands = ["codex"]
+apps = ["Codex.app"]

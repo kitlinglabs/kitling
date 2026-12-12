@@ -338,6 +338,9 @@ fn settings_path_from(
         }
         McpClient::Kiro => folder(HarnessId::Kiro).map(|directory| kiro_settings_file(&directory)),
         McpClient::Amp => folder(HarnessId::Amp).map(|directory| amp_settings_file(&directory)),
+        McpClient::Antigravity => {
+            folder(HarnessId::Antigravity).map(|directory| directory.join("mcp_config.json"))
+        }
     }
 }
 
@@ -353,6 +356,7 @@ fn settings_path_in(client: McpClient, home: &Path) -> PathBuf {
         McpClient::Cline => cline_settings_file(&home.join(".cline")),
         McpClient::Kiro => kiro_settings_file(&home.join(".kiro")),
         McpClient::Amp => amp_settings_file(&home.join(".config").join("amp")),
+        McpClient::Antigravity => home.join(".gemini").join("config").join("mcp_config.json"),
     }
 }
 
@@ -410,7 +414,8 @@ fn connection_at(client: McpClient, path: &Path) -> McpConnection {
             | McpClient::Gemini
             | McpClient::Copilot
             | McpClient::Cline
-            | McpClient::Kiro => mcp_servers_connection(&contents),
+            | McpClient::Kiro
+            | McpClient::Antigravity => mcp_servers_connection(&contents),
             McpClient::OpenCode => opencode_connection(&contents),
             McpClient::Amp => amp_connection(&contents),
         },
@@ -563,7 +568,8 @@ const fn empty_settings(client: McpClient) -> &'static str {
         | McpClient::Gemini
         | McpClient::Copilot
         | McpClient::Cline
-        | McpClient::Kiro => "{\n  \"mcpServers\": {}\n}\n",
+        | McpClient::Kiro
+        | McpClient::Antigravity => "{\n  \"mcpServers\": {}\n}\n",
         McpClient::ClaudeCode | McpClient::OpenCode | McpClient::Amp => "{}\n",
     }
 }
@@ -655,9 +661,12 @@ fn connect(client: McpClient, access: Reach) -> Result<(), McpConnectError> {
         | McpClient::Gemini
         | McpClient::Copilot
         | McpClient::Cline
-        | McpClient::Kiro => add_kitling_to_settings_file(&settings_file(client)?, |existing| {
-            mcp_servers_with_kitling(existing, kitling_server_entry(client))
-        }),
+        | McpClient::Kiro
+        | McpClient::Antigravity => {
+            add_kitling_to_settings_file(&settings_file(client)?, |existing| {
+                mcp_servers_with_kitling(existing, kitling_server_entry(client))
+            })
+        }
         McpClient::Pi => {
             let path = settings_file(client)?;
             if pi_adapter_installed(&path) != Some(true) {
@@ -991,6 +1000,7 @@ mod tests {
             r#"{"mcpServers":{"kitling":{"command":"kitling","args":["mcp"]}}}"#,
         )?;
         for folder in [
+            ".gemini/config",
             ".gemini",
             ".copilot",
             ".cline/data/settings",
@@ -1000,6 +1010,7 @@ mod tests {
             std::fs::create_dir_all(home.path().join(folder))?;
         }
         for file in [
+            ".gemini/config/mcp_config.json",
             ".gemini/settings.json",
             ".copilot/mcp-config.json",
             ".cline/data/settings/cline_mcp_settings.json",

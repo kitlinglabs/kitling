@@ -315,9 +315,33 @@ impl HarnessSpec {
         if let Some(headless) = &self.headless {
             headless.validate(&self.id)?;
         }
+        for command in &self.detect.commands {
+            if !is_single_name(command) || command.chars().any(char::is_whitespace) {
+                return Err(self.invalid(format!(
+                    "detect.commands entry {command:?} must be a bare executable name"
+                )));
+            }
+        }
+        for app in &self.detect.apps {
+            if !is_single_name(app)
+                || !Path::new(app)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+            {
+                return Err(self.invalid(format!(
+                    "detect.apps entry {app:?} must be a .app bundle name"
+                )));
+            }
+        }
+        for extension in &self.detect.extensions {
+            if !is_single_name(extension) || extension.chars().any(char::is_whitespace) {
+                return Err(self.invalid(format!(
+                    "detect.extensions entry {extension:?} must be an extension directory prefix"
+                )));
+            }
+        }
         Ok(())
     }
-
     fn known_root(&self, name: &str) -> Result<(), SpecError> {
         if name == HOME_ROOT
             || (name == PLUGIN_ROOT && self.user.plugin.is_some())
@@ -382,10 +406,19 @@ impl HarnessSpec {
     }
 }
 
-const HEADLESS_PLACEHOLDERS: [&str; 7] = [
+fn is_single_name(value: &str) -> bool {
+    let mut components = Path::new(value).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    ) && !value.contains(['/', '\\'])
+}
+
+const HEADLESS_PLACEHOLDERS: [&str; 8] = [
     "model",
     "effort",
     "workspace",
+    "home",
     "plugin",
     "skill",
     "budget_usd",

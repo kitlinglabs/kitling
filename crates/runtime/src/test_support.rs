@@ -17,6 +17,61 @@ pub struct TestLibrary {
     pub library: PathBuf,
 }
 
+/// Installs a stub executable under `home/.local/bin` for the built-in harness whose primary
+/// config directory is `harness_dir`, so strict install detection recognizes it in hermetic tests.
+pub fn install_test_harness_stub(home: &std::path::Path, harness_dir: &str) -> TestResult {
+    let command = match harness_dir.trim_matches('/') {
+        ".claude" => Some("claude"),
+        ".codex" => Some("codex"),
+        ".cursor" => Some("cursor-agent"),
+        ".config/opencode" => Some("opencode"),
+        ".dsh" => Some("dsh"),
+        ".pi/agent" => Some("pi"),
+        ".gemini" => Some("gemini"),
+        ".copilot" => Some("copilot"),
+        ".cline" => Some("cline"),
+        ".kiro" => Some("kiro-cli"),
+        ".config/amp" => Some("amp"),
+        _ => None,
+    };
+    if let Some(command) = command {
+        let bin = home.join(".local/bin").join(command);
+        if let Some(parent) = bin.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&bin, "#!/bin/sh\n")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    Ok(())
+}
+
+/// Installs stub executables under `home/.local/bin` for every built-in harness whose primary
+/// config directory already exists under `home`.
+pub fn install_test_harness_stubs_for_home(home: &std::path::Path) -> TestResult {
+    for harness_dir in [
+        ".claude",
+        ".codex",
+        ".cursor",
+        ".config/opencode",
+        ".dsh",
+        ".pi/agent",
+        ".gemini",
+        ".copilot",
+        ".cline",
+        ".kiro",
+        ".config/amp",
+    ] {
+        if home.join(harness_dir).is_dir() {
+            install_test_harness_stub(home, harness_dir)?;
+        }
+    }
+    Ok(())
+}
+
 /// Opens a Library in a fresh temp folder, with the harness folders `harness_dirs` (such as
 /// `.claude`) set up under its home.
 pub fn test_library(
@@ -30,6 +85,7 @@ pub fn test_library(
     std::fs::create_dir_all(&home)?;
     for harness_dir in harness_dirs {
         std::fs::create_dir_all(home.join(harness_dir))?;
+        install_test_harness_stub(&home, harness_dir)?;
     }
     let runtime = LibraryRuntime::open(
         resolve_library_location(&library)?,

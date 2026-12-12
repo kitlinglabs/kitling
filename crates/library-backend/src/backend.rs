@@ -100,6 +100,63 @@ fn declined_permissions(
         .collect()
 }
 
+fn scope_detail_to_active_harnesses(
+    detail: &mut ResourceDetail,
+    active_harnesses: &[domain::harness::HarnessId],
+) {
+    let target_is_active = |target_id: &str| {
+        detail
+            .targets
+            .iter()
+            .find(|target| target.id.as_str() == target_id)
+            .is_some_and(|target| active_harnesses.contains(&target.harness))
+    };
+    detail
+        .installation_receipts
+        .retain(|receipt| active_harnesses.contains(&receipt.harness));
+    let active_sources: Vec<_> = detail
+        .resource
+        .sources
+        .iter()
+        .filter(|source| active_harnesses.contains(&source.harness))
+        .cloned()
+        .collect();
+    if active_sources.len() != detail.resource.sources.len() {
+        let _ = detail.resource.replace_sources(active_sources);
+    }
+    detail
+        .plugin_provided
+        .retain(|provided| target_is_active(&provided.target_id));
+    detail
+        .plugin_deferred
+        .retain(|target_id| target_is_active(target_id));
+    detail
+        .plugin_may_load
+        .retain(|load| active_harnesses.contains(&load.harness));
+    detail
+        .own_copy_targets
+        .retain(|target_id| target_is_active(target_id));
+    detail
+        .removable_copies
+        .retain(|target_id| target_is_active(target_id));
+    detail
+        .excluded_target_ids
+        .retain(|target_id| target_is_active(target_id));
+    detail
+        .taken_instruction_files
+        .retain(|taken| target_is_active(&taken.target_id));
+    detail
+        .instruction_overrides
+        .retain(|override_file| target_is_active(&override_file.target_id));
+    for copy in &mut detail.taken_copies {
+        copy.target_ids
+            .retain(|target_id| target_is_active(target_id));
+    }
+    detail
+        .taken_copies
+        .retain(|copy| !copy.target_ids.is_empty());
+}
+
 struct LoadedResourceDetail {
     resource: domain::resource::Resource,
     head_revision_id: domain::identifiers::RevisionId,
@@ -483,11 +540,17 @@ impl LibraryBackend for SqliteLibraryBackend {
             taken_copies: Vec::new(),
             recent_saved_copies,
         };
-        // Like the copy review above, only the app's detail view inspects the copies on disk.
+        // Like the copy review above, only the app's detail view inspects the copies on disk and
+        // scopes the returned detail to active harnesses (keeping durable receipts/sources for
+        // disabled or uninstalled harnesses intact in SQLite for deletion and re-enable).
         if review_plugin_copies {
-            detail.taken_instruction_files = self.taken_instruction_files(&detail);
-            detail.instruction_overrides = super::taken_instruction::instruction_overrides(&detail);
-            detail.taken_copies = self.taken_copies(&detail);
+            let active_harnesses = self.active_harnesses();
+            detail.taken_instruction_files =
+                self.taken_instruction_files(&detail, &active_harnesses);
+            detail.instruction_overrides =
+                super::taken_instruction::instruction_overrides(&detail, &active_harnesses);
+            detail.taken_copies = self.taken_copies(&detail, &active_harnesses);
+            scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
         }
         Ok(OperationResult::Completed(detail))
     }
@@ -1135,9 +1198,10 @@ impl LibraryBackend for SqliteLibraryBackend {
 
         self.ensure_catalog_runtime_evidence();
         let awaited = self.awaited_delivery.current();
+        let active_harnesses = self.active_harnesses();
         let (snapshot, indexed_model, trusted) = self.with_index_store(|store| {
             let snapshot = store.authoritative_metadata_snapshot()?;
-            let indexed_model = store.read_model(&awaited)?;
+            let indexed_model = store.read_model(&awaited, Some(&active_harnesses))?;
             let trusted = store.trusted_project_ids()?;
             Ok((snapshot, indexed_model, trusted))
         })?;
@@ -1149,9 +1213,6 @@ impl LibraryBackend for SqliteLibraryBackend {
         if request.full_scan {
             self.restore_missing_library_files(&snapshot.resources);
         }
-        let active_harnesses = self
-            .harness_configuration
-            .active_harnesses(&self.harness_environment);
         let result = source_reconciliation::refresh_snapshot_resources(
             &snapshot,
             &self.harness_environment,

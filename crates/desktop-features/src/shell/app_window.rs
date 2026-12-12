@@ -19,6 +19,12 @@ use desktop_app::diagnostics::{self, Milestone};
 pub(crate) mod sidebar_surface_policy {
     use gpui::{Hsla, WindowBackgroundAppearance, transparent_black};
 
+    /// Translucent scrim painted once over macOS's `NSVisualEffectMaterial::Sidebar` backdrop.
+    /// Keeps bare-wallpaper translucency visible while compressing bright/dark behind-window
+    /// spikes so sidebar foreground and secondary ink hold WCAG AA contrast.
+    const DARK_NATIVE_SCRIM_ALPHA: f32 = 0.34;
+    const LIGHT_NATIVE_SCRIM_ALPHA: f32 = 0.20;
+
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum SidebarSurfaceMode {
         Native,
@@ -40,7 +46,33 @@ pub(crate) mod sidebar_surface_policy {
             matches!(self, Self::Native)
         }
 
-        pub(crate) const fn background(self, solid: Hsla) -> Hsla {
+        /// Background for the window `Root`: fully transparent in `Native` mode so `AppKit`'s
+        /// `NSVisualEffectView` reaches the sidebar column while opaque content covers the rest.
+        pub(crate) const fn window_background(self, solid: Hsla) -> Hsla {
+            if self.is_native() {
+                transparent_black()
+            } else {
+                solid
+            }
+        }
+
+        /// Background for the full-height sidebar column (titlebar strip + nav body): a single
+        /// light scrim over the native backdrop, or the solid theme sidebar surface when opaque.
+        pub(crate) fn sidebar_background(self, sidebar: Hsla, is_dark: bool) -> Hsla {
+            if self.is_native() {
+                sidebar.opacity(if is_dark {
+                    DARK_NATIVE_SCRIM_ALPHA
+                } else {
+                    LIGHT_NATIVE_SCRIM_ALPHA
+                })
+            } else {
+                sidebar
+            }
+        }
+
+        /// Background for inner sidebar views (`sidebar_frame` and `Sidebar`): transparent in
+        /// `Native` mode so they do not stack additional scrim layers below the titlebar strip.
+        pub(crate) const fn sidebar_child_background(self, solid: Hsla) -> Hsla {
             if self.is_native() {
                 transparent_black()
             } else {
@@ -48,7 +80,6 @@ pub(crate) mod sidebar_surface_policy {
             }
         }
     }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -87,6 +118,40 @@ pub(crate) mod sidebar_surface_policy {
             assert_eq!(
                 WindowBackgroundAppearance::Sidebar.effective(false),
                 WindowBackgroundAppearance::Opaque
+            );
+        }
+
+        #[test]
+        fn native_sidebar_paints_one_translucent_scrim_without_stacking_children() {
+            let sidebar = gpui::hsla(0.08, 0.04, 0.11, 1.0);
+            let dark_scrim = SidebarSurfaceMode::Native.sidebar_background(sidebar, true);
+            let light_scrim = SidebarSurfaceMode::Native.sidebar_background(sidebar, false);
+
+            assert!(dark_scrim.a > light_scrim.a);
+            assert!(light_scrim.a > 0.0 && dark_scrim.a < 1.0);
+            assert_eq!(SidebarSurfaceMode::Native.window_background(sidebar).a, 0.0);
+            assert_eq!(
+                SidebarSurfaceMode::Native
+                    .sidebar_child_background(sidebar)
+                    .a,
+                0.0
+            );
+
+            assert_eq!(
+                SidebarSurfaceMode::Solid.sidebar_background(sidebar, true),
+                sidebar
+            );
+            assert_eq!(
+                SidebarSurfaceMode::Solid.sidebar_background(sidebar, false),
+                sidebar
+            );
+            assert_eq!(
+                SidebarSurfaceMode::Solid.window_background(sidebar),
+                sidebar
+            );
+            assert_eq!(
+                SidebarSurfaceMode::Solid.sidebar_child_background(sidebar),
+                sidebar
             );
         }
     }
@@ -205,7 +270,7 @@ pub fn open_main_window(
             crate::routes::settings::whats_new::show_after_update(window, cx);
             diagnostics::event(Milestone::WindowRootCreated);
             cx.new(|cx| {
-                let background = sidebar_surface_mode.background(cx.theme().background);
+                let background = sidebar_surface_mode.window_background(cx.theme().background);
                 Root::new(frame, window, cx).bg(background)
             })
         },

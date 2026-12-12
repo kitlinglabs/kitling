@@ -45,7 +45,7 @@ fn empty_library() -> Result<(tempfile::TempDir, Coordinator), Box<dyn Error>> {
 fn backend(root: &Path) -> SqliteLibraryBackend {
     SqliteLibraryBackend::new(
         root.to_path_buf(),
-        HarnessEnvironment::for_home(root.join("home")),
+        installed_home_environment(root.join("home")),
     )
 }
 

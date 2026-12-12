@@ -10,7 +10,7 @@ use super::{
     usize_from_i64,
 };
 use crate::LibraryError;
-use domain::resource::SourceStatus;
+use domain::{harness::HarnessId, resource::SourceStatus};
 use engine::{
     queries::ResourcePageRequest,
     read_models::{MAX_PROJECT_SUMMARIES, ProjectFolder, ProjectSummary},
@@ -22,6 +22,7 @@ impl LibraryStore {
     pub fn read_model(
         &mut self,
         awaited: &AwaitedDelivery,
+        active_harnesses: Option<&[HarnessId]>,
     ) -> Result<LibraryReadModel, LibraryError> {
         let _span = tracing::debug_span!("storage.read_model").entered();
         self.ensure_library_ready()?;
@@ -37,14 +38,14 @@ impl LibraryStore {
                 |row| row.get::<_, i64>(0),
             )
             .context("count listed resources")?;
-        let installed_target_count = installed_target_count(&self.connection)?;
+        let installed_target_count = installed_target_count(&self.connection, active_harnesses)?;
         let recovery_operations = self
             .operations(Some(OperationLedgerState::RecoveryRequired))?
             .into_iter()
             .take(MAX_RECOVERY_SUMMARIES)
             .map(RecoveryOperationSummary::from)
             .collect::<Vec<_>>();
-        let attention = self.counted_attention(awaited)?;
+        let attention = self.counted_attention(awaited, active_harnesses)?;
         let projects = self.project_summaries()?;
         let global_instructions = self.global_instruction_entries()?;
         let running_operations = running_operations(&self.connection, MAX_RECOVERY_SUMMARIES)?;
@@ -68,16 +69,23 @@ impl LibraryStore {
     pub fn attention(
         &mut self,
         awaited: &AwaitedDelivery,
+        active_harnesses: Option<&[HarnessId]>,
     ) -> Result<LibraryAttention, LibraryError> {
         self.ensure_library_ready()?;
-        self.counted_attention(awaited)
+        self.counted_attention(awaited, active_harnesses)
     }
 
     fn counted_attention(
         &self,
         awaited: &AwaitedDelivery,
+        active_harnesses: Option<&[HarnessId]>,
     ) -> Result<LibraryAttention, LibraryError> {
-        let mut attention = installation_attention(&self.connection, awaited, MAX_ATTENTION_NAMES)?;
+        let mut attention = installation_attention(
+            &self.connection,
+            awaited,
+            active_harnesses,
+            MAX_ATTENTION_NAMES,
+        )?;
         attention.count = attention.count.saturating_add(operation_count(
             &self.connection,
             OperationLedgerState::RecoveryRequired,
@@ -185,7 +193,8 @@ impl LibraryStore {
     pub fn indexed_resource_page(
         &mut self,
         request: &ResourcePageRequest,
+        active_harnesses: Option<&[HarnessId]>,
     ) -> Result<LibraryResourcePage, LibraryError> {
-        resource_index::read(self, request)
+        resource_index::read(self, request, active_harnesses)
     }
 }

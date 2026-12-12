@@ -217,7 +217,9 @@ fn context_first_library_keeps_resource_reads_and_reopen_available()
     let (root, mut store, collection) = context_collection_fixture()?;
     assert!(!store.is_uninitialized()?);
     assert_eq!(
-        store.read_model(&AwaitedDelivery::Nothing)?.resource_count,
+        store
+            .read_model(&AwaitedDelivery::Nothing, None)?
+            .resource_count,
         0
     );
     assert!(store.authoritative_snapshot()?.resources.is_empty());
@@ -239,7 +241,7 @@ fn context_first_library_keeps_resource_reads_and_reopen_available()
     let mut reopened = LibraryStore::open(root.path())?;
     assert_eq!(
         reopened
-            .read_model(&AwaitedDelivery::Nothing)?
+            .read_model(&AwaitedDelivery::Nothing, None)?
             .resource_count,
         0
     );
@@ -398,7 +400,9 @@ fn prompt_first_library_keeps_resource_reads_available() -> Result<(), Box<dyn s
     })?;
     assert!(!store.is_uninitialized()?);
     assert_eq!(
-        store.read_model(&AwaitedDelivery::Nothing)?.resource_count,
+        store
+            .read_model(&AwaitedDelivery::Nothing, None)?
+            .resource_count,
         0
     );
     assert!(store.authoritative_snapshot()?.resources.is_empty());

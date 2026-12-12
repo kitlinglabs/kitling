@@ -55,13 +55,17 @@ pub fn transport(
     prompt: &str,
     workspace: &Path,
     skill: Option<SkillUnderTest>,
+    model: Option<&str>,
 ) -> Box<dyn TrialTransport> {
     let sink = EventSink::new(workspace, skill);
     match spec {
         HeadlessTransport::Print { format, .. } => Box::new(PrintParser::new(*format, sink)),
-        HeadlessTransport::Acp { auth_method } => {
-            Box::new(AcpClient::new(prompt, auth_method.clone(), sink))
-        }
+        HeadlessTransport::Acp { auth_method } => Box::new(AcpClient::new(
+            prompt,
+            auth_method.clone(),
+            model.map(str::to_owned),
+            sink,
+        )),
     }
 }
 
@@ -78,6 +82,7 @@ mod tests {
             "p",
             workspace,
             None,
+            None,
         );
         assert!(acp.start()[0].contains("\"initialize\""));
         let mut print = transport(
@@ -87,6 +92,7 @@ mod tests {
             },
             "p",
             workspace,
+            None,
             None,
         );
         assert!(print.start().is_empty());

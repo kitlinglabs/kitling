@@ -39,7 +39,7 @@ pub(super) fn fixture() -> Result<Fixture, Box<dyn Error>> {
     fs::create_dir_all(home.path().join(".cursor"))?;
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),

@@ -16,6 +16,44 @@ pub const EVALS_ICON_PATH: &str = "ui/flask-conical.svg";
 pub const PAUSE_ICON_PATH: &str = "ui/pause.svg";
 pub const QUEUED_ICON_PATH: &str = "ui/clock.svg";
 
+/// Vibrancy-safe secondary ink for sidebar metadata, counts, and muted rows.
+///
+/// Translucent `sidebar_foreground` blends cleanly over native macOS glass and holds WCAG AA
+/// contrast when bright or dark windows sit behind the sidebar.
+pub fn sidebar_muted_foreground(cx: &App) -> Hsla {
+    cx.theme().sidebar_foreground.opacity(0.72)
+}
+
+/// Subtle `1px` specular rim for the active sidebar pill so selection holds its edge across
+/// uneven behind-window layers.
+pub fn sidebar_active_pill_border(cx: &App) -> Hsla {
+    cx.theme()
+        .sidebar_foreground
+        .opacity(if cx.theme().mode.is_dark() {
+            0.16
+        } else {
+            0.10
+        })
+}
+
+/// Builds a [`SidebarMenuItem`] with a constant `1px` border box (transparent at rest,
+/// specular rim when active) so selection carries crisp definition with zero layout shift.
+pub fn sidebar_menu_item(
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> SidebarMenuItem {
+    let border = if active {
+        sidebar_active_pill_border(cx)
+    } else {
+        gpui::transparent_black()
+    };
+    SidebarMenuItem::new(label)
+        .active(active)
+        .border_1()
+        .border_color(border)
+}
+
 pub fn sidebar_section(
     name: impl Into<SharedString>,
     items: impl IntoIterator<Item = SidebarMenuItem>,
@@ -36,7 +74,7 @@ pub fn sidebar_divided_section(
             .mt_2()
             .pt_2()
             .border_t_1()
-            .border_color(cx.theme().sidebar_border)
+            .border_color(cx.theme().sidebar_border.opacity(0.75))
             .children(items),
     )
 }

@@ -13,7 +13,7 @@ fn delivered_skills() -> Result<DeliveredSkills, Box<dyn Error>> {
     for root in [".cursor", ".config/opencode", ".pi"] {
         fs::create_dir_all(home.path().join(root))?;
     }
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resources = ["First off", "Second off"]
         .into_iter()
         .map(|name| {
@@ -57,7 +57,7 @@ fn turn_off(
     resource_ids: &[ResourceId],
     point: Option<FailurePoint>,
 ) -> Result<Vec<TurnedOffResource>, Box<dyn Error>> {
-    let backend = SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home));
+    let backend = SqliteLibraryBackend::new(library, installed_home_environment(home));
     if let Some(point) = point {
         backend.inject_failure(point);
     }
@@ -150,7 +150,7 @@ fn a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable() -> Result<(
     let stopped = removals_in(library.path(), OperationLedgerState::RecoveryRequired)?;
     assert_eq!(stopped.len(), copies);
     let reopened =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     for removal in &stopped {
         assert_eq!(
             reopened.inspect_operation(removal)?.recommendation,
@@ -175,7 +175,7 @@ fn a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable() -> Result<(
     let stopped = removals_in(library.path(), OperationLedgerState::RecoveryRequired)?;
     assert_eq!(stopped.len(), copies);
     let reopened =
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     for removal in &stopped {
         assert_eq!(
             reopened.inspect_operation(removal)?.recommendation,

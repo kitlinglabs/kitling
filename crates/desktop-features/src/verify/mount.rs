@@ -296,7 +296,7 @@ pub fn app_root(
     // As a window the app opens: the first since an update shows What's new.
     crate::routes::settings::whats_new::show_after_update(window, cx);
     let root = cx.new(|cx| {
-        let background = SidebarSurfaceMode::Solid.background(cx.theme().background);
+        let background = SidebarSurfaceMode::Solid.window_background(cx.theme().background);
         Root::new(frame, window, cx).bg(background)
     });
     (root, shell, catalog.and(shown))
@@ -313,7 +313,7 @@ pub fn wrap_shell(
     crate::shell::editor_lifecycle::register_window(&shell, window, cx);
     let frame = cx.new(|cx| AppFrame::new(shell, cx));
     cx.new(|cx| {
-        let background = SidebarSurfaceMode::Solid.background(cx.theme().background);
+        let background = SidebarSurfaceMode::Solid.window_background(cx.theme().background);
         Root::new(frame, window, cx).bg(background)
     })
 }

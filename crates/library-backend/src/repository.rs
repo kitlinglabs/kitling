@@ -222,7 +222,10 @@ impl SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
 
-        let indexed_page = self.with_index_store(|store| store.indexed_resource_page(request))?;
+        let active_harnesses = self.active_harnesses();
+        let indexed_page = self.with_index_store(|store| {
+            store.indexed_resource_page(request, Some(&active_harnesses))
+        })?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
@@ -230,8 +233,7 @@ impl SqliteLibraryBackend {
             self.with_index_store(|store| store.activity_observer_statuses())?;
         let usage_catalog = NativeUsageEvidenceGateway::for_harnesses(
             self.harness_environment.clone(),
-            self.harness_configuration
-                .active_harnesses(&self.harness_environment),
+            active_harnesses.clone(),
         )
         .source_catalog();
         let harness_lens = request
@@ -266,7 +268,10 @@ impl SqliteLibraryBackend {
                         resource.kind,
                         &resource.bundle_digest,
                         upstream.as_ref(),
-                    );
+                    )
+                    .into_iter()
+                    .filter(|harness| active_harnesses.contains(harness))
+                    .collect();
                 }
                 Ok(())
             })?;

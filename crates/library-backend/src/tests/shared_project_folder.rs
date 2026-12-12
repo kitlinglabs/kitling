@@ -29,7 +29,7 @@ fn shared_folder(name: &str) -> Result<SharedFolder, Box<dyn Error>> {
     std::os::unix::fs::symlink("../.agents/skills", project.path().join(".claude/skills"))?;
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Library seed", "# Seed\n"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         library.path(),
         environment.clone(),

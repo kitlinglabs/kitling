@@ -21,7 +21,7 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let generation = coordinator.current_generation()?;
     let result = coordinator.execute(LibraryCommand::Mutate {
@@ -162,7 +162,7 @@ fn project_mutation_publishes_bounded_catalogue_entry_and_refresh_tracks_availab
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let result = coordinator.mutate(LibraryMutation::AddProject {
         input: domain::inputs::AddProjectInput {
@@ -230,7 +230,7 @@ fn library_file_commands_cross_the_typed_engine_boundary() -> Result<(), Box<dyn
     let coordinator = |root: &Path| {
         test_coordinator(SqliteLibraryBackend::new(
             root.to_path_buf(),
-            HarnessEnvironment::for_home(parent.path().join("home")),
+            installed_home_environment(parent.path().join("home")),
         ))
     };
     let exporting = coordinator(&source);
@@ -301,7 +301,7 @@ fn resource_page_filters_and_bounds_lightweight_entries() -> Result<(), Box<dyn 
 
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let result = coordinator.execute(LibraryCommand::ReadResourcePage {
         generation: coordinator.current_generation()?,
@@ -334,7 +334,7 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
 
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let result = coordinator.execute(LibraryCommand::ReadResource {
         generation: coordinator.current_generation()?,
@@ -370,7 +370,7 @@ fn a_tag_change_is_one_operation_and_makes_no_version() -> Result<(), Box<dyn Er
     let third = authoring.create_resource(root.path(), skill_input("Third", "# Third"))?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let change = |change: TagChange| -> Result<_, Box<dyn Error>> {
         let result = coordinator.mutate(LibraryMutation::ChangeTags { change })?;

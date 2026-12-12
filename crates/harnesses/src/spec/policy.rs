@@ -172,6 +172,59 @@ impl HarnessSpec {
             .is_some_and(Path::is_dir)
     }
 
+    /// Whether this harness is actually installed on this Mac (pure `stat` checks; never runs a
+    /// binary).
+    ///
+    /// Specs with no `[detect]` signals (user-defined custom harnesses) fall back to checking
+    /// whether their primary `config` root directory exists. An explicit config environment
+    /// override (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …) pointing at an existing directory also
+    /// counts as installed.
+    #[must_use]
+    pub(crate) fn is_installed(&self, environment: &HarnessEnvironment) -> bool {
+        if self.detect.is_empty() {
+            return self.user_configuration_exists(environment);
+        }
+        if environment.has_explicit_configuration_root(&self.id)
+            && self.user_configuration_exists(environment)
+        {
+            return true;
+        }
+        self.detect
+            .commands
+            .iter()
+            .any(|command| environment.has_installed_command(command))
+            || self
+                .detect
+                .apps
+                .iter()
+                .any(|app| environment.has_installed_app(app))
+            || self
+                .detect
+                .extensions
+                .iter()
+                .any(|prefix| environment.has_installed_extension(prefix))
+    }
+
+    /// Filesystem paths whose appearance or removal can change whether this harness is detected
+    /// or ready for delivery.
+    #[must_use]
+    pub(crate) fn detection_watch_roots(&self, environment: &HarnessEnvironment) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        if let Some(config) = self.configuration_root(environment) {
+            roots.push(config.to_path_buf());
+        }
+        for command in &self.detect.commands {
+            roots.extend(environment.command_watch_paths(command));
+        }
+        for app in &self.detect.apps {
+            roots.extend(environment.app_watch_paths(app));
+        }
+        if !self.detect.extensions.is_empty() {
+            roots.extend(environment.extension_watch_dirs());
+        }
+        roots
+    }
+
     fn resolve_root_refs(
         &self,
         environment: &HarnessEnvironment,

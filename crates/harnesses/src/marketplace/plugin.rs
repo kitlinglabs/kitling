@@ -14,18 +14,22 @@ pub const HARNESS_PLUGIN_MANIFESTS: [&str; 3] = [
     ".cursor-plugin/plugin.json",
 ];
 
-pub(crate) const PLUGIN_MANIFESTS: [&str; 4] = [
+pub(crate) const PLUGIN_MANIFESTS: [&str; 6] = [
     HARNESS_PLUGIN_MANIFESTS[0],
     HARNESS_PLUGIN_MANIFESTS[1],
     HARNESS_PLUGIN_MANIFESTS[2],
+    ".antigravity-plugin/plugin.json",
+    ".gemini-plugin/plugin.json",
     "plugin.json",
 ];
 
 /// Folders of a plugin that hold its components, never part of a plugin that is one root skill.
-const COMPONENT_FOLDERS: [&str; 9] = [
+const COMPONENT_FOLDERS: [&str; 11] = [
     ".claude-plugin",
     ".codex-plugin",
     ".cursor-plugin",
+    ".antigravity-plugin",
+    ".gemini-plugin",
     ".agents/plugins",
     "hooks",
     "commands",

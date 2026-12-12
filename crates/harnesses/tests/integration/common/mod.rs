@@ -93,6 +93,7 @@ pub fn native_root_name(harness: HarnessId) -> &'static str {
         HarnessId::Cline => ".cline",
         HarnessId::Kiro => ".kiro",
         HarnessId::Amp => ".config/amp",
+        HarnessId::Antigravity => ".gemini/config",
         HarnessId::Custom(_) => panic!("built-in fixtures only"),
     }
 }

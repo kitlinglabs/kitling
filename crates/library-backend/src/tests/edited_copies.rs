@@ -40,7 +40,7 @@ fn backend(
     agent_writes: &Arc<AtomicBool>,
 ) -> SqliteLibraryBackend {
     let (clock, agent_writes) = (Arc::clone(clock), Arc::clone(agent_writes));
-    SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home))
+    SqliteLibraryBackend::new(library, installed_home_environment(home))
         .with_trash_folder(home.join("Trash"))
         .with_edit_flow(
             EditFlow::default()

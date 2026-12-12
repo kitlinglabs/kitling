@@ -378,14 +378,21 @@ impl SqliteLibraryBackend {
         self
     }
 
+    pub(crate) fn active_harnesses(&self) -> Vec<domain::harness::HarnessId> {
+        self.harness_configuration
+            .active_harnesses(&self.harness_environment)
+    }
+
     pub fn attention(&self) -> Result<LibraryAttention, SqliteLibraryBackendError> {
         let awaited = self.awaited_delivery.current();
-        self.with_index_store(|store| store.attention(&awaited))
+        let active = self.active_harnesses();
+        self.with_index_store(|store| store.attention(&awaited, Some(&active)))
     }
 
     fn indexed_read_model(&self) -> Result<LibraryReadModel, SqliteLibraryBackendError> {
         let awaited = self.awaited_delivery.current();
-        self.with_index_store(|store| store.read_model(&awaited))
+        let active = self.active_harnesses();
+        self.with_index_store(|store| store.read_model(&awaited, Some(&active)))
     }
 
     /// Moves the copies that changed in a harness and that the person deletes anyway into

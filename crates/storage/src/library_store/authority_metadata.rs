@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{LibraryError, LibraryMetadataSummary, LibraryResourceSummary};
 use domain::{
+    harness::HarnessId,
     installation::InstallationStatus,
     library::LibrarySnapshot,
     lineage::{RevisionProvenance, RevisionSource},
@@ -100,16 +101,37 @@ pub(super) fn authority_status_counts(
         )
         .context("count authoritative attention rows")?;
     Ok((
-        installed_target_count(connection)?,
+        installed_target_count(connection, None)?,
         usize_from_i64(not_in_sync, "authoritative attention count")?,
     ))
 }
 
-pub(super) fn installed_target_count(connection: &Connection) -> Result<usize, LibraryError> {
+pub(super) fn active_harnesses_json(
+    active_harnesses: Option<&[HarnessId]>,
+) -> Result<Option<String>, LibraryError> {
+    let Some(harnesses) = active_harnesses else {
+        return Ok(None);
+    };
+    let wires: Vec<&str> = harnesses
+        .iter()
+        .map(|harness| harness.wire_value())
+        .collect();
+    serde_json::to_string(&wires).map(Some).map_err(|source| {
+        LibraryError::Invalid(format!("could not encode active harnesses: {source}"))
+    })
+}
+
+pub(super) fn installed_target_count(
+    connection: &Connection,
+    active_harnesses: Option<&[HarnessId]>,
+) -> Result<usize, LibraryError> {
+    let active = active_harnesses_json(active_harnesses)?;
     let installed = connection
         .query_row(
-            "SELECT COUNT(*) FROM installations WHERE status != 'not-installed'",
-            [],
+            "SELECT COUNT(*) FROM installations
+             WHERE status != 'not-installed'
+               AND (?1 IS NULL OR harness IN (SELECT value FROM json_each(?1)))",
+            params![active],
             |row| row.get::<_, i64>(0),
         )
         .context("count authoritative installations")?;
@@ -136,10 +158,13 @@ fn awaits_delivery(installation: &str, awaited: &str) -> String {
     )
 }
 
-fn needing_attention(awaited: &str) -> String {
+fn needing_attention(awaited: &str, active: &str) -> String {
     format!(
         "SELECT installation.resource_id FROM installations AS installation
-         WHERE installation.status != 'in-sync' AND NOT {}",
+         WHERE installation.status != 'in-sync'
+           AND ({active} IS NULL
+                OR installation.harness IN (SELECT value FROM json_each({active})))
+           AND NOT {}",
         awaits_delivery("installation", awaited)
     )
 }
@@ -147,17 +172,22 @@ fn needing_attention(awaited: &str) -> String {
 pub(super) fn installation_attention(
     connection: &Connection,
     awaited: &AwaitedDelivery,
+    active_harnesses: Option<&[HarnessId]>,
     limit: usize,
 ) -> Result<LibraryAttention, LibraryError> {
     let awaited = awaited_delivery_value(awaited)?;
+    let active = active_harnesses_json(active_harnesses)?;
     let (not_in_sync, awaiting) = connection
         .query_row(
             &format!(
                 "SELECT COUNT(*), COALESCE(SUM({}), 0)
-                 FROM installations AS installation WHERE installation.status != 'in-sync'",
+                 FROM installations AS installation
+                 WHERE installation.status != 'in-sync'
+                   AND (?2 IS NULL
+                        OR installation.harness IN (SELECT value FROM json_each(?2)))",
                 awaits_delivery("installation", "?1")
             ),
-            params![awaited],
+            params![awaited, active],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
         )
         .context("count installations needing attention")?;
@@ -165,9 +195,9 @@ pub(super) fn installation_attention(
         .query_row(
             &format!(
                 "SELECT COUNT(*) FROM resources WHERE id IN ({})",
-                needing_attention("?1")
+                needing_attention("?1", "?2")
             ),
-            params![awaited],
+            params![awaited, active],
             |row| row.get::<_, i64>(0),
         )
         .context("count resources needing attention")?;
@@ -175,10 +205,10 @@ pub(super) fn installation_attention(
         connection,
         &format!(
             "SELECT name FROM resources WHERE id IN ({})
-             ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ?2",
-            needing_attention("?1")
+             ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ?3",
+            needing_attention("?1", "?2")
         ),
-        params![awaited, i64::try_from(limit).unwrap_or(i64::MAX)],
+        params![awaited, active, i64::try_from(limit).unwrap_or(i64::MAX)],
         "query resources needing attention",
         |row| row.get(0),
     )?;

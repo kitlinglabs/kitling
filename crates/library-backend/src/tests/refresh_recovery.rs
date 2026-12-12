@@ -20,7 +20,7 @@ fn refresh_maps_current_schema_to_a_compact_read_model() -> Result<(), Box<dyn E
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let generation = coordinator.request_refresh()?;
     let result = coordinator.execute(LibraryCommand::Refresh { generation })?;
@@ -64,7 +64,7 @@ fn refresh_uses_indexed_metadata_without_hydrating_canonical_bundles() -> Result
 
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
     let generation = coordinator.request_refresh()?;
     let result = coordinator.execute(LibraryCommand::Refresh { generation })?;
@@ -107,7 +107,7 @@ fn injected_commit_phase_failures_preserve_recovery_attention_without_success()
         )?;
         let backend = SqliteLibraryBackend::new(
             root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
+            installed_home_environment(root.path().join("home")),
         );
         backend.inject_failure(failure_point);
         let coordinator = test_coordinator(backend);
@@ -156,7 +156,7 @@ fn injected_commit_phase_failures_preserve_recovery_attention_without_success()
 fn opening_another_backend_never_recovers_an_admitted_live_operation() -> Result<(), Box<dyn Error>>
 {
     let root = tempdir()?;
-    let environment = HarnessEnvironment::for_home(root.path().join("home"));
+    let environment = installed_home_environment(root.path().join("home"));
     let live = SqliteLibraryBackend::new(root.path(), environment.clone());
     let admission = live.admit_operation(
         "live-mutation",
@@ -169,7 +169,7 @@ fn opening_another_backend_never_recovers_an_admitted_live_operation() -> Result
     // A second backend (desktop prompt reads, a CLI) opens its own index while the first
     // mutation sits between `begin` and completion.
     let other = SqliteLibraryBackend::new(root.path(), environment.clone());
-    other.with_index_store(|store| store.read_model(&AwaitedDelivery::Nothing))?;
+    other.with_index_store(|store| store.read_model(&AwaitedDelivery::Nothing, None))?;
     let state = |backend: &SqliteLibraryBackend| {
         backend
             .with_index_store(|store| store.operation("live-mutation"))
@@ -192,7 +192,7 @@ fn refresh_does_not_recover_a_live_operation_in_another_backend_clone() -> Resul
     let root = tempdir()?;
     let backend = SqliteLibraryBackend::new(
         root.path(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     );
     backend.with_index_store(|store| {
         store.begin_operation("live-adoption", "adopt-native-resources", 1, "{}")?;
@@ -242,7 +242,7 @@ fn refresh_projects_recovery_attention_and_repeated_startup_is_stable() -> Resul
 
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         root.path().to_path_buf(),
-        HarnessEnvironment::for_home(root.path().join("home")),
+        installed_home_environment(root.path().join("home")),
     ));
 
     let refresh = |coordinator: &LibraryCoordinator<SqliteLibraryBackend>, generation| {
@@ -296,7 +296,7 @@ fn interrupted_row(
 }
 
 fn recovery_backend(root: &Path) -> SqliteLibraryBackend {
-    SqliteLibraryBackend::new(root, HarnessEnvironment::for_home(root.join("home")))
+    SqliteLibraryBackend::new(root, installed_home_environment(root.join("home")))
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn a_resource_missing_its_files_does_not_fail_the_resource_page() -> Result<(), 
     )?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path().to_path_buf(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     for name in ["Intact skill", "Emptied skill"] {
         coordinator.mutate(LibraryMutation::CreateResource {

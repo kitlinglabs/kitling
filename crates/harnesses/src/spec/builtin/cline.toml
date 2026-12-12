@@ -36,3 +36,7 @@ direct_child_skills = true
 [skill]
 paths = { user = "skills/{slug}", project = ".cline/skills/{slug}" }
 description_limit = 1024
+
+[detect]
+commands = ["cline"]
+extensions = ["saoudrizwan.claude-dev-"]

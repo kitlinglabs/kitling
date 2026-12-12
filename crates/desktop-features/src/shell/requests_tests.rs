@@ -35,6 +35,7 @@ impl Scratch {
         let library = TempLibrary::new()?;
         let home = tempfile::tempdir()?;
         std::fs::create_dir_all(home.path().join(".cursor"))?;
+        crate::test_harness::install_harness_stub(home.path(), "cursor-agent");
         let folders = tempfile::tempdir()?;
         let folder = folders.path().join("release-tools");
         std::fs::create_dir_all(folder.join("scripts"))?;

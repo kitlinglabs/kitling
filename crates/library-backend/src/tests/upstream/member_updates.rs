@@ -214,7 +214,7 @@ fn clocked_fixture()
     fs::create_dir_all(home.path().join(".cursor"))?;
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let clock = Arc::new(AtomicU64::new(0));
     let clock_reader = Arc::clone(&clock);
     let backend = SqliteLibraryBackend::new(library.path(), environment.clone()).with_edit_flow(

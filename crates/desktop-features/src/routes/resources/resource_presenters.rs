@@ -496,14 +496,18 @@ pub(crate) fn built_in_text(location: &ResourceLocation) -> String {
 
 /// Whether the exception line describes `fact`: a copy in its harness in the state it names.
 fn exception_names(exception: &DeliveryException, fact: &InstallationFact) -> bool {
-    let DeliveryException::NotYet(harness) = exception else {
-        return false;
+    let (harness, expected_status) = match exception {
+        DeliveryException::Outdated(harness) => (
+            *harness,
+            installation_status_label(InstallationStatus::Outdated),
+        ),
+        DeliveryException::Blocked(harness) => (
+            *harness,
+            installation_status_label(InstallationStatus::Blocked),
+        ),
+        DeliveryException::ChangedOutside { .. } => return false,
     };
-    let statuses = [
-        installation_status_label(InstallationStatus::Outdated),
-        installation_status_label(InstallationStatus::Blocked),
-    ];
-    fact.harness == *harness && fact.status.is_some_and(|status| statuses.contains(&status))
+    fact.harness == harness && fact.status == Some(expected_status)
 }
 
 pub(crate) const fn installation_status_label(status: InstallationStatus) -> &'static str {
@@ -531,13 +535,14 @@ pub(crate) const fn harness_resource_status_label(
     }
 }
 
-/// The one line the inspector shows when a Harness did not get the current version as it is.
-/// A normal, delivered save shows none. An edited copy is not one: it is a taken copy line.
+/// The one line the inspector shows when an active Harness did not get the current version as it
+/// is. A normal, delivered save shows none. An edited copy is not one: it is a taken copy line.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DeliveryException {
-    /// The Harness does not have the current version yet: delivery is pending, paused, or was
-    /// blocked.
-    NotYet(domain::harness::HarnessId),
+    /// The Harness already has an older copy on disk and does not have the current version yet.
+    Outdated(domain::harness::HarnessId),
+    /// Delivery to the Harness is blocked and needs review.
+    Blocked(domain::harness::HarnessId),
     /// The current version was adopted from an edit made outside Kitling, in this Harness's
     /// folder when it is known, `when` ago.
     ChangedOutside {
@@ -548,8 +553,8 @@ pub(crate) enum DeliveryException {
 
 /// The exception for `detail`, if any. `head_origin` is where the current version came from,
 /// whether it is the Resource's first version, and how long ago it was made. Copies that are
-/// behind come first, then an adopted outside edit. A first version came into Kitling, so it
-/// is never an outside change, whatever its origin.
+/// behind come first, then an adopted outside edit. A first version came into Kitling, so it is
+/// never an outside change, whatever its origin.
 pub(crate) fn delivery_exception(
     detail: &engine::read_models::ResourceDetail,
     head_origin: Option<(&domain::revision::RevisionOrigin, bool, Option<String>)>,
@@ -562,7 +567,10 @@ pub(crate) fn delivery_exception(
                 InstallationStatus::Outdated | InstallationStatus::Blocked
             )
     }) {
-        return Some(DeliveryException::NotYet(receipt.harness));
+        return Some(match receipt.status {
+            InstallationStatus::Outdated => DeliveryException::Outdated(receipt.harness),
+            _ => DeliveryException::Blocked(receipt.harness),
+        });
     }
     let (domain::revision::RevisionOrigin::AdoptedFromSource { path }, false, when) = head_origin?
     else {
@@ -611,7 +619,13 @@ pub(crate) fn delivery_exception_copy(
 ) -> (String, Option<&'static str>) {
     let name = |harness| runtime::harness_catalog::display_name(harness);
     match exception {
-        DeliveryException::NotYet(harness) => (format!("Not in {} yet", name(*harness)), None),
+        DeliveryException::Outdated(harness) => (
+            format!("Latest version not in {} yet", name(*harness)),
+            None,
+        ),
+        DeliveryException::Blocked(harness) => {
+            (format!("Needs review in {}", name(*harness)), None)
+        }
         DeliveryException::ChangedOutside { harness, when } => {
             let place = harness.map_or_else(
                 || "Changed outside Kitling".to_owned(),

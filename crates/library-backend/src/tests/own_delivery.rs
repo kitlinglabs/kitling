@@ -33,7 +33,7 @@ fn home_with_every_reader() -> Result<tempfile::TempDir, Box<dyn Error>> {
 fn fixture_in(home: tempfile::TempDir) -> Result<Fixture, Box<dyn Error>> {
     let library = tempdir()?;
     // Resolved, as a harness's paths are, so a link's target compares with its plugin folder.
-    let environment = HarnessEnvironment::for_home(&home.path().canonicalize()?);
+    let environment = installed_home_environment(&home.path().canonicalize()?);
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),

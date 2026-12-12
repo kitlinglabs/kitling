@@ -171,6 +171,7 @@ fn adopt_project_with_a_script(
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
     }
     std::fs::create_dir_all(home.join(".claude"))?;
+    crate::test_harness::install_harness_stub(home, "claude");
     let coordinator = engine::coordinator::LibraryCoordinator::new(
         engine::ids::LibraryId::from_u128(1),
         library_backend::SqliteLibraryBackend::new(
@@ -520,6 +521,9 @@ fn adding_a_clean_project_in_the_app_auto_syncs_without_review(cx: &mut gpui::Te
     for dir in [".claude", ".codex", ".cursor"] {
         std::fs::create_dir_all(home.join(dir)).unwrap_or_else(|error| panic!("{error}"));
     }
+    for command in ["claude", "codex", "cursor-agent"] {
+        crate::test_harness::install_harness_stub(&home, command);
+    }
     let project = root.path().join("ember");
     let skill = project.join(".claude/skills/ios-accessibility");
     std::fs::create_dir_all(&skill).unwrap_or_else(|error| panic!("{error}"));
@@ -592,6 +596,9 @@ fn adding_a_project_with_permissions_stays_untrusted_for_review(cx: &mut gpui::T
     let home = root.path().join("home");
     for dir in [".claude", ".codex", ".cursor"] {
         std::fs::create_dir_all(home.join(dir)).unwrap_or_else(|error| panic!("{error}"));
+    }
+    for command in ["claude", "codex", "cursor-agent"] {
+        crate::test_harness::install_harness_stub(&home, command);
     }
     let project = root.path().join("deploy-app");
     let skill = project.join(".claude/skills/deploy");
@@ -739,6 +746,9 @@ fn a_settle_during_an_auto_trust_read_reads_again(cx: &mut gpui::TestAppContext)
     let home = root.path().join("home");
     for dir in [".claude", ".codex", ".cursor"] {
         std::fs::create_dir_all(home.join(dir)).unwrap_or_else(|error| panic!("{error}"));
+    }
+    for command in ["claude", "codex", "cursor-agent"] {
+        crate::test_harness::install_harness_stub(&home, command);
     }
     // Added with nothing to sync, the Project has nothing to auto-trust and stops waiting.
     let project = root.path().join("deploy-app");

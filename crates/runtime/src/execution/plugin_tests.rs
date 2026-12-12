@@ -366,6 +366,7 @@ fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> Te
         [HarnessId::ClaudeCode, HarnessId::Cursor],
     ))?;
     std::fs::create_dir_all(fixture.home.join(".cursor"))?;
+    crate::test_support::install_test_harness_stub(&fixture.home, ".cursor")?;
     let cursor_copy = fixture.home.join(".cursor/skills/release-notes/SKILL.md");
     let refresh = || {
         assert!(fixture.harness.scheduler().enqueue_refresh());
@@ -415,6 +416,7 @@ fn amp_loads_claude_codes_plugin_even_off_until_a_placeholder_hides_it() -> Test
         [HarnessId::ClaudeCode, HarnessId::Amp],
     ))?;
     std::fs::create_dir_all(fixture.home.join(".config/amp"))?;
+    crate::test_support::install_test_harness_stub(&fixture.home, ".config/amp")?;
     fixture.install_plugin(SKILL)?;
     fixture.enable_plugin(false)?;
     fixture.observe();
@@ -461,6 +463,7 @@ fn a_cursor_marketplace_plugin_is_said_to_maybe_load_a_skill_of_the_name_and_cur
 -> TestResult {
     let fixture =
         PluginFixture::with_configuration(&HarnessConfiguration::new(true, [HarnessId::Cursor]))?;
+    crate::test_support::install_test_harness_stub(&fixture.home, ".cursor")?;
     let version = fixture
         .home
         .join(".cursor/plugins/cache/cursor-public/pstack/397c8660");
@@ -980,6 +983,7 @@ fn before_the_first_observation_nothing_is_delivered_to_plugin_harnesses() -> Te
     std::fs::create_dir_all(home.join(".claude"))?;
     std::fs::create_dir_all(home.join(".codex"))?;
     std::fs::create_dir_all(&library)?;
+    crate::test_support::install_test_harness_stubs_for_home(&home)?;
     let location = storage::library_location::resolve_library_location(&library)?;
     let runtime = LibraryRuntime::open(
         location,
@@ -1194,6 +1198,7 @@ fn a_failing_observation_is_retried_and_then_stops_deferring_delivery() -> TestR
     std::fs::create_dir_all(home.join(".claude"))?;
     std::fs::create_dir_all(home.join(".codex"))?;
     std::fs::create_dir_all(&library)?;
+    crate::test_support::install_test_harness_stubs_for_home(&home)?;
     let runtime = LibraryRuntime::open(
         storage::library_location::resolve_library_location(&library)?,
         linked_configuration(),

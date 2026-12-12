@@ -34,3 +34,7 @@ direct_child_skills = true
 [skill]
 paths = { user = "skills/{slug}", project = ".kiro/skills/{slug}" }
 description_limit = 1024
+
+[detect]
+commands = ["kiro", "kiro-cli"]
+apps = ["Kiro.app"]

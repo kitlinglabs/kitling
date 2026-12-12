@@ -16,7 +16,7 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         native_skill.join("SKILL.md"),
         "---\nname: review\ndescription: Review code\n---\n\n# Original\n",
     )?;
-    let environment = HarnessEnvironment::for_home(home.as_path());
+    let environment = installed_home_environment(home.as_path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),
@@ -105,7 +105,7 @@ fn restore_fixture() -> Result<RestoreFixture, Box<dyn Error>> {
     let home = tempdir()?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
-        HarnessEnvironment::for_home(home.path().join("home")),
+        installed_home_environment(home.path().join("home")),
     ));
     let created = coordinator.mutate(LibraryMutation::CreateResource {
         input: CreateResourceInput {
@@ -577,7 +577,7 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
     let library = tempdir()?;
     let home_dir = tempdir()?;
     let home = home_dir.path().canonicalize()?;
-    let environment = HarnessEnvironment::for_home(home.as_path());
+    let environment = installed_home_environment(home.as_path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),

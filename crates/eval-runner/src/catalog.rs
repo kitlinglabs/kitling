@@ -108,6 +108,7 @@ pub fn parse_catalog(
     match kind {
         ModelCatalogKind::ClaudeInitialize => parse_claude_initialize(stdout),
         ModelCatalogKind::CodexDebugModels => parse_codex_debug_models(stdout),
+        ModelCatalogKind::AgyModels => parse_agy_models(stdout),
     }
 }
 
@@ -187,6 +188,41 @@ fn parse_codex_debug_models(stdout: &str) -> Result<Vec<CatalogModel>, CatalogEr
         .collect();
     listed.sort_by_key(|(priority, _)| *priority);
     Ok(listed.into_iter().map(|(_, model)| model).collect())
+}
+
+fn parse_agy_models(stdout: &str) -> Result<Vec<CatalogModel>, CatalogError> {
+    let models: Vec<CatalogModel> = stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let (id, display_name) = trimmed.split_once('\t')?;
+            let id = id.trim();
+            if id.is_empty() {
+                return None;
+            }
+            let display_name = display_name.trim();
+            Some(CatalogModel {
+                id: id.to_owned(),
+                name: if display_name.is_empty() {
+                    id.to_owned()
+                } else {
+                    display_name.to_owned()
+                },
+                description: String::new(),
+                efforts: Some(Vec::new()),
+                default_effort: None,
+            })
+        })
+        .collect();
+    if models.is_empty() {
+        return Err(CatalogError::Unreadable(
+            "agy models printed no models".into(),
+        ));
+    }
+    Ok(models)
 }
 
 fn name(value: &Value, id: &str) -> String {
@@ -327,6 +363,31 @@ mod tests {
         );
         assert!(matches!(
             parse_catalog(ModelCatalogKind::CodexDebugModels, "not json"),
+            Err(CatalogError::Unreadable(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn agy_lists_tab_separated_models_in_order() -> Result<(), CatalogError> {
+        let stdout = "gemini-4-neon-high\tGemini 4 Neon (High)\n\
+                      gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+                      claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n";
+        let models = parse_catalog(ModelCatalogKind::AgyModels, stdout)?;
+        assert_eq!(models.len(), 3);
+        assert_eq!(
+            models[0],
+            CatalogModel {
+                id: "gemini-4-neon-high".to_owned(),
+                name: "Gemini 4 Neon (High)".to_owned(),
+                description: String::new(),
+                efforts: Some(Vec::new()),
+                default_effort: None,
+            }
+        );
+        assert_eq!(models[2].id, "claude-sonnet-5-5-medium");
+        assert!(matches!(
+            parse_catalog(ModelCatalogKind::AgyModels, "not tab separated\n"),
             Err(CatalogError::Unreadable(_))
         ));
         Ok(())

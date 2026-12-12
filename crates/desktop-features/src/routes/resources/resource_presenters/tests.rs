@@ -266,7 +266,7 @@ fn the_attention_lines_leave_out_only_what_another_line_names() {
     // The exception line names its own copy, not a Missing one in the same harness.
     let detail = detail_with_copies(&[], &[(Codex, InstallationStatus::Outdated)]);
     let exception = delivery_exception(&detail, None);
-    assert_eq!(exception, Some(DeliveryException::NotYet(Codex)));
+    assert_eq!(exception, Some(DeliveryException::Outdated(Codex)));
     let facts = installation_facts(&detail, None);
     assert!(attention_locations(&facts, &[], exception.as_ref()).is_empty());
     let mut missing = facts[0].clone();
@@ -446,11 +446,11 @@ fn delivery_exceptions_name_one_harness_that_did_not_get_the_current_version() {
     );
     assert_eq!(
         exception(&[], &[(Cursor, InstallationStatus::Outdated)]),
-        Some(DeliveryException::NotYet(Cursor))
+        Some(DeliveryException::Outdated(Cursor))
     );
     assert_eq!(
         exception(&[], &[(Cursor, InstallationStatus::Blocked)]),
-        Some(DeliveryException::NotYet(Cursor))
+        Some(DeliveryException::Blocked(Cursor))
     );
     assert_eq!(
         exception(
@@ -460,7 +460,7 @@ fn delivery_exceptions_name_one_harness_that_did_not_get_the_current_version() {
                 (Cursor, InstallationStatus::Outdated)
             ]
         ),
-        Some(DeliveryException::NotYet(Cursor))
+        Some(DeliveryException::Outdated(Cursor))
     );
     assert_eq!(
         exception(&[], &[(Codex, InstallationStatus::Modified)]),
@@ -498,7 +498,7 @@ fn an_adopted_head_names_the_harness_it_was_changed_in() {
                 &RevisionOrigin::EditedInKitling,
                 false,
                 Some("5m ago".into())
-            ))
+            )),
         ),
         None
     );
@@ -513,8 +513,12 @@ fn an_adopted_head_names_the_harness_it_was_changed_in() {
         )
     );
     assert_eq!(
-        delivery_exception_copy(&DeliveryException::NotYet(Codex)),
-        ("Not in Codex yet".to_owned(), None)
+        delivery_exception_copy(&DeliveryException::Outdated(Codex)),
+        ("Latest version not in Codex yet".to_owned(), None)
+    );
+    assert_eq!(
+        delivery_exception_copy(&DeliveryException::Blocked(Codex)),
+        ("Needs review in Codex".to_owned(), None)
     );
 }
 

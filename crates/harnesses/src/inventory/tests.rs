@@ -89,6 +89,7 @@ fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
         home.join(".config/opencode"),
         home.join(".dsh"),
         home.join(".pi/agent"),
+        home.join(".gemini/config"),
         project.join(".claude"),
     ] {
         fs::create_dir_all(path)?;
@@ -102,13 +103,13 @@ fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
     // folder of its own.
     assert_eq!(snapshot.targets.len(), 2 * HarnessId::BUILT_IN.len() - 1);
     assert_eq!(snapshot.harnesses.len(), HarnessId::BUILT_IN.len());
-    // Only the six whose folders exist; the skills-only ones are not on this Mac.
-    assert!(
-        snapshot
-            .harnesses
-            .iter()
-            .all(|summary| summary.available != summary.harness.is_skills_only())
-    );
+    // Every full harness's folder exists (and ~/.gemini/config creates ~/.gemini, Gemini's
+    // parent folder, without making Gemini count as installed); the other skills-only ones do not.
+    assert!(snapshot.harnesses.iter().all(|summary| {
+        summary.available
+            == (!summary.harness.is_skills_only() || summary.harness == HarnessId::Gemini)
+    }));
+    assert!(!environment.is_installed(HarnessId::Gemini));
     let Some(claude) = snapshot
         .harnesses
         .iter()

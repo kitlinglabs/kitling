@@ -4109,6 +4109,7 @@ fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
     let home = fixture.temp.path().join("home");
     let cache = home.join(".claude/plugins/cache/acme-plugins/release-tools/1.0.0");
     fs::create_dir_all(cache.join("skills/notes"))?;
+    crate::test_support::install_test_harness_stub(&home, ".claude")?;
     fs::write(cache.join("skills/notes/SKILL.md"), NOTES)?;
     fs::write(
         home.join(".claude/plugins/installed_plugins.json"),

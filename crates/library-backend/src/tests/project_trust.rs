@@ -76,7 +76,7 @@ fn project_fixture() -> Result<ProjectFixture, Box<dyn Error>> {
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
     ));
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
@@ -140,7 +140,7 @@ fn trust_as(
 fn project_needs_trust(fixture: &ProjectFixture) -> Result<bool, Box<dyn Error>> {
     let mut store = LibraryStore::open(fixture.library.path())?;
     Ok(store
-        .read_model(&AwaitedDelivery::Nothing)?
+        .read_model(&AwaitedDelivery::Nothing, None)?
         .projects
         .iter()
         .find(|project| project.id == fixture.project_id)
@@ -449,7 +449,7 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
     let mut snapshot = load_test_snapshot(fixture.library.path())?;
     apply_harness_inventory(
         &mut snapshot,
-        &HarnessEnvironment::for_home(fixture.home.path()),
+        &installed_home_environment(fixture.home.path()),
     );
     let resource = snapshot
         .resources
@@ -527,7 +527,7 @@ fn summary_reports_no_new_folders_when_active_harnesses_already_read_source_fold
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         library.path(),
-        HarnessEnvironment::for_home(home.path()),
+        installed_home_environment(home.path()),
         HarnessConfiguration::new(true, [HarnessId::ClaudeCode, HarnessId::Cursor]),
     ));
     let CommandResult::Mutation {

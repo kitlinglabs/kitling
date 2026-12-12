@@ -37,7 +37,7 @@ fn harness_instructions_keep_scope_and_identity_after_edit_and_reload()
         Some(domain::harness::HarnessId::Codex)
     );
     let mut store = LibraryStore::open(root.path())?;
-    let model = store.read_model(&AwaitedDelivery::Nothing)?;
+    let model = store.read_model(&AwaitedDelivery::Nothing, None)?;
     let codex_entry = model
         .global_instructions
         .iter()

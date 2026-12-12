@@ -191,3 +191,7 @@ helper_args = ["-p", "--output-format", "json", "--setting-sources", "project", 
 # refused). The plugin cache is keyed on `version` (`cache/<marketplace>/<plugin>/<version>/`),
 # so `plugin update` picks up new files only when `version` is raised: Kitling raises it on
 # every publish.
+
+[detect]
+commands = ["claude"]
+apps = ["Claude.app"]

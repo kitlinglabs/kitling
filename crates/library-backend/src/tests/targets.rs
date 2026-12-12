@@ -24,7 +24,7 @@ fn registered_project_source_removal_root_is_accepted() -> Result<(), Box<dyn Er
         )
     };
     let roots = native_source_removal_roots(
-        &HarnessEnvironment::for_home(fixture.path().join("home")),
+        &installed_home_environment(fixture.path().join("home")),
         &projects,
         &source,
     );
@@ -55,7 +55,7 @@ fn project_source_removal_root_fails_closed_when_ownership_or_location_mismatche
             &artifact_root.to_string_lossy(),
         )
     };
-    let environment = HarnessEnvironment::for_home(fixture.path().join("home"));
+    let environment = installed_home_environment(fixture.path().join("home"));
     let roots = native_source_removal_roots(&environment, &projects, &source);
     assert_eq!(roots, [] as [std::path::PathBuf; 0]);
     assert!(!source_location_is_allowed(&source, &artifact_root, &roots));
@@ -73,7 +73,7 @@ fn project_source_removal_root_fails_closed_when_ownership_or_location_mismatche
 fn target_context_rejects_an_unavailable_target() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let resource = ResourceAuthoring::default().create_resource(
         library.path(),
         skill_input("Unavailable target resource", "# Unavailable\n"),
@@ -110,7 +110,7 @@ fn target_preview_loads_files_when_source_matches_the_exact_artifact_location()
 -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let cursor_root = home.path().join(".cursor");
     fs::create_dir_all(&cursor_root)?;
     let resource = ResourceAuthoring::default().create_resource(

@@ -36,7 +36,7 @@ impl CopyFixture {
         let copy = home.path().join(copy);
         fs::create_dir_all(&copy)?;
         fs::write(copy.join("SKILL.md"), content)?;
-        let environment = HarnessEnvironment::for_home(home.path());
+        let environment = installed_home_environment(home.path());
         let coordinator = test_coordinator(SqliteLibraryBackend::new(
             library.path(),
             environment.clone(),
@@ -525,7 +525,7 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     fs::create_dir_all(&commands)?;
     fs::write(commands.join("fix-lint.md"), USER_COMMAND)?;
     fs::write(commands.join("other.md"), "Another command.\n")?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     let (_, result) = coordinator.observe_sources()?;
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
@@ -656,7 +656,7 @@ fn command_and_skill_of_one_name(skill: &str) -> Result<ClaudeLibrary, Box<dyn E
             )
         },
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
         library.path(),
         environment.clone(),
@@ -861,7 +861,7 @@ fn adopt_fix_lint_copies(
             "---\ndescription: {FIX_LINT_DESCRIPTION}\ndisable-model-invocation: true\n---\n\n{FIX_LINT_BODY}"
         ),
     )?;
-    let environment = HarnessEnvironment::for_home(home.path());
+    let environment = installed_home_environment(home.path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     let (_, result) = coordinator.observe_sources()?;
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
