@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::busy_backoff::{BusyRetry, is_busy};
+use crate::busy_backoff::BusyRetry;
 use crate::features::collection_route::{
     AuthoredNoun, PaneLayout, StackedPane, authoring_completion_message,
 };
@@ -21,6 +21,7 @@ use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
 use crate::routes::paged_query_collection::{PageUpdate, PagedQueryCollection};
+use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resource_editor::controller::confirm_discard_changes;
 use desktop_app::agent_setup::McpClient;
 use desktop_app::content_authoring::{AuthoringCompletion, ContextAuthoringSession};
@@ -196,14 +197,13 @@ impl ContextView {
         snapshot: QuerySnapshot<Arc<ContextCollection>>,
         cx: &mut Context<Self>,
     ) {
-        if snapshot.needs_read() {
-            self.read_detail(id, handle, cx);
-        }
-        match snapshot {
-            QuerySnapshot::Failed { error, .. } => {
-                if is_busy(&error) {
-                    self.detail_busy(id, cx);
-                } else if matches!(error.failure_class(), FailureClass::NotFound)
+        let shown = match observe(snapshot) {
+            Observed::Busy { .. } => {
+                self.detail_busy(id, cx);
+                None
+            }
+            Observed::Failed { error, .. } => {
+                if matches!(error.failure_class(), FailureClass::NotFound)
                     && self.pending_edits_message().is_none()
                 {
                     // Deleted elsewhere, so this page never saw it go: it closes as a
@@ -214,21 +214,19 @@ impl ContextView {
                     tracing::warn!(%error, "the chosen Context could not be read");
                     self.fail_detail();
                 }
+                None
             }
-            QuerySnapshot::Ready(detail)
-            | QuerySnapshot::Loading {
-                retained: Some(detail),
+            Observed::Ready(detail) => Some(detail),
+            Observed::Waiting(retained) => retained,
+            Observed::NeedsRead(retained) => {
+                self.read_detail(id, handle, cx);
+                retained
             }
-            | QuerySnapshot::Stale {
-                retained: Some(detail),
-            } => {
-                self.detail_failure = None;
-                self.detail_busy.reset();
-                self.set_detail(Some(detail));
-            }
-            QuerySnapshot::Unrequested
-            | QuerySnapshot::Loading { retained: None }
-            | QuerySnapshot::Stale { retained: None } => {}
+        };
+        if let Some(detail) = shown {
+            self.detail_failure = None;
+            self.detail_busy.reset();
+            self.set_detail(Some(detail));
         }
         cx.notify();
     }
@@ -240,42 +238,38 @@ impl ContextView {
         snapshot: QuerySnapshot<Arc<RenderedContext>>,
         cx: &mut Context<Self>,
     ) {
-        if snapshot.needs_read() && !handle.request_context_render(id.to_owned()) {
-            self.copy_busy_or_fail(cx);
-        }
-        match snapshot {
-            QuerySnapshot::Failed { retained, error } => {
-                // A copy whose render failed ends here, so no later render copies unasked.
+        let shown = match observe(snapshot) {
+            // A copy whose render failed ends here, so no later render copies unasked.
+            Observed::Busy { retained, .. } => {
                 if self.pending_copy {
-                    if is_busy(&error) {
-                        self.copy_busy_or_fail(cx);
-                    } else {
-                        tracing::warn!(%error, "the Context could not be rendered to copy");
-                        self.fail_copy(cx);
-                    }
+                    self.copy_busy_or_fail(cx);
                 }
-                if let Some(rendered) = retained {
-                    self.set_rendered(Some(rendered));
-                }
+                retained
             }
-            QuerySnapshot::Ready(rendered) => {
+            Observed::Failed { retained, error } => {
+                if self.pending_copy {
+                    tracing::warn!(%error, "the Context could not be rendered to copy");
+                    self.fail_copy(cx);
+                }
+                retained
+            }
+            Observed::Ready(rendered) => {
                 if self.pending_copy {
                     self.pending_copy = false;
                     self.copy_text(rendered.text.clone(), Some(Copied::Context), cx);
                 }
-                self.set_rendered(Some(rendered));
+                Some(rendered)
             }
-            QuerySnapshot::Loading {
-                retained: Some(rendered),
+            Observed::Waiting(retained) => retained,
+            Observed::NeedsRead(retained) => {
+                if !handle.request_context_render(id.to_owned()) {
+                    self.copy_busy_or_fail(cx);
+                }
+                retained
             }
-            | QuerySnapshot::Stale {
-                retained: Some(rendered),
-            } => {
-                self.set_rendered(Some(rendered));
-            }
-            QuerySnapshot::Unrequested
-            | QuerySnapshot::Loading { retained: None }
-            | QuerySnapshot::Stale { retained: None } => {}
+        };
+        if let Some(rendered) = shown {
+            self.set_rendered(Some(rendered));
         }
         cx.notify();
     }
@@ -287,24 +281,22 @@ impl ContextView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match snapshot {
-            QuerySnapshot::Failed { error, .. } => {
-                if is_busy(&error) {
-                    self.document_busy(id, cx);
-                } else {
-                    tracing::warn!(%error, "the chosen note could not be read");
-                    self.fail_document(id);
-                }
+        match observe(snapshot) {
+            Observed::Busy { .. } => {
+                self.document_busy(id, cx);
                 cx.notify();
             }
-            QuerySnapshot::Ready(document) => {
+            Observed::Failed { error, .. } => {
+                tracing::warn!(%error, "the chosen note could not be read");
+                self.fail_document(id);
+                cx.notify();
+            }
+            Observed::Ready(document) => {
                 self.accept_document(Arc::unwrap_or_clone(document), window, cx);
                 cx.notify();
             }
-            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
-                self.read_document(id, cx);
-            }
-            QuerySnapshot::Loading { .. } => {}
+            Observed::NeedsRead(_) => self.read_document(id, cx),
+            Observed::Waiting(_) => {}
         }
     }
 
@@ -1033,7 +1025,7 @@ impl ContextView {
         .detach();
     }
 
-    pub(crate) fn create_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn create_collection(&mut self, window: &Window, cx: &mut Context<Self>) {
         let project_id = match &self.workspace {
             WorkspaceSelection::GlobalVault => None,
             WorkspaceSelection::Project(id) => Some(id.clone()),
@@ -1047,7 +1039,7 @@ impl ContextView {
         });
     }
 
-    pub(crate) fn create_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn create_document(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(collection_id) = self.selected_collection_id.clone() else {
             return;
         };
@@ -1059,7 +1051,7 @@ impl ContextView {
         });
     }
 
-    fn rename_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn rename_collection(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(collection) = self.detail.clone() else {
             return;
         };
@@ -1075,7 +1067,7 @@ impl ContextView {
         });
     }
 
-    fn edit_description(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn edit_description(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(collection) = self.detail.clone() else {
             return;
         };
@@ -1098,7 +1090,7 @@ impl ContextView {
         );
     }
 
-    fn rename_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn rename_document(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(document) = self.authoring.baseline().cloned() else {
             return;
         };

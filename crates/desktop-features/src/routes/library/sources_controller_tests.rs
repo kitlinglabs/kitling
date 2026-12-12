@@ -3,7 +3,53 @@ use crate::routes::library::source_folder::SourceTarget;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, dialog_layers, open_library, settle_library};
 use domain::identifiers::ResourceId;
-use gpui::{Entity, VisualTestContext};
+use gpui::{AppContext as _, Entity, VisualTestContext};
+
+/// The repository field is typed into inside the sheet: focused there, it has the caret and
+/// says so.
+#[gpui::test]
+fn add_from_gits_fields_have_the_caret_in_the_sheet(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.open_add_from_git(window, cx));
+    });
+    settle_library(cx);
+    let fields = view.read_with(cx, |view, cx| {
+        view.library
+            .read(cx)
+            .add_from_git_view
+            .clone()
+            .unwrap_or_else(|| panic!("Add from Git did not open"))
+    });
+    let url = fields.read_with(cx, |fields, _| fields.url_input().clone());
+    let sheet = crate::test_harness::topmost_sheet(cx)
+        .unwrap_or_else(|| panic!("the Add from Git sheet is open"));
+    let focus = |handle: gpui::FocusHandle, cx: &mut VisualTestContext| {
+        cx.cx
+            .update_window(sheet, |_, window, cx| handle.focus(window, cx))
+            .unwrap_or_else(|error| panic!("move focus in the sheet: {error}"));
+        crate::test_harness::settle(cx);
+    };
+    // Away from the field, then back into it, as Tab does.
+    focus(fields.read_with(cx, gpui::Focusable::focus_handle), cx);
+    let focused = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&focused);
+    cx.update(|_, cx| {
+        cx.subscribe(&url, move |_, event, _| {
+            if matches!(event, gpui_component::input::InputEvent::Focus) {
+                seen.set(true);
+            }
+        })
+        .detach();
+    });
+    focus(url.read_with(cx, gpui::Focusable::focus_handle), cx);
+    assert!(
+        focused.get(),
+        "the repository field never took focus in the sheet"
+    );
+}
 
 /// A fetch in flight at a switch is cancelled with its sheet. Its answer lands while the same
 /// sheet, reopened in the new Library, gets other files, and must not end that fetch.

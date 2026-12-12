@@ -2,7 +2,7 @@ use super::super::super::project_trust::ProjectTrustPhase;
 use super::TrustProjectRef;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
-use gpui::{Entity, VisualTestContext};
+use gpui::{AppContext as _, Entity, VisualTestContext};
 
 fn ready_trust(
     cx: &mut gpui::TestAppContext,
@@ -315,13 +315,15 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
             library.reload_project_trust(project.clone(), window, cx);
         });
         view.switch_to_library(twin.path(), window, cx);
-        view.library
-            .read(cx)
-            .project_trust
-            .clone()
-            .update(cx, |sheet, cx| {
+        view.library.update(cx, |library, cx| {
+            library.project_trust.clone().update(cx, |sheet, cx| {
                 sheet.begin_loading(project.clone(), cx);
             });
+            // The new Library's review shows in its own sheet.
+            library
+                .open_project_trust_sheet(&project.name, window, cx)
+                .unwrap_or_else(|error| panic!("open the trust sheet: {error}"));
+        });
     });
     settle_library(cx);
 
@@ -373,7 +375,9 @@ fn an_old_grant_does_not_end_the_new_librarys_grant(cx: &mut gpui::TestAppContex
                 );
                 assert!(sheet.begin_trust(cx).is_some());
             });
-            library.open_project_trust_sheet(&project.name, window, cx);
+            library
+                .open_project_trust_sheet(&project.name, window, cx)
+                .unwrap_or_else(|error| panic!("open the trust sheet: {error}"));
         });
     });
     settle_library(cx);
@@ -636,10 +640,186 @@ fn adding_a_project_with_permissions_stays_untrusted_for_review(cx: &mut gpui::T
     assert!(summary.needs_trust);
     assert_eq!(
         crate::routes::library::project_page_header::ProjectBanner::of(&summary),
-        Some(crate::routes::library::project_page_header::ProjectBanner::NotCopied)
+        Some(crate::routes::library::project_page_header::ProjectBanner::NotSynced)
     );
     assert!(
         !project.join(".agents/skills").exists(),
         "flagged project skills stay withheld until reviewed"
+    );
+}
+
+struct Blank;
+
+impl gpui::Render for Blank {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::Empty
+    }
+}
+
+/// A sheet that cannot open leaves nothing loading behind it: the next review opens it.
+#[gpui::test]
+fn a_trust_sheet_that_could_not_open_does_not_hold_the_next(cx: &mut gpui::TestAppContext) {
+    let (_library, _root, view, cx) = ready_trust(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.dismiss_project_trust(window, cx));
+    });
+    settle_library(cx);
+    assert_eq!(phase(&view, cx), ProjectTrustPhase::Closed);
+
+    // A window still being built is not open yet: no sheet can attach to it.
+    let library = view.read_with(cx, |view, _| view.library.clone());
+    cx.cx.add_window(|window, cx| {
+        library.update(cx, |library, cx| library.review_project_trust(window, cx));
+        gpui_component::Root::new(cx.new(|_| Blank), window, cx)
+    });
+    settle_library(cx);
+    assert_eq!(phase(&view, cx), ProjectTrustPhase::Closed);
+
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.review_project_trust(window, cx));
+    });
+    settle_library(cx);
+    assert!(
+        matches!(phase(&view, cx), ProjectTrustPhase::Ready { .. }),
+        "the review did not open again: {:?}",
+        phase(&view, cx)
+    );
+    assert!(
+        view.read_with(cx, |view, cx| view.library.read(cx).sheet_open(cx)),
+        "no sheet shows the review"
+    );
+}
+
+/// However the sheet closed (here its window went), the review ends with it.
+#[gpui::test]
+fn a_trust_sheet_closed_by_its_window_ends_the_review(cx: &mut gpui::TestAppContext) {
+    let (_library, _root, view, cx) = ready_trust(cx);
+    let sheet =
+        crate::test_harness::topmost_sheet(cx).unwrap_or_else(|| panic!("the trust sheet is open"));
+    cx.cx
+        .update_window(sheet, |_, window, _| window.remove_window())
+        .unwrap_or_else(|error| panic!("close the sheet's window: {error}"));
+    settle_library(cx);
+    assert_eq!(phase(&view, cx), ProjectTrustPhase::Closed);
+}
+
+fn project_summary(
+    view: &Entity<KitlingDesktop>,
+    name: &str,
+    cx: &VisualTestContext,
+) -> engine::read_models::ProjectSummary {
+    view.read_with(cx, |view, cx| {
+        view.library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_ref()
+            .and_then(|status| status.projects.iter().find(|project| project.name == name))
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} project summary missing"))
+    })
+}
+
+/// A settle that arrives while the Project's summary is still being read is not dropped: the
+/// read runs again once the first answers, so the Project is judged on what it holds now.
+#[gpui::test]
+fn a_settle_during_an_auto_trust_read_reads_again(cx: &mut gpui::TestAppContext) {
+    use domain::harness::HarnessId;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let home = root.path().join("home");
+    for dir in [".claude", ".codex", ".cursor"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap_or_else(|error| panic!("{error}"));
+    }
+    // Added with nothing to sync, the Project has nothing to auto-trust and stops waiting.
+    let project = root.path().join("deploy-app");
+    std::fs::create_dir_all(&project).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = crate::test_harness::open_library_at_home(
+        cx,
+        &library,
+        &home,
+        [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor],
+    );
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.add_project_from_path(&project, window, cx);
+        });
+    });
+    settle_library(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle_library(cx);
+    let project_id = project_summary(&view, "deploy-app", cx).id;
+    assert!(
+        !view.read_with(cx, |view, cx| view
+            .library_route
+            .read(cx)
+            .is_auto_trusting_project(&project_id)),
+        "an empty Project waits for nothing"
+    );
+
+    // A clean skill appears later; the next check adopts it and the Project waits for review.
+    let skill = project.join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: deploy\ndescription: Deploy the app\n---\n\n# Deploy\n",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    view.update_in(cx, |view, _, cx| {
+        view.library
+            .update(cx, |library, cx| library.queue_refresh(true, cx));
+    });
+    settle_library(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle_library(cx);
+    let waiting = project_summary(&view, "deploy-app", cx);
+    assert!(
+        waiting.needs_trust && !waiting.trusted,
+        "the adopted skill waits for review: {waiting:?}"
+    );
+
+    let reads_before = view.read_with(cx, |view, cx| view.library.read(cx).auto_trust_reads.get());
+    view.update_in(cx, |view, _, cx| {
+        crate::routes::library::library_route::LibraryRoute::mutate(
+            &view.library_route,
+            cx,
+            |route| route.begin_auto_trust_project(project_id.clone()),
+        );
+        view.library.update(cx, |library, cx| {
+            library.settle_pending_auto_trust_projects(cx);
+            library.settle_pending_auto_trust_projects(cx);
+        });
+    });
+    settle_library(cx);
+
+    let reads = view.read_with(cx, |view, cx| view.library.read(cx).auto_trust_reads.get());
+    assert_eq!(
+        reads - reads_before,
+        2,
+        "the second settle's read was dropped"
+    );
+    let summary = project_summary(&view, "deploy-app", cx);
+    assert!(summary.trusted, "the clean Project did not auto-trust");
+    assert_eq!(
+        crate::routes::library::project_page_header::ProjectBanner::of(&summary),
+        None
+    );
+    assert!(
+        !view.read_with(cx, |view, cx| view
+            .library_route
+            .read(cx)
+            .is_auto_trusting_project(&project_id)),
+        "the Project is still waiting to auto-trust"
     );
 }

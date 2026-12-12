@@ -500,28 +500,6 @@ fn empty_query_uses_recent_order_and_search_uses_name_order() {
     assert_eq!(search.sort, ResourceSort::Name);
 }
 
-#[test]
-fn terminal_prompt_observation_does_not_admit_an_automatic_retry() {
-    use desktop_app::query_state::QuerySnapshot;
-    use runtime::errors::SupervisorError;
-
-    let failed = QuerySnapshot::<()>::Failed {
-        retained: None,
-        error: SupervisorError::MismatchedQuery,
-    };
-    let refresh_failed = QuerySnapshot::<()>::Failed {
-        retained: Some(()),
-        error: SupervisorError::MismatchedQuery,
-    };
-    assert!(!failed.needs_read());
-    assert!(!refresh_failed.needs_read());
-    assert!(!QuerySnapshot::Ready(()).needs_read());
-    assert!(!QuerySnapshot::<()>::Loading { retained: None }.needs_read());
-    assert!(QuerySnapshot::<()>::Stale { retained: None }.needs_read());
-    assert!(QuerySnapshot::Stale { retained: Some(()) }.needs_read());
-    assert!(QuerySnapshot::<()>::Unrequested.needs_read());
-}
-
 #[gpui::test]
 fn failed_prompt_observation_keeps_the_error_without_restarting_the_request(
     cx: &mut gpui::TestAppContext,

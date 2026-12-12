@@ -192,3 +192,82 @@ fn a_status_notification_waits_while_setup_shows(cx: &mut TestAppContext) {
         "the held notification shows once Setup ends"
     );
 }
+
+fn open_sheet(
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> crate::shell::native_sheet::NativeSheetHandle {
+    crate::shell::native_sheet::open_native_sheet(
+        window,
+        cx,
+        crate::shell::native_sheet::NativeSheetSpec::new(
+            "Sheet",
+            gpui::size(gpui::px(320.), gpui::px(200.)),
+            |_, _| div().into_any_element(),
+        ),
+    )
+    .unwrap_or_else(|error| panic!("open sheet: {error}"))
+}
+
+/// macOS makes an open sheet the key window; the toast belongs to the window under it, which
+/// outlives the sheet.
+#[gpui::test]
+fn an_undeliverable_notification_under_a_key_sheet_shows_in_the_window(cx: &mut TestAppContext) {
+    let source = UpstreamSourceId::try_new("source-1").unwrap_or_else(|error| panic!("{error}"));
+    let cx = window(cx);
+    let sheet = cx.update(open_sheet);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| cx.active_window()),
+        Some(sheet.window_handle())
+    );
+    cx.update(|_, cx| super::show(update_notification(&source), cx));
+    cx.run_until_parked();
+    assert_eq!(notice_count(cx), 1);
+}
+
+fn registered_shell(
+    route: Route,
+    cx: &mut TestAppContext,
+) -> (
+    gpui::WindowHandle<gpui_component::Root>,
+    gpui::Entity<KitlingDesktop>,
+) {
+    let slot = Rc::new(RefCell::new(None));
+    let shell = Rc::clone(&slot);
+    let window = cx.add_window(move |window, cx| {
+        let view = cx.new(|cx| crate::test_harness::desktop(window, cx));
+        view.update(cx, |view, cx| view.set_route(route, window, cx));
+        crate::shell::editor_lifecycle::register_window(&view, window, cx);
+        *shell.borrow_mut() = Some(view.clone());
+        gpui_component::Root::new(view, window, cx)
+    });
+    let view = slot
+        .borrow_mut()
+        .take()
+        .unwrap_or_else(|| panic!("the window builds its shell"));
+    (window, view)
+}
+
+/// The front window is the one under the key sheet, not the first one opened.
+#[gpui::test]
+fn a_status_notification_waits_while_setup_shows_under_a_key_sheet(cx: &mut TestAppContext) {
+    cx.update(crate::verify::mount::init);
+    let (_, resources) = registered_shell(Route::Resources, cx);
+    let (setup_window, setup) = registered_shell(Route::Setup, cx);
+    let sheet = setup_window
+        .update(cx, |_, window, cx| open_sheet(window, cx))
+        .unwrap_or_else(|error| panic!("update the Setup window: {error}"));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| cx.active_window()),
+        Some(sheet.window_handle())
+    );
+
+    cx.update(|cx| {
+        crate::shell::editor_lifecycle::announce_unless_setup(attention_notification(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(setup.read_with(cx, |shell, _| shell.held_notices.len()), 1);
+    assert!(resources.read_with(cx, |shell, _| shell.held_notices.is_empty()));
+}

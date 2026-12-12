@@ -6,6 +6,7 @@
 use super::{LibrarySessionController, LibrarySessionEvent};
 use crate::features::library_unavailable::SLOW_OPEN;
 use crate::routes::library::library_route::{LibraryRoute, ResourcePageAcceptance};
+use crate::routes::query_observation::{Observed, observe};
 use crate::shell::menu_bar::MenuBarHost;
 use desktop_app::diagnostics::{self, Milestone};
 use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore};
@@ -156,7 +157,6 @@ impl LibrarySessionController {
         // A newly attached Library reads its own usage history.
         self.usage_history_read = false;
         self.usage_history_reading.clear();
-        self.auto_trust_in_flight.clear();
         self.library_route
             .update(cx, |route, _| route.clear_tasks());
         LibraryRoute::mutate(
@@ -376,6 +376,52 @@ impl LibrarySessionController {
         cx.emit(LibrarySessionEvent::Query(key));
     }
 
+    /// Asks again quietly for the page a busy Library answered; one its queue refused already
+    /// was, where it was refused. `false` when no request waits on the page or its retries ran
+    /// out.
+    fn retried_busy_resource_page(
+        &mut self,
+        key: &LibraryQueryKey,
+        error: &SupervisorError,
+        cx: &Context<Self>,
+    ) -> bool {
+        let Some(pending) = self.library_route.read(cx).pending_resource_page_for(key) else {
+            return false;
+        };
+        matches!(error, SupervisorError::QueueFull(_))
+            || self.retry_busy_resource_page(&pending, cx)
+    }
+
+    /// Ends the Resource page request the Library failed to answer.
+    fn fail_resource_page(
+        &mut self,
+        key: &LibraryQueryKey,
+        offset: usize,
+        error: &SupervisorError,
+        cx: &mut Context<Self>,
+    ) {
+        // An unusable lane fails every read alike: the Library shows its notice, not a retry.
+        if matches!(error, SupervisorError::Request(RequestError::Unusable)) {
+            // The request ends, so nothing shows as still loading.
+            LibraryRoute::mutate(&self.library_route, cx, |route| {
+                route.fail_resource_page_query(key)
+            });
+            self.mark_library_unusable(cx);
+            return;
+        }
+        let accepted = LibraryRoute::mutate(&self.library_route, cx, |route| {
+            route.fail_resource_page_query(key)
+        });
+        if accepted {
+            tracing::warn!(%error, offset, "resource page load failed");
+        }
+        // The refresh that asked for the page ends with it, so the list shows the failure and its
+        // retry rather than a refresh still running.
+        if matches!(self.session.status(), LibraryWatchStatus::Pending) {
+            self.set_status(LibraryWatchStatus::Watching, cx);
+        }
+    }
+
     fn receive_resource_page_query(
         &mut self,
         key: &LibraryQueryKey,
@@ -389,48 +435,23 @@ impl LibrarySessionController {
         let Some(snapshot) = self.session.resource_collection_snapshot(&request) else {
             return;
         };
-        let page = match snapshot {
-            QuerySnapshot::Failed { error: message, .. } => {
-                // An unusable lane fails every read alike: the Library shows its notice, not a retry.
-                if matches!(message, SupervisorError::Request(RequestError::Unusable)) {
-                    // The request ends, so nothing shows as still loading.
-                    LibraryRoute::mutate(&self.library_route, cx, |route| {
-                        route.fail_resource_page_query(key)
-                    });
-                    self.mark_library_unusable(cx);
-                    return;
-                }
-                // A busy Library is asked again quietly; a request its queue refused already was,
-                // where it was refused.
-                let pending = self.library_route.read(cx).pending_resource_page_for(key);
-                match (&message, pending) {
-                    (SupervisorError::QueueFull(_), Some(_)) => return,
-                    (SupervisorError::Request(RequestError::Busy { .. }), Some(pending))
-                        if self.retry_busy_resource_page(&pending, cx) =>
-                    {
-                        return;
-                    }
-                    _ => {}
-                }
-                let accepted = LibraryRoute::mutate(&self.library_route, cx, |route| {
-                    route.fail_resource_page_query(key)
-                });
-                if accepted {
-                    tracing::warn!(error = %message, offset = request.offset, "resource page load failed");
-                }
-                // The refresh that asked for the page ends with it, so the list shows the failure and
-                // its retry rather than a refresh still running.
-                if matches!(self.session.status(), LibraryWatchStatus::Pending) {
-                    self.set_status(LibraryWatchStatus::Watching, cx);
-                }
-                return;
-            }
-            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+        let page = match observe(snapshot) {
+            Observed::Ready(page) => page,
+            Observed::NeedsRead(_) => {
                 self.request_library_resource_page(cx);
                 return;
             }
-            QuerySnapshot::Loading { .. } => return,
-            QuerySnapshot::Ready(page) => page,
+            Observed::Waiting(_) => return,
+            Observed::Busy { error, .. } => {
+                if !self.retried_busy_resource_page(key, &error, cx) {
+                    self.fail_resource_page(key, request.offset, &error, cx);
+                }
+                return;
+            }
+            Observed::Failed { error, .. } => {
+                self.fail_resource_page(key, request.offset, &error, cx);
+                return;
+            }
         };
         let acceptance = LibraryRoute::mutate(&self.library_route, cx, |route| {
             route.accept_library_page(page)

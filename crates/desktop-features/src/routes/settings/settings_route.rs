@@ -136,6 +136,14 @@ impl SettingsRoute {
         saved
     }
 
+    /// Turns Check automatically on or off; does nothing when it already is.
+    pub(crate) fn set_automatic_source_checks(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.preferences.setup.automatic_source_checks == enabled {
+            return;
+        }
+        drop(self.change_setup(SetupPreferenceChange::AutomaticSourceChecks(enabled), cx));
+    }
+
     pub(crate) fn set_theme(
         &mut self,
         preference: ThemePreference,

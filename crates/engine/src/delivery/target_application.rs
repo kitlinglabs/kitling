@@ -344,15 +344,19 @@ pub fn served_through_a_reader(
 }
 
 /// Whether the repository's committed copy of `resource` already serves `target`: a Project
-/// source git tracks, found by the Target's own Harness in the Target's Project, holding a
-/// version other than the one the person saved in Kitling. That Harness reads the committed
-/// files where they are, and Kitling never writes over them on its own
-///; other Harnesses of the Project still get a
-/// copy. The harness Adapter refuses any write that would still reach those files.
+/// source git tracks, found by the Target's own Harness in the Target's Project, that Kitling may
+/// not modify for the current version (any version other than the one the person saved in
+/// Kitling, including the very version committed). That Harness reads the committed files where
+/// they are, so Kitling neither plans a write there nor records a receipt over them; other
+/// Harnesses of the Project still get their own copy.
+///
+/// This is the same decision the harness Adapter makes before it changes bytes in a committed
+/// source ([`domain::resource::NativeSourceRef::accepts_modification_of`]), so a Target never
+/// becomes eligible for a write the Adapter would refuse.
 fn committed_copy_serves_target(resource: &Resource, target: &HarnessTarget) -> bool {
     target.scope == Scope::Project
         && resource.sources.iter().any(|source| {
-            !source.accepts_write_of(resource.bundle_digest.as_str())
+            !source.accepts_modification_of(resource.bundle_digest.as_str())
                 && source.scope == Scope::Project
                 && source.project_id == target.project_id
                 && source.harness == target.harness

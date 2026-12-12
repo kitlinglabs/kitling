@@ -24,8 +24,13 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # fmt, clippy, repository checks and tests must pass before anything is signed or published.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   macos:
     name: macOS release
+    needs: ci
     runs-on: macos-latest
     permissions:
       contents: write
@@ -48,6 +53,9 @@ jobs:
       - name: Resolve and validate version
         id: version
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
           set -euo pipefail
           version=$(cargo metadata --locked --format-version 1 --no-deps \
@@ -64,6 +72,12 @@ jobs:
               exit 1
             fi
           fi
+          # A manual publish never replaces the files of a release the updater already trusts.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$PUBLISH_RELEASE" == "true" ]] \
+            && gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release v$version already exists; bump the version before publishing"
+            exit 1
+          fi
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
@@ -74,7 +88,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! xcrun --find metal >/dev/null 2>&1; then
+          # `xcrun --find metal` also finds the stub Xcode ships without the toolchain.
+          if ! xcrun metal --version >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain
           fi
 
@@ -156,6 +171,7 @@ jobs:
           chmod 600 "$key_path"
 
           result=$(xcrun notarytool submit "$dmg" \
+            --timeout 1h \
             --key "$key_path" \
             --key-id "$APPLE_NOTARY_KEY_ID" \
             --issuer "$APPLE_NOTARY_ISSUER_ID" \
@@ -210,7 +226,6 @@ jobs:
           (
             cd release-assets
             dmg_name=$(basename "$versioned_dmg")
-            shasum -a 256 "$dmg_name" > "${dmg_name}.sha256"
             shasum -a 256 "$dmg_name" > SHA256SUMS
           )
 
@@ -248,6 +263,8 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
+          # Tag the commit that was built, not the default branch's HEAD.
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: release-assets/*
 

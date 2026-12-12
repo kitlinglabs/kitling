@@ -47,9 +47,10 @@ const EDITED_IN_SQL: &str = "CASE WHEN json_extract(listed_revision.origin_json,
 #[derive(Debug, Default)]
 pub(super) struct PageCache {
     generation: Option<(i64, i64)>,
-    counts: HashMap<FilterKey, ([usize; 4], usize)>,
+    /// On and Off counts per kind; every Off filter shares them, since counts always run as All.
+    counts: HashMap<FilterKey, ([usize; 4], [usize; 4])>,
     harness_counts: HashMap<HarnessCountsKey, Vec<(HarnessId, usize)>>,
-    name_cursors: HashMap<FilterKey, NameCursor>,
+    name_cursors: HashMap<(FilterKey, ResourceOffFilter), NameCursor>,
 }
 
 impl PageCache {
@@ -78,7 +79,6 @@ struct FilterKey {
     harness_wire: Option<&'static str>,
     harness_operator: engine::queries::ResourceFilterOperator,
     exclude_global_instructions: bool,
-    off_filter: ResourceOffFilter,
     tag: Option<ResourceTagFilter>,
     source: Option<String>,
     project_id: Option<String>,
@@ -151,7 +151,6 @@ impl<'a> ResourcePageQuery<'a> {
             harness_wire: self.harness_wire,
             harness_operator: self.request.harness_operator,
             exclude_global_instructions: self.exclude_global_instructions,
-            off_filter: self.request.off_filter,
             tag: self.request.tag.clone(),
             source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
@@ -215,12 +214,13 @@ impl<'a> ResourcePageQuery<'a> {
             harness_counts,
         } = self.cached_counts(store, &key)?;
         let name_sort = self.request.sort == ResourceSort::Name;
-        let seeks_by_name = name_sort && !self.ranks_by_relevance() && !self.orders_on_before_off();
+        let seeks_by_name = name_sort && !self.ranks_by_relevance();
+        let cursor_key = (key, self.request.off_filter);
         let seek = if seeks_by_name && self.request.offset > 0 {
             store
                 .page_cache
                 .name_cursors
-                .get(&key)
+                .get(&cursor_key)
                 .filter(|cursor| cursor.next_offset == self.request.offset)
                 .cloned()
         } else {
@@ -235,7 +235,7 @@ impl<'a> ResourcePageQuery<'a> {
                 store.page_cache.name_cursors.clear();
             }
             store.page_cache.name_cursors.insert(
-                key,
+                cursor_key,
                 NameCursor {
                     next_offset: self.request.offset.saturating_add(entries.len()),
                     name: last.name.clone(),
@@ -334,16 +334,25 @@ impl<'a> ResourcePageQuery<'a> {
         store: &mut LibraryStore,
         key: &FilterKey,
     ) -> Result<PageCounts, LibraryError> {
-        let (kind_counts, off_count) = if let Some(&counts) = store.page_cache.counts.get(key) {
-            counts
-        } else {
-            let counts = self.kind_counts(store)?;
-            if store.page_cache.counts.len() >= MAX_CACHED_FILTERS {
-                store.page_cache.counts.clear();
+        let (on_kind_counts, off_kind_counts) =
+            if let Some(&counts) = store.page_cache.counts.get(key) {
+                counts
+            } else {
+                let counts = self.kind_counts(store)?;
+                if store.page_cache.counts.len() >= MAX_CACHED_FILTERS {
+                    store.page_cache.counts.clear();
+                }
+                store.page_cache.counts.insert(key.clone(), counts);
+                counts
+            };
+        let kind_counts = match self.request.off_filter {
+            ResourceOffFilter::All => {
+                std::array::from_fn(|index| on_kind_counts[index] + off_kind_counts[index])
             }
-            store.page_cache.counts.insert(key.clone(), counts);
-            counts
+            ResourceOffFilter::OnlyOn => on_kind_counts,
+            ResourceOffFilter::OnlyOff => off_kind_counts,
         };
+        let off_count = self.total_count_from_kinds(off_kind_counts);
         let total_count = self.total_count_from_kinds(kind_counts);
         let harness_key = HarnessCountsKey {
             exclude_global_instructions: self.exclude_global_instructions,
@@ -385,7 +394,8 @@ impl<'a> ResourcePageQuery<'a> {
         }
     }
 
-    fn kind_counts(&self, store: &LibraryStore) -> Result<([usize; 4], usize), LibraryError> {
+    /// The On and Off counts per kind, regardless of the request's Off filter.
+    fn kind_counts(&self, store: &LibraryStore) -> Result<([usize; 4], [usize; 4]), LibraryError> {
         let tag_parameter = self.tag_parameter(4);
         let source_parameter = self.source_parameter(4);
         let sql = format!(
@@ -443,15 +453,7 @@ impl<'a> ResourcePageQuery<'a> {
                 }
             }
         }
-        let kind_counts = match self.request.off_filter {
-            ResourceOffFilter::All => {
-                std::array::from_fn(|index| on_kind_counts[index] + off_kind_counts[index])
-            }
-            ResourceOffFilter::OnlyOn => on_kind_counts,
-            ResourceOffFilter::OnlyOff => off_kind_counts,
-        };
-        let off_count = self.total_count_from_kinds(off_kind_counts);
-        Ok((kind_counts, off_count))
+        Ok((on_kind_counts, off_kind_counts))
     }
 
     fn entries(

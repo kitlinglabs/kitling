@@ -503,33 +503,47 @@ impl gpui::Render for ReportProblemSheet {
     }
 }
 
+/// Opens the Report a problem sheet over `window`, its description made in the sheet's own window
+/// so it has the caret there. `None`, logged, when the sheet cannot open.
 pub(crate) fn open(
     status: Option<&LibraryStatusReadModel>,
     trigger: Option<ReportTrigger>,
-    window: &mut Window,
+    window: &Window,
     cx: &mut App,
-) -> Entity<ReportProblemSheet> {
-    let sheet = cx.new(|cx| ReportProblemSheet::new(status, trigger, window, cx));
-    let body = sheet.clone();
-    let footer_body = body.clone();
-    let focus = sheet.read(cx).description.focus_handle(cx);
-    let spec = crate::shell::native_sheet::NativeSheetSpec::new(
-        REPORT_A_PROBLEM,
+) -> Option<Entity<ReportProblemSheet>> {
+    let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
+        |_| REPORT_A_PROBLEM.into(),
         gpui::size(px(SHEET_WIDTH), px(460.)),
-        move |_, _| body.clone().into_any_element(),
     )
     .id("report-problem-sheet-window")
     .min_size(gpui::size(px(440.), px(360.)))
     .resizable(true)
-    .scrollable_body(true)
-    .initial_focus(move |_, _| Some(focus.clone()))
-    .footer(move |_, cx| ReportProblemSheet::footer(&footer_body, cx));
-    if let Ok(handle) = crate::shell::native_sheet::open_native_sheet(window, cx, spec) {
-        sheet.update(cx, |sheet, _| {
-            sheet.sheet_handle = Some(handle);
-        });
+    .scrollable_body(true);
+    let opened = crate::shell::native_sheet::open_native_sheet_with(
+        window,
+        cx,
+        spec,
+        |spec, sheet_window, cx| {
+            let sheet = cx.new(|cx| ReportProblemSheet::new(status, trigger, sheet_window, cx));
+            let focus = sheet.read(cx).description.focus_handle(cx);
+            let footer_body = sheet.clone();
+            let spec = spec
+                .body_view(sheet.clone())
+                .initial_focus(move |_, _| Some(focus.clone()))
+                .footer(move |_, cx| ReportProblemSheet::footer(&footer_body, cx));
+            (spec, sheet)
+        },
+    );
+    match opened {
+        Ok((handle, sheet)) => {
+            sheet.update(cx, |sheet, _| sheet.sheet_handle = Some(handle));
+            Some(sheet)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the Report a problem sheet could not open");
+            None
+        }
     }
-    sheet
 }
 
 #[cfg(test)]

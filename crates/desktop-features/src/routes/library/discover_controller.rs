@@ -10,7 +10,8 @@
 use super::LibrarySessionController;
 use crate::routes::discover::discover_picks::{DiscoverPicks, ResultFetch};
 use crate::routes::discover::discover_view::RepositoryInstall;
-use crate::routes::library::add_from_git::{Recovery, source_error_line};
+use crate::routes::library::add_from_git::{Recovery, library_not_open, source_error_line};
+use runtime::git::GitError;
 
 use crate::routes::library::git_sheet_preview::{Discovered, PluginRef};
 use desktop_app::catalog::CatalogService;
@@ -259,7 +260,8 @@ impl LibrarySessionController {
                     cx,
                 )
             }
-            _ => gpui::Task::ready(Err(SourceError::Unsupported)),
+            (None, _) => gpui::Task::ready(Err(library_not_open())),
+            (_, None) => gpui::Task::ready(Err(SourceError::Git(GitError::Missing))),
         };
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
@@ -289,7 +291,7 @@ impl LibrarySessionController {
                             );
                             return;
                         }
-                        SourceError::Unsupported
+                        SourceError::Git(GitError::Missing)
                     }
                     Err(error) => error,
                 };

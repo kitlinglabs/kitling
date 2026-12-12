@@ -320,6 +320,23 @@ fn a_moved_plugin_says_where_and_copy_says_couldnt() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+/// A closed Library or a source Kitling can't read is not git missing: neither tells the person
+/// that Git sources aren't available.
+#[test]
+fn a_closed_library_or_unreadable_source_does_not_blame_git()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = ProposedSource::parse("https://github.com/acme/skills", None, None)?;
+    for error in [super::library_not_open(), SourceError::Unsupported] {
+        let (line, _) = source_error_line(&source, &error, false);
+        assert!(!line.contains("Git"), "{line}");
+    }
+    assert_eq!(
+        fetch_error(&source, &super::library_not_open(), false).detail,
+        Some("Your Library isn’t open.".to_owned())
+    );
+    Ok(())
+}
+
 #[test]
 fn a_pasted_github_folder_link_splits_into_the_fields() {
     let split = |text: &str| {

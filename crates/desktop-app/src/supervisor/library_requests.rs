@@ -30,7 +30,7 @@ impl SupervisorHandle {
             subscriber_delivery::deliver_query_update(&mut state, library, &key);
             return true;
         }
-        let started = registration.queries.begin_key(&key);
+        let started = registration.queries.request_key(&key);
         let enqueued = registration.scheduler.enqueue_page(request.clone());
         if !enqueued && started {
             let _ = registration
@@ -131,7 +131,7 @@ impl SupervisorHandle {
         let Some(registration) = state.libraries.get_mut(library) else {
             return false;
         };
-        let started = registration.queries.begin_key(key);
+        let started = registration.queries.request_key(key);
         let enqueued = enqueue(&registration.scheduler);
         if !enqueued && started {
             let _ = registration

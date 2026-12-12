@@ -129,8 +129,7 @@ macro_rules! library_commands {
 
             /// Whether this command runs on the read-only interactive lane without writing to
             /// the Library.
-            #[must_use]
-            pub const fn is_interactive_read(self) -> bool {
+            pub(crate) const fn is_interactive_read(self) -> bool {
                 matches!(self.execution_class(), OperationExecutionClass::InteractiveRead)
             }
 
@@ -1093,3 +1092,59 @@ fn checked<T, E>(
 #[cfg(test)]
 #[path = "actor_gate_tests.rs"]
 mod actor_gate_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::OperationKind;
+
+    /// The reads `LibraryRuntime::execute_direct` runs without the writer gate, so a CLI or MCP
+    /// read never waits behind a write or a long scan. Every other command takes the gate: one
+    /// classed as an interactive read would write ungated beside the write lane.
+    const SKIP_THE_WRITER_GATE: &[OperationKind] = &[
+        OperationKind::ReadResourcePage,
+        OperationKind::ReadResourceIds,
+        OperationKind::ReadResource,
+        OperationKind::ReadResourceReview,
+        OperationKind::ResolveResource,
+        OperationKind::ReadResourceDraft,
+        OperationKind::ReadResourceDrafts,
+        OperationKind::ReadResourceRevisions,
+        OperationKind::ReadRevisionFiles,
+        OperationKind::ReadRevisionChanges,
+        OperationKind::ReadResourceActivity,
+        OperationKind::ReadUsageOverview,
+        OperationKind::ReadTargetArtifactPreview,
+        OperationKind::PrepareInstallPlan,
+        OperationKind::PrepareLinkedInstallPlan,
+        OperationKind::PrepareResourceDeletion,
+        OperationKind::InspectRecovery,
+        OperationKind::ReadProjectTrust,
+        OperationKind::PreviewInstall,
+        OperationKind::ReadApprovalReview,
+        OperationKind::ReadWaitingApprovals,
+        OperationKind::ReadNumberedCopies,
+        OperationKind::ReadUpstream,
+        OperationKind::ReadEvalRuns,
+        OperationKind::ReadEvalLatestResults,
+        OperationKind::ReadEvalStoredResults,
+        OperationKind::ReadEvalSkills,
+        OperationKind::ReadEvalRevision,
+        OperationKind::ReadEvalIncoming,
+        OperationKind::ReadAgentEvalSpend,
+        OperationKind::ReadEvalTrialStats,
+        OperationKind::ReadRecentLoads,
+        OperationKind::ReadMostUsedHarness,
+        OperationKind::ReadEvalTranscript,
+    ];
+
+    #[test]
+    fn exactly_the_interactive_reads_skip_the_writer_gate() {
+        for kind in OperationKind::ALL {
+            assert_eq!(
+                kind.is_interactive_read(),
+                SKIP_THE_WRITER_GATE.contains(kind),
+                "{kind:?}"
+            );
+        }
+    }
+}

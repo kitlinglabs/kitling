@@ -5,17 +5,17 @@
 //! the sheet window owns its own `Root` (so popovers, tooltips, and menus inside the sheet work)
 //! and `Dialog` key context (`Escape`, `⌘.`, and `Enter`).
 
+use anyhow::Context as _;
 use desktop_ui::primitives::sheet_window::sheet_window_chrome;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, FocusHandle, Focusable, IntoElement,
-    ParentElement, Pixels, Render, SharedString, Size, Styled, Subscription, Window,
+    AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Focusable,
+    IntoElement, ParentElement, Pixels, Render, SharedString, Size, Styled, Subscription, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
     prelude::*, px, size,
 };
 use gpui_component::dialog::{Cancel, Confirm};
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, Root, WindowExt as _};
-use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::actions::CloseWindow;
@@ -27,33 +27,15 @@ const SHEET_PARENT_INSET_Y: f32 = 72.;
 const SHEET_MIN_CLAMPED_WIDTH: f32 = 320.;
 const SHEET_MIN_CLAMPED_HEIGHT: f32 = 220.;
 
-/// Returns the root host (non-sheet) window handle when `window` is a sheet (or nested sheet),
-/// or `window`'s own handle when it is a top-level window.
+/// The root host (non-sheet) window under `window`: the window its sheets attach to when it is a
+/// sheet (or a sheet on a sheet), else `window` itself.
 #[must_use]
-pub(crate) fn host_window_handle(window: &Window, cx: &mut App) -> AnyWindowHandle {
-    let Some(mut current) = window.sheet_parent() else {
-        return window.window_handle();
-    };
-    while let Ok(Some(parent)) = current.update(cx, |_, w, _| w.sheet_parent()) {
-        if parent == current {
-            break;
-        }
-        current = parent;
+pub(crate) fn host_window(window: AnyWindowHandle, cx: &App) -> AnyWindowHandle {
+    let mut host = window;
+    while let Some(parent) = cx.sheet_parent(host) {
+        host = parent;
     }
-    current
-}
-
-/// Walks attached sheets from `start` to find the topmost open sheet (or `start` itself).
-#[must_use]
-pub(crate) fn topmost_sheet_or_self(start: AnyWindowHandle, cx: &App) -> AnyWindowHandle {
-    let mut current = start;
-    while let Some(sheet) = cx.attached_sheet(current) {
-        if sheet == current {
-            break;
-        }
-        current = sheet;
-    }
-    current
+    host
 }
 
 /// Pushes a toast notification to the root host window so notices survive closing the sheet that
@@ -63,7 +45,7 @@ pub(crate) fn push_host_notification(
     notification: Notification,
     cx: &mut App,
 ) {
-    let host = host_window_handle(window, cx);
+    let host = host_window(window.window_handle(), cx);
     if host == window.window_handle() {
         window.push_notification(notification, cx);
     } else {
@@ -73,13 +55,13 @@ pub(crate) fn push_host_notification(
     }
 }
 
-/// Runs `f` on the root host window (`host_window_handle` if `window` is a sheet, else `window`).
+/// Runs `f` on the root host window ([`host_window`] if `window` is a sheet, else `window`).
 pub(crate) fn with_host_window<R>(
     window: &mut Window,
     cx: &mut App,
     f: impl FnOnce(&mut Window, &mut App) -> R,
 ) -> Option<R> {
-    let host = host_window_handle(window, cx);
+    let host = host_window(window.window_handle(), cx);
     if host == window.window_handle() {
         Some(f(window, cx))
     } else {
@@ -88,27 +70,53 @@ pub(crate) fn with_host_window<R>(
     }
 }
 
-/// Spawns a future bound to the root host window (not a transient sheet window) so work
-/// initiated from a sheet button or action survives after the sheet closes.
-pub(crate) fn spawn_in_host<T, AsyncFn, R>(
-    window: &Window,
-    cx: &mut Context<T>,
-    f: AsyncFn,
-) -> Option<gpui::Task<R>>
+/// Runs `f` in the background of the root host window (not a transient sheet window), so work
+/// a sheet's button or action starts still finishes after the sheet closes.
+///
+/// From a sheet, `f` binds to the host when the task first runs, since the host may be inside
+/// an update now. A host closed by then takes the sheet, and the state `f` would finish, with it:
+/// `f` never runs, and that is logged.
+pub(crate) fn detach_in_host<T, AsyncFn>(window: &Window, cx: &Context<T>, f: AsyncFn)
 where
     T: 'static,
-    R: 'static,
-    AsyncFn: AsyncFnOnce(gpui::WeakEntity<T>, &mut gpui::AsyncWindowContext) -> R + 'static,
+    AsyncFn: AsyncFnOnce(gpui::WeakEntity<T>, &mut gpui::AsyncWindowContext) + 'static,
 {
-    let host = host_window_handle(window, cx);
+    let host = host_window(window.window_handle(), cx);
     if host == window.window_handle() {
-        Some(cx.spawn_in(window, f))
+        cx.spawn_in(window, f).detach();
+        return;
+    }
+    cx.spawn(async move |entity, cx| {
+        match host.update(cx, |_, host_window, cx| host_window.to_async(cx)) {
+            Ok(mut host_cx) => f(entity, &mut host_cx).await,
+            Err(error) => {
+                tracing::warn!(%error, "the window under a sheet closed before its work started");
+            }
+        }
+    })
+    .detach();
+}
+
+/// Moves keyboard focus to `focus` inside `sheet` while it is open, else inside `window`, and
+/// redraws the window that has it.
+pub(crate) fn focus_in_sheet_or_window(
+    sheet: Option<&NativeSheetHandle>,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let other_sheet = sheet
+        .filter(|sheet| sheet.is_open(cx))
+        .map(NativeSheetHandle::window_handle)
+        .filter(|sheet| *sheet != window.window_handle());
+    if let Some(sheet) = other_sheet {
+        let _ = sheet.update(cx, |_, sheet_window, cx| {
+            focus.focus(sheet_window, cx);
+            sheet_window.refresh();
+        });
     } else {
-        let entity = cx.weak_entity();
-        host.update(cx, |_, host_window, cx| {
-            host_window.spawn(cx, async move |async_cx| f(entity, async_cx).await)
-        })
-        .ok()
+        focus.focus(window, cx);
+        window.refresh();
     }
 }
 
@@ -141,7 +149,7 @@ type HeaderBuilder = Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>;
 type BodyBuilder = Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>;
 type FooterBuilder = Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>;
 type DecisionHandler = Rc<dyn Fn(&mut Window, &mut App) -> bool + 'static>;
-type CloseHandler = Rc<dyn Fn(&mut App) + 'static>;
+type CloseHandler = Box<dyn FnOnce(AnyWindowHandle, &mut App) + 'static>;
 type InitialFocusBuilder = Box<dyn Fn(&mut Window, &mut App) -> Option<FocusHandle> + 'static>;
 
 /// Specification for presenting a native macOS modal sheet attached to a parent window.
@@ -161,7 +169,7 @@ pub(crate) struct NativeSheetSpec {
     alert_dialog: bool,
     on_ok: Option<DecisionHandler>,
     on_cancel: Option<DecisionHandler>,
-    on_close: Option<CloseHandler>,
+    on_close: Vec<CloseHandler>,
     initial_focus: Option<InitialFocusBuilder>,
 }
 
@@ -174,6 +182,16 @@ impl NativeSheetSpec {
     ) -> Self {
         let title = title.into();
         Self::with_dynamic_title(move |_| title.clone(), size, body)
+    }
+
+    /// A sheet whose body (and whatever else needs state made with the sheet's own window) comes
+    /// from [`open_native_sheet_with`]'s `content`, through [`Self::body`].
+    #[must_use]
+    pub(crate) fn without_body(
+        title: impl Fn(&App) -> SharedString + 'static,
+        size: Size<Pixels>,
+    ) -> Self {
+        Self::with_dynamic_title(title, size, |_, _| gpui::Empty.into_any_element())
     }
 
     #[must_use]
@@ -197,7 +215,7 @@ impl NativeSheetSpec {
             alert_dialog: false,
             on_ok: None,
             on_cancel: None,
-            on_close: None,
+            on_close: Vec::new(),
             initial_focus: None,
         }
     }
@@ -206,6 +224,22 @@ impl NativeSheetSpec {
     pub(crate) fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
         self
+    }
+
+    #[must_use]
+    pub(crate) fn body(
+        mut self,
+        body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.body = Box::new(body);
+        self
+    }
+
+    /// Shows `view` as the body.
+    #[must_use]
+    pub(crate) fn body_view(self, view: impl Into<AnyView>) -> Self {
+        let view = view.into();
+        self.body(move |_, _| view.clone().into_any_element())
     }
 
     #[must_use]
@@ -230,6 +264,13 @@ impl NativeSheetSpec {
     ) -> Self {
         self.footer = Some(Box::new(footer));
         self
+    }
+
+    /// Pins `view` below the body.
+    #[must_use]
+    pub(crate) fn footer_view(self, view: impl Into<AnyView>) -> Self {
+        let view = view.into();
+        self.footer(move |_, _| view.clone().into_any_element())
     }
 
     #[must_use]
@@ -274,9 +315,15 @@ impl NativeSheetSpec {
         self
     }
 
+    /// Runs `handler` with the sheet's window once that window has closed, however it closed,
+    /// after the handlers added before it. Handlers run once the update that closed the sheet
+    /// ends, so they may update entities that update was holding.
     #[must_use]
-    pub(crate) fn on_close(mut self, handler: impl Fn(&mut App) + 'static) -> Self {
-        self.on_close = Some(Rc::new(handler));
+    pub(crate) fn on_close(
+        mut self,
+        handler: impl FnOnce(AnyWindowHandle, &mut App) + 'static,
+    ) -> Self {
+        self.on_close.push(Box::new(handler));
         self
     }
 
@@ -306,23 +353,38 @@ pub(crate) fn clamped_sheet_size(
     )
 }
 
-/// Opens a native macOS sheet (`WindowKind::Sheet`) attached to `parent`.
-///
-/// If `parent` is itself a sheet, attaches to its host window only if free (returns an error if
-/// a sheet is already open on the host window, enforcing one sheet at a time).
-#[allow(clippy::too_many_lines)] // Window options, deferred first draw, and close-hook registration.
+/// Opens a native macOS sheet (`WindowKind::Sheet`) on `parent`'s host window: over the topmost
+/// sheet already open there, or on the host itself when none is, sized within the host's
+/// viewport.
 pub(crate) fn open_native_sheet(
     parent: &Window,
     cx: &mut App,
     spec: NativeSheetSpec,
 ) -> anyhow::Result<NativeSheetHandle> {
-    let host_parent = host_window_handle(parent, cx);
-    let attach_parent = topmost_sheet_or_self(host_parent, cx);
-    let parent_viewport = if parent.window_handle() == host_parent {
+    open_native_sheet_with(parent, cx, spec, |spec, _, _| (spec, ())).map(|(handle, ())| handle)
+}
+
+/// Opens a sheet as [`open_native_sheet`] does, with `content` finishing `spec` inside the new
+/// sheet window: it gets `spec`, the sheet's window, and the app, and returns the finished spec
+/// and whatever the caller keeps. Make anything that takes a `Window` there, text inputs above
+/// all: an input binds its focus and blur listeners to the window that makes it, so one made with
+/// the parent window shows no caret and reports no focus inside the sheet.
+///
+/// The window's size and options come from `spec` as passed in. `content` runs while the window
+/// opens, inside the caller's update, so it must not update entities the caller holds.
+#[allow(clippy::too_many_lines)] // Window options, deferred first draw, and close-hook registration.
+pub(crate) fn open_native_sheet_with<T>(
+    parent: &Window,
+    cx: &mut App,
+    spec: NativeSheetSpec,
+    content: impl FnOnce(NativeSheetSpec, &mut Window, &mut App) -> (NativeSheetSpec, T),
+) -> anyhow::Result<(NativeSheetHandle, T)> {
+    let host = host_window(parent.window_handle(), cx);
+    let attach_parent = cx.topmost_sheet(host);
+    let parent_viewport = if parent.window_handle() == host {
         parent.viewport_size()
     } else {
-        host_parent
-            .update(cx, |_, w, _| w.viewport_size())
+        host.update(cx, |_, w, _| w.viewport_size())
             .unwrap_or_else(|_| parent.viewport_size())
     };
     let sheet_size = clamped_sheet_size(spec.size, parent_viewport);
@@ -332,25 +394,9 @@ pub(crate) fn open_native_sheet(
             min.height.min(sheet_size.height),
         )
     });
+    let resizable = spec.resizable;
 
-    let NativeSheetSpec {
-        id,
-        title,
-        header,
-        show_header,
-        body,
-        footer,
-        resizable,
-        scrollable_body,
-        body_inset,
-        alert_dialog,
-        on_ok,
-        on_cancel,
-        on_close,
-        initial_focus,
-        ..
-    } = spec;
-
+    let mut kept = None;
     let sheet_window = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -370,7 +416,41 @@ pub(crate) fn open_native_sheet(
             window_background: WindowBackgroundAppearance::Sheet,
             ..Default::default()
         },
-        move |window, cx| {
+        |window, cx| {
+            let (spec, state) = content(spec, window, cx);
+            kept = Some(state);
+            let NativeSheetSpec {
+                id,
+                title,
+                header,
+                show_header,
+                body,
+                footer,
+                scrollable_body,
+                body_inset,
+                alert_dialog,
+                on_ok,
+                on_cancel,
+                on_close,
+                initial_focus,
+                ..
+            } = spec;
+            let sheet = window.window_handle();
+            let mut pending_close = Some(on_close);
+            let close_guard = cx.on_window_closed(move |cx, closed_id| {
+                if closed_id != sheet.window_id() {
+                    return;
+                }
+                let Some(handlers) = pending_close.take() else {
+                    return;
+                };
+                app_menu::sheet_closed(cx);
+                cx.defer(move |cx| {
+                    for handler in handlers {
+                        handler(sheet, cx);
+                    }
+                });
+            });
             let view = cx.new(|cx| NativeSheetView {
                 id,
                 focus_handle: cx.focus_handle(),
@@ -385,7 +465,7 @@ pub(crate) fn open_native_sheet(
                 alert_dialog,
                 on_ok,
                 on_cancel,
-                menu_guard: None,
+                _close_guard: close_guard,
             });
             let mount_view = view.clone();
             // Defer mounting content and initial focus until the end of the current effect cycle
@@ -409,31 +489,15 @@ pub(crate) fn open_native_sheet(
             cx.new(|cx| Root::new(view, window, cx).bg(gpui::transparent_black()))
         },
     )?;
-
     app_menu::sheet_opened(cx);
-    let closed_once = Rc::new(Cell::new(false));
-    let sheet_id = sheet_window.window_id();
-    let on_close_cb = on_close;
-    let menu_sub = cx.on_window_closed(move |cx, closed_id| {
-        if closed_id == sheet_id && !closed_once.replace(true) {
-            app_menu::sheet_closed(cx);
-            if let Some(on_close) = &on_close_cb {
-                on_close(cx);
-            }
-        }
-    });
-    let _ = sheet_window.update(cx, |root, _, cx| {
-        if let Ok(view) = root.view().clone().downcast::<NativeSheetView>() {
-            view.update(cx, |this, _| {
-                this.menu_guard = Some(menu_sub);
-            });
-        }
-    });
-
-    Ok(NativeSheetHandle {
-        window: sheet_window,
-        parent: attach_parent,
-    })
+    let kept = kept.context("the sheet window opened without building its content")?;
+    Ok((
+        NativeSheetHandle {
+            window: sheet_window,
+            parent: attach_parent,
+        },
+        kept,
+    ))
 }
 
 #[allow(clippy::struct_excessive_bools)] // Mirrors NativeSheetSpec presentation flags.
@@ -451,8 +515,8 @@ struct NativeSheetView {
     alert_dialog: bool,
     on_ok: Option<DecisionHandler>,
     on_cancel: Option<DecisionHandler>,
-    #[allow(dead_code)] // Held for RAII subscription lifetime until the sheet closes.
-    menu_guard: Option<Subscription>,
+    /// Runs the spec's close handlers once this sheet's window closes; dropped with the sheet.
+    _close_guard: Subscription,
 }
 
 impl Focusable for NativeSheetView {

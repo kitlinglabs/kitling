@@ -6,8 +6,9 @@
 //! busy is asked again quietly ([`BUSY_BACKOFF`]); only one still busy after that, or one that
 //! failed, becomes the collection's error.
 
-use crate::busy_backoff::{BusyRetry, is_busy};
+use crate::busy_backoff::BusyRetry;
 use crate::debounce::Debounced;
+use crate::routes::query_observation::{Observed, observe};
 use desktop_app::library_queries::{CollectionPage, LibraryQueryKey};
 use desktop_app::paged_collection::{
     CollectionPageContents, PageAcceptance, PagedCollection, PagedCollectionRequest,
@@ -18,6 +19,7 @@ use engine::content::ContentPageRequest;
 use engine::contexts::ContextCollectionPage;
 use engine::prompts::PromptPage;
 use gpui::{Context, SharedString};
+use std::sync::Arc;
 use std::time::Duration;
 
 const PROMPT_UNAVAILABLE: &str = "Prompt access is unavailable while the Library is reconnecting.";
@@ -286,18 +288,17 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         let Some(snapshot) = handle.snapshot::<P>(key) else {
             return PageUpdate::default();
         };
-        match snapshot {
-            QuerySnapshot::Ready(_) | QuerySnapshot::Failed { .. } => self.accept_snapshot(&handle),
-            // Neither state has a read in flight: the key was dropped for a newer key of its
-            // family, or a change invalidated the read this collection waits for. Ask again.
-            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+        match observe(snapshot) {
+            // No read is pending: the key was dropped for a newer key of its family, or a change
+            // invalidated the read this collection waits for. Ask again.
+            Observed::NeedsRead(_) => {
                 self.begin_read();
                 let request = self
                     .collection
                     .first_page(self.collection.query().to_owned());
                 self.request_page(&request)
             }
-            QuerySnapshot::Loading { .. } => PageUpdate::default(),
+            observed => self.accept(observed),
         }
     }
 
@@ -344,20 +345,22 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         let Some(snapshot) = handle.snapshot::<P>(key) else {
             return PageUpdate::default();
         };
-        let page = match snapshot {
-            QuerySnapshot::Failed { error, .. } => {
-                let message = crate::presenters::supervisor_error_message(&error).into();
-                if is_busy(&error) {
-                    return self.busy(message);
-                }
+        self.accept(observe(snapshot))
+    }
+
+    /// Takes a settled answer for the collection's key: its page, or the failure to show.
+    fn accept(&mut self, observed: Observed<Arc<P>>) -> PageUpdate {
+        let page = match observed {
+            Observed::Busy { error, .. } => {
+                return self.busy(crate::presenters::supervisor_error_message(&error).into());
+            }
+            Observed::Failed { error, .. } => {
                 self.loading = false;
-                self.error = Some(message);
+                self.error = Some(crate::presenters::supervisor_error_message(&error).into());
                 return PageUpdate::render();
             }
-            QuerySnapshot::Ready(page) => page,
-            QuerySnapshot::Unrequested
-            | QuerySnapshot::Loading { .. }
-            | QuerySnapshot::Stale { .. } => return PageUpdate::default(),
+            Observed::Ready(page) => page,
+            Observed::Waiting(_) | Observed::NeedsRead(_) => return PageUpdate::default(),
         };
         let acceptance = self.collection.accept(page);
         self.loading = false;

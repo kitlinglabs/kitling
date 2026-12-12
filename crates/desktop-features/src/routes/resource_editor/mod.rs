@@ -15,7 +15,7 @@ pub(crate) mod state;
 use crate::{
     actions::CancelEditor,
     actions::SaveResource,
-    routes::resources::resource_presenters::resource_kind_label,
+    features::resource_components::kind_label,
     routes::usage::usage_presenters::{join_names, lines_label},
 };
 use controller::resource_editor_scroll_host;
@@ -126,7 +126,7 @@ pub(crate) fn render_resource_editor_body(
         .id("resource-editor")
         .role(Role::Group)
         .aria_label(if create_dialog {
-            format!("New {}", resource_kind_label(editor.kind()))
+            format!("New {}", kind_label(editor.kind()))
         } else {
             editor_title(editor.intent(), editor.kind())
         })
@@ -485,7 +485,7 @@ pub(crate) fn render_resource_create_dialog_footer(
         .child(save_editor_button(
             view,
             "create-resource",
-            format!("Create {}", resource_kind_label(kind).to_lowercase()),
+            format!("Create {}", kind_label(kind).to_lowercase()),
         ))
         .into_any_element()
 }

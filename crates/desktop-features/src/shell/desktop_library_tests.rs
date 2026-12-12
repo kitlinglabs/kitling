@@ -2312,7 +2312,7 @@ fn a_failed_switch_shows_none_of_the_old_librarys_sources(cx: &mut gpui::TestApp
         });
         view.update_in(cx, |view, window, cx| {
             view.library.update(cx, |library, cx| {
-                library.switch_library(other.path().to_path_buf(), window, cx);
+                library.switch_library(other.path().to_path_buf(), cx);
                 library.open_library(window, cx);
             });
         });
@@ -2931,6 +2931,38 @@ fn description_field_edit_reaches_frontmatter_and_harness_copy(cx: &mut gpui::Te
             })
             .ok_or("the Skill is no longer selected")?;
         assert_eq!(harnesses::catalog::skill_document(&resource), expected);
+        Ok(())
+    })());
+}
+
+/// Save's disabled hint names what is missing only when something is: an unchanged edit has
+/// nothing to explain, an edit that empties the instructions does.
+#[gpui::test]
+fn the_disabled_save_hint_shows_only_for_a_missing_name_or_instructions(
+    cx: &mut gpui::TestAppContext,
+) {
+    check((|| {
+        let (_library, _resource_id, view, cx) = open_with_selected_skill(cx)?;
+        edit_field(&view, Field::Content, cx);
+        cx.update(|window, _| {
+            let save = desktop_ui::rendered_node(window, "save-resource-edit");
+            assert_eq!(save.disabled(), Some(true), "nothing changed yet");
+            assert_eq!(save.description(), None, "an unchanged edit lacks nothing");
+        });
+        cx.simulate_keystrokes("cmd-a backspace");
+        settle_library(cx);
+        cx.update(|window, _| {
+            let save = desktop_ui::rendered_node(window, "save-resource-edit");
+            assert_eq!(
+                save.disabled(),
+                Some(true),
+                "empty instructions cannot be saved"
+            );
+            assert_eq!(
+                save.description(),
+                Some("Enter a name and instructions to save")
+            );
+        });
         Ok(())
     })());
 }

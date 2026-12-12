@@ -89,7 +89,7 @@ root = "config"
 path = "sessions"
 parser = "pi-sessions-jsonl"
 
-# Headless eval trials (docs/evals-plan.md, Phase 6). `--no-skills`, `--no-extensions` and
+# Headless eval trials (docs/internals/05-evals.md). `--no-skills`, `--no-extensions` and
 # `--no-context-files` drop the user's skills, extensions and AGENTS.md; `--skill` loads only the
 # Revision delivered into the trial home. The login file is linked, never read. Pi has no
 # sandbox of its own, so trials get no shell: only reading and editing files.
@@ -107,7 +107,7 @@ auth = { kind = "link-file", files = ["auth.json", "models.json"] }
 login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
 min_version = "0.78.0"
 
-# Marketplaces (checked 2026-11-23; docs/marketplace-publishing-plan.md, Research basis): no
+# Marketplaces (checked 2026-11-23; docs/internals/04-sources-and-trust.md, Marketplaces and publishing): no
 # catalog, but packages install from git, `pi install git:github.com/owner/repo`, or a local path
 # (recorded as a package). Kitling writes a root `package.json` with
 # `"pi": {"skills": ["./skills"]}` only when the folder has none; Skill loading itself needs a

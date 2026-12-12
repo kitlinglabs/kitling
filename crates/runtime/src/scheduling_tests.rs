@@ -646,7 +646,9 @@ fn removing_a_subscriber_purges_only_its_queued_content_reads() {
         PromptCommand::ReadPage(engine::content::ContentPageRequest::new(0, 10, "other")),
     ));
 
-    scheduler.remove_content_reads_for_subscriber(13);
+    let removed = scheduler.remove_content_reads_for_subscriber(13);
+    assert_eq!(removed.len(), 2);
+    assert!(removed.iter().all(|request| request.belongs_to(13)));
 
     assert!(matches!(
         scheduler.take_next_scheduled(LibraryExecutionClass::InteractiveRead),

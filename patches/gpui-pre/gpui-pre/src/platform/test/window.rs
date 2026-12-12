@@ -764,30 +764,31 @@ impl PlatformWindow for TestWindow {
         }
     }
 
-    fn begin_sheet_dismiss(&self, _on_complete: Box<dyn FnOnce()>) -> bool {
+    fn begin_sheet_dismiss(&self, on_complete: Box<dyn FnOnce()>) -> bool {
         let (handle, sheet_parent, platform) = {
             let state = self.0.lock();
             (state.handle, state.sheet_parent, state.platform.upgrade())
         };
-        if let Some(platform) = platform {
-            platform.windows.borrow_mut().remove(&handle.window_id());
-            if let Some(parent) = sheet_parent {
-                let is_active = platform
-                    .active_window
+        let Some(platform) = platform else {
+            return false;
+        };
+        platform.windows.borrow_mut().remove(&handle.window_id());
+        if let Some(parent) = sheet_parent {
+            let is_active = platform
+                .active_window
+                .borrow()
+                .as_ref()
+                .is_some_and(|w| w.0.lock().handle == handle);
+            if is_active {
+                let parent_window = platform
+                    .windows
                     .borrow()
-                    .as_ref()
-                    .is_some_and(|w| w.0.lock().handle == handle);
-                if is_active {
-                    let parent_window = platform
-                        .windows
-                        .borrow()
-                        .get(&parent.window_id())
-                        .and_then(Weak::upgrade)
-                        .map(TestWindow);
-                    platform.set_active_window(parent_window);
-                }
+                    .get(&parent.window_id())
+                    .and_then(Weak::upgrade)
+                    .map(TestWindow);
+                platform.set_active_window(parent_window);
             }
         }
-        false
+        platform.defer_sheet_dismissal(on_complete)
     }
 }

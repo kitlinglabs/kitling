@@ -7,7 +7,7 @@ How to assemble local macOS bundles and cut signed, notarized public releases.
 ```console
 cargo xtask macos bundle    # build and assemble target/Kitling.app
 cargo xtask macos verify    # verify the bundle
-cargo xtask macos package   # bundle, then write a DMG and a dSYM ZIP under target/
+cargo xtask macos package   # bundle, then write a DMG and a dSYM ZIP under target/ (refuses while the Discover catalog is unpublished)
 ```
 
 Notes:
@@ -25,12 +25,12 @@ open -n target/Kitling.app --args --data-dir /tmp/kitling-library
 
 ## Cutting a GitHub Release
 
-[release.yml](../.github/workflows/release.yml) builds on `macos-latest` (Apple Silicon / ARM64 only; no Intel builds):
+[release.yml](../.github/workflows/release.yml) first runs the CI workflow, then builds on `macos-latest` (Apple Silicon / ARM64 only; no Intel builds):
 
 1. Signs `Kitling.app`, its bundled `kitling` helper, and the DMG with a Developer ID Application certificate (`KITLING_BUNDLE_IDENTITY=production` + `KITLING_SIGNING_IDENTITY`).
 2. Notarizes and staples the DMG with `xcrun notarytool` / `xcrun stapler`, then verifies it with `spctl`.
 3. Signs the DMG and `SHA256SUMS` with `minisign`.
-4. Publishes the ARM64 DMG, checksums, and `.minisig` signatures to GitHub Releases using `GITHUB_TOKEN`.
+4. Publishes the ARM64 DMG, `SHA256SUMS`, and `.minisig` signatures to GitHub Releases using `GITHUB_TOKEN`, tagging the commit that was built. A manual publish fails if the version's release already exists.
 
 To cut a release, bump the workspace `version` in [Cargo.toml](../Cargo.toml), push that commit, and push a matching `v`-prefixed tag (the workflow fails if the tag disagrees with `Cargo.toml`):
 

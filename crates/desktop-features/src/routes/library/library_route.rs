@@ -138,8 +138,31 @@ pub struct LibraryRoute {
     /// The GPUI task draining the process-owned Library subscription mailbox.
     subscription_task: Option<Task<()>>,
     registration_task: Option<Task<()>>,
-    auto_trusting_projects: std::collections::BTreeSet<String>,
+    /// Projects added in the app that sync on their own once their files are adopted and clean.
+    auto_trust: std::collections::BTreeMap<String, AutoTrust>,
     _input_subscriptions: Vec<Subscription>,
+}
+
+/// Where a Project added in the app stands on its way to syncing on its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AutoTrust {
+    /// Waiting for the source check that adopts its files.
+    Waiting,
+    /// Its trust summary is being read; `rerun` once a check settled during the read.
+    Reading { rerun: bool },
+    /// Its clean files' trust grant is submitted.
+    Submitting,
+}
+
+/// What to do with a Project's trust summary once its read answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AutoTrustRead {
+    /// Decide from it.
+    Use,
+    /// Drop it and read again: a check settled while it was read.
+    Again,
+    /// Drop it: the Project no longer waits to sync on its own.
+    Ended,
 }
 
 impl Focusable for LibraryRoute {
@@ -173,7 +196,7 @@ impl LibraryRoute {
         self.model.library_status_read_model = None;
         self.model.activity_coverage_unavailable = false;
         self.reset_resource_page_state();
-        self.auto_trusting_projects.clear();
+        self.auto_trust.clear();
     }
 
     pub(crate) const fn clear_activity_coverage_error(&mut self) {
@@ -330,7 +353,7 @@ impl LibraryRoute {
             query_debounce: Debounced::default(),
             subscription_task: None,
             registration_task: None,
-            auto_trusting_projects: std::collections::BTreeSet::new(),
+            auto_trust: std::collections::BTreeMap::new(),
             _input_subscriptions: vec![search_subscription],
         }
     }
@@ -357,29 +380,61 @@ impl LibraryRoute {
     }
 
     pub(crate) fn begin_auto_trust_project(&mut self, project_id: String) {
-        self.auto_trusting_projects.insert(project_id);
+        self.auto_trust
+            .entry(project_id)
+            .or_insert(AutoTrust::Waiting);
     }
 
-    pub(crate) fn finish_auto_trust_project(&mut self, project_id: &str) -> bool {
-        self.auto_trusting_projects.remove(project_id)
+    pub(crate) fn finish_auto_trust_project(&mut self, project_id: &str) {
+        self.auto_trust.remove(project_id);
     }
 
-    pub(crate) fn clear_auto_trust_projects(&mut self) -> bool {
-        let had = !self.auto_trusting_projects.is_empty();
-        self.auto_trusting_projects.clear();
-        had
+    pub(crate) fn clear_auto_trust_projects(&mut self) {
+        self.auto_trust.clear();
     }
 
     pub(crate) fn is_auto_trusting_project(&self, project_id: &str) -> bool {
-        self.auto_trusting_projects.contains(project_id)
+        self.auto_trust.contains_key(project_id)
     }
 
     pub(crate) fn has_auto_trusting_projects(&self) -> bool {
-        !self.auto_trusting_projects.is_empty()
+        !self.auto_trust.is_empty()
     }
 
-    pub(crate) fn auto_trusting_project_ids(&self) -> Vec<String> {
-        self.auto_trusting_projects.iter().cloned().collect()
+    /// Starts a summary read for every waiting Project and returns their IDs. A Project already
+    /// being read reads again once that read answers, since it answered for older files.
+    pub(crate) fn start_auto_trust_reads(&mut self) -> Vec<String> {
+        let mut reads = Vec::new();
+        for (project_id, state) in &mut self.auto_trust {
+            match state {
+                AutoTrust::Waiting => {
+                    *state = AutoTrust::Reading { rerun: false };
+                    reads.push(project_id.clone());
+                }
+                AutoTrust::Reading { rerun } => *rerun = true,
+                AutoTrust::Submitting => {}
+            }
+        }
+        reads
+    }
+
+    /// Takes the answer of `project_id`'s summary read.
+    pub(crate) fn finish_auto_trust_read(&mut self, project_id: &str) -> AutoTrustRead {
+        match self.auto_trust.get_mut(project_id) {
+            Some(state @ AutoTrust::Reading { rerun: true }) => {
+                *state = AutoTrust::Reading { rerun: false };
+                AutoTrustRead::Again
+            }
+            Some(AutoTrust::Reading { rerun: false }) => AutoTrustRead::Use,
+            Some(AutoTrust::Waiting | AutoTrust::Submitting) | None => AutoTrustRead::Ended,
+        }
+    }
+
+    /// Moves a read Project to `state` (waiting for the next check, or submitting its grant).
+    pub(crate) fn set_auto_trust(&mut self, project_id: &str, state: AutoTrust) {
+        if let Some(current) = self.auto_trust.get_mut(project_id) {
+            *current = state;
+        }
     }
 
     pub(crate) fn accept_project_suggestions(

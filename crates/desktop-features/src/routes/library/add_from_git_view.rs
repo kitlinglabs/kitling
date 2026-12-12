@@ -114,6 +114,11 @@ impl AddFromGitView {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) const fn url_input(&self) -> &Entity<InputState> {
+        &self.url
+    }
+
     fn mono(text: String, cx: &App) -> AnyElement {
         div()
             .font_family(cx.theme().mono_font_family.clone())

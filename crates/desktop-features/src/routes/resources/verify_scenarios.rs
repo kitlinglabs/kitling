@@ -1204,8 +1204,7 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .expect(Expectation::Present(Query::status(NO_HARNESS_YET)))
         .expect(Expectation::Absent(
-            Query::role(RoleName::Native(gpui::Role::Label))
-                .named("Not installed in any AI harness"),
+            Query::role(RoleName::Native(gpui::Role::Label)).with_id("resource-installed-in-none"),
         ))
         .expect(Expectation::Count {
             query: set_up_harnesses(),
@@ -1222,7 +1221,8 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Label))
-                .named("Not installed in any AI harness"),
+                .named("None")
+                .with_id("resource-installed-in-none"),
         ))
         .expect(Expectation::Count {
             query: details_set_up_harnesses(),

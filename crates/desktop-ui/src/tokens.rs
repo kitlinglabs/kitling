@@ -19,6 +19,9 @@ pub const RESOURCE_LIST_MIN_WIDTH: f32 = 180.;
 pub const RESOURCE_LIST_MAX_WIDTH: f32 = 520.;
 /// The brand-coloured edge at the start of a selected list row.
 pub const LIST_SELECTION_EDGE_WIDTH: f32 = 3.;
+/// The ring of an indicated choice's radio mark, and the dot inside it when checked.
+pub const RADIO_INDICATOR_SIZE: f32 = 14.;
+pub const RADIO_INDICATOR_DOT_SIZE: f32 = 6.;
 
 /// Canonical presentation measurements for the desktop sidebar and titlebar.
 ///
@@ -26,6 +29,8 @@ pub const LIST_SELECTION_EDGE_WIDTH: f32 = 3.;
 /// component reads geometry from one source of truth.
 pub const SIDEBAR_EXPANDED_WIDTH: f32 = 272.;
 pub const LIBRARY_COMPACT_WIDTH: f32 = 760.;
+/// Below this window width a full-page route (Evals, Setup) drops to its narrower layout.
+pub const PAGE_COMPACT_WIDTH: f32 = 860.;
 pub const SIDEBAR_ROW_HEIGHT: f32 = 36.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

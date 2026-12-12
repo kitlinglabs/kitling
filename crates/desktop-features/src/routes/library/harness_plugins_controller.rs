@@ -21,6 +21,7 @@ use crate::routes::library::install_questions_presenters::plugins_title;
 use crate::routes::library::install_questions_view::{
     CancelAction, ReviewSheet, ReviewSheetFooter,
 };
+use crate::routes::query_observation::observe;
 use desktop_app::library_queries::{HarnessPluginsRead, LibraryQueryKey};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::GitService;
@@ -307,15 +308,16 @@ impl LibrarySessionController {
         else {
             return;
         };
-        if snapshot.needs_read() {
+        let observed = observe(snapshot);
+        if observed.needs_read() {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_harness_plugins(&library, cx);
         }
-        if let Some(error) = snapshot.error() {
+        if let Some(error) = observed.error() {
             tracing::warn!(%error, "could not read the harnesses' plugins");
         }
-        if let Some(read) = snapshot.into_data() {
+        if let Some(read) = observed.into_data() {
             self.harness_plugins
                 .update(cx, |plugins, cx| plugins.receive(read, cx));
         }
@@ -383,22 +385,29 @@ impl LibrarySessionController {
         let footer = cx.new(|cx| PluginPickerFooter::new(picker.clone(), controller.clone(), cx));
         let focus = body.read(cx).focus_handle(cx);
         let titled = picker.clone();
-        open_sheet_dialog(
+        let _ = open_sheet_dialog(
             self.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::PluginPicker,
+            move |cx| titled.read(cx).title().into(),
             window,
             cx,
-            body,
-            footer.into(),
-            Some(focus),
-            move |cx| titled.read(cx).title().into(),
-            move |window, cx| {
-                let _ = crate::shell::native_sheet::with_host_window(window, cx, |window, cx| {
-                    PluginPickerView::add(&picker, &controller, window, cx);
-                });
-                false
+            move |spec, _, _| {
+                let spec = spec
+                    .body_view(body)
+                    .footer_view(footer)
+                    .initial_focus(move |_, _| Some(focus.clone()))
+                    .on_ok(move |window, cx| {
+                        let _ = crate::shell::native_sheet::with_host_window(
+                            window,
+                            cx,
+                            |window, cx| {
+                                PluginPickerView::add(&picker, &controller, window, cx);
+                            },
+                        );
+                        false
+                    });
+                (spec, ())
             },
-            |_, _| true,
         );
     }
 
@@ -465,36 +474,40 @@ impl LibrarySessionController {
         let footer = cx.new(|cx| ReviewSheetFooter::new(sheet.clone(), cx));
         let (titled, add, cancel) = (sheet.clone(), sheet.clone(), sheet.clone());
         let focus = sheet.read(cx).focus_handle(cx);
-        open_sheet_dialog(
+        // A queue whose sheet cannot open still runs; it just shows nowhere.
+        let shown = sheet.clone();
+        let opened = open_sheet_dialog(
             self.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::InstallQuestions,
+            move |cx| titled.read(cx).title(),
             window,
             cx,
-            sheet.clone(),
-            footer.into(),
-            Some(focus),
-            move |cx| titled.read(cx).title(),
-            // Return adds once the questions show; nothing while the plugins are read.
-            move |window, cx| {
-                ReviewSheet::add(&add, window, cx);
-                false
-            },
-            move |window, cx| {
-                ReviewSheet::cancel(&cancel, window, cx);
-                false
+            move |spec, _, _| {
+                let spec = spec
+                    .body_view(shown)
+                    .footer_view(footer)
+                    .initial_focus(move |_, _| Some(focus.clone()))
+                    // Return adds once the questions show; nothing while the plugins are read.
+                    .on_ok(move |window, cx| {
+                        ReviewSheet::add(&add, window, cx);
+                        false
+                    })
+                    .on_cancel(move |window, cx| {
+                        ReviewSheet::cancel(&cancel, window, cx);
+                        false
+                    });
+                (spec, ())
             },
         );
-        if let Some(queue) = self.plugin_queue.as_mut() {
+        if opened.is_ok()
+            && let Some(queue) = self.plugin_queue.as_mut()
+        {
             queue.sheet = Some(sheet);
         }
     }
 
     fn cancel_plugin_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_sheet(
-            super::super::sheet_dialogs::Sheet::InstallQuestions,
-            window,
-            cx,
-        );
+        self.close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
         if let Some(queue) = self.plugin_queue.take() {
             queue.end();
         }
@@ -582,11 +595,7 @@ impl LibrarySessionController {
         };
         // No plugin could be read: the review sheet gives way to how the queue went.
         if queue.sheet.take().is_some() {
-            self.close_sheet(
-                super::super::sheet_dialogs::Sheet::InstallQuestions,
-                window,
-                cx,
-            );
+            self.close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
         }
         let summary = queue.summary();
         match queue.report {
@@ -735,22 +744,25 @@ impl LibrarySessionController {
         let body = cx.new(|cx| QueueSummaryView::new(summary.clone(), cx));
         let footer = cx.new(|_| QueueSummaryFooter::new(summary, controller.clone()));
         let focus = body.read(cx).focus_handle(cx);
-        open_sheet_dialog(
+        let _ = open_sheet_dialog(
             self.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::QueueSummary,
+            move |_| ADD_PLUGINS_TITLE.into(),
             window,
             cx,
-            body,
-            footer.into(),
-            Some(focus),
-            move |_| ADD_PLUGINS_TITLE.into(),
-            move |window, cx| {
-                let _ = controller.update(cx, |this, cx| {
-                    this.close_sheet(super::super::sheet_dialogs::Sheet::QueueSummary, window, cx);
-                });
-                false
+            move |spec, _, _| {
+                let spec = spec
+                    .body_view(body)
+                    .footer_view(footer)
+                    .initial_focus(move |_, _| Some(focus.clone()))
+                    .on_ok(move |_, cx| {
+                        let _ = controller.update(cx, |this, cx| {
+                            this.close_sheet(super::super::sheet_dialogs::Sheet::QueueSummary, cx);
+                        });
+                        false
+                    });
+                (spec, ())
             },
-            |_, _| true,
         );
     }
 }

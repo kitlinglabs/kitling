@@ -1,7 +1,8 @@
 name: CI
 
 # Visual verification (`cargo xtask verify`) runs locally only. CI runs fast formatting, lint,
-# repository checks, unit/integration tests, and `cargo-deny`.
+# repository checks, unit/integration tests, and `cargo-deny`. The release workflow calls it
+# before building.
 on:
   push:
     branches:
@@ -9,6 +10,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -50,6 +52,8 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p kitling --all-targets --locked --features dev-fps -- -D warnings
+          # Lint only: compiles the `verify` runner code paths without running scenarios.
+          cargo clippy -p kitling --all-targets --locked --features verify -- -D warnings
 
       - name: Repository checks
         run: |

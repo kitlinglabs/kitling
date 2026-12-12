@@ -90,6 +90,6 @@ deny = "false"
 key = "user-invocable"
 inherit = "true"
 
-# Marketplaces (docs/marketplace-publishing-plan.md, Research basis, 2026-11-23): no git
+# Marketplaces (docs/internals/04-sources-and-trust.md, Marketplaces and publishing, 2026-11-23): no git
 # marketplace (plugin indexes over HTTPS are experimental). A published Skill reaches DeepSeek
 # through Kitling.

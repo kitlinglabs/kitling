@@ -12,7 +12,7 @@ use gpui_component::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::busy_backoff::{BusyRetry, is_busy};
+use crate::busy_backoff::BusyRetry;
 use crate::features::collection_route::{
     AuthoredNoun, ListMove, PaneLayout, StackedPane, authoring_completion_message, move_list_focus,
 };
@@ -20,6 +20,7 @@ use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
 use crate::routes::paged_query_collection::{PageUpdate, PagedQueryCollection};
+use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resource_editor::controller::confirm_discard_changes;
 use desktop_app::content_authoring::{
     AuthoringCompletion, PromptAuthoringSession, editable_description,
@@ -204,25 +205,22 @@ impl PromptView {
                 .cloned()
             && let Some(snapshot) = handle.snapshot::<Prompt>(key)
         {
-            match snapshot {
-                QuerySnapshot::Failed { error, .. } => {
-                    if is_busy(&error) {
-                        self.copy_busy_or_fail(cx);
-                    } else {
-                        tracing::warn!(%error, "a copied prompt could not be read");
-                        self.fail_copy(cx);
-                    }
+            match observe(snapshot) {
+                Observed::Busy { .. } => self.copy_busy_or_fail(cx),
+                Observed::Failed { error, .. } => {
+                    tracing::warn!(%error, "a copied prompt could not be read");
+                    self.fail_copy(cx);
                 }
-                QuerySnapshot::Ready(prompt) => {
+                Observed::Ready(prompt) => {
                     self.pending_copy = None;
                     copy_prompt_from_list(&prompt, window, cx);
                 }
-                QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+                Observed::NeedsRead(_) => {
                     if !handle.request_prompt_detail(&copy_id) {
                         self.copy_busy_or_fail(cx);
                     }
                 }
-                QuerySnapshot::Loading { .. } => {}
+                Observed::Waiting(_) => {}
             }
         }
         let follows = match &self.pane {
@@ -238,11 +236,13 @@ impl PromptView {
             let Some(snapshot) = handle.snapshot::<Prompt>(key) else {
                 return;
             };
-            match snapshot {
-                QuerySnapshot::Failed { error, .. } => {
-                    if is_busy(&error) {
-                        self.detail_busy(&id, cx);
-                    } else if matches!(error.failure_class(), FailureClass::NotFound) {
+            match observe(snapshot) {
+                Observed::Busy { .. } => {
+                    self.detail_busy(&id, cx);
+                    cx.notify();
+                }
+                Observed::Failed { error, .. } => {
+                    if matches!(error.failure_class(), FailureClass::NotFound) {
                         // Deleted elsewhere, so this page never saw it go: it closes as a delete
                         // here closes it.
                         self.close_editor(cx);
@@ -253,15 +253,13 @@ impl PromptView {
                     }
                     cx.notify();
                 }
-                QuerySnapshot::Ready(prompt) => {
+                Observed::Ready(prompt) => {
                     self.detail_busy.reset();
                     self.accept_prompt(Arc::unwrap_or_clone(prompt), window, cx);
                     cx.notify();
                 }
-                QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
-                    self.request_detail(&id, &handle, cx);
-                }
-                QuerySnapshot::Loading { .. } => {}
+                Observed::NeedsRead(_) => self.request_detail(&id, &handle, cx),
+                Observed::Waiting(_) => {}
             }
         }
     }

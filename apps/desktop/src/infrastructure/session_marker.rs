@@ -124,13 +124,18 @@ impl Drop for CleanShutdownGuard {
 /// Synchronously records panic metadata (never the panic payload) from the panic hook.
 ///
 /// Runs before the default panic hook so a panic that aborts or unwinds across FFI before the
-/// non-blocking log worker flushes still leaves structured context for the next launch.
+/// non-blocking log worker flushes still leaves structured context for the next launch. Only a
+/// session's first panic is kept: a follow-on panic (a poisoned lock, a panic while unwinding)
+/// would otherwise hide the root cause.
 pub(crate) fn record_panic(
     path: &Path,
     session_id: &str,
     location: Option<&Location<'_>>,
     thread_name: &str,
 ) {
+    if read_panic_record(path).is_some_and(|record| record.session_id == session_id) {
+        return;
+    }
     let location = location.map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
     let record = serde_json::json!({
         "session_id": session_id,
@@ -313,6 +318,33 @@ mod tests {
             })
         );
         assert!(!current.panic_path().exists());
+        Ok(())
+    }
+
+    /// A panic that follows another in the same session (a poisoned lock, an abort while
+    /// unwinding) never hides the first, which is the root cause.
+    #[test]
+    fn a_follow_on_panic_keeps_the_first_record() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let current = marker(&folder);
+        assert_eq!(current.begin("s-1"), None);
+        let first = Location::caller();
+        record_panic(&current.panic_path(), "s-1", Some(first), "worker-1");
+        record_panic(
+            &current.panic_path(),
+            "s-1",
+            Some(Location::caller()),
+            "main",
+        );
+        assert_eq!(
+            current.begin("s-2").and_then(|exit| exit.panic),
+            Some(format!(
+                "Rust panic observed at {}:{}:{} (thread worker-1)",
+                first.file(),
+                first.line(),
+                first.column()
+            ))
+        );
         Ok(())
     }
 

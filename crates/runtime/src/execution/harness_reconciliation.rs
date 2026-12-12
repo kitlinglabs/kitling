@@ -217,8 +217,9 @@ pub(crate) fn execute_harness_reconciliation(
         }
     }
     // Kitling's own copies a reader's folder now serves leave once the delivery above is queued
-    // or done, so the harness never goes without the Skill in between.
-    for target in redundant_reader_copies(&detail, &request, &active_harnesses) {
+    // or done, so the harness never goes without the Skill in between; so do copies at a Target
+    // that no longer takes the Resource's kind.
+    for target in kitling_copies_to_remove(&detail, &request, &active_harnesses) {
         if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
             continue;
         }
@@ -573,18 +574,25 @@ fn served_through_a_reader(
     )
 }
 
-fn redundant_reader_copies(
+/// Targets whose copy Kitling delivered should leave: one a reader's folder now serves, or one
+/// at a Target that no longer takes the Resource's kind (Codex's user Target stopped taking
+/// Commands), which no delivery would ever update again. Only copies with a receipt qualify,
+/// so a file the person wrote there is never touched.
+fn kitling_copies_to_remove(
     detail: &ResourceDetail,
     request: &HarnessReconciliationRequest,
     active_harnesses: &[HarnessId],
 ) -> Vec<HarnessTarget> {
     requested_targets(detail, request, active_harnesses)
-        .filter(|target| served_through_a_reader(detail, target, active_harnesses))
         .filter(|target| {
-            detail.installation_receipts.iter().any(|receipt| {
-                receipt.target_id == target.id
-                    && receipt.status == domain::installation::InstallationStatus::InSync
-            })
+            let unsupported = !target.supports_kind(detail.resource.kind);
+            let served = !unsupported && served_through_a_reader(detail, target, active_harnesses);
+            (unsupported || served)
+                && detail.installation_receipts.iter().any(|receipt| {
+                    receipt.target_id == target.id
+                        && (unsupported
+                            || receipt.status == domain::installation::InstallationStatus::InSync)
+                })
         })
         .cloned()
         .collect()

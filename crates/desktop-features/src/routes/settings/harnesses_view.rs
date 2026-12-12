@@ -29,8 +29,8 @@ use domain::resource::ResourceKind;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
 use engine::plugin_provision::UnfollowableReason;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Role, SharedString, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, Role, SharedString, Subscription, Task, Window,
+    div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -81,6 +81,8 @@ pub(crate) struct HarnessesView {
     plugins: Entity<HarnessPlugins>,
     /// The harnesses whose plugin details disclosure is open.
     plugin_details_open: Vec<HarnessId>,
+    /// Each harness's plugins not in the Library, grouped once per plugins report.
+    plugin_details: Vec<(HarnessId, Vec<copy::PluginDetailGroup>)>,
     /// Every known Harness and the skipped spec files, read once by the shell and shared with
     /// Setup rather than read on every render.
     catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
@@ -117,12 +119,16 @@ impl HarnessesView {
         if let Some(availability) = &harness_availability {
             subscriptions.push(cx.observe(availability, |_, _, cx| cx.notify()));
         }
-        subscriptions.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&plugins, |this, plugins, cx| {
+            this.plugin_details = Self::plugin_details(&plugins, cx);
+            cx.notify();
+        }));
         let mut view = Self {
             status: Self::status_load(library, cx),
             library: library.clone(),
             harness_availability,
             settings_route,
+            plugin_details: Self::plugin_details(&plugins, cx),
             plugins,
             plugin_details_open: Vec::new(),
             catalog,
@@ -136,6 +142,20 @@ impl HarnessesView {
         };
         view.load_custom(cx);
         view
+    }
+
+    fn plugin_details(
+        plugins: &Entity<HarnessPlugins>,
+        cx: &App,
+    ) -> Vec<(HarnessId, Vec<copy::PluginDetailGroup>)> {
+        plugins.read(cx).report().map_or_else(Vec::new, |report| {
+            report
+                .harnesses
+                .iter()
+                .map(|(harness, summary)| (*harness, copy::plugin_detail_groups(summary)))
+                .filter(|(_, groups)| !groups.is_empty())
+                .collect()
+        })
     }
 
     fn load_custom(&mut self, cx: &Context<Self>) {
@@ -156,7 +176,7 @@ impl HarnessesView {
     fn open_sheet(
         &mut self,
         editing: Option<CustomHarness>,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if self.sheet.is_some() {
@@ -173,40 +193,79 @@ impl HarnessesView {
             .filter(|other| Some(other.harness) != editing_id)
             .cloned()
             .collect();
-        let sheet = cx.new(|cx| AddHarnessSheet::new(editing, others, home, directory, window, cx));
-        let title = SharedString::from(sheet.read(cx).title());
+        let title = SharedString::from(copy::sheet_title(
+            editing.as_ref().map(|editing| editing.draft.name.as_str()),
+        ));
+        let view = cx.weak_entity();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
+            move |_| title.clone(),
+            gpui::size(px(SHEET_WIDTH), px(390.)),
+        )
+        .id("add-harness-sheet")
+        .min_size(gpui::size(px(420.), px(340.)))
+        .resizable(true)
+        .scrollable_body(true)
+        // Return in a field never saves: Add harness takes a click.
+        .on_ok(|_, _| false);
+        // Opened first, its fields made in its own window: they show their caret there. A sheet
+        // that cannot open leaves nothing open behind it.
+        let opened = crate::shell::native_sheet::open_native_sheet_with(
+            window,
+            cx,
+            spec,
+            move |spec, sheet_window, cx| {
+                let sheet = cx.new(|cx| {
+                    AddHarnessSheet::new(editing, others, home, directory, sheet_window, cx)
+                });
+                let footer_body = sheet.clone();
+                let cancel_view = view.clone();
+                let spec = spec
+                    .body_view(sheet.clone())
+                    .footer(move |_, cx| AddHarnessSheet::footer(&footer_body, cx))
+                    .on_cancel(move |_, cx| {
+                        let _ = cancel_view.update(cx, |view, cx| {
+                            view.sheet = None;
+                            view.sheet_dialog = None;
+                            cx.notify();
+                        });
+                        true
+                    })
+                    // However it closed (its window went with it), it is no longer open here.
+                    .on_close(move |closed, cx| {
+                        let _ = view.update(cx, |view, cx| view.sheet_closed(closed, cx));
+                    });
+                (spec, sheet)
+            },
+        );
+        let (dialog, sheet) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                tracing::warn!(%error, "the harness sheet could not open");
+                return;
+            }
+        };
         let subscription =
             cx.subscribe_in(&sheet, window, |view, _, event, window, cx| match event {
                 AddHarnessEvent::Saved { harness, added } => {
                     view.sheet_saved(harness.clone(), *added, window, cx);
                 }
             });
-        let view = cx.weak_entity();
-        let body = sheet.clone();
-        let footer_body = body.clone();
-        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
-            title,
-            gpui::size(px(SHEET_WIDTH), px(390.)),
-            move |_, _| body.clone().into_any_element(),
-        )
-        .id("add-harness-sheet")
-        .min_size(gpui::size(px(420.), px(340.)))
-        .resizable(true)
-        .scrollable_body(true)
-        .footer(move |_, cx| AddHarnessSheet::footer(&footer_body, cx))
-        // Return in a field never saves: Add harness takes a click.
-        .on_ok(|_, _| false)
-        .on_cancel(move |_, cx| {
-            let _ = view.update(cx, |view, cx| {
-                view.sheet = None;
-                view.sheet_dialog = None;
-                cx.notify();
-            });
-            true
-        });
-        self.sheet_dialog = crate::shell::native_sheet::open_native_sheet(window, cx, spec).ok();
+        self.sheet_dialog = Some(dialog);
         self.sheet = Some((sheet, subscription));
         cx.notify();
+    }
+
+    /// The sheet's window closed: unless another sheet opened since, nothing is open here.
+    fn sheet_closed(&mut self, closed: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        if self
+            .sheet_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.window_handle() == closed)
+        {
+            self.sheet = None;
+            self.sheet_dialog = None;
+            cx.notify();
+        }
     }
 
     fn sheet_saved(
@@ -352,21 +411,9 @@ impl HarnessesView {
     }
 
     fn enable_automatic_checks(&self, cx: &mut Context<Self>) {
-        if self
-            .settings_route
-            .read(cx)
-            .preferences()
-            .setup
-            .automatic_source_checks
-        {
-            return;
-        }
-        drop(self.settings_route.update(cx, |settings, cx| {
-            settings.change_setup(
-                desktop_app::preference_writer::SetupPreferenceChange::AutomaticSourceChecks(true),
-                cx,
-            )
-        }));
+        self.settings_route.update(cx, |settings, cx| {
+            settings.set_automatic_source_checks(true, cx);
+        });
     }
 
     fn set_harness_enabled(
@@ -743,10 +790,13 @@ impl HarnessesView {
         let id = harness.wire_value();
         let (_, summary) = report.harnesses.iter().find(|(id, _)| *id == harness)?;
         let line = copy::plugins_line(harness, summary)?;
-        let groups = copy::plugin_detail_groups(summary);
-        if groups.is_empty() {
+        let Some((_, groups)) = self
+            .plugin_details
+            .iter()
+            .find(|(details, _)| *details == harness)
+        else {
             return Some(Self::note(format!("harness-plugins-{id}"), line, cx).into_any_element());
-        }
+        };
         let open = self.plugin_details_open.contains(&harness);
         let automatic_checks = self
             .settings_route
@@ -761,7 +811,7 @@ impl HarnessesView {
             .pl(px(44.))
             .pb_1()
             .gap_2()
-            .children(groups.into_iter().map(|group| {
+            .children(groups.iter().map(|group| {
                 Self::render_plugin_detail_group(harness, group, automatic_checks, cx)
             }));
         Some(
@@ -800,7 +850,7 @@ impl HarnessesView {
 
     fn render_plugin_detail_group(
         harness: HarnessId,
-        group: copy::PluginDetailGroup,
+        group: &copy::PluginDetailGroup,
         automatic_checks: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -815,25 +865,20 @@ impl HarnessesView {
             .role(Role::List)
             .aria_label(list_label)
             .gap_1()
-            .children(
-                group
-                    .marketplaces
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, text)| {
-                        div()
-                            .id(SharedString::from(format!(
-                                "harness-plugins-{kind}-{id}-{index}"
-                            )))
-                            .test_support()
-                            .role(Role::ListItem)
-                            .aria_label(text.clone())
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                    }),
-            );
+            .children(group.marketplaces.iter().enumerate().map(|(index, text)| {
+                div()
+                    .id(SharedString::from(format!(
+                        "harness-plugins-{kind}-{id}-{index}"
+                    )))
+                    .test_support()
+                    .role(Role::ListItem)
+                    .aria_label(text.clone())
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(text.clone())
+            }));
+        let explanation = copy::plugin_detail_explanation(group.reason, automatic_checks);
         let action =
             (group.reason == UnfollowableReason::NoCommit && !automatic_checks).then(|| {
                 h_flex().pt_1().child(
@@ -857,11 +902,11 @@ impl HarnessesView {
                     )))
                     .test_support()
                     .role(Role::Note)
-                    .aria_label(group.explanation)
+                    .aria_label(explanation)
                     .min_w_0()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(group.explanation),
+                    .child(explanation),
             )
             .child(list)
             .children(action)
@@ -1554,6 +1599,10 @@ mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             assert!(!present(window, "harness-plugins-enable-checks-codex"));
+            assert_eq!(
+                rendered_node(window, "harness-plugins-waiting-note-codex").label(),
+                Some(copy::WAITING_FOR_NEXT_CHECK_NOTE)
+            );
         });
     }
 }

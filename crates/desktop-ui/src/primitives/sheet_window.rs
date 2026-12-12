@@ -29,8 +29,11 @@ pub const GROUPED_SECTION_RADIUS: f32 = 10.;
 /// Focus ring allowance kept inside clipping scroll containers.
 const SHEET_FOCUS_RING_ALLOWANCE: f32 = 3.;
 
-/// Whether a native sheet window paints over `AppKit`'s `NSVisualEffectMaterial::Sheet` backdrop or
-/// falls back to a solid surface (for Reduce Transparency and test platforms).
+/// How a native sheet window paints its background.
+///
+/// `Native` paints over `AppKit`'s `NSVisualEffectMaterial::Sheet` backdrop. `Solid` is used
+/// when the platform reports no sheet backdrop: the macOS backdrop failed to install, or the
+/// test platform, which is always opaque.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SheetSurfaceMode {
     Native,

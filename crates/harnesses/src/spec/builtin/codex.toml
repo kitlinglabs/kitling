@@ -134,7 +134,7 @@ project_settings = [".codex/config.toml"]
 # reads their skills so it doesn't duplicate them, but never brings them into the Library.
 bundled_marketplaces = ["openai-bundled", "openai-primary-runtime"]
 
-# Headless eval trials (docs/evals-plan.md, Runner). CODEX_HOME and HOME both point into the
+# Headless eval trials (docs/internals/05-evals.md). CODEX_HOME and HOME both point into the
 # trial home, so neither ~/.codex nor ~/.agents loads; the login file is linked in.
 # `--ephemeral` is not used: the rollout file is a useful second source.
 [headless]
@@ -162,8 +162,8 @@ limit_errors = ["you've hit your usage limit"]
 login_check_args = ["login", "status"]
 min_version = "0.140.0"
 
-# Marketplaces (checked 2026-11-23 with codex-cli 0.144.5; docs/marketplace-publishing-plan.md,
-# Research basis): native git marketplaces, `codex plugin marketplace add owner/repo`. Also reads
+# Marketplaces (checked 2026-11-23 with codex-cli 0.144.5; docs/internals/04-sources-and-trust.md,
+# Marketplaces and publishing): native git marketplaces, `codex plugin marketplace add owner/repo`. Also reads
 # `.claude-plugin/` and `.cursor-plugin/` catalogs. Kitling writes
 # `.agents/plugins/marketplace.json` with `{"source": "url", "url": "./"}` for a bundle (the
 # `{"source": "local", "path": "./"}` form installs too) and `.codex-plugin/plugin.json` with

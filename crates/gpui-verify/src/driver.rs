@@ -39,16 +39,43 @@ impl WindowGone {
     }
 }
 
+/// What the act-settle-check loop drives: a mounted root window and the sheets attached above
+/// it.
 pub trait Driver {
-    fn update_window<T>(
+    /// The window the scenario mounted.
+    fn root(&self) -> AnyWindowHandle;
+
+    /// Runs `update` in `window`.
+    fn update_in<T>(
         &mut self,
+        window: AnyWindowHandle,
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone>;
 
-    /// Draws the mounted window and any attached sheet so both stay current before capture.
-    fn draw_all(&mut self) -> Result<(), WindowGone> {
-        self.update_window(|window, cx| window.draw(cx).clear(cx))
+    /// Runs `update` in the window that has the keyboard: the topmost sheet attached above the
+    /// root, or the root without one.
+    fn update_window<T>(
+        &mut self,
+        update: impl FnOnce(&mut Window, &mut App) -> T,
+    ) -> Result<T, WindowGone> {
+        let root = self.root();
+        let target = self.update_in(root, |_, cx| cx.topmost_sheet(root))?;
+        self.update_in(target, update)
     }
+
+    /// Draws the root window and every sheet attached above it, so all of them are current.
+    fn draw_all(&mut self) -> Result<(), WindowGone> {
+        let root = self.root();
+        let sheets = self.update_in(root, |window, cx| {
+            window.draw(cx).clear(cx);
+            cx.sheets_above(root).collect::<Vec<_>>()
+        })?;
+        for sheet in sheets {
+            self.update_in(sheet, |window, cx| window.draw(cx).clear(cx))?;
+        }
+        Ok(())
+    }
+
     fn run_until_parked(&mut self);
 
     fn advance_clock(&mut self, by: Duration);
@@ -57,27 +84,20 @@ pub trait Driver {
 }
 
 impl Driver for VisualTestContext {
-    fn update_window<T>(
+    fn root(&self) -> AnyWindowHandle {
+        gpui::VisualContext::window_handle(self)
+    }
+
+    fn update_in<T>(
         &mut self,
+        window: AnyWindowHandle,
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone> {
-        let parent = gpui::VisualContext::window_handle(self);
-        let target = self.cx.update(|cx| topmost_sheet_or_self(parent, cx));
         self.cx
-            .update_window(target, |_, window, cx| update(window, cx))
+            .update_window(window, |_, window, cx| update(window, cx))
             .map_err(|error| WindowGone::new(&error))
     }
 
-    fn draw_all(&mut self) -> Result<(), WindowGone> {
-        let parent = gpui::VisualContext::window_handle(self);
-        let windows = self.cx.update(|cx| sheet_chain(parent, cx));
-        for handle in windows {
-            self.cx
-                .update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
-                .map_err(|error| WindowGone::new(&error))?;
-        }
-        Ok(())
-    }
     fn run_until_parked(&mut self) {
         self.cx.run_until_parked();
     }
@@ -102,50 +122,21 @@ impl<'cx> PlatformWindow<'cx> {
     }
 }
 
-fn sheet_chain(root: AnyWindowHandle, cx: &App) -> Vec<AnyWindowHandle> {
-    let mut chain = vec![root];
-    let mut current = root;
-    while let Some(sheet) = cx.attached_sheet(current) {
-        if chain.contains(&sheet) {
-            break;
-        }
-        chain.push(sheet);
-        current = sheet;
-    }
-    chain
-}
-
-fn topmost_sheet_or_self(root: AnyWindowHandle, cx: &App) -> AnyWindowHandle {
-    let mut current = root;
-    while let Some(sheet) = cx.attached_sheet(current) {
-        if sheet == current {
-            break;
-        }
-        current = sheet;
-    }
-    current
-}
-
 impl Driver for PlatformWindow<'_> {
-    fn update_window<T>(
+    fn root(&self) -> AnyWindowHandle {
+        self.window
+    }
+
+    fn update_in<T>(
         &mut self,
+        window: AnyWindowHandle,
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone> {
-        let target = self.cx.update(|cx| topmost_sheet_or_self(self.window, cx));
         self.cx
-            .update_window(target, |_, window, cx| update(window, cx))
+            .update_window(window, |_, window, cx| update(window, cx))
             .map_err(|error| WindowGone::new(&error))
     }
 
-    fn draw_all(&mut self) -> Result<(), WindowGone> {
-        let windows = self.cx.update(|cx| sheet_chain(self.window, cx));
-        for handle in windows {
-            self.cx
-                .update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
-                .map_err(|error| WindowGone::new(&error))?;
-        }
-        Ok(())
-    }
     fn run_until_parked(&mut self) {
         self.cx.run_until_parked();
     }
@@ -239,14 +230,17 @@ pub struct Checked {
     pub scale_factor: f32,
 }
 
-/// Runs a scenario's `acts` in the mounted window and checks `expect` on the settled frame.
+/// Runs a scenario's `acts` and checks `expect` on the settled frame.
 ///
-/// The window settles first; each act is settled (a wait act lets its time pass, see
-/// [`Act::WaitMs`]), then the clock advances by [`QUIET_PERIOD`] and the window settles again. [`Expectation::Never`] is checked on every
-/// frame those settles draw; the other expectations and the frame rules on the last one.
-/// `is_empty_state` marks the nodes the contradiction rule treats as an empty state
-/// ([`contradiction_failures`]). A failed act is reported as a failure named after the act; the
-/// remaining acts and the expectations are skipped, but the frame rules still run.
+/// Acts and checks go to the window that has the keyboard ([`Driver::update_window`]): the
+/// topmost sheet attached above the mounted window, or that window without one. The windows
+/// settle first; each act is settled (a wait act lets its time pass, see [`Act::WaitMs`]),
+/// then the clock advances by [`QUIET_PERIOD`] and the windows settle again; every settle
+/// draws the mounted window and its sheets ([`Driver::draw_all`]). [`Expectation::Never`] is
+/// checked on every frame those settles draw; the other expectations and the frame rules on
+/// the last one. `is_empty_state` marks the nodes the contradiction rule treats as an empty
+/// state ([`contradiction_failures`]). A failed act is reported as a failure named after the
+/// act; the remaining acts and the expectations are skipped, but the frame rules still run.
 ///
 /// The frame rules are [`rule_failures`], [`naming_failures`] and [`contradiction_failures`],
 /// all over the snapshot. Accessibility is not forced on, so cached views render as they do

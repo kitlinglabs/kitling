@@ -4,6 +4,7 @@
 use domain::harness::HarnessId;
 use engine::harness_catalog::{HarnessCatalog, HarnessConfigurationReadModel};
 use engine::plugin_provision::{HarnessPluginSummary, UnfollowableReason};
+use gpui::SharedString;
 use runtime::custom_harness::{FolderCheck, NameProblem};
 use std::collections::BTreeMap;
 
@@ -179,6 +180,7 @@ pub(crate) const LOCAL_MARKETPLACE_NOTE: &str =
     "Only plugins from git repositories sync to your Library.";
 pub(crate) const WAITING_FOR_CHECKS_NOTE: &str =
     "Not in your Library while Check automatically is off.";
+pub(crate) const WAITING_FOR_NEXT_CHECK_NOTE: &str = "Waiting for the next check.";
 pub(crate) const WAITING_FOR_CHECKS_LIST: &str = "Plugins waiting for automatic checks";
 pub(crate) const TURN_ON_CHECK_AUTOMATICALLY: &str = "Turn on Check automatically";
 
@@ -192,8 +194,21 @@ pub(crate) fn staying_plugins_list(harness: HarnessId) -> String {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginDetailGroup {
     pub(crate) reason: UnfollowableReason,
-    pub(crate) explanation: &'static str,
-    pub(crate) marketplaces: Vec<String>,
+    /// One line per marketplace: "aiguide: pg, sql".
+    pub(crate) marketplaces: Vec<SharedString>,
+}
+
+/// Why a group's plugins are not in the Library: a plugin with no commit yet waits for a check,
+/// which only comes on its own while Check automatically is on.
+pub(crate) const fn plugin_detail_explanation(
+    reason: UnfollowableReason,
+    automatic_checks: bool,
+) -> &'static str {
+    match reason {
+        UnfollowableReason::NoCommit if automatic_checks => WAITING_FOR_NEXT_CHECK_NOTE,
+        UnfollowableReason::NoCommit => WAITING_FOR_CHECKS_NOTE,
+        UnfollowableReason::NoRepository => LOCAL_MARKETPLACE_NOTE,
+    }
 }
 
 /// The muted line under Claude Code's or Codex's row: "22 plugins in your Library · 2 stay in
@@ -249,9 +264,9 @@ pub(crate) fn plugins_line(harness: HarnessId, summary: &HarnessPluginSummary) -
 /// and by marketplace so the reason is stated once instead of repeated per plugin.
 pub(crate) fn plugin_detail_groups(summary: &HarnessPluginSummary) -> Vec<PluginDetailGroup> {
     let mut groups = Vec::new();
-    for (reason, explanation) in [
-        (UnfollowableReason::NoCommit, WAITING_FOR_CHECKS_NOTE),
-        (UnfollowableReason::NoRepository, LOCAL_MARKETPLACE_NOTE),
+    for reason in [
+        UnfollowableReason::NoCommit,
+        UnfollowableReason::NoRepository,
     ] {
         let mut by_marketplace: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for plugin in summary
@@ -267,11 +282,12 @@ pub(crate) fn plugin_detail_groups(summary: &HarnessPluginSummary) -> Vec<Plugin
         if !by_marketplace.is_empty() {
             let marketplaces = by_marketplace
                 .into_iter()
-                .map(|(marketplace, plugins)| format!("{marketplace}: {}", plugins.join(", ")))
+                .map(|(marketplace, plugins)| {
+                    SharedString::from(format!("{marketplace}: {}", plugins.join(", ")))
+                })
                 .collect();
             groups.push(PluginDetailGroup {
                 reason,
-                explanation,
                 marketplaces,
             });
         }
@@ -408,15 +424,31 @@ mod tests {
             vec![
                 PluginDetailGroup {
                     reason: UnfollowableReason::NoCommit,
-                    explanation: WAITING_FOR_CHECKS_NOTE,
-                    marketplaces: vec!["aiguide: pg, sql".to_owned()],
+                    marketplaces: vec!["aiguide: pg, sql".into()],
                 },
                 PluginDetailGroup {
                     reason: UnfollowableReason::NoRepository,
-                    explanation: LOCAL_MARKETPLACE_NOTE,
-                    marketplaces: vec!["my-tools: b, a".to_owned()],
+                    marketplaces: vec!["my-tools: b, a".into()],
                 },
             ]
+        );
+    }
+
+    /// Plugins waiting for a commit say what they wait for: the next check while Check
+    /// automatically is on, the setting while it is off.
+    #[test]
+    fn waiting_plugins_explain_what_they_wait_for() {
+        assert_eq!(
+            plugin_detail_explanation(UnfollowableReason::NoCommit, true),
+            WAITING_FOR_NEXT_CHECK_NOTE
+        );
+        assert_eq!(
+            plugin_detail_explanation(UnfollowableReason::NoCommit, false),
+            WAITING_FOR_CHECKS_NOTE
+        );
+        assert_eq!(
+            plugin_detail_explanation(UnfollowableReason::NoRepository, true),
+            LOCAL_MARKETPLACE_NOTE
         );
     }
 

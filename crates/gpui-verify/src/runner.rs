@@ -421,14 +421,10 @@ impl<R, S, F> Frame<'_, R, S, F> {
         window: AnyWindowHandle,
     ) -> Result<Shot, FrameError> {
         let mut image = cx.capture_screenshot(window)?;
-        let mut current = window;
-        while let Some(sheet) = cx.update(|cx| cx.attached_sheet(current)) {
+        for sheet in cx.update(|cx| cx.sheets_above(window).collect::<Vec<_>>()) {
             let sheet_image = cx.capture_screenshot(sheet)?;
-            let scale = cx
-                .update_window(sheet, |_, window, _| window.scale_factor())
-                .unwrap_or(1.0);
+            let scale = cx.update_window(sheet, |_, window, _| window.scale_factor())?;
             composite_sheet_over_parent(&mut image, &sheet_image, scale);
-            current = sheet;
         }
         let path = self.sandbox.out.join(format!("{}.png", self.name()));
         let shot = Shot {

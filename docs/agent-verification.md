@@ -618,7 +618,7 @@ removing harness copies goes unmeasured.
   counter in `target/verify/gate-blocks`.
 - Visual verification (`cargo xtask verify`) runs locally only. CI (`.github/workflows/ci.yml`)
   installs cargo-nextest (`taiki-e/install-action`, pinned by commit) and runs `cargo fmt`,
-  `cargo clippy` (workspace + `dev-fps`), `cargo xtask arch`/`refusals`/`skills`, `cargo nextest`,
+  `cargo clippy` (workspace, `dev-fps` and `verify`), `cargo xtask arch`/`refusals`/`skills`, `cargo nextest`,
   and `cargo deny`.
 
 ## Later

@@ -247,6 +247,20 @@ impl TestAppContext {
         self.test_platform.set_idle_sleep_prevention_fails(fails);
     }
 
+    /// Makes sheet dismissal asynchronous, as macOS's `endSheet:` animation is: a sheet closed
+    /// from now on stops being [`App::attached_sheet`] at once but stays in [`App::windows`],
+    /// and its close observers wait, until [`Self::complete_sheet_dismissals`].
+    pub fn defer_sheet_dismissals(&self) {
+        self.test_platform.defer_sheet_dismissals();
+    }
+
+    /// Finishes every sheet dismissal deferred by [`Self::defer_sheet_dismissals`] and runs
+    /// until parked, so each of those sheets is closed when this returns.
+    pub fn complete_sheet_dismissals(&self) {
+        self.test_platform.complete_sheet_dismissals();
+        self.run_until_parked();
+    }
+
     /// returns a new `TestAppContext` re-using the same executors to interleave tasks.
     pub fn new_app(&self) -> TestAppContext {
         Self::build(self.dispatcher.clone(), self.fn_name)
@@ -933,19 +947,6 @@ impl VisualTestContext {
             .clone()
     }
 
-    fn active_sheet_or_window(&self) -> AnyWindowHandle {
-        self.cx.read(|app| {
-            let mut current = self.window;
-            while let Some(sheet) = app.attached_sheet(current) {
-                if sheet == current {
-                    break;
-                }
-                current = sheet;
-            }
-            current
-        })
-    }
-
     /// Simulate a sequence of keystrokes `cx.simulate_keystrokes("cmd-p escape")`
     /// Automatically runs until parked. When a modal sheet is attached to this window,
     /// keystrokes route to the topmost attached sheet, matching macOS key-window behavior.
@@ -956,7 +957,7 @@ impl VisualTestContext {
             .map(|source| Keystroke::parse_with_os(source, os))
             .map(Result::unwrap)
         {
-            let target = self.active_sheet_or_window();
+            let target = self.cx.read(|cx| cx.topmost_sheet(self.window));
             self.cx.dispatch_keystroke(target, keystroke);
         }
 
@@ -972,7 +973,7 @@ impl VisualTestContext {
             .map(|source| Keystroke::parse_with_os(source, os))
             .map(Result::unwrap)
         {
-            let target = self.active_sheet_or_window();
+            let target = self.cx.read(|cx| cx.topmost_sheet(self.window));
             self.cx.dispatch_keystroke(target, keystroke);
         }
 
@@ -1364,7 +1365,7 @@ mod tests {
             "the handler never runs inside show_system_notification"
         );
         cx.run_until_parked();
-        assert_eq!(*undeliverable.borrow(), [notification.clone()]);
+        assert_eq!(*undeliverable.borrow(), std::slice::from_ref(&notification));
         assert!(cx.shown_system_notifications().is_empty());
 
         cx.update(|cx| {
@@ -1372,7 +1373,7 @@ mod tests {
             cx.show_system_notification(notification.clone());
         });
         cx.run_until_parked();
-        assert_eq!(*undeliverable.borrow(), [notification.clone()]);
+        assert_eq!(*undeliverable.borrow(), std::slice::from_ref(&notification));
         assert_eq!(cx.shown_system_notifications(), [notification]);
     }
 

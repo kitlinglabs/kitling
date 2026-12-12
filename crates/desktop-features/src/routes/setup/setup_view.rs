@@ -31,6 +31,7 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line, status_line, text_line};
+use desktop_ui::tokens::PAGE_COMPACT_WIDTH;
 use domain::harness::HarnessId;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
@@ -436,7 +437,7 @@ impl SetupView {
     ) -> AnyElement {
         let first_tool_focus = self.first_tool_focus.clone();
         let preselected = choices.chosen.clone();
-        let cols = if window.viewport_size().width < px(860.) {
+        let cols = if window.viewport_size().width < px(PAGE_COMPACT_WIDTH) {
             2
         } else {
             3
@@ -810,7 +811,7 @@ impl Render for SetupView {
         let plan = self.plan(cx);
         let finds_none = Self::finds_none(cx);
         let footer = self.render_footer(step, plan, finds_none, cx);
-        let pad_x = px(if window.viewport_size().width < px(860.) {
+        let pad_x = px(if window.viewport_size().width < px(PAGE_COMPACT_WIDTH) {
             32.
         } else {
             72.

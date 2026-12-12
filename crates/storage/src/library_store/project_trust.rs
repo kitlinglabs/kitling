@@ -13,6 +13,7 @@ use domain::{
     library::{ProjectTrust, ReviewedFile, ReviewedResource},
     resource::Resource,
 };
+use engine::canonical_bundle::CanonicalBundle;
 use engine::install_preview::PermissionsAsk;
 use engine::ports::DeliveryRules;
 use engine::project_trust::{
@@ -203,7 +204,7 @@ impl LibraryStore {
         {
             let review = match self.resource_with_files(metadata.id.as_str()) {
                 Ok(Some((resource, bundle))) => {
-                    let scripts = self.resource_scripts(&resource, None);
+                    let scripts = Some(bundle_scripts(&resource, &bundle));
                     let script_labels = scripts
                         .iter()
                         .flatten()
@@ -367,6 +368,24 @@ impl LibraryStore {
         }
         transaction.commit().context("commit Project trust")
     }
+}
+
+/// [`LibraryStore::resource_scripts`] for every file of `resource`, from the verified `bundle`
+/// already in memory, so no canonical file is opened again.
+fn bundle_scripts(resource: &Resource, bundle: &CanonicalBundle) -> Vec<ReviewedFile> {
+    resource
+        .files
+        .iter()
+        .filter(|file| {
+            script_by_name(&file.relative_path, file.executable)
+                || bundle
+                    .files()
+                    .iter()
+                    .find(|content| content.relative_path == file.relative_path)
+                    .is_some_and(|content| starts_with_shebang(&content.content))
+        })
+        .map(|file| ReviewedFile::of(resource.id.as_str(), file))
+        .collect()
 }
 
 fn project_resource_digests(

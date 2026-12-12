@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::controls::indicated_choice;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{muted_line, text_line};
 use gpui::{
@@ -211,23 +211,6 @@ fn popover_content(
     body.child(buttons(model, view)).into_any_element()
 }
 
-fn radio_dot(selected: bool, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    div()
-        .size(px(14.))
-        .flex_none()
-        .rounded_full()
-        .border_1()
-        .border_color(if selected { theme.primary } else { theme.input })
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(selected, |this| {
-            this.child(div().size(px(6.)).rounded_full().bg(theme.primary))
-        })
-        .into_any_element()
-}
-
 fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     RadioGroup::new("evals-run-popover-depth")
         .aria_label(run_popover::TRIALS_ROW)
@@ -236,7 +219,7 @@ fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> 
         .gap_1()
         .children(model.depths.iter().enumerate().map(|(index, option)| {
             let (view, depth) = (view.clone(), option.value);
-            choice(
+            indicated_choice(
                 ("evals-run-popover-depth-option", index),
                 option.label.clone(),
                 option.selected,
@@ -245,10 +228,6 @@ fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> 
             )
             .px_2()
             .py_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(radio_dot(option.selected, cx))
             .child(option.label.clone())
             .on_change(move |_, _, _, cx| {
                 let _ = view.update(cx, |view, cx| {
@@ -267,7 +246,7 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
         .gap_1()
         .children(model.cases.iter().enumerate().map(|(index, option)| {
             let (view, cases) = (view.clone(), option.value);
-            choice(
+            indicated_choice(
                 ("evals-run-popover-cases-option", index),
                 option.label.clone(),
                 option.selected,
@@ -276,10 +255,6 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
             )
             .px_2()
             .py_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(radio_dot(option.selected, cx))
             .child(option.label.clone())
             .on_change(move |_, _, _, cx| {
                 let _ = view.update(cx, |view, cx| {

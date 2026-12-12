@@ -2,8 +2,9 @@
 //! overview into copy, so the renderer only lays it out.
 
 use crate::features::relative_time::{AgoStyle, ago};
+use crate::features::resource_components::kind_label;
 use crate::presenters::grouped_count as grouped;
-use crate::routes::resources::resource_presenters::{resource_kind_label, turn_off_label};
+use crate::routes::resources::resource_presenters::turn_off_label;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
@@ -300,7 +301,7 @@ pub(crate) struct Headline {
 fn candidates_noun(candidates: &[UsageRow], count: usize) -> String {
     let noun = match candidates.first().map(|row| row.kind) {
         Some(kind) if candidates.iter().all(|row| row.kind == kind) => {
-            resource_kind_label(kind).to_lowercase()
+            kind_label(kind).to_lowercase()
         }
         _ => "resource".to_owned(),
     };
@@ -1078,7 +1079,7 @@ pub(crate) fn trim_row(
     period: ActivityWindow,
     now_ms: i64,
 ) -> TrimRow {
-    let kind = resource_kind_label(row.kind);
+    let kind = kind_label(row.kind);
     let off = matches!(row.verdict, UsageVerdict::HeldBack(HeldBack::Off));
     let note = trim_note(row);
     let detail = trim_detail(row, now_ms);

@@ -771,6 +771,21 @@ unsafe fn install_sheet_effect(
     unsafe { install_visual_effect(native_window, NSVisualEffectMaterial::Sheet) }
 }
 
+/// Where a sheet window (`WindowKind::Sheet`, or the legacy `WindowKind::Dialog`) is in its
+/// AppKit presentation. Every other window stays `Detached`.
+enum SheetState {
+    /// Not attached to a parent: not a sheet, a sheet waiting for `present_sheet`, or one whose
+    /// dismissal finished.
+    Detached,
+    /// A sheet of an offscreen (`constrain_to_screen: false`) parent, which is never attached
+    /// natively, so it opens and closes as a plain window.
+    Offscreen,
+    /// Attached with `beginSheet:`.
+    Presented,
+    /// `endSheet:` was sent; AppKit's completion handler calls this once the sheet is gone.
+    Dismissing(Box<dyn FnOnce()>),
+}
+
 struct MacWindowState {
     handle: AnyWindowHandle,
     foreground_executor: ForegroundExecutor,
@@ -831,10 +846,7 @@ struct MacWindowState {
     accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
     // Sheet presentation state (for `WindowKind::Sheet` and legacy `WindowKind::Dialog`).
     sheet_parent: Option<ObjcWeak<NSWindow>>,
-    sheet_presented: bool,
-    sheet_dismissing: bool,
-    sheet_offscreen: bool,
-    sheet_dismiss_callback: Option<Box<dyn FnOnce()>>,
+    sheet_state: SheetState,
     native_views: native_views::NativeViews,
 }
 
@@ -1386,10 +1398,11 @@ impl MacWindow {
                     closed: Arc::new(AtomicBool::new(false)),
                     accesskit_adapter: None,
                     sheet_parent: None,
-                    sheet_presented: false,
-                    sheet_dismissing: false,
-                    sheet_offscreen,
-                    sheet_dismiss_callback: None,
+                    sheet_state: if sheet_offscreen {
+                        SheetState::Offscreen
+                    } else {
+                        SheetState::Detached
+                    },
                     native_views: native_views::NativeViews::default(),
                 })
             });
@@ -1584,7 +1597,9 @@ impl MacWindow {
                     window_state.move_traffic_light();
                 }
                 window_state.sheet_parent = sheet_parent;
-                window_state.sheet_presented = sheet_presented;
+                if sheet_presented {
+                    window_state.sheet_state = SheetState::Presented;
+                }
             }
             Ok(window)
         })
@@ -1696,13 +1711,12 @@ impl Drop for MacWindow {
         drop(this.accesskit_adapter.take());
         this.renderer.destroy();
         let window = this.native_window;
-        this.sheet_dismiss_callback = None;
-        let sheet_parent = if this.sheet_presented {
-            this.sheet_presented = false;
-            this.sheet_parent.take().and_then(|weak| weak.load())
-        } else {
-            this.sheet_parent.take();
-            None
+        let sheet_parent = this.sheet_parent.take();
+        let sheet_parent = match mem::replace(&mut this.sheet_state, SheetState::Detached) {
+            SheetState::Presented | SheetState::Dismissing(_) => {
+                sheet_parent.and_then(|weak| weak.load())
+            }
+            SheetState::Detached | SheetState::Offscreen => None,
         };
         match &mut this.frame_source {
             FrameSource::View(link) => link.invalidate(),
@@ -2845,28 +2859,27 @@ impl PlatformWindow for MacWindow {
 
     fn present_sheet(&self) {
         let mut lock = self.0.lock();
-        if lock.sheet_presented || lock.sheet_offscreen {
+        if !matches!(lock.sheet_state, SheetState::Detached) {
             return;
         }
         let Some(parent) = lock.sheet_parent.as_ref().and_then(ObjcWeak::load) else {
             return;
         };
-        lock.sheet_presented = true;
+        lock.sheet_state = SheetState::Presented;
         let native_window = lock.native_window;
         let weak_state = Rc::downgrade(&self.0);
         drop(lock);
 
         let block = RcBlock::new(move |_response: NSInteger| {
-            let callback = weak_state.upgrade().and_then(|state| {
-                let mut lock = state.lock();
-                lock.sheet_presented = false;
-                lock.sheet_dismissing = false;
-                lock.sheet_dismiss_callback.take()
-            });
-            if let Some(callback) = callback {
+            let state = weak_state
+                .upgrade()
+                .map(|state| mem::replace(&mut state.lock().sheet_state, SheetState::Detached));
+            if let Some(SheetState::Dismissing(callback)) = state {
                 callback();
             }
         });
+        // SAFETY: `parent` is a live `NSWindow` (loaded from its weak reference) and
+        // `native_window` is this window's own `NSWindow`; window methods run on the main thread.
         unsafe {
             let _: () = msg_send![
                 &*parent,
@@ -2878,27 +2891,35 @@ impl PlatformWindow for MacWindow {
 
     fn begin_sheet_dismiss(&self, on_complete: Box<dyn FnOnce()>) -> bool {
         let mut lock = self.0.lock();
-        if !lock.sheet_presented || lock.sheet_offscreen {
-            return false;
-        }
-        if lock.sheet_dismissing {
-            return true;
+        match lock.sheet_state {
+            SheetState::Presented => {}
+            SheetState::Dismissing(_) => return true,
+            SheetState::Detached | SheetState::Offscreen => return false,
         }
         let Some(parent) = lock.sheet_parent.as_ref().and_then(ObjcWeak::load) else {
-            lock.sheet_presented = false;
+            lock.sheet_state = SheetState::Detached;
             return false;
         };
         let native_window = lock.native_window;
+        // SAFETY: `parent` is a live `NSWindow` loaded from its weak reference, on the main
+        // thread.
         let attached: *mut AnyObject = unsafe { msg_send![&*parent, attachedSheet] };
         if attached.is_null() {
-            lock.sheet_presented = false;
+            lock.sheet_state = SheetState::Detached;
             return false;
         }
-        lock.sheet_dismissing = true;
-        lock.sheet_dismiss_callback = Some(on_complete);
+        if attached != native_window {
+            // AppKit queued this sheet behind another one (an alert), so nothing says when its
+            // completion handler would run. Close it now: it stays `Presented`, so dropping the
+            // window sends `endSheet:`, which takes it out of the queue.
+            return false;
+        }
+        lock.sheet_state = SheetState::Dismissing(on_complete);
         lock.stop_display_link();
         drop(lock);
 
+        // SAFETY: as above; `native_window` is this window's own `NSWindow`, attached to
+        // `parent`.
         unsafe {
             let _: () = msg_send![&*parent, endSheet: native_window];
         }
@@ -3307,7 +3328,7 @@ extern "C" fn handle_key_event(
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
-    if lock.sheet_dismissing {
+    if matches!(lock.sheet_state, SheetState::Dismissing(_)) {
         return Bool::YES;
     }
 
@@ -3460,7 +3481,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
     let window_state = unsafe { get_window_state(this) };
     let weak_window_state = Rc::downgrade(&window_state);
     let mut lock = window_state.as_ref().lock();
-    if lock.sheet_dismissing {
+    if matches!(lock.sheet_state, SheetState::Dismissing(_)) {
         return;
     }
     let window_height = lock.content_size().height;

@@ -8,7 +8,7 @@
 use super::LibrarySessionController;
 use super::harness_plugins_queue::PluginQueue;
 use super::one_click::{Ended, GitInstall, InstallEnd, git_retry};
-use crate::routes::library::add_from_git::{Recovery, source_error_line};
+use crate::routes::library::add_from_git::{Recovery, library_not_open, source_error_line};
 use crate::routes::library::git_sheet_preview::PluginRef;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService};
@@ -46,7 +46,7 @@ impl LibrarySessionController {
             ));
         };
         let Some(library) = self.library_id() else {
-            return Task::ready(failed(&source, &SourceError::Unsupported));
+            return Task::ready(failed(&source, &library_not_open()));
         };
         let preview = cx.global::<ApplicationSupervisor>().handle().preview_git(
             &library,

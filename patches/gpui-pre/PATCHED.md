@@ -18,7 +18,7 @@ pristine crates (`a/` is pristine, `b/` is vendored).
 - `gpui-pre/src/platform.rs`: adds `WindowBackgroundAppearance::Sidebar` and `Sheet`, the
   `WindowBackgroundAppearance::effective(sidebar_supported)` fallback to `Opaque`, and the
   `window_background_appearance_tests` module; `WindowKind::Sheet(SheetOptions)` and
-  `PlatformWindow::{present_sheet, begin_sheet_dismiss, is_sheet_offscreen}` for native macOS
+  `PlatformWindow::{present_sheet, begin_sheet_dismiss}` for native macOS
   sheets; and `constrain_to_screen` on `WindowOptions` (default `true`) and `WindowParams`,
   whether the platform may move and shrink the window to fit the screen.
 - `gpui-pre/src/window.rs`: adds `Window::background_appearance()`, which returns the effective
@@ -52,12 +52,16 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   `gpui-pre/src/platform/test/window.rs`, `gpui-pre/src/app/test_context.rs`: raises
   `SHUTDOWN_TIMEOUT` from 200 ms to 2,500 ms so background quit drains (CLI IPC socket drain and
   eval child process teardown) can complete cleanly before GPUI cuts off `on_app_quit` futures;
-  adds `attached_sheets` tracking, `App::attached_sheet`, `App::remove_sheet` (with deferred
-  `pending_window_removals` for re-entrant dismissal while a sheet window is leased), deferred
-  sheet presentation after first draw (`present_sheet`), animated sheet dismissal
-  (`begin_sheet_dismiss` + `finalize_removed_window`), parent-close cascade, `TestPlatform` sheet
-  active-window restoration, and `VisualTestContext` keystroke routing to the topmost attached
-  sheet.
+  adds `attached_sheets` tracking, `App::attached_sheet`, `App::sheet_parent`,
+  `App::sheets_above` and `App::topmost_sheet` (which read only app state, so they work while a
+  window is leased), `App::remove_sheet` (with deferred `pending_window_removals` for re-entrant
+  dismissal while a sheet window is leased), deferred sheet presentation after first draw
+  (`present_sheet`), animated sheet dismissal (`begin_sheet_dismiss`; the sheet stays in its slot
+  until the completion handler calls `finalize_removed_window`), parent-close cascade (a leased
+  sheet closes when its update ends), `TestPlatform` sheet active-window restoration,
+  `TestAppContext::{defer_sheet_dismissals, complete_sheet_dismissals}` (the test platform
+  dismisses sheets asynchronously, as macOS does), and `VisualTestContext` keystroke routing to
+  the topmost attached sheet. Two tests cover the deferred dismissal and the leased-sheet cascade.
 - `gpui-pre/src/platform.rs`, `gpui-pre-macos/src/window.rs`: `WindowCreationStep`,
   `set_window_creation_observer` and `report_window_creation_step`; the macOS window reports
   renderer ready, ordered front, and its first display link, which Kitling records as
@@ -68,12 +72,14 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   the first responder, so the window, not the focused control, was reported as focused.
 - `gpui-pre-macos/src/window.rs`: replaces the `blurred_view` slot with one `background_effect`
   slot (`Blurred`, `Sidebar`, or `Sheet`). `Sidebar` installs an `NSVisualEffectView` with
-  material `Sidebar` and `Sheet` installs material `Sheet` (falling back to `Opaque` under
-  Reduce Transparency or when installation fails), blending `BehindWindow`, state
+  material `Sidebar` and `Sheet` installs material `Sheet` (falling back to `Opaque` when
+  installation fails), blending `BehindWindow`, state
   `FollowsWindowActiveState`, width and height autoresizing, positioned below the content view.
-  Adds `SHEET_CLASS` (`GPUISheetWindow`, borderless resizable `NSWindow` with `canBecomeKeyWindow`),
-  `WindowKind::Sheet` parent lookup, deferred `beginSheet:completionHandler:`, animated
-  `endSheet:`, offscreen verify guard, and `active_window` support for sheet windows. Overrides
+  Adds `SHEET_CLASS` (`GPUISheet`, an `NSPanel` subclass opened `Titled | FullSizeContentView`,
+  plus `Resizable` when asked, with `canBecomeMainWindow` `NO`), `WindowKind::Sheet` parent
+  lookup, a `SheetState` per window (detached, offscreen, presented, dismissing), deferred
+  `beginSheet:completionHandler:`, animated `endSheet:` (only when the parent's `attachedSheet`
+  is this window), offscreen verify guard, and `active_window` support for sheet windows. Overrides
   `constrainFrameRect:toScreen:` in the window and panel classes: a window opened with
   `constrain_to_screen: false` (an `unconstrainedToScreen` ivar, set before
   `initWithContentRect:`) keeps its frame; every other window gets AppKit's.

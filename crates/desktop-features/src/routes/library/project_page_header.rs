@@ -1,6 +1,6 @@
 //! The head of a Project's page: which Project it is, what the list below it holds, and what the
 //! Project asks of the user (its folder gone or not readable, changes waiting in git, or its files
-//! not yet copied to the other agents).
+//! not yet synced to the other harnesses).
 //!
 //! A Project is a page, not a mode: the list under this header holds only what the repository
 //! adds, so the header says once that everything in Resources works there too.
@@ -22,8 +22,8 @@ use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, menu::DropdownMen
 
 pub(crate) const PROJECT_PAGE_LEAD: &str =
     "Only what this project adds. Everything in Resources works here too.";
-pub(crate) const PROJECT_NOT_COPIED_TITLE: &str = "Review files before syncing";
-pub(crate) const PROJECT_NOT_COPIED_BODY: &str = "Review this project’s files to sync them to your other AI harnesses. Committed files stay untouched.";
+pub(crate) const PROJECT_NOT_SYNCED_TITLE: &str = "Review files before syncing";
+pub(crate) const PROJECT_NOT_SYNCED_BODY: &str = "Review this project’s files to sync them to your other AI harnesses. Committed files stay untouched.";
 pub(crate) const PROJECT_REVIEW_AND_SYNC: &str = "Review and sync";
 pub(crate) const PROJECT_MISSING_TITLE: &str = "Folder not found";
 pub(crate) const PROJECT_MISSING_BODY: &str =
@@ -42,14 +42,14 @@ const MAX_NAMED_CHANGES: usize = 3;
 pub(crate) const PROJECT_MORE_ACTIONS: &str = "More project actions";
 
 /// The banner a Project's page shows, if any. A missing or unreadable folder comes first:
-/// nothing can be committed or copied from a folder Kitling cannot read. Changes waiting in git
-/// come before copying, since they are the person's own work to finish.
+/// nothing can be committed or synced from a folder Kitling cannot read. Changes waiting in git
+/// come before syncing, since they are the person's own work to finish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectBanner {
     MissingFolder,
     UnreadableFolder,
     ChangesToCommit,
-    NotCopied,
+    NotSynced,
 }
 
 impl ProjectBanner {
@@ -61,7 +61,7 @@ impl ProjectBanner {
         } else if !project.changes_to_commit.is_empty() {
             Some(Self::ChangesToCommit)
         } else if project.needs_trust {
-            Some(Self::NotCopied)
+            Some(Self::NotSynced)
         } else {
             None
         }
@@ -141,9 +141,9 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement 
                     .into_any_element(),
             )
         }
-        ProjectBanner::NotCopied => (
-            PROJECT_NOT_COPIED_TITLE.to_owned(),
-            Some(PROJECT_NOT_COPIED_BODY.to_owned()),
+        ProjectBanner::NotSynced => (
+            PROJECT_NOT_SYNCED_TITLE.to_owned(),
+            Some(PROJECT_NOT_SYNCED_BODY.to_owned()),
             app_button("project-review-and-sync", ButtonRole::Primary)
                 .label(PROJECT_REVIEW_AND_SYNC)
                 .on_click(|_, window, cx| {
@@ -210,13 +210,13 @@ mod tests {
     }
 
     #[test]
-    fn files_not_yet_copied_ask_for_a_review() {
+    fn files_not_yet_synced_ask_for_a_review() {
         let project = ProjectSummary {
             needs_trust: true,
             trusted: false,
             ..project()
         };
-        assert_eq!(ProjectBanner::of(&project), Some(ProjectBanner::NotCopied));
+        assert_eq!(ProjectBanner::of(&project), Some(ProjectBanner::NotSynced));
     }
 
     #[test]

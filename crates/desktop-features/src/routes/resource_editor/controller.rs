@@ -512,7 +512,7 @@ impl ResourceEditorController {
             .update(cx, SettingsRoute::instruction_editor_closed);
     }
 
-    pub(crate) fn close_editor(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_editor(&mut self, cx: &mut Context<Self>) {
         if self.settings_route.read(cx).instruction_target().is_some() {
             self.clear_editor(cx);
             return;
@@ -523,9 +523,8 @@ impl ResourceEditorController {
 
     fn discard_editor_changes(
         &mut self,
-        sheet_is_closed: bool,
         held: Option<HeldNavigation>,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let draft_identity = {
@@ -539,11 +538,7 @@ impl ResourceEditorController {
         };
         let Some((resource_id, draft_id)) = draft_identity else {
             self.discard.end();
-            if sheet_is_closed {
-                self.clear_editor(cx);
-            } else {
-                self.close_editor(window, cx);
-            }
+            self.close_editor(cx);
             cx.emit(ResourceEditorEvent::Discarded { resume: held });
             return;
         };
@@ -556,49 +551,35 @@ impl ResourceEditorController {
             self.update_state(cx, |state| {
                 state.set_draft_error("Your Library is busy. The local draft was not discarded.");
             });
-            if sheet_is_closed {
-                Self::defer_editor_sheet(window, cx);
-            }
             return;
         };
         self.discard.clearing();
         let ticket = self.begin_mutation(cx);
         let library = self.library.read(cx).session().begin_operation();
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let result = cleared.await;
-                let _ = view.update_in(cx, |this, window, cx| {
-                    this.finish_mutation(ticket, cx);
-                    // A switch already dropped this editor and its discard; any editor open now is
-                    // the new Library's.
-                    if !this.library.read(cx).session().same_library(library) {
-                        return;
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let result = cleared.await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.finish_mutation(ticket, cx);
+                // A switch already dropped this editor and its discard; any editor open now is
+                // the new Library's.
+                if !this.library.read(cx).session().same_library(library) {
+                    return;
+                }
+                this.discard.end();
+                match result {
+                    Ok(()) => {
+                        this.close_editor(cx);
+                        cx.emit(ResourceEditorEvent::Discarded { resume: held });
                     }
-                    this.discard.end();
-                    match result {
-                        Ok(()) => {
-                            if sheet_is_closed {
-                                this.clear_editor(cx);
-                            } else {
-                                this.close_editor(window, cx);
-                            }
-                            cx.emit(ResourceEditorEvent::Discarded { resume: held });
-                        }
-                        Err(error) => {
-                            this.update_state(cx, |state| {
-                                state.set_draft_error(error.clone());
-                            });
-                            push_host_notification(window, Notification::error(error), cx);
-                            if sheet_is_closed {
-                                Self::defer_editor_sheet(window, cx);
-                            }
-                        }
+                    Err(error) => {
+                        this.update_state(cx, |state| {
+                            state.set_draft_error(error.clone());
+                        });
+                        push_host_notification(window, Notification::error(error), cx);
                     }
-                });
-            })
-        {
-            task.detach();
-        }
+                }
+            });
+        });
     }
 
     pub(crate) fn defer_editor_sheet(window: &Window, cx: &mut Context<Self>) {
@@ -745,7 +726,7 @@ impl ResourceEditorController {
             return;
         }
         if !self.is_dirty(cx) {
-            self.close_editor(window, cx);
+            self.close_editor(cx);
             return;
         }
         self.confirm_discard(None, window, cx);
@@ -774,20 +755,16 @@ impl ResourceEditorController {
             return;
         }
         let discard = confirm_discard_changes(RESOURCE_DISCARD_DETAIL, window, cx);
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let discarded = discard.await;
-                let _ = view.update_in(cx, |this, window, cx| {
-                    if discarded {
-                        this.discard_editor_changes(false, held, window, cx);
-                    } else {
-                        this.discard.end();
-                    }
-                });
-            })
-        {
-            task.detach();
-        }
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let discarded = discard.await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                if discarded {
+                    this.discard_editor_changes(held, window, cx);
+                } else {
+                    this.discard.end();
+                }
+            });
+        });
     }
 }
 

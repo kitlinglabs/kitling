@@ -6,6 +6,7 @@ pub(crate) mod evals;
 pub(crate) mod library;
 pub(crate) mod paged_query_collection;
 pub(crate) mod prompts;
+pub(crate) mod query_observation;
 pub(crate) mod resource_editor;
 pub(crate) mod resources;
 #[cfg(test)]

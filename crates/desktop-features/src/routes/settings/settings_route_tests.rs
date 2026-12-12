@@ -238,77 +238,45 @@ fn sources_busy_past_every_retry_offer_try_again(cx: &mut TestAppContext) {
     );
 }
 
-/// Invalidating sources while the initial sources read is still in flight (for example from a
-/// startup maintenance observation or mutation) must re-read sources instead of leaving
-/// Settings → Sources stuck on its loading skeletons forever.
+/// Sources that change while their read is in flight (for example from a startup maintenance
+/// observation or mutation) are read again once that read returns, instead of leaving Settings
+/// → Sources on its loading skeletons.
 #[gpui::test]
 fn sources_invalidated_while_loading_still_finish_loading(cx: &mut TestAppContext) {
-    use engine::mutations::LibraryMutation;
+    use desktop_app::library_queries::LibraryQueryKey;
+    use desktop_app::query_state::QuerySnapshot;
+    use desktop_app::supervisor::ApplicationSupervisor;
+    use engine::upstream::UpstreamSourceStatus;
 
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     library
         .create_skill("release-notes", "Notes")
         .unwrap_or_else(|error| panic!("{error}"));
-    let project_dir = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
-    let read = OperationKind::ReadUpstream;
-    fault(&[ReadFault::new(read, FaultAnswer::Hold).times(1)], cx);
     let (shell, cx) = open_library(cx, &library);
     shell.update_in(cx, |shell, window, cx| {
         shell.open_settings_page(SettingsPage::Sources, window, cx);
     });
     settle_library(cx);
-    assert!(
-        drawn("sources-loading", cx),
-        "the initial sources read is held in flight"
-    );
+    let requests = shell.read_with(cx, |shell, cx| {
+        shell.library.read(cx).session().subscription().map_or_else(
+            || panic!("the Library is attached"),
+            desktop_app::supervisor::LibrarySubscription::request_handle,
+        )
+    });
+    let library_id = requests.library_id().clone();
+    let handle = cx.update(|_, cx| cx.global::<ApplicationSupervisor>().handle());
 
-    // Adding then removing a Project sets `sources_changed = true`, invalidating
-    // `LibraryQueryKey::Sources` while its first read is still in flight.
-    let added = shell.update(cx, |shell, cx| {
-        shell
-            .library
-            .update(cx, |library, _| {
-                library
-                    .session_mut()
-                    .submit_mutation(LibraryMutation::AddProject {
-                        input: domain::inputs::AddProjectInput {
-                            name: "temp-project".into(),
-                            path: project_dir.path().display().to_string(),
-                        },
-                    })
-            })
-            .unwrap_or_else(|error| panic!("AddProject was admitted: {error:?}"))
-            .into_parts()
-            .1
-    });
+    // The sources go stale and a read of them starts; they change again before it answers.
+    handle.invalidate_sources_for_test(&library_id);
+    cx.update(|_, cx| handle.request_sources(&library_id, cx));
+    handle.invalidate_sources_for_test(&library_id);
+    assert!(
+        requests
+            .snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+            .is_some_and(|snapshot| matches!(snapshot, QuerySnapshot::Loading { .. })),
+        "the read is in flight"
+    );
     settle_library(cx);
-    let project_id = match added
-        .try_recv()
-        .unwrap_or_else(|error| panic!("AddProject settled: {error}"))
-    {
-        runtime::outcomes::LibraryMutationUpdate::Completed {
-            outcome: engine::mutations::MutationOutcome::Project { project_id, .. },
-            ..
-        } => project_id,
-        other => panic!("unexpected AddProject outcome: {other:?}"),
-    };
-    let removed = shell.update(cx, |shell, cx| {
-        shell
-            .library
-            .update(cx, |library, _| {
-                library
-                    .session_mut()
-                    .submit_mutation(LibraryMutation::RemoveProject { project_id })
-            })
-            .unwrap_or_else(|error| panic!("RemoveProject was admitted: {error:?}"))
-            .into_parts()
-            .1
-    });
-    settle_library(cx);
-    assert!(matches!(
-        removed.try_recv(),
-        Ok(runtime::outcomes::LibraryMutationUpdate::Completed { .. })
-    ));
 
     assert!(
         drawn("sources-empty-text", cx),

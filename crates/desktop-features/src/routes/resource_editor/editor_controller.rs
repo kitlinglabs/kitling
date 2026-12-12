@@ -184,11 +184,7 @@ impl ResourceEditorController {
         });
     }
 
-    pub(crate) fn reset_for_library_switch(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn reset_for_library_switch(&mut self, cx: &mut Context<Self>) {
         // The session ends first, so closing the sheet asks nothing.
         self.update_state(cx, ResourceEditorState::reset_for_library_switch);
         self.creation.end_creation();

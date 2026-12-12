@@ -157,7 +157,7 @@ fn a_discard_answered_after_a_reopen_closes_the_editor(cx: &mut gpui::TestAppCon
     assert!(stored_draft(&view, &resource_id, cx).is_some());
     view.update_in(cx, |view, window, cx| {
         editor.update(cx, |editor, cx| {
-            editor.discard_editor_changes(false, None, window, cx);
+            editor.discard_editor_changes(None, window, cx);
         });
         view.library
             .update(cx, |library, cx| library.open_library(window, cx));
@@ -177,7 +177,7 @@ fn a_discard_answered_after_a_switch_leaves_the_new_librarys_editor(cx: &mut gpu
         let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
         let (_library, _resource_id, view, editor, cx) = open_edited_skill(cx);
         editor.update_in(cx, |editor, window, cx| {
-            editor.discard_editor_changes(false, None, window, cx);
+            editor.discard_editor_changes(None, window, cx);
         });
         for _ in 0..steps {
             cx.executor().tick();

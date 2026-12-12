@@ -586,7 +586,7 @@ impl SettingsView {
         }));
     }
 
-    fn report_problem(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn report_problem(&self, window: &Window, cx: &mut Context<Self>) {
         let status = self
             .library_route
             .read(cx)
@@ -660,23 +660,6 @@ impl SettingsView {
     ) -> Task<Result<(), preference_writer::PreferenceError>> {
         self.settings_route
             .update(cx, |settings, cx| settings.change_setup(change, cx))
-    }
-
-    fn set_automatic_source_checks(&self, enabled: bool, cx: &mut Context<Self>) {
-        if self
-            .settings_route
-            .read(cx)
-            .preferences()
-            .setup
-            .automatic_source_checks
-            == enabled
-        {
-            return;
-        }
-        drop(self.change_setup(
-            preference_writer::SetupPreferenceChange::AutomaticSourceChecks(enabled),
-            cx,
-        ));
     }
 
     fn set_adopt_harness_plugins(&self, enabled: bool, cx: &mut Context<Self>) {
@@ -851,7 +834,9 @@ impl SettingsView {
                     .accessibility_label("Check automatically")
                     .tooltip("Toggle automatic harness checks")
                     .on_click(cx.listener(|this, enabled: &bool, _, cx| {
-                        this.set_automatic_source_checks(*enabled, cx);
+                        this.settings_route.update(cx, |settings, cx| {
+                            settings.set_automatic_source_checks(*enabled, cx);
+                        });
                     })),
             ))
             .child(Separator::horizontal())

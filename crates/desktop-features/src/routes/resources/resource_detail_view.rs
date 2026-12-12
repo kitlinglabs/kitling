@@ -47,7 +47,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex, input::InputState};
-use header::{DetailActions, DetailHeader, EditState, FollowedSource};
+use header::{DetailActions, DetailHeader, EditState, FollowedSource, SaveState};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -448,9 +448,7 @@ impl ResourceDetailView {
             ),
             edit: if inspector.editing() {
                 EditState::Editing {
-                    can_save: edit_session.is_some_and(|session| {
-                        session.status() == ResourceEditStatus::Dirty && !session.empties_content()
-                    }),
+                    save: edit_session.map_or(SaveState::Unavailable, SaveState::of),
                 }
             } else {
                 EditState::Reading

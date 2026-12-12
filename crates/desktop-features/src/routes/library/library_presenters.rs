@@ -1,8 +1,9 @@
 use crate::features::relative_time::{AgoStyle, ago};
+use crate::features::resource_components::kind_label;
 use crate::routes::library::library_route::LibraryCollectionView;
 use crate::routes::resources::resource_presenters::{
     NOT_INSTALLED_ANYWHERE_PHRASE, OFF, harness_resource_status_label,
-    resource_description_summary, resource_kind_label, turn_off_label,
+    resource_description_summary, turn_off_label,
 };
 use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
 use domain::harness::HarnessId;
@@ -345,7 +346,7 @@ pub(crate) fn resource_row_labels(
             let installed_nowhere =
                 !row.off && resource_row_not_installed_anywhere(row, &page.scope);
             let mut accessible_label =
-                resource_row_accessible_label(lens, row, resource_kind_label(row.kind), now_ms);
+                resource_row_accessible_label(lens, row, kind_label(row.kind), now_ms);
             let origin = (name_counts
                 .get(&row.name.to_lowercase())
                 .copied()

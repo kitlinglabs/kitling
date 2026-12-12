@@ -310,11 +310,7 @@ impl Selection {
         };
         let before = many.len();
         if !many.retain(|id| !removed.contains(id)) {
-            self.many = None;
-            self.targets.clear();
-            self.members.clear();
-            self.tag_counts.clear();
-            cx.notify();
+            self.end_many(cx);
             return;
         }
         if many.len() != before {

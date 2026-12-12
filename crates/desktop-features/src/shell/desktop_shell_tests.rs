@@ -1478,9 +1478,9 @@ fn start_a_new_library_sets_the_old_one_aside_and_opens_setup(cx: &mut gpui::Tes
 fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::TestAppContext) {
     use desktop_ui::rendered_node;
     let (view, probe, cx) = mount(cx, Route::Resources, 0, ChromeActionProbe::new);
-    view.update_in(cx, |view, window, cx| {
+    view.update(cx, |view, cx| {
         view.library.update(cx, |library, cx| {
-            library.switch_library("/nonexistent/Kitling/Library".into(), window, cx);
+            library.switch_library("/nonexistent/Kitling/Library".into(), cx);
             let open = library.session_mut().open_mut();
             open.begin_registration();
             open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
@@ -1913,8 +1913,8 @@ fn switching_library_leaves_the_marketplace_and_drops_its_read(cx: &mut gpui::Te
     let started = library.read_with(cx, |library, _| library.session().begin_operation());
     assert!(library.read_with(cx, |library, _| library.session().same_library(started)));
     let scratch = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
-    library.update_in(cx, |library, window, cx| {
-        library.switch_library(scratch.path().to_path_buf(), window, cx);
+    library.update(cx, |library, cx| {
+        library.switch_library(scratch.path().to_path_buf(), cx);
     });
     assert!(
         picks.read_with(cx, |picks, _| picks.marketplace().is_none()),

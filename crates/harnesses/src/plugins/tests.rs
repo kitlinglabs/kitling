@@ -623,6 +623,58 @@ fn codex_marks_bundled_local_marketplaces_only() -> TestResult {
     Ok(())
 }
 
+/// A local marketplace whose source only spells a path inside Codex's bundled folder, then
+/// leaves it through `..`, is the user's own: it is never marked `bundled`.
+#[test]
+fn codex_never_marks_a_marketplace_escaping_the_bundled_folder_as_bundled() -> TestResult {
+    let fixture = Fixture::new()?;
+    for (marketplace, plugin) in [("escaped", "scratchpad"), ("escaped-missing", "notes")] {
+        write(
+            &fixture
+                .home
+                .join(".codex/plugins/cache")
+                .join(marketplace)
+                .join(plugin)
+                .join("1.0.0/skills/release-notes/SKILL.md"),
+            SKILL,
+        )?;
+    }
+    fs::create_dir_all(fixture.home.join(".codex/.tmp/bundled-marketplaces"))?;
+    fs::create_dir_all(fixture.home.join("escaped"))?;
+    let escaping = |name: &str| {
+        fixture
+            .home
+            .join(".codex/.tmp/bundled-marketplaces/../../..")
+            .join(name)
+    };
+    write(
+        &fixture.home.join(".codex/config.toml"),
+        &format!(
+            "[marketplaces.escaped]\n\
+             source_type = \"local\"\n\
+             source = \"{existing}\"\n\n\
+             [marketplaces.escaped-missing]\n\
+             source_type = \"local\"\n\
+             source = \"{missing}\"\n\n\
+             [plugins.\"scratchpad@escaped\"]\nenabled = true\n\
+             [plugins.\"notes@escaped-missing\"]\nenabled = true\n",
+            existing = escaping("escaped").display(),
+            missing = escaping("escaped-missing").display(),
+        ),
+    )?;
+    let (_, inventory) = fixture.observe(&[]);
+    let bundled_of = |plugin: &str| {
+        inventory
+            .members()
+            .iter()
+            .find(|member| member.plugin == plugin)
+            .map(|member| member.bundled)
+    };
+    assert_eq!(bundled_of("scratchpad"), Some(false));
+    assert_eq!(bundled_of("notes"), Some(false));
+    Ok(())
+}
+
 fn enabled_user_plugin(fixture: &Fixture) -> TestResult<PathBuf> {
     let folder = fixture.plugin(SKILL)?;
     fixture.install(&folder, "user", None)?;

@@ -204,7 +204,14 @@ mod tests {
             for (fg_key, bg_key) in [
                 ("button.secondary.foreground", "button.secondary.background"),
                 ("button.danger.foreground", "button.danger.background"),
+                ("button.danger.foreground", "button.danger.hover.background"),
+                (
+                    "button.danger.foreground",
+                    "button.danger.active.background",
+                ),
                 ("danger.foreground", "danger.background"),
+                ("danger.foreground", "danger.hover.background"),
+                ("danger.foreground", "danger.active.background"),
                 ("tab.foreground", "tab_bar.segmented.background"),
                 ("tab.active.foreground", "tab.active.background"),
             ] {

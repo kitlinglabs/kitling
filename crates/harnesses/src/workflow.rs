@@ -318,6 +318,10 @@ pub(crate) fn plan_rendered_install(
         .iter()
         .map(|entry| entry.path.as_str())
         .collect::<HashSet<_>>();
+    // The person's saved version may update their own committed source in place, even before
+    // Kitling records a receipt there.
+    let updates_own_files = existing.is_some()
+        || crate::project_ownership::overlaps_approved_committed_source(resource, &artifact_root);
     let mut changes = rendered
         .files
         .iter()
@@ -332,7 +336,7 @@ pub(crate) fn plan_rendered_install(
             FileChange {
                 path: desired.path.clone(),
                 kind: if current.is_some() {
-                    if existing.is_some() {
+                    if updates_own_files {
                         ChangeKind::Update
                     } else {
                         ChangeKind::Restore

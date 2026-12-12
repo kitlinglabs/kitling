@@ -228,8 +228,10 @@ impl ApplicationSupervisor {
             .detect_harnesses(&handle, cx, None);
 
         // Keep this subscription in the global so the callback remains active for the entire
-        // process lifetime. Quit first stops admission and requests cancellation, then awaits the
-        // owned GPUI tasks within GPUI's bounded shutdown window.
+        // process lifetime. Quit first stops admission and requests cancellation, dropping the
+        // foreground lane and watch tasks rather than awaiting them, then awaits only the
+        // background drains (opens in flight, opened Libraries, the CLI socket server) within
+        // GPUI's bounded shutdown window.
         let quit_subscription = cx.on_app_quit(move |cx| {
             let token = crate::shutdown::track(cx);
             let work = handle.begin_shutdown(cx.background_executor());

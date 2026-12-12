@@ -197,7 +197,7 @@ impl ResourceRoute {
         &self,
         context: &ResourceDeletionContext,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
         on_plan: impl FnOnce(
             &mut Self,
             Option<Result<ResourceDeletionPlan, PlanFailure>>,
@@ -219,7 +219,7 @@ impl ResourceRoute {
         &self,
         contexts: Vec<ResourceDeletionContext>,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
         on_plans: impl FnOnce(
             &mut Self,
             Vec<Option<Result<ResourceDeletionPlan, PlanFailure>>>,
@@ -241,31 +241,27 @@ impl ResourceRoute {
                     .collect(),
             )
             .ok_or(LIBRARY_BUSY)?;
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let result = receiver.recv().await;
-                let _ = view.update_in(cx, |this, window, cx| {
-                    // A request that failed as a whole fails each member alike.
-                    let mut replies = match result {
-                        Ok(replies) => replies,
-                        Err(error) => vec![Err(error); contexts.len()],
-                    }
-                    .into_iter();
-                    let replies = contexts
-                        .iter()
-                        .map(|context| {
-                            let reply = replies.next();
-                            context
-                                .still_matches(this, cx)
-                                .then(|| plan_reply(context, reply))
-                        })
-                        .collect();
-                    on_plans(this, replies, window, cx);
-                });
-            })
-        {
-            task.detach();
-        }
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let result = receiver.recv().await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                // A request that failed as a whole fails each member alike.
+                let mut replies = match result {
+                    Ok(replies) => replies,
+                    Err(error) => vec![Err(error); contexts.len()],
+                }
+                .into_iter();
+                let replies = contexts
+                    .iter()
+                    .map(|context| {
+                        let reply = replies.next();
+                        context
+                            .still_matches(this, cx)
+                            .then(|| plan_reply(context, reply))
+                    })
+                    .collect();
+                on_plans(this, replies, window, cx);
+            });
+        });
         Ok(())
     }
 
@@ -285,22 +281,18 @@ impl ResourceRoute {
         let (_, receiver) =
             submit_resource_mutation(&self.library, mutation, cx).map_err(submission_refused)?;
         let context = context.clone();
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let result = receiver
-                    .recv()
-                    .await
-                    .map_err(|_| "This action was cancelled".to_owned());
-                let _ = view.update_in(cx, |this, window, cx| {
-                    if !context.session_matches(this, cx) {
-                        return;
-                    }
-                    on_result(this, result, window, cx);
-                });
-            })
-        {
-            task.detach();
-        }
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let result = receiver
+                .recv()
+                .await
+                .map_err(|_| "This action was cancelled".to_owned());
+            let _ = view.update_in(cx, |this, window, cx| {
+                if !context.session_matches(this, cx) {
+                    return;
+                }
+                on_result(this, result, window, cx);
+            });
+        });
         Ok(())
     }
 }
@@ -394,42 +386,38 @@ impl ResourceRoute {
             window.push_notification(Notification::error(LIBRARY_BUSY), cx);
             return;
         };
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |route, cx| {
-                let heads = match receiver.recv().await {
-                    Ok(heads) => heads,
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |route, cx| {
+            let heads = match receiver.recv().await {
+                Ok(heads) => heads,
+                Err(error) => {
+                    tracing::warn!(?error, "the source members' versions could not be read");
+                    Vec::new()
+                }
+            };
+            let targets = members
+                .into_iter()
+                .zip(heads)
+                .filter_map(|(member, head)| match head {
+                    Ok(head) => Some(DeletionTarget {
+                        resource_id: member.resource_id,
+                        precondition: head_precondition(head?),
+                        name: member.name,
+                        kind: member.kind,
+                    }),
                     Err(error) => {
-                        tracing::warn!(?error, "the source members' versions could not be read");
-                        Vec::new()
+                        tracing::warn!(?error, "a source member's version could not be read");
+                        None
                     }
-                };
-                let targets = members
-                    .into_iter()
-                    .zip(heads)
-                    .filter_map(|(member, head)| match head {
-                        Ok(head) => Some(DeletionTarget {
-                            resource_id: member.resource_id,
-                            precondition: head_precondition(head?),
-                            name: member.name,
-                            kind: member.kind,
-                        }),
-                        Err(error) => {
-                            tracing::warn!(?error, "a source member's version could not be read");
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let _ = route.update_in(cx, |route, window, cx| {
-                    if targets.is_empty() {
-                        window.push_notification(Notification::error(COULDNT_READ_MEMBERS), cx);
-                    } else {
-                        route.ask_to_delete_targets(targets, &[], window, cx);
-                    }
-                });
-            })
-        {
-            task.detach();
-        }
+                })
+                .collect::<Vec<_>>();
+            let _ = route.update_in(cx, |route, window, cx| {
+                if targets.is_empty() {
+                    window.push_notification(Notification::error(COULDNT_READ_MEMBERS), cx);
+                } else {
+                    route.ask_to_delete_targets(targets, &[], window, cx);
+                }
+            });
+        });
     }
 
     fn ask_to_delete(
@@ -474,20 +462,24 @@ impl ResourceRoute {
         let dialogs = self.library.read(cx).sheet_dialogs().clone();
         let title = sheet.clone();
         // The destructive button is never the default.
-        open_sheet_dialog(
+        let _ = open_sheet_dialog(
             &dialogs,
             Sheet::Delete,
+            move |cx| title.read(cx).title().into(),
             window,
             cx,
-            body,
-            footer.into(),
-            Some(cancel),
-            move |cx| title.read(cx).title().into(),
-            // Return presses the focused button only; the dialog's own Return does nothing.
-            |_, _| false,
-            move |_, cx| {
-                sheet.update(cx, |sheet, _| sheet.close());
-                true
+            move |spec, _, _| {
+                let spec = spec
+                    .body_view(body)
+                    .footer_view(footer)
+                    .initial_focus(move |_, _| Some(cancel.clone()))
+                    // Return presses the focused button only; the dialog's own Return does nothing.
+                    .on_ok(|_, _| false)
+                    .on_cancel(move |_, cx| {
+                        sheet.update(cx, |sheet, _| sheet.close());
+                        true
+                    });
+                (spec, ())
             },
         );
     }
@@ -588,59 +580,52 @@ impl ResourceRoute {
             }
             return;
         };
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let heads = receiver.recv().await;
-                let _ = view.update_in(cx, |this, window, cx| {
-                    let mut heads = match heads {
-                        Ok(heads) => heads.into_iter(),
-                        Err(error) => {
-                            tracing::warn!(
-                                ?error,
-                                "the deleted members' versions could not be read"
-                            );
-                            Vec::new().into_iter()
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let heads = receiver.recv().await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                let mut heads = match heads {
+                    Ok(heads) => heads.into_iter(),
+                    Err(error) => {
+                        tracing::warn!(?error, "the deleted members' versions could not be read");
+                        Vec::new().into_iter()
+                    }
+                };
+                let mut followed = Vec::new();
+                for (index, _) in members {
+                    let current = match heads.next() {
+                        Some(Ok(head)) => head.map(head_precondition),
+                        unreadable => {
+                            if let Some(Err(error)) = unreadable {
+                                tracing::warn!(
+                                    ?error,
+                                    "a deleted member's current version could not be read"
+                                );
+                            }
+                            let review = MemberReview::Failed(COULDNT_CHECK.to_owned());
+                            this.answer_member(generation, index, recheck, review, window, cx);
+                            continue;
                         }
                     };
-                    let mut followed = Vec::new();
-                    for (index, _) in members {
-                        let current = match heads.next() {
-                            Some(Ok(head)) => head.map(head_precondition),
-                            unreadable => {
-                                if let Some(Err(error)) = unreadable {
-                                    tracing::warn!(
-                                        ?error,
-                                        "a deleted member's current version could not be read"
-                                    );
-                                }
-                                let review = MemberReview::Failed(COULDNT_CHECK.to_owned());
-                                this.answer_member(generation, index, recheck, review, window, cx);
-                                continue;
+                    let follows = current.is_some_and(|current| {
+                        this.delete_sheet.update(cx, |sheet, cx| {
+                            let follows = sheet.follow_change(generation, index, current);
+                            if follows {
+                                cx.notify();
                             }
-                        };
-                        let follows = current.is_some_and(|current| {
-                            this.delete_sheet.update(cx, |sheet, cx| {
-                                let follows = sheet.follow_change(generation, index, current);
-                                if follows {
-                                    cx.notify();
-                                }
-                                follows
-                            })
-                        });
-                        if follows {
-                            followed.push(index);
-                        } else {
-                            this.member_changed(generation, index, recheck, window, cx);
-                        }
+                            follows
+                        })
+                    });
+                    if follows {
+                        followed.push(index);
+                    } else {
+                        this.member_changed(generation, index, recheck, window, cx);
                     }
-                    if !followed.is_empty() {
-                        this.read_member_plans(generation, followed, recheck, true, window, cx);
-                    }
-                });
-            })
-        {
-            task.detach();
-        }
+                }
+                if !followed.is_empty() {
+                    this.read_member_plans(generation, followed, recheck, true, window, cx);
+                }
+            });
+        });
     }
 
     fn member_changed(
@@ -710,13 +695,13 @@ impl ResourceRoute {
         }
     }
 
-    pub(crate) fn close_delete_sheet(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_delete_sheet(&self, _window: &mut Window, cx: &mut Context<Self>) {
         self.delete_sheet.update(cx, |sheet, cx| {
             sheet.close();
             cx.notify();
         });
         self.library.update(cx, |library, cx| {
-            library.close_sheet(Sheet::Delete, window, cx);
+            library.close_sheet(Sheet::Delete, cx);
         });
     }
 

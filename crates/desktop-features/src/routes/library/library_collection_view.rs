@@ -1262,15 +1262,20 @@ impl ResourceCollectionView {
             route.model().library_status_read_model.as_deref(),
         )
         .map(|project| {
-            let mut shown = project.clone();
-            if route.is_auto_trusting_project(&project.id) {
-                shown.needs_trust = false;
-            }
             let menu = selected_project_menu(
                 &route.model().workspace_selection,
                 route.model().library_status_read_model.as_deref(),
             );
-            render_project_page_header(&shown, menu, cx)
+            // While the Project auto-trusts, its page offers no review.
+            if project.needs_trust && route.is_auto_trusting_project(&project.id) {
+                let shown = engine::read_models::ProjectSummary {
+                    needs_trust: false,
+                    ..project.clone()
+                };
+                render_project_page_header(&shown, menu, cx)
+            } else {
+                render_project_page_header(project, menu, cx)
+            }
         });
         let on_project_page = project_page.is_some();
         // A Turn off in flight shows on the header from the click.

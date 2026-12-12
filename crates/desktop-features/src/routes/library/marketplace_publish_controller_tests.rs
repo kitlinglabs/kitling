@@ -1,0 +1,124 @@
+//! Add to a marketplace from the Share sheet ends in the Library's window, whether or not the
+//! sheet is still open when the publish answers.
+
+use std::path::{Path, PathBuf};
+
+use crate::routes::library::share_sheet::SharedSkill;
+use crate::routes::library::sheet_dialogs::Sheet;
+use crate::shell::desktop_shell::KitlingDesktop;
+use crate::test_harness::{TempLibrary, open_library, settle_library};
+use gpui::{AppContext as _, Entity, VisualTestContext};
+use runtime::marketplace_publish::CandidateStatus;
+
+/// Opens the Share sheet on `skill` at Add to a marketplace, with `folder` chosen as `status`.
+fn share_into(
+    view: &Entity<KitlingDesktop>,
+    skill: &SharedSkill,
+    folder: &Path,
+    status: CandidateStatus,
+    cx: &mut VisualTestContext,
+) {
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.open_share(skill.clone(), window, cx);
+            library.share_sheet.update(cx, |sheet, cx| {
+                let request = sheet.open_marketplace(skill.clone(), cx);
+                sheet.receive_candidates(request, Ok(Vec::new()), cx);
+                sheet.add_chosen(folder.to_path_buf(), status, cx);
+            });
+        });
+    });
+    settle_library(cx);
+}
+
+fn skill_file(folder: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            skill_file(&path)
+        } else {
+            (path.file_name()? == "SKILL.md").then_some(path)
+        }
+    })
+}
+
+/// The Skill changed in the marketplace while it was shared again, and Escape closed the sheet
+/// before the publish answered: the changed-there dialog still asks.
+#[gpui::test]
+fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
+    cx: &mut gpui::TestAppContext,
+) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let resource_id = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let marketplace = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    // A marketplace is named for its folder, reached through a path without links.
+    let root = marketplace
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .join("team-plugins");
+    std::fs::create_dir(&root).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let controller = view.read_with(cx, |view, _| view.library.clone());
+    let skill = SharedSkill {
+        resource_id,
+        name: "Review".to_owned(),
+        slug: "review".to_owned(),
+    };
+
+    share_into(
+        &view,
+        &skill,
+        &root,
+        CandidateStatus::NotAMarketplaceYet,
+        cx,
+    );
+    view.update_in(cx, |_, window, cx| {
+        controller.update(cx, |library, cx| {
+            library.share_publish(window, cx);
+        });
+    });
+    settle_library(cx);
+    view.update_in(cx, |_, window, cx| {
+        controller.update(cx, |library, cx| library.cancel_share(window, cx));
+    });
+    settle_library(cx);
+    let written = skill_file(&root).unwrap_or_else(|| panic!("the Skill was written"));
+    std::fs::write(&written, "# Review\n\nChanged in the marketplace.\n")
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    share_into(&view, &skill, &root, CandidateStatus::Marketplace, cx);
+    let sheet = controller
+        .read_with(cx, |library, cx| {
+            library
+                .sheet_dialogs()
+                .read(cx)
+                .dialog(Sheet::Share)
+                .cloned()
+        })
+        .unwrap_or_else(|| panic!("the Share sheet is open"));
+    // Add to the marketplace from the sheet.
+    cx.cx
+        .update_window(sheet.window_handle(), |_, window, cx| {
+            controller.update(cx, |library, cx| library.share_publish(window, cx));
+        })
+        .unwrap_or_else(|error| panic!("update the Share sheet: {error}"));
+    // Its window closes before the publish answers.
+    assert!(cx.cx.update(|app| app.remove_sheet(sheet.window_handle())));
+    assert!(
+        cx.cx
+            .update(|app| !app.windows().contains(&sheet.window_handle())),
+        "the sheet's window is gone"
+    );
+    settle_library(cx);
+
+    assert!(
+        controller.read_with(cx, |library, cx| {
+            let dialogs = library.sheet_dialogs().read(cx);
+            dialogs.dialog(Sheet::Share).is_none() && dialogs.dialog(Sheet::Replace).is_some()
+        }),
+        "the changed-there dialog did not open after the sheet closed"
+    );
+}

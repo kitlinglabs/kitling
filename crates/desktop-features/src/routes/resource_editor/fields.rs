@@ -1,12 +1,12 @@
 //! Resource editor form fields, status badges, and surface tabs: the `RenderOnce` pieces of
 //! the editor body that `render_resource_editor_body` composes.
 
+use crate::features::resource_components::kind_label;
 use crate::features::resource_components::resource_kind_icon;
 use crate::routes::library::library_projection::kind_index;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::EditorSurface;
 use crate::routes::resource_editor::state::{ResourceEditorState, invocation_line};
-use crate::routes::resources::resource_presenters::resource_kind_label;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
 use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
@@ -31,7 +31,7 @@ use gpui_component::{
 };
 
 pub(crate) fn editor_title(intent: Option<&ResourceAuthoringIntent>, kind: ResourceKind) -> String {
-    let kind = resource_kind_label(kind).to_lowercase();
+    let kind = kind_label(kind).to_lowercase();
     match intent {
         Some(ResourceAuthoringIntent::Create) => format!("New {kind}"),
         Some(ResourceAuthoringIntent::Update { .. }) => format!("Edit {kind}"),
@@ -188,7 +188,7 @@ pub(super) fn render_editor_type_field(
                         .font_semibold()
                         .bg(cx.theme().secondary)
                         .child(Icon::new(resource_kind_icon(selected_kind)).size_4())
-                        .child(resource_kind_label(selected_kind)),
+                        .child(kind_label(selected_kind)),
                 )
                 .child(
                     div()

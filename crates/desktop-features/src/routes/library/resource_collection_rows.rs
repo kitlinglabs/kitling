@@ -68,8 +68,12 @@ impl RowDisplay {
         matches!(self.off, RowOffDisplay::InlineBadge)
     }
 
-    const fn show_row_turn_on(self) -> bool {
+    /// Whether `kind`'s row offers its own Turn on: never while selecting, and never for an
+    /// Instruction, which is always on.
+    const fn row_offers_turn_on(self, kind: ResourceKind, selecting: bool) -> bool {
         matches!(self.off, RowOffDisplay::TurnOnAction)
+            && !selecting
+            && !matches!(kind, ResourceKind::Instruction)
     }
 }
 
@@ -740,9 +744,7 @@ impl ResourceCollectionView {
             .when(
                 labels.metadata.is_some()
                     || display.show_usage
-                    || (display.show_row_turn_on()
-                        && !selecting
-                        && row.kind != ResourceKind::Instruction),
+                    || display.row_offers_turn_on(row.kind, selecting),
                 |this| {
                     this.child(
                         h_flex()
@@ -762,19 +764,14 @@ impl ResourceCollectionView {
                             .when(display.show_usage, |this| {
                                 this.child(Self::render_usage(labels, &row.insights, None, cx))
                             })
-                            .when(
-                                display.show_row_turn_on()
-                                    && !selecting
-                                    && row.kind != ResourceKind::Instruction,
-                                |this| {
-                                    this.child(self.render_row_turn_on(
-                                        "resource-card-turn-on",
-                                        row,
-                                        labels,
-                                        cx,
-                                    ))
-                                },
-                            ),
+                            .when(display.row_offers_turn_on(row.kind, selecting), |this| {
+                                this.child(self.render_row_turn_on(
+                                    "resource-card-turn-on",
+                                    row,
+                                    labels,
+                                    cx,
+                                ))
+                            }),
                     )
                 },
             )
@@ -967,14 +964,9 @@ impl ResourceCollectionView {
                     ))
                 })
                 .child(copy)
-                .when(
-                    display.show_row_turn_on()
-                        && !selecting
-                        && row.kind != ResourceKind::Instruction,
-                    |this| {
-                        this.child(self.render_row_turn_on("resource-row-turn-on", row, labels, cx))
-                    },
-                )
+                .when(display.row_offers_turn_on(row.kind, selecting), |this| {
+                    this.child(self.render_row_turn_on("resource-row-turn-on", row, labels, cx))
+                })
                 .when(labels.installed_nowhere, |this| {
                     this.child(
                         div()

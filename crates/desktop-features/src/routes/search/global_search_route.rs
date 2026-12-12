@@ -3,15 +3,15 @@
 //! route debounces the query into Resource, Prompt, and Context page requests and keeps the
 //! pages that answer it.
 
+use crate::features::resource_components::kind_label;
 use std::{rc::Rc, sync::Arc};
 
-use crate::busy_backoff::{BusyRetry, is_busy};
+use crate::busy_backoff::BusyRetry;
 use crate::debounce::Debounced;
 use crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER;
 use crate::routes::library::library_route::RESOURCE_PAGE_SIZE;
-use crate::routes::resources::resource_presenters::{
-    resource_description_summary, resource_kind_label,
-};
+use crate::routes::query_observation::{Observed, observe};
+use crate::routes::resources::resource_presenters::resource_description_summary;
 use crate::routes::search::global_search_view::GlobalSearchView;
 use desktop_app::library_queries::{CollectionPage, LibraryQueryKey, LibraryQueryStore};
 use desktop_app::query_state::QuerySnapshot;
@@ -61,7 +61,7 @@ impl GlobalSearchEntry {
         let detail = if description.is_empty() {
             // Resources name their kind; prompt and context results have none.
             SharedString::from(match (&target, kind) {
-                (_, Some(kind)) => resource_kind_label(kind),
+                (_, Some(kind)) => kind_label(kind),
                 (GlobalSearchTarget::Context(_), None) => "Context",
                 (_, None) => "Prompt",
             })
@@ -152,33 +152,36 @@ impl<P> Source<P> {
         self.key.as_ref() == Some(key)
     }
 
-    fn observe(
+    /// Shows what `snapshot` holds, and says whether the source must be asked for again:
+    /// nothing current is held and no read is pending.
+    fn show(
         &mut self,
         snapshot: QuerySnapshot<Arc<P>>,
         failure: &'static str,
         cx: &Context<GlobalSearchRoute>,
-    ) {
-        match snapshot {
-            QuerySnapshot::Failed { retained, error } => {
+    ) -> bool {
+        let observed = observe(snapshot);
+        let needs_read = observed.needs_read();
+        match observed {
+            Observed::Busy { retained, .. } => {
                 self.page = retained;
-                if is_busy(&error) {
-                    self.busy(failure, cx);
-                } else {
-                    tracing::warn!(%error, "a search source could not be read");
-                    self.status = SourceStatus::Failed(failure.into());
-                }
+                self.busy(failure, cx);
             }
-            QuerySnapshot::Ready(page) => {
+            Observed::Failed { retained, error } => {
+                self.page = retained;
+                tracing::warn!(%error, "a search source could not be read");
+                self.status = SourceStatus::Failed(failure.into());
+            }
+            Observed::Ready(page) => {
                 self.page = Some(page);
                 self.status = SourceStatus::Ready;
             }
-            QuerySnapshot::Unrequested
-            | QuerySnapshot::Loading { .. }
-            | QuerySnapshot::Stale { .. } => {
-                self.page = snapshot.into_data();
+            Observed::Waiting(retained) | Observed::NeedsRead(retained) => {
+                self.page = retained;
                 self.status = SourceStatus::Loading;
             }
         }
+        needs_read
     }
 
     fn busy(&mut self, failure: &'static str, cx: &Context<GlobalSearchRoute>) {
@@ -283,9 +286,7 @@ impl GlobalSearchRoute {
             return None;
         }
         let snapshot = handle.page_snapshot_for_request::<P>(request)?;
-        let should_request = snapshot.needs_read();
-        source.observe(snapshot, failure, cx);
-        Some(should_request)
+        Some(source.show(snapshot, failure, cx))
     }
 
     fn content_request(query: String) -> ContentPageRequest {
@@ -306,12 +307,11 @@ impl GlobalSearchRoute {
             return;
         }
         if let Some(snapshot) = handle.page_snapshot_for_request::<ResourcePage>(&request) {
-            // Nothing retained and nothing in flight: a newer Resource query dropped this one
+            // Nothing current and nothing pending: a newer Resource query dropped this one
             // before the palette read it, so ask again.
-            if snapshot.needs_read() {
+            if self.resources.show(snapshot, RESOURCE_SEARCH_FAILED, cx) {
                 cx.emit(GlobalSearchRouteEvent::QueryChanged);
             }
-            self.resources.observe(snapshot, RESOURCE_SEARCH_FAILED, cx);
             self.rebuild_results();
             self.open_pending(cx);
         }

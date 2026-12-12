@@ -881,6 +881,7 @@ enum PlatformOwnedDragState {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AttachedSheet {
     pub(crate) sheet: AnyWindowHandle,
+    /// The platform is animating the sheet out; its completion handler finalizes the window.
     pub(crate) dismissing: bool,
 }
 
@@ -1668,12 +1669,53 @@ impl App {
         self.platform.active_window()
     }
 
-    /// Returns the non-dismissing modal sheet currently attached to `parent`, if any.
+    /// Returns the modal sheet currently attached to `parent`, if any, unless it is closing.
     pub fn attached_sheet(&self, parent: AnyWindowHandle) -> Option<AnyWindowHandle> {
         self.attached_sheets
             .get(&parent.window_id())
-            .filter(|entry| !entry.dismissing)
+            .filter(|entry| !self.sheet_closing(entry))
             .map(|entry| entry.sheet)
+    }
+
+    /// Returns the window `sheet` is attached to as a modal sheet, including while it closes.
+    ///
+    /// Reads only app state, so it works while either window is leased by an update.
+    pub fn sheet_parent(&self, sheet: AnyWindowHandle) -> Option<AnyWindowHandle> {
+        self.attached_sheets
+            .iter()
+            .find(|(_, entry)| entry.sheet == sheet)
+            .and_then(|(parent_id, _)| self.window_handles.get(parent_id).copied())
+    }
+
+    /// Returns the sheets attached above `window`, bottom to top: [`Self::attached_sheet`] of
+    /// `window`, then that sheet's, and so on.
+    pub fn sheets_above(
+        &self,
+        window: AnyWindowHandle,
+    ) -> impl Iterator<Item = AnyWindowHandle> + '_ {
+        let mut current = window;
+        std::iter::from_fn(move || {
+            let sheet = self.attached_sheet(current)?;
+            current = sheet;
+            Some(sheet)
+        })
+        // Each sheet has one entry, so no chain is longer than the map; this bounds a cycle.
+        .take(self.attached_sheets.len())
+    }
+
+    /// Returns the topmost sheet attached above `window` (the window that has the keyboard
+    /// while `window`'s sheets are open), or `window` itself when it has none.
+    pub fn topmost_sheet(&self, window: AnyWindowHandle) -> AnyWindowHandle {
+        self.sheets_above(window).last().unwrap_or(window)
+    }
+
+    /// Whether `entry`'s sheet is on its way out: the platform is dismissing it, or it is
+    /// leased by an update and closes when that update ends.
+    fn sheet_closing(&self, entry: &AttachedSheet) -> bool {
+        entry.dismissing
+            || self
+                .pending_window_removals
+                .contains(&entry.sheet.window_id())
     }
 
     /// Closes an attached modal sheet window, including when called re-entrantly while that
@@ -1681,14 +1723,13 @@ impl App {
     ///
     /// Returns `true` if the sheet was open and closure was initiated.
     pub fn remove_sheet(&mut self, sheet: AnyWindowHandle) -> bool {
-        let Some(parent_id) = self
+        if !self
             .attached_sheets
-            .iter()
-            .find(|(_, entry)| entry.sheet == sheet && !entry.dismissing)
-            .map(|(parent_id, _)| *parent_id)
-        else {
+            .values()
+            .any(|entry| entry.sheet == sheet && !self.sheet_closing(entry))
+        {
             return false;
-        };
+        }
         if self
             .windows
             .get(sheet.window_id())
@@ -1700,11 +1741,6 @@ impl App {
                 .is_ok();
         }
         if self.window_handles.contains_key(&sheet.window_id()) {
-            if let Some(entry) = self.attached_sheets.get_mut(&parent_id)
-                && entry.sheet == sheet
-            {
-                entry.dismissing = true;
-            }
             self.pending_window_removals.insert(sheet.window_id());
             return true;
         }
@@ -1766,7 +1802,7 @@ impl App {
                     );
                 }
                 if let Some(existing) = cx.attached_sheets.get(&parent.window_id()).copied() {
-                    if !existing.dismissing {
+                    if !cx.sheet_closing(&existing) {
                         anyhow::bail!(
                             "cannot open sheet: parent window {:?} already has attached sheet {:?}",
                             parent.window_id(),
@@ -3537,7 +3573,14 @@ impl App {
 
     fn finalize_removed_window_boxed(&mut self, window_id: WindowId, window: Box<Window>) {
         if let Some(attached) = self.attached_sheets.remove(&window_id) {
-            self.finalize_removed_window(attached.sheet.window_id());
+            let sheet_id = attached.sheet.window_id();
+            if matches!(self.windows.get(sheet_id), Some(None)) {
+                // The sheet is leased by the update that closed this window; it closes when
+                // that update ends.
+                self.pending_window_removals.insert(sheet_id);
+            } else {
+                self.finalize_removed_window(sheet_id);
+            }
         }
         if let Some(parent) = window.sheet_parent
             && self
@@ -3606,34 +3649,45 @@ impl App {
                 if cx.pending_window_removals.remove(&window_id) {
                     window.removed = true;
                 }
-                if window.removed {
-                    if !cx.quitting
-                        && let Some(parent) = window.sheet_parent
-                        && !window.sheet_dismissing
-                    {
+                if !window.removed {
+                    cx.windows.get_mut(window_id)?.replace(window);
+                    return Some(());
+                }
+                // A sheet still attached to its parent leaves with the platform's dismissal,
+                // whose completion handler finalizes it; until then it stays in its slot.
+                let attached = window.sheet_parent.and_then(|parent| {
+                    cx.attached_sheets
+                        .get(&parent.window_id())
+                        .filter(|entry| entry.sheet.window_id() == window_id)
+                        .map(|entry| (parent, entry.dismissing))
+                });
+                let dismissing = match attached {
+                    Some((_, true)) => true,
+                    Some((parent, false)) if !cx.quitting => {
                         let async_cx = cx.to_async();
                         let deferred =
-                            window.platform_window.begin_sheet_dismiss(Box::new(move || {
-                                async_cx
-                                    .spawn(async move |cx| {
-                                        cx.update(|cx| cx.finalize_removed_window(window_id));
-                                    })
-                                    .detach();
-                            }));
-                        if deferred {
-                            window.sheet_dismissing = true;
-                            if let Some(entry) = cx.attached_sheets.get_mut(&parent.window_id())
-                                && entry.sheet.window_id() == window_id
-                            {
-                                entry.dismissing = true;
-                            }
-                            cx.windows.get_mut(window_id)?.replace(window);
-                            return Some(());
+                            window
+                                .platform_window
+                                .begin_sheet_dismiss(Box::new(move || {
+                                    async_cx
+                                        .spawn(async move |cx| {
+                                            cx.update(|cx| cx.finalize_removed_window(window_id));
+                                        })
+                                        .detach();
+                                }));
+                        if deferred
+                            && let Some(entry) = cx.attached_sheets.get_mut(&parent.window_id())
+                        {
+                            entry.dismissing = true;
                         }
+                        deferred
                     }
-                    cx.finalize_removed_window_boxed(window_id, window);
-                } else {
+                    _ => false,
+                };
+                if dismissing {
                     cx.windows.get_mut(window_id)?.replace(window);
+                } else {
+                    cx.finalize_removed_window_boxed(window_id, window);
                 }
                 Some(())
             }
@@ -4018,8 +4072,8 @@ mod test {
     use std::os::unix::ffi::OsStringExt;
 
     use crate::{
-        AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
-        TestAppContext, Window,
+        AnyWindowHandle, AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph,
+        Render, SheetOptions, TestAppContext, Window, WindowId, WindowKind, WindowOptions,
     };
 
     #[gpui::test]
@@ -4211,5 +4265,79 @@ mod test {
 
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {
         MissingGlyph::new(grapheme.into(), FallbackFontClass::Proportional)
+    }
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Empty
+        }
+    }
+
+    /// Opens a parent window with a sheet attached, and records every window closed after.
+    fn parent_with_sheet(
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, AnyWindowHandle, Rc<RefCell<Vec<WindowId>>>) {
+        let parent: AnyWindowHandle = cx.add_window(|_, _| Blank).into();
+        let sheet = cx
+            .update(|cx| {
+                cx.open_window(
+                    WindowOptions {
+                        kind: WindowKind::Sheet(SheetOptions { parent }),
+                        ..WindowOptions::default()
+                    },
+                    |_, cx| cx.new(|_| Blank),
+                )
+            })
+            .expect("the sheet opens")
+            .into();
+        let closed = Rc::new(RefCell::new(Vec::new()));
+        let observed = closed.clone();
+        cx.update(|cx| {
+            cx.on_window_closed(move |_, id| observed.borrow_mut().push(id))
+                .detach();
+        });
+        cx.run_until_parked();
+        (parent, sheet, closed)
+    }
+
+    #[gpui::test]
+    fn a_dismissing_sheet_stays_open_through_updates_until_its_dismissal_completes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.defer_sheet_dismissals();
+        let (parent, sheet, closed) = parent_with_sheet(cx);
+
+        assert!(cx.update(|cx| cx.remove_sheet(sheet)));
+        assert_eq!(cx.update(|cx| cx.attached_sheet(parent)), None);
+        sheet
+            .update(cx, |_, window, _| window.refresh())
+            .expect("the dismissing sheet is still a window");
+        cx.run_until_parked();
+        assert_eq!(cx.windows(), [parent, sheet]);
+        assert_eq!(*closed.borrow(), []);
+
+        cx.complete_sheet_dismissals();
+        assert_eq!(cx.windows(), [parent]);
+        assert_eq!(*closed.borrow(), [sheet.window_id()]);
+    }
+
+    #[gpui::test]
+    fn closing_the_parent_from_inside_its_sheet_closes_the_sheet(cx: &mut TestAppContext) {
+        let (parent, sheet, closed) = parent_with_sheet(cx);
+
+        sheet
+            .update(cx, |_, _, cx| {
+                parent
+                    .update(cx, |_, window, _| window.remove_window())
+                    .expect("the parent is open");
+            })
+            .expect("the sheet is open");
+        cx.run_until_parked();
+
+        assert_eq!(cx.windows(), []);
+        assert_eq!(*closed.borrow(), [parent.window_id(), sheet.window_id()]);
+        assert_eq!(cx.update(|cx| cx.attached_sheet(parent)), None);
     }
 }

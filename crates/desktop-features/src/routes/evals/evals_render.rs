@@ -1772,6 +1772,9 @@ impl Render for EvalsView {
             .size_full()
             .text_sm()
             .bg(cx.theme().background)
-            .child(self.render_body(window.viewport_size().width < px(860.), cx))
+            .child(self.render_body(
+                window.viewport_size().width < px(tokens::PAGE_COMPACT_WIDTH),
+                cx,
+            ))
     }
 }

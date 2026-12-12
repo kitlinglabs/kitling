@@ -1,13 +1,14 @@
 //! The Kitling treatment of a selectable option.
 
 use gpui::{
-    App, Axis, ElementId, SharedString, StatefulInteractiveElement as _, Styled as _,
-    prelude::FluentBuilder as _,
+    App, Axis, ElementId, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{Radio, RadioGroup};
 use gpui_component::ActiveTheme as _;
 
 use super::selectable_surface::{SelectableSurface as _, SurfaceFill};
+use crate::tokens::{RADIO_INDICATOR_DOT_SIZE, RADIO_INDICATOR_SIZE};
 
 /// A selectable option tile: an unstyled `gpui_base::Radio` in Kitling's tile treatment.
 ///
@@ -36,6 +37,43 @@ pub fn choice(
             this.border_color(cx.theme().window_border)
                 .font_weight(gpui::FontWeight::MEDIUM)
         })
+}
+
+/// A [`choice`] that leads with a radio mark, filled while checked.
+///
+/// For a stack of plain text options, where the selection wash alone would carry the choice by
+/// color. Callers add the option's text after the mark.
+#[must_use]
+pub fn indicated_choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    cx: &App,
+) -> Radio {
+    let theme = cx.theme();
+    let mark = div()
+        .size(px(RADIO_INDICATOR_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if checked { theme.primary } else { theme.input })
+        .when(checked, |mark| {
+            mark.child(
+                div()
+                    .size(px(RADIO_INDICATOR_DOT_SIZE))
+                    .rounded_full()
+                    .bg(theme.primary),
+            )
+        });
+    choice(id, label, checked, disabled, cx)
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(mark)
 }
 
 /// A muted segmented container for a horizontal row of [`segmented_choice`] options.

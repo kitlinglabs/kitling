@@ -489,9 +489,8 @@ mod tests {
             );
         }
         let list_is_stale = || {
-            state.borrow().libraries[&library]
-                .queries
-                .needs_revalidation(&list)
+            state.borrow().libraries[&library].queries.phase(&list)
+                == crate::query_state::QueryPhase::Stale
         };
         assert!(scheduler.enqueue_harness_reconciliation_request(
             HarnessReconciliationRequest::resource(crate::test_id("resource"))

@@ -1,8 +1,9 @@
 //! `Kitling`'s current domain contract and pure domain helpers.
 //!
-//! Modules are grouped on disk by the glossary's bounded contexts (glossary.md): Library,
-//! Harnesses and delivery, Sources, and Usage, around a shared kernel. Module paths do not name
-//! the context, so callers are unaffected by where a file lives.
+//! Modules are grouped on disk by the glossary's bounded contexts
+//! (`docs/internals/00-glossary.md`): Library, Harnesses and delivery, Sources, and Usage, around
+//! a shared kernel. Module paths do not name the context, so callers are unaffected by where a
+//! file lives.
 
 #[macro_use]
 mod model_support;

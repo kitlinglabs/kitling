@@ -82,22 +82,18 @@ impl ResourceRoute {
         };
         // Its rows leave the list from the next frame, so nothing stays selected.
         self.end_selecting(cx);
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let result = receiver.recv().await;
-                let _ = view.update_in(cx, |this, window, cx| {
-                    // The window moved to another Library: the run ends without a word, as every
-                    // answer of the old Library does.
-                    if !context.session_matches(this, cx) {
-                        return;
-                    }
-                    let end = this.run_end(result, &resource_ids, cx);
-                    this.finish_deletion_run(&resource_ids, names, &end, window, cx);
-                });
-            })
-        {
-            task.detach();
-        }
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let result = receiver.recv().await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                // The window moved to another Library: the run ends without a word, as every
+                // answer of the old Library does.
+                if !context.session_matches(this, cx) {
+                    return;
+                }
+                let end = this.run_end(result, &resource_ids, cx);
+                this.finish_deletion_run(&resource_ids, names, &end, window, cx);
+            });
+        });
     }
 
     fn run_end(

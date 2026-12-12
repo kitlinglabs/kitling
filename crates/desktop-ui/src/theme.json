@@ -162,7 +162,7 @@
         "button.secondary.active.background": "#3F3D3B",
         "button.danger.background": "#C83E4D",
         "button.danger.foreground": "#FFFFFF",
-        "button.danger.hover.background": "#D64B5A",
+        "button.danger.hover.background": "#D63A4B",
         "button.danger.active.background": "#B33341",
         "caret": "#FF9A62",
         "danger.background": "#F27F8A",

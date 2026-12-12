@@ -5,9 +5,10 @@
 //! details out of the boundary while making operation identity, generation checks, cancellation,
 //! and bounded admission consistent across callers.
 //!
-//! Modules are grouped on disk by the glossary's bounded contexts (glossary.md) around the
-//! coordination core; module paths do not name the context. Every public type lives in the
-//! module that owns it; the crate root only declares modules:
+//! Modules are grouped on disk by the glossary's bounded contexts
+//! (`docs/internals/00-glossary.md`) around the coordination core; module paths do not name the
+//! context. Every public type lives in the module that owns it; the crate root only declares
+//! modules:
 //!
 //! - [`ids`]: library, operation, and generation identities.
 //! - [`coordinator`]: [`coordinator::LibraryCoordinator`], admission and publication.

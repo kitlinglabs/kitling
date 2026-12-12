@@ -119,9 +119,30 @@ fn marketplaces(config: &toml::Table) -> BTreeMap<String, String> {
 }
 
 /// Local marketplaces Codex materializes inside `<CODEX_HOME>/.tmp/bundled-marketplaces/`.
+///
+/// A source on disk counts by where it really is, so neither `..` nor a link leads out of that
+/// folder; one not materialized yet counts by its spelling, which must then hold no `..`.
 fn bundled_marketplaces(plugins: &HarnessPlugins, config: &toml::Table) -> BTreeSet<String> {
     let bundled_root = plugins.root.join(".tmp").join("bundled-marketplaces");
     let canonical_root = std::fs::canonicalize(&bundled_root).ok();
+    let inside_bundled = |source: &Path| {
+        std::fs::canonicalize(source).map_or_else(
+            |_| {
+                !source
+                    .components()
+                    .any(|component| component == std::path::Component::ParentDir)
+                    && (source.starts_with(&bundled_root)
+                        || canonical_root
+                            .as_deref()
+                            .is_some_and(|root| source.starts_with(root)))
+            },
+            |real| {
+                canonical_root
+                    .as_deref()
+                    .is_some_and(|root| real.starts_with(root))
+            },
+        )
+    };
     config
         .get("marketplaces")
         .and_then(Value::as_table)
@@ -132,12 +153,7 @@ fn bundled_marketplaces(plugins: &HarnessPlugins, config: &toml::Table) -> BTree
             if field("source_type")? != "local" {
                 return None;
             }
-            let source = Path::new(field("source")?);
-            let inside_bundled = source.starts_with(&bundled_root)
-                || canonical_root
-                    .as_deref()
-                    .is_some_and(|root| source.starts_with(root));
-            inside_bundled.then(|| name.clone())
+            inside_bundled(Path::new(field("source")?)).then(|| name.clone())
         })
         .collect()
 }

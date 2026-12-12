@@ -7,14 +7,8 @@ use super::ControllerLane;
 use crate::library_queries::{LibraryQueryKey, LibraryQueryStore, QueryReadAdmission};
 use crate::query_state::ReadCompletion;
 use crate::supervisor::subscriber_delivery::deliver_query_update;
-use engine::{
-    contexts::ContextCommand, errors::RequestError, library_runtime::InteractiveLibraryRead,
-    prompts::PromptCommand,
-};
-use runtime::{
-    execution::ExecutionOutcome,
-    scheduling::{ContentReadRequest, ScheduledLibraryWork},
-};
+use engine::{errors::RequestError, library_runtime::InteractiveLibraryRead};
+use runtime::{execution::ExecutionOutcome, scheduling::ScheduledLibraryWork};
 use std::sync::Arc;
 
 pub(super) enum QueryAdmission {
@@ -126,27 +120,186 @@ fn query_key_for_work(work: &ScheduledLibraryWork) -> Option<LibraryQueryKey> {
         ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::Resource(id)) => {
             Some(LibraryQueryKey::ResourceDetail(id.clone()))
         }
-        ScheduledLibraryWork::ContentRead(ContentReadRequest::Prompt { command, .. }) => {
-            Some(match command {
-                PromptCommand::ReadPage(request) => LibraryQueryStore::prompt_key(request),
-                PromptCommand::Read { id } => LibraryQueryKey::PromptDetail(id.as_str().to_owned()),
-            })
-        }
-        ScheduledLibraryWork::ContentRead(ContentReadRequest::Context { command, .. }) => {
-            Some(match command {
-                ContextCommand::ReadCollections(request) => LibraryQueryStore::context_key(request),
-                ContextCommand::ReadCollection { id } => {
-                    LibraryQueryKey::ContextCollectionDetail(id.clone())
-                }
-                ContextCommand::ReadDocument { id } => LibraryQueryKey::ContextDocument(id.clone()),
-                ContextCommand::Render { id } => LibraryQueryKey::ContextRendered(id.clone()),
-                ContextCommand::ReadDocuments(_)
-                | ContextCommand::ReadProposals { .. }
-                | ContextCommand::ReadProposal { .. } => {
-                    return None;
-                }
-            })
-        }
+        ScheduledLibraryWork::ContentRead(request) => LibraryQueryStore::content_read_key(request),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_state::QuerySnapshot;
+    use crate::supervisor::registry::{LibraryRegistry, remove_library_subscriber};
+    use crate::supervisor::subscriber_mailbox::SubscriberMailboxReceiver;
+    use crate::supervisor::tests::{subscribed_delivery_registry, test_library};
+    use crate::supervisor::{SupervisorHandle, subscriber_delivery};
+    use engine::content::ContentPageRequest;
+    use engine::prompts::{PromptCommand, PromptCommandResult, PromptPage};
+    use runtime::errors::RequestQueue;
+    use runtime::execution::content::ContentOutcome;
+    use runtime::scheduling::LibraryExecutionClass;
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The Library's state, its interactive lane, the handle windows ask through, and the one
+    /// window's mailbox.
+    fn interactive_lane() -> (
+        Rc<RefCell<LibraryRegistry>>,
+        ControllerLane,
+        SupervisorHandle,
+        SubscriberMailboxReceiver,
+    ) {
+        let (registry, receiver) = subscribed_delivery_registry();
+        let runtime = Arc::clone(&registry.libraries[&test_library()].runtime);
+        let state = Rc::new(RefCell::new(registry));
+        let lane = ControllerLane {
+            state: Rc::downgrade(&state),
+            library: test_library(),
+            runtime,
+            execution_class: LibraryExecutionClass::InteractiveRead,
+        };
+        let handle = SupervisorHandle {
+            state: Rc::clone(&state),
+        };
+        (state, lane, handle, receiver)
+    }
+
+    fn search(query: &str) -> ContentPageRequest {
+        ContentPageRequest::new(0, 25, query)
+    }
+
+    /// The window (subscriber 1) asks for the Prompt page answering `request`.
+    fn ask(handle: &SupervisorHandle, request: &ContentPageRequest) -> bool {
+        handle.request_content_query(
+            &test_library(),
+            &LibraryQueryStore::prompt_key(request),
+            RequestQueue::Prompt,
+            |scheduler| {
+                scheduler.enqueue_prompt_command(1, PromptCommand::ReadPage(request.clone()))
+            },
+        )
+    }
+
+    fn snapshot(
+        state: &RefCell<LibraryRegistry>,
+        request: &ContentPageRequest,
+    ) -> QuerySnapshot<Arc<PromptPage>> {
+        state.borrow().libraries[&test_library()]
+            .queries
+            .snapshot::<PromptPage>(&LibraryQueryStore::prompt_key(request))
+    }
+
+    /// Takes the next queued read off the lane and admits it, as the lane's task does.
+    fn admit(lane: &ControllerLane) -> QueryReadAdmission {
+        let work = lane
+            .runtime
+            .scheduler()
+            .take_next_scheduled(LibraryExecutionClass::InteractiveRead)
+            .unwrap_or_else(|| panic!("a read is queued"));
+        match lane.admit_query(&work) {
+            QueryAdmission::Proceed(Some(admission)) => admission,
+            QueryAdmission::Proceed(None) | QueryAdmission::Stop => {
+                panic!("the read publishes through a query")
+            }
+        }
+    }
+
+    fn empty_page(request: &ContentPageRequest) -> PromptPage {
+        PromptPage {
+            offset: request.offset,
+            limit: request.limit,
+            query: request.query.clone(),
+            total_count: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Ends an admitted read with `page`, as the lane's task does once the read returns.
+    fn finish(lane: &ControllerLane, admission: &QueryReadAdmission, page: PromptPage) {
+        let outcome = ExecutionOutcome::Content(ContentOutcome::PromptCommand(Ok(
+            PromptCommandResult::Page(page),
+        )));
+        if matches!(
+            lane.settle_query(admission, &outcome),
+            QuerySettlement::Publish
+        ) {
+            let _ = lane.publisher(Some(admission)).publish(outcome);
+        }
+    }
+
+    #[test]
+    fn a_prompt_search_replaced_before_it_runs_leaves_nothing_loading() {
+        let (state, lane, handle, _receiver) = interactive_lane();
+        let (first, newer) = (search("a"), search("ab"));
+        assert!(ask(&handle, &first));
+        assert!(ask(&handle, &newer));
+
+        // The scheduler dropped the queued "a" read for "ab", so nothing will finish "a".
+        assert_eq!(snapshot(&state, &first), QuerySnapshot::Unrequested);
+        let admission = admit(&lane);
+        assert_eq!(admission.key(), &LibraryQueryStore::prompt_key(&newer));
+        assert!(
+            lane.runtime
+                .scheduler()
+                .take_next_scheduled(LibraryExecutionClass::InteractiveRead)
+                .is_none()
+        );
+        finish(&lane, &admission, empty_page(&newer));
+        assert_eq!(
+            snapshot(&state, &newer),
+            QuerySnapshot::Ready(Arc::new(empty_page(&newer)))
+        );
+    }
+
+    #[test]
+    fn a_closed_window_s_queued_read_leaves_its_key_to_be_asked_for_again() {
+        let (state, _lane, handle, _receiver) = interactive_lane();
+        let request = search("");
+        assert!(ask(&handle, &request));
+        assert!(snapshot(&state, &request).is_loading());
+
+        let mut registry = state.borrow_mut();
+        let registration = registry
+            .libraries
+            .get_mut(&test_library())
+            .unwrap_or_else(|| panic!("registration"));
+        remove_library_subscriber(registration, 1);
+        drop(registry);
+        assert_eq!(
+            snapshot(&state, &request),
+            QuerySnapshot::Stale { retained: None }
+        );
+    }
+
+    #[test]
+    fn a_prompt_page_invalidated_mid_read_is_read_again_when_the_window_asks() {
+        let (state, lane, handle, receiver) = interactive_lane();
+        let request = search("");
+        let key = LibraryQueryStore::prompt_key(&request);
+        assert!(ask(&handle, &request));
+        let admission = admit(&lane);
+        subscriber_delivery::invalidate_prompt_queries(&mut state.borrow_mut(), &test_library());
+        assert!(snapshot(&state, &request).is_loading());
+        while receiver.try_recv().is_some() {}
+
+        // The read returns: its page predates the change, so it is dropped and the window told.
+        finish(&lane, &admission, empty_page(&request));
+        assert_eq!(
+            snapshot(&state, &request),
+            QuerySnapshot::Stale { retained: None }
+        );
+        assert!(
+            receiver
+                .try_recv()
+                .is_some_and(|delivery| delivery.queries.contains(&key))
+        );
+
+        // The window asks again, and the fresh read settles the page.
+        assert!(ask(&handle, &request));
+        let admission = admit(&lane);
+        finish(&lane, &admission, empty_page(&request));
+        assert_eq!(
+            snapshot(&state, &request),
+            QuerySnapshot::Ready(Arc::new(empty_page(&request)))
+        );
     }
 }

@@ -177,13 +177,15 @@ pub(crate) fn initialize(session_id: &str, panic_record_path: Option<PathBuf>) -
         .with(console)
         .with(file)
         .try_init();
+    // The synchronous panic record does not need tracing, so it is kept even when tracing
+    // could not start.
+    install_panic_hook(session_id.to_owned(), panic_record_path);
     if let Err(error) = result {
         eprintln!("Failed to initialize Kitling tracing: {error}");
         drop(guard.worker.take());
         guard.dropped = None;
         return guard;
     }
-    install_panic_hook(session_id.to_owned(), panic_record_path);
     // `desktop_app::help::SESSION_START_MESSAGE` finds a session's lines by this message.
     tracing::info!(
         session_id,

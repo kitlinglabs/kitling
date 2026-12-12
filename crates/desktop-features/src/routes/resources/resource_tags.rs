@@ -138,17 +138,16 @@ impl ResourceRoute {
         &self,
         resource_id: ResourceId,
         name: &str,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let route = cx.entity().downgrade();
         let library_route = self.library_route.clone();
-        let picker = cx.new(|cx| RowTagDialog::new(resource_id, route, library_route, window, cx));
-        let title = format!("{TAG} “{}”", domain::trust::visible_text(name));
-        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
-            title,
+        let title =
+            gpui::SharedString::from(format!("{TAG} “{}”", domain::trust::visible_text(name)));
+        let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
+            move |_| title.clone(),
             gpui::size(px(360.), px(360.)),
-            move |_, _| picker.clone().into_any_element(),
         )
         .id("row-tag-sheet")
         .scrollable_body(true)
@@ -165,7 +164,18 @@ impl ResourceRoute {
                 )
                 .into_any_element()
         });
-        let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
+        // The tag field is made in the sheet's own window, so it has the caret there.
+        let _ = crate::shell::native_sheet::open_native_sheet_with(
+            window,
+            cx,
+            spec,
+            move |spec, sheet_window, cx| {
+                let picker = cx.new(|cx| {
+                    RowTagDialog::new(resource_id, route, library_route, sheet_window, cx)
+                });
+                (spec.body_view(picker), ())
+            },
+        );
     }
 
     pub(crate) fn tag_selected(
@@ -194,31 +204,15 @@ impl ResourceRoute {
         self.submit_tag_change(change, window, cx);
     }
 
-    pub(crate) fn rename_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename_tag(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(tag) = self.page_tag(cx) else {
             return;
         };
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(tag.name.clone())
-                .placeholder(TAG_NAME)
-        });
         let route = cx.entity();
-        let focused = input.clone();
-        let body_input = input.clone();
         let from = tag.name.clone();
-        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
-            RENAME_TAG,
+        let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
+            |_| RENAME_TAG.into(),
             gpui::size(px(380.), px(200.)),
-            move |_, _| {
-                div()
-                    .id("rename-tag-dialog")
-                    .role(Role::Group)
-                    .aria_label(RENAME_TAG)
-                    .py_1()
-                    .child(Input::new(&body_input).aria_label(TAG_NAME))
-                    .into_any_element()
-            },
         )
         .id("rename-tag-sheet")
         .footer(|_, _| {
@@ -244,32 +238,66 @@ impl ResourceRoute {
                         }),
                 )
                 .into_any_element()
-        })
-        .on_ok(move |window, cx| {
-            let Some(to) = domain::identifiers::tag_name(&input.read(cx).value()) else {
-                input.update(cx, |input, cx| input.focus(window, cx));
-                return false;
-            };
-            let from = from.clone();
-            if to != from {
-                crate::shell::native_sheet::with_host_window(window, cx, |host_window, cx| {
-                    route.update(cx, |route, cx| {
-                        route.submit_tag_change(
-                            TagChange::Rename {
-                                tag: from,
-                                to: to.clone(),
-                            },
-                            host_window,
-                            cx,
-                        );
-                        route.set_tag_filter(Some(ResourceTagFilter::Tag(to)), true, cx);
-                    });
+        });
+        // The name field is made in the sheet's own window, so it has the caret there.
+        let _ = crate::shell::native_sheet::open_native_sheet_with(
+            window,
+            cx,
+            spec,
+            move |spec, sheet_window, cx| {
+                let input = cx.new(|cx| {
+                    InputState::new(sheet_window, cx)
+                        .default_value(tag.name)
+                        .placeholder(TAG_NAME)
                 });
-            }
-            true
-        })
-        .initial_focus(move |_, cx| Some(focused.read(cx).focus_handle(cx)));
-        let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
+                let focused = input.clone();
+                let body_input = input.clone();
+                let spec = spec
+                    .body(move |_, _| {
+                        div()
+                            .id("rename-tag-dialog")
+                            .role(Role::Group)
+                            .aria_label(RENAME_TAG)
+                            .py_1()
+                            .child(Input::new(&body_input).aria_label(TAG_NAME))
+                            .into_any_element()
+                    })
+                    .on_ok(move |window, cx| {
+                        let Some(to) = domain::identifiers::tag_name(&input.read(cx).value())
+                        else {
+                            input.update(cx, |input, cx| input.focus(window, cx));
+                            return false;
+                        };
+                        let from = from.clone();
+                        if to != from {
+                            crate::shell::native_sheet::with_host_window(
+                                window,
+                                cx,
+                                |host_window, cx| {
+                                    route.update(cx, |route, cx| {
+                                        route.submit_tag_change(
+                                            TagChange::Rename {
+                                                tag: from,
+                                                to: to.clone(),
+                                            },
+                                            host_window,
+                                            cx,
+                                        );
+                                        route.set_tag_filter(
+                                            Some(ResourceTagFilter::Tag(to)),
+                                            true,
+                                            cx,
+                                        );
+                                    });
+                                },
+                            );
+                        }
+                        true
+                    })
+                    .initial_focus(move |_, cx| Some(focused.read(cx).focus_handle(cx)));
+                (spec, ())
+            },
+        );
     }
 
     pub(crate) fn remove_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -311,24 +339,20 @@ impl ResourceRoute {
                 return;
             }
         };
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |_, cx| {
-                let reason = match receiver.recv().await {
-                    Ok(LibraryMutationUpdate::Completed { .. }) => return,
-                    Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
-                    Err(_) => String::new(),
-                };
-                let _ = cx.update(|window, cx| {
-                    crate::shell::native_sheet::push_host_notification(
-                        window,
-                        Notification::error(tag_change_failed(&reason)),
-                        cx,
-                    );
-                });
-            })
-        {
-            task.detach();
-        }
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |_, cx| {
+            let reason = match receiver.recv().await {
+                Ok(LibraryMutationUpdate::Completed { .. }) => return,
+                Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
+                Err(_) => String::new(),
+            };
+            let _ = cx.update(|window, cx| {
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::error(tag_change_failed(&reason)),
+                    cx,
+                );
+            });
+        });
     }
 }
 

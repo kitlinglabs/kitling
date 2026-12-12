@@ -184,59 +184,55 @@ impl ResourceEditorController {
         // reaches the save's Library, and cannot reach another.
         let draft_handle = self.library.read(cx).request_handle();
 
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
-                let result = receiver
-                    .recv()
-                    .await
-                    .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
-                let same_library = view
-                    .update(cx, |this, cx| {
-                        this.library.read(cx).session().same_library(admission)
-                    })
-                    .unwrap_or(false);
-                if !same_library {
-                    let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
-                    return;
-                }
-                let completion_admission = view
-                    .update(cx, |this, cx| {
-                        this.state.read(cx).admit_save_completion(&save.request)
-                    })
-                    .ok()
-                    .flatten();
-                let Some(completion_admission) = completion_admission else {
-                    let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
-                    return;
-                };
-                let draft_cleanup_error = if let (
-                    Some(draft_id),
-                    Ok(LibraryMutationUpdate::Completed {
-                        outcome:
-                            MutationOutcome::Resource { resource_id }
-                            | MutationOutcome::ResourceCommitted { resource_id, .. },
-                        ..
-                    }),
-                ) = (completion_admission.draft_to_clear, &result)
-                {
-                    match clear_resource_draft(draft_handle, resource_id.clone(), draft_id) {
-                        Some(cleared) => cleared.await.err(),
-                        None => Some(
-                            "The Resource was saved, but its recovery draft was not cleared."
-                                .to_owned(),
-                        ),
-                    }
-                } else {
-                    None
-                };
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
+            let result = receiver
+                .recv()
+                .await
+                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let same_library = view
+                .update(cx, |this, cx| {
+                    this.library.read(cx).session().same_library(admission)
+                })
+                .unwrap_or(false);
+            if !same_library {
                 let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
-                let _ = view.update_in(cx, |this, window, cx| {
-                    this.complete_save(save, result, draft_cleanup_error, window, cx);
-                });
-            })
-        {
-            task.detach();
-        }
+                return;
+            }
+            let completion_admission = view
+                .update(cx, |this, cx| {
+                    this.state.read(cx).admit_save_completion(&save.request)
+                })
+                .ok()
+                .flatten();
+            let Some(completion_admission) = completion_admission else {
+                let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
+                return;
+            };
+            let draft_cleanup_error = if let (
+                Some(draft_id),
+                Ok(LibraryMutationUpdate::Completed {
+                    outcome:
+                        MutationOutcome::Resource { resource_id }
+                        | MutationOutcome::ResourceCommitted { resource_id, .. },
+                    ..
+                }),
+            ) = (completion_admission.draft_to_clear, &result)
+            {
+                match clear_resource_draft(draft_handle, resource_id.clone(), draft_id) {
+                    Some(cleared) => cleared.await.err(),
+                    None => Some(
+                        "The Resource was saved, but its recovery draft was not cleared."
+                            .to_owned(),
+                    ),
+                }
+            } else {
+                None
+            };
+            let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.complete_save(save, result, draft_cleanup_error, window, cx);
+            });
+        });
     }
 
     #[allow(clippy::too_many_lines)] // Save completion branches (failure, newer edits, instructions, resource).
@@ -322,7 +318,7 @@ impl ResourceEditorController {
         if save.instructions {
             LibraryRoute::mutate(&self.library_route, cx, |r| r.accept_status(read_model));
             // Closes the sheet when they were edited in one; the Settings page stays open.
-            self.close_editor(window, cx);
+            self.close_editor(cx);
             // An update can be undone: Undo restores the version it replaced.
             match (save.previous_head, new_head) {
                 (Some(previous_head), Some(new_head)) => self.notify_instruction_change(
@@ -447,13 +443,12 @@ impl ResourceEditorController {
             route.name_error = Some(message);
         });
         let focus = name_input.read(cx).focus_handle(cx);
-        if let Some(sheet) = self.active_sheet.as_ref().filter(|sheet| sheet.is_open(cx)) {
-            let _ = sheet
-                .window_handle()
-                .update(cx, |_, sheet_window, cx| focus.focus(sheet_window, cx));
-        } else {
-            focus.focus(window, cx);
-        }
+        crate::shell::native_sheet::focus_in_sheet_or_window(
+            self.active_sheet.as_ref(),
+            &focus,
+            window,
+            cx,
+        );
     }
 
     fn reject_resource_save(

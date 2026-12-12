@@ -1056,7 +1056,7 @@ fn a_text_dialog_saved_after_a_switch_does_not_reach_the_new_library(cx: &mut Te
     let twin = library
         .twin()
         .unwrap_or_else(|error| panic!("twin: {error}"));
-    view.update_in(cx, ContextView::rename_collection);
+    view.update_in(cx, |view, window, cx| view.rename_collection(window, cx));
     settle_library(cx);
     assert_eq!(dialog_layers(cx), 1, "the rename dialog did not open");
     shell.update_in(cx, |shell, window, cx| {

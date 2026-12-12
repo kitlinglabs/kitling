@@ -25,6 +25,7 @@ use crate::routes::library::library_route::{LibraryRoute, LibraryRouteEvent};
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
+use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_inspector::{ResourceInspectorEvent, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
@@ -49,14 +50,12 @@ use domain::harness::HarnessId;
 use domain::identifiers::DraftId;
 use domain::identifiers::{ResourceId, RevisionId};
 use domain::revision::RevisionOrigin;
-use engine::errors::RequestError;
 use engine::read_models::ResourceDetail;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
     Subscription, Window,
 };
 use gpui_component::WindowExt as _;
-use runtime::errors::SupervisorError;
 
 #[path = "resource_delete.rs"]
 pub(crate) mod delete;
@@ -1518,8 +1517,8 @@ impl ResourceRoute {
         let Some(snapshot) = self.selected_detail_snapshot(cx) else {
             return;
         };
-        match snapshot {
-            desktop_app::query_state::QuerySnapshot::Ready(detail) => {
+        match observe(snapshot) {
+            Observed::Ready(detail) => {
                 if self.workflow.inspector.loading()
                     || self.workflow.inspector.detail() != Some(&*detail)
                     || self.workflow.inspector.error().is_some()
@@ -1531,30 +1530,21 @@ impl ResourceRoute {
                     self.receive_detail(detail, window, cx);
                 }
             }
-            desktop_app::query_state::QuerySnapshot::Failed { error: message, .. } => {
-                if matches!(message, SupervisorError::Request(RequestError::Busy { .. }))
-                    && self.workflow.inspector.loading()
-                    && self.retry_busy_detail(id, cx)
-                {
-                    return;
-                }
+            Observed::Busy { .. }
+                if self.workflow.inspector.loading() && self.retry_busy_detail(id, cx) => {}
+            Observed::Busy { error: message, .. } | Observed::Failed { error: message, .. } => {
                 tracing::warn!(error = %message, "resource detail read failed");
                 cx.emit(ResourceRouteEvent::DetailFailed {
                     resource_id: id.clone(),
                 });
                 self.finish_detail_error(crate::presenters::supervisor_error_message(&message), cx);
             }
-            // Neither state has a read in flight: a change retired the read the inspector waits
-            // for, and with automatic work paused nothing reads it again. Ask again.
-            desktop_app::query_state::QuerySnapshot::Stale { .. }
-            | desktop_app::query_state::QuerySnapshot::Unrequested
-                if self.workflow.inspector.loading() =>
-            {
+            // No read is pending: a change retired the read the inspector waits for, and with
+            // automatic work paused nothing reads it again. Ask again.
+            Observed::NeedsRead(_) if self.workflow.inspector.loading() => {
                 self.read_detail(id.clone(), cx);
             }
-            desktop_app::query_state::QuerySnapshot::Loading { .. }
-            | desktop_app::query_state::QuerySnapshot::Stale { .. }
-            | desktop_app::query_state::QuerySnapshot::Unrequested => {}
+            Observed::NeedsRead(_) | Observed::Waiting(_) => {}
         }
     }
 }

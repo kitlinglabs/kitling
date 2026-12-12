@@ -29,8 +29,8 @@ fn admitted_content_reads_publish_ready_data() {
     let mut store = LibraryQueryStore::default();
     let prompt = crate::content_authoring::fixtures::prompt("prompt body");
     let prompt_key = LibraryQueryKey::PromptDetail(prompt.id.as_str().into());
-    assert!(store.begin_key(&prompt_key));
-    assert!(!store.begin_key(&prompt_key));
+    assert!(store.request_key(&prompt_key));
+    assert!(!store.request_key(&prompt_key));
     publish(
         &mut store,
         CachedQueryValue::Prompt(Arc::new(prompt.clone())),
@@ -40,7 +40,7 @@ fn admitted_content_reads_publish_ready_data() {
 
     let document = crate::content_authoring::fixtures::document("context body");
     let document_key = LibraryQueryKey::ContextDocument(document.id.to_string());
-    assert!(store.begin_key(&document_key));
+    assert!(store.request_key(&document_key));
     publish(
         &mut store,
         CachedQueryValue::ContextDocument(Arc::new(document.clone())),
@@ -80,10 +80,10 @@ fn each_family_keeps_only_its_most_recently_requested_settled_key() {
     for key in [&first, &collection] {
         assert!(store.fail_key(key, failure("settled")));
     }
-    // A read in flight survives a newer key of its family, so its result still lands.
+    // A read a worker runs survives a newer key of its family, so its result still lands.
     let in_flight = LibraryQueryKey::PromptDetail("in flight".into());
-    assert!(store.begin_key(&in_flight));
-    assert!(store.begin_key(&second));
+    let _running = store.admit_read(in_flight.clone());
+    assert!(store.request_key(&second));
     let mut details = store.keys_for_family(QueryFamily::PromptDetail);
     details.sort_by_key(|key| format!("{key:?}"));
     assert_eq!(details, [in_flight.clone(), second.clone()]);
@@ -96,7 +96,7 @@ fn each_family_keeps_only_its_most_recently_requested_settled_key() {
 
     assert!(store.fail_key(&in_flight, failure("settled")));
     assert!(store.fail_key(&second, failure("settled")));
-    assert!(store.begin_key(&first));
+    assert!(store.request_key(&first));
     assert_eq!(store.keys_for_family(QueryFamily::PromptDetail), [first]);
 }
 
@@ -109,12 +109,12 @@ fn inflight_resource_pages_publish_one_prefix_to_independent_consumers() {
     };
     let mut store = LibraryQueryStore::default();
     let key = LibraryQueryStore::resource_key(&first);
-    assert!(store.begin_key(&LibraryQueryStore::resource_key(&first)));
-    assert!(!store.begin_key(&LibraryQueryStore::resource_key(&first)));
+    assert!(store.request_key(&LibraryQueryStore::resource_key(&first)));
+    assert!(!store.request_key(&LibraryQueryStore::resource_key(&first)));
     let page = listed_page(&first, 4, &["a", "b"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     assert!(store.snapshot::<ResourcePage>(&key).is_ready());
-    assert!(store.begin_key(&LibraryQueryStore::resource_key(&second)));
+    assert!(store.request_key(&LibraryQueryStore::resource_key(&second)));
     let page = listed_page(&second, 4, &["c", "d"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     let snapshot = store.snapshot::<ResourcePage>(&key);
@@ -184,7 +184,7 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
         offset: 2,
         ..request.clone()
     };
-    assert!(store.begin_key(&LibraryQueryStore::resource_key(&gap)));
+    assert!(store.request_key(&LibraryQueryStore::resource_key(&gap)));
     publish(
         &mut store,
         CachedQueryValue::ResourcePage(Arc::new(test_resource_page(&gap, Vec::new()))),
@@ -200,7 +200,7 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
         ),
         "a page past the retained prefix is a stale continuation: {failed:?}"
     );
-    assert!(store.begin_key(&LibraryQueryStore::resource_key(&request)));
+    assert!(store.request_key(&LibraryQueryStore::resource_key(&request)));
     let replacement = test_resource_page(&request, Vec::new());
     publish(
         &mut store,
@@ -529,34 +529,28 @@ fn family_invalidation_retires_an_in_flight_attempt_before_publication() {
 }
 
 #[test]
-fn invalidating_an_in_flight_first_read_stays_stale_and_requests_a_single_rerun() {
+fn a_read_invalidated_in_flight_stays_loading_and_reruns_once_it_completes() {
     let mut store = LibraryQueryStore::default();
     let key = LibraryQueryKey::Sources;
-    assert_eq!(
-        store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
-        QuerySnapshot::Unrequested
-    );
-    assert!(!store.needs_revalidation(&key));
-    assert!(!store.awaits_read(&key));
+    assert_eq!(store.phase(&key), QueryPhase::Unrequested);
 
     let first = store.admit_read(key.clone());
     assert_eq!(
         store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
         QuerySnapshot::Loading { retained: None }
     );
-    assert!(store.awaits_read(&key));
 
-    // Repeated invalidations while the first read is in flight coalesce and never degrade the
-    // entry back to `Unrequested`.
+    // Repeated invalidations while the first read is in flight coalesce: the key still waits on
+    // that read, so nobody asking for it starts another.
     assert_eq!(store.invalidate_family(QueryFamily::Sources), 1);
     assert_eq!(store.invalidate_family(QueryFamily::Sources), 1);
     assert_eq!(
         store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
-        QuerySnapshot::Stale { retained: None }
+        QuerySnapshot::Loading { retained: None }
     );
-    assert!(store.needs_revalidation(&key));
-    assert!(store.awaits_read(&key));
-    assert!(store.wants_read(&key));
+    assert_eq!(store.phase(&key), QueryPhase::Loading);
+    assert!(!store.phase(&key).starts_read_when_asked());
+    assert!(!store.request_key(&key));
     assert!(!store.accepts_read(&first));
 
     // When the retired first attempt finishes, its stale payload is discarded and it signals
@@ -584,8 +578,38 @@ fn invalidating_an_in_flight_first_read_stays_stale_and_requests_a_single_rerun(
         store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
         QuerySnapshot::Ready(Arc::new(Vec::new()))
     );
-    assert!(!store.needs_revalidation(&key));
-    assert!(!store.awaits_read(&key));
+}
+
+#[test]
+fn a_request_superseded_before_it_runs_leaves_nothing_loading() {
+    let mut store = LibraryQueryStore::default();
+    let request = |query: &str| ContentPageRequest::new(0, 25, query);
+    let first = LibraryQueryStore::prompt_key(&request("a"));
+    let newer = LibraryQueryStore::prompt_key(&request("ab"));
+    assert!(store.request_key(&first));
+    assert_eq!(
+        store.snapshot::<PromptPage>(&first),
+        QuerySnapshot::Loading { retained: None }
+    );
+
+    // The newer query replaces the queued one before any worker admits it.
+    assert!(store.request_key(&newer));
+    assert_eq!(
+        store.snapshot::<PromptPage>(&first),
+        QuerySnapshot::Unrequested
+    );
+    assert_eq!(
+        store.keys_for_family(QueryFamily::PromptCollection),
+        std::slice::from_ref(&newer)
+    );
+
+    // A request the scheduler dropped unrun is taken back, so whoever watches asks again.
+    assert!(store.withdraw_request(&newer));
+    assert_eq!(
+        store.snapshot::<PromptPage>(&newer),
+        QuerySnapshot::Stale { retained: None }
+    );
+    assert!(!store.withdraw_request(&newer));
 }
 
 #[test]

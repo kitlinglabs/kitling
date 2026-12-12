@@ -16,6 +16,7 @@ use crate::{
     library_queries::{LibraryQueryKey, LibraryQueryStore},
     library_watch::{LibraryWatch, LibraryWatchError, LibraryWatcher, ManualWatcher},
     pending_changes::PendingChanges,
+    query_state::QueryPhase,
 };
 use async_channel::Receiver;
 use domain::harness::HarnessId;
@@ -342,11 +343,7 @@ impl LibraryRegistry {
                 .queries
                 .snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
                 .into_data()
-                .filter(|_| {
-                    !existing
-                        .queries
-                        .needs_revalidation(&LibraryQueryKey::Status)
-                })
+                .filter(|_| existing.queries.phase(&LibraryQueryKey::Status) != QueryPhase::Stale)
             {
                 // The status every subscriber already shares; nothing to copy or publish.
                 Some(cached)
@@ -1061,7 +1058,7 @@ impl LibraryRegistry {
                 && self.energy_constrained
                 && !registration.changes.is_writing(id)
                 && registration.shows_resource(id)
-                && registration.queries.needs_revalidation(&key)
+                && registration.queries.phase(&key) == QueryPhase::Stale
             {
                 let _ = registration.scheduler.enqueue_resource(id.clone());
             }
@@ -1264,9 +1261,20 @@ pub(super) fn remove_library_subscriber(
     subscriber: SubscriberId,
 ) {
     registration.subscribers.remove(&subscriber);
-    registration
+    // A read the subscriber asked for that never ran leaves its key requested with nothing left
+    // to read it: the windows still watching that key ask again.
+    for request in registration
         .scheduler
-        .remove_content_reads_for_subscriber(subscriber);
+        .remove_content_reads_for_subscriber(subscriber)
+    {
+        if let Some(key) = LibraryQueryStore::content_read_key(&request)
+            && registration.queries.withdraw_request(&key)
+        {
+            for mailbox in registration.subscribers.values() {
+                let _ = mailbox.post_query(key.clone());
+            }
+        }
+    }
 }
 
 pub(super) fn library_subscription(

@@ -1049,7 +1049,8 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
     cx.update(|window, _| {
         let none = desktop_ui::rendered_node(window, "resource-installed-in-none");
         assert_eq!(none.role(), Some(gpui::Role::Label));
-        assert_eq!(none.label(), Some("Not installed in any AI harness"));
+        assert_eq!(none.label(), Some("None"));
+        assert_eq!(none.description(), Some("Not installed in any AI harness"));
         let set_up = desktop_ui::rendered_node(window, "resource-set-up-harnesses");
         assert_eq!(set_up.role(), Some(gpui::Role::Button));
     });

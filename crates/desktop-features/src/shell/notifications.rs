@@ -20,7 +20,12 @@ pub fn install(cx: &mut App) {
 struct NotificationToast;
 
 fn show_in_window(notification: SystemNotification, cx: &mut App) {
-    let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
+    // The key window can be a sheet, which may be closing: the toast goes to the window under it.
+    let Some(window) = cx
+        .active_window()
+        .or_else(|| cx.windows().first().copied())
+        .map(|window| crate::shell::native_sheet::host_window(window, cx))
+    else {
         tracing::info!(tag = %notification.tag, "notification dropped: no Kitling window open");
         return;
     };

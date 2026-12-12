@@ -483,7 +483,9 @@ fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestApp
                 );
                 assert!(sheet.begin_confirm(cx).is_some());
             });
-            library.open_install_dialog(window, cx);
+            library
+                .open_install_dialog(window, cx)
+                .unwrap_or_else(|error| panic!("open the install sheet: {error}"));
         });
     });
     settle_library(cx);

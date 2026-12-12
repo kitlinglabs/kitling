@@ -7,8 +7,9 @@
 //! footer, and Kitling's button roles) so a shot shows what a person would read, and every part
 //! is in the accessibility snapshot: the dialog is an alert dialog named by its message, the
 //! body is one node named by its text and wraps inside the dialog, and each choice is a button
-//! named by its label, so a scenario act can answer it. Enter picks the OK choice and Escape the
-//! cancel choice, as a native alert does.
+//! named by its label, so a scenario act can answer it. It opens with focus on its safe choice:
+//! Cancel for a warning or critical prompt, OK otherwise. Enter clicks the focused choice (the
+//! OK choice when the dialog itself holds focus) and Escape picks the cancel choice.
 
 use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button};
 use desktop_ui::primitives::dialog::MODAL_PADDING;
@@ -183,8 +184,9 @@ impl Render for ConfirmationPrompt {
                 .child(h_flex().gap_2().children(buttons))
                 .into_any_element()
         };
-        // Focus sits on the dialog itself, so a screen reader announces it by its message; the
-        // layer around it still takes the keys, which reach it from the focused dialog.
+        // The dialog is named by its message, so a screen reader announces it as focus enters on
+        // the safe choice (or on the dialog itself when it has no OK or cancel choice); the
+        // layer around it still takes the keys, which reach it from whichever holds focus.
         let dialog = v_flex()
             .id("prompt")
             .test_support()

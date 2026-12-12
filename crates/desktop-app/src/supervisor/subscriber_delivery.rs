@@ -6,7 +6,7 @@ use super::subscriber_mailbox::SubscriberMailbox;
 use crate::{
     library_queries::{CachedQueryValue, LibraryQueryKey, QueryFamily, QueryReadAdmission},
     library_watch::{WatchInvalidation, WatchMessage},
-    query_state::ReadCompletion,
+    query_state::{QueryPhase, ReadCompletion},
 };
 use engine::{ids::LibraryId, read_models::LibraryStatusReadModel};
 use runtime::errors::SupervisorError;
@@ -149,7 +149,7 @@ pub(super) fn deliver_query_update(
         && let Some(registration) = state.libraries.get(library)
         && !registration.changes.is_writing(resource_id)
         && registration.shows_resource(resource_id)
-        && registration.queries.needs_revalidation(key)
+        && registration.queries.phase(key) == QueryPhase::Stale
     {
         let _ = registration.scheduler.enqueue_resource(resource_id.clone());
     }
@@ -190,16 +190,16 @@ fn reads_caught_up<'a>(
     mut subscribers: impl Iterator<Item = &'a super::subscriber_mailbox::SubscriberMailbox>,
     change: &crate::pending_changes::PendingChange,
 ) -> bool {
-    !queries.awaits_read(&LibraryQueryKey::Sources)
+    let awaits_read = |key: &LibraryQueryKey| queries.phase(key).awaits_read();
+    !awaits_read(&LibraryQueryKey::Sources)
         && subscribers.all(|mailbox| {
             mailbox
                 .shown_page
                 .as_ref()
-                .is_none_or(|key| !queries.awaits_read(key))
+                .is_none_or(|key| !awaits_read(key))
                 && mailbox.shown_resource.as_ref().is_none_or(|resource_id| {
                     !change.resources().contains(resource_id)
-                        || !queries
-                            .awaits_read(&LibraryQueryKey::ResourceDetail(resource_id.clone()))
+                        || !awaits_read(&LibraryQueryKey::ResourceDetail(resource_id.clone()))
                 })
         })
 }

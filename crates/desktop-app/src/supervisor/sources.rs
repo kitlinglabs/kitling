@@ -640,7 +640,7 @@ impl SupervisorHandle {
             let Some(registration) = state.libraries.get_mut(library) else {
                 return;
             };
-            if !registration.queries.wants_read(&key) {
+            if !registration.queries.phase(&key).starts_read_when_asked() {
                 return;
             }
             #[cfg(any(test, feature = "test-support", feature = "verify"))]

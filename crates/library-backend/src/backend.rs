@@ -2138,36 +2138,53 @@ struct ProjectDeliveryState {
     installation_receipts: Vec<domain::installation::InstallationReceipt>,
 }
 
-fn project_trust_resource_detail(
+/// Points `detail` at `resource`: the Resource detail eligibility reads for one Project's trust
+/// review. Every Resource shares the Project's Targets (taken from `targets` once) and the
+/// Library's Projects, so only the Resource's own fields change. `None` without a head.
+fn project_trust_resource_detail<'d>(
+    detail: &'d mut Option<ResourceDetail>,
     resource: &domain::resource::Resource,
     state: &ProjectDeliveryState,
     projects: &[domain::library::Project],
-    project_targets: &[domain::installation::HarnessTarget],
-) -> Option<ResourceDetail> {
+    targets: &mut Vec<domain::installation::HarnessTarget>,
+) -> Option<&'d ResourceDetail> {
     let head_revision_id = state.head_revision_id.clone()?;
-    Some(ResourceDetail {
-        resource: resource.clone(),
-        head_revision_id,
-        head_origin: None,
-        projects: projects.to_vec(),
-        targets: project_targets.to_vec(),
-        installation_receipts: state.installation_receipts.clone(),
-        withheld_by_project: false,
-        excluded_target_ids: state.excluded_target_ids.clone(),
-        off: state.off,
-        awaiting_approval: 0,
-        declined_permissions: Vec::new(),
-        permissions_unreadable: false,
-        plugin_provided: Vec::new(),
-        plugin_deferred: Vec::new(),
-        plugin_may_load: Vec::new(),
-        own_copy_targets: Vec::new(),
-        removable_copies: Vec::new(),
-        taken_instruction_files: Vec::new(),
-        instruction_overrides: Vec::new(),
-        taken_copies: Vec::new(),
-        recent_saved_copies: Vec::new(),
-    })
+    if let Some(detail) = detail.as_mut() {
+        detail.resource = resource.clone();
+        detail.head_revision_id = head_revision_id;
+        detail
+            .installation_receipts
+            .clone_from(&state.installation_receipts);
+        detail
+            .excluded_target_ids
+            .clone_from(&state.excluded_target_ids);
+        detail.off = state.off;
+    } else {
+        *detail = Some(ResourceDetail {
+            resource: resource.clone(),
+            head_revision_id,
+            head_origin: None,
+            projects: projects.to_vec(),
+            targets: std::mem::take(targets),
+            installation_receipts: state.installation_receipts.clone(),
+            withheld_by_project: false,
+            excluded_target_ids: state.excluded_target_ids.clone(),
+            off: state.off,
+            awaiting_approval: 0,
+            declined_permissions: Vec::new(),
+            permissions_unreadable: false,
+            plugin_provided: Vec::new(),
+            plugin_deferred: Vec::new(),
+            plugin_may_load: Vec::new(),
+            own_copy_targets: Vec::new(),
+            removable_copies: Vec::new(),
+            taken_instruction_files: Vec::new(),
+            instruction_overrides: Vec::new(),
+            taken_copies: Vec::new(),
+            recent_saved_copies: Vec::new(),
+        });
+    }
+    detail.as_ref()
 }
 
 fn populate_project_trust_delivery(
@@ -2183,17 +2200,22 @@ fn populate_project_trust_delivery(
     let mut target_harnesses = Vec::new();
     let mut target_folders = std::collections::BTreeSet::new();
     let mut covered_by_source = false;
-    let project_targets = targets
+    let mut project_targets = targets
         .iter()
         .filter(|target| {
             target.scope == Scope::Project && target.project_id.as_deref() == Some(project_id)
         })
         .cloned()
         .collect::<Vec<_>>();
+    let mut shared_detail = None::<ResourceDetail>;
     for (review, state) in reviews.iter().zip(delivery_states) {
-        let Some(detail) =
-            project_trust_resource_detail(&review.resource, state, projects, &project_targets)
-        else {
+        let Some(detail) = project_trust_resource_detail(
+            &mut shared_detail,
+            &review.resource,
+            state,
+            projects,
+            &mut project_targets,
+        ) else {
             continue;
         };
         let live_source_harnesses = review
@@ -2225,12 +2247,12 @@ fn populate_project_trust_delivery(
                     !live_source_harnesses.contains(&harness) && already_reads_source(harness)
                 });
         }
-        for target in &project_targets {
+        for target in &detail.targets {
             if !active_harnesses.contains(&target.harness)
                 || live_source_harnesses.contains(&target.harness)
-                || !engine::target_application::automatic_target_is_eligible(&detail, target)
+                || !engine::target_application::automatic_target_is_eligible(detail, target)
                 || engine::target_application::served_through_a_reader(
-                    &detail,
+                    detail,
                     target,
                     active_harnesses,
                     harnesses::inventory::skill_folder_readers,

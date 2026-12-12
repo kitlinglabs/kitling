@@ -1,20 +1,23 @@
 //! Typed keys, the per-Library query store, and contiguous paging over its collection pages.
 
-use crate::query_state::{QueryAttemptToken, QueryCache, QuerySnapshot, ReadCompletion};
+use crate::query_state::{
+    QueryAttemptToken, QueryCache, QueryPhase, QuerySnapshot, ReadCompletion,
+};
 use domain::{
     identifiers::ResourceId,
     prompt_context::{ContextCollection, ContextCollectionSummary, ContextDocument, Prompt},
 };
 use engine::{
     content::ContentPageRequest,
-    contexts::{ContextCollectionPage, RenderedContext},
+    contexts::{ContextCollectionPage, ContextCommand, RenderedContext},
     errors::RequestError,
-    prompts::PromptPage,
+    prompts::{PromptCommand, PromptPage},
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, ResourceDetail, ResourcePage},
     upstream::{LibrarySkill, UpstreamSourceStatus},
 };
 use runtime::errors::SupervisorError;
+use runtime::scheduling::ContentReadRequest;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -276,8 +279,8 @@ impl QueryReadAdmission {
 /// The single shared query owner attached to one registered Library.
 ///
 /// Memory is bounded by key rather than by time: each family keeps only the key most recently
-/// requested, so a new search, filter, or selected detail drops the previous one once it has
-/// settled. Switching Library drops the registration and this store with it.
+/// requested, so a new search, filter, or selected detail drops the previous one unless a worker
+/// is reading it. Switching Library drops the registration and this store with it.
 pub struct LibraryQueryStore {
     cache: QueryCache<LibraryQueryKey, CachedQueryValue>,
     registration: uuid::Uuid,
@@ -293,16 +296,38 @@ impl Default for LibraryQueryStore {
 }
 
 impl LibraryQueryStore {
-    fn begin(&mut self, key: &LibraryQueryKey) -> Result<QueryAttemptToken, QueryAttemptToken> {
-        let attempt = self.cache.begin_attempt(key.clone())?;
-        let family = key.family();
-        self.cache
-            .drop_settled(|other| other.family() == family && other != key);
-        Ok(attempt)
+    /// The attempt a worker reads `key` under: a new one, or the one already running for it.
+    fn attempt(&mut self, key: &LibraryQueryKey) -> QueryAttemptToken {
+        match self.cache.begin_attempt(key.clone()) {
+            Ok(attempt) => {
+                let family = key.family();
+                self.cache
+                    .drop_settled(|other| other.family() == family && other != key);
+                attempt
+            }
+            Err(running) => running,
+        }
     }
 
-    fn attempt(&mut self, key: &LibraryQueryKey) -> QueryAttemptToken {
-        self.begin(key).unwrap_or_else(|in_flight| in_flight)
+    /// Marks `key` requested before its read is queued, dropping every other key of its family
+    /// that no worker is reading, a read the scheduler superseded included. `false` when a read
+    /// is already pending for `key`.
+    pub(crate) fn request_key(&mut self, key: &LibraryQueryKey) -> bool {
+        let requested = self.cache.request(key.clone());
+        let family = key.family();
+        self.cache
+            .drop_unadmitted(|other| other.family() == family && other != key);
+        requested
+    }
+
+    /// Takes back the request for `key` whose queued read the scheduler dropped unrun. `false`
+    /// when `key` was not waiting on such a read.
+    pub(crate) fn withdraw_request(&mut self, key: &LibraryQueryKey) -> bool {
+        self.cache.withdraw(key)
+    }
+
+    fn owns(&self, admission: &QueryReadAdmission) -> bool {
+        self.registration == admission.registration
     }
 
     pub(crate) fn admit_read(&mut self, key: LibraryQueryKey) -> QueryReadAdmission {
@@ -314,19 +339,18 @@ impl LibraryQueryStore {
     }
 
     pub(crate) fn accepts_read(&self, admission: &QueryReadAdmission) -> bool {
-        self.registration == admission.registration
+        self.owns(admission)
             && self
                 .cache
                 .accepts_attempt(&admission.key, admission.attempt)
     }
 
     pub(crate) fn retire_read(&mut self, admission: &QueryReadAdmission) -> bool {
-        self.registration == admission.registration
-            && self.cache.retire_current(&admission.key, admission.attempt)
+        self.owns(admission) && self.cache.retire_current(&admission.key, admission.attempt)
     }
 
     pub(crate) fn retire_invalidated(&mut self, admission: &QueryReadAdmission) -> bool {
-        self.registration == admission.registration
+        self.owns(admission)
             && self
                 .cache
                 .retire_invalidated(&admission.key, admission.attempt)
@@ -355,6 +379,28 @@ impl LibraryQueryStore {
         }
     }
 
+    /// The key a Prompt or Context read publishes through, or `None` for one answered to its
+    /// caller alone.
+    pub(crate) fn content_read_key(request: &ContentReadRequest) -> Option<LibraryQueryKey> {
+        Some(match request {
+            ContentReadRequest::Prompt { command, .. } => match command {
+                PromptCommand::ReadPage(request) => Self::prompt_key(request),
+                PromptCommand::Read { id } => LibraryQueryKey::PromptDetail(id.as_str().to_owned()),
+            },
+            ContentReadRequest::Context { command, .. } => match command {
+                ContextCommand::ReadCollections(request) => Self::context_key(request),
+                ContextCommand::ReadCollection { id } => {
+                    LibraryQueryKey::ContextCollectionDetail(id.clone())
+                }
+                ContextCommand::ReadDocument { id } => LibraryQueryKey::ContextDocument(id.clone()),
+                ContextCommand::Render { id } => LibraryQueryKey::ContextRendered(id.clone()),
+                ContextCommand::ReadDocuments(_)
+                | ContextCommand::ReadProposals { .. }
+                | ContextCommand::ReadProposal { .. } => return None,
+            },
+        })
+    }
+
     pub(crate) fn publish_status(&mut self, value: Arc<LibraryStatusReadModel>) {
         let key = LibraryQueryKey::Status;
         let attempt = self.attempt(&key);
@@ -369,13 +415,9 @@ impl LibraryQueryStore {
         key
     }
 
-    /// Whether a window asking for `key` starts a read: nothing current is held and none runs.
-    /// A failed read is tried again only when asked, never when its failure is delivered.
-    pub(crate) fn wants_read(&self, key: &LibraryQueryKey) -> bool {
-        matches!(
-            self.cache.snapshot(key),
-            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } | QuerySnapshot::Failed { .. }
-        )
+    /// `key`'s state without its data, which every read decision goes by.
+    pub(crate) fn phase(&self, key: &LibraryQueryKey) -> QueryPhase {
+        self.cache.phase(key)
     }
 
     pub(crate) fn sources_name_a_member(&self, resource_ids: &[ResourceId]) -> bool {
@@ -404,16 +446,16 @@ impl LibraryQueryStore {
         admission: &QueryReadAdmission,
         result: Result<CachedQueryValue, SupervisorError>,
     ) -> ReadCompletion {
-        if self.registration != admission.registration {
+        if !self.owns(admission) {
             return ReadCompletion::Ignored;
         }
-        if self.retire_invalidated(admission) {
+        let (key, attempt) = (&admission.key, admission.attempt);
+        if self.cache.retire_invalidated(key, attempt) {
             return ReadCompletion::RerunNeeded;
         }
-        if !self.accepts_read(admission) {
+        if !self.cache.accepts_attempt(key, attempt) {
             return ReadCompletion::Ignored;
         }
-        let key = &admission.key;
         let result = result.and_then(|value| {
             if value.key() != *key {
                 return Err(SupervisorError::MismatchedQuery);
@@ -433,8 +475,8 @@ impl LibraryQueryStore {
             })
         });
         match result {
-            Ok(value) => self.cache.publish(key, admission.attempt, value),
-            Err(error) => self.cache.fail(key, admission.attempt, error),
+            Ok(value) => self.cache.publish(key, attempt, value),
+            Err(error) => self.cache.fail(key, attempt, error),
         }
     }
 
@@ -473,10 +515,6 @@ impl LibraryQueryStore {
         self.cache.remove(key)
     }
 
-    pub(crate) fn needs_revalidation(&self, key: &LibraryQueryKey) -> bool {
-        self.cache.needs_revalidation(key)
-    }
-
     pub(crate) fn keys_for_family(&self, family: QueryFamily) -> Vec<LibraryQueryKey> {
         self.cache
             .keys()
@@ -485,18 +523,10 @@ impl LibraryQueryStore {
             .collect()
     }
 
-    pub(crate) fn awaits_read(&self, key: &LibraryQueryKey) -> bool {
-        self.cache.awaits_read(key)
-    }
-
     pub(crate) fn status_generation(&self) -> u64 {
         self.snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
             .into_data()
             .map_or(0, |status| status.generation.get())
-    }
-
-    pub(crate) fn begin_key(&mut self, key: &LibraryQueryKey) -> bool {
-        self.begin(key).is_ok()
     }
 
     #[cfg(any(test, feature = "test-support", feature = "verify"))]

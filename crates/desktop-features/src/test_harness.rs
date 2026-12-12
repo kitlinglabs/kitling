@@ -177,22 +177,15 @@ pub(crate) fn frame_harness(
 pub(crate) fn sheet_chain(cx: &VisualTestContext) -> Vec<gpui::AnyWindowHandle> {
     let root = gpui::VisualContext::window_handle(cx);
     cx.cx.update(|app| {
-        let mut chain = vec![root];
-        let mut current = root;
-        while let Some(sheet) = app.attached_sheet(current) {
-            if chain.contains(&sheet) {
-                break;
-            }
-            chain.push(sheet);
-            current = sheet;
-        }
-        chain
+        std::iter::once(root)
+            .chain(app.sheets_above(root))
+            .collect()
     })
 }
 
 pub(crate) fn topmost_sheet(cx: &VisualTestContext) -> Option<gpui::AnyWindowHandle> {
-    let chain = sheet_chain(cx);
-    (chain.len() > 1).then(|| chain.last().copied()).flatten()
+    let root = gpui::VisualContext::window_handle(cx);
+    cx.cx.update(|app| app.sheets_above(root).last())
 }
 
 pub(crate) fn settle(cx: &mut VisualTestContext) {

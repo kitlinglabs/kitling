@@ -1,12 +1,15 @@
 //! The Report a problem sheet reads the logs off the foreground, shows and sends them redacted,
 //! and opens the issue through the Host's browser port, with a long report on the clipboard.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use desktop_app::help::{HelpFiles, UncleanExit};
 use desktop_app::host::Host;
 use gpui::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext};
+use gpui_component::input::InputEvent;
 
 use super::{ReportProblemSheet, ReportTrigger, open};
 use crate::routes::settings::help_presenters::{
@@ -74,7 +77,9 @@ fn open_sheet(
     trigger: Option<ReportTrigger>,
     cx: &mut VisualTestContext,
 ) -> Entity<ReportProblemSheet> {
-    let sheet = cx.update(|window, cx| open(None, trigger, window, cx));
+    let sheet = cx
+        .update(|window, cx| open(None, trigger, window, cx))
+        .unwrap_or_else(|| panic!("the sheet opens"));
     cx.run_until_parked();
     sheet
 }
@@ -323,4 +328,31 @@ fn copy_report_says_copied_until_the_report_changes(cx: &mut TestAppContext) {
     }
     cx.simulate_input("It froze");
     assert!(labels(cx).iter().any(|label| label == COPY_REPORT));
+}
+
+/// The description is where a report starts: it has the caret, and says so, as the sheet opens.
+#[gpui::test]
+fn the_description_has_the_caret_as_the_sheet_opens(cx: &mut TestAppContext) {
+    let help = Arc::new(FakeHelp {
+        lines: Vec::new(),
+        sessions: Mutex::default(),
+    });
+    let (cx, _) = window(help, cx);
+    let focused = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&focused);
+    cx.update(|window, cx| {
+        let sheet = open(None, None, window, cx).unwrap_or_else(|| panic!("the sheet opens"));
+        let description = sheet.read(cx).description.clone();
+        cx.subscribe(&description, move |_, event, _| {
+            if matches!(event, InputEvent::Focus) {
+                seen.set(true);
+            }
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    assert!(
+        focused.get(),
+        "the description never took focus in the sheet"
+    );
 }

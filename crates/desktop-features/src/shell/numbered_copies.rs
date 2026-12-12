@@ -111,17 +111,20 @@ impl KitlingDesktop {
             });
             let focus = body.read(cx).focus_handle(cx);
             // Escape closes without deciding: the review shows again next launch.
-            open_sheet_dialog(
+            let _ = open_sheet_dialog(
                 library.sheet_dialogs(),
                 Sheet::NumberedCopies,
+                |_| NUMBERED_COPIES_TITLE.into(),
                 window,
                 cx,
-                body,
-                footer.into(),
-                Some(focus),
-                |_| NUMBERED_COPIES_TITLE.into(),
-                |_, _| false,
-                |_, _| true,
+                move |spec, _, _| {
+                    let spec = spec
+                        .body_view(body)
+                        .footer_view(footer)
+                        .initial_focus(move |_, _| Some(focus.clone()))
+                        .on_ok(|_, _| false);
+                    (spec, ())
+                },
             );
         });
     }
@@ -161,8 +164,8 @@ impl Render for NumberedCopiesView {
                 v_flex()
                     .id("numbered-copies-list")
                     .test_support()
+                    // Named once, by the group around it.
                     .role(Role::List)
-                    .aria_label("Extra copies")
                     .gap_2()
                     .children(self.copies.iter().enumerate().map(|(index, copy)| {
                         let label = SharedString::from(format!("{} · {}", copy.name, copy.path));
@@ -216,7 +219,7 @@ impl NumberedCopiesFooter {
                 let result = task.await;
                 let _ = cx.update(|window, cx| {
                     let _ = library.update(cx, |library, cx| {
-                        library.close_sheet(Sheet::NumberedCopies, window, cx);
+                        library.close_sheet(Sheet::NumberedCopies, cx);
                     });
                     match result {
                         Ok(removed) if remove => window

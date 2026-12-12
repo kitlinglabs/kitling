@@ -214,6 +214,17 @@ pub fn overlaps_committed_source(resource: &Resource, artifact: &Path) -> bool {
     })
 }
 
+/// Whether `artifact` overlaps a committed Project source of `resource` holding the version the
+/// person saved in Kitling: its files are the Resource's own, which that save approved writing
+/// over, so a write there updates them rather than replacing files Kitling never recorded.
+#[must_use]
+pub(crate) fn overlaps_approved_committed_source(resource: &Resource, artifact: &Path) -> bool {
+    overlaps_project_source(resource, artifact, |source| {
+        !source.ownership.is_uncommitted()
+            && source.accepts_modification_of(resource.bundle_digest.as_str())
+    })
+}
+
 fn refuse_committed_sources(
     resource: &Resource,
     artifact: &Path,

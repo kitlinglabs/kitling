@@ -3,9 +3,9 @@
 //! Before discovery hid a delivered copy from every Harness that reads its folder (Cursor, Pi
 //! and `DeepSeek` read Codex's `~/.agents/skills`), such a copy could be adopted back as a new
 //! Resource (`agent-browser-2`), which was then delivered again. A strict pass after each
-//! observation removes those echoes: their own deliveries leave, while their sources (another
-//! Resource's delivered copy, or Kitling's plugin folder) stay on disk and only stop being
-//! tracked.
+//! observation removes those echoes with their own deliveries. A source another Resource owns
+//! (its delivered copy) stays on disk and only stops being tracked; an orphaned copy in
+//! Kitling's plugin folder is deleted too, when every artifact is clean or missing.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -85,16 +85,27 @@ fn plugin_folder_harness(environment: &HarnessEnvironment, path: &Path) -> Optio
     })
 }
 
+/// The slugs of every Command in `resources`, which a plugin-folder Skill echo is named after.
+fn command_slugs(resources: &[Resource]) -> HashSet<&str> {
+    resources
+        .iter()
+        .filter(|resource| resource.kind == ResourceKind::Command)
+        .map(|resource| resource.slug.as_str())
+        .collect()
+}
+
 /// Whether `resource` is a Skill adopted solely from Kitling's plugin folder that could be an
-/// echo of a same-named Command in `resources` (without reading files from disk yet).
+/// echo of a same-named Command, one of `command_slugs` (without reading files from disk yet).
 fn plugin_command_echo_harness(
     resource: &Resource,
-    resources: &[Resource],
+    command_slugs: &HashSet<&str>,
     environment: &HarnessEnvironment,
 ) -> Option<HarnessId> {
     if resource.origin != ResourceOrigin::AdoptedFromHarness
         || resource.kind != ResourceKind::Skill
         || resource.sources.is_empty()
+        || !(command_slugs.contains(resource.slug.as_str())
+            || command_slugs.contains(slugify(&resource.name).as_str()))
     {
         return None;
     }
@@ -112,13 +123,7 @@ fn plugin_command_echo_harness(
             Some(_) => {}
         }
     }
-    let name_slug = slugify(&resource.name);
-    let has_matching_command = resources.iter().any(|other| {
-        other.id != resource.id
-            && other.kind == ResourceKind::Command
-            && (other.slug == resource.slug || other.slug == name_slug)
-    });
-    has_matching_command.then_some(harness?)
+    harness
 }
 
 fn source_paths(source: &NativeSourceRef) -> [String; 2] {
@@ -212,7 +217,7 @@ impl SqliteLibraryBackend {
             .then(|| {
                 plugin_command_echo_harness(
                     resource,
-                    &snapshot.resources,
+                    &command_slugs(&snapshot.resources),
                     &self.harness_environment,
                 )
             })
@@ -249,6 +254,7 @@ impl SqliteLibraryBackend {
     ) -> Result<bool, SqliteLibraryBackendError> {
         let snapshot = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
         let mut removed = false;
+        let command_slugs = command_slugs(&snapshot.resources);
         let candidates = snapshot
             .resources
             .iter()
@@ -260,12 +266,8 @@ impl SqliteLibraryBackend {
                 ) {
                     Some((resource, None))
                 } else {
-                    plugin_command_echo_harness(
-                        resource,
-                        &snapshot.resources,
-                        &self.harness_environment,
-                    )
-                    .map(|harness| (resource, Some(harness)))
+                    plugin_command_echo_harness(resource, &command_slugs, &self.harness_environment)
+                        .map(|harness| (resource, Some(harness)))
                 }
             })
             .collect::<Vec<_>>();

@@ -59,6 +59,9 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    /// `Some` while sheet dismissals are deferred: the completion callbacks of the sheets
+    /// dismissed since, waiting for [`Self::complete_sheet_dismissals`].
+    deferred_sheet_dismissals: RefCell<Option<Vec<Box<dyn FnOnce()>>>>,
 }
 
 #[derive(Clone)]
@@ -270,6 +273,7 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            deferred_sheet_dismissals: Default::default(),
         })
     }
 
@@ -425,6 +429,38 @@ impl TestPlatform {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_idle_sleep_prevention_delay(&self, delay: Duration) {
         self.idle_sleep_prevention_delay.set(delay);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn defer_sheet_dismissals(&self) {
+        self.deferred_sheet_dismissals
+            .borrow_mut()
+            .get_or_insert_with(Vec::new);
+    }
+
+    /// Holds `on_complete` until [`Self::complete_sheet_dismissals`] when dismissals are
+    /// deferred, and returns whether it did (`TestWindow::begin_sheet_dismiss`'s result).
+    pub(crate) fn defer_sheet_dismissal(&self, on_complete: Box<dyn FnOnce()>) -> bool {
+        match self.deferred_sheet_dismissals.borrow_mut().as_mut() {
+            Some(pending) => {
+                pending.push(on_complete);
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn complete_sheet_dismissals(&self) {
+        let pending = self
+            .deferred_sheet_dismissals
+            .borrow_mut()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for on_complete in pending {
+            on_complete();
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]

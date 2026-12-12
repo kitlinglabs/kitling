@@ -6,6 +6,7 @@ use gpui_component::{WindowExt as _, notification::Notification};
 use std::path::Path;
 
 use crate::routes::resource_editor::drafts::clear_resource_draft;
+use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resources::resource_route::InlineEditStatus;
 use crate::{
     actions::CloseWindow, shell::desktop_shell::KitlingDesktop, shell::desktop_shell::MutationState,
@@ -38,7 +39,10 @@ pub(crate) fn register_window(view: &Entity<KitlingDesktop>, window: &Window, cx
 }
 
 fn front_shell(cx: &mut App) -> Option<(AnyWindowHandle, Entity<KitlingDesktop>)> {
-    let active = cx.active_window();
+    // The key window can be a sheet: its shell is the window under it.
+    let active = cx
+        .active_window()
+        .map(|window| crate::shell::native_sheet::host_window(window, cx));
     let registry = cx.default_global::<EditorWindows>();
     registry
         .windows
@@ -441,14 +445,14 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         self.library.update(cx, |library, cx| {
-            library.switch_library(path.to_path_buf(), window, cx);
+            library.switch_library(path.to_path_buf(), cx);
         });
         self.mutation_state
             .update(cx, MutationState::forget_outstanding);
         // Views and the editor that were never built have nothing of the old Library;
         // they read the new one when they are built.
         if let Some(editor) = &self.resource_editor {
-            editor.update(cx, |editor, cx| editor.reset_for_library_switch(window, cx));
+            editor.update(cx, ResourceEditorController::reset_for_library_switch);
         }
         self.resource_route.update(cx, |route, cx| {
             route.reset_for_library_switch(cx);

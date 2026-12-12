@@ -79,9 +79,9 @@ impl ListDelegate for FolderList {
     fn confirm(&mut self, _: bool, window: &mut Window, cx: &mut Context<ListState<Self>>) {
         // After this update: checking closes the sheet, and this list with it.
         let controller = self.controller.clone();
-        window.defer(cx, move |window, cx| {
+        window.defer(cx, move |_, cx| {
             let _ = controller.update(cx, |controller, cx| {
-                controller.use_source_folder(window, cx);
+                controller.use_source_folder(cx);
             });
         });
     }
@@ -240,9 +240,9 @@ impl Render for SourceFolderFooter {
             .child(
                 app_button("source-folder-cancel", ButtonRole::Neutral)
                     .label("Cancel")
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         let _ = cancel.update(cx, |controller, cx| {
-                            controller.cancel_source_folder(window, cx);
+                            controller.cancel_source_folder(cx);
                         });
                     }),
             )
@@ -250,9 +250,9 @@ impl Render for SourceFolderFooter {
                 app_button("source-folder-check", ButtonRole::Primary)
                     .label(USE_FOLDER)
                     .disabled(selected.is_none())
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         let _ = controller.update(cx, |controller, cx| {
-                            controller.use_source_folder(window, cx);
+                            controller.use_source_folder(cx);
                         });
                     }),
             )

@@ -267,7 +267,8 @@ fn a_refresh_reads_once_and_reuses_the_published_page(cx: &TestAppContext) {
 }
 
 /// A Prompt change that lands while a page read runs retires that read, so its answer is never
-/// published. The collection must ask again rather than wait for it.
+/// published. The collection waits for that read rather than starting a second one beside it,
+/// then asks again once its dropped answer returns.
 #[gpui::test]
 fn a_read_retired_by_a_change_while_it_runs_is_asked_again(cx: &TestAppContext) {
     let (_root, subscription) = open_library(cx);
@@ -295,6 +296,9 @@ fn a_read_retired_by_a_change_while_it_runs_is_asked_again(cx: &TestAppContext) 
         let read_finished = !(0..steps).all(|_| cx.executor().tick());
         // A change lands while that read may be running.
         invalidate(cx);
+        prompts.receive_update(&key);
+        settle(cx);
+        // A retired read returns no page: the collection asks again, and that read settles.
         prompts.receive_update(&key);
         settle(cx);
         prompts.receive_update(&key);

@@ -259,7 +259,7 @@ impl PluginPickerView {
             return;
         }
         let _ = controller.update(cx, |controller, cx| {
-            controller.close_sheet(super::sheet_dialogs::Sheet::PluginPicker, window, cx);
+            controller.close_sheet(super::sheet_dialogs::Sheet::PluginPicker, cx);
             controller.start_plugin_queue(chosen, window, cx);
         });
     }
@@ -359,13 +359,9 @@ impl Render for PluginPickerFooter {
             .child(
                 app_button("plugin-picker-cancel", ButtonRole::Neutral)
                     .label(CANCEL)
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         let _ = cancel.update(cx, |controller, cx| {
-                            controller.close_sheet(
-                                super::sheet_dialogs::Sheet::PluginPicker,
-                                window,
-                                cx,
-                            );
+                            controller.close_sheet(super::sheet_dialogs::Sheet::PluginPicker, cx);
                         });
                     }),
             )
@@ -540,13 +536,9 @@ impl Render for QueueSummaryFooter {
             .child(
                 app_button("queue-summary-close", ButtonRole::Neutral)
                     .label(CLOSE)
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         let _ = close.update(cx, |controller, cx| {
-                            controller.close_sheet(
-                                super::sheet_dialogs::Sheet::QueueSummary,
-                                window,
-                                cx,
-                            );
+                            controller.close_sheet(super::sheet_dialogs::Sheet::QueueSummary, cx);
                         });
                     }),
             )
@@ -563,7 +555,6 @@ impl Render for QueueSummaryFooter {
                                     let _ = retry.update(cx, |controller, cx| {
                                         controller.close_sheet(
                                             super::sheet_dialogs::Sheet::QueueSummary,
-                                            window,
                                             cx,
                                         );
                                         controller.retry_plugin_queue(&summary, undo, window, cx);

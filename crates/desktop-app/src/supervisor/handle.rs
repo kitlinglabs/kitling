@@ -278,6 +278,11 @@ impl SupervisorHandle {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn invalidate_sources_for_test(&self, library: &LibraryId) {
+        super::subscriber_delivery::invalidate_sources(&mut self.state.borrow_mut(), library);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn invalidate_resource_queries_for_test(&self, library: &LibraryId, explicit: bool) {
         self.state
             .borrow_mut()

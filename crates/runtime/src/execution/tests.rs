@@ -1417,6 +1417,60 @@ fn a_committed_skill_with_tight_or_missing_frontmatter_is_never_dirtied_on_sync(
     Ok(())
 }
 
+/// The committed copy serves its own Harness until the person saves the Skill in Kitling, so a
+/// committed Skill whose render differs from its bytes is never planned (and refused) each pass.
+#[test]
+fn a_committed_skill_adopted_at_its_current_digest_is_served_by_the_committed_copy() -> TestResult {
+    let bare = "# Bare Skill\n\nNo frontmatter committed in git.\n";
+    let fixture = trust_fixture_with(|home, _| {
+        let project = home.parent().ok_or("home has no parent")?.join("comfy-app");
+        std::fs::remove_dir_all(project.join(".claude/skills/deploy"))?;
+        std::fs::create_dir_all(project.join(".claude/skills/bare-skill"))?;
+        std::fs::write(project.join(".claude/skills/bare-skill/SKILL.md"), bare)?;
+        git(&project, &["init", "--quiet"])?;
+        git(&project, &["add", "."])?;
+        git(&project, &["commit", "--quiet", "-m", "Add skill"])?;
+        Ok(())
+    })?;
+    trust(&fixture)?;
+    let detail = project_skill_detail(&fixture)?;
+    let request = HarnessReconciliationRequest::resource(detail.resource.id.clone());
+    let active = [
+        domain::harness::HarnessId::ClaudeCode,
+        domain::harness::HarnessId::Codex,
+    ];
+
+    let planned =
+        super::harness_reconciliation::automatic_reconciliation_targets(&detail, &request, &active)
+            .into_iter()
+            .map(|target| (target.harness, target.scope))
+            .collect::<Vec<_>>();
+
+    assert_eq!(
+        planned,
+        [(
+            domain::harness::HarnessId::Codex,
+            domain::resource::Scope::Project
+        )]
+    );
+    assert!(
+        !project_skill_receipts(&fixture)?
+            .iter()
+            .any(|receipt| receipt.harness == domain::harness::HarnessId::ClaudeCode),
+        "no receipt is recorded over the committed copy"
+    );
+
+    // The person's save in Kitling still updates the committed file in place.
+    edit_project_skill(&fixture, "# Bare Skill, edited in Kitling\n")?;
+    let written =
+        std::fs::read_to_string(fixture.project.join(".claude/skills/bare-skill/SKILL.md"))?;
+    assert!(
+        written.ends_with("# Bare Skill, edited in Kitling\n"),
+        "the committed SKILL.md kept: {written}"
+    );
+    Ok(())
+}
+
 #[test]
 fn installing_over_a_committed_skill_is_refused() -> TestResult {
     let fixture = committed_trust_fixture()?;
@@ -3311,6 +3365,108 @@ fn excluded_target_is_left_alone_by_automatic_sync() -> TestResult {
             .filter(domain::revision::ResourceRevision::is_saved_copy)
             .count(),
         0
+    );
+    Ok(())
+}
+
+/// A Target that stops taking a kind (Codex's user Target no longer takes Commands) never keeps
+/// the stale copy Kitling delivered there: reconciliation removes it with its receipt.
+#[test]
+fn a_copy_at_a_target_that_no_longer_takes_its_kind_is_removed() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".codex"))?;
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::Codex]);
+    let harness = CreateHarness::new(&home, &library, &config);
+    let engine::mutations::MutationOutcome::Resource { resource_id } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "fix-lint".into(),
+                description: "Fix lint command".into(),
+                kind: domain::resource::ResourceKind::Command,
+                content: "# Command fix-lint\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("command create failed".into());
+    };
+    harness.runtime.run_until_idle();
+
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResource {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: resource_id.clone(),
+        })
+    else {
+        return Err("read failed".into());
+    };
+    let codex_user = detail
+        .targets
+        .iter()
+        .find(|target| {
+            target.harness == domain::harness::HarnessId::Codex
+                && target.scope == domain::resource::Scope::User
+        })
+        .ok_or("no Codex user target")?
+        .clone();
+    assert!(!codex_user.supports_kind(domain::resource::ResourceKind::Command));
+
+    // A copy an earlier Kitling delivered while the Target still took Commands.
+    let mut store = storage::library_store::LibraryStore::open(&library)?;
+    let mut snapshot = store.authoritative_snapshot()?;
+    if !snapshot
+        .targets
+        .iter()
+        .any(|target| target.id == codex_user.id)
+    {
+        snapshot.targets.push(codex_user.clone());
+    }
+    let mut target = codex_user;
+    target.install_roots.command = Some(target.root_path.clone());
+    let (resource, bundle) = store
+        .resource_with_files(resource_id.as_str())?
+        .ok_or("command missing")?;
+    let plan = harnesses::workflow::plan_install(&resource, &bundle, &target, None)?;
+    let receipt = harnesses::workflow::apply_install(
+        &resource,
+        &bundle,
+        &target,
+        &plan,
+        None,
+        "2026-12-01T00:00:00Z",
+    )?;
+    let copy = std::path::PathBuf::from(&receipt.absolute_path);
+    assert_eq!(copy, home.join(".codex/prompts/fix-lint.md"));
+    assert!(copy.is_file());
+    snapshot.installation_receipts.push(receipt);
+    store.publish_authoritative_receipts(&snapshot, "earlier-codex-prompt")?;
+    drop(store);
+
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    harness.runtime.run_until_idle();
+
+    assert!(!copy.exists(), "the stale copy stays at {copy:?}");
+    let receipts =
+        storage::library_store::LibraryStore::open(&library)?.authoritative_snapshot()?;
+    assert!(
+        !receipts
+            .installation_receipts
+            .iter()
+            .any(|receipt| receipt.resource_id == resource_id.as_str()),
+        "{:?}",
+        receipts.installation_receipts
     );
     Ok(())
 }

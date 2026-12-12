@@ -30,7 +30,6 @@ use gpui_component::{
 };
 
 pub(crate) const PROJECT_TRUST_CONTEXT: &str = "ProjectTrustSheet";
-pub(crate) const PROJECT_TRUST_SHEET_WIDTH: f32 = 480.;
 
 pub(crate) struct ProjectTrustSheetView {
     sheet: Entity<ProjectTrustSheet>,

@@ -147,6 +147,11 @@ pub(crate) fn fetch_error(
     }
 }
 
+/// The failure of a read asked for while no Library is open (it is closing or switching).
+pub(crate) fn library_not_open() -> SourceError {
+    SourceError::Library("Your Library isn’t open.".to_owned())
+}
+
 /// Why reading `source` failed, in plain words (at most eight, never git's or the engine's own
 /// text), and its one recovery: the copy Add from Git shows under its field and the Install
 /// sheet shows for a git source or plugin it could not read. A proposed source (`proposed`)
@@ -258,8 +263,9 @@ pub(crate) fn source_error_line(
             "Not listed in this marketplace".to_owned(),
             Some(Recovery::ChangeUrl),
         ),
+        // A source kind Kitling can't fetch, or a marketplace whose plugin moved off it.
         SourceErrorKind::Unsupported => (
-            "Git sources aren’t available here".to_owned(),
+            "Kitling can’t read this source".to_owned(),
             Some(Recovery::Retry),
         ),
         SourceErrorKind::Other => ("Couldn’t get files".to_owned(), Some(Recovery::Retry)),

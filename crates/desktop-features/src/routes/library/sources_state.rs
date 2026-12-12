@@ -3,7 +3,7 @@
 //! Resource page's source line observe this entity; the Library session controller fills it
 //! from the Library's query store.
 
-use desktop_app::query_state::QuerySnapshot;
+use crate::routes::query_observation::Observed;
 use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::UpstreamSourceKind;
 use engine::upstream::{UpdateCheckErrorKind, UpstreamSourceStatus};
@@ -445,11 +445,11 @@ impl SourcesState {
 
     pub(crate) fn show(
         &mut self,
-        snapshot: QuerySnapshot<Arc<Vec<UpstreamSourceStatus>>>,
+        observed: Observed<Arc<Vec<UpstreamSourceStatus>>>,
         cx: &mut Context<Self>,
     ) {
-        let (replaced, load) = match snapshot {
-            QuerySnapshot::Ready(statuses) => {
+        let (replaced, load) = match observed {
+            Observed::Ready(statuses) => {
                 let replaced = self.set_statuses(statuses);
                 if replaced {
                     desktop_app::diagnostics::event(
@@ -458,16 +458,11 @@ impl SourcesState {
                 }
                 (replaced, SourcesLoad::Ready)
             }
-            QuerySnapshot::Stale {
-                retained: Some(statuses),
+            Observed::Waiting(Some(statuses)) | Observed::NeedsRead(Some(statuses)) => {
+                (self.set_statuses(statuses), SourcesLoad::Ready)
             }
-            | QuerySnapshot::Loading {
-                retained: Some(statuses),
-            } => (self.set_statuses(statuses), SourcesLoad::Ready),
-            QuerySnapshot::Unrequested
-            | QuerySnapshot::Loading { retained: None }
-            | QuerySnapshot::Stale { retained: None } => (false, self.load),
-            QuerySnapshot::Failed { retained, error } => {
+            Observed::Waiting(None) | Observed::NeedsRead(None) => (false, self.load),
+            Observed::Busy { retained, error } | Observed::Failed { retained, error } => {
                 tracing::warn!(%error, "could not read the sources");
                 let replaced = retained.is_some_and(|statuses| self.set_statuses(statuses));
                 (replaced, SourcesLoad::Failed)

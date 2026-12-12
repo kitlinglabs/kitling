@@ -54,69 +54,51 @@ mod discover;
 #[path = "requests_controller.rs"]
 pub(crate) mod requests;
 
-pub(crate) const SHEET_WIDTH: f32 = 480.;
 const SHEET_MIN_WIDTH: f32 = 400.;
 const SHEET_MIN_HEIGHT: f32 = 280.;
 
-/// Opens `sheet` as a native macOS modal sheet around `body` with the caller's Return and Escape
-/// handlers. Each handler says whether the sheet may close. `dialogs` records the sheet, which
-/// closes by identity. The `footer` stays pinned below the scrolling body.
-#[allow(clippy::too_many_arguments)] // The sheet, its record, and the dialog's parts.
-pub(crate) fn open_sheet_dialog<V: gpui::Render>(
+/// Opens `sheet` as a native macOS modal sheet recorded in `dialogs`, which closes it by
+/// identity. `content` finishes the sheet inside its own window, as
+/// [`open_native_sheet_with`](crate::shell::native_sheet::open_native_sheet_with)'s does: it
+/// gets `sheet`'s spec (its preferred size, resizable, a scrolling body under `title`, the record
+/// forgotten once the window closes) and adds the body, footer, focus, and the Return and Escape
+/// handlers, each of which says whether the sheet may close.
+///
+/// Returns what `content` kept. When the sheet cannot open, the error is logged and returned: the
+/// caller leaves its state as it was.
+pub(crate) fn open_sheet_dialog<T>(
     dialogs: &Entity<SheetDialogs>,
     sheet: Sheet,
+    title: impl Fn(&App) -> gpui::SharedString + 'static,
     window: &Window,
     cx: &mut App,
-    body: Entity<V>,
-    footer: gpui::AnyView,
-    initial_focus: Option<gpui::FocusHandle>,
-    title: impl Fn(&App) -> gpui::SharedString + 'static,
-    on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
-    on_cancel: impl Fn(&mut Window, &mut App) -> bool + 'static,
-) {
-    use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet};
-    use gpui::{IntoElement as _, px, size};
+    content: impl FnOnce(
+        crate::shell::native_sheet::NativeSheetSpec,
+        &mut Window,
+        &mut App,
+    ) -> (crate::shell::native_sheet::NativeSheetSpec, T),
+) -> anyhow::Result<T> {
+    use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet_with};
+    use gpui::{px, size};
 
-    let slot: std::rc::Rc<std::cell::RefCell<Option<gpui::AnyWindowHandle>>> =
-        std::rc::Rc::default();
-    let close_slot = slot.clone();
-    let close_dialogs = dialogs.clone();
-    let spec = NativeSheetSpec::with_dynamic_title(title, sheet.default_size(), move |_, _| {
-        body.clone().into_any_element()
-    })
-    .min_size(size(px(SHEET_MIN_WIDTH), px(SHEET_MIN_HEIGHT)))
-    .resizable(true)
-    .scrollable_body(true)
-    .footer(move |_, _| footer.clone().into_any_element())
-    .initial_focus(move |_, _| initial_focus.clone())
-    .on_ok(on_ok)
-    .on_cancel(on_cancel)
-    .on_close(move |cx| {
-        if let Some(handle) = close_slot.borrow_mut().take() {
-            close_dialogs.update(cx, |dialogs, _| dialogs.forget(handle));
-        }
-    });
-    match open_native_sheet(window, cx, spec) {
-        Ok(handle) => {
-            *slot.borrow_mut() = Some(handle.window_handle());
+    let forget = dialogs.clone();
+    let spec = NativeSheetSpec::without_body(title, sheet.default_size())
+        .min_size(size(px(SHEET_MIN_WIDTH), px(SHEET_MIN_HEIGHT)))
+        .resizable(true)
+        .scrollable_body(true)
+        .on_close(move |closed, cx| forget.update(cx, |dialogs, _| dialogs.forget(closed)));
+    match open_native_sheet_with(window, cx, spec, content) {
+        Ok((handle, kept)) => {
             dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, handle));
+            Ok(kept)
         }
         Err(error) => {
             tracing::warn!(?sheet, error = %error, "failed to open native sheet");
+            Err(error)
         }
     }
 }
 
-pub(crate) fn record_native_sheet(
-    dialogs: &Entity<SheetDialogs>,
-    sheet: Sheet,
-    slot: &std::rc::Rc<std::cell::RefCell<Option<gpui::AnyWindowHandle>>>,
-    handle: crate::shell::native_sheet::NativeSheetHandle,
-    cx: &mut App,
-) {
-    *slot.borrow_mut() = Some(handle.window_handle());
-    dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, handle));
-}
 #[path = "change_watch.rs"]
 mod change_watch;
 #[path = "harness_plugins_controller.rs"]
@@ -165,6 +147,8 @@ pub(crate) struct LibrarySessionController {
     source_refreshes: std::cell::Cell<usize>,
     #[cfg(test)]
     adoption_batches: std::cell::Cell<usize>,
+    #[cfg(test)]
+    auto_trust_reads: std::cell::Cell<usize>,
     session: LibrarySession,
     data_root: Option<PathBuf>,
     library_route: Entity<LibraryRoute>,
@@ -175,7 +159,6 @@ pub(crate) struct LibrarySessionController {
     requests: Entity<LibraryRequests>,
     changes: Entity<LibraryChanges>,
     project_trust: Entity<ProjectTrustSheet>,
-    auto_trust_in_flight: std::collections::BTreeSet<String>,
     install_sheet: Entity<InstallSheet>,
     discover_picks: Entity<DiscoverPicks>,
     harness_plugins: Entity<HarnessPlugins>,
@@ -306,12 +289,13 @@ impl LibrarySessionController {
             requests,
             changes: cx.new(|_| LibraryChanges::default()),
             project_trust: cx.new(|_| ProjectTrustSheet::default()),
-            auto_trust_in_flight: std::collections::BTreeSet::new(),
             seen_changes: None,
             #[cfg(test)]
             source_refreshes: std::cell::Cell::new(0),
             #[cfg(test)]
             adoption_batches: std::cell::Cell::new(0),
+            #[cfg(test)]
+            auto_trust_reads: std::cell::Cell::new(0),
             install_sheet: cx.new(|_| InstallSheet::default()),
             discover_picks,
             harness_plugins: cx.new(|_| HarnessPlugins::default()),
@@ -533,20 +517,14 @@ impl LibrarySessionController {
             || self.library_route.read(cx).resource_page_pending()
     }
 
-    pub(crate) fn switch_library(
-        &mut self,
-        data_root: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn switch_library(&mut self, data_root: PathBuf, cx: &mut Context<Self>) {
         self.session.switch_library();
         self.source_scan_wanted = false;
-        self.auto_trust_in_flight.clear();
         self.update_setup_session(cx, SetupSession::switch_library);
         // Marketplaces, a result, or an install from the old Library are not this Library's.
         self.discover_picks
             .update(cx, DiscoverPicks::switch_library);
-        self.close_sheets_for_switch(window, cx);
+        self.close_sheets_for_switch(cx);
         // Update checks of the old Library are not this Library's; a re-open keeps them.
         self.sources.update(cx, SourcesState::library_switched);
         self.reset_project_suggestions(cx);
@@ -554,10 +532,10 @@ impl LibrarySessionController {
         cx.notify();
     }
 
-    fn close_sheets_for_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_sheets_for_switch(&mut self, cx: &mut Context<Self>) {
         // The plugins chosen from the old Library's are not brought into the new one.
         self.end_plugin_queue();
-        self.project_trust.update(cx, ProjectTrustSheet::trusted);
+        self.project_trust.update(cx, ProjectTrustSheet::reset);
         self.install_sheet.update(cx, InstallSheet::finished);
         self.add_from_git.update(cx, AddFromGitSheet::close);
         self.add_from_git_view = None;
@@ -581,7 +559,7 @@ impl LibrarySessionController {
         ];
         let open = self.sheet_dialogs.read(cx).open_top_first();
         for sheet in open.into_iter().filter(|sheet| ended.contains(sheet)) {
-            self.close_sheet(sheet, window, cx);
+            self.close_sheet(sheet, cx);
         }
     }
 
@@ -589,7 +567,7 @@ impl LibrarySessionController {
         &self.sheet_dialogs
     }
 
-    pub(crate) fn close_sheet(&self, sheet: Sheet, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_sheet(&self, sheet: Sheet, cx: &mut Context<Self>) {
         if let Some(handle) = self
             .sheet_dialogs
             .update(cx, |dialogs, _| dialogs.take(sheet))

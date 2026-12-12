@@ -63,17 +63,18 @@ impl BundleIdentity {
 /// How the assembled bundle is signed. Developer ID signing is selected by
 /// setting `KITLING_SIGNING_IDENTITY` to a keychain identity (name or SHA-1
 /// fingerprint); otherwise local development builds are ad-hoc signed.
-/// Production bundles (`KITLING_BUNDLE_IDENTITY=production`) fail closed unless
-/// a Developer ID identity is provided and `KITLING_SKIP_CODESIGN` is unset.
+/// `KITLING_SKIP_CODESIGN=1` skips signing (no `Signing` at all); production
+/// bundles (`KITLING_BUNDLE_IDENTITY=production`) fail closed unless a Developer
+/// ID identity is provided and `KITLING_SKIP_CODESIGN` is unset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Signing {
-    Skipped,
     AdHoc,
     DeveloperId(String),
 }
 
 impl Signing {
-    fn from_environment(identity: BundleIdentity) -> Result<Self> {
+    /// `None` when signing is skipped.
+    fn from_environment(identity: BundleIdentity) -> Result<Option<Self>> {
         let skip_codesign = env::var("KITLING_SKIP_CODESIGN").as_deref() == Ok("1");
         Self::resolve(identity, skip_codesign, env::var(SIGNING_IDENTITY_ENV).ok())
     }
@@ -82,27 +83,26 @@ impl Signing {
         identity: BundleIdentity,
         skip_codesign: bool,
         signing_identity: Option<String>,
-    ) -> Result<Self> {
+    ) -> Result<Option<Self>> {
         if skip_codesign {
             if identity == BundleIdentity::Production {
                 bail!(
                     "KITLING_SKIP_CODESIGN=1 is not allowed when {BUNDLE_IDENTITY_ENV}=production"
                 );
             }
-            return Ok(Self::Skipped);
+            return Ok(None);
         }
         match signing_identity.map(|value| value.trim().to_owned()) {
-            Some(value) if !value.is_empty() => Ok(Self::DeveloperId(value)),
+            Some(value) if !value.is_empty() => Ok(Some(Self::DeveloperId(value))),
             _ if identity == BundleIdentity::Production => {
                 bail!("{SIGNING_IDENTITY_ENV} must be set when {BUNDLE_IDENTITY_ENV}=production")
             }
-            _ => Ok(Self::AdHoc),
+            _ => Ok(Some(Self::AdHoc)),
         }
     }
 
     const fn label(&self) -> &'static str {
         match self {
-            Self::Skipped => "codesign",
             Self::AdHoc => "ad-hoc codesign",
             Self::DeveloperId(_) => "Developer ID codesign",
         }
@@ -111,14 +111,14 @@ impl Signing {
     const fn developer_id(&self) -> Option<&str> {
         match self {
             Self::DeveloperId(identity) => Some(identity.as_str()),
-            Self::Skipped | Self::AdHoc => None,
+            Self::AdHoc => None,
         }
     }
 
     fn codesign_args(&self, entitlements: &Path, app: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--force".into()];
         match self {
-            Self::Skipped | Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
+            Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
             Self::DeveloperId(identity) => args.extend([
                 "--options".into(),
                 "runtime".into(),
@@ -136,7 +136,7 @@ impl Signing {
     fn helper_codesign_args(&self, helper: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--force".into()];
         match self {
-            Self::Skipped | Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
+            Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
             Self::DeveloperId(identity) => args.extend([
                 "--options".into(),
                 "runtime".into(),
@@ -292,10 +292,13 @@ pub fn build(root: &Path) -> Result<VerifiedBundle> {
     }
 
     stamp_info_plist(&paths.info_plist, identity, &cargo_version(&metadata)?)?;
-    sign_bundle_if_available(root, &paths, &signing)?;
+    sign_bundle_if_available(root, &paths, signing.as_ref())?;
 
     let mut bundle = verify_paths(root, &metadata, &paths)?;
-    bundle.signing_identity = signing.developer_id().map(str::to_owned);
+    bundle.signing_identity = signing
+        .as_ref()
+        .and_then(Signing::developer_id)
+        .map(str::to_owned);
     Ok(bundle)
 }
 
@@ -437,12 +440,16 @@ fn run_command(root: &Path, program: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn sign_bundle_if_available(root: &Path, paths: &BundlePaths, signing: &Signing) -> Result<()> {
-    let label = signing.label();
-    if matches!(signing, Signing::Skipped) {
-        println!("==> {label}: skipped (KITLING_SKIP_CODESIGN=1)");
+fn sign_bundle_if_available(
+    root: &Path,
+    paths: &BundlePaths,
+    signing: Option<&Signing>,
+) -> Result<()> {
+    let Some(signing) = signing else {
+        println!("==> codesign: skipped (KITLING_SKIP_CODESIGN=1)");
         return Ok(());
-    }
+    };
+    let label = signing.label();
     if !command_available("codesign") {
         if matches!(signing, Signing::DeveloperId(_)) {
             bail!("{SIGNING_IDENTITY_ENV} is set but codesign is unavailable");
@@ -668,6 +675,8 @@ mod tests {
     use std::ffi::OsString;
     use std::path::Path;
 
+    use anyhow::Context as _;
+
     use super::{
         BuildProfile, BundleIdentity, Signing, cargo_build_args, cf_bundle_build_version,
         dmg_codesign_args, ensure_url_scheme, plist_url_schemes, replace_plist_string,
@@ -698,15 +707,15 @@ mod tests {
     fn development_signing_falls_back_to_ad_hoc_or_skips() -> anyhow::Result<()> {
         assert_eq!(
             Signing::resolve(BundleIdentity::Development, false, None)?,
-            Signing::AdHoc
+            Some(Signing::AdHoc)
         );
         assert_eq!(
             Signing::resolve(BundleIdentity::Development, false, Some("  ".to_owned()))?,
-            Signing::AdHoc
+            Some(Signing::AdHoc)
         );
         assert_eq!(
             Signing::resolve(BundleIdentity::Development, true, None)?,
-            Signing::Skipped
+            None
         );
         let args = Signing::AdHoc.codesign_args(Path::new("e.plist"), Path::new("K.app"));
         assert_eq!(
@@ -753,7 +762,8 @@ mod tests {
             BundleIdentity::Production,
             false,
             Some("  Developer ID Application: K (T)  ".to_owned()),
-        )?;
+        )?
+        .context("Developer ID signing")?;
         assert_eq!(
             signing.developer_id(),
             Some("Developer ID Application: K (T)")
@@ -796,7 +806,8 @@ mod tests {
             BundleIdentity::Production,
             false,
             Some("Developer ID Application: K (T)".to_owned()),
-        )?;
+        )?
+        .context("Developer ID signing")?;
         let args = signing.helper_codesign_args(Path::new("K.app/Contents/Helpers/kitling"));
         assert_eq!(
             args,

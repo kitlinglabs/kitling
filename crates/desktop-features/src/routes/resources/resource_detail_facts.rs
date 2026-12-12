@@ -889,7 +889,9 @@ fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement 
                     .id("resource-installed-in-none")
                     .test_support()
                     .role(Role::Label)
-                    .aria_label(INSTALLED_NOWHERE)
+                    // Named by what it shows (WCAG 2.5.3); the description says what it means.
+                    .aria_label("None")
+                    .aria_description(INSTALLED_NOWHERE)
                     .child("None"),
             )
             .when_some(set_up, |this, view| {

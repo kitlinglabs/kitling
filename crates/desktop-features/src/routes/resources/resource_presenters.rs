@@ -1,5 +1,6 @@
 //! Presentation recipes for Resources and their detail views.
 
+use crate::features::resource_components::kind_label;
 use crate::routes::resources::resource_route::turn_off::Switch;
 use desktop_app::resource_edit_session::ResourceEditStatus;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
@@ -75,10 +76,6 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
     text.get(..prefix.len())
         .filter(|head| head.eq_ignore_ascii_case(prefix))
         .map(|_| &text[prefix.len()..])
-}
-
-pub(crate) const fn resource_kind_label(kind: ResourceKind) -> &'static str {
-    crate::features::resource_components::kind_label(kind)
 }
 
 pub(crate) const fn resource_model_invocation_description() -> &'static str {
@@ -804,7 +801,7 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                 }
                 engine::read_models::TakenCopyReason::NameInUse(other) => format!(
                     "Not synced: the {} “{}” already uses this name in {harnesses}",
-                    resource_kind_label(other.kind).to_lowercase(),
+                    kind_label(other.kind).to_lowercase(),
                     domain::trust::visible_text(&other.name)
                 ),
                 engine::read_models::TakenCopyReason::Unreadable(why) => {

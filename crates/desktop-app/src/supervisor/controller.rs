@@ -167,7 +167,7 @@ impl ControllerLane {
     /// Starts reading the sources again once a publication made the ones the store holds
     /// stale, instead of waiting for a window to ask: every window shows them current sooner,
     /// and a change waiting for them settles. A read that failed is not stale, so it is never
-    /// tried again here.
+    /// tried again here; nor is one still running, whose completion reads them again.
     fn read_stale_sources(&self, cx: &AsyncApp) {
         let Some(state) = self.state.upgrade() else {
             return;
@@ -180,7 +180,8 @@ impl ControllerLane {
                 .is_some_and(|registration| {
                     registration
                         .queries
-                        .needs_revalidation(&crate::library_queries::LibraryQueryKey::Sources)
+                        .phase(&crate::library_queries::LibraryQueryKey::Sources)
+                        == crate::query_state::QueryPhase::Stale
                 });
         if sources_stale {
             let handle = SupervisorHandle { state };

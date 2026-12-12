@@ -1128,10 +1128,21 @@ impl LibraryScheduler {
         })
     }
 
-    pub fn remove_content_reads_for_subscriber(&self, subscriber: SubscriberId) {
-        self.lock_mailbox()
-            .content_reads
-            .retain(|request| !request.belongs_to(subscriber));
+    /// Drops the queued Prompt and Context reads `subscriber` asked for, returning them so the
+    /// caller can release whatever waited on them.
+    #[must_use]
+    pub fn remove_content_reads_for_subscriber(
+        &self,
+        subscriber: SubscriberId,
+    ) -> Vec<ContentReadRequest> {
+        let mut mailbox = self.lock_mailbox();
+        let (removed, kept): (VecDeque<_>, VecDeque<_>) =
+            std::mem::take(&mut mailbox.content_reads)
+                .into_iter()
+                .partition(|request| request.belongs_to(subscriber));
+        mailbox.content_reads = kept;
+        drop(mailbox);
+        removed.into()
     }
 
     #[must_use]

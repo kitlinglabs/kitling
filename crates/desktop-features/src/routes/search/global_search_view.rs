@@ -66,11 +66,12 @@ impl GlobalSearchView {
         let detail = entry.detail.clone();
         let kind = entry.kind;
         let off = entry.off;
-        let off_id: SharedString = match &entry.target {
+        // Only an off row shows the badge this names.
+        let off_id: Option<SharedString> = off.then(|| match &entry.target {
             GlobalSearchTarget::LibraryResource(id) => format!("global-search-off-{id}").into(),
             GlobalSearchTarget::Prompt(id) => format!("global-search-off-prompt-{id}").into(),
             GlobalSearchTarget::Context(id) => format!("global-search-off-context-{id}").into(),
-        };
+        });
         let is_context = matches!(entry.target, GlobalSearchTarget::Context(_));
         CommandItem::new().label(name.clone()).child(move |_, cx| {
             // The palette tints a selected row's text with the accent; as in the Library list,
@@ -116,10 +117,9 @@ impl GlobalSearchView {
                                         })
                                         .child(name.clone()),
                                 )
-                                .when(off, |this| {
+                                .when_some(off_id.clone(), |this, off_id| {
                                     this.child(
-                                        status_badge(off_id.clone(), OFF, StatusTone::Neutral)
-                                            .flex_none(),
+                                        status_badge(off_id, OFF, StatusTone::Neutral).flex_none(),
                                     )
                                 }),
                         )

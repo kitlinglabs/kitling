@@ -94,7 +94,7 @@ root = "data"
 path = "opencode"
 parser = "opencode-sqlite"
 
-# Headless eval trials over ACP (docs/evals-plan.md, Phase 6), the same client as Cursor's.
+# Headless eval trials over ACP (docs/internals/05-evals.md), the same client as Cursor's.
 # HOME and XDG_CONFIG_HOME point into the trial home, so neither ~/.config/opencode nor
 # ~/.agents nor ~/.claude loads; the login is a provider key from the app's environment.
 # OpenCode isn't installed where this was written; checked only against a fake ACP agent.
@@ -108,6 +108,6 @@ auth = { kind = "env-key", vars = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENR
 login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
 subcommand = ["acp"]
 
-# Marketplaces (docs/marketplace-publishing-plan.md, Research basis, 2026-11-23): no git
+# Marketplaces (docs/internals/04-sources-and-trust.md, Marketplaces and publishing, 2026-11-23): no git
 # marketplace (plugins are npm or git code packages; skills install over HTTP from an
 # `index.json`). A published Skill reaches OpenCode through Kitling, or by cloning the repository.

@@ -142,7 +142,7 @@ windows = 'C:\Program Files\ClaudeCode'
 settings = "managed-settings.json"
 drop_ins = "managed-settings.d"
 
-# Headless eval trials (docs/evals-plan.md, Runner; Phase 0 in harness-compatibility.md).
+# Headless eval trials (docs/internals/05-evals.md).
 # Claude Code keys its Keychain login by configuration folder, so a trial can't move
 # CLAUDE_CONFIG_DIR and still log in. It keeps the user's folder and isolates by flags instead:
 # `--setting-sources project` ignores user settings (and with them every enabled plugin and user
@@ -184,8 +184,8 @@ min_version = "2.1.300"
 # Model judges and drafted tests: read-only (`plan`), no tools, an answer in the given schema.
 helper_args = ["-p", "--output-format", "json", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "plan", "--tools", "", "--model", "{model}", "--json-schema", "{schema}"]
 
-# Marketplaces (checked 2026-11-23 with Claude Code 2.1.330; docs/marketplace-publishing-plan.md,
-# Research basis): native git marketplaces. Kitling writes `.claude-plugin/marketplace.json` and
+# Marketplaces (checked 2026-11-23 with Claude Code 2.1.330; docs/internals/04-sources-and-trust.md,
+# Marketplaces and publishing): native git marketplaces. Kitling writes `.claude-plugin/marketplace.json` and
 # `.claude-plugin/plugin.json`; a bundle's one plugin has `"source": "./"`. Installs without
 # Kitling with `/plugin marketplace add owner/repo`, or a local path (`file://` git URLs are
 # refused). The plugin cache is keyed on `version` (`cache/<marketplace>/<plugin>/<version>/`),

@@ -827,7 +827,7 @@ impl EvalsView {
     pub(crate) fn open_sheet(
         &mut self,
         resource_id: &ResourceId,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if self.sheet.is_some() {
@@ -836,8 +836,6 @@ impl EvalsView {
         let Some(target) = self.sheet_target(resource_id) else {
             return;
         };
-        self.picker_open = false;
-        self.select(resource_id.clone(), cx);
         let title: SharedString = sheet_title(&target.name).into();
         let library = self.library.clone();
         let handle = self.request_handle.clone();
@@ -846,8 +844,60 @@ impl EvalsView {
             .as_deref()
             .map_or_default(|overview| overview.trial_stats.clone());
         let probed = Rc::clone(&self.probed);
-        let sheet =
-            cx.new(|cx| EvalSheet::new(target, library, handle, stats, &probed, window, cx));
+        let view = cx.weak_entity();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
+            move |_| title.clone(),
+            gpui::size(px(EVAL_SHEET_WIDTH), px(620.)),
+        )
+        .id("eval-sheet")
+        .min_size(gpui::size(px(460.), px(420.)))
+        .resizable(true)
+        .scrollable_body(true)
+        // Return in a field never saves: Save takes a click.
+        .on_ok(|_, _| false);
+        // Opened first, its fields made in its own window: they show their caret there. A sheet
+        // that cannot open leaves nothing open behind it.
+        let opened = crate::shell::native_sheet::open_native_sheet_with(
+            window,
+            cx,
+            spec,
+            move |spec, sheet_window, cx| {
+                let sheet = cx.new(|cx| {
+                    EvalSheet::new(target, library, handle, stats, &probed, sheet_window, cx)
+                });
+                let body = sheet.clone();
+                let footer_body = sheet.clone();
+                let footer_view = view.clone();
+                let cancel_view = view.clone();
+                let spec = spec
+                    .body_view(body)
+                    .footer(move |_, cx| {
+                        gpui_component::v_flex()
+                            .w_full()
+                            .gap_3()
+                            .children(super::evals_render::automatic_runs(&footer_view, cx))
+                            .child(EvalSheet::footer(&footer_body, cx))
+                            .into_any_element()
+                    })
+                    .on_cancel(move |_, cx| {
+                        cancel_view
+                            .update(cx, Self::sheet_cancelled)
+                            .unwrap_or(true)
+                    })
+                    // However it closed (its window went with it), it is no longer open here.
+                    .on_close(move |closed, cx| {
+                        let _ = view.update(cx, |this, cx| this.sheet_closed(closed, cx));
+                    });
+                (spec, sheet)
+            },
+        );
+        let (dialog, sheet) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                tracing::warn!(%error, "the Add eval sheet could not open");
+                return;
+            }
+        };
         let subscription =
             cx.subscribe_in(&sheet, window, |view, _, event, window, cx| match event {
                 EvalSheetEvent::Saved {
@@ -857,33 +907,24 @@ impl EvalsView {
                     then,
                 } => view.sheet_saved(resource_id.clone(), (*version, *cases), *then, window, cx),
             });
-        let view = cx.weak_entity();
-        let body = sheet.clone();
-        let footer_view = view.clone();
-        let footer_body = body.clone();
-        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
-            title,
-            gpui::size(px(EVAL_SHEET_WIDTH), px(620.)),
-            move |_, _| body.clone().into_any_element(),
-        )
-        .id("eval-sheet")
-        .min_size(gpui::size(px(460.), px(420.)))
-        .resizable(true)
-        .scrollable_body(true)
-        .footer(move |_, cx| {
-            gpui_component::v_flex()
-                .w_full()
-                .gap_3()
-                .children(super::evals_render::automatic_runs(&footer_view, cx))
-                .child(EvalSheet::footer(&footer_body, cx))
-                .into_any_element()
-        })
-        // Return in a field never saves: Save takes a click.
-        .on_ok(|_, _| false)
-        .on_cancel(move |_, cx| view.update(cx, Self::sheet_cancelled).unwrap_or(true));
-        self.sheet_dialog = crate::shell::native_sheet::open_native_sheet(window, cx, spec).ok();
+        self.picker_open = false;
+        self.select(resource_id.clone(), cx);
+        self.sheet_dialog = Some(dialog);
         self.sheet = Some((sheet, subscription));
         cx.notify();
+    }
+
+    /// The sheet's window closed: unless another sheet opened since, nothing is open here.
+    fn sheet_closed(&mut self, closed: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        if self
+            .sheet_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.window_handle() == closed)
+        {
+            self.sheet = None;
+            self.sheet_dialog = None;
+            cx.notify();
+        }
     }
 
     #[cfg(test)]

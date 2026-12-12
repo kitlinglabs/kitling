@@ -506,6 +506,44 @@ fn explicit_refresh_revalidates_the_shown_detail_while_automatic_work_is_paused(
 }
 
 #[test]
+fn a_shown_detail_invalidated_mid_read_is_read_again_once_that_read_completes() {
+    let (mut state, _mailbox) = subscribed_delivery_registry();
+    let library = &test_library();
+    let key = LibraryQueryKey::ResourceDetail(crate::test_id("shown"));
+    let detail = crate::resource_test_support::test_resource_detail("shown", "revision", "Read me");
+    let continuity_lost = [WatchMessage::Error("continuity lost".into())];
+    {
+        let registration = registration(&mut state, library);
+        publish_detail(registration, "shown");
+        show_detail(registration, Some("shown"));
+    }
+    deliver_batch(&mut state, library, &continuity_lost);
+    assert_eq!(next_detail_read(&state, library).as_deref(), Some("shown"));
+    let admission = registration(&mut state, library).queries.admit_read(key);
+
+    // The Library changes again while the window's read runs: that read stays the one awaited.
+    deliver_batch(&mut state, library, &continuity_lost);
+    assert!(detail_snapshot(&state, library, "shown").is_loading());
+    assert_eq!(next_detail_read(&state, library), None);
+
+    // Its result is discarded and exactly one fresh read follows.
+    deliver_resource(
+        &mut state,
+        library,
+        &admission,
+        LibraryResourceUpdate::Updated(Box::new(detail.clone())),
+    );
+    assert_eq!(
+        detail_snapshot(&state, library, "shown"),
+        QuerySnapshot::Stale {
+            retained: Some(Arc::new(detail)),
+        }
+    );
+    assert_eq!(next_detail_read(&state, library).as_deref(), Some("shown"));
+    assert_eq!(next_detail_read(&state, library), None);
+}
+
+#[test]
 fn pausing_automatic_work_reads_a_status_that_waited_on_delivery_again() {
     let library = &test_library();
     let (mut state, _mailbox) = subscribed_delivery_registry();
@@ -1953,11 +1991,10 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
     drop(subscription);
 }
 
-/// Invalidating `Sources` while its first read is still in flight must not strand it in an
-/// unrequested state: the store still marks it as needing revalidation, and a follow-up read
-/// settles it to ready.
+/// Invalidating `Sources` while its first read is still in flight keeps it loading: a window
+/// asking for the sources meanwhile starts no second read beside the one still running.
 #[gpui::test]
-fn invalidating_an_in_flight_first_sources_read_still_revalidates(cx: &mut TestAppContext) {
+fn asking_for_sources_invalidated_mid_read_starts_no_second_read(cx: &mut TestAppContext) {
     use crate::verify_faults::{FaultAnswer, ReadFault, VerifyFaults};
     use engine::commands::OperationKind;
 
@@ -1971,33 +2008,23 @@ fn invalidating_an_in_flight_first_sources_read_still_revalidates(cx: &mut TestA
     let (handle, subscription) = register(cx, root.path());
     cx.run_until_parked();
     let library = subscription.library_id().clone();
+    let sources = || {
+        subscription
+            .request_handle()
+            .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+            .unwrap_or_else(|| panic!("sources snapshot exists"))
+    };
     cx.update(|app| handle.request_sources(&library, app));
     cx.run_until_parked();
 
-    // First read is held in flight; invalidate sources before it can complete.
-    {
-        let mut state = handle.state.borrow_mut();
-        subscriber_delivery::invalidate_sources(&mut state, &library);
-        let registration = state
-            .libraries
-            .get(&library)
-            .unwrap_or_else(|| panic!("library is registered"));
-        assert!(
-            registration
-                .queries
-                .needs_revalidation(&LibraryQueryKey::Sources),
-            "an invalidated in-flight read must still need revalidation"
-        );
-    }
+    // The first read is held in flight; the sources change before it can complete.
+    subscriber_delivery::invalidate_sources(&mut handle.state.borrow_mut(), &library);
+    assert_eq!(sources(), QuerySnapshot::Loading { retained: None });
 
-    // Re-requesting sources starts the fresh attempt and settles the query to ready.
+    // A second read would run unheld and settle the sources; the held one keeps them loading.
     cx.update(|app| handle.request_sources(&library, app));
     cx.run_until_parked();
-    let snapshot = subscription
-        .request_handle()
-        .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
-        .unwrap_or_else(|| panic!("sources snapshot exists"));
-    assert_eq!(snapshot, QuerySnapshot::Ready(Arc::new(Vec::new())));
+    assert_eq!(sources(), QuerySnapshot::Loading { retained: None });
     drop(subscription);
 }
 
@@ -2020,7 +2047,7 @@ fn completing_an_invalidated_in_flight_sources_read_reruns_automatically(cx: &mu
         let snapshot = state.libraries[&library]
             .queries
             .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources);
-        assert_eq!(snapshot, QuerySnapshot::Stale { retained: None });
+        assert_eq!(snapshot, QuerySnapshot::Loading { retained: None });
     }
 
     // Letting the retired attempt finish must automatically re-run and settle to `Ready`.

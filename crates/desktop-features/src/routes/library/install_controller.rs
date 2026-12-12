@@ -178,12 +178,15 @@ impl LibrarySessionController {
         if self.install_sheet.read(cx).is_shown() {
             return;
         }
+        // Opened first: a sheet that cannot open leaves nothing loading behind it.
+        if self.open_install_dialog(window, cx).is_err() {
+            return;
+        }
         let read = self.install_sheet.update(cx, |sheet, cx| {
             sheet.forget_place();
             sheet.begin_loading(source.clone(), request, cx)
         });
         self.read_sheet(source, &read, window, cx);
-        self.open_install_dialog(window, cx);
     }
 
     pub(crate) fn choose_install_place(
@@ -344,7 +347,11 @@ impl LibrarySessionController {
         });
     }
 
-    fn open_install_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_install_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
         let controller = cx.entity();
         let sheet = self.install_sheet.clone();
         let body =
@@ -355,11 +362,6 @@ impl LibrarySessionController {
         super::open_sheet_dialog(
             self.sheet_dialogs(),
             Sheet::Install,
-            window,
-            cx,
-            body,
-            footer.into(),
-            Some(focus),
             move |cx| {
                 use super::super::install_sheet::InstallPhase;
                 match sheet.read(cx).phase() {
@@ -372,11 +374,22 @@ impl LibrarySessionController {
                     InstallPhase::Closed => sheet_title(None).into(),
                 }
             },
-            // A bare Return never grants: the primary takes a click, Space, or ⌘Return.
-            |_, _| false,
-            // Escape cancels, except while a decision is in flight.
-            move |_, cx| controller.update(cx, |this, cx| this.cancel_install(cx)),
-        );
+            window,
+            cx,
+            move |spec, _, _| {
+                let spec = spec
+                    .body_view(body)
+                    .footer_view(footer)
+                    .initial_focus(move |_, _| Some(focus.clone()))
+                    // A bare Return never grants: the primary takes a click, Space, or ⌘Return.
+                    .on_ok(|_, _| false)
+                    // Escape cancels, except while a decision is in flight.
+                    .on_cancel(move |_, cx| {
+                        controller.update(cx, |this, cx| this.cancel_install(cx))
+                    });
+                (spec, ())
+            },
+        )
     }
 
     /// Escape or Cancel: closes the sheet unless a decision is in flight. Returns whether the
@@ -390,13 +403,13 @@ impl LibrarySessionController {
         self.install_sheet.update(cx, InstallSheet::close);
     }
 
-    pub(crate) fn dismiss_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_install(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_install(cx) {
-            self.close_sheet(Sheet::Install, window, cx);
+            self.close_sheet(Sheet::Install, cx);
         }
     }
 
-    pub(crate) fn decline_trust_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn decline_trust_request(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self
             .install_sheet
             .read(cx)
@@ -406,7 +419,7 @@ impl LibrarySessionController {
             return;
         };
         self.install_sheet.update(cx, InstallSheet::finished);
-        self.close_sheet(Sheet::Install, window, cx);
+        self.close_sheet(Sheet::Install, cx);
         self.dismiss_proposal(id, cx);
     }
 
@@ -436,67 +449,63 @@ impl LibrarySessionController {
         };
         let handle = self.request_handle();
         let (admission, receiver) = operation.into_parts();
-        if let Some(task) =
-            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
-                let result = receiver.recv().await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    // The switch closed this decision's sheet. A sheet open now is the new Library's.
-                    if !this.session.same_library(admission) {
-                        return;
-                    }
-                    match result {
-                        Ok(LibraryMutationUpdate::Completed {
-                            read_model,
-                            outcome,
-                            ..
-                        }) if installed(&outcome) => {
-                            LibraryRoute::mutate(&this.library_route, cx, |route| {
-                                route.accept_status(read_model);
-                            });
-                            this.install_sheet.update(cx, InstallSheet::finished);
-                            this.close_sheet(Sheet::Install, window, cx);
-                            if let Some(replaced) = replaced_by(&outcome, replacing.as_deref()) {
-                                Self::notify_replaced(replaced, window, cx);
-                            }
-                            if answers_request && let Some(handle) = &handle {
-                                handle.proposals_changed();
-                            }
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
+            let result = receiver.recv().await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // The switch closed this decision's sheet. A sheet open now is the new Library's.
+                if !this.session.same_library(admission) {
+                    return;
+                }
+                match result {
+                    Ok(LibraryMutationUpdate::Completed {
+                        read_model,
+                        outcome,
+                        ..
+                    }) if installed(&outcome) => {
+                        LibraryRoute::mutate(&this.library_route, cx, |route| {
+                            route.accept_status(read_model);
+                        });
+                        this.install_sheet.update(cx, InstallSheet::finished);
+                        this.close_sheet(Sheet::Install, cx);
+                        if let Some(replaced) = replaced_by(&outcome, replacing.as_deref()) {
+                            Self::notify_replaced(replaced, window, cx);
                         }
-                        // Refused for a reason no retry changes (an untrusted Project, a request's
-                        // scope): the sheet says why, without Retry.
-                        Ok(LibraryMutationUpdate::Error(error))
-                            if install_refusal(&error.to_string()).is_some() =>
-                        {
-                            tracing::info!(%error, "the install was refused");
-                            if let Some(line) = install_refusal(&error.to_string()) {
-                                this.install_sheet
-                                    .update(cx, |sheet, cx| sheet.confirm_refused(line, cx));
-                            }
-                        }
-                        // The files changed since they were shown: show them again, and say so.
-                        Ok(LibraryMutationUpdate::Error(error))
-                            if error.kind() == LibraryMutationFailureKind::Conflict =>
-                        {
-                            tracing::info!(%error, "files changed while they were reviewed");
-                            let reload = this
-                                .install_sheet
-                                .update(cx, InstallSheet::source_changed_since_review);
-                            if let Some((source, read)) = reload {
-                                this.read_sheet(&source, &read, window, cx);
-                            }
-                        }
-                        other => {
-                            if let Ok(LibraryMutationUpdate::Error(error)) = &other {
-                                tracing::warn!(%error, "a trust decision changed nothing");
-                            }
-                            this.install_sheet.update(cx, InstallSheet::confirm_failed);
+                        if answers_request && let Some(handle) = &handle {
+                            handle.proposals_changed();
                         }
                     }
-                });
-            })
-        {
-            task.detach();
-        }
+                    // Refused for a reason no retry changes (an untrusted Project, a request's
+                    // scope): the sheet says why, without Retry.
+                    Ok(LibraryMutationUpdate::Error(error))
+                        if install_refusal(&error.to_string()).is_some() =>
+                    {
+                        tracing::info!(%error, "the install was refused");
+                        if let Some(line) = install_refusal(&error.to_string()) {
+                            this.install_sheet
+                                .update(cx, |sheet, cx| sheet.confirm_refused(line, cx));
+                        }
+                    }
+                    // The files changed since they were shown: show them again, and say so.
+                    Ok(LibraryMutationUpdate::Error(error))
+                        if error.kind() == LibraryMutationFailureKind::Conflict =>
+                    {
+                        tracing::info!(%error, "files changed while they were reviewed");
+                        let reload = this
+                            .install_sheet
+                            .update(cx, InstallSheet::source_changed_since_review);
+                        if let Some((source, read)) = reload {
+                            this.read_sheet(&source, &read, window, cx);
+                        }
+                    }
+                    other => {
+                        if let Ok(LibraryMutationUpdate::Error(error)) = &other {
+                            tracing::warn!(%error, "a trust decision changed nothing");
+                        }
+                        this.install_sheet.update(cx, InstallSheet::confirm_failed);
+                    }
+                }
+            });
+        });
     }
 
     fn notify_replaced(replaced: Replaced, window: &mut Window, cx: &mut Context<Self>) {

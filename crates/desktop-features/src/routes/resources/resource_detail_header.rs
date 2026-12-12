@@ -12,6 +12,7 @@ use crate::routes::paged_query_collection::REFRESH_FAILED;
 use crate::routes::resources::resource_presenters::{
     OPEN_IN_EDITOR, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, SHOW_IN_FINDER, TURN_OFF,
 };
+use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
 };
@@ -109,10 +110,34 @@ pub(super) enum FollowedSource {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EditState {
     Reading,
-    /// `can_save`: the edit has a change Save can make a version of.
-    Editing {
-        can_save: bool,
-    },
+    Editing { save: SaveState },
+}
+
+/// Whether Save can make a version of the edit and, when it cannot, whether the edit lacks
+/// something the person must enter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SaveState {
+    /// The edit has a change Save can make a version of.
+    Ready,
+    /// The edit changed but has no name or no instructions left.
+    NeedsNameAndInstructions,
+    /// Nothing to save yet, or a save is running or must be resolved first.
+    Unavailable,
+}
+
+impl SaveState {
+    pub(super) fn of(session: &ResourceEditSession) -> Self {
+        match session.status() {
+            ResourceEditStatus::Dirty if session.empties_content() => {
+                Self::NeedsNameAndInstructions
+            }
+            ResourceEditStatus::Dirty => Self::Ready,
+            ResourceEditStatus::Invalid if session.current_snapshot().name().trim().is_empty() => {
+                Self::NeedsNameAndInstructions
+            }
+            _ => Self::Unavailable,
+        }
+    }
 }
 
 #[derive(IntoElement)]
@@ -433,7 +458,7 @@ fn edit_actions(
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let EditState::Editing { can_save } = edit else {
+    let EditState::Editing { save } = edit else {
         let view = view.clone();
         return vec![
             toolbar_button("resource-edit-toggle", cx)
@@ -464,11 +489,10 @@ fn edit_actions(
             .into_any_element(),
         app_button("save-resource-edit", ButtonRole::Primary)
             .label("Save")
-            .disabled(!can_save)
-            .when(!can_save, |button| {
-                button
-                    .tooltip("Enter a name and instructions to save")
-                    .aria_description("Enter a name and instructions to save")
+            .disabled(save != SaveState::Ready)
+            // The button names this hint as its description.
+            .when(save == SaveState::NeedsNameAndInstructions, |button| {
+                button.tooltip("Enter a name and instructions to save")
             })
             .when_some(save_shortcut, |button, keystroke| {
                 button

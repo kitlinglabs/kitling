@@ -100,6 +100,7 @@ Note: a dev build and an installed Kitling share `~/Library/Application Support/
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy -p kitling --all-targets --locked --features dev-fps -- -D warnings
+cargo clippy -p kitling --all-targets --locked --features verify -- -D warnings
 cargo xtask arch
 cargo xtask refusals
 cargo xtask skills

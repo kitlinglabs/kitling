@@ -70,6 +70,34 @@ impl ContextTextDialog {
     fn is_missing_required(&self, cx: &gpui::App) -> bool {
         self.required && self.trimmed(cx).is_empty()
     }
+
+    /// Cancel, and Save once a required name is typed.
+    fn footer(dialog: &Entity<Self>, cx: &gpui::App) -> gpui::AnyElement {
+        let save_disabled = dialog.read(cx).is_missing_required(cx);
+        div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                app_button("cancel-context-text", ButtonRole::Neutral)
+                    .label("Cancel")
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
+                    }),
+            )
+            .child(
+                app_button("save-context-text", ButtonRole::Primary)
+                    .label("Save")
+                    .disabled(save_disabled)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(
+                            Box::new(gpui_component::dialog::Confirm { secondary: false }),
+                            cx,
+                        );
+                    }),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for ContextTextDialog {
@@ -111,7 +139,7 @@ impl ContextView {
         &mut self,
         title: &'static str,
         initial: &str,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
         mutation: impl Fn(String) -> ContextMutation + 'static,
     ) {
@@ -138,95 +166,84 @@ impl ContextView {
         placeholder: &'static str,
         initial: &str,
         required: bool,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
         mutation: impl Fn(String) -> ContextMutation + 'static,
     ) {
         if self.block_navigation_for_pending_edits(cx) {
             return;
         }
-        let body = cx.new(|cx| {
-            ContextTextDialog::new(
-                title,
-                field_label,
-                placeholder,
-                initial,
-                required,
-                window,
-                cx,
-            )
-        });
         let view = cx.entity();
         let mutation = std::rc::Rc::new(mutation);
         // The dialog outlives a Library switch; its Save acts only on the Library it opened in.
         let library = self.authoring.library();
-        let focused_input = body.read(cx).input.clone();
-        let footer_body = body.clone();
-        let body_for_ok = body.clone();
-        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
-            title,
+        let initial = initial.to_owned();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
+            move |_| title.into(),
             gpui::size(px(440.), px(230.)),
-            move |_, _| body.clone().into_any_element(),
         )
         .id("context-text-sheet")
-        .scrollable_body(true)
-        .footer(move |_, cx| {
-            let save_disabled = footer_body.read(cx).is_missing_required(cx);
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    app_button("cancel-context-text", ButtonRole::Neutral)
-                        .label("Cancel")
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
-                        }),
-                )
-                .child(
-                    app_button("save-context-text", ButtonRole::Primary)
-                        .label("Save")
-                        .disabled(save_disabled)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(
-                                Box::new(gpui_component::dialog::Confirm { secondary: false }),
+        .scrollable_body(true);
+        // The field is made in the sheet's own window, so it has the caret there.
+        let _ = crate::shell::native_sheet::open_native_sheet_with(
+            window,
+            cx,
+            spec,
+            move |spec, sheet_window, cx| {
+                let body = cx.new(|cx| {
+                    ContextTextDialog::new(
+                        title,
+                        field_label,
+                        placeholder,
+                        &initial,
+                        required,
+                        sheet_window,
+                        cx,
+                    )
+                });
+                let focused_input = body.read(cx).input.clone();
+                let footer_body = body.clone();
+                let body_for_ok = body.clone();
+                let spec = spec
+                    .body_view(body)
+                    .footer(move |_, cx| ContextTextDialog::footer(&footer_body, cx))
+                    .on_ok(move |window, cx| {
+                        let text = body_for_ok.read(cx).trimmed(cx);
+                        if required && text.is_empty() {
+                            let input = body_for_ok.update(cx, |this, cx| {
+                                this.attempted = true;
+                                cx.notify();
+                                this.input.clone()
+                            });
+                            input.update(cx, |input, cx| input.focus(window, cx));
+                            return false;
+                        }
+                        if !view.read(cx).authoring.is_library(library) {
+                            // Kept open, so the typed text can still be copied before Cancel.
+                            crate::shell::native_sheet::push_host_notification(
+                                window,
+                                gpui_component::notification::Notification::error(
+                                    "You switched to another Library. Nothing was saved.",
+                                ),
                                 cx,
                             );
-                        }),
-                )
-                .into_any_element()
-        })
-        .on_ok(move |window, cx| {
-            let text = body_for_ok.read(cx).trimmed(cx);
-            if required && text.is_empty() {
-                let input = body_for_ok.update(cx, |this, cx| {
-                    this.attempted = true;
-                    cx.notify();
-                    this.input.clone()
-                });
-                input.update(cx, |input, cx| input.focus(window, cx));
-                return false;
-            }
-            if !view.read(cx).authoring.is_library(library) {
-                // Kept open, so the typed text can still be copied before Cancel.
-                crate::shell::native_sheet::push_host_notification(
-                    window,
-                    gpui_component::notification::Notification::error(
-                        "You switched to another Library. Nothing was saved.",
-                    ),
-                    cx,
-                );
-                return false;
-            }
-            crate::shell::native_sheet::with_host_window(window, cx, |host_window, cx| {
-                view.update(cx, |this, cx| {
-                    this.submit_mutation(mutation(text), host_window, cx)
-                })
-            })
-            .unwrap_or(false)
-        })
-        .initial_focus(move |_, cx| Some(focused_input.read(cx).focus_handle(cx)));
-        let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
+                            return false;
+                        }
+                        crate::shell::native_sheet::with_host_window(
+                            window,
+                            cx,
+                            |host_window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.submit_mutation(mutation(text), host_window, cx)
+                                })
+                            },
+                        )
+                        .unwrap_or(false)
+                    })
+                    .initial_focus(move |_, cx| Some(focused_input.read(cx).focus_handle(cx)));
+                (spec, ())
+            },
+        );
     }
 
     pub(super) fn delete_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {

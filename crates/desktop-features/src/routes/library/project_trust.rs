@@ -186,7 +186,9 @@ impl ProjectTrustSheet {
         cx.notify();
     }
 
-    pub(crate) fn trusted(&mut self, cx: &mut Context<Self>) {
+    /// Nothing shows, whatever was under way: the grant landed, the Library switched, or the
+    /// sheet's window closed.
+    pub(crate) fn reset(&mut self, cx: &mut Context<Self>) {
         self.phase = ProjectTrustPhase::Closed;
         self.details_open = false;
         self.files_changed = false;
@@ -269,7 +271,7 @@ mod tests {
                 ProjectTrustPhase::Ready { failed: true, .. }
             ));
             sheet.begin_trust(cx);
-            sheet.trusted(cx);
+            sheet.reset(cx);
             assert_eq!(sheet.phase(), &ProjectTrustPhase::Closed);
         });
     }
