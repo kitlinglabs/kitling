@@ -1,6 +1,6 @@
 ---
 name: kitling-verify
-description: Verify Kitling desktop app changes with sandboxed scenarios and screenshots. Use whenever you change, add, or review desktop UI (anything under apps/desktop/ or crates/), need a screenshot of the app, want to check a route renders correctly, or write or update a verify scenario.
+description: Verify Kitling desktop app changes with sandboxed scenarios, screenshots, interactive kitling-bombadil sessions, and Bombadil property-based UI fuzzing. Use whenever you change, add, or review desktop UI (anything under apps/desktop/ or crates/), need a screenshot or 2×2 contact sheet of the app, want to check a route renders correctly, write or update a verify scenario, or run Bombadil fuzz/shrink tests.
 ---
 
 # Verifying desktop changes
@@ -122,9 +122,80 @@ Rules (`docs/agent-verification.md`, Library copies):
 Committed pixel-exact baselines are not stored in the repository. Inspect fresh screenshots
 directly with the Read tool — use `kitling-bombadil session screenshot --grid <out.png>` for a 2×2
 overview across themes and widths, and a single-frame `screenshot <out.png>` when inspecting fine
-typography or icons.
-## Property-based UI fuzzing (Bombadil)
+typography or icons. Note: macOS traffic lights are drawn by WindowServer outside GPUI's Metal
+surface, so offscreen captures omit them.
+
+## Interactive sandbox (`kitling-bombadil session`)
+
+Use `kitling-bombadil` to drive a live, fail-closed sandboxed Kitling window step by step without
+adding new `Seed` variants or scenarios. Build once, write outputs under `target/bombadil/`:
+
+```sh
+cargo build -p kitling --bin kitling-bombadil --features bombadil
+BIN=./target/debug/kitling-bombadil
+
+"$BIN" session start --name dev --seed library --route resources --theme light --width regular
+"$BIN" session snapshot --name dev
+"$BIN" session click --name dev --role button --label "New resource"
+"$BIN" session type --name dev "Release notes"
+"$BIN" session key --name dev "escape"
+"$BIN" session screenshot --name dev --grid target/bombadil/grid.png
+"$BIN" session stop --name dev
+```
+
+- **Seeds** (`--seed`): `empty`, `library` (default), `first-run`, `damaged`, `library-copy` (with `--library-copy <path>`).
+- **Routes** (`--route` / `route`): `setup`, `resources`, `prompts`, `contexts`, `discover`, `usage`, `evals`, `settings`.
+- **Commands**:
+  - `start [--name <id>] [--seed <seed>] [--route <route>] [--theme light|dark] [--width compact|regular] [--headless]`
+  - `snapshot [--name <id>]` — JSON observation (`elements`, `texts`, `settled`, `app.route`, `app.library_counts`, `app.rule_violations`, `app.logs`).
+  - `click [--name <id>] (--id <id> | --role <role> | --label <label> | --x <px> --y <px>) [--double] [--right] [--burst]`
+  - `hover [--name <id>] --x <px> --y <px>`
+  - `type [--name <id>] <text>` and `key [--name <id>] <chord>` (e.g. `"cmd-k"`, `"tab"`, `"cmd-3"`, `"escape"`).
+  - `scroll [--name <id>] --x <px> --y <px> [--dx <px>] --dy <px>`
+  - `resize [--name <id>] (--preset compact|regular | --width <px> --height <px>)`
+  - `theme [--name <id>] light|dark` and `route [--name <id>] <route>`
+  - `fault [--name <id>] --read <read> --answer hold|fail|busy [--times N] [--after N] [--after-rows]` and `clear-faults [--name <id>]`
+  - `clock [--name <id>] <ms>` — advance the simulated test clock.
+  - `screenshot [--name <id>] [--grid] <out.png>` — single frame, or 2×2 light/dark × regular/compact contact sheet with `--grid` (restores theme/width afterward).
+  - `stop [--name <id>]` — always stop sessions when finished to remove the sandbox and socket.
+
+## Property-based UI fuzzing (`bombadil`)
 
 For autonomous exploration of unanticipated sequences, fault combinations, and compact/regular
-transitions, run the external `bombadil` CLI against `kitling-bombadil serve` with
-`bombadil/kitling.spec.ts` (backed by `crates/bombadil-gpui`).
+transitions, drive `kitling-bombadil serve` (backed by `crates/bombadil-gpui`) with the external
+`bombadil` CLI and `bombadil/kitling.spec.ts` (generic helpers live in `bombadil/gpui-defaults.ts`).
+Every `serve` process re-execs inside an ephemeral fail-closed `TempDir` sandbox.
+
+```sh
+mkdir -p target/bombadil
+
+# 1. Single time-bounded run (headless, ~100–190 steps/sec)
+bombadil external test \
+  --specification bombadil/kitling.spec.ts \
+  --time-limit 30s \
+  --output-path target/bombadil/test-run.bin \
+  -- ./target/debug/kitling-bombadil serve --seed library
+
+# 2. Multi-run fuzzing across short episodes
+bombadil external fuzz \
+  --specification bombadil/kitling.spec.ts \
+  --time-limit-fuzz 60s --time-limit-run 10s \
+  --output-path target/bombadil/fuzz-run.bin \
+  -- ./target/debug/kitling-bombadil serve --seed library
+
+# 3. Shrink a failing trace to a minimal reproducer
+bombadil external shrink \
+  --trace target/bombadil/test-run.bin \
+  --specification bombadil/kitling.spec.ts \
+  --property noRuleViolations \
+  --output-path target/bombadil/shrunk.bin \
+  -- ./target/debug/kitling-bombadil serve --seed library
+
+# 4. Inspect a trace's actions and violations
+bombadil trace target/bombadil/shrunk.bin
+```
+
+- **Built-in properties**: `alwaysSettles`, `noRuleViolations`, `noErrorLogs`, `neverAlertBesideEmptyState`, `refreshFailureNeverShowsFullLoadError`.
+- **`serve` options**: `--seed <seed>`, `--route <route>`, `--theme light|dark`, `--width compact|regular`, `--screenshots` (attaches offscreen Metal PNGs to every trace state), `--dispatcher-seed <u64>`, `--defer-sheet-dismissals`.
+- When adding new Bombadil generators in `bombadil/kitling.spec.ts`, keep action targets deterministic across runs (avoid raw UUIDs or dynamic element IDs) so `bombadil external shrink` reproduces reliably.
+- Put all traces and screenshots under `target/bombadil/`; never commit `.bin` traces or ad-hoc PNGs.
