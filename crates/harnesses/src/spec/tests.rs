@@ -775,7 +775,7 @@ fn validation_rejects_unsafe_headless_sections() {
         (
             r#"helper_args = ["ask", "--model", "{model}", "--schema", "{schema}"]"#,
             r#"helper_args = ["ask", "--model", "{model}"]"#,
-            "headless helper_args must pass {schema}, or the answer has no shape",
+            "headless helper_args must pass {schema} or {schema_file}, or the answer has no shape",
         ),
         (
             r#"isolate_env = { HOME = "home", EXAMPLE_HOME = "config", _X1 = "xdg-config" }"#,

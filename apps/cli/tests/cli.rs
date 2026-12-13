@@ -3266,7 +3266,7 @@ fn mcp_failures_say_what_to_do_next() -> TestResult {
     assert_eq!(
         said(3)?.0,
         "Say which harness to install into: harness is one of claude-code, codex, cursor, \
-         opencode, deepseek, pi, antigravity, gemini, copilot, cline, kiro, amp."
+         opencode, deepseek, pi, antigravity, omp, gemini, copilot, cline, kiro, amp."
     );
     assert_eq!(
         said(4)?.0,
