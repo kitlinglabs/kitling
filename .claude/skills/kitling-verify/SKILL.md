@@ -143,7 +143,7 @@ BIN=./target/debug/kitling-bombadil
 "$BIN" session stop --name dev
 ```
 
-- **Seeds** (`--seed`): `empty`, `library` (default), `first-run`, `damaged`, `library-copy` (with `--library-copy <path>`).
+- **Seeds** (`--seed`): `empty`, `library` (default; a copy of the generated fixture Library, so run `cargo xtask fixtures` if it is missing or stale), `first-run`, `damaged` (the fixture with its database damaged), `library-copy` (with `--library-copy <path>`: the database is snapshotted, every path it names is rewritten into the sandbox, and the copy is refused if one still names a place outside, as `cargo xtask verify --library-copy` does).
 - **Routes** (`--route` / `route`): `setup`, `resources`, `prompts`, `contexts`, `discover`, `usage`, `evals`, `settings`.
 - **Commands**:
   - `start [--name <id>] [--seed <seed>] [--route <route>] [--theme light|dark] [--width compact|regular] [--headless]`

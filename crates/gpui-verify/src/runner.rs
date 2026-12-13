@@ -437,8 +437,10 @@ impl<R, S, F> Frame<'_, R, S, F> {
     }
 }
 
-/// Composites an offscreen native sheet capture centered over its dimmed parent window so
-/// verification screenshots show both the parent context and the floating macOS sheet.
+/// Composites an offscreen native sheet capture centered over its dimmed parent window.
+///
+/// Screenshots then show both the parent context and the floating macOS sheet. `sheet` is a
+/// Metal capture, so its colors are premultiplied by its alpha.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -447,7 +449,7 @@ impl<R, S, F> Frame<'_, R, S, F> {
     clippy::suboptimal_flops,
     clippy::too_many_lines
 )] // Pixel-level SDF and Porter-Duff compositing over bounded screenshot dimensions.
-fn composite_sheet_over_parent(parent: &mut RgbaImage, sheet: &RgbaImage, scale: f32) {
+pub fn composite_sheet_over_parent(parent: &mut RgbaImage, sheet: &RgbaImage, scale: f32) {
     let (pw, ph) = (parent.width() as i32, parent.height() as i32);
     let (sw, sh) = (sheet.width() as i32, sheet.height() as i32);
     if pw == 0 || ph == 0 || sw == 0 || sh == 0 {

@@ -3,10 +3,10 @@
 //! `resize`, `theme`, `route`, `fault`, `clear-faults`, `clock`, `screenshot [--grid]`, `stop`).
 
 use crate::app::{
-    KitlingAction, KitlingBombadil, LaunchConfig, RouteChoice, ThemeChoice, WidthChoice,
+    KitlingAction, KitlingBombadil, LaunchArgs, RouteChoice, ThemeChoice, WidthChoice,
     capture_contact_sheet,
 };
-use crate::sandbox::{BaseSeed, apply_sandbox_env, prepare_sandbox};
+use crate::sandbox;
 use anyhow::{Context as _, Result, bail};
 use bombadil_gpui::action::{Action, ClickKind, StepMode, TargetQuery};
 use bombadil_gpui::backend::{Backend, ScreenshotMode};
@@ -25,6 +25,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+/// How long a client waits for the daemon's reply: a `--grid` screenshot renders and captures
+/// four frames, the slowest command.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long the daemon waits for a connected client to send its command before dropping it.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Subcommand)]
 pub enum SessionCommand {
@@ -73,35 +80,24 @@ pub struct SessionRef {
 pub struct StartArgs {
     #[arg(long, default_value = "default")]
     pub name: String,
-    #[arg(long, value_enum, default_value_t = BaseSeed::Library)]
-    pub seed: BaseSeed,
-    #[arg(long)]
-    pub library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
-    pub route: RouteChoice,
-    #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
-    pub theme: ThemeChoice,
-    #[arg(long, value_enum, default_value_t = WidthChoice::Regular)]
-    pub width: WidthChoice,
-    /// Run headless (no Metal GPU) instead of offscreen Metal (disables screenshots).
-    #[arg(long)]
-    pub headless: bool,
+    #[command(flatten)]
+    pub session: SessionLaunchArgs,
 }
 
 #[derive(Debug, Args)]
 pub struct DaemonArgs {
     #[arg(long)]
     pub socket: PathBuf,
-    #[arg(long, value_enum, default_value_t = BaseSeed::Library)]
-    pub seed: BaseSeed,
-    #[arg(long)]
-    pub library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
-    pub route: RouteChoice,
-    #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
-    pub theme: ThemeChoice,
-    #[arg(long, value_enum, default_value_t = WidthChoice::Regular)]
-    pub width: WidthChoice,
+    #[command(flatten)]
+    pub session: SessionLaunchArgs,
+}
+
+/// The launch flags of an interactive session, which `start` forwards to its daemon.
+#[derive(Debug, Args)]
+pub struct SessionLaunchArgs {
+    #[command(flatten)]
+    pub launch: LaunchArgs,
+    /// Run headless (no Metal GPU) instead of offscreen Metal (disables screenshots).
     #[arg(long)]
     pub headless: bool,
 }
@@ -420,31 +416,22 @@ fn start_session(args: &StartArgs) -> Result<()> {
         let _ = fs::remove_file(&sock);
     }
 
-    let sandbox_dir = tempfile::Builder::new()
-        .prefix(&format!("kitling-session-{}-", args.name))
-        .tempdir()
-        .context("create session sandbox")?;
-    let root = sandbox_dir.keep();
-    let home = root.join("home");
-    let data = root.join("data");
-    fs::create_dir_all(&home)?;
-    fs::create_dir_all(&data)?;
+    let launch = &args.session.launch;
+    let root = sandbox::create(
+        &format!("kitling-session-{}-", args.name),
+        launch.seed,
+        launch.library_copy.as_deref(),
+    )?
+    .keep();
 
     let exe = std::env::current_exe().context("resolve kitling-bombadil executable")?;
     let mut cmd = Command::new(exe);
-    cmd.args(["session", "daemon", "--socket"])
-        .arg(&sock)
-        .args(["--seed", seed_flag(args.seed)])
-        .args(["--route", route_flag(args.route)])
-        .args(["--theme", args.theme.as_str()])
-        .args(["--width", width_flag(args.width)]);
-    if let Some(copy) = &args.library_copy {
-        cmd.arg("--library-copy").arg(copy);
-    }
-    if args.headless {
+    cmd.args(["session", "daemon", "--socket"]).arg(&sock);
+    launch.forward(&mut cmd);
+    if args.session.headless {
         cmd.arg("--headless");
     }
-    apply_sandbox_env(&mut cmd, &root, &home);
+    sandbox::apply_sandbox_env(&mut cmd, &root);
     let log_file = fs::File::create(root.join("daemon.stderr.log"))?;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -480,18 +467,14 @@ fn start_session(args: &StartArgs) -> Result<()> {
 }
 
 fn run_daemon(args: &DaemonArgs) -> Result<()> {
+    // Before anything else: the sandbox this daemon removes when it stops must be one
+    // `session start` made.
+    let sandbox =
+        sandbox::admit().context("refusing to run a session outside a bombadil sandbox")?;
+    let root = sandbox.root.clone();
     let logs = LogCapture::install().ok();
-    let sandbox = prepare_sandbox(args.seed, args.library_copy.as_deref())?;
-    let sandbox_root = sandbox.root.clone();
-    let config = LaunchConfig {
-        sandbox,
-        seed: args.seed,
-        route: args.route,
-        theme: args.theme,
-        width: args.width,
-    };
-    let app = KitlingBombadil::new(config, logs);
-    let backend = if args.headless {
+    let app = KitlingBombadil::new(args.session.launch.config(sandbox), logs);
+    let backend = if args.session.headless {
         Backend::headless(0)
     } else {
         Backend::Offscreen {
@@ -508,11 +491,38 @@ fn run_daemon(args: &DaemonArgs) -> Result<()> {
     }
     let listener = UnixListener::bind(&args.socket)
         .with_context(|| format!("bind session socket {}", args.socket.display()))?;
+    let (mut stop, lost) = serve_commands(&listener, &mut session);
 
-    for incoming in listener.incoming() {
-        let Ok(mut stream) = incoming else {
+    // Unlinked before the reply, so a session started under the same name once it arrives
+    // never loses its socket to this one.
+    drop(listener);
+    let unlinked = fs::remove_file(&args.socket)
+        .with_context(|| format!("remove session socket {}", args.socket.display()));
+    session.close();
+    let removed = fs::remove_dir_all(&root)
+        .with_context(|| format!("remove session sandbox {}", root.display()));
+    let reply = match (lost, unlinked.as_ref().and(removed.as_ref())) {
+        (Some(lost), _) => json!({ "ok": false, "error": format!("{lost}; the session stopped") }),
+        (None, Ok(())) => json!({ "ok": true, "stopped": true }),
+        (None, Err(error)) => json!({ "ok": false, "error": format!("stopped, but {error:#}") }),
+    };
+    let _ = write_json_line(&mut stop, &reply);
+    unlinked.and(removed)
+}
+
+/// Answers commands on `listener` until one asks to stop, or one loses the session's window
+/// (then with why); returns that connection, still waiting for its reply.
+fn serve_commands(
+    listener: &UnixListener,
+    session: &mut Session<KitlingBombadil>,
+) -> (UnixStream, Option<String>) {
+    loop {
+        let Ok((mut stream, _)) = listener.accept() else {
             continue;
         };
+        if stream.set_read_timeout(Some(COMMAND_TIMEOUT)).is_err() {
+            continue;
+        }
         let mut line = String::new();
         let mut reader = BufReader::new(&stream);
         if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
@@ -533,7 +543,7 @@ fn run_daemon(args: &DaemonArgs) -> Result<()> {
                 Err(error) => json!({ "ok": false, "error": error.to_string() }),
             },
             Ok(WireCommand::Screenshot { out, grid }) => {
-                match save_screenshot(&mut session, &out, grid) {
+                match save_screenshot(session, &out, grid) {
                     Ok((width, height)) => json!({
                         "ok": true,
                         "path": out,
@@ -541,22 +551,20 @@ fn run_daemon(args: &DaemonArgs) -> Result<()> {
                         "height": height,
                         "grid": grid,
                     }),
-                    Err(error) => json!({ "ok": false, "error": error.to_string() }),
+                    Err(error) => json!({ "ok": false, "error": format!("{error:#}") }),
                 }
             }
-            Ok(WireCommand::Stop) => {
-                let _ = write_json_line(&mut stream, &json!({ "ok": true, "stopped": true }));
-                break;
-            }
+            Ok(WireCommand::Stop) => return (stream, None),
             Err(error) => json!({ "ok": false, "error": format!("invalid command: {error}") }),
         };
+        if session.is_lost() {
+            let lost = response["error"]
+                .as_str()
+                .unwrap_or("the session's window was lost");
+            return (stream, Some(lost.to_owned()));
+        }
         let _ = write_json_line(&mut stream, &response);
     }
-
-    session.close();
-    let _ = fs::remove_file(&args.socket);
-    let _ = fs::remove_dir_all(&sandbox_root);
-    Ok(())
 }
 
 fn save_screenshot(
@@ -597,10 +605,13 @@ fn print_response(name: &str, command: &WireCommand) -> Result<()> {
 fn send_command(sock: &Path, command: &WireCommand) -> Result<Value> {
     let mut stream = UnixStream::connect(sock)
         .with_context(|| format!("connect to session socket {}", sock.display()))?;
+    stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
     write_json_line(&mut stream, &serde_json::to_value(command)?)?;
     let mut response = String::new();
     let mut reader = BufReader::new(stream);
-    reader.read_line(&mut response)?;
+    reader
+        .read_line(&mut response)
+        .with_context(|| format!("read the reply of the session at {}", sock.display()))?;
     serde_json::from_str(&response).context("parse daemon response")
 }
 
@@ -609,37 +620,4 @@ fn write_json_line(stream: &mut UnixStream, value: &Value) -> Result<()> {
     stream.write_all(b"\n")?;
     stream.flush()?;
     Ok(())
-}
-
-const fn seed_flag(seed: BaseSeed) -> &'static str {
-    match seed {
-        BaseSeed::Empty => "empty",
-        BaseSeed::Library => "library",
-        BaseSeed::FirstRun => "first-run",
-        BaseSeed::Damaged => "damaged",
-        BaseSeed::LibraryCopy => "library-copy",
-    }
-}
-
-const fn route_flag(route: RouteChoice) -> &'static str {
-    match route {
-        RouteChoice::Setup => "setup",
-        RouteChoice::Skills => "skills",
-        RouteChoice::Agents => "agents",
-        RouteChoice::Commands => "commands",
-        RouteChoice::Instructions => "instructions",
-        RouteChoice::Prompts => "prompts",
-        RouteChoice::Contexts => "contexts",
-        RouteChoice::Discover => "discover",
-        RouteChoice::Usage => "usage",
-        RouteChoice::Evals => "evals",
-        RouteChoice::Settings => "settings",
-    }
-}
-
-const fn width_flag(width: WidthChoice) -> &'static str {
-    match width {
-        WidthChoice::Compact => "compact",
-        WidthChoice::Regular => "regular",
-    }
 }

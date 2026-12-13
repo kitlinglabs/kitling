@@ -1,22 +1,11 @@
-//! Bounded settling, burst stepping, and simulated clock advancement over GPUI's executor.
+//! Bounded settling, burst stepping, and simulated clock advancement over GPUI's executor,
+//! on `gpui-verify`'s [`Driver`] and its clock slice ([`QUIET_PERIOD`]).
 
 use crate::action::StepMode;
 use crate::backend::LiveBackend;
 use crate::error::DriverError;
-use gpui::BackgroundExecutor;
+use gpui_verify::driver::{Driver as _, QUIET_PERIOD, queued_tasks};
 use std::time::Duration;
-
-/// Chunk size used when advancing GPUI's simulated clock so chained timers fire in order.
-pub const CLOCK_SLICE: Duration = Duration::from_millis(100);
-
-/// Number of queued foreground and background tasks still pending on `executor`.
-#[must_use]
-pub fn queued_tasks(executor: &BackgroundExecutor) -> usize {
-    executor.dispatcher().as_test().map_or(0, |dispatcher| {
-        let (foreground, background) = dispatcher.scheduler().pending_task_counts();
-        foreground + background
-    })
-}
 
 /// Runs GPUI according to `mode` and reports whether the UI reached a settled state
 /// (`queued_tasks == 0` after drawing).
@@ -48,7 +37,8 @@ pub(crate) fn step(backend: &mut LiveBackend, mode: StepMode) -> Result<bool, Dr
     }
 }
 
-/// Advances GPUI's simulated clock by `duration` in [`CLOCK_SLICE`] chunks, settling after each.
+/// Advances GPUI's simulated clock by `duration` in [`QUIET_PERIOD`] slices, so chained timers
+/// fire in order, settling after each.
 pub(crate) fn advance_clock(
     backend: &mut LiveBackend,
     duration: Duration,
@@ -60,7 +50,7 @@ pub(crate) fn advance_clock(
     let mut remaining = duration;
     let mut settled = true;
     while !remaining.is_zero() {
-        let slice = remaining.min(CLOCK_SLICE);
+        let slice = remaining.min(QUIET_PERIOD);
         backend.advance_clock(slice);
         settled = settle_rounds(backend, max_rounds)?;
         remaining -= slice;

@@ -3,7 +3,9 @@
 
 #![cfg(feature = "test-support")]
 
-use bombadil_gpui::action::{Action, ClickKind, StepMode, TargetQuery};
+use bombadil_gpui::action::{
+    Action, ClickKind, MAX_ADVANCE_CLOCK_MS, MAX_QUIET_MS, MAX_STEP_ROUNDS, StepMode, TargetQuery,
+};
 use bombadil_gpui::app::{ActionOutcome, BombadilApp, Mounted};
 use bombadil_gpui::backend::Backend;
 use bombadil_gpui::protocol::{PROTOCOL_VERSION, run_jsonl};
@@ -326,6 +328,70 @@ fn jsonl_protocol_round_trip_and_monotonic_timestamps() -> TestResult {
     let ts2 = lines[2]["timestamp_us"].as_u64().ok_or("missing ts2")?;
     let ts3 = lines[3]["timestamp_us"].as_u64().ok_or("missing ts3")?;
     assert!(ts1 <= ts2 && ts2 <= ts3);
+    Ok(())
+}
+
+#[test]
+fn wire_numbers_above_their_maximum_are_not_applied() -> TestResult {
+    let mut session = Session::open(CounterApp::new(), Backend::headless(13))?;
+    let click = |step: Value| json!({ "ClickTarget": { "target": { "id": "increment-btn" }, "step": step } });
+    let cases = [
+        (
+            json!({ "AdvanceClock": { "ms": MAX_ADVANCE_CLOCK_MS + 1 } }),
+            "advance_clock ms",
+        ),
+        (
+            click(json!({ "kind": "settled", "max_rounds": MAX_STEP_ROUNDS + 1 })),
+            "max_rounds",
+        ),
+        (
+            click(json!({ "kind": "settled", "quiet_ms": MAX_QUIET_MS + 1 })),
+            "quiet_ms",
+        ),
+        (
+            click(json!({ "kind": "burst", "rounds": MAX_STEP_ROUNDS + 1 })),
+            "burst rounds",
+        ),
+    ];
+    let mut requests: Vec<String> = cases
+        .iter()
+        .map(|(action, _)| json!({ "type": "apply_action", "action": action }).to_string())
+        .collect();
+    // At the maximum, the action applies.
+    requests.push(
+        json!({
+            "type": "apply_action",
+            "action": click(json!({ "kind": "burst", "rounds": MAX_STEP_ROUNDS })),
+        })
+        .to_string(),
+    );
+    requests.push(json!({ "type": "terminate" }).to_string());
+
+    let mut out = Vec::new();
+    run_jsonl(
+        &mut session,
+        Cursor::new(requests.join("\n").into_bytes()),
+        &mut out,
+    )?;
+    session.close();
+    let states: Vec<Value> = String::from_utf8(out)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+
+    // `initialized`, the initial state, then one state per action.
+    assert_eq!(states.len(), 2 + cases.len() + 1);
+    for ((_, named), state) in cases.iter().zip(&states[2..]) {
+        let reason = state["not_applied"].as_str().unwrap_or_default();
+        assert!(
+            reason.starts_with(named) && reason.contains("is above the maximum"),
+            "{named}: {state}"
+        );
+        assert_eq!(state["state"]["app"]["count"], 0, "{named} was applied");
+    }
+    let applied = &states[2 + cases.len()];
+    assert_eq!(applied.get("not_applied"), None, "{applied}");
+    assert_eq!(applied["state"]["app"]["count"], 1);
     Ok(())
 }
 

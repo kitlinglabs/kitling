@@ -1,7 +1,19 @@
-//! Actions accepted by a GPUI [`crate::session::Session`].
+//! Actions accepted by a GPUI [`crate::session::Session`], and the bounds on their numbers.
 
 use crate::app::NoCustomAction;
+use gpui_verify::driver::{MAX_SETTLE_ROUNDS, QUIET_PERIOD};
 use serde::{Deserialize, Serialize};
+
+/// The longest [`Action::AdvanceClock`] a session accepts: one simulated minute, which it
+/// advances in 600 settled slices.
+pub const MAX_ADVANCE_CLOCK_MS: u64 = 60_000;
+
+/// The longest quiet period a [`StepMode::Settled`] may ask for: ten simulated seconds.
+pub const MAX_QUIET_MS: u64 = 10_000;
+
+/// The most settle rounds a [`StepMode::Settled`], or draw/tick cycles a [`StepMode::Burst`],
+/// may ask for: twenty times the rounds `gpui-verify` allows a frame to settle in.
+pub const MAX_STEP_ROUNDS: usize = 20 * MAX_SETTLE_ROUNDS;
 
 /// Mouse button and click-count mode for pointer clicks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -36,11 +48,11 @@ pub enum StepMode {
 }
 
 const fn default_settle_rounds() -> usize {
-    50
+    MAX_SETTLE_ROUNDS
 }
 
-const fn default_quiet_ms() -> u64 {
-    100
+fn default_quiet_ms() -> u64 {
+    u64::try_from(QUIET_PERIOD.as_millis()).unwrap_or(MAX_QUIET_MS)
 }
 
 const fn default_burst_rounds() -> usize {
@@ -52,6 +64,25 @@ impl Default for StepMode {
         Self::Settled {
             max_rounds: default_settle_rounds(),
             quiet_ms: default_quiet_ms(),
+        }
+    }
+}
+
+impl StepMode {
+    /// Why a session refuses this mode: a number above its maximum, which would wedge it.
+    #[must_use]
+    pub fn exceeded_limit(&self) -> Option<String> {
+        match *self {
+            Self::Settled { max_rounds, .. } if max_rounds > MAX_STEP_ROUNDS => Some(format!(
+                "max_rounds {max_rounds} is above the maximum {MAX_STEP_ROUNDS}"
+            )),
+            Self::Settled { quiet_ms, .. } if quiet_ms > MAX_QUIET_MS => Some(format!(
+                "quiet_ms {quiet_ms} is above the maximum {MAX_QUIET_MS}"
+            )),
+            Self::Burst { rounds } if rounds > MAX_STEP_ROUNDS => Some(format!(
+                "burst rounds {rounds} is above the maximum {MAX_STEP_ROUNDS}"
+            )),
+            Self::Settled { .. } | Self::Burst { .. } => None,
         }
     }
 }
@@ -148,7 +179,8 @@ pub enum Action<C = NoCustomAction> {
         #[serde(default)]
         step: StepMode,
     },
-    /// Advance the simulated test clock by `ms` milliseconds in 100 ms steps.
+    /// Advance the simulated test clock by `ms` milliseconds (at most
+    /// [`MAX_ADVANCE_CLOCK_MS`]) in 100 ms steps.
     AdvanceClock { ms: u64 },
     /// Complete any deferred headless sheet dismissals (`TestAppContext::complete_sheet_dismissals`).
     CompleteSheetDismissals,
@@ -179,6 +211,17 @@ impl<C> Action<C> {
                 max_rounds: default_settle_rounds(),
                 quiet_ms: 0,
             },
+        }
+    }
+
+    /// Why a session refuses this action: a number above its maximum, which would wedge it.
+    #[must_use]
+    pub fn exceeded_limit(&self) -> Option<String> {
+        match self {
+            Self::AdvanceClock { ms } if *ms > MAX_ADVANCE_CLOCK_MS => Some(format!(
+                "advance_clock ms {ms} is above the maximum {MAX_ADVANCE_CLOCK_MS}"
+            )),
+            _ => self.step_mode().exceeded_limit(),
         }
     }
 }

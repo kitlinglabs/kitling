@@ -13,24 +13,8 @@ use gpui_verify::app::{FrameSpec, HookError, Mounted, RunnerIdentity, VerifyApp}
 use gpui_verify::frame::FrameNode;
 use gpui_verify::sandbox::SandboxPolicy;
 use gpui_verify::scenario::{InvalidScenarioId, Scenario};
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-
-const KITLING_PATH_VARIABLES: &[&str] = &[
-    // Replaces HOME for Harness discovery and the agents' settings files.
-    "KITLING_HARNESS_HOME",
-    // The agents' own folders, read by the agent setup beside the Harness specs.
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    // The `kitling.cli/1` socket.
-    runtime::ipc::SOCKET_ENV,
-    // Log files.
-    "KITLING_LOG_DIR",
-    // Preferences and the Library on this Mac.
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-];
 
 /// Why a frame cannot mount.
 #[derive(Debug, thiserror::Error)]
@@ -78,7 +62,7 @@ impl VerifyApp for KitlingVerify {
         SandboxPolicy {
             env_var: "KITLING_VERIFY_SANDBOX",
             marker: ".kitling-verify-sandbox",
-            path_variables: path_variables(),
+            path_variables: seeds::path_variables(),
         }
     }
 
@@ -115,7 +99,7 @@ impl VerifyApp for KitlingVerify {
             return seed_library_copy(frame, &home, cx);
         }
         if frame.scenario.seed == Seed::DamagedLibrary {
-            damage_library(frame.data_dir)?;
+            seeds::damage_library(frame.data_dir)?;
         }
         restore_harness_configuration(cx);
         set_automatic_source_checks(false, cx);
@@ -204,20 +188,6 @@ fn seed_app_state(
     // Saved as the sandbox's theme preference (under its HOME), so the shell keeps it when
     // the window reports the system appearance; the app's own preference path applies it.
     desktop_app::preference_writer::set_theme(plan.theme, cx);
-    Ok(())
-}
-
-/// Replaces the Library's database and its write-ahead log with bytes that are not a database,
-/// as a disk error might: the Library can't be opened.
-fn damage_library(library: &Path) -> Result<(), HookError> {
-    let database = library.join("workspace.db");
-    for sidecar in ["workspace.db-wal", "workspace.db-shm"] {
-        let path = library.join(sidecar);
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
-    }
-    std::fs::write(database, b"this is not a Kitling database")?;
     Ok(())
 }
 
@@ -456,48 +426,10 @@ fn confined_home(what: &str, cx: &App) -> Result<std::path::PathBuf, HookError> 
     Ok(home)
 }
 
-fn path_variables() -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = KITLING_PATH_VARIABLES
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
-    for spec in harnesses::spec::registry::HarnessRegistry::current().specs() {
-        for root in spec.roots.values() {
-            names.extend(root.env.iter().cloned());
-            names.extend(root.default.iter().filter_map(|candidate| {
-                let variable = candidate.strip_prefix('$')?;
-                Some(variable.split('/').next().unwrap_or(variable).to_owned())
-            }));
-        }
-    }
-    names
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::OsString;
-
-    #[test]
-    fn the_variables_kitling_and_every_harness_read_are_checked() {
-        let names = path_variables();
-        for name in [
-            "KITLING_HARNESS_HOME",
-            "KITLING_SOCKET",
-            "KITLING_LOG_DIR",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            // Harness spec root overrides.
-            "CLAUDE_CONFIG_DIR",
-            "CODEX_HOME",
-            "OPENCODE_CONFIG_DIR",
-            "DSH_HOME",
-            "DSH_AGENTS_HOME",
-            "PI_CODING_AGENT_DIR",
-        ] {
-            assert!(names.contains(name), "{name} is not checked: {names:?}");
-        }
-    }
 
     #[test]
     fn usage_errors_exit_with_the_usage_code_before_touching_the_platform() {
@@ -515,6 +447,9 @@ mod tests {
 
 #[path = "verify_app_library_copy.rs"]
 mod library_copy;
+
+#[path = "verify_app_seeds.rs"]
+pub(crate) mod seeds;
 
 #[cfg(test)]
 #[path = "verify_app_tests.rs"]

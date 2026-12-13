@@ -3,11 +3,12 @@
 //! `ClearFaults`, `SetTheme`, `SetRoute`, `OpenUrl`).
 
 use crate::sandbox::{BaseSeed, SandboxPaths};
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, bail};
+use bombadil_gpui::action::{Action, StepMode};
 use bombadil_gpui::app::{ActionOutcome, BombadilApp, Mounted};
 use bombadil_gpui::screenshot::{ContactSheetFrames, downscale_logical, stitch_contact_sheet};
 use bombadil_gpui::session::Session;
-use clap::ValueEnum;
+use clap::{Args, ValueEnum};
 use desktop_app::navigation::Route;
 use desktop_app::preferences::ThemePreference;
 use desktop_app::verify_faults::{ReadFault, VerifyFaults};
@@ -24,7 +25,11 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
+use storage::library_store::LibraryStore;
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -163,6 +168,55 @@ pub enum KitlingAction {
     OpenUrl { url: String },
 }
 
+/// The launch flags `serve`, `session start`, and the session daemon share.
+#[derive(Clone, Debug, Args)]
+pub struct LaunchArgs {
+    /// The sandbox's starting state.
+    #[arg(long, value_enum, default_value_t = BaseSeed::Library)]
+    pub seed: BaseSeed,
+    /// The Library `--seed library-copy` copies into the sandbox.
+    #[arg(long, required_if_eq("seed", "library-copy"))]
+    pub library_copy: Option<PathBuf>,
+    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
+    pub route: RouteChoice,
+    #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
+    pub theme: ThemeChoice,
+    #[arg(long, value_enum, default_value_t = WidthChoice::Regular)]
+    pub width: WidthChoice,
+}
+
+impl LaunchArgs {
+    /// The launch of a session in the admitted `sandbox`.
+    #[must_use]
+    pub const fn config(&self, sandbox: SandboxPaths) -> LaunchConfig {
+        LaunchConfig {
+            sandbox,
+            seed: self.seed,
+            route: self.route,
+            theme: self.theme,
+            width: self.width,
+        }
+    }
+
+    /// Appends these flags to `cmd`, spelled as clap parses them.
+    pub fn forward(&self, cmd: &mut Command) {
+        for (flag, value) in [
+            ("--seed", self.seed.to_possible_value()),
+            ("--route", self.route.to_possible_value()),
+            ("--theme", self.theme.to_possible_value()),
+            ("--width", self.width.to_possible_value()),
+        ] {
+            // Every launch value has a spelling: none is skipped on the command line.
+            if let Some(value) = value {
+                cmd.arg(flag).arg(value.get_name());
+            }
+        }
+        if let Some(copy) = &self.library_copy {
+            cmd.arg("--library-copy").arg(copy);
+        }
+    }
+}
+
 /// Launch options for [`KitlingBombadil`].
 #[derive(Clone, Debug)]
 pub struct LaunchConfig {
@@ -180,6 +234,9 @@ pub struct KitlingBombadil {
     active_faults: Vec<ReadFault>,
     theme: ThemeChoice,
     logs: Option<LogCapture>,
+    /// The sandbox's Library as `library_counts` reads it: opened once, on the first
+    /// observation that finds its database, or why it could not be.
+    counts: RefCell<Option<Result<LibraryStore, String>>>,
 }
 
 impl KitlingBombadil {
@@ -192,6 +249,7 @@ impl KitlingBombadil {
             active_faults: Vec::new(),
             theme,
             logs,
+            counts: RefCell::new(None),
         }
     }
 
@@ -200,36 +258,46 @@ impl KitlingBombadil {
         self.theme
     }
 
+    /// How many Resources, Prompts, and Contexts the sandbox's Library holds, or why they can't
+    /// be read; `None` when the seed opens no Library.
     fn library_counts(&self) -> Option<Value> {
-        if matches!(self.config.seed, BaseSeed::Empty | BaseSeed::Damaged) {
+        if self.config.seed == BaseSeed::Empty {
             return None;
         }
-        let mut store =
-            storage::library_store::LibraryStore::open(&self.config.sandbox.library).ok()?;
-        let resource_req = engine::queries::ResourcePageRequest::new(0, 1, "", None);
-        let resources = store
-            .indexed_resource_page(&resource_req, None)
-            .ok()
-            .map(|page| page.total_count);
-        let content_req = engine::content::ContentPageRequest {
-            query: String::new(),
-            offset: 0,
-            limit: 1,
+        let mut counts = self.counts.borrow_mut();
+        if counts.is_none() {
+            let library = &self.config.sandbox.library;
+            // Opening would create a missing database; the shell has not made it yet.
+            if !LibraryStore::database_path(library).is_file() {
+                return Some(json!({ "error": "the Library has no database yet" }));
+            }
+            *counts = Some(LibraryStore::open(library).map_err(|error| error.to_string()));
+        }
+        let read = match counts.as_mut()? {
+            Ok(store) => page_counts(store).map_err(|error| error.to_string()),
+            Err(error) => Err(error.clone()),
         };
-        let prompts = store
-            .prompt_page(&content_req)
-            .ok()
-            .map(|page| page.total_count);
-        let contexts = store
-            .context_collection_page(&content_req)
-            .ok()
-            .map(|page| page.total_count);
-        Some(json!({
-            "resources": resources,
-            "prompts": prompts,
-            "contexts": contexts,
-        }))
+        Some(read.unwrap_or_else(|error| json!({ "error": error })))
     }
+}
+
+fn page_counts(store: &mut LibraryStore) -> Result<Value, storage::LibraryError> {
+    let resources = store
+        .indexed_resource_page(
+            &engine::queries::ResourcePageRequest::new(0, 1, "", None),
+            None,
+        )?
+        .total_count;
+    let content = engine::content::ContentPageRequest {
+        query: String::new(),
+        offset: 0,
+        limit: 1,
+    };
+    Ok(json!({
+        "resources": resources,
+        "prompts": store.prompt_page(&content)?.total_count,
+        "contexts": store.context_collection_page(&content)?.total_count,
+    }))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -384,61 +452,91 @@ fn is_empty_state(node: &FrameNode) -> bool {
 }
 
 /// Captures a 2×2 contact sheet (`light/dark` × `regular/compact`) of the current live state,
-/// downscaled to 1× logical pixels, and restores the session's original theme and viewport size.
+/// downscaled to 1× logical pixels, then restores the session's theme and viewport size, even
+/// when a capture failed. A failed restore is reported.
 pub fn capture_contact_sheet(session: &mut Session<KitlingBombadil>) -> Result<RgbaImage> {
-    let original_theme = session.app().theme();
-    let [orig_w, orig_h] = session.root_viewport()?;
+    if !session.can_capture() {
+        bail!("a contact sheet needs an offscreen GPU session; start one without --headless");
+    }
+    let theme = session.app().theme();
+    let [width, height] = session.root_viewport()?;
     let scale = session.scale_factor()?;
-
-    let capture_variant = |session: &mut Session<KitlingBombadil>,
-                           theme: ThemeChoice,
-                           width: WidthChoice|
-     -> Result<RgbaImage> {
-        let (w, h) = width.dimensions();
-        let [cur_w, cur_h] = session.root_viewport()?;
-        if (cur_w - w).abs() > 0.5 || (cur_h - h).abs() > 0.5 {
-            let _ = session.step(bombadil_gpui::action::Action::Resize {
-                width: w,
-                height: h,
-                step: bombadil_gpui::action::StepMode::default(),
-            })?;
+    let frames = capture_variants(session, scale);
+    let restored = resize_to(session, width, height).and_then(|()| {
+        apply(
+            session,
+            Action::Custom {
+                action: KitlingAction::SetTheme { theme },
+                step: StepMode::default(),
+            },
+        )
+    });
+    match (frames, restored) {
+        (Ok(frames), Ok(())) => Ok(stitch_contact_sheet(&frames)),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(restore)) => {
+            Err(restore.context("restore the session after the contact sheet"))
         }
-        let _ = session.step(bombadil_gpui::action::Action::Custom {
-            action: KitlingAction::SetTheme { theme },
-            step: bombadil_gpui::action::StepMode::default(),
-        })?;
-        let img = session
-            .capture_rgba()?
-            .ok_or_else(|| anyhow!("contact sheet requires an offscreen GPU session"))?;
-        Ok(downscale_logical(&img, scale))
-    };
+        (Err(error), Err(restore)) => {
+            Err(error.context(format!("restoring the session also failed: {restore:#}")))
+        }
+    }
+}
 
-    // Group by width so we only resize once (regular -> compact -> original).
-    let light_regular = capture_variant(session, ThemeChoice::Light, WidthChoice::Regular)?;
-    let dark_regular = capture_variant(session, ThemeChoice::Dark, WidthChoice::Regular)?;
-    let dark_compact = capture_variant(session, ThemeChoice::Dark, WidthChoice::Compact)?;
-    let light_compact = capture_variant(session, ThemeChoice::Light, WidthChoice::Compact)?;
-    let frames = ContactSheetFrames {
+fn capture_variants(
+    session: &mut Session<KitlingBombadil>,
+    scale: f32,
+) -> Result<ContactSheetFrames> {
+    let mut capture = |theme: ThemeChoice, width: WidthChoice| -> Result<RgbaImage> {
+        let (w, h) = width.dimensions();
+        resize_to(session, w, h)?;
+        apply(
+            session,
+            Action::Custom {
+                action: KitlingAction::SetTheme { theme },
+                step: StepMode::default(),
+            },
+        )?;
+        let image = session
+            .capture_rgba()?
+            .context("the offscreen session returned no screenshot")?;
+        Ok(downscale_logical(&image, scale))
+    };
+    // Grouped by width, so the window is resized only once between them.
+    let light_regular = capture(ThemeChoice::Light, WidthChoice::Regular)?;
+    let dark_regular = capture(ThemeChoice::Dark, WidthChoice::Regular)?;
+    let dark_compact = capture(ThemeChoice::Dark, WidthChoice::Compact)?;
+    let light_compact = capture(ThemeChoice::Light, WidthChoice::Compact)?;
+    Ok(ContactSheetFrames {
         light_regular,
         light_compact,
         dark_regular,
         dark_compact,
-    };
+    })
+}
 
-    // Restore session state cleanly so interactive exploration continues uninterrupted.
-    let [cur_w, cur_h] = session.root_viewport()?;
-    if (cur_w - orig_w).abs() > 0.5 || (cur_h - orig_h).abs() > 0.5 {
-        let _ = session.step(bombadil_gpui::action::Action::Resize {
-            width: orig_w,
-            height: orig_h,
-            step: bombadil_gpui::action::StepMode::default(),
-        });
+/// Resizes the root window to `width` × `height` unless it already is.
+fn resize_to(session: &mut Session<KitlingBombadil>, width: f32, height: f32) -> Result<()> {
+    let [current_width, current_height] = session.root_viewport()?;
+    if (current_width - width).abs() <= 0.5 && (current_height - height).abs() <= 0.5 {
+        return Ok(());
     }
-    let _ = session.step(bombadil_gpui::action::Action::Custom {
-        action: KitlingAction::SetTheme {
-            theme: original_theme,
+    apply(
+        session,
+        Action::Resize {
+            width,
+            height,
+            step: StepMode::default(),
         },
-        step: bombadil_gpui::action::StepMode::default(),
-    });
-    Ok(stitch_contact_sheet(&frames))
+    )
+}
+
+/// Steps `action`, failing when the session did not apply it.
+fn apply(session: &mut Session<KitlingBombadil>, action: Action<KitlingAction>) -> Result<()> {
+    let described = format!("{action:?}");
+    let output = session.step(action)?;
+    if let Some(reason) = output.outcome.not_applied_reason() {
+        bail!("{described} was not applied: {reason}");
+    }
+    Ok(())
 }

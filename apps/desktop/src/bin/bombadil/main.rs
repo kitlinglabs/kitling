@@ -2,23 +2,28 @@
 //! CLI for Kitling.
 //!
 //! Runs completely outside production startup (`apps/desktop/src/main.rs`) and outside
-//! `gpui-verify`'s scenario registry, always inside an ephemeral fail-closed `TempDir` sandbox.
+//! `gpui-verify`'s scenario registry, always inside an ephemeral fail-closed sandbox
+//! ([`sandbox`]).
 
 mod app;
 mod interactive;
 mod sandbox;
+#[path = "../../verify_app_seeds.rs"]
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "shared with kitling-desktop, where these items are visible to the whole crate"
+)]
+mod seeds;
 
 use anyhow::{Context as _, Result};
-use app::{KitlingBombadil, LaunchConfig, RouteChoice, ThemeChoice, WidthChoice};
+use app::{KitlingBombadil, LaunchArgs};
 use bombadil_gpui::backend::{Backend, ScreenshotMode, SheetDismissal};
 use bombadil_gpui::protocol::run_jsonl;
 use bombadil_gpui::session::Session;
 use clap::{Args, Parser, Subcommand};
 use gpui_verify::logs::LogCapture;
 use gpui_verify::platform::SandboxedPlatform;
-use sandbox::{BaseSeed, ensure_reexec_sandbox, prepare_sandbox};
 use std::io;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -45,16 +50,8 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct ServeArgs {
-    #[arg(long, value_enum, default_value_t = BaseSeed::Library)]
-    seed: BaseSeed,
-    #[arg(long)]
-    library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
-    route: RouteChoice,
-    #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
-    theme: ThemeChoice,
-    #[arg(long, value_enum, default_value_t = WidthChoice::Regular)]
-    width: WidthChoice,
+    #[command(flatten)]
+    launch: LaunchArgs,
     /// Render offscreen Metal screenshots and attach raw PNG blobs to every state message.
     #[arg(long)]
     screenshots: bool,
@@ -87,20 +84,15 @@ fn main() -> ExitCode {
 }
 
 fn run_serve(args: &ServeArgs) -> Result<ExitCode> {
-    if let Some(code) = ensure_reexec_sandbox()? {
+    if let Some(code) =
+        sandbox::reexec_in_sandbox(args.launch.seed, args.launch.library_copy.as_deref())?
+    {
         return Ok(code);
     }
+    let sandbox = sandbox::admit().context("refusing to serve outside a bombadil sandbox")?;
 
     let logs = LogCapture::install().ok();
-    let sandbox = prepare_sandbox(args.seed, args.library_copy.as_deref())?;
-    let config = LaunchConfig {
-        sandbox,
-        seed: args.seed,
-        route: args.route,
-        theme: args.theme,
-        width: args.width,
-    };
-    let app = KitlingBombadil::new(config, logs);
+    let app = KitlingBombadil::new(args.launch.config(sandbox), logs);
     let backend = if args.screenshots {
         Backend::Offscreen {
             platform: Rc::new(SandboxedPlatform::new(gpui_platform::current_platform(

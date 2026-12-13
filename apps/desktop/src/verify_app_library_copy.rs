@@ -13,7 +13,7 @@ use gpui::App;
 use gpui_verify::app::HookError;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use storage::library_copy::{Fence, Rewrite, rewrite_database, scan};
+use storage::library_copy::Rewrite;
 
 const MANIFEST: &str = "library-copy.json";
 
@@ -85,20 +85,13 @@ pub(super) fn seed(library: &Path, home: &Path) -> Result<(), HookError> {
     let copy = copy()?.ok_or(
         "a library_copy frame runs only on a copy `cargo xtask verify --library-copy` made",
     )?;
-    let database = library.join("workspace.db");
-    rewrite_database(
-        &database,
+    super::seeds::confine_copy(
+        library,
+        home,
+        &copy.sandbox,
+        &copy.manifest.real_home,
         &Rewrite::new([(copy.manifest.template.clone(), library.to_path_buf())])?,
     )?;
-    let fence = Fence::new(&copy.manifest.real_home, &copy.sandbox, home)?;
-    let escapes = scan(&database, &[home, library], &fence)?;
-    if let Some(first) = escapes.first() {
-        return Err(format!(
-            "refusing the copy: {} places name somewhere outside the sandbox, first {first}",
-            escapes.len()
-        )
-        .into());
-    }
     Ok(())
 }
 

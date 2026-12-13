@@ -15,8 +15,21 @@ pub enum DriverError {
     Mount(#[source] AppError),
     #[error("window could not be opened: {0}")]
     OpenWindow(String),
-    #[error("window is gone: {0}")]
-    WindowGone(String),
+    #[error(transparent)]
+    WindowGone(#[from] gpui_verify::driver::WindowGone),
+    /// A resize removed the root window and neither a window of the new size nor one of the
+    /// old size could replace it: the session has nothing left to drive.
+    #[error(
+        "the root window is lost: resizing failed ({resize}) and reopening it at its previous \
+         size failed ({reopen})"
+    )]
+    RootLost {
+        resize: Box<Self>,
+        reopen: Box<Self>,
+    },
+    /// The session lost its root window ([`Self::RootLost`]) and drives nothing more.
+    #[error("the session is closed: it lost its root window")]
+    SessionLost,
     #[error("screenshot capture failed: {0}")]
     Screenshot(String),
     #[error("screenshot encoding failed: {0}")]
@@ -28,10 +41,6 @@ pub enum DriverError {
 impl DriverError {
     pub(crate) fn open_window(error: impl fmt::Display) -> Self {
         Self::OpenWindow(error.to_string())
-    }
-
-    pub(crate) fn window_gone(error: impl fmt::Display) -> Self {
-        Self::WindowGone(error.to_string())
     }
 
     pub(crate) fn screenshot(error: impl fmt::Display) -> Self {

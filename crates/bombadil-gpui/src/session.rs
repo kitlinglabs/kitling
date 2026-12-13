@@ -9,6 +9,7 @@ use crate::observe::{self, Observation};
 use crate::screenshot;
 use crate::settle;
 use gpui::{px, size};
+use gpui_verify::driver::{Driver as _, MAX_SETTLE_ROUNDS, queued_tasks};
 use image::RgbaImage;
 use std::time::Duration;
 
@@ -26,6 +27,9 @@ pub struct Session<A: BombadilApp> {
     app: A,
     backend: LiveBackend,
     closed: bool,
+    /// A failed resize lost the root window ([`DriverError::RootLost`]): every later call fails
+    /// with [`DriverError::SessionLost`].
+    lost: bool,
 }
 
 impl<A: BombadilApp> Session<A> {
@@ -42,6 +46,7 @@ impl<A: BombadilApp> Session<A> {
             app,
             backend: live,
             closed: false,
+            lost: false,
         })
     }
 
@@ -57,28 +62,61 @@ impl<A: BombadilApp> Session<A> {
         &self.app
     }
 
+    /// Whether [`Self::capture_rgba`] returns screenshots: on an offscreen backend only.
+    #[must_use]
+    pub const fn can_capture(&self) -> bool {
+        self.backend.is_offscreen()
+    }
+
+    /// Whether the session lost its root window, so it drives nothing more and its owner should
+    /// close it.
+    #[must_use]
+    pub const fn is_lost(&self) -> bool {
+        self.lost
+    }
+
+    const fn live(&self) -> Result<(), DriverError> {
+        if self.lost {
+            return Err(DriverError::SessionLost);
+        }
+        Ok(())
+    }
+
     /// Captures the current settled observation (and PNG bytes when [`ScreenshotMode::EveryState`]).
     ///
     /// # Errors
     ///
     /// Returns [`DriverError`] if the window closed or screenshot capture failed.
     pub fn observe(&mut self) -> Result<StepOutput, DriverError> {
-        let settled = settle::queued_tasks(&self.backend.executor()) == 0;
+        self.live()?;
+        let settled = queued_tasks(&self.backend.executor()) == 0;
         self.capture_output(ActionOutcome::Applied, settled)
     }
 
     /// Dispatches `action`, advances GPUI according to `action.step_mode()`, and returns the
-    /// resulting observation.
+    /// resulting observation. An action with a number above its maximum
+    /// ([`Action::exceeded_limit`]) is not applied and advances nothing.
     ///
     /// # Errors
     ///
-    /// Returns [`DriverError`] if the window closed or screenshot capture failed.
+    /// Returns [`DriverError`] if the window closed or screenshot capture failed, and
+    /// [`DriverError::RootLost`] when a resize lost the root window: the session is then lost
+    /// ([`Self::is_lost`]) and every later call returns [`DriverError::SessionLost`].
     pub fn step(&mut self, action: Action<A::CustomAction>) -> Result<StepOutput, DriverError> {
+        self.live()?;
+        if let Some(reason) = action.exceeded_limit() {
+            let settled = queued_tasks(&self.backend.executor()) == 0;
+            return self.capture_output(ActionOutcome::NotApplied(reason), settled);
+        }
         let step_mode = action.step_mode();
         let (outcome, settled) = match action {
             Action::AdvanceClock { ms } => (
                 ActionOutcome::Applied,
-                settle::advance_clock(&mut self.backend, Duration::from_millis(ms), 50)?,
+                settle::advance_clock(
+                    &mut self.backend,
+                    Duration::from_millis(ms),
+                    MAX_SETTLE_ROUNDS,
+                )?,
             ),
             other => {
                 let outcome = self.dispatch_action(other)?;
@@ -94,17 +132,19 @@ impl<A: BombadilApp> Session<A> {
         action: Action<A::CustomAction>,
     ) -> Result<ActionOutcome, DriverError> {
         match action {
-            Action::ClickElement { path, kind, .. } => self.backend.update_topmost(|window, cx| {
-                match dispatch::find_by_path(window, &path) {
-                    Ok(node) => {
-                        dispatch::click_at(node.center(), kind, window, cx);
-                        ActionOutcome::Applied
+            Action::ClickElement { path, kind, .. } => {
+                Ok(self.backend.update_window(|window, cx| {
+                    match dispatch::find_by_path(window, &path) {
+                        Ok(node) => {
+                            dispatch::click_at(node.center(), kind, window, cx);
+                            ActionOutcome::Applied
+                        }
+                        Err(reason) => ActionOutcome::NotApplied(reason),
                     }
-                    Err(reason) => ActionOutcome::NotApplied(reason),
-                }
-            }),
+                })?)
+            }
             Action::ClickTarget { target, kind, .. } => {
-                self.backend.update_topmost(|window, cx| {
+                Ok(self.backend.update_window(|window, cx| {
                     match dispatch::find_by_target(window, &target) {
                         Ok(node) => {
                             dispatch::click_at(node.center(), kind, window, cx);
@@ -112,18 +152,20 @@ impl<A: BombadilApp> Session<A> {
                         }
                         Err(reason) => ActionOutcome::NotApplied(reason),
                     }
-                })
+                })?)
             }
-            Action::ClickPoint { x, y, kind, .. } => self.backend.update_topmost(|window, cx| {
-                match dispatch::checked_point(window, x, y) {
-                    Ok(pos) => {
-                        dispatch::click_at(pos, kind, window, cx);
-                        ActionOutcome::Applied
+            Action::ClickPoint { x, y, kind, .. } => {
+                Ok(self.backend.update_window(|window, cx| {
+                    match dispatch::checked_point(window, x, y) {
+                        Ok(pos) => {
+                            dispatch::click_at(pos, kind, window, cx);
+                            ActionOutcome::Applied
+                        }
+                        Err(reason) => ActionOutcome::NotApplied(reason),
                     }
-                    Err(reason) => ActionOutcome::NotApplied(reason),
-                }
-            }),
-            Action::HoverElement { path, .. } => self.backend.update_topmost(|window, cx| {
+                })?)
+            }
+            Action::HoverElement { path, .. } => Ok(self.backend.update_window(|window, cx| {
                 match dispatch::find_by_path(window, &path) {
                     Ok(node) => {
                         dispatch::hover_at(node.center(), window, cx);
@@ -131,8 +173,8 @@ impl<A: BombadilApp> Session<A> {
                     }
                     Err(reason) => ActionOutcome::NotApplied(reason),
                 }
-            }),
-            Action::HoverPoint { x, y, .. } => self.backend.update_topmost(|window, cx| {
+            })?),
+            Action::HoverPoint { x, y, .. } => Ok(self.backend.update_window(|window, cx| {
                 match dispatch::checked_point(window, x, y) {
                     Ok(pos) => {
                         dispatch::hover_at(pos, window, cx);
@@ -140,29 +182,20 @@ impl<A: BombadilApp> Session<A> {
                     }
                     Err(reason) => ActionOutcome::NotApplied(reason),
                 }
-            }),
+            })?),
             Action::TypeText { text, .. } => {
-                self.backend.update_topmost(|window, cx| {
+                self.backend.update_window(|window, cx| {
                     dispatch::type_text(&text, window, cx);
                 })?;
                 Ok(ActionOutcome::Applied)
             }
-            Action::Key { chord, .. } => self
+            Action::Key { chord, .. } => Ok(self
                 .backend
-                .update_topmost(|window, cx| dispatch::press_chord(&chord, window, cx)),
-            Action::Scroll { x, y, dx, dy, .. } => self
+                .update_window(|window, cx| dispatch::press_chord(&chord, window, cx))?),
+            Action::Scroll { x, y, dx, dy, .. } => Ok(self
                 .backend
-                .update_topmost(|window, cx| dispatch::scroll_at(x, y, dx, dy, window, cx)),
-            Action::Resize { width, height, .. } => {
-                if !width.is_finite() || !height.is_finite() || width < 100.0 || height < 100.0 {
-                    return Ok(ActionOutcome::NotApplied(format!(
-                        "invalid window size ({width}x{height})"
-                    )));
-                }
-                self.backend
-                    .resize_root(&mut self.app, size(px(width), px(height)))?;
-                Ok(ActionOutcome::Applied)
-            }
+                .update_window(|window, cx| dispatch::scroll_at(x, y, dx, dy, window, cx))?),
+            Action::Resize { width, height, .. } => self.resize(width, height),
             Action::CompleteSheetDismissals => {
                 if self.backend.complete_sheet_dismissals() {
                     Ok(ActionOutcome::Applied)
@@ -174,10 +207,34 @@ impl<A: BombadilApp> Session<A> {
             }
             Action::Custom { action, .. } => {
                 let app = &mut self.app;
-                self.backend
-                    .update_topmost(|window, cx| app.apply_custom(action, window, cx))
+                Ok(self
+                    .backend
+                    .update_window(|window, cx| app.apply_custom(action, window, cx))?)
             }
             Action::AdvanceClock { .. } => Ok(ActionOutcome::Applied),
+        }
+    }
+
+    /// Resizes the root window. A failed resize whose window still stands at its previous size
+    /// is not applied; one that lost the root window loses the session.
+    fn resize(&mut self, width: f32, height: f32) -> Result<ActionOutcome, DriverError> {
+        if !width.is_finite() || !height.is_finite() || width < 100.0 || height < 100.0 {
+            return Ok(ActionOutcome::NotApplied(format!(
+                "invalid window size ({width}x{height})"
+            )));
+        }
+        match self
+            .backend
+            .resize_root(&mut self.app, size(px(width), px(height)))
+        {
+            Ok(()) => Ok(ActionOutcome::Applied),
+            Err(error @ DriverError::RootLost { .. }) => {
+                self.lost = true;
+                Err(error)
+            }
+            Err(error) => Ok(ActionOutcome::NotApplied(format!(
+                "resizing failed and the window kept its size: {error}"
+            ))),
         }
     }
 
@@ -188,6 +245,7 @@ impl<A: BombadilApp> Session<A> {
     ///
     /// Returns [`DriverError`] if redraw or Metal capture fails.
     pub fn capture_rgba(&mut self) -> Result<Option<RgbaImage>, DriverError> {
+        self.live()?;
         self.backend.draw_all()?;
         self.backend.capture_offscreen()
     }
@@ -209,9 +267,11 @@ impl<A: BombadilApp> Session<A> {
     ///
     /// Returns [`DriverError::WindowGone`] if the root window is closed.
     pub fn scale_factor(&mut self) -> Result<f32, DriverError> {
+        self.live()?;
         let root = self.backend.root();
-        self.backend
-            .update_in(root, |window, _| window.scale_factor())
+        Ok(self
+            .backend
+            .update_in(root, |window, _| window.scale_factor())?)
     }
 
     /// Current logical viewport size `[width, height]` of the root window.
@@ -220,11 +280,12 @@ impl<A: BombadilApp> Session<A> {
     ///
     /// Returns [`DriverError::WindowGone`] if the root window is closed.
     pub fn root_viewport(&mut self) -> Result<[f32; 2], DriverError> {
+        self.live()?;
         let root = self.backend.root();
-        self.backend.update_in(root, |window, _| {
+        Ok(self.backend.update_in(root, |window, _| {
             let size = window.viewport_size();
             [f32::from(size.width), f32::from(size.height)]
-        })
+        })?)
     }
 
     /// Cleanly unmounts the app and closes its root window.
