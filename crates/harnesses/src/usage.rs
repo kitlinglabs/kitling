@@ -5,10 +5,11 @@
 //! activity observations is code: each spec names a parser id. Codex rollout JSONL
 //! ([`CODEX_ROLLOUT_JSONL_PARSER`]), Claude Code session JSONL
 //! ([`CLAUDE_CODE_PROJECTS_JSONL_PARSER`]), Cursor agent transcript JSONL
-//! ([`CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER`]) and `OpenCode`'s session database
-//! ([`OPENCODE_SQLITE_PARSER`]) are the registered parsers.
+//! ([`CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER`]), Pi session JSONL ([`PI_SESSIONS_JSONL_PARSER`]),
+//! `OpenCode`'s session database ([`OPENCODE_SQLITE_PARSER`]) and Antigravity's session
+//! databases ([`ANTIGRAVITY_SQLITE_PARSER`]) are the registered parsers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use domain::{harness::HarnessId, resource::ResourceKind};
 use engine::{
@@ -30,7 +31,7 @@ use crate::activity::opencode_database::{
 };
 use crate::activity::{
     ActivityContinuation, ActivityFileCursor, ActivityLimits, ActivityReport, ActivityResource,
-    TranscriptFormat, observe_activity_changes, observe_activity_page,
+    DatabaseScan, TranscriptFormat, observe_activity_changes, observe_activity_page,
 };
 use crate::spec::{UsageSourceSpec, registry::HarnessRegistry, spec};
 use crate::{
@@ -116,6 +117,16 @@ impl UsageParser {
         match self {
             Self::Transcripts(format) => format.times_loads(),
             Self::OpenCodeDatabase | Self::AntigravityDatabase => true,
+        }
+    }
+
+    /// The version of the rules that turn what it reads into activity; a checkpoint written
+    /// by older rules has its source's activity recorded again.
+    #[must_use]
+    pub const fn observer_version(self) -> u32 {
+        match self {
+            Self::Transcripts(format) => format.observer_version(),
+            Self::OpenCodeDatabase | Self::AntigravityDatabase => 2,
         }
     }
 }
@@ -459,29 +470,32 @@ impl UsageEvidenceGateway for NativeUsageEvidenceGateway {
     }
 }
 
-/// Reads `OpenCode`'s session database below the source's watch root.
+/// Reads a harness's SQLite session database below the source's watch root.
 ///
-/// Each scan queries the rows updated since the last complete scan (from the history start when
+/// Each scan reads the rows changed since the last complete scan (from the history start when
 /// the matchable Resources changed, as for transcripts). A scan that reaches its row bound
 /// records where it stopped as its scan time, so the next scan resumes there; coverage is
-/// `Partial` until a scan reads everything. A missing database is `SourceMissing`; one that
-/// cannot be read (locked, or an older layout without the session tables) is
-/// `SourceUnreadable` and is retried on the next scan.
-fn observe_opencode(
+/// `Partial` until a scan reads everything. A missing database (no `file_name` in the root) is
+/// `SourceMissing`; one that cannot be read (locked, or an older layout without the expected
+/// tables) is `SourceUnreadable` and is retried on the next scan.
+///
+/// `read` gets the data folder, the Resources to match and the time from which rows changed.
+fn observe_database(
     scan: &UsageSourceScan,
     fallback_root: Option<PathBuf>,
-    limits: OpenCodeLimits,
+    parser: UsageParser,
+    file_name: &str,
+    read: impl FnOnce(&Path, &[ActivityResource], Option<i64>) -> rusqlite::Result<DatabaseScan>,
 ) -> UsageObservationBatch {
     let observing_since_ms = observing_since_ms(scan);
-    let database = scan
+    let root = scan
         .source
         .watch_roots
         .first()
         .cloned()
         .or(fallback_root)
-        .map(|root| root.join(OPENCODE_DATABASE_FILE))
-        .filter(|database| database.is_file());
-    let Some(database) = database else {
+        .filter(|root| root.join(file_name).is_file());
+    let Some(root) = root else {
         return unavailable_batch(scan, observing_since_ms, UsageCoverageReason::SourceMissing);
     };
     let resources = activity_resources(&scan.resources, scan.source.key.harness, true);
@@ -497,7 +511,7 @@ fn observe_opencode(
         .and_then(|checkpoint| checkpoint.last_scan_at_ms)
         .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
     let since_ms = scan.history_start_ms.max(last_scan_ms);
-    let Ok(found) = observe_opencode_database(&database, &resources, since_ms, limits) else {
+    let Ok(found) = read(&root, &resources, since_ms) else {
         return unavailable_batch(
             scan,
             observing_since_ms,
@@ -505,16 +519,16 @@ fn observe_opencode(
         );
     };
     let (observations, sessions, offers) = batch_evidence(scan, &found.report);
-    let coverage = if found.resume_from_ms.is_none() {
-        UsageSourceCoverage::Complete {
-            available_since_ms: Some(observing_since_ms),
-            covered_through_ms: scan.observed_at_ms,
-        }
-    } else {
+    let coverage = if found.report.truncated {
         UsageSourceCoverage::Partial {
             available_since_ms: Some(observing_since_ms),
             covered_through_ms: last_scan_ms,
             reason: UsageCoverageReason::Bounded,
+        }
+    } else {
+        UsageSourceCoverage::Complete {
+            available_since_ms: Some(observing_since_ms),
+            covered_through_ms: scan.observed_at_ms,
         }
     };
     let cursor = TranscriptUsageCursor {
@@ -529,7 +543,7 @@ fn observe_opencode(
         file_states: Vec::new(),
         checkpoint: UsageCheckpoint {
             source: scan.source.key.clone(),
-            observer_version: 2,
+            observer_version: parser.observer_version(),
             cursor: serde_json::to_string(&cursor).unwrap_or_else(|_| "{}".to_owned()),
             observing_since_ms,
             last_scan_at_ms: Some(found.resume_from_ms.unwrap_or(scan.observed_at_ms)),
@@ -539,77 +553,46 @@ fn observe_opencode(
     }
 }
 
+/// Reads `OpenCode`'s `opencode.db`.
+fn observe_opencode(
+    scan: &UsageSourceScan,
+    fallback_root: Option<PathBuf>,
+    limits: OpenCodeLimits,
+) -> UsageObservationBatch {
+    observe_database(
+        scan,
+        fallback_root,
+        UsageParser::OpenCodeDatabase,
+        OPENCODE_DATABASE_FILE,
+        |root, resources, since_ms| {
+            observe_opencode_database(
+                &root.join(OPENCODE_DATABASE_FILE),
+                resources,
+                since_ms,
+                limits,
+            )
+        },
+    )
+}
+
 /// Reads an Antigravity CLI or App data folder's `conversation_summaries.db` and
-/// `conversations/<id>.db` files.
+/// `conversations/<id>.db` files. Conversations changed since the last scan are read again;
+/// their steps count from the history start, so a step that finished after the last scan with
+/// an earlier start time is still counted.
 fn observe_antigravity(
     scan: &UsageSourceScan,
     fallback_root: Option<PathBuf>,
     limits: AntigravityLimits,
 ) -> UsageObservationBatch {
-    let observing_since_ms = observing_since_ms(scan);
-    let data_dir = scan
-        .source
-        .watch_roots
-        .first()
-        .cloned()
-        .or(fallback_root)
-        .filter(|dir| dir.join(ANTIGRAVITY_SUMMARIES_FILE).is_file());
-    let Some(data_dir) = data_dir else {
-        return unavailable_batch(scan, observing_since_ms, UsageCoverageReason::SourceMissing);
-    };
-    let resources = activity_resources(&scan.resources, scan.source.key.harness, true);
-    let bindings = bindings_digest(&resources);
-    let stored_bindings = scan.checkpoint.as_ref().and_then(|checkpoint| {
-        serde_json::from_str::<TranscriptUsageCursor>(&checkpoint.cursor)
-            .ok()
-            .and_then(|cursor| cursor.bindings)
-    });
-    let last_scan_ms = scan
-        .checkpoint
-        .as_ref()
-        .and_then(|checkpoint| checkpoint.last_scan_at_ms)
-        .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
-    let since_ms = scan.history_start_ms.max(last_scan_ms);
-    let Ok(found) = observe_antigravity_database(&data_dir, &resources, since_ms, limits) else {
-        return unavailable_batch(
-            scan,
-            observing_since_ms,
-            UsageCoverageReason::SourceUnreadable,
-        );
-    };
-    let (observations, sessions, offers) = batch_evidence(scan, &found.report);
-    let coverage = if found.resume_from_ms.is_none() {
-        UsageSourceCoverage::Complete {
-            available_since_ms: Some(observing_since_ms),
-            covered_through_ms: scan.observed_at_ms,
-        }
-    } else {
-        UsageSourceCoverage::Partial {
-            available_since_ms: Some(observing_since_ms),
-            covered_through_ms: last_scan_ms,
-            reason: UsageCoverageReason::Bounded,
-        }
-    };
-    let cursor = TranscriptUsageCursor {
-        continuation: None,
-        bindings: Some(bindings),
-    };
-    UsageObservationBatch {
-        source: scan.source.key.clone(),
-        observations,
-        sessions,
-        offers,
-        file_states: Vec::new(),
-        checkpoint: UsageCheckpoint {
-            source: scan.source.key.clone(),
-            observer_version: 2,
-            cursor: serde_json::to_string(&cursor).unwrap_or_else(|_| "{}".to_owned()),
-            observing_since_ms,
-            last_scan_at_ms: Some(found.resume_from_ms.unwrap_or(scan.observed_at_ms)),
-            coverage,
+    observe_database(
+        scan,
+        fallback_root,
+        UsageParser::AntigravityDatabase,
+        ANTIGRAVITY_SUMMARIES_FILE,
+        |root, resources, since_ms| {
+            observe_antigravity_database(root, resources, since_ms, scan.history_start_ms, limits)
         },
-        resume_recommended: found.resume_from_ms.is_some(),
-    }
+    )
 }
 
 fn session_key(source_id: &UsageSourceId, relative_path: &str) -> String {

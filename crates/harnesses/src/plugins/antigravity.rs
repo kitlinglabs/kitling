@@ -3,8 +3,10 @@
 //!
 //! Both Antigravity App and Antigravity CLI stage installed plugins under
 //! `~/.gemini/config/plugins/<name>/` and share `~/.gemini/config/config.json` for enablement
-//! (`plugins.<name>.enabled`, enabled unless explicitly `false`). A plugin's manifest lives at
-//! `plugin.json`, `.antigravity-plugin/plugin.json`, or `.gemini-plugin/plugin.json`.
+//! (`plugins.<name>.enabled`, enabled unless explicitly `false`). Antigravity knows a plugin by
+//! that folder name (`agy plugin uninstall <name>` takes it), whatever its manifest calls it, so
+//! Kitling's id for it uses the folder name too. A plugin's manifest lives at `plugin.json`,
+//! `.antigravity-plugin/plugin.json`, or `.gemini-plugin/plugin.json`; only its version is read.
 //!
 //! Antigravity's `config.json` does not record a git marketplace commit Kitling can follow, so
 //! installed plugins are observed to prevent duplicate delivery rather than adopted as followed
@@ -25,7 +27,8 @@ const MANIFEST_PATHS: [&str; 3] = [
     "plugin.json",
 ];
 
-/// The marketplace part Kitling gives every Antigravity plugin id.
+/// The marketplace part Kitling gives every Antigravity plugin id. Antigravity has no
+/// marketplaces: this never reaches `agy`.
 pub(super) const MARKETPLACE: &str = "antigravity-plugins";
 
 pub(super) fn read(plugins: &HarnessPlugins, _projects: &[Project]) -> Option<PluginRecords> {
@@ -52,11 +55,10 @@ pub(super) fn read(plugins: &HarnessPlugins, _projects: &[Project]) -> Option<Pl
         let Some(folder_name) = folder.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let (manifest_name, version) = manifest_metadata(&folder);
-        let name = manifest_name.unwrap_or_else(|| folder_name.to_owned());
-        let on = plugin_enabled(config.as_ref(), &name, folder_name);
+        let on = plugin_enabled(config.as_ref(), folder_name);
+        let version = manifest_version(&folder);
         let id = PluginId {
-            name,
+            name: folder_name.to_owned(),
             marketplace: MARKETPLACE.to_owned(),
         };
         user.insert(id.clone(), on);
@@ -77,7 +79,7 @@ pub(super) fn read(plugins: &HarnessPlugins, _projects: &[Project]) -> Option<Pl
     })
 }
 
-fn manifest_metadata(folder: &Path) -> (Option<String>, Option<String>) {
+fn manifest_version(folder: &Path) -> Option<String> {
     for relative in MANIFEST_PATHS {
         let Ok(Some(bytes)) = read_record(&folder.join(relative)) else {
             continue;
@@ -85,38 +87,21 @@ fn manifest_metadata(folder: &Path) -> (Option<String>, Option<String>) {
         let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let name = manifest
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned);
-        let version = manifest
+        return manifest
             .get("version")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
-        return (name, version);
     }
-    (None, None)
+    None
 }
 
-fn plugin_enabled(config: Option<&Value>, manifest_name: &str, folder_name: &str) -> bool {
-    let Some(plugins) = config
+fn plugin_enabled(config: Option<&Value>, folder_name: &str) -> bool {
+    config
         .and_then(|value| value.get("plugins"))
-        .and_then(Value::as_object)
-    else {
-        return true;
-    };
-    for key in [manifest_name, folder_name] {
-        if let Some(enabled) = plugins
-            .get(key)
-            .and_then(|entry| entry.get("enabled"))
-            .and_then(Value::as_bool)
-        {
-            return enabled;
-        }
-    }
-    true
+        .and_then(|plugins| plugins.get(folder_name))
+        .and_then(|entry| entry.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }

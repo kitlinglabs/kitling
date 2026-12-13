@@ -677,3 +677,34 @@ fn a_skill_folder_belongs_to_the_first_harness_that_reads_or_writes_it() {
         None
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_command_only_a_node_version_manager_installed_detects_its_harness() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    for folder in [
+        ".nvm/versions/node/v22.1.0/bin",
+        ".local/share/fnm/node-versions/v22.1.0/installation/bin",
+        "Library/Application Support/fnm/node-versions/v22.1.0/installation/bin",
+        "Library/pnpm",
+        ".local/share/pnpm",
+        "n/bin",
+    ] {
+        let home = TempDir::new()?;
+        let environment = HarnessEnvironment::for_home(home.path());
+        assert!(!environment.is_installed(HarnessId::ClaudeCode), "{folder}");
+
+        let command = home.path().join(folder).join("claude");
+        fs::create_dir_all(home.path().join(folder))?;
+        fs::write(&command, "#!/bin/sh\n")?;
+        fs::set_permissions(&command, fs::Permissions::from_mode(0o755))?;
+
+        assert!(environment.is_installed(HarnessId::ClaudeCode), "{folder}");
+        assert!(
+            environment.detection_watch_roots().contains(&command),
+            "{folder} is watched"
+        );
+    }
+    Ok(())
+}

@@ -27,7 +27,7 @@ use super::path_matcher::{ActivityPathMatcher, NameMatcher};
 use super::rollout_files::sort_events;
 use super::{
     ActivityConfidence, ActivityDetectionMethod, ActivityEvent, ActivityReport, ActivityResource,
-    ActivitySession,
+    ActivitySession, DatabaseScan,
 };
 use crate::fingerprint::sha256;
 
@@ -49,18 +49,12 @@ impl Default for OpenCodeLimits {
     }
 }
 
-#[derive(Debug)]
-pub struct OpenCodeScan {
-    pub report: ActivityReport,
-    pub resume_from_ms: Option<i64>,
-}
-
 pub fn observe_opencode_database(
     database: &Path,
     resources: &[ActivityResource],
     since_ms: Option<i64>,
     limits: OpenCodeLimits,
-) -> rusqlite::Result<OpenCodeScan> {
+) -> rusqlite::Result<DatabaseScan> {
     let connection = Connection::open_with_flags(
         database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -281,11 +275,11 @@ impl Scan {
         }
     }
 
-    fn finish(mut self) -> OpenCodeScan {
+    fn finish(mut self) -> DatabaseScan {
         sort_events(&mut self.events);
         self.sessions
             .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-        OpenCodeScan {
+        DatabaseScan {
             report: ActivityReport {
                 events: self.events,
                 sessions: self.sessions,

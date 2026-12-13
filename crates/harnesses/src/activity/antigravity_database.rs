@@ -32,7 +32,7 @@ use super::path_matcher::{ActivityPathMatcher, NameMatcher};
 use super::rollout_files::sort_events;
 use super::{
     ActivityConfidence, ActivityDetectionMethod, ActivityEvent, ActivityReport, ActivityResource,
-    ActivitySession,
+    ActivitySession, DatabaseScan,
 };
 use crate::fingerprint::sha256;
 
@@ -46,7 +46,7 @@ const MAX_CONVERSATION_ID_BYTES: usize = 128;
 pub struct AntigravityLimits {
     pub max_conversations: u32,
     pub max_steps_per_conversation: u32,
-    pub max_metadata_bytes: usize,
+    pub max_metadata_bytes: u32,
     /// How long a read waits for Antigravity to release a database lock.
     pub busy_timeout: std::time::Duration,
 }
@@ -62,25 +62,28 @@ impl Default for AntigravityLimits {
     }
 }
 
-#[derive(Debug)]
-pub struct AntigravityScan {
-    pub report: ActivityReport,
-    pub resume_from_ms: Option<i64>,
-}
-
+/// Reads the top-level conversations modified at or after `modified_since_ms` (all when
+/// `None`) and counts their completed steps from `history_start_ms` on.
+///
+/// A conversation is read whole each time it changes: a step that was running at one scan and
+/// finishes later keeps its start time, and only an event key that the ledger dedupes stops it
+/// counting twice. At most `max_conversations` conversations, the least recently modified first,
+/// are read; the rest resume from the last one read's modification time. Each conversation's
+/// newest `max_steps_per_conversation` steps are read; a longer one marks the report truncated.
 pub fn observe_antigravity_database(
     data_dir: &Path,
     resources: &[ActivityResource],
-    since_ms: Option<i64>,
+    modified_since_ms: Option<i64>,
+    history_start_ms: Option<i64>,
     limits: AntigravityLimits,
-) -> rusqlite::Result<AntigravityScan> {
+) -> rusqlite::Result<DatabaseScan> {
     let summaries_db = data_dir.join(ANTIGRAVITY_SUMMARIES_FILE);
     let connection = open_readonly(&summaries_db, limits.busy_timeout)?;
     let expected_app_data_dir = data_dir.file_name().and_then(OsStr::to_str);
-    let since = since_ms.unwrap_or(i64::MIN);
+    let modified_since = modified_since_ms.unwrap_or(i64::MIN);
 
     let mut conversations = read_top_level_summaries(&connection, expected_app_data_dir)?;
-    conversations.retain(|row| row.last_modified_ms >= since);
+    conversations.retain(|row| row.last_modified_ms >= modified_since);
     conversations.sort_by(|left, right| {
         left.last_modified_ms
             .cmp(&right.last_modified_ms)
@@ -100,20 +103,18 @@ pub fn observe_antigravity_database(
     let agents = NameMatcher::agents(resources);
     let conversations_dir = data_dir.join(CONVERSATIONS_DIR);
     let mut scan = Scan::default();
+    let steps = StepReader {
+        history_start_ms: history_start_ms.unwrap_or(i64::MIN),
+        limits,
+        paths: &paths,
+        agents: &agents,
+    };
 
     for summary in conversations {
         let fallback_start_ms = summary
             .last_user_input_ms
             .unwrap_or(summary.last_modified_ms);
-        let step_start_ms = scan_conversation_steps(
-            &conversations_dir,
-            &summary.conversation_id,
-            since,
-            limits,
-            &paths,
-            &agents,
-            &mut scan,
-        );
+        let step_start_ms = steps.scan(&conversations_dir, &summary.conversation_id, &mut scan);
         scan.sessions.push(ActivitySession {
             relative_path: format!("conversation/{}", summary.conversation_id),
             started_at_ms: step_start_ms.unwrap_or(fallback_start_ms),
@@ -188,72 +189,87 @@ fn is_safe_conversation_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn scan_conversation_steps(
-    conversations_dir: &Path,
-    conversation_id: &str,
-    since_ms: i64,
+/// How each conversation's steps are read and matched.
+struct StepReader<'a> {
+    history_start_ms: i64,
     limits: AntigravityLimits,
-    paths: &ActivityPathMatcher<'_>,
-    agents: &NameMatcher<'_>,
-    scan: &mut Scan,
-) -> Option<i64> {
-    let path = conversations_dir.join(format!("{conversation_id}.db"));
-    let Ok(metadata) = fs::symlink_metadata(&path) else {
-        return None;
-    };
-    if !metadata.file_type().is_file() {
-        return None;
+    paths: &'a ActivityPathMatcher<'a>,
+    agents: &'a NameMatcher<'a>,
+}
+
+impl StepReader<'_> {
+    /// Counts one conversation's newest completed steps; returns when its first step began.
+    fn scan(
+        &self,
+        conversations_dir: &Path,
+        conversation_id: &str,
+        scan: &mut Scan,
+    ) -> Option<i64> {
+        let path = conversations_dir.join(format!("{conversation_id}.db"));
+        let metadata = fs::symlink_metadata(&path).ok()?;
+        if !metadata.file_type().is_file() {
+            return None;
+        }
+        let connection = open_readonly(&path, self.limits.busy_timeout).ok()?;
+        scan.files_scanned += 1;
+        let mut newest = connection
+            .prepare(
+                "SELECT idx, status, metadata FROM steps
+                 WHERE metadata IS NOT NULL AND length(metadata) <= ?1
+                 ORDER BY idx DESC LIMIT ?2",
+            )
+            .ok()?;
+        let max_steps = i64::from(self.limits.max_steps_per_conversation);
+        // One row past the bound tells a conversation longer than it from one exactly as long.
+        let mut rows = newest
+            .query(params![self.limits.max_metadata_bytes, max_steps + 1])
+            .ok()?;
+        let mut read = 0_i64;
+        let mut truncated = false;
+        let mut earliest_step_ms: Option<i64> = None;
+        while let Ok(Some(row)) = rows.next() {
+            if read == max_steps {
+                truncated = true;
+                break;
+            }
+            read += 1;
+            let (Ok(idx), Ok(status), Ok(blob)) = (
+                row.get::<_, i64>(0),
+                row.get::<_, i64>(1),
+                row.get_ref(2).and_then(|value| Ok(value.as_blob()?)),
+            ) else {
+                break;
+            };
+            scan.bytes_scanned = scan.bytes_scanned.saturating_add(blob.len() as u64);
+            let Some(parsed) = parse_step_metadata(blob) else {
+                continue;
+            };
+            if let Some(ts) = parsed.timestamp_ms {
+                earliest_step_ms = Some(earliest_step_ms.map_or(ts, |current| current.min(ts)));
+            }
+            if status == STEP_STATUS_DONE {
+                self.count(conversation_id, idx, parsed, scan);
+            }
+        }
+        if truncated {
+            scan.steps_truncated = true;
+            // The first steps went unread: the session still began at the first of them.
+            earliest_step_ms = first_step_ms(&connection, self.limits).or(earliest_step_ms);
+        }
+        earliest_step_ms
     }
-    let Ok(connection) = open_readonly(&path, limits.busy_timeout) else {
-        return None;
-    };
-    let Ok(mut statement) = connection.prepare(
-        "SELECT idx, status, metadata FROM steps
-         WHERE metadata IS NOT NULL
-         ORDER BY idx LIMIT ?1",
-    ) else {
-        return None;
-    };
-    let Ok(rows) = statement.query_map(params![limits.max_steps_per_conversation], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, Vec<u8>>(2)?,
-        ))
-    }) else {
-        return None;
-    };
 
-    scan.files_scanned += 1;
-    let mut earliest_step_ms: Option<i64> = None;
-
-    for row in rows {
-        let Ok((idx, status, blob)) = row else {
-            break;
+    fn count(&self, conversation_id: &str, idx: i64, step: StepMetadata, scan: &mut Scan) {
+        let Some(observed_at_ms) = step.timestamp_ms else {
+            return;
         };
-        if blob.len() > limits.max_metadata_bytes {
-            continue;
+        if observed_at_ms < self.history_start_ms {
+            return;
         }
-        scan.bytes_scanned = scan.bytes_scanned.saturating_add(blob.len() as u64);
-        let Some(parsed) = parse_step_metadata(&blob) else {
-            continue;
-        };
-        if let Some(ts) = parsed.timestamp_ms {
-            earliest_step_ms = Some(earliest_step_ms.map_or(ts, |current| current.min(ts)));
-        }
-        if status != STEP_STATUS_DONE {
-            continue;
-        }
-        let Some(observed_at_ms) = parsed.timestamp_ms else {
-            continue;
-        };
-        if observed_at_ms < since_ms {
-            continue;
-        }
-        for tool_call in parsed.tool_calls {
+        for tool_call in step.tool_calls {
             let matched = match tool_call.name.as_str() {
                 "read_file" | "view_file" => extract_read_path(&tool_call.arguments_json)
-                    .and_then(|file_path| paths.matched_resource(&file_path))
+                    .and_then(|file_path| self.paths.matched_resource(&file_path))
                     .map(|key| {
                         (
                             key,
@@ -262,7 +278,7 @@ fn scan_conversation_steps(
                         )
                     }),
                 "invoke_subagent" => extract_subagent_type(&tool_call.arguments_json)
-                    .and_then(|name| agents.matched_resource(&name))
+                    .and_then(|name| self.agents.matched_resource(&name))
                     .map(|key| {
                         (
                             key,
@@ -282,8 +298,21 @@ fn scan_conversation_steps(
             }
         }
     }
+}
 
-    earliest_step_ms
+/// The timestamp of a conversation's first readable step.
+fn first_step_ms(connection: &Connection, limits: AntigravityLimits) -> Option<i64> {
+    connection
+        .query_row(
+            "SELECT metadata FROM steps
+             WHERE metadata IS NOT NULL AND length(metadata) <= ?1
+             ORDER BY idx LIMIT 1",
+            params![limits.max_metadata_bytes],
+            |row| Ok(parse_step_metadata(row.get_ref(0)?.as_blob()?)),
+        )
+        .ok()
+        .flatten()
+        .and_then(|step| step.timestamp_ms)
 }
 
 fn extract_read_path(arguments_json: &str) -> Option<String> {
@@ -514,6 +543,8 @@ struct Scan {
     sessions: Vec<ActivitySession>,
     files_scanned: usize,
     bytes_scanned: u64,
+    /// A conversation had more steps than one read takes.
+    steps_truncated: bool,
 }
 
 impl Scan {
@@ -537,18 +568,18 @@ impl Scan {
         }
     }
 
-    fn finish(mut self, resume_from_ms: Option<i64>) -> AntigravityScan {
+    fn finish(mut self, resume_from_ms: Option<i64>) -> DatabaseScan {
         sort_events(&mut self.events);
         self.sessions
             .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-        AntigravityScan {
+        DatabaseScan {
             report: ActivityReport {
                 events: self.events,
                 sessions: self.sessions,
                 offers: Vec::new(),
                 files_scanned: self.files_scanned.saturating_add(1),
                 bytes_scanned: self.bytes_scanned,
-                truncated: resume_from_ms.is_some(),
+                truncated: resume_from_ms.is_some() || self.steps_truncated,
                 continuation: None,
                 file_cursors: Vec::new(),
             },

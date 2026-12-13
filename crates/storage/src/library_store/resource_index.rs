@@ -17,6 +17,7 @@ use domain::{
     installation::InstallationStatus,
     resource::{ResourceKind, SourceStatus},
 };
+use engine::harness_catalog::{harness_bit, harnesses_to_mask};
 use engine::insights::activity::{
     ActivityCoverage, ActivityCoverageStatus, ActivityWindow, ResourceInsightSummary,
 };
@@ -72,7 +73,7 @@ struct HarnessCountsKey {
     exclude_global_instructions: bool,
     project_id: Option<String>,
     project_lens: ProjectLens,
-    active_harnesses_mask: Option<u32>,
+    active_harnesses: Option<ActiveHarnessesKey>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -86,7 +87,7 @@ struct TagCountsKey {
     source: Option<String>,
     project_id: Option<String>,
     project_lens: ProjectLens,
-    active_harnesses_mask: Option<u32>,
+    active_harnesses: Option<ActiveHarnessesKey>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,7 +109,7 @@ struct FilterKey {
     source: Option<String>,
     project_id: Option<String>,
     project_lens: ProjectLens,
-    active_harnesses_mask: Option<u32>,
+    active_harnesses: Option<ActiveHarnessesKey>,
 }
 
 struct PageCounts {
@@ -136,19 +137,34 @@ fn read_generation(store: &LibraryStore) -> Result<(i64, i64), LibraryError> {
         .context("read library read-model generation")
 }
 
-fn harnesses_mask(harnesses: &[HarnessId]) -> u32 {
-    harnesses.iter().fold(0u32, |mask, harness| {
-        HarnessId::BUILT_IN
+/// The active harnesses a cached read was made for: the built-in ones as their canonical mask
+/// ([`harnesses_to_mask`]), and the custom ones, which have no bit, sorted.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct ActiveHarnessesKey {
+    built_in: u16,
+    custom: Vec<HarnessId>,
+}
+
+impl ActiveHarnessesKey {
+    fn of(harnesses: &[HarnessId]) -> Self {
+        let mut custom: Vec<HarnessId> = harnesses
             .iter()
-            .position(|candidate| candidate == harness)
-            .map_or(mask, |index| mask | (1u32 << index))
-    })
+            .copied()
+            .filter(|harness| harness_bit(*harness).is_none())
+            .collect();
+        custom.sort_unstable();
+        custom.dedup();
+        Self {
+            built_in: harnesses_to_mask(harnesses.iter().copied()),
+            custom,
+        }
+    }
 }
 
 struct ResourcePageQuery<'a> {
     request: &'a ResourcePageRequest,
     active_harnesses: Option<&'a [HarnessId]>,
-    active_harnesses_mask: Option<u32>,
+    active_harnesses_key: Option<ActiveHarnessesKey>,
     harness_inactive: bool,
     search_query: Option<String>,
     kind_wire: Option<&'static str>,
@@ -174,7 +190,7 @@ impl<'a> ResourcePageQuery<'a> {
         Self {
             request,
             active_harnesses,
-            active_harnesses_mask: active_harnesses.map(harnesses_mask),
+            active_harnesses_key: active_harnesses.map(ActiveHarnessesKey::of),
             harness_inactive,
             search_query: fts_query(&request.query),
             kind_wire: request.kind.map(ResourceKind::wire_value),
@@ -205,7 +221,7 @@ impl<'a> ResourcePageQuery<'a> {
             source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
-            active_harnesses_mask: self.active_harnesses_mask,
+            active_harnesses: self.active_harnesses_key.clone(),
         }
     }
 
@@ -532,7 +548,7 @@ impl<'a> ResourcePageQuery<'a> {
             exclude_global_instructions: self.exclude_global_instructions,
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
-            active_harnesses_mask: self.active_harnesses_mask,
+            active_harnesses: self.active_harnesses_key.clone(),
         };
         let harness_counts = if let Some(counts) = store.page_cache.harness_counts.get(&harness_key)
         {
@@ -558,7 +574,7 @@ impl<'a> ResourcePageQuery<'a> {
             source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
-            active_harnesses_mask: self.active_harnesses_mask,
+            active_harnesses: self.active_harnesses_key.clone(),
         };
         let cached_tags = if let Some(counts) = store.page_cache.tag_counts.get(&tag_key) {
             counts.clone()
@@ -1463,6 +1479,31 @@ mod tests {
         assert_eq!(second.entries[0].name, "Beta");
         assert_eq!(first.entries[0].insights.load_count, 1);
         assert_eq!(second.entries[0].insights.load_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn counts_follow_which_custom_harnesses_are_active() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempdir()?;
+        let alpha = ResourceAuthoring::default()
+            .create_resource(root.path(), skill_input("Alpha", "# Alpha"))?;
+        let mut store = LibraryStore::open(root.path())?;
+        store.connection.execute(
+            "INSERT INTO native_sources (resource_id, id, harness, scope, status, real_path)
+             VALUES (?1, 'source-1', 'custom:writer', 'user', 'in-sync', '/tmp/alpha')",
+            [alpha.id.as_str()],
+        )?;
+        let writer = HarnessId::Custom(domain::harness::HarnessKey::new("custom:writer")?);
+        let reviewer = HarnessId::Custom(domain::harness::HarnessKey::new("custom:reviewer")?);
+        let request = ResourcePageRequest {
+            harness: Some(writer),
+            ..ResourcePageRequest::new(0, 10, "", None)
+        };
+
+        let active = store.indexed_resource_page(&request, Some(&[writer]))?;
+        let inactive = store.indexed_resource_page(&request, Some(&[reviewer]))?;
+
+        assert_eq!((active.total_count, inactive.total_count), (1, 0));
         Ok(())
     }
 

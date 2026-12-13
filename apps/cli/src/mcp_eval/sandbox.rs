@@ -17,7 +17,7 @@ use engine::mutations::LibraryMutation;
 use engine::operation::Actor;
 use eval_runner::mcp::McpServer;
 use harnesses::configuration::HarnessConfiguration;
-use harnesses::inventory::HarnessEnvironment;
+use harnesses::inventory::{HarnessEnvironment, detect_commands};
 use protocol::request::{Request, RequestEnvelope};
 use protocol::response::Response;
 use runtime::host::{Host, LaneDriver};
@@ -339,6 +339,8 @@ fn run_step(sandbox: &Sandbox, step: &SeedStep) -> Result<(), SandboxError> {
     Ok(())
 }
 
+/// Stubs the `[detect]` commands of every harness whose primary config folder the seed made,
+/// so strict install detection counts it installed.
 fn install_harness_stubs_for_home(home: &Path) -> Result<(), SandboxError> {
     let io = |action, path: &Path| {
         let path = path.to_path_buf();
@@ -348,31 +350,20 @@ fn install_harness_stubs_for_home(home: &Path) -> Result<(), SandboxError> {
             source,
         }
     };
-    for (dir, command) in [
-        (".claude", "claude"),
-        (".codex", "codex"),
-        (".cursor", "cursor-agent"),
-        (".config/opencode", "opencode"),
-        (".dsh", "dsh"),
-        (".pi/agent", "pi"),
-        (".omp/agent", "omp"),
-        (".gemini", "gemini"),
-        (".copilot", "copilot"),
-        (".cline", "cline"),
-        (".kiro", "kiro-cli"),
-        (".config/amp", "amp"),
-    ] {
-        if home.join(dir).is_dir() {
-            let bin = home.join(".local/bin").join(command);
-            if let Some(parent) = bin.parent() {
-                std::fs::create_dir_all(parent).map_err(io("make", parent))?;
-            }
-            std::fs::write(&bin, "#!/bin/sh\n").map_err(io("write", &bin))?;
+    let bin = home.join(".local/bin");
+    for (configuration, commands) in detect_commands(&HarnessEnvironment::for_home(home)) {
+        if !configuration.is_dir() {
+            continue;
+        }
+        std::fs::create_dir_all(&bin).map_err(io("make", &bin))?;
+        for command in commands {
+            let stub = bin.join(command);
+            std::fs::write(&stub, "#!/bin/sh\n").map_err(io("write", &stub))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-                    .map_err(io("chmod", &bin))?;
+                std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+                    .map_err(io("chmod", &stub))?;
             }
         }
     }

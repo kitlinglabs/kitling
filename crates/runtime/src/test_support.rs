@@ -1,8 +1,9 @@
 //! Helpers shared by the runtime's unit tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
+use harnesses::configuration::HarnessConfiguration;
+use harnesses::inventory::{HarnessEnvironment, detect_commands};
 use storage::library_location::resolve_library_location;
 use tempfile::TempDir;
 
@@ -17,58 +18,40 @@ pub struct TestLibrary {
     pub library: PathBuf,
 }
 
-/// Installs a stub executable under `home/.local/bin` for the built-in harness whose primary
-/// config directory is `harness_dir`, so strict install detection recognizes it in hermetic tests.
-pub fn install_test_harness_stub(home: &std::path::Path, harness_dir: &str) -> TestResult {
-    let command = match harness_dir.trim_matches('/') {
-        ".claude" => Some("claude"),
-        ".codex" => Some("codex"),
-        ".cursor" => Some("cursor-agent"),
-        ".config/opencode" => Some("opencode"),
-        ".dsh" => Some("dsh"),
-        ".pi/agent" => Some("pi"),
-        ".omp/agent" => Some("omp"),
-        ".gemini" => Some("gemini"),
-        ".copilot" => Some("copilot"),
-        ".cline" => Some("cline"),
-        ".kiro" => Some("kiro-cli"),
-        ".config/amp" => Some("amp"),
-        _ => None,
-    };
-    if let Some(command) = command {
-        let bin = home.join(".local/bin").join(command);
-        if let Some(parent) = bin.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&bin, "#!/bin/sh\n")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
+/// Installs stub executables under `home/.local/bin` for the `[detect]` commands of the
+/// harness whose primary config directory is `harness_dir`, so strict install detection
+/// recognizes it in hermetic tests.
+pub fn install_test_harness_stub(home: &Path, harness_dir: &str) -> TestResult {
+    let root = home.join(harness_dir.trim_matches('/'));
+    for (configuration, commands) in detect_commands(&HarnessEnvironment::for_home(home)) {
+        if configuration == root {
+            install_command_stubs(home, commands)?;
         }
     }
     Ok(())
 }
 
-/// Installs stub executables under `home/.local/bin` for every built-in harness whose primary
-/// config directory already exists under `home`.
-pub fn install_test_harness_stubs_for_home(home: &std::path::Path) -> TestResult {
-    for harness_dir in [
-        ".claude",
-        ".codex",
-        ".cursor",
-        ".config/opencode",
-        ".dsh",
-        ".pi/agent",
-        ".omp/agent",
-        ".gemini",
-        ".copilot",
-        ".cline",
-        ".kiro",
-        ".config/amp",
-    ] {
-        if home.join(harness_dir).is_dir() {
-            install_test_harness_stub(home, harness_dir)?;
+/// Installs stub executables under `home/.local/bin` for every harness whose primary config
+/// directory already exists under `home`.
+pub fn install_test_harness_stubs_for_home(home: &Path) -> TestResult {
+    for (configuration, commands) in detect_commands(&HarnessEnvironment::for_home(home)) {
+        if configuration.is_dir() {
+            install_command_stubs(home, commands)?;
+        }
+    }
+    Ok(())
+}
+
+fn install_command_stubs(home: &Path, commands: &[String]) -> TestResult {
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin)?;
+    for command in commands {
+        let stub = bin.join(command);
+        std::fs::write(&stub, "#!/bin/sh\n")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))?;
         }
     }
     Ok(())

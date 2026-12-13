@@ -309,22 +309,13 @@ fn install_harness_stub(home: &Path, command: &str) {
 /// built-in harness whose primary config folder already exists under `home`.
 fn installed_home_environment(home: impl AsRef<Path>) -> HarnessEnvironment {
     let home = home.as_ref();
-    for (dir, command) in [
-        (".claude", "claude"),
-        (".codex", "codex"),
-        (".cursor", "cursor-agent"),
-        (".config/opencode", "opencode"),
-        (".dsh", "dsh"),
-        (".pi/agent", "pi"),
-        (".omp/agent", "omp"),
-        (".gemini", "gemini"),
-        (".copilot", "copilot"),
-        (".cline", "cline"),
-        (".kiro", "kiro-cli"),
-        (".config/amp", "amp"),
-    ] {
-        if home.join(dir).is_dir() {
-            install_harness_stub(home, command);
+    for (configuration, commands) in
+        harnesses::inventory::detect_commands(&HarnessEnvironment::for_home(home))
+    {
+        if configuration.is_dir() {
+            for command in commands {
+                install_harness_stub(home, command);
+            }
         }
     }
     HarnessEnvironment::for_home(home)

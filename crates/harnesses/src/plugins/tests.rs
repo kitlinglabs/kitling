@@ -1927,10 +1927,11 @@ fn antigravity_plugins_respect_config_json_enablement_and_fail_closed() -> TestR
         &enabled_plugin.join("agents/auditor.md"),
         "---\nname: auditor\ndescription: Audits code\n---\n\nAudit everything.\n",
     )?;
+    // Antigravity knows a plugin by its folder's name, whatever its manifest calls it.
     let disabled_plugin = fixture.home.join(".gemini/config/plugins/off-pack");
     write(
         &disabled_plugin.join("plugin.json"),
-        r#"{"name": "off-pack", "version": "0.1.0"}"#,
+        r#"{"name": "Off Pack", "version": "0.1.0"}"#,
     )?;
     write(&disabled_plugin.join("skills/hidden-skill/SKILL.md"), SKILL)?;
     write(

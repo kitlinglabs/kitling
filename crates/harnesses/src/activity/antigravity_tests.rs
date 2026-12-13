@@ -233,6 +233,7 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
         &fixture.data_dir,
         &resources,
         None,
+        None,
         AntigravityLimits::default(),
     )
     .unwrap_or_else(|error| panic!("scan: {error}"));
@@ -301,7 +302,7 @@ fn antigravity_database_bounds_conversations_and_resumes_from_last_modified() {
         max_conversations: 1,
         ..AntigravityLimits::default()
     };
-    let first = observe_antigravity_database(&fixture.data_dir, &[], None, limits)
+    let first = observe_antigravity_database(&fixture.data_dir, &[], None, None, limits)
         .unwrap_or_else(|error| panic!("first scan: {error}"));
     assert!(first.report.truncated);
     assert!(first.resume_from_ms.is_some());
@@ -315,6 +316,7 @@ fn antigravity_database_bounds_conversations_and_resumes_from_last_modified() {
         &fixture.data_dir,
         &[],
         first.resume_from_ms.map(|ms| ms + 1),
+        None,
         limits,
     )
     .unwrap_or_else(|error| panic!("second scan: {error}"));
@@ -325,4 +327,186 @@ fn antigravity_database_bounds_conversations_and_resumes_from_last_modified() {
         second.report.sessions[0].relative_path,
         "conversation/conv-2"
     );
+}
+
+const REVIEW_SKILL_DIR: &str = "/Users/test/.gemini/config/skills/review";
+
+/// Step metadata of a completed-or-not `read_file` call on the review Skill's `SKILL.md`.
+fn review_read(call_id: &str, seconds: u64) -> Vec<u8> {
+    encode_metadata(
+        seconds,
+        0,
+        Some((
+            call_id,
+            "read_file",
+            &json!({ "Path": format!("{REVIEW_SKILL_DIR}/SKILL.md") }),
+        )),
+    )
+}
+
+fn observed_times(scan: &DatabaseScan) -> Vec<(&str, i64)> {
+    scan.report
+        .events
+        .iter()
+        .map(|event| (event.resource_key.as_str(), event.observed_at_ms))
+        .collect()
+}
+
+/// Seconds of `2026-12-07 03:50:30 UTC`, when the steps below start.
+const STEP_SECONDS: u64 = 1_796_615_430;
+
+#[test]
+fn a_step_that_finishes_after_a_scan_is_counted_by_the_next_scan() {
+    let fixture = Fixture::new("antigravity");
+    let resources = vec![skill("skill:review", Path::new(REVIEW_SKILL_DIR))];
+    fixture.summary(
+        "conv-1",
+        "",
+        0,
+        "2026-12-07 03:50:40.000000+00:00",
+        "2026-12-07 03:50:30.000000+00:00",
+        "antigravity",
+    );
+    let conversation = fixture.conversation("conv-1");
+    // Still running (any status but done) when the first scan reads it.
+    insert_step(&conversation, 0, 7, &review_read("call_1", STEP_SECONDS));
+    let first = observe_antigravity_database(
+        &fixture.data_dir,
+        &resources,
+        None,
+        None,
+        AntigravityLimits::default(),
+    )
+    .unwrap_or_else(|error| panic!("first scan: {error}"));
+    assert_eq!(observed_times(&first), []);
+
+    // It finishes after the first scan; the step keeps its start time.
+    conversation
+        .execute("UPDATE steps SET status = 3 WHERE idx = 0", [])
+        .unwrap_or_else(|error| panic!("finish step: {error}"));
+    fixture
+        .summaries
+        .execute(
+            "UPDATE conversation_summaries SET last_modified_time = ?1",
+            params!["2026-12-07 03:51:00.000000+00:00"],
+        )
+        .unwrap_or_else(|error| panic!("touch summary: {error}"));
+    let first_scan_ms = 1_796_615_450_000;
+    let second = observe_antigravity_database(
+        &fixture.data_dir,
+        &resources,
+        Some(first_scan_ms),
+        None,
+        AntigravityLimits::default(),
+    )
+    .unwrap_or_else(|error| panic!("second scan: {error}"));
+
+    assert_eq!(
+        observed_times(&second),
+        [("skill:review", 1_796_615_430_000)]
+    );
+}
+
+#[test]
+fn a_resumed_scan_counts_steps_older_than_where_it_resumes() {
+    let fixture = Fixture::new("antigravity");
+    let resources = vec![skill("skill:review", Path::new(REVIEW_SKILL_DIR))];
+    for (id, modified) in [
+        ("conv-1", "2026-12-07 03:51:00.000000+00:00"),
+        ("conv-2", "2026-12-07 03:52:00.000000+00:00"),
+        ("conv-3", "2026-12-07 03:53:00.000000+00:00"),
+    ] {
+        fixture.summary(id, "", 0, modified, modified, "antigravity");
+    }
+    // The last conversation began before the first scan stopped, at 03:52.
+    let conversation = fixture.conversation("conv-3");
+    insert_step(&conversation, 0, 3, &review_read("call_1", STEP_SECONDS));
+    let limits = AntigravityLimits {
+        max_conversations: 2,
+        ..AntigravityLimits::default()
+    };
+
+    let first = observe_antigravity_database(&fixture.data_dir, &resources, None, None, limits)
+        .unwrap_or_else(|error| panic!("first scan: {error}"));
+    assert_eq!(first.resume_from_ms, Some(1_796_615_520_000));
+    assert_eq!(observed_times(&first), []);
+    let second = observe_antigravity_database(
+        &fixture.data_dir,
+        &resources,
+        first.resume_from_ms,
+        None,
+        limits,
+    )
+    .unwrap_or_else(|error| panic!("second scan: {error}"));
+
+    assert_eq!(second.resume_from_ms, None);
+    assert_eq!(
+        observed_times(&second),
+        [("skill:review", 1_796_615_430_000)]
+    );
+}
+
+#[test]
+fn steps_before_the_history_start_are_not_counted() {
+    let fixture = Fixture::new("antigravity");
+    let resources = vec![skill("skill:review", Path::new(REVIEW_SKILL_DIR))];
+    let modified = "2026-12-07 03:51:00.000000+00:00";
+    fixture.summary("conv-1", "", 0, modified, modified, "antigravity");
+    let conversation = fixture.conversation("conv-1");
+    insert_step(&conversation, 0, 3, &review_read("call_1", STEP_SECONDS));
+    insert_step(
+        &conversation,
+        1,
+        3,
+        &review_read("call_2", STEP_SECONDS + 10),
+    );
+
+    let scan = observe_antigravity_database(
+        &fixture.data_dir,
+        &resources,
+        None,
+        Some(1_796_615_435_000),
+        AntigravityLimits::default(),
+    )
+    .unwrap_or_else(|error| panic!("scan: {error}"));
+
+    assert_eq!(observed_times(&scan), [("skill:review", 1_796_615_440_000)]);
+}
+
+#[test]
+fn a_long_conversation_reads_its_newest_steps_and_reports_the_rest_unread() {
+    let fixture = Fixture::new("antigravity");
+    let resources = vec![skill("skill:review", Path::new(REVIEW_SKILL_DIR))];
+    let modified = "2026-12-07 03:51:00.000000+00:00";
+    fixture.summary("conv-1", "", 0, modified, modified, "antigravity");
+    let conversation = fixture.conversation("conv-1");
+    for idx in 0..3_u64 {
+        let idx_value = i64::try_from(idx).unwrap_or_else(|error| panic!("idx: {error}"));
+        insert_step(
+            &conversation,
+            idx_value,
+            3,
+            &review_read(&format!("call_{idx}"), STEP_SECONDS + idx),
+        );
+    }
+    let limits = AntigravityLimits {
+        max_steps_per_conversation: 2,
+        ..AntigravityLimits::default()
+    };
+
+    let scan = observe_antigravity_database(&fixture.data_dir, &resources, None, None, limits)
+        .unwrap_or_else(|error| panic!("scan: {error}"));
+
+    assert_eq!(
+        observed_times(&scan),
+        [
+            ("skill:review", 1_796_615_431_000),
+            ("skill:review", 1_796_615_432_000),
+        ]
+    );
+    assert!(scan.report.truncated);
+    // Reading again from a later time would read the same steps: nothing to resume.
+    assert_eq!(scan.resume_from_ms, None);
+    // The session still starts at its first step.
+    assert_eq!(scan.report.sessions[0].started_at_ms, 1_796_615_430_000);
 }

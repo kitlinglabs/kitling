@@ -54,19 +54,45 @@ const fn program(harness: HarnessId) -> Option<&'static str> {
     }
 }
 
-/// The command a harness uninstalls a user-scope plugin with, and its arguments before and
-/// after the plugin id; `None` for a harness Kitling runs no command for.
-const fn uninstall_command(
-    harness: HarnessId,
-) -> Option<(
-    &'static str,
-    &'static [&'static str],
-    &'static [&'static str],
-)> {
+/// How a harness's command names the plugin it uninstalls.
+#[derive(Clone, Copy)]
+enum PluginArgument {
+    /// The whole `name@marketplace` id.
+    Id,
+    /// Only the name before `@`: the harness has no marketplaces (Antigravity knows a plugin by
+    /// its folder's name).
+    Name,
+}
+
+/// The command a harness uninstalls a user-scope plugin with.
+struct UninstallCommand {
+    program: &'static str,
+    before: &'static [&'static str],
+    plugin: PluginArgument,
+    after: &'static [&'static str],
+}
+
+/// `harness`'s uninstall command; `None` for a harness Kitling runs no command for.
+const fn uninstall_command(harness: HarnessId) -> Option<UninstallCommand> {
     match harness {
-        HarnessId::ClaudeCode => Some(("claude", &["plugin", "uninstall"], &["--scope", "user"])),
-        HarnessId::Codex => Some(("codex", &["plugin", "remove"], &[])),
-        HarnessId::Antigravity => Some(("agy", &["plugin", "uninstall"], &[])),
+        HarnessId::ClaudeCode => Some(UninstallCommand {
+            program: "claude",
+            before: &["plugin", "uninstall"],
+            plugin: PluginArgument::Id,
+            after: &["--scope", "user"],
+        }),
+        HarnessId::Codex => Some(UninstallCommand {
+            program: "codex",
+            before: &["plugin", "remove"],
+            plugin: PluginArgument::Id,
+            after: &[],
+        }),
+        HarnessId::Antigravity => Some(UninstallCommand {
+            program: "agy",
+            before: &["plugin", "uninstall"],
+            plugin: PluginArgument::Name,
+            after: &[],
+        }),
         _ => None,
     }
 }
@@ -120,10 +146,8 @@ pub const fn can_switch_plugin_skills(harness: HarnessId) -> bool {
     )
 }
 
-/// `harness`'s command, looked for on `PATH` and in its usual folders.
-///
-/// After `PATH` come where installers put it under `home` (`~/.local/bin`, `~/.claude/local`,
-/// `~/.bun/bin`), then Homebrew's folders: an app started from the Dock has a short `PATH`.
+/// `harness`'s command, looked for on `PATH` and in the folders
+/// [`harnesses::command_path::find_command`] searches.
 #[must_use]
 pub fn find_command(
     harness: HarnessId,
@@ -136,8 +160,9 @@ pub fn find_command(
 
 /// Uninstalls the user-scope plugin `id` from `harness` with the harness's own command.
 ///
-/// That is `claude plugin uninstall <id> --scope user`, or `codex plugin remove <id>`, run
-/// directly (no shell) with `command` the program found. Waits for it to finish.
+/// That is `claude plugin uninstall <id> --scope user`, `codex plugin remove <id>`, or
+/// `agy plugin uninstall <name>` (the id's name alone), run directly (no shell) with `command`
+/// the program found. Waits for it to finish.
 ///
 /// # Errors
 ///
@@ -148,7 +173,7 @@ pub fn uninstall_plugin(
     id: &str,
     command: Option<&Path>,
 ) -> Result<(), HarnessCommandError> {
-    let Some((name, before, after)) = uninstall_command(harness) else {
+    let Some(uninstall) = uninstall_command(harness) else {
         return Err(HarnessCommandError::Unsupported(
             harnesses::spec::display_name(harness).to_owned(),
         ));
@@ -158,9 +183,16 @@ pub fn uninstall_plugin(
             id,
         )));
     }
-    let command = command.ok_or(HarnessCommandError::NotFound(name))?;
+    let command = command.ok_or(HarnessCommandError::NotFound(uninstall.program))?;
+    let plugin = match uninstall.plugin {
+        PluginArgument::Id => id,
+        PluginArgument::Name => id.split_once('@').map_or(id, |(name, _)| name),
+    };
     let output = crate::process::run_with_deadline(
-        Command::new(command).args(before).arg(id).args(after),
+        Command::new(command)
+            .args(uninstall.before)
+            .arg(plugin)
+            .args(uninstall.after),
         UNINSTALL_TIMEOUT,
         MAX_OUTPUT_BYTES,
     )
@@ -168,7 +200,10 @@ pub fn uninstall_plugin(
     if output.status.success() {
         return Ok(());
     }
-    Err(HarnessCommandError::Failed(first_line(&output, name)))
+    Err(HarnessCommandError::Failed(first_line(
+        &output,
+        uninstall.program,
+    )))
 }
 
 /// What a command that failed said: the first line of its stderr, else of its stdout, made
@@ -433,6 +468,12 @@ mod tests {
                 HarnessId::Codex,
                 "codex",
                 "plugin remove rust-skills@rust-skills",
+            ),
+            // Antigravity has no marketplaces: it uninstalls a plugin by its folder's name.
+            (
+                HarnessId::Antigravity,
+                "agy",
+                "plugin uninstall rust-skills",
             ),
         ] {
             let folder = tempfile::tempdir()?;

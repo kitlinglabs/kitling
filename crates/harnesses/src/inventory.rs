@@ -24,10 +24,20 @@ pub fn supported_harnesses() -> Vec<HarnessId> {
     HarnessRegistry::current().harnesses().collect()
 }
 
-/// Executable names declared under `[detect]` for `harness`.
+/// Each harness's primary configuration folder, with the executables its `[detect]` names.
+///
+/// Hermetic sandboxes stub those commands for the harnesses whose folders they set up, so
+/// strict install detection counts them installed.
 #[must_use]
-pub fn detect_commands(harness: HarnessId) -> Vec<String> {
-    spec(harness).detect.commands.clone()
+pub fn detect_commands(environment: &HarnessEnvironment) -> Vec<(PathBuf, &'static [String])> {
+    supported_harnesses()
+        .into_iter()
+        .filter_map(|harness| {
+            let spec = spec(harness);
+            spec.configuration_root(environment)
+                .map(|root| (root.to_path_buf(), spec.detect.commands.as_slice()))
+        })
+        .collect()
 }
 
 /// Resolved native configuration locations for the current process.
@@ -319,17 +329,23 @@ impl HarnessEnvironment {
         }
     }
 
+    /// Where `command` may appear, and the version managers' version folders, which gain an
+    /// entry when a Node version is installed.
     pub(crate) fn command_watch_paths(&self, command: &str) -> Vec<PathBuf> {
         let path = self
             .uses_system_roots()
             .then(|| env::var_os("PATH"))
             .flatten();
-        crate::command_path::candidate_paths(
+        let mut paths = crate::command_path::candidate_paths(
             command,
             path.as_deref(),
             self.home_dir.as_deref(),
             self.uses_system_roots(),
-        )
+        );
+        if let Some(home) = self.home_dir.as_deref() {
+            paths.extend(crate::command_path::node_version_folders(home));
+        }
+        paths
     }
 
     pub(crate) fn app_watch_paths(&self, app_bundle: &str) -> Vec<PathBuf> {

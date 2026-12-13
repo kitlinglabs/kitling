@@ -1,24 +1,92 @@
 //! Where a harness's command is installed. Only stats files; never runs one.
 
-use std::ffi::OsStr;
+use std::cmp::Ordering;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// Folders where harness installers and version managers place user executables under `home`.
+/// Folders under `home` where harness installers, package managers and version managers place
+/// user executables: installers' own folders, version-manager shims, pnpm's global folder (its
+/// macOS, then Linux default), the `n` folder `n-install` creates, and fnm's default Node
+/// version (its Linux/XDG, then macOS default).
+const USER_BIN_FOLDERS: [&str; 14] = [
+    ".local/bin",
+    ".claude/local",
+    ".bun/bin",
+    ".opencode/bin",
+    ".volta/bin",
+    ".local/share/mise/shims",
+    ".asdf/shims",
+    ".npm-global/bin",
+    ".cargo/bin",
+    "Library/pnpm",
+    ".local/share/pnpm",
+    "n/bin",
+    ".local/share/fnm/aliases/default/bin",
+    "Library/Application Support/fnm/aliases/default/bin",
+];
+
+/// Folders under `home` where a Node version manager keeps one folder per installed version,
+/// and each version's executables folder within it: nvm, then fnm's Linux/XDG and macOS
+/// defaults.
+const NODE_VERSION_FOLDERS: [(&str, &str); 3] = [
+    (".nvm/versions/node", "bin"),
+    (".local/share/fnm/node-versions", "installation/bin"),
+    (
+        "Library/Application Support/fnm/node-versions",
+        "installation/bin",
+    ),
+];
+
+/// Folders where harness installers and version managers place user executables under `home`,
+/// each installed Node version's newest first.
 pub(crate) fn user_bin_folders(home: &Path) -> Vec<PathBuf> {
-    [
-        ".local/bin",
-        ".claude/local",
-        ".bun/bin",
-        ".opencode/bin",
-        ".volta/bin",
-        ".local/share/mise/shims",
-        ".asdf/shims",
-        ".npm-global/bin",
-        ".cargo/bin",
-    ]
-    .into_iter()
-    .map(|relative| home.join(relative))
-    .collect()
+    let mut folders: Vec<PathBuf> = USER_BIN_FOLDERS
+        .into_iter()
+        .map(|relative| home.join(relative))
+        .collect();
+    for (versions, bin) in NODE_VERSION_FOLDERS {
+        folders.extend(node_version_bin_folders(&home.join(versions), bin));
+    }
+    folders
+}
+
+/// The folders under `home` that gain an entry when a version manager installs a Node version.
+pub(crate) fn node_version_folders(home: &Path) -> Vec<PathBuf> {
+    NODE_VERSION_FOLDERS
+        .into_iter()
+        .map(|(versions, _)| home.join(versions))
+        .collect()
+}
+
+/// `bin` inside each version folder below `versions`, highest version first. Lists the folder;
+/// reads nothing inside it.
+fn node_version_bin_folders(versions: &Path, bin: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(versions) else {
+        return Vec::new();
+    };
+    let mut names: Vec<OsString> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .filter(|name| !name.as_encoded_bytes().starts_with(b"."))
+        .collect();
+    names.sort_by(|left, right| newest_version_first(left, right));
+    names
+        .into_iter()
+        .map(|name| versions.join(name).join(bin))
+        .collect()
+}
+
+/// Orders version folder names (`v22.1.0`) by their numeric parts, highest first; names that
+/// compare equal fall back to byte order so the order is always the same.
+fn newest_version_first(left: &OsStr, right: &OsStr) -> Ordering {
+    let parts = |name: &OsStr| {
+        name.to_string_lossy()
+            .trim_start_matches('v')
+            .split(['.', '-'])
+            .map(|part| part.parse::<u64>().ok())
+            .collect::<Vec<_>>()
+    };
+    parts(right).cmp(&parts(left)).then_with(|| left.cmp(right))
 }
 
 pub(crate) fn candidate_paths(
@@ -48,8 +116,9 @@ pub(crate) fn candidate_paths(
 /// A harness command `name`, found where harnesses install.
 ///
 /// `PATH` comes first (absolute entries only: a relative one would resolve against whatever
-/// folder the app runs in), then the folders installers use under `home` (`~/.local/bin`,
-/// `~/.claude/local`, `~/.bun/bin`, `~/.opencode/bin`, version-manager shims), then Homebrew's:
+/// folder the app runs in), then the folders installers, package managers and version managers
+/// use under `home` (`~/.local/bin`, `~/.claude/local`, `~/.bun/bin`, `~/.opencode/bin`, shims,
+/// pnpm, `n`, and each Node version nvm or fnm installed, the highest first), then Homebrew's:
 /// an app started from the Dock has a short `PATH`.
 #[must_use]
 pub fn find_command(name: &str, path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
@@ -131,6 +200,20 @@ mod tests {
             None
         );
         assert!(find_command("kitling-test-tool", Some(bin.as_os_str()), None).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn the_highest_installed_node_version_is_searched_first() -> std::io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let versions = home.path().join(".nvm/versions/node");
+        executable(&versions.join("v9.11.2/bin"), "kitling-test-tool")?;
+        let newest = executable(&versions.join("v22.1.0/bin"), "kitling-test-tool")?;
+        executable(&versions.join("v22.0.9/bin"), "kitling-test-tool")?;
+        assert_eq!(
+            find_command("kitling-test-tool", None, Some(home.path())),
+            Some(newest)
+        );
         Ok(())
     }
 }

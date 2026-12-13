@@ -258,6 +258,14 @@ pub struct ActivityOffer {
     pub resource_key: String,
 }
 
+/// What one read of a harness's SQLite session database found.
+#[derive(Debug)]
+pub struct DatabaseScan {
+    pub report: ActivityReport,
+    /// Set when the read stopped at its row bound: the time the next read resumes from.
+    pub resume_from_ms: Option<i64>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityReport {
     pub events: Vec<ActivityEvent>,
