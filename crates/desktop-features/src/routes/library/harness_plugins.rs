@@ -29,7 +29,8 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 pub(crate) const ADD_PLUGINS_TITLE: &str = "Add plugins to your other harnesses";
-const EACH_REVIEWED: &str = "Anything to decide is asked once, before any of them install.";
+const EACH_REVIEWED: &str =
+    "Adds their skills, agents, and commands and follows each source in Settings › Sources.";
 use crate::presenters::{CANCEL, TRY_AGAIN, counted};
 
 #[derive(Default)]
@@ -75,6 +76,19 @@ fn receiving(offers: &[PluginOffer]) -> Vec<HarnessId> {
     for harness in offers
         .iter()
         .flat_map(|offer| offer.missing.iter().copied())
+    {
+        if !harnesses.contains(&harness) {
+            harnesses.push(harness);
+        }
+    }
+    harnesses
+}
+
+fn declared(offers: &[PluginOffer]) -> Vec<HarnessId> {
+    let mut harnesses = Vec::new();
+    for harness in offers
+        .iter()
+        .flat_map(|offer| offer.declared_by.iter().copied())
     {
         if !harnesses.contains(&harness) {
             harnesses.push(harness);
@@ -188,20 +202,25 @@ fn add_label(count: usize) -> String {
 pub(crate) struct PluginPicker {
     offers: Vec<PluginOffer>,
     chosen: BTreeSet<String>,
-    to: Vec<HarnessId>,
+    project_name: Option<String>,
 }
 
 impl PluginPicker {
-    pub(crate) fn new(offers: Vec<PluginOffer>, to: Vec<HarnessId>) -> Self {
+    pub(crate) fn new(offers: Vec<PluginOffer>, project_name: Option<String>) -> Self {
         let chosen = offers.iter().map(PluginOffer::key).collect();
-        Self { offers, chosen, to }
+        Self {
+            offers,
+            chosen,
+            project_name,
+        }
     }
 
     pub(crate) fn title(&self) -> String {
-        if self.to.is_empty() {
+        let to = receiving(&self.offers);
+        if to.is_empty() {
             ADD_PLUGINS_TITLE.to_owned()
         } else {
-            format!("Bring your plugins to {}?", harness_names(&self.to))
+            format!("Add plugins to {}", harness_names(&to))
         }
     }
 
@@ -221,15 +240,33 @@ impl PluginPicker {
     }
 
     fn intro(&self) -> String {
-        let receiving = receiving(&self.offers);
-        if self.offers.iter().all(|offer| offer.missing == receiving) {
-            format!(
-                "Each goes to {}, after one review of anything to decide.",
-                harness_names(&receiving)
-            )
-        } else {
-            EACH_REVIEWED.to_owned()
+        let to = receiving(&self.offers);
+        if to.is_empty() {
+            return EACH_REVIEWED.to_owned();
         }
+        let from = declared(&self.offers);
+        let pronoun = if self.offers.len() == 1 {
+            "its"
+        } else {
+            "their"
+        };
+        let scope = self
+            .project_name
+            .as_deref()
+            .map_or_else(String::new, |project| {
+                format!(" to {}", visible_text(project))
+            });
+        let stay = if from.is_empty() {
+            String::new()
+        } else if from.iter().any(|harness| to.contains(harness)) {
+            " Hooks and MCP servers stay in their original harness.".to_owned()
+        } else {
+            format!(" Hooks and MCP servers stay in {}.", harness_names(&from))
+        };
+        format!(
+            "Adds {pronoun} skills, agents, and commands{scope} for {} and follows the source in Settings › Sources.{stay}",
+            harness_names(&to)
+        )
     }
 }
 
@@ -274,28 +311,40 @@ impl Focusable for PluginPickerView {
 impl Render for PluginPickerView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picker = self.picker.read(cx);
-        let mixed = receiving(&picker.offers).len() > 1
-            && picker
-                .offers
-                .iter()
-                .any(|offer| offer.missing != receiving(&picker.offers));
+        let targets = receiving(&picker.offers);
+        let mixed = targets.len() > 1 && picker.offers.iter().any(|offer| offer.missing != targets);
         let rows = picker.offers.iter().map(|offer| {
             let key = offer.key();
             let toggle = self.picker.clone();
             let toggled = key.clone();
+            let detail = offer.source_detail();
             h_flex()
                 .id(SharedString::from(format!("plugin-pick-{key}")))
                 .w_full()
-                .gap_2()
-                .items_center()
+                .gap_3()
+                .items_start()
                 .justify_between()
                 .child(
-                    Checkbox::new(SharedString::from(format!("plugin-pick-{key}-box")))
-                        .label(visible_text(&offer.plugin))
-                        .checked(picker.chosen.contains(&key))
-                        .on_click(move |_, _, cx| {
-                            toggle.update(cx, |picker, cx| picker.toggle(&toggled, cx));
-                        }),
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .gap_1()
+                        .child(
+                            Checkbox::new(SharedString::from(format!("plugin-pick-{key}-box")))
+                                .label(visible_text(&offer.plugin))
+                                .checked(picker.chosen.contains(&key))
+                                .on_click(move |_, _, cx| {
+                                    toggle.update(cx, |picker, cx| picker.toggle(&toggled, cx));
+                                }),
+                        )
+                        .child(
+                            muted_line(
+                                SharedString::from(format!("plugin-pick-{key}-source")),
+                                detail,
+                                cx,
+                            )
+                            .pl(px(22.)),
+                        ),
                 )
                 // Only when plugins go to different harnesses does each say where.
                 .when(mixed, |this| {
@@ -321,7 +370,7 @@ impl Render for PluginPickerView {
                     .aria_label("Plugins")
                     .max_h(px(320.))
                     .overflow_y_scroll()
-                    .gap_2()
+                    .gap_3()
                     .children(rows),
             )
     }
@@ -575,6 +624,7 @@ mod tests {
         PluginOffer {
             plugin: plugin.to_owned(),
             repository: "github.com/acme/tools".to_owned(),
+            declared_by: vec![HarnessId::ClaudeCode],
             missing: missing.to_vec(),
         }
     }
@@ -587,15 +637,15 @@ mod tests {
                     offer("a", &[HarnessId::Cursor]),
                     offer("b", &[HarnessId::Cursor]),
                 ],
-                vec![HarnessId::Cursor],
+                Some("ember".to_owned()),
             )
         });
         picker.update(cx, |picker, cx| {
             assert_eq!(picker.chosen().len(), 2);
-            assert_eq!(picker.title(), "Bring your plugins to Cursor?");
+            assert_eq!(picker.title(), "Add plugins to Cursor");
             assert_eq!(
                 picker.intro(),
-                "Each goes to Cursor, after one review of anything to decide."
+                "Adds their skills, agents, and commands to ember for Cursor and follows the source in Settings › Sources. Hooks and MCP servers stay in Claude Code."
             );
             let first = picker.offers[0].key();
             picker.toggle(&first, cx);

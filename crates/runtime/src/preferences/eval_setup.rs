@@ -337,7 +337,17 @@ impl EvalSetup {
         } else {
             None
         };
-        let drafting_model = EvalModel::new(fields.get("drafting_model")?).ok()?;
+        let saved_drafting_model = EvalModel::new(fields.get("drafting_model")?).ok()?;
+        // Before version 3 the drafting model was always a Claude Code model. Without Claude
+        // Code, drafting falls back to the first harness, so it takes that harness's own model.
+        let drafting_model = if drafting_harness.is_none()
+            && !harnesses.contains_key(&HarnessId::ClaudeCode)
+            && let Some(model) = harnesses.values().next()
+        {
+            model.clone()
+        } else {
+            saved_drafting_model
+        };
         let trials_at_once = TrialsAtOnce::new(fields.get("trials_at_once")?.parse().ok()?)?;
         let run_token_budget = match fields.get("run_tokens").copied()? {
             "" => None,
@@ -442,6 +452,35 @@ mod tests {
         let saved = fs::read_to_string(&path)?;
         assert!(saved.starts_with("version=2\n") && saved.contains("\neffort.codex=high"));
         assert_eq!(load_eval_setup_from(&path), Some(setup));
+        Ok(())
+    }
+
+    /// Before version 3, drafting always ran on Claude Code, so a file without Claude Code drafts
+    /// on its first harness with that harness's own model, never the leftover Claude model.
+    #[test]
+    fn an_old_file_without_claude_code_drafts_on_its_harness_model() -> io::Result<()> {
+        let temporary = tempdir()?;
+        let path = temporary.path().join("eval-setup");
+        for version in ["1", "2"] {
+            fs::write(
+                &path,
+                format!(
+                    "version={version}\nmodel.codex=gpt-5.6-luna\ndrafting_model=opus\ntrials_at_once=1\nrun_tokens=\n"
+                ),
+            )?;
+            let setup = load_eval_setup_from(&path)
+                .unwrap_or_else(|| panic!("a version {version} file loads"));
+            assert_eq!(setup.drafting_harness(), HarnessId::Codex);
+            assert_eq!(setup.drafting_model(), &model("gpt-5.6-luna"));
+            assert_eq!(setup.drafting_effort(), None);
+        }
+        fs::write(
+            &path,
+            "version=1\nmodel.claude-code=sonnet\nmodel.codex=gpt-5.6-luna\ndrafting_model=opus\ntrials_at_once=1\nrun_tokens=\n",
+        )?;
+        let with_claude = load_eval_setup_from(&path).unwrap_or_else(|| panic!("loads"));
+        assert_eq!(with_claude.drafting_harness(), HarnessId::ClaudeCode);
+        assert_eq!(with_claude.drafting_model(), &model("opus"));
         Ok(())
     }
 

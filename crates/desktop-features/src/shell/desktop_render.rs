@@ -9,12 +9,13 @@ use crate::shell::shell_state::ShellState;
 use crate::{
     actions::AddFromGit, actions::CancelEditor, actions::CheckSourcesForUpdates,
     actions::ChooseProjectFolder, actions::ClearLibraryFilters, actions::DeleteResource,
-    actions::EditResource, actions::FocusSearch, actions::ImportResource, actions::MinimizeWindow,
-    actions::NavigateBack, actions::NavigateForward, actions::NewAgent, actions::NewCommand,
-    actions::NewContext, actions::NewPrompt, actions::NewResource, actions::OfferTeamPlugins,
-    actions::OpenGlobalSearch, actions::RefreshStatus, actions::RemoveSelectedProject,
-    actions::RetrySetup, actions::ReviewProjectTrust, actions::SaveResource, actions::ToggleFps,
-    actions::ToggleSidebar, actions::ZoomWindow,
+    actions::DismissTeamPlugins, actions::EditResource, actions::FocusSearch,
+    actions::ImportResource, actions::MinimizeWindow, actions::NavigateBack,
+    actions::NavigateForward, actions::NewAgent, actions::NewCommand, actions::NewContext,
+    actions::NewPrompt, actions::NewResource, actions::OfferTeamPlugins, actions::OpenGlobalSearch,
+    actions::RefreshStatus, actions::RemoveSelectedProject, actions::RetrySetup,
+    actions::ReviewProjectTrust, actions::SaveResource, actions::ToggleFps, actions::ToggleSidebar,
+    actions::ZoomWindow,
 };
 use desktop_app::navigation::Route;
 use desktop_ui::primitives::button::{keyshortcut, sidebar_icon_button};
@@ -756,6 +757,10 @@ impl KitlingDesktop {
             .on_action(Self::on_library::<OfferTeamPlugins>(
                 cx,
                 |library, _, window, cx| library.offer_team_plugins(window, cx),
+            ))
+            .on_action(Self::on_library::<DismissTeamPlugins>(
+                cx,
+                |library, _, _, cx| library.dismiss_team_plugins(cx),
             ))
             .on_action(Self::on_library::<RemoveSelectedProject>(
                 cx,

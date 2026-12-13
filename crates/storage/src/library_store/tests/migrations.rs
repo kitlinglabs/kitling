@@ -459,6 +459,7 @@ fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
          DROP TRIGGER resource_heads_saved_copy_insert;
          DROP TRIGGER resource_heads_saved_copy_update;
          DROP TABLE saved_copy_revisions;
+         DROP TABLE project_plugin_adoptions;
          CREATE TABLE usage_session_models (
              session_key TEXT NOT NULL CHECK (length(CAST(session_key AS BLOB)) = 64),
              model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
@@ -490,6 +491,7 @@ fn a_version_32_upgrade_adds_harness_plugin_adoptions() -> TestResult {
          DROP TRIGGER resource_heads_saved_copy_insert;
          DROP TRIGGER resource_heads_saved_copy_update;
          DROP TABLE saved_copy_revisions;
+         DROP TABLE project_plugin_adoptions;
          UPDATE workspace_meta SET value = '32' WHERE key = 'schema_version';",
     )?;
 
@@ -528,6 +530,7 @@ fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
         "DROP TRIGGER resource_heads_saved_copy_insert;
          DROP TRIGGER resource_heads_saved_copy_update;
          DROP TABLE saved_copy_revisions;
+         DROP TABLE project_plugin_adoptions;
          UPDATE workspace_meta SET value = '33' WHERE key = 'schema_version';",
     )?;
 
@@ -585,7 +588,8 @@ fn a_version_34_upgrade_promotes_local_plugin_auto_declines() -> TestResult {
     let reference = schema_shape(&current_library(reference_root.path())?)?;
     let mut old = current_library(root.path())?;
     old.execute_batch(
-        "UPDATE workspace_meta SET value = '34' WHERE key = 'schema_version';
+        "DROP TABLE project_plugin_adoptions;
+         UPDATE workspace_meta SET value = '34' WHERE key = 'schema_version';
 
          INSERT INTO resources (id, name, description, kind, tags_json, file_count, source_count)
              VALUES ('local-auto', 'local-auto', 'd', 'skill', '[]', 0, 0),
@@ -648,5 +652,41 @@ fn a_version_34_upgrade_promotes_local_plugin_auto_declines() -> TestResult {
         .collect::<rusqlite::Result<_>>()?;
     assert_eq!(approved, ["local-auto", "local-updated"]);
     assert_eq!(declined, ["local-gone", "local-manual", "remote-skill"]);
+    Ok(())
+}
+
+#[test]
+fn a_version_35_upgrade_adds_project_plugin_adoptions() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    let mut old = current_library(root.path())?;
+    old.execute_batch(
+        "DROP TABLE project_plugin_adoptions;
+         UPDATE workspace_meta SET value = '35' WHERE key = 'schema_version';",
+    )?;
+
+    upgrade_library(&mut old, &root.path().join(UPGRADE_BACKUP_FILE))?;
+
+    assert_eq!(stored_version(&old)?, DATABASE_SCHEMA_VERSION.to_string());
+    assert_eq!(schema_shape(&old)?, reference);
+
+    old.execute_batch(
+        "INSERT INTO projects (id, name, path, position)
+             VALUES ('proj-1', 'one', '/tmp/one', 0);
+         INSERT INTO upstream_sources
+             (source_id, kind, kind_json, pin_commit, pin_upstream_digest, added_at_ms)
+             VALUES ('source-1', 'marketplace', '{}',
+                     '0123456789abcdef0123456789abcdef01234567', 'sha256:pin', 0);
+         INSERT INTO project_plugin_adoptions
+             (harness, plugin_id, project_id, repository, source_id, harness_commit, present)
+             VALUES ('claude-code', 'release-tools@acme', 'proj-1', 'github.com/acme/tools',
+                     'source-1', '0123456789abcdef0123456789abcdef01234567', 1);",
+    )?;
+    let source: Option<String> = old.query_row(
+        "SELECT source_id FROM project_plugin_adoptions WHERE project_id = 'proj-1'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(source.as_deref(), Some("source-1"));
     Ok(())
 }

@@ -4,6 +4,7 @@
 //! plugin declares that Kitling does not import, and why a member only partly works on its own.
 //! The `harnesses` crate parses catalogs into these.
 
+use domain::harness::HarnessId;
 use domain::trust::remote_text;
 use domain::upstream::{
     CommitId, GitReference, PluginDefinition, ProposedSource, UpstreamFile, UpstreamName,
@@ -182,13 +183,15 @@ fn join(
     }
 }
 
-/// A plugin a Project's committed Claude Code settings enable (a team plugin)./// A plugin a Project's committed Claude Code settings enable.
+/// A plugin a Project's committed harness settings (`.claude/settings.json` or
+/// `.codex/config.toml`) enable (a team plugin).
 ///
 /// Its marketplace is one the same file declares.
 /// Untrusted: whoever committed the file chose both names, so it is only ever offered
 /// for review.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TeamPlugin {
+    pub harness: HarnessId,
     pub plugin: String,
     pub repository: String,
 }

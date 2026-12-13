@@ -883,6 +883,27 @@ CREATE TABLE harness_plugin_adoptions (
 
 CREATE INDEX harness_plugin_adoptions_source_idx ON harness_plugin_adoptions (source_id);
 
+-- Project-scoped harness plugins Kitling brought into a trusted Project on its own
+-- (auto-adoption): machine-local, never authority, export, or sync. Deleting the Project removes
+-- its rows; removing the source (or every member of it) sets `source_id` to NULL, which declines
+-- that plugin for that Project so it is never brought in again.
+CREATE TABLE project_plugin_adoptions (
+    harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+    plugin_id TEXT NOT NULL CHECK (length(CAST(plugin_id AS BLOB)) BETWEEN 3 AND 257),
+    project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 128),
+    repository TEXT NOT NULL CHECK (length(CAST(repository AS BLOB)) BETWEEN 1 AND 1024),
+    source_id TEXT,
+    harness_commit TEXT
+        CHECK (harness_commit IS NULL OR length(CAST(harness_commit AS BLOB)) IN (40, 64)),
+    present INTEGER NOT NULL CHECK (present IN (0, 1)),
+    PRIMARY KEY (harness, plugin_id, project_id),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id) REFERENCES upstream_sources(source_id) ON DELETE SET NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX project_plugin_adoptions_source_idx ON project_plugin_adoptions (source_id);
+CREATE INDEX project_plugin_adoptions_project_idx ON project_plugin_adoptions (project_id);
+
 CREATE TABLE operations (
     operation_id TEXT PRIMARY KEY NOT NULL,
     kind TEXT NOT NULL,

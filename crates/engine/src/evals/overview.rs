@@ -1643,8 +1643,8 @@ mod tests {
         );
     }
 
-    /// An eval that can't be read in a skill from a source is the source's own format, not a
-    /// problem for the person; the same in their own skill needs them. Either way the head's
+    /// An eval that can't be read in a skill from a source is not the person's to fix; the
+    /// same in their own skill needs them. Either way the head's
     /// Quality and Security, read from the skill's files, still show.
     #[test]
     fn an_unreadable_eval_from_a_source_is_not_needs_you() {

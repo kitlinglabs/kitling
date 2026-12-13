@@ -173,8 +173,9 @@ fn install_commands_are_exact_or_absent() {
     assert_eq!(install_commands(&unsafe_name, &npm), None);
 }
 
-fn team(plugin: &str) -> TeamPlugin {
+fn team(harness: HarnessId, plugin: &str) -> TeamPlugin {
     TeamPlugin {
+        harness,
         plugin: plugin.into(),
         repository: "github.com/acme/tools".into(),
     }
@@ -187,17 +188,44 @@ fn team_offers_cover_the_other_active_harnesses() {
         HarnessId::Cursor,
         HarnessId::OpenCode,
     ];
-    let offers = team_offers(&[team("tools")], &active, &[]);
+    let offers = team_offers(&[team(HarnessId::ClaudeCode, "tools")], &active, &[]);
     assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].declared_by, [HarnessId::ClaudeCode]);
+    assert_eq!(offers[0].source_detail(), "acme/tools · Claude Code");
     assert_eq!(offers[0].full(), "Add to Cursor and OpenCode");
     let one = team_offers(
-        &[team("tools")],
+        &[team(HarnessId::ClaudeCode, "tools")],
         &[HarnessId::ClaudeCode, HarnessId::Cursor],
         &[],
     );
     assert_eq!(one[0].full(), "Add to Cursor");
+    let codex_declared = team_offers(
+        &[team(HarnessId::Codex, "tools")],
+        &[HarnessId::ClaudeCode, HarnessId::Codex],
+        &[],
+    );
+    assert_eq!(codex_declared.len(), 1);
+    assert_eq!(codex_declared[0].declared_by, [HarnessId::Codex]);
+    assert_eq!(codex_declared[0].full(), "Add to Claude Code");
     assert!(
-        team_offers(&[team("tools")], &[HarnessId::ClaudeCode], &[]).is_empty(),
+        team_offers(
+            &[
+                team(HarnessId::ClaudeCode, "tools"),
+                team(HarnessId::Codex, "tools"),
+            ],
+            &[HarnessId::ClaudeCode, HarnessId::Codex],
+            &[],
+        )
+        .is_empty(),
+        "declared in every active harness needs no offer"
+    );
+    assert!(
+        team_offers(
+            &[team(HarnessId::ClaudeCode, "tools")],
+            &[HarnessId::ClaudeCode],
+            &[],
+        )
+        .is_empty(),
         "a person with one harness has nowhere to add it"
     );
 }

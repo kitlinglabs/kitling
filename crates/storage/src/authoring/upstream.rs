@@ -11,8 +11,8 @@
 //! baseline digest, with a manifest that names their upstream owner.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream, manifest_for,
-    read_bundle, write_bundle_stage_with_reuse,
+    CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream, commit_metadata,
+    manifest_for, read_bundle, write_bundle_stage_with_reuse,
 };
 use super::folder_import::ImportedFolder;
 use super::fs_support::{
@@ -1220,6 +1220,49 @@ pub fn remove_upstream_source(
     };
     prune_capsules(&mut session)?;
     Ok(members)
+}
+
+/// Assigns every project-scoped member of `source_id` to `project_id`.
+///
+/// Global (user-scope) members are left untouched so assigning them never strips user-scope
+/// delivery. Returns the newly assigned Resource ids.
+pub fn assign_upstream_source_to_project(
+    data_root: &Path,
+    source_id: &UpstreamSourceId,
+    project_id: &str,
+) -> Result<Vec<ResourceId>, AuthoringError> {
+    let mut session = LibraryWriteSession::acquire(data_root)?;
+    let Some(stored) = session.store()?.upstream_source(source_id.as_str())? else {
+        return Ok(Vec::new());
+    };
+    let mut snapshot = load_for_write(&mut session, false)?;
+    let Some(project_index) = snapshot
+        .projects
+        .iter()
+        .position(|project| project.id == project_id)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut assigned = Vec::new();
+    for member in &stored.members {
+        let resource_id = member.resource_id.as_str();
+        // Only share resources that are already project-scoped; a global resource already reaches
+        // every project via user scope and assigning it to a project would remove it from user scope.
+        let already_project_scoped = snapshot
+            .projects
+            .iter()
+            .any(|project| project.includes_resource(resource_id));
+        if !already_project_scoped {
+            continue;
+        }
+        if snapshot.projects[project_index].assign_resource(resource_id.to_owned()) {
+            assigned.push(member.resource_id.clone());
+        }
+    }
+    if !assigned.is_empty() {
+        commit_metadata(&mut session, &snapshot, &RevisionOrigins::default())?;
+    }
+    Ok(assigned)
 }
 
 pub fn stop_upstream_updates(

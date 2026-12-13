@@ -290,37 +290,30 @@ pub(crate) const PLUGIN_UNAVAILABLE: &str = "Couldn't find this plugin";
 pub(crate) struct PluginOffer {
     pub(crate) plugin: String,
     pub(crate) repository: String,
+    pub(crate) declared_by: Vec<HarnessId>,
     pub(crate) missing: Vec<HarnessId>,
 }
 
 impl PluginOffer {
-    fn new(
-        team: &TeamPlugin,
-        active: &[HarnessId],
-        sources: &[UpstreamSourceStatus],
-    ) -> Option<Self> {
-        let followed = sources.iter().any(|status| {
-            matches!(
-                &status.source.kind,
-                UpstreamSourceKind::Marketplace { catalog, plugin, .. }
-                    if plugin.as_str() == team.plugin
-                        && catalog.url.identity().eq_ignore_ascii_case(&team.repository)
-            )
-        });
-        let missing: Vec<HarnessId> = active
-            .iter()
-            .copied()
-            .filter(|harness| *harness != HarnessId::ClaudeCode)
-            .collect();
-        (!followed && !missing.is_empty()).then(|| Self {
-            plugin: team.plugin.clone(),
-            repository: team.repository.clone(),
-            missing,
-        })
-    }
-
     pub(crate) fn key(&self) -> String {
         format!("offer-{}-{}", self.repository, self.plugin)
+    }
+
+    pub(crate) fn short_repository(&self) -> String {
+        let trimmed = self
+            .repository
+            .strip_prefix("github.com/")
+            .unwrap_or(self.repository.as_str());
+        visible_text(trimmed)
+    }
+
+    pub(crate) fn source_detail(&self) -> String {
+        let repo = self.short_repository();
+        if self.declared_by.is_empty() {
+            repo
+        } else {
+            format!("{repo} · {}", harness_names(&self.declared_by))
+        }
     }
 
     pub(crate) fn full(&self) -> String {
@@ -345,8 +338,45 @@ pub(crate) fn team_offers(
     active: &[HarnessId],
     sources: &[UpstreamSourceStatus],
 ) -> Vec<PluginOffer> {
-    team.iter()
-        .filter_map(|plugin| PluginOffer::new(plugin, active, sources))
+    let mut grouped: Vec<(String, String, Vec<HarnessId>)> = Vec::new();
+    for plugin in team {
+        if let Some((_, _, declared_by)) = grouped.iter_mut().find(|(repo, name, _)| {
+            name == &plugin.plugin && repo.eq_ignore_ascii_case(&plugin.repository)
+        }) {
+            if !declared_by.contains(&plugin.harness) {
+                declared_by.push(plugin.harness);
+            }
+        } else {
+            grouped.push((
+                plugin.repository.clone(),
+                plugin.plugin.clone(),
+                vec![plugin.harness],
+            ));
+        }
+    }
+    grouped
+        .into_iter()
+        .filter_map(|(repository, plugin, declared_by)| {
+            let followed = sources.iter().any(|status| {
+                matches!(
+                    &status.source.kind,
+                    UpstreamSourceKind::Marketplace { catalog, plugin: followed_plugin, .. }
+                        if followed_plugin.as_str() == plugin
+                            && catalog.url.identity().eq_ignore_ascii_case(&repository)
+                )
+            });
+            let missing: Vec<HarnessId> = active
+                .iter()
+                .copied()
+                .filter(|harness| !declared_by.contains(harness))
+                .collect();
+            (!followed && !missing.is_empty()).then_some(PluginOffer {
+                plugin,
+                repository,
+                declared_by,
+                missing,
+            })
+        })
         .collect()
 }
 

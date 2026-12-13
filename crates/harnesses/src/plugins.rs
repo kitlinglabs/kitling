@@ -278,15 +278,23 @@ struct PluginId {
     marketplace: String,
 }
 
-/// The team plugins the Project at `project` enables in its committed `.claude/settings.json`,
-/// read without following a link. `settings.local.json` is the user's own and never counts.
+/// The team plugins the Project at `project` enables in its committed `.claude/settings.json`
+/// and `.codex/config.toml`, read without following a link. `settings.local.json` is the user's
+/// own and never counts.
 #[must_use]
 pub fn team_plugins(project: &Path) -> Vec<TeamPlugin> {
-    let settings = project.join(".claude").join("settings.json");
-    read_project_record(project, &settings)
-        .ok()
-        .flatten()
-        .map_or_default(|bytes| claude::team_plugins(&bytes))
+    let mut plugins = Vec::new();
+    let claude_settings = project.join(".claude").join("settings.json");
+    if let Ok(Some(bytes)) = read_project_record(project, &claude_settings) {
+        plugins.extend(claude::team_plugins(&bytes));
+    }
+    let codex_config = project.join(".codex").join("config.toml");
+    if let Ok(Some(bytes)) = read_project_record(project, &codex_config) {
+        plugins.extend(codex::team_plugins(&bytes));
+    }
+    plugins.sort();
+    plugins.dedup();
+    plugins
 }
 
 /// The catalog of the marketplace repository `identity`, read from a harness's local clone of it.
@@ -606,6 +614,8 @@ pub fn read_plugins(
     observed.read.dedup();
     observed.user_enabled.sort();
     observed.user_enabled.dedup();
+    observed.project_enabled.sort();
+    observed.project_enabled.dedup();
     Some(PluginRead {
         state: PluginReadState { stamps, plugins },
         plugins: observed,
@@ -767,6 +777,7 @@ impl HarnessPlugins {
         paths
     }
 
+    #[allow(clippy::too_many_lines)]
     fn observe(
         &self,
         projects: &[Project],
@@ -819,6 +830,14 @@ impl HarnessPlugins {
                 })
                 .map(|(path, _)| path.clone())
                 .collect::<BTreeSet<_>>();
+            if install.unconfirmed_cache.is_none() && !enabled_projects.is_empty() {
+                let plugin_id = format!("{}@{}", install.id.name, install.id.marketplace);
+                for path in &enabled_projects {
+                    observed
+                        .project_enabled
+                        .push((self.harness, plugin_id.clone(), path.clone()));
+                }
+            }
             if !user && enabled_projects.is_empty() {
                 continue;
             }

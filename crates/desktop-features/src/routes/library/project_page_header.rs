@@ -6,9 +6,12 @@
 //! adds, so the header says once that everything in the Library works there too. A Project that
 //! adds several kinds has a tab for each; one that adds a single kind says how many instead.
 
-use crate::actions::{RefreshStatus, RemoveSelectedProject, ReviewProjectTrust};
+use crate::actions::{
+    DismissTeamPlugins, OfferTeamPlugins, RefreshStatus, RemoveSelectedProject, ReviewProjectTrust,
+};
 use crate::features::menu::more_actions_button;
 use crate::features::page_header::PageHeader;
+use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
 use crate::routes::library::library_presenters::kind_count_label;
 use crate::routes::library::library_projection::KindFilter;
 use crate::shell::project_menu::{
@@ -209,6 +212,7 @@ pub(crate) fn render_project_page_header(
     menu: SelectedProjectMenu,
     count: Option<String>,
     tabs: Option<TabBar>,
+    team_plugins: &[PluginOffer],
     cx: &App,
 ) -> AnyElement {
     let name = SharedString::from(project.name.clone());
@@ -216,6 +220,7 @@ pub(crate) fn render_project_page_header(
     let full_path = SharedString::from(project.path.clone());
     let more = more_actions_button("project-page-more", PROJECT_MORE_ACTIONS, cx)
         .dropdown_menu(move |popup, _: &mut Window, _| project_page_menu(popup, menu));
+    let project_banner = ProjectBanner::of(project);
     PageHeader::new(
         "project-page-header",
         format!("Project {}", project.name),
@@ -245,9 +250,13 @@ pub(crate) fn render_project_page_header(
     .when(project.folder.is_present(), |this| {
         this.child(muted_line("project-page-lead", PROJECT_PAGE_LEAD, cx).pt_1())
     })
-    .when_some(ProjectBanner::of(project), |this, banner| {
+    .when_some(project_banner, |this, banner| {
         this.child(render_banner(banner, project))
     })
+    .when(
+        project_banner.is_none() && !team_plugins.is_empty(),
+        |this| this.child(render_team_plugins_banner(project, team_plugins)),
+    )
     // In a row, the tabs are as wide as their labels.
     .when_some(tabs, |this, tabs| this.child(h_flex().pt_2().child(tabs)))
     .into_any_element()
@@ -309,6 +318,88 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement 
     Notice::new("project-page-banner", title)
         .when_some(body, Notice::body)
         .action(action)
+        .mt_2()
+        .into_any_element()
+}
+
+pub(crate) fn team_plugins_banner_copy(
+    project_name: &str,
+    offers: &[PluginOffer],
+) -> (String, String, String) {
+    let mut sources = Vec::new();
+    let mut targets = Vec::new();
+    let mut repos = Vec::new();
+    for offer in offers {
+        for &harness in &offer.declared_by {
+            if !sources.contains(&harness) {
+                sources.push(harness);
+            }
+        }
+        for &harness in &offer.missing {
+            if !targets.contains(&harness) {
+                targets.push(harness);
+            }
+        }
+        let repo = offer.short_repository();
+        if !repos.contains(&repo) {
+            repos.push(repo);
+        }
+    }
+    let from_text = harness_names(&sources);
+    let to_text = harness_names(&targets);
+    let title = if sources.len() == 1 {
+        if offers.len() == 1 {
+            format!("1 plugin from {from_text} isn’t in {to_text}")
+        } else {
+            format!(
+                "{} plugins from {from_text} aren’t in {to_text}",
+                offers.len()
+            )
+        }
+    } else if offers.len() == 1 {
+        format!("1 project plugin isn’t in {to_text}")
+    } else {
+        format!(
+            "{} project plugins aren’t in all your harnesses",
+            offers.len()
+        )
+    };
+    let pronoun = if offers.len() == 1 { "its" } else { "their" };
+    let repo_list = match repos.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    };
+    let body = format!(
+        "Bring {pronoun} skills, agents, and commands into {} from {repo_list}.",
+        domain::trust::visible_text(project_name)
+    );
+    let action = if targets.len() == 1 {
+        format!("Add to {to_text}")
+    } else {
+        "Add plugins".to_owned()
+    };
+    (title, body, action)
+}
+
+fn render_team_plugins_banner(project: &ProjectSummary, offers: &[PluginOffer]) -> AnyElement {
+    let (title, body, action_label) = team_plugins_banner_copy(&project.name, offers);
+    Notice::new("project-team-plugins-banner", title)
+        .body(body)
+        .action(
+            app_button("project-dismiss-team-plugins", ButtonRole::Neutral)
+                .label("Dismiss")
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(DismissTeamPlugins), cx);
+                }),
+        )
+        .action(
+            app_button("project-add-team-plugins", ButtonRole::Primary)
+                .label(action_label)
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(OfferTeamPlugins), cx);
+                }),
+        )
         .mt_2()
         .into_any_element()
 }
@@ -474,5 +565,40 @@ mod tests {
             ProjectBanner::of(&project),
             Some(ProjectBanner::UnreadableFolder)
         );
+    }
+
+    #[test]
+    fn team_plugins_banner_names_source_target_and_project() {
+        use domain::harness::HarnessId;
+        let one = [PluginOffer {
+            plugin: "swift-tools".into(),
+            repository: "github.com/acme/team-plugins".into(),
+            declared_by: vec![HarnessId::ClaudeCode],
+            missing: vec![HarnessId::Codex],
+        }];
+        let (title, body, action) = team_plugins_banner_copy("ember", &one);
+        assert_eq!(title, "1 plugin from Claude Code isn’t in Codex");
+        assert_eq!(
+            body,
+            "Bring its skills, agents, and commands into ember from acme/team-plugins."
+        );
+        assert_eq!(action, "Add to Codex");
+
+        let two = [
+            one[0].clone(),
+            PluginOffer {
+                plugin: "rust-tools".into(),
+                repository: "github.com/acme/team-plugins".into(),
+                declared_by: vec![HarnessId::Codex],
+                missing: vec![HarnessId::ClaudeCode, HarnessId::Cursor],
+            },
+        ];
+        let (title, body, action) = team_plugins_banner_copy("ember", &two);
+        assert_eq!(title, "2 project plugins aren’t in all your harnesses");
+        assert_eq!(
+            body,
+            "Bring their skills, agents, and commands into ember from acme/team-plugins."
+        );
+        assert_eq!(action, "Add plugins");
     }
 }

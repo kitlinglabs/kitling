@@ -1398,8 +1398,9 @@ fn an_update_whose_check_couldnt_finish_waits_and_says_why() {
 }
 
 /// While the eval can't be read its checks can't run, so they show but can't be turned on
-/// or off; Quality, read from the skill's files, still shows. In a skill from a source the
-/// eval is the source's own format: a quiet "Not a Kitling eval", nothing to fix.
+/// or off; Quality, read from the skill's files, still shows. In a skill from a source it is
+/// nothing for the person to fix: no alert and no "needs you", but the headline still names
+/// the reason and the reader's words stay under Details.
 #[test]
 fn an_unreadable_eval_disables_its_checks() {
     let readable = card(summary(Some(86), None, Vec::new()), true);
@@ -1426,10 +1427,18 @@ fn an_unreadable_eval_disables_its_checks() {
         Some(CHECKS_BLOCKED),
         "the same reason, whoever's eval it is"
     );
-    assert_eq!(status(&sourced), NOT_A_KITLING_EVAL);
+    assert_eq!(status(&sourced), "Eval can't be read");
     assert_eq!(status_kind(&sourced), StatusKind::Neutral);
     assert_ne!(group_of(&sourced), EvalGroup::NeedsYou);
-    assert_eq!(callout(&sourced), None);
+    assert_eq!(headline(&sourced), "The tests under evals/ can't be read.");
+    assert_eq!(
+        callout(&sourced),
+        Some(Callout {
+            alert: None,
+            actions: Vec::new(),
+            details: Some("the tests can't be read: case 2 has no prompt".to_owned()),
+        })
+    );
 }
 
 #[test]

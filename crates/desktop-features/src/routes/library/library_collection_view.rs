@@ -1279,15 +1279,19 @@ impl ResourceCollectionView {
             let count = (tabs.is_none() && !only_off && view.off_count == 0)
                 .then(|| kinds.and_then(ProjectKinds::single_kind_label))
                 .flatten();
+            let team_plugins = self
+                .library
+                .read(cx)
+                .project_team_plugin_offers(&project.id, cx);
             // While the Project auto-trusts, its page offers no review.
             if project.needs_trust && route.is_auto_trusting_project(&project.id) {
                 let shown = engine::read_models::ProjectSummary {
                     needs_trust: false,
                     ..project.clone()
                 };
-                render_project_page_header(&shown, menu, count, tabs, cx)
+                render_project_page_header(&shown, menu, count, tabs, &team_plugins, cx)
             } else {
-                render_project_page_header(project, menu, count, tabs, cx)
+                render_project_page_header(project, menu, count, tabs, &team_plugins, cx)
             }
         });
         let on_project_page = project_page.is_some();

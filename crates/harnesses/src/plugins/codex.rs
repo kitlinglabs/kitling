@@ -180,3 +180,24 @@ fn skill_rules(config: &toml::Table) -> Vec<SkillRule> {
         })
         .collect()
 }
+
+pub(super) fn team_plugins(bytes: &[u8]) -> Vec<super::TeamPlugin> {
+    let Some(config) = parse(bytes) else {
+        return Vec::new();
+    };
+    let declared = marketplaces(&config);
+    let mut plugins = enabled(&config)
+        .into_iter()
+        .filter(|(_, enabled)| *enabled)
+        .filter_map(|(id, _)| {
+            Some(super::TeamPlugin {
+                harness: domain::harness::HarnessId::Codex,
+                repository: declared.get(&id.marketplace)?.clone(),
+                plugin: id.name,
+            })
+        })
+        .collect::<Vec<_>>();
+    plugins.sort();
+    plugins.dedup();
+    plugins
+}

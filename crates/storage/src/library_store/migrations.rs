@@ -32,6 +32,7 @@ pub(super) const MIGRATIONS: &[MigrationStep] = &[
     upgrade_32_to_33,
     upgrade_33_to_34,
     upgrade_34_to_35,
+    upgrade_35_to_36,
 ];
 
 /// 31 → 32. Drops `usage_session_models` (model menus list each harness's own catalog; only
@@ -230,6 +231,31 @@ fn upgrade_34_to_35(connection: &Connection) -> Result<(), LibraryError> {
                );",
         )
         .map_err(|source| sqlite_error("upgrade the Library from version 34 to 35", source))
+}
+
+fn upgrade_35_to_36(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "CREATE TABLE project_plugin_adoptions (
+                 harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+                 plugin_id TEXT NOT NULL CHECK (length(CAST(plugin_id AS BLOB)) BETWEEN 3 AND 257),
+                 project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 128),
+                 repository TEXT NOT NULL CHECK (length(CAST(repository AS BLOB)) BETWEEN 1 AND 1024),
+                 source_id TEXT,
+                 harness_commit TEXT
+                     CHECK (harness_commit IS NULL OR length(CAST(harness_commit AS BLOB)) IN (40, 64)),
+                 present INTEGER NOT NULL CHECK (present IN (0, 1)),
+                 PRIMARY KEY (harness, plugin_id, project_id),
+                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                 FOREIGN KEY (source_id) REFERENCES upstream_sources(source_id) ON DELETE SET NULL
+             ) STRICT, WITHOUT ROWID;
+
+             CREATE INDEX project_plugin_adoptions_source_idx
+                 ON project_plugin_adoptions (source_id);
+             CREATE INDEX project_plugin_adoptions_project_idx
+                 ON project_plugin_adoptions (project_id);",
+        )
+        .map_err(|source| sqlite_error("upgrade the Library from version 35 to 36", source))
 }
 
 const _: () = assert!(

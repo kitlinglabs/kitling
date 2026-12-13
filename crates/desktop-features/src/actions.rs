@@ -71,6 +71,7 @@ gpui::actions!(
         ReviewProjectTrust,
         RemoveSelectedProject,
         OfferTeamPlugins,
+        DismissTeamPlugins,
         ConfirmProjectTrust,
         ConfirmInstall,
         MinimizeWindow,

@@ -1195,3 +1195,232 @@ fn codex_bundled_plugins_are_excluded_from_the_unfollowable_report() -> Result<(
     );
     Ok(())
 }
+
+/// A project-scoped plugin installed in Claude Code for a trusted Project is auto-adopted into
+/// that Project only: it never becomes global, never delivers to another Project, and delivers
+/// to the Project's other active harnesses while skipping Claude Code. When a second trusted
+/// Project enables the same plugin, its resources are assigned there too. Removing the plugin
+/// from the first Project excludes only that Project's Claude Code Target.
+#[test]
+#[allow(clippy::similar_names, clippy::too_many_lines)]
+fn project_scoped_plugin_auto_adopts_within_its_project_only() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let project_a_dir = tempdir()?;
+    let project_b_dir = tempdir()?;
+    let project_untrusted_dir = tempdir()?;
+    fs::create_dir_all(home.path().join(".claude"))?;
+    fs::create_dir_all(home.path().join(".codex"))?;
+    ResourceAuthoring::default()
+        .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        installed_home_environment(home.path()),
+        HarnessConfiguration::new(true, [HarnessId::ClaudeCode, HarnessId::Codex]),
+    ));
+    let fixture = AdoptionFixture {
+        library,
+        home,
+        coordinator,
+    };
+
+    let add_project = |name: &str, dir: &Path, trust: bool| -> Result<String, Box<dyn Error>> {
+        let CommandResult::Mutation {
+            outcome: MutationOutcome::Project { project_id, .. },
+            ..
+        } = fixture.coordinator.mutate(LibraryMutation::AddProject {
+            input: domain::inputs::AddProjectInput {
+                name: name.to_owned(),
+                path: dir.to_string_lossy().into_owned(),
+            },
+        })?
+        else {
+            return Err("AddProject did not return a project".into());
+        };
+        if trust {
+            fixture.coordinator.mutate(LibraryMutation::TrustProject {
+                project_id: project_id.clone(),
+                resources: Vec::new(),
+                scripts: Vec::new(),
+            })?;
+        }
+        Ok(project_id)
+    };
+
+    let project_a = add_project("alpha", project_a_dir.path(), true)?;
+    let project_b = add_project("beta", project_b_dir.path(), true)?;
+    let project_untrusted = add_project("gamma", project_untrusted_dir.path(), false)?;
+
+    let clone = fixture.claude("plugins/marketplaces/acme");
+    let version = &COMMIT[..7];
+    let folder = fixture.claude(&format!("plugins/cache/acme/release-tools/{version}"));
+    for (path, text) in RELEASE_TOOLS {
+        AdoptionFixture::write(&folder.join(path), text)?;
+    }
+    AdoptionFixture::write(
+        &clone.join(".claude-plugin/marketplace.json"),
+        &json!({
+            "name": "acme",
+            "plugins": [{ "name": "release-tools", "source": "./plugins/release-tools" }]
+        })
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &fixture.claude("plugins/known_marketplaces.json"),
+        &json!({
+            "acme": {
+                "source": { "source": "github", "repo": "acme/tools" },
+                "installLocation": clone,
+            }
+        })
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &fixture.claude("plugins/installed_plugins.json"),
+        &json!({
+            "version": 2,
+            "plugins": {
+                "release-tools@acme": [
+                    {
+                        "scope": "project",
+                        "projectPath": project_a_dir.path(),
+                        "installPath": folder,
+                        "version": version,
+                        "gitCommitSha": COMMIT,
+                    },
+                    {
+                        "scope": "project",
+                        "projectPath": project_untrusted_dir.path(),
+                        "installPath": folder,
+                        "version": version,
+                        "gitCommitSha": COMMIT,
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &project_a_dir.path().join(".claude/settings.json"),
+        &json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+    )?;
+    AdoptionFixture::write(
+        &project_untrusted_dir.path().join(".claude/settings.json"),
+        &json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+    )?;
+
+    let pass = fixture.adopt()?;
+    assert_eq!(pass.adopted, 1);
+    assert_eq!(
+        fixture.rows()?.len(),
+        0,
+        "must not record a user-scope adoption"
+    );
+    let project_rows = fixture.store()?.project_plugin_adoptions()?;
+    assert_eq!(project_rows.len(), 1, "untrusted project must be ignored");
+    assert_eq!(project_rows[0].project_id, project_a);
+    assert_eq!(project_rows[0].harness, HarnessId::ClaudeCode);
+    assert!(project_rows[0].present);
+
+    let sources = fixture.sources()?;
+    assert_eq!(sources.len(), 1);
+    let member_ids: Vec<String> = sources[0]
+        .members
+        .iter()
+        .map(|m| m.resource_id.to_string())
+        .collect();
+    assert_eq!(member_ids.len(), 3);
+
+    // Assigned only to project_a, never project_b or untrusted, never global.
+    let projects = fixture.store()?.projects()?;
+    let proj_a = projects
+        .iter()
+        .find(|p| p.id == project_a)
+        .ok_or("missing A")?;
+    let proj_b = projects
+        .iter()
+        .find(|p| p.id == project_b)
+        .ok_or("missing B")?;
+    let proj_u = projects
+        .iter()
+        .find(|p| p.id == project_untrusted)
+        .ok_or("missing untrusted")?;
+    for id in &member_ids {
+        assert!(proj_a.includes_resource(id));
+        assert!(!proj_b.includes_resource(id));
+        assert!(!proj_u.includes_resource(id));
+    }
+
+    // Now project_b installs and enables the same plugin: shares the existing source's members
+    // with project_b without creating a second source.
+    AdoptionFixture::write(
+        &fixture.claude("plugins/installed_plugins.json"),
+        &json!({
+            "version": 2,
+            "plugins": {
+                "release-tools@acme": [
+                    {
+                        "scope": "project",
+                        "projectPath": project_a_dir.path(),
+                        "installPath": folder,
+                        "version": version,
+                        "gitCommitSha": COMMIT,
+                    },
+                    {
+                        "scope": "project",
+                        "projectPath": project_b_dir.path(),
+                        "installPath": folder,
+                        "version": version,
+                        "gitCommitSha": COMMIT,
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &project_b_dir.path().join(".claude/settings.json"),
+        &json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+    )?;
+
+    let pass = fixture.adopt()?;
+    assert_eq!(
+        pass.adopted, 1,
+        "sharing with project B triggers reconciliation"
+    );
+    assert_eq!(fixture.sources()?.len(), 1);
+    let projects = fixture.store()?.projects()?;
+    let proj_b = projects
+        .iter()
+        .find(|p| p.id == project_b)
+        .ok_or("missing B")?;
+    for id in &member_ids {
+        assert!(proj_b.includes_resource(id));
+    }
+
+    // Turn off the plugin in project_a: excludes ONLY project_a's Claude Code target.
+    AdoptionFixture::write(
+        &project_a_dir.path().join(".claude/settings.json"),
+        &json!({ "enabledPlugins": { "release-tools@acme": false } }).to_string(),
+    )?;
+    let _ = fixture.adopt()?;
+    let project_rows = fixture.store()?.project_plugin_adoptions()?;
+    let row_a = project_rows
+        .iter()
+        .find(|row| row.project_id == project_a)
+        .ok_or("missing row A")?;
+    let row_b = project_rows
+        .iter()
+        .find(|row| row.project_id == project_b)
+        .ok_or("missing row B")?;
+    assert!(!row_a.present);
+    assert!(row_b.present);
+
+    let expected_excluded = format!("claude-code:project:{project_a}");
+    let exclusions = fixture.exclusions(&sources[0])?;
+    assert_eq!(exclusions.len(), 3);
+    for targets in exclusions.values() {
+        assert_eq!(targets, std::slice::from_ref(&expected_excluded));
+    }
+    Ok(())
+}

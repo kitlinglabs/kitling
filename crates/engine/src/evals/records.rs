@@ -293,8 +293,8 @@ pub struct EvalSkill {
     pub versions: Vec<EvalVersion>,
     pub checks: EvalChecks,
     pub update_waiting: Option<crate::upstream::PauseReason>,
-    /// Whether it came from a source: an `evals/` folder Kitling can't read is then the
-    /// source's own format, not the person's to fix.
+    /// Whether it came from a source: an `evals/` folder Kitling can't read is then not the
+    /// person's to fix.
     pub from_source: bool,
 }
 

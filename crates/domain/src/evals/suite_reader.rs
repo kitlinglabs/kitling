@@ -1,17 +1,21 @@
 //! Reads an [`EvalSuite`] from a skill's files: one native layout and three importers
 //!
 //! - **Native** (`claude plugin eval`'s layout): `evals/<case>/prompt.md` (frontmatter and
-//!   prompt), `evals/<case>/graders/*.md` (one grader each) and an optional
-//!   `evals/<case>/case.yaml`. Files under `evals/<case>/fixtures/` are copied into the trial
-//!   workspace. `evals/config.toml` pins a model per harness (`[models]`) and optionally an
-//!   effort (`[efforts]`).
+//!   prompt), `evals/<case>/graders/*.md` (one grader each; an `llm` grader's body is its
+//!   rubric) and an optional `evals/<case>/case.yaml`. Files under `evals/<case>/fixtures/` are
+//!   copied into the trial workspace, and so is the folder a `context.scaffold_script` copies,
+//!   when the script does nothing else: Kitling never runs a setup script. `evals/config.toml`
+//!   pins a model per harness (`[models]`) and optionally an effort (`[efforts]`).
 //! - **skill-creator** `evals/evals.json` (`{"evals": [{"id", "prompt", "files"}]}`) and its
 //!   trigger queries `evals/trigger-evals.json` (`[{"query", "should_trigger"}]`).
 //! - **`OpenAI`** `evals/*.csv` with the columns `id,should_trigger,prompt`.
 //!
 //! A case with no grader fails to load, as in `claude plugin eval`, and so does a grader Kitling
 //! can't grade (`baseline`, which needs a reference transcript) or never grades (`tool_order`:
-//! outcomes, not paths). An `llm` grader becomes a model judge, labelled as such. Reading never fails silently: a broken case fails the whole suite with its name.
+//! outcomes, not paths), and a case needing what Kitling doesn't provide (mocked MCP tools, a
+//! recorded conversation, extra folders, a setup script that does more than copy files). An
+//! `llm` grader becomes a model judge, labelled as such. Reading never fails silently: a broken
+//! case fails the whole suite with its name.
 
 use std::collections::BTreeMap;
 
@@ -72,6 +76,9 @@ pub fn read_suite(files: &[SuiteFile<'_>]) -> Result<Option<EvalSuite>, SuiteRea
         .collect();
     if evals.is_empty() {
         return Ok(None);
+    }
+    if evals.keys().any(|path| path.starts_with("mocks/")) {
+        return Err(SuiteReadError::suite(NO_MOCKS));
     }
     let pins = match evals.get("config.toml") {
         Some(bytes) => read_pins(bytes)?,
@@ -304,6 +311,15 @@ fn read_native_case(
         }
         prompt = Some(body.trim().to_owned());
     }
+    let mocks = format!("{folder}/mocks/");
+    if evals
+        .range(mocks.as_str()..)
+        .next()
+        .is_some_and(|(path, _)| path.starts_with(&mocks))
+    {
+        return Err(SuiteReadError::case(folder, NO_MOCKS));
+    }
+    let mut copied = None;
 
     if let Some(bytes) = evals.get(format!("{folder}/case.yaml").as_str()) {
         let hash = yaml_hash(folder, "case.yaml", text(folder, "case.yaml", bytes)?)?;
@@ -313,6 +329,9 @@ fn read_native_case(
                 .and_then(|execution| string(execution, "prompt"));
         }
         split = split.or_else(|| string(&hash, "split"));
+        if let Some(context) = get(&hash, "context") {
+            copied = read_context(folder, context, evals)?;
+        }
         if let Some(Yaml::Array(items)) = get(&hash, "graders") {
             for item in items {
                 let Yaml::Hash(grader) = item else {
@@ -321,7 +340,7 @@ fn read_native_case(
                         "case.yaml: a grader isn't a mapping",
                     ));
                 };
-                graders.push(read_grader(folder, "case.yaml", grader)?);
+                graders.push(read_grader(folder, "case.yaml", grader, None)?);
             }
         }
         if let Some(Yaml::Array(items)) = get(&hash, "stand_ins") {
@@ -343,7 +362,7 @@ fn read_native_case(
             continue;
         }
         let source = text(folder, path, bytes)?;
-        let (Some(header), _) = frontmatter(source) else {
+        let (Some(header), body) = frontmatter(source) else {
             return Err(SuiteReadError::case(
                 folder,
                 format!("graders/{name} has no frontmatter"),
@@ -353,21 +372,14 @@ fn read_native_case(
             folder,
             name,
             &yaml_hash(folder, name, header)?,
+            Some(body),
         )?);
     }
 
-    let fixture_prefix = format!("{folder}/fixtures/");
-    let fixtures = evals
-        .range(fixture_prefix.as_str()..)
-        .map_while(|(path, bytes)| path.strip_prefix(&fixture_prefix).map(|rest| (rest, bytes)))
-        .map(|(rest, bytes)| {
-            Ok(CaseFixture {
-                path: WorkspacePath::try_new(rest)
-                    .map_err(|error| SuiteReadError::case(folder, error.message))?,
-                content: bytes.to_vec(),
-            })
-        })
-        .collect::<Result<Vec<_>, SuiteReadError>>()?;
+    let mut fixtures = folder_fixtures(folder, "fixtures", evals)?;
+    if let Some(copied) = copied.filter(|copied| copied != "fixtures") {
+        fixtures.extend(folder_fixtures(folder, &copied, evals)?);
+    }
 
     let prompt = prompt
         .filter(|prompt| !prompt.is_empty())
@@ -449,10 +461,14 @@ fn plain_tool_name(tool: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character))
 }
 
+/// `body` is a `graders/*.md` file's body: an `llm` grader's rubric, as `claude plugin eval`
+/// reads it. Suites Kitling wrote before kept it under `criteria` in the frontmatter instead,
+/// which is still read when the body is empty, and is the only place a `case.yaml` grader has.
 fn read_grader(
     case: &str,
     source: &str,
     hash: &yaml_rust2::yaml::Hash,
+    body: Option<&str>,
 ) -> Result<Grader, SuiteReadError> {
     let fail = |message: String| SuiteReadError::case(case, format!("{source}: {message}"));
     let kind = string(hash, "type").ok_or_else(|| fail("the grader has no `type`".to_owned()))?;
@@ -507,14 +523,7 @@ fn read_grader(
             if string(hash, "flags").is_some_and(|flags| flags.contains('i')) {
                 source = format!("(?i){source}");
             }
-            let target = match string(hash, "target").as_deref() {
-                None | Some("output" | "final_output" | "last_message" | "last-message") => {
-                    RegexTarget::LastMessage
-                }
-                Some("files") => RegexTarget::Files,
-                Some("transcript" | "trace") => RegexTarget::Trace,
-                Some(other) => return Err(fail(format!("unknown regex target {other:?}"))),
-            };
+            let target = regex_target(get(hash, "target")).map_err(fail)?;
             let expect = match string(hash, "match").as_deref() {
                 None | Some("contains" | "matches") => MatchExpectation::Matches,
                 Some("not_contains" | "does-not-match") => MatchExpectation::DoesNotMatch,
@@ -536,11 +545,7 @@ fn read_grader(
                 pattern: string(hash, "pattern"),
             })
         }
-        "llm" => Ok(Grader::Judge {
-            criterion: string(hash, "criteria")
-                .or_else(|| string(hash, "criterion"))
-                .ok_or_else(|| fail("an llm grader needs `criteria`".to_owned()))?,
-        }),
+        "llm" => judge(hash, body).map_err(fail),
         "baseline" => Err(fail(
             "baseline graders compare with a reference transcript, which Kitling doesn't keep"
                 .to_owned(),
@@ -550,6 +555,175 @@ fn read_grader(
         )),
         other => Err(fail(format!("unknown grader type {other:?}"))),
     }
+}
+
+fn regex_target(target: Option<&Yaml>) -> Result<RegexTarget, String> {
+    let Some(target) = target else {
+        return Ok(RegexTarget::LastMessage);
+    };
+    if let Yaml::Hash(_) = target {
+        return Err(
+            "a regex over one named file isn't graded yet: Kitling matches every file the run left"
+                .to_owned(),
+        );
+    }
+    match scalar(target).as_deref() {
+        Some("output" | "final_output" | "last_message" | "last-message") => {
+            Ok(RegexTarget::LastMessage)
+        }
+        Some("files") => Ok(RegexTarget::Files),
+        Some("transcript" | "trace") => Ok(RegexTarget::Trace),
+        Some("mock_calls") => Err(NO_MOCKS.to_owned()),
+        other => Err(format!("unknown regex target {other:?}")),
+    }
+}
+
+fn judge(hash: &yaml_rust2::yaml::Hash, body: Option<&str>) -> Result<Grader, String> {
+    if let Some(focus) = get(hash, "focus") {
+        judge_focus(focus)?;
+    }
+    let criterion = body
+        .map(str::trim)
+        .filter(|body| !body.is_empty())
+        .map(str::to_owned)
+        .or_else(|| string(hash, "criteria"))
+        .or_else(|| string(hash, "criterion"))
+        .ok_or_else(|| "an llm grader needs a rubric".to_owned())?;
+    Ok(Grader::Judge { criterion })
+}
+
+/// Why a case or suite with mocked MCP tools can't be read.
+const NO_MOCKS: &str = "mocked MCP tools (`mocks/`) aren't supported: Kitling runs no mock servers";
+
+/// What an `llm` grader looks at. The judge always sees the final reply, the commands run, and
+/// the files the run left, so every `focus` but mocked tool calls is covered.
+fn judge_focus(focus: &Yaml) -> Result<(), String> {
+    match focus {
+        Yaml::String(focus) => match focus.as_str() {
+            "last_message" | "final_output" | "output" | "trace" | "transcript" | "files" => Ok(()),
+            "mock_calls" => Err(NO_MOCKS.to_owned()),
+            other => Err(format!("unknown focus {other:?}")),
+        },
+        Yaml::Hash(focus) if string(focus, "source").as_deref() == Some("file") => Ok(()),
+        _ => Err("unknown focus".to_owned()),
+    }
+}
+
+/// The folder a case's `context` copies into the workspace, read without running anything.
+///
+/// `claude plugin eval` runs a `scaffold_script` as the person, outside any sandbox, so Kitling
+/// never runs one. The one script it understands copies a folder beside it into the workspace
+/// (`cp -R "$(dirname "$0")/<folder>/." .`, besides a shebang, comments and `set` options);
+/// that folder becomes fixtures. Every other setup is refused by name.
+fn read_context(
+    case: &str,
+    context: &Yaml,
+    evals: &BTreeMap<&str, &[u8]>,
+) -> Result<Option<String>, SuiteReadError> {
+    let Yaml::Hash(context) = context else {
+        return Err(SuiteReadError::case(
+            case,
+            "case.yaml: `context` isn't a mapping",
+        ));
+    };
+    for key in context.keys() {
+        let message = match key.as_str() {
+            Some("scaffold_script") => continue,
+            Some("history_file") => {
+                "case.yaml: continuing a recorded conversation (`context.history_file`) isn't \
+                 supported"
+                    .to_owned()
+            }
+            Some("add_dirs") => {
+                "case.yaml: extra readable folders (`context.add_dirs`) aren't supported".to_owned()
+            }
+            other => format!("case.yaml: unknown context key {other:?}"),
+        };
+        return Err(SuiteReadError::case(case, message));
+    }
+    let Some(script) = string(context, "scaffold_script") else {
+        return Ok(None);
+    };
+    let bytes = evals
+        .get(format!("{case}/{script}").as_str())
+        .ok_or_else(|| SuiteReadError::case(case, format!("setup script {script} is missing")))?;
+    let refused = || {
+        SuiteReadError::case(
+            case,
+            format!(
+                "setup script {script} does more than copy a folder into the workspace, and \
+                 Kitling doesn't run setup scripts"
+            ),
+        )
+    };
+    let mut copied = None;
+    for line in text(case, &script, bytes)?.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') || sets_options(line) {
+            continue;
+        }
+        if copied.is_some() {
+            return Err(refused());
+        }
+        copied = Some(copied_folder(line).ok_or_else(refused)?);
+    }
+    let copied = copied.ok_or_else(refused)?;
+    let prefix = format!("{case}/{copied}/");
+    if !evals.keys().any(|path| path.starts_with(&prefix)) {
+        return Err(SuiteReadError::case(
+            case,
+            format!("setup script {script} copies {copied}/, which has no files"),
+        ));
+    }
+    Ok(Some(copied.to_owned()))
+}
+
+/// `set -eu`, `set -euo pipefail` and the like: shell options, not setup.
+fn sets_options(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("set")
+        && words.all(|word| {
+            word == "pipefail"
+                || word.strip_prefix('-').is_some_and(|flags| {
+                    !flags.is_empty() && flags.chars().all(|flag| "euxo".contains(flag))
+                })
+        })
+}
+
+/// `<folder>` of `cp -R "$(dirname "$0")/<folder>/." .`, a plain folder beside the script.
+fn copied_folder(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("cp ")?.trim_start();
+    let (flag, rest) = rest.split_once(' ')?;
+    if !matches!(flag, "-R" | "-r" | "-a") {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix("\"$(dirname \"$0\")/")?;
+    let (folder, rest) = rest.split_once("/.\"")?;
+    let plain = !folder.is_empty()
+        && !folder.starts_with('.')
+        && folder
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character));
+    (plain && rest.trim() == ".").then_some(folder)
+}
+
+/// Every file under `<case>/<folder>/`, at its path relative to that folder.
+fn folder_fixtures(
+    case: &str,
+    folder: &str,
+    evals: &BTreeMap<&str, &[u8]>,
+) -> Result<Vec<CaseFixture>, SuiteReadError> {
+    let prefix = format!("{case}/{folder}/");
+    evals
+        .range(prefix.as_str()..)
+        .map_while(|(path, bytes)| path.strip_prefix(&prefix).map(|rest| (rest, bytes)))
+        .map(|(rest, bytes)| {
+            Ok(CaseFixture {
+                path: WorkspacePath::try_new(rest)
+                    .map_err(|error| SuiteReadError::case(case, error.message))?,
+                content: bytes.to_vec(),
+            })
+        })
+        .collect()
 }
 
 fn json(path: &str, bytes: &[u8]) -> Result<serde_json::Value, SuiteReadError> {
@@ -741,7 +915,7 @@ pub fn native_files(case: &EvalCase) -> Vec<(String, Vec<u8>)> {
     for (index, grader) in graders.iter().enumerate() {
         files.push((
             format!("{folder}/graders/{:02}.md", index + 1),
-            format!("---\n{}---\n", grader_yaml(grader)).into_bytes(),
+            grader_file(grader).into_bytes(),
         ));
     }
     for fixture in &case.fixtures {
@@ -774,8 +948,8 @@ fn yaml_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-fn grader_yaml(grader: &Grader) -> String {
-    match grader {
+fn grader_file(grader: &Grader) -> String {
+    let header = match grader {
         Grader::SkillLoaded { expect } => {
             format!("type: skill_loaded\nexpect: {}\n", expect.wire_value())
         }
@@ -800,7 +974,8 @@ fn grader_yaml(grader: &Grader) -> String {
             expect.wire_value()
         ),
         Grader::Judge { criterion } => {
-            format!("type: llm\ncriteria: {}\n", yaml_quote(criterion))
+            // The rubric is the file's body, as `claude plugin eval` writes it.
+            return format!("---\ntype: llm\n---\n\n{criterion}\n");
         }
         Grader::StandInCalled { tool, pattern } => {
             let mut yaml = format!("type: stand_in_called\ntool: {}\n", yaml_quote(tool));
@@ -811,7 +986,8 @@ fn grader_yaml(grader: &Grader) -> String {
             }
             yaml
         }
-    }
+    };
+    format!("---\n{header}---\n")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1477,6 +1653,197 @@ mod tests {
         assert_eq!(case.stand_ins[0].reply, b"{}");
     }
 
+    fn judged_criteria(case: &EvalCase) -> Vec<&str> {
+        match &case.kind {
+            CaseKind::Task { graders } => graders
+                .iter()
+                .filter_map(|grader| match grader {
+                    Grader::Judge { criterion } => Some(criterion.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            CaseKind::Trigger { .. } => Vec::new(),
+        }
+    }
+
+    /// `claude plugin eval`'s own grader file: the rubric is the body, with `focus` and
+    /// `weight` beside `type`. Kitling's older `criteria:` frontmatter still reads.
+    #[test]
+    fn an_llm_grader_takes_its_rubric_from_the_body() {
+        let suite = read(&[
+            ("evals/a/prompt.md", "Write a commit message"),
+            (
+                "evals/a/graders/criteria.md",
+                "---\ntype: llm\nfocus: trace\nweight: 1\n---\n\nPASS if it is imperative.\nFAIL if it rambles.\n",
+            ),
+            ("evals/b/prompt.md", "Hi"),
+            (
+                "evals/b/graders/g.md",
+                "---\ntype: llm\ncriteria: is polite\n---\n",
+            ),
+            ("evals/c/prompt.md", "Hi"),
+            (
+                "evals/c/graders/g.md",
+                "---\ntype: llm\nfocus:\n  source: file\n  path: out.md\n---\nout.md is polite\n",
+            ),
+        ])
+        .unwrap_or_else(|error| panic!("{error:?}: reads"))
+        .unwrap_or_else(|| panic!("exists"));
+        let criteria: Vec<Vec<&str>> = suite.cases().iter().map(judged_criteria).collect();
+        assert_eq!(
+            criteria,
+            [
+                vec!["PASS if it is imperative.\nFAIL if it rambles."],
+                vec!["is polite"],
+                vec!["out.md is polite"],
+            ]
+        );
+        let Err(empty) = read(&[
+            ("evals/a/prompt.md", "Hi"),
+            ("evals/a/graders/g.md", "---\ntype: llm\n---\n\n"),
+        ]) else {
+            panic!("an llm grader with no rubric is refused");
+        };
+        assert_eq!(empty.message, "g.md: an llm grader needs a rubric");
+    }
+
+    /// Graders over mocked tools or one named file would grade something else here, so they
+    /// are refused rather than read as the last message.
+    #[test]
+    fn graders_kitling_cant_honour_are_refused() {
+        for (grader, says) in [
+            (
+                "---\ntype: llm\nfocus: mock_calls\n---\nok\n",
+                "mocked MCP tools",
+            ),
+            ("---\ntype: llm\nfocus: vibes\n---\nok\n", "unknown focus"),
+            (
+                "---\ntype: regex\npattern: ok\ntarget:\n  source: file\n  path: a.md\n---\n",
+                "one named file",
+            ),
+            (
+                "---\ntype: regex\npattern: ok\ntarget: mock_calls\n---\n",
+                "mocked MCP tools",
+            ),
+        ] {
+            let Err(error) = read(&[
+                ("evals/a/prompt.md", "Hi"),
+                ("evals/a/graders/g.md", grader),
+            ]) else {
+                panic!("{grader} is refused");
+            };
+            assert!(error.message.contains(says), "{grader}: {error}");
+        }
+    }
+
+    const COPY_SCRIPT: &str =
+        "#!/usr/bin/env bash\nset -eu\ncp -R \"$(dirname \"$0\")/files/.\" .\n";
+
+    /// The setup script beautiful-rust's cases use only copies `files/` into the workspace:
+    /// those files become fixtures, and nothing runs.
+    #[test]
+    fn a_copy_only_setup_script_becomes_fixtures() {
+        let suite = read(&[
+            (
+                "evals/regen/case.yaml",
+                "schema_version: \"1.1\"\nname: regen\ncontext:\n  scaffold_script: place-files.sh\nexpected_outcome: |\n  Regen works.\n",
+            ),
+            ("evals/regen/place-files.sh", COPY_SCRIPT),
+            ("evals/regen/files/Cargo.toml", "[package]"),
+            ("evals/regen/files/src/lib.rs", "pub fn regen() {}"),
+            (
+                "evals/regen/prompt.md",
+                "---\ntags: [bevy]\nmax_turns: 40\ntimeout_seconds: 1200\nallowed_tools: [Read, Bash]\n---\n\nAdd regen.",
+            ),
+            (
+                "evals/regen/graders/01.md",
+                "---\ntype: llm\nfocus: trace\nweight: 1\n---\n\nThe tests pass\n",
+            ),
+        ])
+        .unwrap_or_else(|error| panic!("{error:?}: reads"))
+        .unwrap_or_else(|| panic!("exists"));
+        let case = &suite.cases()[0];
+        let fixtures: Vec<(&str, &[u8])> = case
+            .fixtures
+            .iter()
+            .map(|fixture| (fixture.path.as_str(), fixture.content.as_slice()))
+            .collect();
+        assert_eq!(
+            fixtures,
+            [
+                ("Cargo.toml", b"[package]".as_slice()),
+                ("src/lib.rs", b"pub fn regen() {}".as_slice()),
+            ]
+        );
+        assert_eq!(judged_criteria(case), ["The tests pass"]);
+    }
+
+    #[test]
+    fn other_setup_is_refused_by_name() {
+        let grader = ("evals/a/graders/g.md", "---\ntype: llm\n---\nok\n");
+        for (files, says) in [
+            (
+                vec![(
+                    "evals/a/place-files.sh",
+                    "cp -R \"$(dirname \"$0\")/files/.\" .\ngit init\n",
+                )],
+                "does more than copy a folder",
+            ),
+            (
+                vec![(
+                    "evals/a/place-files.sh",
+                    "cp -R \"$(dirname \"$0\")/../secrets/.\" .\n",
+                )],
+                "does more than copy a folder",
+            ),
+            (
+                vec![("evals/a/place-files.sh", COPY_SCRIPT)],
+                "which has no files",
+            ),
+            (Vec::new(), "is missing"),
+        ] {
+            let mut suite = vec![
+                ("evals/a/prompt.md", "Hi"),
+                (
+                    "evals/a/case.yaml",
+                    "context:\n  scaffold_script: place-files.sh\n",
+                ),
+                grader,
+            ];
+            suite.extend(files);
+            let Err(error) = read(&suite) else {
+                panic!("{suite:?} is refused");
+            };
+            assert_eq!(error.case.as_deref(), Some("a"));
+            assert!(error.message.contains(says), "{error}");
+        }
+        for (case_yaml, says) in [
+            (
+                "context:\n  history_file: chat.jsonl\n",
+                "context.history_file",
+            ),
+            ("context:\n  add_dirs: [resources]\n", "context.add_dirs"),
+        ] {
+            let Err(error) = read(&[
+                ("evals/a/prompt.md", "Hi"),
+                ("evals/a/case.yaml", case_yaml),
+                grader,
+            ]) else {
+                panic!("{case_yaml} is refused");
+            };
+            assert!(error.message.contains(says), "{error}");
+        }
+        for mock in [
+            "evals/a/mocks/tracker/create_issue.md",
+            "evals/mocks/tracker/create_issue.md",
+        ] {
+            let Err(error) = read(&[("evals/a/prompt.md", "Hi"), grader, (mock, "ok")]) else {
+                panic!("{mock} is refused");
+            };
+            assert!(error.message.contains("mocked MCP tools"), "{error}");
+        }
+    }
+
     #[test]
     fn importers_read_csv_and_skill_creator_json() {
         let suite = read(&[
@@ -1515,6 +1882,10 @@ mod tests {
             (
                 "evals/a/graders/2.md",
                 "---\ntype: command_ran\npattern: \"npm it's\"\n---\n",
+            ),
+            (
+                "evals/a/graders/3.md",
+                "---\ntype: llm\n---\n\nPASS if it's polite.\nFAIL if it: shouts.\n",
             ),
             ("evals/b/prompt.md", "Do not"),
             (

@@ -158,6 +158,7 @@ pub(super) fn team_plugins(bytes: &[u8]) -> Vec<super::TeamPlugin> {
         .filter(|(_, enabled)| *enabled)
         .filter_map(|(id, _)| {
             Some(super::TeamPlugin {
+                harness: domain::harness::HarnessId::ClaudeCode,
                 repository: declared.get(&id.marketplace)?.clone(),
                 plugin: id.name,
             })

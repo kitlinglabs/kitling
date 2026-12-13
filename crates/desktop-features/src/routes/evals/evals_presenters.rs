@@ -446,18 +446,9 @@ fn not_run(card: &EvalSkillCard) -> bool {
         && stopped_run(card).is_none()
 }
 
-/// The status of a skill from a source whose `evals/` folder Kitling can't read: the source's
-/// own format, nothing for the person to fix.
-pub(super) const NOT_A_KITLING_EVAL: &str = "Not a Kitling eval";
-
 pub(super) fn status(card: &EvalSkillCard) -> String {
     if card.suite_error.is_some() {
-        return if card.from_source {
-            NOT_A_KITLING_EVAL
-        } else {
-            "Eval can't be read"
-        }
-        .to_owned();
+        return "Eval can't be read".to_owned();
     }
     if let Some(run) = stopped_run(card) {
         return format!("Stopped at {} of {}", run.finished, run.planned);
@@ -585,10 +576,11 @@ pub(super) fn band(card: &EvalSkillCard) -> Option<ScoreBand> {
 }
 
 pub(super) fn headline(card: &EvalSkillCard) -> String {
-    if card.suite_error.is_some() {
+    if let Some(error) = &card.suite_error {
         if card.from_source {
-            return "Its evals/ folder is its source's own format, so Kitling doesn't score it."
-                .to_owned();
+            // Not the person's to fix, so no alert: the reason names the case, and the
+            // reader's own words follow under Details.
+            return error.message.clone();
         }
         // What is wrong is said once, in the callout below.
         return "Kitling can't read this skill's eval.".to_owned();
@@ -1894,8 +1886,19 @@ fn check_stopped_callout(card: &EvalSkillCard) -> Callout {
 /// The callout for a skill that needs the person, in the order [`EvalSkillCard::needs_you`]
 /// weighs it: tests that can't be read, an update held as worse or whose check couldn't
 /// finish, then a version found worse. A run that couldn't finish has none: the headline says
-/// so and the reasons follow.
+/// so and the reasons follow. A source's eval Kitling can't read needs no one, so it has only
+/// the reader's words under Details.
 pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
+    if let Some(error) = &card.suite_error
+        && card.from_source
+    {
+        // A source's eval Kitling can't read: nothing to fix here, but the reason is shown.
+        return Some(Callout {
+            alert: None,
+            actions: Vec::new(),
+            details: Some(error.detail.clone()),
+        });
+    }
     if !card.needs_you() {
         return None;
     }

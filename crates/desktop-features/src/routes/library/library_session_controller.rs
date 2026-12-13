@@ -232,6 +232,10 @@ pub(crate) struct LibrarySessionController {
     auto_adoption: QuietWindow,
     project_suggestions_for: Option<Vec<PathBuf>>,
     project_suggestions_task: Option<gpui::Task<()>>,
+    team_plugins_for: Option<(String, String)>,
+    team_plugins: Vec<engine::marketplace::TeamPlugin>,
+    dismissed_team_plugin_projects: std::collections::BTreeSet<String>,
+    team_plugins_task: Option<gpui::Task<()>>,
     waiting_archive: Option<Subscription>,
     gate: Entity<LibraryGateState>,
     connection: LibraryConnectionTask,
@@ -322,6 +326,9 @@ impl LibrarySessionController {
             this.read_followed_marketplaces(cx);
             this.read_marketplace_follow(cx);
         });
+        let team_plugins_subscription = cx.observe(&library_route, |this: &mut Self, _, cx| {
+            this.refresh_project_team_plugins(cx);
+        });
         let requests = cx.new(|_| LibraryRequests::default());
         let mut session = LibrarySession::default();
         if data_root.is_none() {
@@ -368,11 +375,19 @@ impl LibrarySessionController {
             auto_adoption: QuietWindow::new(AUTO_ADOPTION_QUIET, AUTO_ADOPTION_MAX_WAIT),
             project_suggestions_for: None,
             project_suggestions_task: None,
+            team_plugins_for: None,
+            team_plugins: Vec::new(),
+            dismissed_team_plugin_projects: std::collections::BTreeSet::new(),
+            team_plugins_task: None,
             waiting_archive: None,
             gate,
             connection: LibraryConnectionTask::Idle,
             change_watch: None,
-            _subscriptions: vec![global_search_subscription, discover_subscription],
+            _subscriptions: vec![
+                global_search_subscription,
+                discover_subscription,
+                team_plugins_subscription,
+            ],
         }
     }
 
@@ -666,6 +681,7 @@ impl LibrarySessionController {
         // Update checks of the old Library are not this Library's; a re-open keeps them.
         self.sources.update(cx, SourcesState::library_switched);
         self.reset_project_suggestions(cx);
+        self.reset_project_team_plugins();
         self.data_root = Some(data_root);
         self.connection = LibraryConnectionTask::Idle;
         self.sync_gate(cx);

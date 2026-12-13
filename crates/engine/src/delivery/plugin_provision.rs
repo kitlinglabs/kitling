@@ -74,6 +74,10 @@ pub struct ObservedPlugins {
     /// none), by harness and the id it is known by there (`release-tools@acme`), whether or not
     /// it provides a member, sorted. Untrusted text.
     pub user_enabled: Vec<(HarnessId, String)>,
+    /// Each plugin installed and enabled for a trusted Project (managed settings turning it off
+    /// by none), by harness, plugin id (`release-tools@acme`), and Project path, whether or not
+    /// it provides a member, sorted. Untrusted text.
+    pub project_enabled: Vec<(HarnessId, String, PathBuf)>,
     /// Members of plugins the harness keeps on disk while only its account server knows
     /// whether they are on (Cursor's marketplace plugins). They never provide a Target; Kitling
     /// only says the harness may load a skill of that name ([`cached_plugin_loads`]).
@@ -214,6 +218,75 @@ pub fn user_plugins(inventory: &PluginInventory) -> Vec<UserPlugin> {
                 folder: member.folder.clone(),
                 marketplace_clone: member.marketplace_clone.clone(),
             });
+    }
+    plugins.into_values().collect()
+}
+
+/// A plugin a harness loads for a trusted Project (not at user scope), providing at least one
+/// member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectPlugin {
+    pub harness: HarnessId,
+    /// The plugin's name in its marketplace: untrusted text.
+    pub plugin: String,
+    /// The marketplace's name in the harness: untrusted text.
+    pub marketplace: String,
+    pub project_path: PathBuf,
+    pub repository: Option<String>,
+    pub commit: Option<CommitId>,
+    pub folder: Option<PathBuf>,
+    pub marketplace_clone: Option<PathBuf>,
+}
+
+impl ProjectPlugin {
+    /// The id the harness knows the plugin by (`release-tools@acme`): untrusted text.
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.plugin, self.marketplace)
+    }
+
+    /// The plugin as one Kitling brings in from the harness's own files alone: when its
+    /// marketplace is a git repository and the harness records the commit it installed, one
+    /// installed folder, and its clone of the marketplace.
+    #[must_use]
+    pub fn local(&self) -> Option<AdoptionCandidate> {
+        Some(AdoptionCandidate {
+            harness: self.harness,
+            plugin: self.plugin.clone(),
+            marketplace: self.marketplace.clone(),
+            repository: self.repository.clone()?,
+            commit: self.commit.clone()?,
+            folder: self.folder.clone()?,
+            marketplace_clone: self.marketplace_clone.clone()?,
+        })
+    }
+}
+
+#[must_use]
+pub fn project_plugins(inventory: &PluginInventory) -> Vec<ProjectPlugin> {
+    let mut plugins = std::collections::BTreeMap::new();
+    for member in inventory.members().iter().filter(|member| {
+        !member.user && !member.bundled && BRINGS_IN_FROM.contains(&member.harness)
+    }) {
+        for project_path in &member.projects {
+            plugins
+                .entry((
+                    member.harness,
+                    member.plugin.as_str(),
+                    member.marketplace.as_str(),
+                    project_path.as_path(),
+                ))
+                .or_insert_with(|| ProjectPlugin {
+                    harness: member.harness,
+                    plugin: member.plugin.clone(),
+                    marketplace: member.marketplace.clone(),
+                    project_path: project_path.clone(),
+                    repository: member.marketplace_repository.clone(),
+                    commit: member.commit.clone(),
+                    folder: member.folder.clone(),
+                    marketplace_clone: member.marketplace_clone.clone(),
+                });
+        }
     }
     plugins.into_values().collect()
 }

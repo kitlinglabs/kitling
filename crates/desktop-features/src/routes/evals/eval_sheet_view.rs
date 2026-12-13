@@ -50,7 +50,6 @@ pub(super) const EVAL_SHEET_WIDTH: f32 = 640.;
 
 const FIELD_MAX_ROWS: usize = 8;
 
-
 const DRAFT_TICK: Duration = Duration::from_secs(1);
 
 pub(super) type SuiteFileBytes = Vec<(String, Vec<u8>)>;
@@ -109,7 +108,6 @@ fn suite_inputs(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
         })
         .collect()
 }
-
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EvalSheetEvent {
@@ -569,7 +567,6 @@ impl EvalSheet {
     }
 }
 
-
 impl EvalSheet {
     pub(super) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
         let model = &sheet.read(cx).model;
@@ -690,24 +687,27 @@ impl EvalSheet {
             .aria_label(message.clone())
             .gap_2()
             .child(Alert::error("eval-sheet-alert", message))
-            .when(problem.retries() || write_own || switch_button.is_some(), |this| {
-                this.child(
-                    h_flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .children(switch_button)
-                        .when(problem.retries(), |this| {
-                            this.child(
-                                app_button("eval-sheet-retry", retry_role)
-                                    .label(copy::TRY_AGAIN)
-                                    .on_click(cx.listener(|sheet, _, window, cx| {
-                                        sheet.retry(window, cx);
-                                    })),
-                            )
-                        })
-                        .when(write_own, |this| this.child(Self::write_own_button(cx))),
-                )
-            })
+            .when(
+                problem.retries() || write_own || switch_button.is_some(),
+                |this| {
+                    this.child(
+                        h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .children(switch_button)
+                            .when(problem.retries(), |this| {
+                                this.child(
+                                    app_button("eval-sheet-retry", retry_role)
+                                        .label(copy::TRY_AGAIN)
+                                        .on_click(cx.listener(|sheet, _, window, cx| {
+                                            sheet.retry(window, cx);
+                                        })),
+                                )
+                            })
+                            .when(write_own, |this| this.child(Self::write_own_button(cx))),
+                    )
+                },
+            )
             .into_any_element()
     }
 
@@ -738,7 +738,9 @@ impl EvalSheet {
                     )
                 }),
         };
-        let note = self.model.drafting_note(elapsed, harness, model.as_deref())?;
+        let note = self
+            .model
+            .drafting_note(elapsed, harness, model.as_deref())?;
         let alternatives = self.other_drafters(cx);
         let switch_button = match alternatives.as_slice() {
             [] => None,

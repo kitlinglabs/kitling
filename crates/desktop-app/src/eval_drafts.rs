@@ -78,7 +78,9 @@ impl EvalDrafts {
     ) -> Option<(Task<DraftResult>, DraftCancel)> {
         let drafts = cx.try_global::<Self>()?.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        let task = drafts.0.draft(source.clone(), target, Arc::clone(&cancel), cx);
+        let task = drafts
+            .0
+            .draft(source.clone(), target, Arc::clone(&cancel), cx);
         Some((task, DraftCancel(cancel)))
     }
 }

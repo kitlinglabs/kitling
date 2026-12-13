@@ -1,7 +1,7 @@
 //! What the sidebar and a Project's page say about Projects: their labels, what a Project asks
 //! of the user, and the page's More menu.
 
-use crate::actions::{OfferTeamPlugins, RemoveSelectedProject};
+use crate::actions::RemoveSelectedProject;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use gpui::px;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const ADD_PROJECT_LABEL: &str = "Add project…";
 pub(crate) const REMOVE_PROJECT_MENU_LABEL: &str = "Remove project";
-pub(crate) const TEAM_PLUGINS_MENU_LABEL: &str = "Your team's plugins";
 // Fits a Project page's path line beside the details, so the compacted path keeps its project
 // end visible instead of being cut by the line's ellipsis.
 const WORKSPACE_PATH_MAX_CHARS: usize = 48;
@@ -92,16 +91,10 @@ fn compact_workspace_path(path: &str, max_chars: usize) -> String {
 pub(crate) struct SelectedProjectMenu {
     /// A Project is selected, so it can be removed.
     pub(crate) can_remove: bool,
-    pub(crate) offers_team_plugins: bool,
 }
 
 pub(crate) fn project_page_menu(menu: PopupMenu, selected: SelectedProjectMenu) -> PopupMenu {
     let mut menu = menu.min_w(px(220.));
-    // A trusted Project's committed plugin settings, offered to the user's other agents.
-    if selected.offers_team_plugins {
-        menu = menu
-            .item(PopupMenuItem::new(TEAM_PLUGINS_MENU_LABEL).action(Box::new(OfferTeamPlugins)));
-    }
     // Any selected Project can be removed; the action asks first.
     if selected.can_remove {
         menu = menu.item(
@@ -178,7 +171,6 @@ pub(crate) fn selected_project_menu(
     let summary = selected_project_summary(selection, status);
     SelectedProjectMenu {
         can_remove: summary.is_some(),
-        offers_team_plugins: summary.is_some_and(|project| project.trusted),
     }
 }
 
@@ -263,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn team_plugins_are_offered_only_for_a_selected_trusted_project() {
+    fn project_menu_offers_removal_only_for_a_selected_project() {
         let mut status = engine::read_models::LibraryStatusReadModel::empty(
             engine::ids::LibraryId::from_u128(1),
         );
@@ -277,16 +269,8 @@ mod tests {
             changes_to_commit: Vec::new(),
         }];
         let selected = WorkspaceSelection::Project("project".into());
-        assert!(selected_project_menu(&selected, Some(&status)).offers_team_plugins);
-        assert!(
-            !selected_project_menu(&WorkspaceSelection::GlobalVault, Some(&status))
-                .offers_team_plugins
-        );
-        status.projects[0].trusted = false;
-        assert!(
-            !selected_project_menu(&selected, Some(&status)).offers_team_plugins,
-            "a Project's committed settings are read only once it is trusted"
-        );
+        assert!(selected_project_menu(&selected, Some(&status)).can_remove);
+        assert!(!selected_project_menu(&WorkspaceSelection::GlobalVault, Some(&status)).can_remove);
     }
 
     #[test]

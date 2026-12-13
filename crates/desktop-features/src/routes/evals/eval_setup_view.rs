@@ -447,7 +447,9 @@ impl EvalSetupView {
                     .into_any_element()
             },
         );
-        settings_panel(copy::DRAFTING).child(body).into_any_element()
+        settings_panel(copy::DRAFTING)
+            .child(body)
+            .into_any_element()
     }
 
     fn render_harness_row(
@@ -622,8 +624,8 @@ fn drafting_harness_button(
                     PopupMenuItem::new(*name)
                         .checked(harness == current)
                         .on_click(move |_, _, cx| {
-                            let _ = view
-                                .update(cx, |view, cx| view.pick_drafting_harness(harness, cx));
+                            let _ =
+                                view.update(cx, |view, cx| view.pick_drafting_harness(harness, cx));
                         }),
                 )
             })

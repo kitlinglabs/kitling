@@ -10,6 +10,7 @@ fn offer(plugin: &str) -> PluginOffer {
     PluginOffer {
         plugin: plugin.into(),
         repository: "kitling.invalid/acme/plugins".into(),
+        declared_by: vec![HarnessId::ClaudeCode],
         missing: vec![HarnessId::Codex],
     }
 }
@@ -267,7 +268,7 @@ fn a_switch_ends_the_plugin_picker(cx: &mut gpui::TestAppContext) {
     });
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.show_plugin_picker(vec![offer("one")], Vec::new(), window, cx);
+            library.show_plugin_picker(vec![offer("one")], Some("ember".into()), window, cx);
         });
     });
     settle_library(cx);
@@ -735,4 +736,98 @@ fn the_summary_sheet_offers_undo_replace(cx: &mut gpui::TestAppContext) {
         .is_some()
     });
     assert!(!still_offered, "Undo replace is done");
+}
+
+/// A trusted Project whose committed settings declare unfollowed plugins shows a dismissible
+/// banner that opens the picker; a Project with none shows no banner.
+#[gpui::test]
+fn project_team_plugins_banner_shows_only_when_offers_exist_and_dismisses(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_harness::{dialog_layers, install_harness_stub, open_library_at_home};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let home = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    std::fs::create_dir_all(home.path().join(".claude")).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::create_dir_all(home.path().join(".codex")).unwrap_or_else(|error| panic!("{error}"));
+    install_harness_stub(home.path(), "claude");
+    install_harness_stub(home.path(), "codex");
+    let project_with_plugins = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    std::fs::create_dir_all(project_with_plugins.path().join(".claude/skills/deploy"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(
+        project_with_plugins
+            .path()
+            .join(".claude/skills/deploy/SKILL.md"),
+        "---\nname: deploy\ndescription: Deploy the app\n---\n\n# Deploy\n",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(
+        project_with_plugins.path().join(".claude/settings.json"),
+        r#"{"extraKnownMarketplaces":{"acme":{"source":{"source":"github","repo":"acme/team-plugins"}}},"enabledPlugins":{"swift-tools@acme":true}}"#,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let empty_project = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+
+    let (view, cx) = open_library_at_home(
+        cx,
+        &library,
+        home.path(),
+        [HarnessId::ClaudeCode, HarnessId::Codex],
+    );
+
+    let add_and_select = |path: &std::path::Path, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.library.update(cx, |library, cx| {
+                library.add_project_from_path(path, window, cx);
+            });
+        });
+        settle_library(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+        settle_library(cx);
+    };
+
+    add_and_select(empty_project.path(), cx);
+    redraw(cx);
+    let empty_has_banner = cx.update(|window, _| {
+        gpui_base::test_support::find(
+            window,
+            &[],
+            &gpui::ElementId::from("project-team-plugins-banner"),
+        )
+        .is_some()
+    });
+    assert!(
+        !empty_has_banner,
+        "a project with no declared plugins must not show the banner"
+    );
+
+    add_and_select(project_with_plugins.path(), cx);
+    redraw(cx);
+    assert_eq!(
+        label_of("project-add-team-plugins", cx).as_deref(),
+        Some("Add to Codex")
+    );
+    click("project-add-team-plugins", cx);
+    settle_library(cx);
+    assert_eq!(dialog_layers(cx), 1, "clicking Add opens the plugin picker");
+    click("plugin-picker-cancel", cx);
+    settle_library(cx);
+    assert_eq!(dialog_layers(cx), 0, "Cancel closes the plugin picker");
+
+    click("project-dismiss-team-plugins", cx);
+    settle_library(cx);
+    redraw(cx);
+    let dismissed_banner = cx.update(|window, _| {
+        gpui_base::test_support::find(
+            window,
+            &[],
+            &gpui::ElementId::from("project-team-plugins-banner"),
+        )
+        .is_some()
+    });
+    assert!(!dismissed_banner, "Dismiss hides the project plugin banner");
 }

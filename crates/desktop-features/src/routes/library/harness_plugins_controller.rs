@@ -25,7 +25,6 @@ use crate::routes::query_observation::observe;
 use desktop_app::library_queries::{HarnessPluginsRead, LibraryQueryKey};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::GitService;
-use domain::harness::HarnessId;
 use engine::one_click::InstallChoices;
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
@@ -323,25 +322,110 @@ impl LibrarySessionController {
         }
     }
 
-    /// Offers the plugins the selected Project's committed Claude Code settings enable to the
-    /// user's other agents. The settings are
-    /// read in the background; each chosen plugin installs in one click, asking first only when
-    /// it has permissions or a taken name to decide. Says so when the repository enables none.
-    pub(crate) fn offer_team_plugins(&self, window: &Window, cx: &Context<Self>) {
-        let Some(project) = self.selected_trusted_project(cx) else {
+    /// Scans the selected trusted Project's committed plugin settings (`.claude/settings.json`
+    /// and `.codex/config.toml`) in the background so the Project page can surface unfollowed
+    /// plugins in a banner without a dead-end menu item.
+    pub(crate) fn refresh_project_team_plugins(&mut self, cx: &mut Context<Self>) {
+        let Some((project_id, _, project_path)) = self.selected_trusted_project(cx) else {
+            let changed = !self.team_plugins.is_empty() || self.team_plugins_for.is_some();
+            self.team_plugins_for = None;
+            self.team_plugins.clear();
+            self.team_plugins_task = None;
+            if changed {
+                cx.notify();
+            }
+            return;
+        };
+        let key = (project_id, project_path.clone());
+        if self.team_plugins_for.as_ref() == Some(&key) {
+            return;
+        }
+        self.team_plugins_for = Some(key.clone());
+        self.team_plugins.clear();
+        let read = cx.background_executor().spawn(async move {
+            runtime::marketplace_follows::team_plugins(std::path::Path::new(&project_path))
+        });
+        self.team_plugins_task = Some(cx.spawn(async move |this, cx| {
+            let team = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.team_plugins_for.as_ref() != Some(&key) {
+                    return;
+                }
+                if this.team_plugins != team {
+                    this.team_plugins = team;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(crate) fn reset_project_team_plugins(&mut self) {
+        self.team_plugins_for = None;
+        self.team_plugins.clear();
+        self.dismissed_team_plugin_projects.clear();
+        self.team_plugins_task = None;
+    }
+
+    /// Unfollowed team plugins declared in `project_id`'s committed settings, or empty when
+    /// none apply or the user dismissed the banner for this Project.
+    pub(crate) fn project_team_plugin_offers(
+        &self,
+        project_id: &str,
+        cx: &gpui::App,
+    ) -> Vec<PluginOffer> {
+        if self.dismissed_team_plugin_projects.contains(project_id) {
+            return Vec::new();
+        }
+        if self
+            .team_plugins_for
+            .as_ref()
+            .is_none_or(|(id, _)| id != project_id)
+            || self.team_plugins.is_empty()
+        {
+            return Vec::new();
+        }
+        let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
+            return Vec::new();
+        };
+        let active = supervisor.active_harnesses(cx);
+        let followed = self.sources.read(cx).statuses();
+        team_offers(&self.team_plugins, &active, followed)
+    }
+
+    pub(crate) fn dismiss_team_plugins(&mut self, cx: &mut Context<Self>) {
+        let Some((project_id, _, _)) = self.selected_trusted_project(cx) else {
+            return;
+        };
+        if self.dismissed_team_plugin_projects.insert(project_id) {
+            cx.notify();
+        }
+    }
+
+    /// Opens the plugin picker for the selected trusted Project's unfollowed team plugins.
+    /// Uses the cached background scan when already read; does nothing when no offers exist.
+    pub(crate) fn offer_team_plugins(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project_id, project_name, project_path)) = self.selected_trusted_project(cx)
+        else {
             return;
         };
         let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
             return;
         };
         let active = supervisor.active_harnesses(cx);
-        let others = active
-            .iter()
-            .copied()
-            .filter(|harness| *harness != HarnessId::ClaudeCode)
-            .collect::<Vec<_>>();
+        if self.team_plugins_for.as_ref() == Some(&(project_id, project_path.clone())) {
+            let followed = self.sources.read(cx).statuses();
+            let offers = team_offers(&self.team_plugins, &active, followed);
+            if !offers.is_empty()
+                && !self.sheet_open(cx)
+                && !window.has_active_dialog(cx)
+                && window.attached_sheet(cx).is_none()
+            {
+                self.show_plugin_picker(offers, Some(project_name), window, cx);
+            }
+            return;
+        }
         let read = cx.background_executor().spawn(async move {
-            runtime::marketplace_follows::team_plugins(std::path::Path::new(&project))
+            runtime::marketplace_follows::team_plugins(std::path::Path::new(&project_path))
         });
         cx.spawn_in(window, async move |this, cx| {
             let team = read.await;
@@ -349,37 +433,42 @@ impl LibrarySessionController {
                 let followed = this.sources.read(cx).statuses();
                 let offers = team_offers(&team, &active, followed);
                 if offers.is_empty() {
-                    window.push_notification(Notification::info(NO_TEAM_PLUGINS), cx);
                     return;
                 }
                 if !this.sheet_open(cx)
                     && !window.has_active_dialog(cx)
                     && window.attached_sheet(cx).is_none()
                 {
-                    this.show_plugin_picker(offers, others, window, cx);
+                    this.show_plugin_picker(offers, Some(project_name), window, cx);
                 }
             });
         })
         .detach();
     }
 
-    fn selected_trusted_project(&self, cx: &gpui::App) -> Option<String> {
+    fn selected_trusted_project(&self, cx: &gpui::App) -> Option<(String, String, String)> {
         let route = self.library_route.read(cx).model();
         let summary = crate::shell::project_menu::selected_project_summary(
             &route.workspace_selection,
             route.library_status_read_model.as_deref(),
         )?;
-        summary.trusted.then(|| summary.path.clone())
+        summary.trusted.then(|| {
+            (
+                summary.id.clone(),
+                summary.name.clone(),
+                summary.path.clone(),
+            )
+        })
     }
 
     fn show_plugin_picker(
         &self,
         offers: Vec<PluginOffer>,
-        to: Vec<HarnessId>,
+        project_name: Option<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let picker = cx.new(|_| PluginPicker::new(offers, to));
+        let picker = cx.new(|_| PluginPicker::new(offers, project_name));
         let controller = cx.entity().downgrade();
         let body = cx.new(|cx| PluginPickerView::new(picker.clone(), cx));
         let footer = cx.new(|cx| PluginPickerFooter::new(picker.clone(), controller.clone(), cx));
@@ -805,9 +894,6 @@ fn queue_plugin_read(turn: QueueTurn) -> super::one_click::PluginRead {
         },
     )
 }
-
-pub(crate) const NO_TEAM_PLUGINS: &str =
-    "This repository's Claude Code settings enable no plugins from a marketplace it names.";
 
 #[cfg(test)]
 #[path = "harness_plugins_controller_tests.rs"]

@@ -1420,6 +1420,7 @@ fn team_plugins_are_the_enabled_ones_from_declared_marketplaces() {
     assert_eq!(
         super::claude::team_plugins(settings),
         [super::TeamPlugin {
+            harness: HarnessId::ClaudeCode,
             plugin: "review-kit".to_owned(),
             repository: "github.com/acme/agent-plugins".to_owned(),
         }]
@@ -1443,6 +1444,55 @@ fn team_plugins_are_read_from_the_committed_settings_only() -> TestResult {
             "enabledPlugins": {"team@acme": true}}"#,
     )?;
     assert_eq!(super::team_plugins(project.path()).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn codex_team_plugins_are_read_from_committed_config() -> TestResult {
+    let project = tempfile::tempdir()?;
+    std::fs::create_dir_all(project.path().join(".claude"))?;
+    std::fs::create_dir_all(project.path().join(".codex"))?;
+    std::fs::write(
+        project.path().join(".claude/settings.json"),
+        r#"{"extraKnownMarketplaces": {"acme": {"source": {"source": "github", "repo": "acme/tools"}}},
+            "enabledPlugins": {"claude-only@acme": true}}"#,
+    )?;
+    std::fs::write(
+        project.path().join(".codex/config.toml"),
+        r#"
+[marketplaces.acme]
+source_type = "git"
+source = "https://github.com/acme/tools"
+
+[marketplaces.local]
+source_type = "local"
+source = "/tmp/local"
+
+[plugins."codex-only@acme"]
+enabled = true
+
+[plugins."off@acme"]
+enabled = false
+
+[plugins."local-plug@local"]
+enabled = true
+"#,
+    )?;
+    assert_eq!(
+        super::team_plugins(project.path()),
+        [
+            super::TeamPlugin {
+                harness: HarnessId::ClaudeCode,
+                plugin: "claude-only".to_owned(),
+                repository: "github.com/acme/tools".to_owned(),
+            },
+            super::TeamPlugin {
+                harness: HarnessId::Codex,
+                plugin: "codex-only".to_owned(),
+                repository: "github.com/acme/tools".to_owned(),
+            },
+        ]
+    );
     Ok(())
 }
 
