@@ -216,7 +216,11 @@ fn render_create_kind_switcher(
         .justify_between()
         .gap_3()
         .child(
+            // Prompt and Context wrap together under the four kinds when the sheet is too narrow.
             h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
@@ -232,18 +236,24 @@ fn render_create_kind_switcher(
                         }),
                     ),
                 )
-                .child(elsewhere(
-                    "editor-kind-prompt",
-                    "Prompt",
-                    "New Prompt",
-                    HeldNavigation::NewPrompt,
-                ))
-                .child(elsewhere(
-                    "editor-kind-context",
-                    "Context",
-                    "New Context",
-                    HeldNavigation::NewContext,
-                )),
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_2()
+                        .child(elsewhere(
+                            "editor-kind-prompt",
+                            "Prompt",
+                            "New Prompt",
+                            HeldNavigation::NewPrompt,
+                        ))
+                        .child(elsewhere(
+                            "editor-kind-context",
+                            "Context",
+                            "New Context",
+                            HeldNavigation::NewContext,
+                        )),
+                ),
         )
         .when_some(project, |this, project| {
             this.child(

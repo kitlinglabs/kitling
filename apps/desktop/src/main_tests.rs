@@ -96,12 +96,13 @@ fn every_harness_brand_asset_is_embedded_and_named() {
         assert!(svg.contains("<svg"), "{path} should be an SVG");
         assert!(svg.contains("<title>"), "{path} should retain its title");
         assert!(svg.contains("viewBox="), "{path} should define a view box");
-        // OpenCode's, Pi's, Copilot's, Cline's, Kiro's and Amp's marks are monochrome and follow
-        // the text color.
+        // OpenCode's, Pi's, omp's, Copilot's, Cline's, Kiro's and Amp's marks are monochrome and
+        // follow the text color.
         if !matches!(
             harness,
             HarnessId::OpenCode
                 | HarnessId::Pi
+                | HarnessId::Omp
                 | HarnessId::Copilot
                 | HarnessId::Cline
                 | HarnessId::Kiro
