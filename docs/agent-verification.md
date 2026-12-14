@@ -114,11 +114,11 @@ kitling-desktop verify --sandbox <dir> --data-dir <dir> --out <dir>
 Stdout is JSON Lines, schema `kitling.verify/1`. One line per scenario × theme × width:
 
 ```json
-{"schema":"kitling.verify/1","kind":"result","scenario":"resources/empty","theme":"dark",
+{"schema":"kitling.verify/1","kind":"result","scenario":"skills/empty","theme":"dark",
  "width":"compact","status":"pass","settled":true,
  "failures":[{"expectation":"present(button \"Add\")","actual":"absent; nearest: button \"Add skill\""}],
  "a11y_summary":["heading \"No skills yet\"","button \"Add\" focused"],
- "shot":{"path":"<out>/resources-empty.dark.compact.png","width":1440,"height":1600},
+ "shot":{"path":"<out>/skills-empty.dark.compact.png","width":1440,"height":1600},
  "logs":["WARN …"]}
 ```
 
@@ -152,53 +152,10 @@ code in a `verify_scenarios.rs` exposing `scenarios()`; `crates/desktop-features
 concatenates them. Prompts and Contexts, whose views sit directly under `routes/`, share
 `routes/verify_scenarios.rs`. New UI ships with a scenario.
 
-| Route | Scenario | Seed | Checks |
-|---|---|---|---|
-| resources | `empty` | `empty_library` | search box and "New resource" twice (toolbar and empty-state action), no rows |
-| resources | `populated` | `fixture "library"` | 11 rows, search box, two named rows |
-| resources | `search` | `fixture "library"` | types "review": 3 rows (Code Review, SQL Review, API Design), Commit Message absent, "Clear search" present |
-| resources | `select` | `fixture "library"` | clicks Code Review: headings "Code Review", "When agents use this", and "Instructions", and "Edit" (details beside the list at regular width, in its place at compact) |
-| resources | `no-results` | `fixture "library"` | types "zzz": no rows, the empty state names the search, "Clear search" twice (field and empty-state action) |
-| resources | `select-command` | `fixture "library"` | clicks Fix Lint: its description is labelled "Description", not "When agents use this" |
-| resources | `filters-menu` | `fixture "library"` | Tab to "Filters", Enter: menu items "Resource" and "Harness" |
-| resources | `loading` | `fixture "library"`, `read_resource_page` `hold` | status `resource-library-loading`; no error, no empty state |
-| resources | `load-failed` | `fixture "library"`, `read_resource_page` `fail` | alert `resources-load-error` ("Couldn’t load resources") with "Try again"; no empty state |
-| resources | `busy-recovers` | `fixture "library"`, `read_resource_page` `busy` `times: 3` | waits 4 s: the Code Review row; never "Try again", an alert, or `resources-load-error` on any frame |
-| resources | `refresh-failed` | `fixture "library"`, `read_resource_page` `fail` `after_rows` | Refresh Status (`cmd-shift-r`): all 11 rows stay, status `resources-refresh-failed` ("Couldn’t refresh") with "Try again"; never `resources-load-error` |
-| resources | `palette-loading` | `fixture "library"`, `read_prompt_page` `hold` | opens the palette (`cmd-k`), types "qqqq": no "No results" while one search is unanswered, no error |
-| resources | `palette-load-failed` | `fixture "library"`, `read_prompt_page` `fail` | types "sql" in the palette: alert `global-search-prompt-error` with "Try again", and the SQL Review result stays |
-| resources | `palette-busy-recovers` | `fixture "library"`, `read_prompt_page` `busy` `times: 3` | types "qqqq" in the palette, waits 4 s: "No results"; never the alert or "Try again" on any frame |
-| resources | `detail-load-failed` | `fixture "library"`, `read_resource` `fail` | clicks Code Review: alert `resource-detail-load-error` ("Couldn’t open this item") with "Try again" |
-| prompts | `empty` | `fixture "library"` | "New prompt" twice (toolbar and empty-state call to action) |
-| prompts | `loading` | `fixture "library"`, `read_prompt_page` `hold` | status "Loading prompts"; no error, no empty state |
-| prompts | `load-failed` | `fixture "library"`, `read_prompt_page` `fail` | alert `prompts-load-error` ("Couldn’t load prompts") with "Try again"; no empty state |
-| prompts | `refresh-failed` | `fixture "library"`, `read_prompt_page` `fail` `after_rows` | writes and saves a prompt (`cmd-s`), adds a line and saves again, Escape: the one "Daily standup" row stays, status `prompts-refresh-failed` ("Couldn’t refresh") with "Try again"; never `prompts-load-error` |
-| prompts | `busy-recovers` | `fixture "library"`, `read_prompt_page` `busy` `times: 3` | waits 4 s: the empty state (the fixture has no Prompts); never "Try again", an alert, or `prompts-load-error` on any frame |
-| contexts | `empty` | `fixture "library"` | "New context" twice, "Import folder", "Copy the request" |
-| contexts | `loading` | `fixture "library"`, `read_context_collections` `hold` | status "Loading contexts"; no error, no empty state |
-| contexts | `load-failed` | `fixture "library"`, `read_context_collections` `fail` | alert `contexts-load-error` ("Couldn’t load contexts") with "Try again"; no empty state |
-| contexts | `refresh-failed` | `fixture "library"`, `read_context_collections` `fail` `after_rows` | saves "Release prep", then "Scratch" (`cmd-n`), then deletes Scratch (More actions, Delete context, Delete), which returns a compact window to the list: the one "Release prep" row stays (open beside it at regular width), one status `contexts-refresh-failed` ("Couldn’t refresh") with "Try again"; never `contexts-load-error` or `context-refresh-failed` |
-| contexts | `busy-recovers` | `fixture "library"`, `read_context_collections` `busy` `times: 3` | waits 4 s: the empty state (the fixture has no Contexts); never "Try again", an alert, or `contexts-load-error` on any frame |
-| discover | `offline` | `empty_library` | search box, no "Loading picks" skeleton: the bundled catalog read offline (Discover's real offline state) |
-| discover | `refresh-failed` | `picks`, `refresh_catalog` `fail` | the picks stay ("Install Release notes"), status `discover-refresh-failed` with "Try again"; no alert |
-| discover | `in-your-library` | `fixture "library"` | types "code-review": mattpocock's code-review card shows `…-in-library` ("In your Library", the fixture's own Code Review); no "Install code-review" |
-| discover | `in-your-library-page` | `fixture "library"` | opens that card: "Open in Library" and "Install code-review" (which asks Keep yours or Replace), and the caption saying so |
-| usage | `overview` | `fixture "library"` | headings "Usage" and "What you can trim", range tabs, "Show Too early to tell · 10" |
-| usage | `loading` | `fixture "library"`, overview read `hold` | status "Loading usage" (the skeleton); no error, no empty state |
-| usage | `load-failed` | `fixture "library"`, overview read `fail` | the error (`usage-error`) with "Try again"; no skeleton, no empty state |
-| usage | `refresh-failed` | `fixture "library"`, overview read `fail` `after: 4` | three visits away and back (`cmd-1 cmd-5`): the page's content stays, status "Couldn’t refresh" with "Try again"; no full-page error |
-| usage | `busy-recovers` | `fixture "library"`, overview read `busy` `times: 4` | waits 4 s (`wait_ms`): content; never "Try again", `usage-error`, or `usage-refresh-failed` on any frame |
-| evals | `loading` | `fixture "library"`, `read_eval_skills` `hold` | status `evals-loading`; no error, no empty state |
-| evals | `load-failed` | `fixture "library"`, `read_eval_skills` `fail` | alert `evals-error` ("Couldn’t load eval results") with "Try again"; no loading panel, no empty state |
-| evals | `refresh-failed` | `fixture "library"`, `read_eval_skills` `fail` `after: 4` | four visits away and back (`cmd-1 cmd-6`): the results stay, status `evals-refresh-failed` ("Couldn’t refresh") with "Try again"; no `evals-error` |
-| evals | `busy-recovers` | `fixture "library"`, `read_eval_skills` `busy` `times: 4` | waits 4 s: the results; never "Try again", `evals-error`, or `evals-refresh-failed` on any frame |
-| settings | `general` | `fixture "library"` | "Show in Finder", "Copy path", "Run setup again", "Clear history", switch "Open at login" (no code editor in the sandbox, so no "Open files in") |
-| settings | `harnesses-load-failed` | `fixture "library"`, `refresh` `fail` | opens Harnesses: alert `harness-settings-load-error` ("Couldn’t check your harnesses") with "Try again"; no `harness-settings-loading` panel |
-| settings | `harnesses-loading` | `fixture "library"`, `refresh` `hold` | opens Harnesses: the `harness-settings-loading` panel; no error |
-| settings | `sources-loading` | `fixture "library"`, `read_upstream` `hold` | opens Sources: status `sources-loading`; no failure, no empty state |
-| settings | `sources-load-failed` | `fixture "library"`, `read_upstream` `fail` | opens Sources: status `sources-failed` with "Try again"; no empty state |
-| settings | `sources-busy-recovers` | `fixture "library"`, `read_upstream` `busy` `times: 3` | opens Sources, waits 4 s: the empty state (the fixture has no sources); never `sources-failed` or "Try again" on any frame |
-| settings | `sources-refresh-failed` | `marketplace` `new_skills`, `read_upstream` `fail` `after_rows` | opens Sources, skips the new skills: the source's row stays, status `sources-failed` with "Try again" |
+Routes are `setup`, `skills` (`resources` in older scenario files), `agents`, `commands`,
+`instructions`, `prompts`, `contexts`, `discover`, `usage`, `evals`, and `settings`. Each
+route's `verify_scenarios.rs` is the list of what it checks; `kitling-desktop verify --list`
+prints every registered id.
 
 A `setup` scenario opens on Setup's first step, as a first run does; every other route starts
 with setup complete.
@@ -207,10 +164,8 @@ with setup complete.
 
 - `"empty_library"`: no Library is open; the shell shows an empty loaded Library. Prompts,
   Contexts, and Usage show "Choose a Library" with this seed, so use the fixture for them.
-- `{"resources":{"count":N}}`: no Library is open; the Resources page holds N Skills named
+- `{"resources":{"count":N}}`: no Library is open; the Skills page holds N Skills named
   `Resource <i>` that no runtime backs (search and selection detail do nothing).
-- `"picks"`: no Library is open; Discover's catalog lists the sandbox's picks (four in Writing,
-  one in Coding, from a repository that does not exist) in place of the bundled catalog's none.
 - `{"fixture":"library"}`: a real Library opened through the sandboxed supervisor. The runner
   opens a fresh copy of `--data-dir` for every frame (xtask copies
   `apps/desktop/tests/fixtures/library` there; regenerate a stale one with
@@ -219,10 +174,15 @@ with setup complete.
   folder (each scenario opening its own copy), since the generated folder is not committed:
   names, kinds, descriptions, and tags match; ids and timestamps do not. It is the only fixture
   name; another is an `error`.
-- `"claude_code_skills"`: a new person's first run. The Library is new and empty, and the
-  sandbox's `~/.claude/skills` already holds `deploy` and `standup-notes`. Automatic source
-  checks are on for this frame only, as in a real first run (the sandbox otherwise keeps them
-  off), so choosing Claude Code in Setup scans its folder and adds both skills.
+- `"damaged_library"`: the fixture Library with its database overwritten by non-SQLite bytes,
+  so the window shows its "couldn't open" recovery screen.
+- `"evals_not_set_up"`: the fixture Library with no saved eval setup, so Evals opens on its
+  first-time setup.
+- `"claude_code_installed"`: the fixture Library, with Claude Code's command and `~/.claude`
+  present in the sandbox, so Claude Code is detected (the other fixture seeds remove them).
+- `{"project":{"agents":N}}`: the fixture Library open on a Project at
+  `~/git/storefront` that adds two skills and N agents; Claude Code is detected as for
+  `claude_code_installed`.
 - `"library_copy"`: a copy of a person's own Library, made by
   `cargo xtask verify --library-copy` (below). Only ad hoc scenarios use it: they name the
   person's Resources, so no registered scenario may (`no_registered_scenario_opens_a_library_copy`),
@@ -234,7 +194,7 @@ with setup complete.
 be put into its loading, error, and busy states:
 
 ```json
-{"id":"usage/busy-recovers","route":"usage","seed":{"fixture":"library"},
+{"id":"adhoc/usage-busy","route":"usage","seed":{"fixture":"library"},
  "faults":[{"read":"read_usage_overview","answer":"busy","times":2}]}
 ```
 
