@@ -269,7 +269,11 @@ mod tests {
                 .as_str()
                 .map(rgb)
                 .context("sidebar.accent.foreground")?;
-            let scrim_alpha = if is_dark { 0.34 } else { 0.20 };
+            let scrim_alpha = if is_dark {
+                crate::tokens::DARK_NATIVE_SCRIM_ALPHA
+            } else {
+                crate::tokens::LIGHT_NATIVE_SCRIM_ALPHA
+            };
             let muted_ink = [fg[0], fg[1], fg[2], 0.72];
 
             for (backdrop, is_solid) in backdrops(is_dark) {

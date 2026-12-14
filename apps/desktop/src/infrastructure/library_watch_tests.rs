@@ -600,7 +600,7 @@ fn activity_roots_are_typed_and_scoped_to_session_logs() {
                 path: home.path().join(".local/share/opencode"),
             },
             ActivityWatchRoot {
-                source: UsageSourceKey::new(domain::harness::HarnessId::Pi, pi_source_id),
+                source: UsageSourceKey::new(domain::harness::HarnessId::Pi, pi_source_id.clone()),
                 path: home.path().join(".pi/agent/sessions"),
             },
             ActivityWatchRoot {
@@ -616,6 +616,11 @@ fn activity_roots_are_typed_and_scoped_to_session_logs() {
                     antigravity_app_source_id,
                 ),
                 path: home.path().join(".gemini/antigravity"),
+            },
+            // omp writes Pi's session log format, so it shares Pi's source id.
+            ActivityWatchRoot {
+                source: UsageSourceKey::new(domain::harness::HarnessId::Omp, pi_source_id),
+                path: home.path().join(".omp/agent/sessions"),
             },
         ]
     );
@@ -983,7 +988,7 @@ fn presence_polling_reports_a_newly_installed_harness_once() -> TestResult {
         &temporary.path().join("library"),
         WatchedRoots::default(),
         &[],
-        std::slice::from_ref(&cursor),
+        &[DetectionWatchRoot::presence(cursor.clone())],
         Some(&home),
         Watching::Inert,
     )?;
@@ -997,6 +1002,34 @@ fn presence_polling_reports_a_newly_installed_harness_once() -> TestResult {
     assert!(change.harness_detection_refresh());
     assert!(change.library_refresh());
     assert!(!change.root_changed());
+    assert_eq!(runtime.poll_presence(), None);
+    Ok(())
+}
+
+/// A Node version manager installs each version in a new folder no watched path names, so the
+/// folder holding the versions is polled for its entries.
+#[test]
+fn presence_polling_reports_a_node_version_installed_after_the_watch_started() -> TestResult {
+    let temporary = tempfile::tempdir()?;
+    let home = temporary.path().join("home");
+    let versions = home.join(".nvm/versions/node");
+    std::fs::create_dir_all(versions.join("v22.1.0/bin"))?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut runtime = start_with_sources_activity_and_detection(
+        &temporary.path().join("library"),
+        WatchedRoots::default(),
+        &[],
+        &harness_detection_watch_roots(&environment),
+        Some(&home),
+        Watching::Inert,
+    )?;
+    assert_eq!(runtime.poll_presence(), None);
+
+    std::fs::create_dir_all(versions.join("v24.0.0/bin"))?;
+    let change = runtime
+        .poll_presence()
+        .ok_or("the new Node version was not observed")?;
+    assert!(change.harness_detection_refresh());
     assert_eq!(runtime.poll_presence(), None);
     Ok(())
 }

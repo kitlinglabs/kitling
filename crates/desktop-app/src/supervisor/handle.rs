@@ -216,14 +216,14 @@ impl SupervisorHandle {
             return subscribed;
         }
         let detection_ticket = state.next_detection_ticket();
-        let retiring = state.retiring_runtime(&root);
+        let release = state.owner_release(&root);
         let opened = open_library(
             &root,
             &state.harness_host,
             state.automatic_source_checks,
             detection_ticket,
             std::sync::Arc::clone(&state.library_watcher),
-            retiring,
+            release,
         )?;
         state
             .register_opened(self, cx, opened)
@@ -440,7 +440,7 @@ fn start_open(
     let automatic_source_checks = registry.automatic_source_checks;
     let detection_ticket = registry.next_detection_ticket();
     let watcher = std::sync::Arc::clone(&registry.library_watcher);
-    let retiring = registry.retiring_runtime(&root);
+    let release = registry.owner_release(&root);
     let gate = registry.open_gate();
     let handoff = std::sync::Arc::new(OpenHandoff::new());
     let (background_done_tx, background_done) = async_channel::bounded::<()>(1);
@@ -466,7 +466,7 @@ fn start_open(
                         automatic_source_checks,
                         detection_ticket,
                         watcher,
-                        retiring,
+                        release,
                     )?;
                     bg_handoff.store_opened(opened)
                 })

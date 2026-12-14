@@ -1,8 +1,9 @@
 //! Who drafts an eval's cases: one [`EvalDrafts`] per
 //! app, beside [`crate::eval_runs::EvalRuns`].
 //!
-//! A draft is a read-only Claude Code run with no tools (`runtime::evals::draft_cases`) that
-//! reads the skill's description, `SKILL.md` body and invocation policy. It blocks for up to a
+//! A draft is a read-only harness run with no tools (`runtime::evals::draft_cases`), on the
+//! harness and model Evals setup drafts with or the person switched to, that reads the skill's
+//! description, `SKILL.md` body and invocation policy. It blocks for up to a
 //! few minutes, so it runs on a thread of its own, never on an executor worker, and dropping its
 //! [`DraftCancel`] stops it. The verify sandbox and tests install another [`EvalDrafter`], so no
 //! process is ever spawned there.
@@ -19,11 +20,25 @@ pub type DraftResult = Result<Vec<DraftCase>, String>;
 
 pub const NOT_SET_UP: &str = "evals aren't set up yet";
 
-pub type DraftTarget = (
-    domain::harness::HarnessId,
-    runtime::preferences::eval_setup::EvalModel,
-    Option<domain::eval_suite::EvalEffort>,
-);
+/// The harness, model and effort a draft runs on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DraftTarget {
+    pub harness: domain::harness::HarnessId,
+    pub model: runtime::preferences::eval_setup::EvalModel,
+    pub effort: Option<domain::eval_suite::EvalEffort>,
+}
+
+impl DraftTarget {
+    /// The harness, model and effort Evals setup drafts with.
+    #[must_use]
+    pub fn of_setup(setup: &runtime::preferences::eval_setup::EvalSetup) -> Self {
+        Self {
+            harness: setup.drafting_harness(),
+            model: setup.drafting_model().clone(),
+            effort: setup.drafting_effort().cloned(),
+        }
+    }
+}
 
 pub trait EvalDrafter {
     fn draft(
@@ -67,11 +82,9 @@ impl EvalDrafts {
         cx.set_global(Self::new(Rc::new(SandboxDrafter)));
     }
 
-    pub fn start(source: &DraftSource, cx: &App) -> Option<(Task<DraftResult>, DraftCancel)> {
-        Self::start_on(source, None, cx)
-    }
-
-    pub fn start_on(
+    /// Drafts `source`'s cases on `target`, or on Evals setup's drafter when `None`. `None` when
+    /// no drafter is installed.
+    pub fn start(
         source: &DraftSource,
         target: Option<DraftTarget>,
         cx: &App,
@@ -95,17 +108,17 @@ impl EvalDrafter for HarnessDrafter {
         cancel: Arc<AtomicBool>,
         cx: &App,
     ) -> Task<DraftResult> {
-        let (harness, model, effort) = if let Some(target) = target {
+        let DraftTarget {
+            harness,
+            model,
+            effort,
+        } = if let Some(target) = target {
             target
         } else {
             let Some(setup) = crate::preference_writer::current_eval_setup(cx).0 else {
                 return Task::ready(Err(NOT_SET_UP.to_owned()));
             };
-            (
-                setup.drafting_harness(),
-                setup.drafting_model().clone(),
-                setup.drafting_effort().cloned(),
-            )
+            DraftTarget::of_setup(&setup)
         };
         let (answer, answered) = async_channel::bounded(1);
         let started = std::thread::Builder::new()

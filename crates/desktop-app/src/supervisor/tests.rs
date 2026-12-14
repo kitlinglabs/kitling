@@ -2725,3 +2725,37 @@ fn external_owner_lock_fails_without_waiting_for_in_process_release(cx: &mut Tes
         "external lock should fail fast instead of waiting 2s; took {elapsed:?}"
     );
 }
+
+/// The last `Arc` of a retired runtime drops before its fields do, and the owner lock is the last
+/// field, so a reopen can find the lock still held by a runtime that is already gone. It waits.
+#[test]
+fn a_reopen_waits_for_a_retired_runtime_still_dropping_its_owner_lock() {
+    let root = temp_root();
+    let location = storage::library_location::resolve_library_location(root.path())
+        .unwrap_or_else(|error| panic!("location: {error}"));
+    let mut dropping_owner = Some(
+        runtime::owner::RuntimeOwner::acquire(&location)
+            .unwrap_or_else(|error| panic!("owner: {error}")),
+    );
+    // The retired runtime's last `Arc` is already gone.
+    let mut libraries = registry::LibraryRegistry::default();
+    libraries.retiring_roots.insert(
+        root.path().to_path_buf(),
+        registry::Retirement::now(std::sync::Weak::new()),
+    );
+    let release = libraries.owner_release(root.path());
+    let mut pauses = 0;
+
+    let opened = registry::acquire_owner(root.path(), release, || {
+        pauses += 1;
+        drop(dropping_owner.take());
+    });
+
+    assert_eq!(
+        opened
+            .map(|owned| owned.location.id)
+            .map_err(|error| error.to_string()),
+        Ok(location.id)
+    );
+    assert_eq!(pauses, 1);
+}

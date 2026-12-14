@@ -243,18 +243,17 @@ impl EvalSheet {
     }
 
     fn draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.draft_target.clone().or_else(|| {
+        let target = self.drafting_target(cx);
+        self.draft_on(target, window, cx);
+    }
+
+    /// The harness the person switched drafting to, else the one Evals setup drafts with.
+    fn drafting_target(&self, cx: &App) -> Option<DraftTarget> {
+        self.draft_target.clone().or_else(|| {
             desktop_app::preference_writer::current_eval_setup(cx)
                 .0
-                .map(|setup| {
-                    (
-                        setup.drafting_harness(),
-                        setup.drafting_model().clone(),
-                        setup.drafting_effort().cloned(),
-                    )
-                })
-        });
-        self.draft_on(target, window, cx);
+                .map(|setup| DraftTarget::of_setup(&setup))
+        })
     }
 
     fn draft_on(
@@ -269,7 +268,7 @@ impl EvalSheet {
             self.receive_draft(Err("the skill wasn't read".to_owned()), window, cx);
             return;
         };
-        let Some((drafted, cancel)) = EvalDrafts::start_on(&source, target, cx) else {
+        let Some((drafted, cancel)) = EvalDrafts::start(&source, target, cx) else {
             self.receive_draft(Err("drafting isn't available here".to_owned()), window, cx);
             return;
         };
@@ -301,7 +300,7 @@ impl EvalSheet {
         let current = self
             .draft_target
             .as_ref()
-            .map_or_else(|| setup.drafting_harness(), |(harness, _, _)| *harness);
+            .map_or_else(|| setup.drafting_harness(), |target| target.harness);
         setup
             .models()
             .iter()
@@ -317,7 +316,12 @@ impl EvalSheet {
                     display_name(*harness),
                     self.catalogs.name(*harness, model.as_str())
                 );
-                ((*harness, model.clone(), effort), label)
+                let target = DraftTarget {
+                    harness: *harness,
+                    model: model.clone(),
+                    effort,
+                };
+                (target, label)
             })
             .collect()
     }
@@ -641,7 +645,7 @@ impl EvalSheet {
             [] => None,
             [(target, _)] => {
                 let target = target.clone();
-                let name = display_name(target.0);
+                let name = display_name(target.harness);
                 Some(
                     app_button("eval-sheet-switch-harness", ButtonRole::Primary)
                         .label(format!("Draft with {name}"))
@@ -719,25 +723,13 @@ impl EvalSheet {
 
     fn render_drafting(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let elapsed = self.draft_elapsed(cx);
-        let (harness, model) = match &self.draft_target {
-            Some((harness, model, _)) => (
-                Some(*harness),
-                Some(self.catalogs.name(*harness, model.as_str()).to_owned()),
-            ),
-            None => desktop_app::preference_writer::current_eval_setup(cx)
-                .0
-                .map_or((None, None), |setup| {
-                    let harness = setup.drafting_harness();
-                    (
-                        Some(harness),
-                        Some(
-                            self.catalogs
-                                .name(harness, setup.drafting_model().as_str())
-                                .to_owned(),
-                        ),
-                    )
-                }),
-        };
+        let target = self.drafting_target(cx);
+        let harness = target.as_ref().map(|target| target.harness);
+        let model = target.as_ref().map(|target| {
+            self.catalogs
+                .name(target.harness, target.model.as_str())
+                .to_owned()
+        });
         let note = self
             .model
             .drafting_note(elapsed, harness, model.as_deref())?;
@@ -746,7 +738,7 @@ impl EvalSheet {
             [] => None,
             [(target, _)] => {
                 let target = target.clone();
-                let name = display_name(target.0);
+                let name = display_name(target.harness);
                 Some(
                     app_button("eval-sheet-draft-switch", ButtonRole::Neutral)
                         .label(format!("Switch to {name}"))

@@ -119,8 +119,14 @@ pub struct EditorsFound {
     pub source_default: Option<Editor>,
 }
 
+/// Finds the editors on this Mac and opens files in them. Both are called from the main thread.
 pub trait Editors: Send + Sync {
+    /// The editors found, read on every render of an "Open in" label, so it must not block:
+    /// after the first look it answers from the last one and refreshes a stale answer in the
+    /// background, at most one refresh at a time. An editor installed meanwhile shows up on a
+    /// later read.
     fn found(&self) -> EditorsFound;
+    /// Opens `path` with `with`, off the calling thread.
     fn open(&self, path: &Path, with: OpenWith);
 }
 

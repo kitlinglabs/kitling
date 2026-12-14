@@ -2,6 +2,7 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::SystemTime,
 };
 
 use async_channel::{Receiver, Sender};
@@ -17,7 +18,8 @@ use harnesses::discovery::discovery_watch_roots_for_harnesses;
 #[cfg(test)]
 use harnesses::inventory::supported_harnesses;
 use harnesses::{
-    configuration::HarnessConfiguration, inventory::HarnessEnvironment,
+    configuration::HarnessConfiguration,
+    inventory::{DetectionWatch, DetectionWatchRoot, HarnessEnvironment},
     usage::NativeUsageEvidenceGateway,
 };
 #[cfg(test)]
@@ -203,9 +205,9 @@ pub struct LibraryWatchRuntime {
     source_roots: Vec<PathBuf>,
     plugin_roots: Vec<PathBuf>,
     activity_roots: Vec<ActivityWatchRoot>,
-    detection_roots: Vec<PathBuf>,
+    detection_roots: Vec<DetectionWatchRoot>,
     plan: WatchPlan,
-    presence: Vec<bool>,
+    presence: Vec<PathState>,
 }
 
 impl LibraryWatchRuntime {
@@ -300,14 +302,43 @@ impl LibraryWatchRuntime {
         })
     }
 
-    fn current_presence(&self) -> Vec<bool> {
+    fn current_presence(&self) -> Vec<PathState> {
         std::iter::once(self.root.as_path())
             .chain(self.source_roots.iter().map(PathBuf::as_path))
             .chain(self.plugin_roots.iter().map(PathBuf::as_path))
             .chain(self.activity_roots.iter().map(|root| root.path.as_path()))
-            .chain(self.detection_roots.iter().map(PathBuf::as_path))
-            .map(Path::exists)
+            .map(PathState::presence)
+            .chain(self.detection_roots.iter().map(|root| match root.watch {
+                DetectionWatch::Presence => PathState::presence(&root.path),
+                DetectionWatch::Entries => PathState::entries(&root.path),
+            }))
             .collect()
+    }
+}
+
+/// What a presence poll compares for one watched path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PathState {
+    Missing,
+    Present,
+    /// A folder whose entries matter, as of its last entry change: adding, removing or renaming
+    /// an entry updates a folder's modification time, and costs one `stat` to read.
+    Listed(Option<SystemTime>),
+}
+
+impl PathState {
+    fn presence(path: &Path) -> Self {
+        if path.exists() {
+            Self::Present
+        } else {
+            Self::Missing
+        }
+    }
+
+    fn entries(path: &Path) -> Self {
+        std::fs::metadata(path).map_or(Self::Missing, |metadata| {
+            Self::Listed(metadata.modified().ok())
+        })
     }
 }
 
@@ -374,7 +405,7 @@ fn start_with_sources_activity_and_detection(
     data_root: &Path,
     roots: WatchedRoots<'_>,
     activity_roots: &[ActivityWatchRoot],
-    detection_roots: &[PathBuf],
+    detection_roots: &[DetectionWatchRoot],
     home: Option<&Path>,
     watching: Watching,
 ) -> Result<LibraryWatchRuntime, LibraryWatchError> {
@@ -389,7 +420,7 @@ fn start_with_sources_activity_and_detection(
     let normalized_source_roots = normalize_source_roots(&root, roots.sources)?;
     let normalized_plugin_roots = normalize_source_roots(&root, roots.plugins)?;
     let normalized_activity_roots = normalize_activity_roots(&root, activity_roots)?;
-    let normalized_detection_roots = normalize_source_roots(&root, detection_roots)?;
+    let normalized_detection_roots = normalize_detection_roots(&root, detection_roots)?;
     let callback_mailbox = Arc::clone(&mailbox);
     let callback_root = root.clone();
     let callback_source_roots = normalized_source_roots.clone();
@@ -450,6 +481,24 @@ fn normalize_source_roots(
     Ok(normalized)
 }
 
+fn normalize_detection_roots(
+    root: &Path,
+    detection_roots: &[DetectionWatchRoot],
+) -> Result<Vec<DetectionWatchRoot>, LibraryWatchError> {
+    let mut normalized = Vec::new();
+    for detection_root in detection_roots {
+        let path = absolute_path(&detection_root.path)?;
+        let detection_root = DetectionWatchRoot {
+            path,
+            watch: detection_root.watch,
+        };
+        if detection_root.path != root && !normalized.contains(&detection_root) {
+            normalized.push(detection_root);
+        }
+    }
+    Ok(normalized)
+}
+
 fn normalize_activity_roots(
     root: &Path,
     activity_roots: &[ActivityWatchRoot],
@@ -492,7 +541,9 @@ pub fn activity_watch_roots_for_harnesses(
         .collect()
 }
 
-pub fn harness_detection_watch_roots(harness_environment: &HarnessEnvironment) -> Vec<PathBuf> {
+pub fn harness_detection_watch_roots(
+    harness_environment: &HarnessEnvironment,
+) -> Vec<DetectionWatchRoot> {
     harness_environment.detection_watch_roots()
 }
 
@@ -522,7 +573,7 @@ fn forward_watch_result_with_sources(
     root: &Path,
     roots: WatchedRoots<'_>,
     activity_roots: &[ActivityWatchRoot],
-    detection_roots: &[PathBuf],
+    detection_roots: &[DetectionWatchRoot],
     sender: &Sender<()>,
     mailbox: &WatchMailbox,
     result: notify::Result<Event>,
@@ -549,7 +600,7 @@ fn forward_watch_result_with_sources(
                     watch_invalidation::for_activity_root(activity_root, &event)
                 }))
                 .chain(detection_roots.iter().filter_map(|detection_root| {
-                    watch_invalidation::for_harness_configuration_root(detection_root, &event)
+                    watch_invalidation::for_harness_configuration_root(&detection_root.path, &event)
                 })),
         );
     let Some(trigger) = trigger else {

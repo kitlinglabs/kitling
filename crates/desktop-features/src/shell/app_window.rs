@@ -17,13 +17,8 @@ use crate::shell::desktop_shell::{KitlingDesktop, LibraryFreshness};
 use desktop_app::diagnostics::{self, Milestone};
 
 pub(crate) mod sidebar_surface_policy {
+    use desktop_ui::tokens::{DARK_NATIVE_SCRIM_ALPHA, LIGHT_NATIVE_SCRIM_ALPHA};
     use gpui::{Hsla, WindowBackgroundAppearance, transparent_black};
-
-    /// Translucent scrim painted once over macOS's `NSVisualEffectMaterial::Sidebar` backdrop.
-    /// Keeps bare-wallpaper translucency visible while compressing bright/dark behind-window
-    /// spikes so sidebar foreground and secondary ink hold WCAG AA contrast.
-    const DARK_NATIVE_SCRIM_ALPHA: f32 = 0.34;
-    const LIGHT_NATIVE_SCRIM_ALPHA: f32 = 0.20;
 
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub enum SidebarSurfaceMode {

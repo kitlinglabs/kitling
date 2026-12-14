@@ -9,8 +9,8 @@ use std::sync::Arc;
 /// Window-local application state for the Resource detail inspector.
 ///
 /// Presentation state such as the Markdown entity is kept by the presentation seam, and the
-/// selected identity by the Resources route's selection, which passes it in. This session only
-/// owns request admission, the route, and the verified detail payload.
+/// selected identity by the selection of the Library pages (`Route::is_library`), which pass it
+/// in. This session only owns request admission, the route, and the verified detail payload.
 pub struct ResourceInspectorSession {
     request_route: Route,
     workspace_selection: WorkspaceSelection,

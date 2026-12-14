@@ -702,7 +702,9 @@ fn a_command_only_a_node_version_manager_installed_detects_its_harness() -> Test
 
         assert!(environment.is_installed(HarnessId::ClaudeCode), "{folder}");
         assert!(
-            environment.detection_watch_roots().contains(&command),
+            environment
+                .detection_watch_roots()
+                .contains(&DetectionWatchRoot::presence(command)),
             "{folder} is watched"
         );
     }

@@ -19,6 +19,41 @@ use crate::spec::registry::HarnessRegistry;
 use crate::spec::resolve::ResolvedRoot;
 use crate::spec::spec;
 
+/// A path harness detection depends on, and what about it matters.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DetectionWatchRoot {
+    pub path: PathBuf,
+    pub watch: DetectionWatch,
+}
+
+/// What about a [`DetectionWatchRoot`] can change detection.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum DetectionWatch {
+    /// Whether it exists: a configuration folder, an executable, an app bundle.
+    Presence,
+    /// Which entries the folder holds: a Node version manager's version folders, or an editor's
+    /// extensions folder, gain an entry when a version or an extension is installed.
+    Entries,
+}
+
+impl DetectionWatchRoot {
+    #[must_use]
+    pub const fn presence(path: PathBuf) -> Self {
+        Self {
+            path,
+            watch: DetectionWatch::Presence,
+        }
+    }
+
+    #[must_use]
+    pub const fn entries(path: PathBuf) -> Self {
+        Self {
+            path,
+            watch: DetectionWatch::Entries,
+        }
+    }
+}
+
 #[must_use]
 pub fn supported_harnesses() -> Vec<HarnessId> {
     HarnessRegistry::current().harnesses().collect()
@@ -290,10 +325,10 @@ impl HarnessEnvironment {
         spec(harness).is_installed(self)
     }
 
-    /// Paths whose presence changes can alter harness detection across all supported harnesses.
+    /// Paths whose changes can alter harness detection across all supported harnesses.
     #[must_use]
-    pub fn detection_watch_roots(&self) -> Vec<PathBuf> {
-        let mut roots: Vec<PathBuf> = supported_harnesses()
+    pub fn detection_watch_roots(&self) -> Vec<DetectionWatchRoot> {
+        let mut roots: Vec<DetectionWatchRoot> = supported_harnesses()
             .into_iter()
             .flat_map(|harness| spec(harness).detection_watch_roots(self))
             .collect();
@@ -329,21 +364,28 @@ impl HarnessEnvironment {
         }
     }
 
-    /// Where `command` may appear, and the version managers' version folders, which gain an
-    /// entry when a Node version is installed.
-    pub(crate) fn command_watch_paths(&self, command: &str) -> Vec<PathBuf> {
+    /// Where `command` may appear, and the version managers' version folders, whose entries
+    /// change when a Node version is installed.
+    pub(crate) fn command_watch_paths(&self, command: &str) -> Vec<DetectionWatchRoot> {
         let path = self
             .uses_system_roots()
             .then(|| env::var_os("PATH"))
             .flatten();
-        let mut paths = crate::command_path::candidate_paths(
+        let mut paths: Vec<DetectionWatchRoot> = crate::command_path::candidate_paths(
             command,
             path.as_deref(),
             self.home_dir.as_deref(),
             self.uses_system_roots(),
-        );
+        )
+        .into_iter()
+        .map(DetectionWatchRoot::presence)
+        .collect();
         if let Some(home) = self.home_dir.as_deref() {
-            paths.extend(crate::command_path::node_version_folders(home));
+            paths.extend(
+                crate::command_path::node_version_folders(home)
+                    .into_iter()
+                    .map(DetectionWatchRoot::entries),
+            );
         }
         paths
     }

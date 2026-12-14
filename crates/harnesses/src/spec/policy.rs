@@ -22,7 +22,7 @@ use domain::{
 
 use crate::filesystem::inspection::path_belongs_to_root;
 use crate::filesystem::paths_equivalent;
-use crate::inventory::HarnessEnvironment;
+use crate::inventory::{DetectionWatchRoot, HarnessEnvironment};
 use crate::spec::codec::{self, Field, codec_or_passthrough};
 use crate::spec::{
     CreatePolicy, FieldTemplate, HarnessSpec, LayoutSpec, PRIMARY_ROOT, RootRef, ScopePaths,
@@ -205,22 +205,35 @@ impl HarnessSpec {
                 .any(|prefix| environment.has_installed_extension(prefix))
     }
 
-    /// Filesystem paths whose appearance or removal can change whether this harness is detected
-    /// or ready for delivery.
+    /// Filesystem paths whose changes can alter whether this harness is detected or ready for
+    /// delivery.
     #[must_use]
-    pub(crate) fn detection_watch_roots(&self, environment: &HarnessEnvironment) -> Vec<PathBuf> {
+    pub(crate) fn detection_watch_roots(
+        &self,
+        environment: &HarnessEnvironment,
+    ) -> Vec<DetectionWatchRoot> {
         let mut roots = Vec::new();
         if let Some(config) = self.configuration_root(environment) {
-            roots.push(config.to_path_buf());
+            roots.push(DetectionWatchRoot::presence(config.to_path_buf()));
         }
         for command in &self.detect.commands {
             roots.extend(environment.command_watch_paths(command));
         }
         for app in &self.detect.apps {
-            roots.extend(environment.app_watch_paths(app));
+            roots.extend(
+                environment
+                    .app_watch_paths(app)
+                    .into_iter()
+                    .map(DetectionWatchRoot::presence),
+            );
         }
         if !self.detect.extensions.is_empty() {
-            roots.extend(environment.extension_watch_dirs());
+            roots.extend(
+                environment
+                    .extension_watch_dirs()
+                    .into_iter()
+                    .map(DetectionWatchRoot::entries),
+            );
         }
         roots
     }

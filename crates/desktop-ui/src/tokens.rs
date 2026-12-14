@@ -25,6 +25,13 @@ pub const LIST_SELECTION_EDGE_WIDTH: f32 = 3.;
 /// The ring of an indicated choice's radio mark, and the dot inside it when checked.
 pub const RADIO_INDICATOR_SIZE: f32 = 14.;
 pub const RADIO_INDICATOR_DOT_SIZE: f32 = 6.;
+/// Sidebar color opacity over macOS's sidebar backdrop in the dark appearance.
+///
+/// Wallpaper behind the window still shows through, damped enough that sidebar ink holds WCAG
+/// AA contrast against it.
+pub const DARK_NATIVE_SCRIM_ALPHA: f32 = 0.34;
+/// [`DARK_NATIVE_SCRIM_ALPHA`] for the light appearance.
+pub const LIGHT_NATIVE_SCRIM_ALPHA: f32 = 0.20;
 
 /// Canonical presentation measurements for the desktop sidebar and titlebar.
 ///
