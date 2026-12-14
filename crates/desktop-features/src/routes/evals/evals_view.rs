@@ -528,8 +528,11 @@ impl EvalsView {
     /// closes the shared history, so each visit opens it again.
     pub(super) fn sync_attempts(&self, cx: &mut Context<Self>) {
         if let Some(selected) = self.attempts_to_open(cx) {
+            let name = self
+                .card(&selected)
+                .map_or_default(|card| card.name.clone().into());
             self.attempts
-                .update(cx, |history, cx| history.open_attempts(selected, cx));
+                .update(cx, |history, cx| history.open_attempts(selected, name, cx));
         }
     }
 
@@ -875,10 +878,6 @@ impl EvalsView {
         let title: SharedString = sheet_title(&target.name).into();
         let library = self.library.clone();
         let handle = self.request_handle.clone();
-        let stats = self
-            .overview
-            .as_deref()
-            .map_or_default(|overview| overview.trial_stats.clone());
         let probed = Rc::clone(&self.probed);
         let view = cx.weak_entity();
         let spec = crate::shell::native_sheet::NativeSheetSpec::without_body(
@@ -898,9 +897,8 @@ impl EvalsView {
             cx,
             spec,
             move |spec, sheet_window, cx| {
-                let sheet = cx.new(|cx| {
-                    EvalSheet::new(target, library, handle, stats, &probed, sheet_window, cx)
-                });
+                let sheet =
+                    cx.new(|cx| EvalSheet::new(target, library, handle, &probed, sheet_window, cx));
                 let body = sheet.clone();
                 let footer_body = sheet.clone();
                 let footer_view = view.clone();

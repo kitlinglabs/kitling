@@ -216,6 +216,8 @@ pub(crate) type OnPickerOpen = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) struct ModelPicker {
     id: SharedString,
     harness: HarnessId,
+    /// What the picker chooses, which names it: a harness's model unless set otherwise.
+    slot: ModelSlot,
     catalog: ModelCatalog,
     value: ModelValue,
     label: SharedString,
@@ -238,6 +240,7 @@ impl ModelPicker {
         Self {
             id: id.into(),
             harness,
+            slot: ModelSlot::Harness(harness),
             catalog,
             value,
             label,
@@ -252,6 +255,13 @@ impl ModelPicker {
     #[must_use]
     pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = label.into();
+        self
+    }
+
+    /// Chooses for `slot` rather than for its harness's runs, and is named for it.
+    #[must_use]
+    pub(crate) const fn slot(mut self, slot: ModelSlot) -> Self {
+        self.slot = slot;
         self
     }
 
@@ -285,6 +295,7 @@ impl RenderOnce for ModelPicker {
         let Self {
             id,
             harness,
+            slot,
             catalog,
             value,
             label,
@@ -294,7 +305,7 @@ impl RenderOnce for ModelPicker {
             on_change,
             on_open_change,
         } = self;
-        let name = model_menu_label(ModelSlot::Harness(harness));
+        let name = model_menu_label(slot);
         // Named for what it chooses; what it holds is its description, as its text shows.
         let trigger = app_button(id.clone(), ButtonRole::Neutral)
             .label(label.clone())

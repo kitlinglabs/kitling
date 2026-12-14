@@ -17,7 +17,7 @@ use domain::identifiers::{ResourceId, RevisionId};
 use domain::resource::NativeSourceRef;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::read_models::{RevisionFileContent, RevisionFiles};
-use gpui::{Context, Focusable as _, Window};
+use gpui::{Context, Focusable as _, SharedString, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 
@@ -38,11 +38,12 @@ impl ResourceEditorController {
     pub(super) fn preload_instruction_history(
         &self,
         resource_id: ResourceId,
+        name: SharedString,
         sources: Vec<NativeSourceRef>,
         cx: &mut Context<Self>,
     ) {
         self.instruction_history.update(cx, |history, cx| {
-            history.preload(resource_id, sources, cx);
+            history.preload(resource_id, name, sources, cx);
         });
     }
 
@@ -312,7 +313,9 @@ impl ResourceEditorController {
             invocation_policy,
         };
         let draft_id = new_app_draft_id().ok();
-        let sources = self.instruction_history.read(cx).sources().to_vec();
+        let history = self.instruction_history.read(cx);
+        let name = history.resource_name().clone();
+        let sources = history.sources().to_vec();
         self.state.update(cx, |state, cx| {
             let draft = EditorDraft {
                 content: text.clone(),
@@ -328,6 +331,6 @@ impl ResourceEditorController {
             }
             cx.notify();
         });
-        self.preload_instruction_history(resource_id.clone(), sources, cx);
+        self.preload_instruction_history(resource_id.clone(), name, sources, cx);
     }
 }

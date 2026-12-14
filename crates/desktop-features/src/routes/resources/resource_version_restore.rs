@@ -112,15 +112,23 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_history(window, cx, |history, resource_id, sources, window, cx| {
-            history.open(resource_id, sources, select, window, cx);
-        });
+        self.open_history(
+            window,
+            cx,
+            |history, resource_id, name, sources, window, cx| {
+                history.open(resource_id, name, sources, select, window, cx);
+            },
+        );
     }
 
     pub(crate) fn open_waiting_update(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_history(window, cx, |history, resource_id, sources, window, cx| {
-            history.open_waiting_update(resource_id, sources, window, cx);
-        });
+        self.open_history(
+            window,
+            cx,
+            |history, resource_id, name, sources, window, cx| {
+                history.open_waiting_update(resource_id, name, sources, window, cx);
+            },
+        );
     }
 
     fn open_history(
@@ -130,6 +138,7 @@ impl ResourceRoute {
         open: impl FnOnce(
             &mut VersionHistory,
             ResourceId,
+            gpui::SharedString,
             Vec<domain::resource::NativeSourceRef>,
             &mut Window,
             &mut Context<VersionHistory>,
@@ -141,6 +150,7 @@ impl ResourceRoute {
         let detail = self
             .selected_detail()
             .filter(|detail| detail.resource.id == resource_id);
+        let name = detail.map_or_default(|detail| detail.resource.name.clone().into());
         let sources = detail.map_or_default(|detail| detail.resource.sources.clone());
         let not_allowed = detail.map_or_default(|detail| {
             detail
@@ -151,7 +161,7 @@ impl ResourceRoute {
         });
         self.version_history.update(cx, |history, cx| {
             history.set_not_allowed(not_allowed);
-            open(history, resource_id, sources, window, cx);
+            open(history, resource_id, name, sources, window, cx);
         });
     }
 
@@ -371,10 +381,6 @@ impl ResourceRoute {
         } else {
             AfterRestore::Undo
         };
-        let name = self
-            .selected_detail()
-            .filter(|detail| detail.resource.id == request.resource_id)
-            .map_or_default(|detail| detail.resource.name.clone());
         let (admission, receiver) =
             match submit_resource_mutation(&self.library, request.mutation(), cx) {
                 Ok(parts) => parts,
@@ -396,7 +402,7 @@ impl ResourceRoute {
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
                 if route.library.read(cx).session().same_library(admission) {
-                    route.settle_restore(&request, (name, after), result, window, cx);
+                    route.settle_restore(&request, after, result, window, cx);
                 }
             });
         })
@@ -406,7 +412,7 @@ impl ResourceRoute {
     fn settle_restore(
         &mut self,
         request: &VersionRestoreRequest,
-        (name, after): (String, AfterRestore),
+        after: AfterRestore,
         result: Result<LibraryMutationUpdate, LibraryMutationError>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -426,13 +432,17 @@ impl ResourceRoute {
                 self.library.update(cx, |library, cx| {
                     library.request_library_resource_page(cx);
                 });
-                self.request_detail(window, cx);
+                // The Evals page lists another skill's attempts in the same history: only the
+                // Library's own selection has details to read again.
+                if self.selected_id_cloned(cx).as_ref() == Some(&request.resource_id) {
+                    self.request_detail(window, cx);
+                }
                 self.version_history.update(cx, |history, cx| {
                     history.finish_restore(request, cx);
                 });
                 let done = RestoreDone {
                     resource_id: request.resource_id.clone(),
-                    name,
+                    name: request.name.to_string(),
                     after,
                     previous_head: request.expected_head_revision_id.clone(),
                     new_head: *head_revision_id,

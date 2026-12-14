@@ -678,6 +678,7 @@ fn open_with(
 ) -> Option<RevisionId> {
     history.begin_open(
         desktop_app::test_id("resource:history"),
+        "History".into(),
         select.map(revision),
     );
     let request = history
@@ -779,7 +780,11 @@ fn a_waiting_update_opens_compared_with_the_current_version(cx: &mut TestAppCont
     let (history, mut cx) = history_window(cx);
     cx.update(|_, cx| {
         history.update(cx, |history, _| {
-            history.begin_open(desktop_app::test_id("resource:history"), None);
+            history.begin_open(
+                desktop_app::test_id("resource:history"),
+                "History".into(),
+                None,
+            );
             history.waiting_row = WaitingRow::Collapsed;
             let request = history
                 .begin_list_request()
@@ -999,6 +1004,29 @@ fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
     );
 }
 
+/// Attempts by several agents are counted together under neutral words, never credited to
+/// whichever agent tried first.
+#[test]
+fn attempts_by_several_agents_are_not_credited_to_one() {
+    let by_codex = |id: &str, verdict| {
+        let mut item = attempt(id, "sha256:head", verdict);
+        if let Some(attempt) = item.attempt.as_mut() {
+            attempt.agent = "Codex".into();
+        }
+        item
+    };
+    let items = vec![
+        item("sha256:head", true),
+        attempt("sha256:try-3", "sha256:head", None),
+        by_codex("sha256:try-2", Some(ChangeVerdict::Better)),
+        by_codex("sha256:try-1", None),
+    ];
+    assert_eq!(
+        current_attempts_summary(&items).as_deref(),
+        Some("Agents tried 3 versions, best: Better on evals")
+    );
+}
+
 #[test]
 fn version_history_lists_published_versions_and_evals_lists_attempts() {
     let items = vec![
@@ -1007,14 +1035,8 @@ fn version_history_lists_published_versions_and_evals_lists_attempts() {
         attempt("sha256:try-1", "sha256:head", None),
         item("sha256:old", false),
     ];
-    assert_eq!(
-        history_rows(&items, HistoryScope::Published),
-        [HistoryRow::Version(0), HistoryRow::Version(3)]
-    );
-    assert_eq!(
-        history_rows(&items, HistoryScope::Attempts),
-        [HistoryRow::Version(1), HistoryRow::Version(2)]
-    );
+    assert_eq!(history_rows(&items, HistoryScope::Published), [0, 3]);
+    assert_eq!(history_rows(&items, HistoryScope::Attempts), [1, 2]);
     assert_eq!(
         current_attempts_summary(&items).as_deref(),
         Some("Claude tried 2 versions, best: Better on evals")
@@ -1142,7 +1164,7 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
     assert!(
         history_rows(&items, HistoryScope::Published)
             .iter()
-            .all(|HistoryRow::Version(index)| items[*index].attempt.is_none())
+            .all(|index| items[*index].attempt.is_none())
     );
     assert_eq!(
         current_attempts_summary(&items).as_deref(),
@@ -1176,7 +1198,11 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
             );
             assert_eq!(history.rows().len(), 2);
             // Evals lists them, newest first, and opens the newest.
-            history.open_attempts(desktop_app::test_id("resource:history"), cx);
+            history.open_attempts(
+                desktop_app::test_id("resource:history"),
+                "History".into(),
+                cx,
+            );
             let request = history
                 .begin_list_request()
                 .unwrap_or_else(|| panic!("the attempts load"));
@@ -1189,7 +1215,7 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
                 ])),
             );
             assert_eq!(selected, Some(revision("sha256:try")));
-            assert_eq!(history.rows().as_ref(), [HistoryRow::Version(1)]);
+            assert_eq!(history.rows().as_ref(), [1]);
             let _ = history.begin_selection(revision("sha256:try"));
             let request = history
                 .begin_restore()
@@ -1227,13 +1253,7 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
                     item("sha256:old", false),
                 ])),
             );
-            assert!(
-                history
-                    .rows()
-                    .iter()
-                    .all(|row| matches!(row, HistoryRow::Version(_))),
-                "no attempt is left"
-            );
+            assert!(history.rows().is_empty(), "no attempt is left");
             assert_eq!(
                 history.focus_row,
                 Some(FocusRow::Version(revision("sha256:try")))
@@ -1425,7 +1445,7 @@ fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
     // current-parent and earlier-parent saved copies remain restorable.
     assert_eq!(
         history_rows(&items, HistoryScope::Published),
-        [0, 1, 2, 4, 5].map(HistoryRow::Version)
+        [0, 1, 2, 4, 5]
     );
     assert_eq!(items[1].use_state, VersionUse::Available);
     assert_eq!(items[2].use_state, VersionUse::Available);

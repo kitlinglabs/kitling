@@ -12,8 +12,8 @@ use crate::routes::resource_editor::editor_controller::{
 use crate::routes::resource_editor::state::{EditorDraft, EditorSurface, InstructionEditorContext};
 use crate::routes::resource_editor::{
     ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode, fields::editor_title,
-    instruction_history_button, instruction_used_by, render_editor_sheet_footer,
-    render_resource_create_dialog_footer,
+    instruction_history_button, instruction_open_in_editor_button, instruction_used_by,
+    render_editor_sheet_footer, render_resource_create_dialog_footer,
 };
 use crate::routes::settings::settings_route::HeldNavigation;
 use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet, push_host_notification};
@@ -412,11 +412,16 @@ impl ResourceEditorController {
         };
         self.instructions_route
             .update(cx, |route, cx| route.opened(&file, cx));
-        let sources = self
+        let (name, sources) = self
             .resource_route
             .read(cx)
             .selected_detail()
-            .map_or_default(|detail| detail.resource.sources.clone());
+            .map_or_default(|detail| {
+                (
+                    detail.resource.name.clone().into(),
+                    detail.resource.sources.clone(),
+                )
+            });
         self.edit_resource(window, cx);
         if matches!(self.intent(cx), Some(ResourceAuthoringIntent::Update { resource_id: id, .. }) if id == resource_id)
         {
@@ -425,7 +430,7 @@ impl ResourceEditorController {
             self.state.update(cx, |state, cx| {
                 state.set_surface(EditorSurface::Preview, window, cx);
             });
-            self.preload_instruction_history(resource_id, sources, cx);
+            self.preload_instruction_history(resource_id, name, sources, cx);
         }
     }
 
@@ -600,7 +605,12 @@ impl ResourceEditorController {
             // from: the Library never lists them, so its Resource fields mean nothing for them.
             if let Some(context) = self.global_instruction_context(&typed_resource_id, None, cx) {
                 self.update_state(cx, |state| state.instruction_context = Some(context));
-                self.preload_instruction_history(typed_resource_id.clone(), sources, cx);
+                self.preload_instruction_history(
+                    typed_resource_id.clone(),
+                    draft.name.clone().into(),
+                    sources,
+                    cx,
+                );
             }
             Self::defer_editor_sheet(window, cx);
         }
@@ -768,7 +778,8 @@ impl ResourceEditorController {
         .header(move |_, cx| {
             let editor = header_state.read(cx);
             match &editor.instruction_context {
-                // Saved instructions are named by their file and the harnesses that read it.
+                // Saved instructions are named by their file and the harnesses that read it,
+                // beside Open in the person's editor and Version history.
                 Some(context) if let Some(file_name) = &context.file_name => h_flex()
                     .w_full()
                     .items_start()
@@ -793,6 +804,7 @@ impl ResourceEditorController {
                                     .child(instruction_used_by(context)),
                             ),
                     )
+                    .children(instruction_open_in_editor_button(context, cx))
                     .children(instruction_history_button(&header_view, cx))
                     .into_any_element(),
                 Some(context) => div()

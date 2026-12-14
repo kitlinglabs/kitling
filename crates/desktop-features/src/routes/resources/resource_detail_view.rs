@@ -279,7 +279,7 @@ impl ResourceDetailView {
             .route
             .upgrade()
             .and_then(|route| route.read(cx).selected_id_cloned(cx));
-        self.expanded_description = if self.expanded_description.is_some() {
+        self.expanded_description = if self.expanded_description == shown {
             None
         } else {
             shown

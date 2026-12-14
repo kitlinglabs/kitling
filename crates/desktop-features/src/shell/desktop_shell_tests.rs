@@ -313,6 +313,65 @@ fn an_instruction_opens_to_read_and_edit_shows_its_markdown(cx: &mut gpui::TestA
     assert_eq!(surface(&shell, cx), Some(EditorSurface::Preview));
 }
 
+/// On the Instructions page the keys do what the buttons do: Escape while editing goes back to
+/// reading, as Cancel does, and Save does nothing while reading or before a change.
+#[gpui::test]
+fn the_instruction_pages_keys_match_its_buttons(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resource_editor::state::EditorSurface;
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(domain::harness::HarnessId::Codex, "# Plainly\n\nExplain.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    let editor = shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        let editor = shell.resource_editor(window, cx);
+        editor.update(cx, |editor, cx| {
+            editor.open_harness_instruction(domain::harness::HarnessId::Codex, id, window, cx);
+        });
+        editor
+    });
+    crate::test_harness::settle_library(cx);
+    let focus_text = |cx: &mut gpui::VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            let content = editor.state().read(cx).content_input().clone();
+            content.update(cx, |content, cx| content.focus(window, cx));
+        });
+    };
+    // Whether the editor is saving, and what it shows.
+    let state = |cx: &mut gpui::VisualTestContext| {
+        editor.read_with(cx, |editor, cx| {
+            let state = editor.state().read(cx);
+            (state.is_saving(), state.surface())
+        })
+    };
+    focus_text(cx);
+    cx.dispatch_action(crate::actions::SaveResource);
+    assert_eq!(
+        state(cx),
+        (false, EditorSurface::Preview),
+        "reading, Save waits"
+    );
+
+    editor.update_in(cx, |editor, window, cx| editor.edit_instruction(window, cx));
+    crate::test_harness::settle_library(cx);
+    focus_text(cx);
+    cx.dispatch_action(crate::actions::SaveResource);
+    assert_eq!(
+        state(cx),
+        (false, EditorSurface::Markdown),
+        "unchanged, Save waits"
+    );
+    cx.dispatch_action(crate::actions::CancelEditor);
+    let still_open = editor.read_with(cx, |editor, cx| editor.intent(cx).is_some());
+    crate::test_harness::settle_library(cx);
+    assert_eq!(
+        (still_open, state(cx)),
+        (true, (false, EditorSurface::Preview)),
+        "Escape reads the file again without closing it"
+    );
+}
+
 /// More actions' Open in hands the file to the person's editor, never to macOS's default for
 /// its type (Xcode, for Markdown, on a Mac that has it).
 #[gpui::test]
@@ -2798,6 +2857,34 @@ fn instruction_text(
             .value()
             .to_string()
     })
+}
+
+/// Instructions edited from Usage open in the sheet, whose header names the file and whose
+/// footer holds the edit actions: the body adds no second Save or Cancel.
+#[gpui::test]
+fn the_instruction_sheet_has_one_save_and_one_cancel(cx: &mut gpui::TestAppContext) {
+    let (_library, _instruction, _skill, _shell, _editor, cx) =
+        instruction_editor_over_usage(cx, &["First rules."]);
+    crate::test_harness::redraw(cx);
+    let sheet = crate::test_harness::topmost_sheet(cx)
+        .unwrap_or_else(|| panic!("the instructions open in a sheet"));
+    let buttons = cx
+        .cx
+        .update_window(sheet, |_, window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.role() == Some(gpui::Role::Button))
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|error| panic!("read the sheet: {error}"));
+    let count = |word: &str| {
+        buttons
+            .iter()
+            .filter(|label| label.starts_with(word))
+            .count()
+    };
+    assert_eq!((count("Save"), count("Cancel")), (1, 1), "{buttons:?}");
 }
 
 /// Use this version in the instruction editor restores the expanded version, returns to the

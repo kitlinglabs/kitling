@@ -1173,6 +1173,48 @@ fn a_long_description_is_clamped_behind_show_more(cx: &mut gpui::TestAppContext)
     });
 }
 
+/// Show more on one Resource, then another Resource's Show more shows that one's description
+/// in full on the first click.
+#[gpui::test]
+fn show_more_on_another_resource_expands_it_at_once(cx: &mut gpui::TestAppContext) {
+    let long = "Use when reviewing a change: check correctness, clarity, naming, error \
+                handling, tests that are missing, and anything that would surprise the next \
+                reader of the code, then summarize what to fix first.";
+    let long_detail = |id: &str| {
+        let mut detail =
+            desktop_app::resource_test_support::test_resource_detail(id, "revision", "Read me");
+        let mut fields = (*detail.resource).clone();
+        fields.description = long.into();
+        detail.resource = domain::resource::Resource::try_from_fields(fields)
+            .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
+        detail
+    };
+    let disclosure = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            let node = desktop_ui::rendered_node(window, "resource-description-disclosure");
+            (node.expanded(), node.bounds().center())
+        })
+    };
+    let (view, cx) = show_detail_pane(long_detail("resource-1"), cx);
+    let (_, toggle) = disclosure(cx);
+    cx.simulate_click(toggle, gpui::Modifiers::default());
+    settle(cx);
+    assert_eq!(disclosure(cx).0, Some(true));
+
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-2", None, cx);
+        view.resource_route.update(cx, |route, cx| {
+            route.replace_detail(long_detail("resource-2"), window, cx);
+        });
+    });
+    settle(cx);
+    let (expanded, toggle) = disclosure(cx);
+    assert_eq!(expanded, Some(false), "another Resource opens clamped");
+    cx.simulate_click(toggle, gpui::Modifiers::default());
+    settle(cx);
+    assert_eq!(disclosure(cx).0, Some(true), "one click shows it all");
+}
+
 fn drag_point(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     let moved = gpui::point(at.x + gpui::px(4.), at.y);
     cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());

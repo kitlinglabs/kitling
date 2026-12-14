@@ -10,7 +10,7 @@ use crate::routes::resource_editor::state::{ResourceEditorState, invocation_line
 use crate::routes::settings::settings_route::HeldNavigation;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
-use desktop_ui::primitives::button::disclosure_button;
+use desktop_ui::primitives::button::{disclosure_button, quiet_open_button};
 use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
 use desktop_ui::primitives::sheet_window::{
     grouped_form_divider, grouped_form_row, grouped_form_section,
@@ -151,29 +151,14 @@ pub(super) fn render_editor_kind(
     .child(label)
 }
 
-pub(super) fn render_editor_type_field(
-    view: &Entity<ResourceEditorController>,
-    selected_kind: ResourceKind,
-    disabled: bool,
-    kind_is_locked: bool,
-    cx: &App,
-) -> gpui::AnyElement {
-    let row = if kind_is_locked {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().font_medium().child("Type"))
-    } else {
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(div().text_sm().font_medium().child("Type"))
-    };
-    row.when(kind_is_locked, |this| {
-        this.child(
+/// A saved Resource's type, which cannot change.
+fn render_locked_type_field(kind: ResourceKind, cx: &App) -> gpui::AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_sm().font_medium().child("Type"))
+        .child(
             div()
                 .flex()
                 .items_center()
@@ -190,8 +175,8 @@ pub(super) fn render_editor_type_field(
                         .text_sm()
                         .font_semibold()
                         .bg(cx.theme().secondary)
-                        .child(Icon::new(resource_kind_icon(selected_kind)).size_4())
-                        .child(kind_label(selected_kind)),
+                        .child(Icon::new(resource_kind_icon(kind)).size_4())
+                        .child(kind_label(kind)),
                 )
                 .child(
                     div()
@@ -200,49 +185,13 @@ pub(super) fn render_editor_type_field(
                         .child("Type cannot be changed after saving."),
                 ),
         )
-    })
-    .when(!kind_is_locked, |this| {
-        this.child(
-            segmented_radio_group("editor-kind-group", "Resource type", cx)
-                .child(render_editor_kind(
-                    view,
-                    selected_kind,
-                    disabled,
-                    "Skill",
-                    ResourceKind::Skill,
-                    cx,
-                ))
-                .child(render_editor_kind(
-                    view,
-                    selected_kind,
-                    disabled,
-                    "Agent",
-                    ResourceKind::Agent,
-                    cx,
-                ))
-                .child(render_editor_kind(
-                    view,
-                    selected_kind,
-                    disabled,
-                    "Command",
-                    ResourceKind::Command,
-                    cx,
-                ))
-                .child(render_editor_kind(
-                    view,
-                    selected_kind,
-                    disabled,
-                    "Instruction",
-                    ResourceKind::Instruction,
-                    cx,
-                )),
-        )
-    })
-    .into_any_element()
+        .into_any_element()
 }
 
-/// The create sheet's kind: the Library's four kinds, then Prompt and Context, which hand over
-/// to their own pages' new drafts. A quiet badge names the Project it adds to.
+/// The create sheet's kind: the Library's four kinds as one radio group, then Prompt and
+/// Context as buttons beside it, which hand over to their own pages' new drafts. They sit
+/// outside the group so its arrow keys, which choose as they move, never leave the sheet. A
+/// quiet badge names the Project it adds to.
 fn render_create_kind_switcher(
     view: &Entity<ResourceEditorController>,
     selected_kind: ResourceKind,
@@ -250,46 +199,49 @@ fn render_create_kind_switcher(
     project: Option<String>,
     cx: &App,
 ) -> impl IntoElement {
-    let elsewhere = |id: &'static str, label: &'static str, held: HeldNavigation| {
-        let view = view.clone();
-        segmented_choice(id, label, false, disabled, cx)
-            .h_8()
-            .px_3()
-            .flex()
-            .items_center()
-            .text_sm()
-            .on_change(move |_, _, window, cx| {
-                let held = held.clone();
-                view.update(cx, |this, cx| this.create_elsewhere(held, window, cx));
-            })
-            .child(label)
-    };
+    let elsewhere =
+        |id: &'static str, label: &'static str, accessible: &'static str, held: HeldNavigation| {
+            let view = view.clone();
+            quiet_open_button(id, label, cx)
+                .accessibility_label(accessible)
+                .disabled(disabled)
+                .on_click(move |_, window, cx| {
+                    let held = held.clone();
+                    view.update(cx, |this, cx| this.create_elsewhere(held, window, cx));
+                })
+        };
     h_flex()
         .w_full()
         .items_center()
         .justify_between()
         .gap_3()
         .child(
-            segmented_radio_group("editor-kind-group", "Type", cx)
-                .children(
-                    [
-                        ("Skill", ResourceKind::Skill),
-                        ("Agent", ResourceKind::Agent),
-                        ("Command", ResourceKind::Command),
-                        ("Instruction", ResourceKind::Instruction),
-                    ]
-                    .map(|(label, kind)| {
-                        render_editor_kind(view, selected_kind, disabled, label, kind, cx)
-                    }),
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    segmented_radio_group("editor-kind-group", "Type", cx).children(
+                        [
+                            ("Skill", ResourceKind::Skill),
+                            ("Agent", ResourceKind::Agent),
+                            ("Command", ResourceKind::Command),
+                            ("Instruction", ResourceKind::Instruction),
+                        ]
+                        .map(|(label, kind)| {
+                            render_editor_kind(view, selected_kind, disabled, label, kind, cx)
+                        }),
+                    ),
                 )
                 .child(elsewhere(
                     "editor-kind-prompt",
                     "Prompt",
+                    "New Prompt",
                     HeldNavigation::NewPrompt,
                 ))
                 .child(elsewhere(
                     "editor-kind-context",
                     "Context",
+                    "New Context",
                     HeldNavigation::NewContext,
                 )),
         )
@@ -446,7 +398,6 @@ impl RenderOnce for EditorStatuses {
 pub(super) struct EditorFields {
     pub(super) view: Entity<ResourceEditorController>,
     pub(super) create_dialog: bool,
-    pub(super) kind_is_locked: bool,
 }
 
 impl RenderOnce for EditorFields {
@@ -454,94 +405,61 @@ impl RenderOnce for EditorFields {
         let Self {
             view,
             create_dialog,
-            kind_is_locked,
         } = self;
         let controller = view.read(cx);
         let editor = controller.state.read(cx);
-        let mutation_busy = editor.authoring.is_saving();
-        let type_field =
-            || render_editor_type_field(&view, editor.kind(), mutation_busy, kind_is_locked, cx);
-        // The command Claude Code will call it by, as the name is typed.
-        let invocation = create_dialog
-            .then(|| {
-                invocation_line(
-                    controller.creation().plugin_name(),
-                    editor.kind(),
-                    &editor.name.read(cx).value(),
-                )
-            })
-            .flatten()
-            .map(SharedString::from);
         if create_dialog {
+            // The command Claude Code will call it by, as the name is typed.
+            let invocation = invocation_line(
+                controller.creation().plugin_name(),
+                editor.kind(),
+                &editor.name.read(cx).value(),
+            )
+            .map(SharedString::from);
             return render_create_fields(&view, controller, editor, invocation, cx);
         }
-        let mut group = grouped_form_section("resource-editor-metadata-group", cx);
-        let form_row = |id: &'static str| {
-            let row = grouped_form_row(id);
-            if create_dialog {
-                row.py(px(7.)).gap_1()
-            } else {
-                row
-            }
-        };
-
-        if !create_dialog {
-            group = group
-                .child(
-                    form_row("editor-details-header")
-                        .child(details_heading(cx))
-                        .child(EditorStatuses::new(
-                            editor.intent(),
-                            editor.drafts().persistence(),
-                            editor.authoring.is_conflicted(),
-                        )),
-                )
-                .child(grouped_form_divider(cx));
-        }
-
-        if create_dialog {
-            group = group
-                .child(form_row("editor-type-row").child(type_field()))
-                .child(grouped_form_divider(cx));
-        }
-
-        group = group.child(
-            form_row("editor-name-row")
-                .child(name_field(
+        // Only a saved Resource opens here, and its kind cannot change.
+        let mutation_busy = editor.authoring.is_saving();
+        let group = grouped_form_section("resource-editor-metadata-group", cx)
+            .child(
+                grouped_form_row("editor-details-header")
+                    .child(details_heading(cx))
+                    .child(EditorStatuses::new(
+                        editor.intent(),
+                        editor.drafts().persistence(),
+                        editor.authoring.is_conflicted(),
+                    )),
+            )
+            .child(grouped_form_divider(cx))
+            .child(
+                grouped_form_row("editor-name-row")
+                    .child(name_field(editor, false, None, mutation_busy, cx))
+                    .when_some(editor.error.clone(), |this, error| {
+                        this.child(Alert::error("resource-editor-error", error))
+                    }),
+            )
+            .child(grouped_form_divider(cx))
+            .child(
+                grouped_form_row("editor-type-row")
+                    .child(render_locked_type_field(editor.kind(), cx)),
+            )
+            .child(grouped_form_divider(cx))
+            .child(
+                grouped_form_row("editor-description-row").child(description_field(
                     editor,
-                    create_dialog,
-                    invocation,
+                    false,
+                    false,
                     mutation_busy,
                     cx,
-                ))
-                .when_some(editor.error.clone(), |this, error| {
-                    this.child(Alert::error("resource-editor-error", error))
-                }),
-        );
-
-        if !create_dialog {
-            group = group
-                .child(grouped_form_divider(cx))
-                .child(form_row("editor-type-row").child(type_field()));
-        }
-
-        group = group
+                )),
+            )
             .child(grouped_form_divider(cx))
-            .child(form_row("editor-description-row").child(description_field(
+            .child(grouped_form_row("editor-tags-row").child(tags_field(
                 editor,
-                create_dialog,
                 false,
                 mutation_busy,
                 cx,
-            )))
-            .child(grouped_form_divider(cx))
-            .child(form_row("editor-tags-row").child(tags_field(
-                editor,
-                create_dialog,
-                mutation_busy,
-                cx,
             )));
-
         div().w_full().child(group).into_any_element()
     }
 }

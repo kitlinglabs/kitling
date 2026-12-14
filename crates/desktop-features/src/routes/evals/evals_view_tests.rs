@@ -246,6 +246,40 @@ fn setup_view(view: &Entity<EvalsView>, cx: &VisualTestContext) -> Option<Entity
     })
 }
 
+/// Set up evals names each model menu for what it chooses: the harness row's menu and the
+/// drafting menu, both on Claude Code, never share a name.
+#[gpui::test]
+fn set_up_evals_names_each_model_menu_apart(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![(HarnessId::ClaudeCode, "2.1.330")],
+            cx,
+        );
+    });
+    let view = show_evals(&shell, cx);
+    view.update_in(cx, |view, window, _| {
+        view.add_eval_when_read(resource("gamma"), window);
+    });
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    settle(cx);
+    let menu_name = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| rendered_node(window, id).label().map(str::to_owned))
+    };
+    assert_eq!(
+        (
+            menu_name("eval-setup-model-claude-code", cx),
+            menu_name("eval-setup-drafting-change", cx),
+        ),
+        (
+            Some("Model for Claude Code".to_owned()),
+            Some("Model for drafting and judging".to_owned()),
+        )
+    );
+}
+
 #[gpui::test]
 fn add_eval_from_the_library_sets_up_evals_first(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
@@ -1018,4 +1052,69 @@ fn a_failed_first_read_offers_try_again(cx: &mut gpui::TestAppContext) {
     settle_library(cx);
     assert!(!drawn("evals-error", cx), "retrying clears the error");
     assert!(drawn("evals-loading", cx), "and shows the read running");
+}
+
+/// Use this version on an attempt Evals lists publishes it under its own skill's name, whatever
+/// the Library has selected.
+#[gpui::test]
+fn using_an_attempt_from_evals_names_the_attempt_s_skill(cx: &mut gpui::TestAppContext) {
+    crate::test_harness::check((|| {
+        let library = TempLibrary::new()?;
+        let selected = library.create_skill("Alpha", "# Alpha")?;
+        let tried = library.create_skill("Beta", "# Beta")?;
+        let head = library.head(&tried)?;
+        storage::authoring::ResourceAuthoring::default().save_attempt(
+            library.path(),
+            domain::inputs::UpdateResourceInput {
+                id: tried.clone(),
+                name: "Beta".into(),
+                description: String::new(),
+                content: "# Beta, tried".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            &domain::lineage::Precondition::Head(head),
+            "agent:claude-code",
+        )?;
+        let (shell, cx) = open_library(cx, &library);
+        crate::test_harness::select(&shell, &selected, cx);
+        let history = shell.read_with(cx, |shell, cx| {
+            shell.resource_route.read(cx).version_history().clone()
+        });
+        history.update(cx, |history, cx| {
+            history.open_attempts(tried.clone(), "Beta".into(), cx);
+        });
+        settle_library(cx);
+        let agent = history.read_with(cx, |history, _| {
+            history
+                .selected_item()
+                .and_then(|item| item.attempt.as_ref())
+                .map(|attempt| attempt.agent.clone())
+        });
+        let agent = agent.ok_or("Evals opens the newest attempt")?;
+        history.update(cx, |_, cx| {
+            cx.emit(crate::routes::resources::version_history::VersionHistoryEvent::UseVersion);
+        });
+        settle_library(cx);
+        assert_eq!(
+            library.revision_count(&tried)?,
+            2,
+            "the attempt is published"
+        );
+        let expected = crate::routes::resources::resource_route::version_restore::restore_notice(
+            "Beta",
+            crate::routes::resources::resource_route::version_restore::AfterRestore::Undo,
+            Some(&agent),
+        );
+        crate::test_harness::redraw(cx);
+        let alerts = cx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .filter(|node| node.role() == Some(gpui::Role::Alert))
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(alerts, [expected]);
+        Ok(())
+    })());
 }

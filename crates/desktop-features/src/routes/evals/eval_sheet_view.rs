@@ -25,7 +25,6 @@ use domain::eval_suite::EvalSuite;
 use domain::eval_suite_reader::{SuiteFile, read_suite, suite_files};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
-use engine::eval_estimate::TrialStats;
 use engine::eval_records::EvalRevision;
 use engine::mutations::LibraryMutation;
 use gpui::{
@@ -142,6 +141,14 @@ pub(crate) struct EvalSheet {
     probed_ok: Vec<HarnessId>,
 }
 
+/// Where the sheet offers drafting with another harness: after a draft failed, as the way on;
+/// while one drafts, as a quiet aside.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SwitchDrafter {
+    AfterFailure,
+    WhileDrafting,
+}
+
 impl EventEmitter<EvalSheetEvent> for EvalSheet {}
 
 impl EvalSheet {
@@ -149,7 +156,6 @@ impl EvalSheet {
         target: SheetTarget,
         library: Entity<LibrarySessionController>,
         request_handle: Option<LibraryRequestHandle>,
-        _stats: TrialStats,
         probed: &[runtime::evals::EvalHarness],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -632,23 +638,39 @@ impl EvalSheet {
             .into_any_element()
     }
 
-    fn render_problem(&self, problem: &SheetProblem, cx: &Context<Self>) -> AnyElement {
-        let message = problem.message();
-        let is_draft = matches!(problem, SheetProblem::Draft(_));
-        let write_own = is_draft && self.model.offers_write_own();
-        let alternatives = if is_draft {
-            self.other_drafters(cx)
-        } else {
-            Vec::new()
+    /// Draft with another harness that can: one names it, several open a menu of them. `None`
+    /// when no other harness can draft.
+    fn switch_harness_button(
+        &self,
+        place: SwitchDrafter,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let alternatives = self.other_drafters(cx);
+        let (id, role, one, several) = match place {
+            SwitchDrafter::AfterFailure => (
+                "eval-sheet-switch-harness",
+                ButtonRole::Primary,
+                "Draft with",
+                "Draft with another harness",
+            ),
+            SwitchDrafter::WhileDrafting => (
+                "eval-sheet-draft-switch",
+                ButtonRole::Neutral,
+                "Switch to",
+                "Switch harness",
+            ),
         };
-        let switch_button = match alternatives.as_slice() {
+        let button = app_button(id, role).when(place == SwitchDrafter::WhileDrafting, |button| {
+            button.ghost()
+        });
+        match alternatives.as_slice() {
             [] => None,
             [(target, _)] => {
                 let target = target.clone();
                 let name = display_name(target.harness);
                 Some(
-                    app_button("eval-sheet-switch-harness", ButtonRole::Primary)
-                        .label(format!("Draft with {name}"))
+                    button
+                        .label(format!("{one} {name}"))
                         .on_click(cx.listener(move |sheet, _, window, cx| {
                             sheet.draft_on(Some(target.clone()), window, cx);
                         }))
@@ -659,8 +681,8 @@ impl EvalSheet {
                 let many = many.to_vec();
                 let view = cx.weak_entity();
                 Some(
-                    app_button("eval-sheet-switch-harness", ButtonRole::Primary)
-                        .label("Draft with another harness")
+                    button
+                        .label(several)
                         .dropdown_caret(true)
                         .dropdown_menu(move |popup, _, _| {
                             many.iter().fold(popup, |popup, (target, label)| {
@@ -678,7 +700,16 @@ impl EvalSheet {
                         .into_any_element(),
                 )
             }
-        };
+        }
+    }
+
+    fn render_problem(&self, problem: &SheetProblem, cx: &Context<Self>) -> AnyElement {
+        let message = problem.message();
+        let is_draft = matches!(problem, SheetProblem::Draft(_));
+        let write_own = is_draft && self.model.offers_write_own();
+        let switch_button = is_draft
+            .then(|| self.switch_harness_button(SwitchDrafter::AfterFailure, cx))
+            .flatten();
         let retry_role = if switch_button.is_none() {
             ButtonRole::Primary
         } else {
@@ -733,47 +764,7 @@ impl EvalSheet {
         let note = self
             .model
             .drafting_note(elapsed, harness, model.as_deref())?;
-        let alternatives = self.other_drafters(cx);
-        let switch_button = match alternatives.as_slice() {
-            [] => None,
-            [(target, _)] => {
-                let target = target.clone();
-                let name = display_name(target.harness);
-                Some(
-                    app_button("eval-sheet-draft-switch", ButtonRole::Neutral)
-                        .label(format!("Switch to {name}"))
-                        .ghost()
-                        .on_click(cx.listener(move |sheet, _, window, cx| {
-                            sheet.draft_on(Some(target.clone()), window, cx);
-                        }))
-                        .into_any_element(),
-                )
-            }
-            many => {
-                let many = many.to_vec();
-                let view = cx.weak_entity();
-                Some(
-                    app_button("eval-sheet-draft-switch", ButtonRole::Neutral)
-                        .label("Switch harness")
-                        .ghost()
-                        .dropdown_caret(true)
-                        .dropdown_menu(move |popup, _, _| {
-                            many.iter().fold(popup, |popup, (target, label)| {
-                                let target = target.clone();
-                                let view = view.clone();
-                                popup.item(PopupMenuItem::new(label.clone()).on_click(
-                                    move |_, window, cx| {
-                                        let _ = view.update(cx, |sheet, cx| {
-                                            sheet.draft_on(Some(target.clone()), window, cx);
-                                        });
-                                    },
-                                ))
-                            })
-                        })
-                        .into_any_element(),
-                )
-            }
-        };
+        let switch_button = self.switch_harness_button(SwitchDrafter::WhileDrafting, cx);
         Some(
             v_flex()
                 .gap_3()

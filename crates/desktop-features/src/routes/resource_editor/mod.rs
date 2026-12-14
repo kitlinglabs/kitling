@@ -150,10 +150,6 @@ fn render_resource_editor_body(
         return render_instruction_editor(view, editor, context, host, window_drag, cx);
     }
     let create_dialog = mode == ResourceEditorMode::CreateDialog;
-    let kind_is_locked = matches!(
-        editor.intent(),
-        Some(ResourceAuthoringIntent::Update { .. })
-    );
     let save_view = view.clone();
     let cancel_view = view.clone();
 
@@ -188,7 +184,6 @@ fn render_resource_editor_body(
         .child(EditorFields {
             view: view.clone(),
             create_dialog,
-            kind_is_locked,
         })
         .child(render_editor_content(view, editor, create_dialog, cx))
         .when_some(editor.draft_error(), |this, error| {
@@ -233,22 +228,24 @@ fn render_instruction_editor(
         .flex_1()
         .min_h_0()
         .on_action(move |_: &SaveResource, window, cx| {
-            save_view.update(cx, |this, cx| this.save_resource(window, cx));
+            save_view.update(cx, |this, cx| instruction_save_key(this, host, window, cx));
         })
         .on_action(move |_: &CancelEditor, window, cx| {
-            cancel_view.update(cx, |this, cx| this.cancel_editor(window, cx));
+            cancel_view.update(cx, |this, cx| {
+                instruction_cancel_key(this, host, window, cx);
+            });
         })
         .map(tab_moves_focus)
         .map(|this| {
             if !inline {
-                return this
-                    .child(render_instruction_toolbar(view, editor, context, cx))
-                    .map(|this| match editor.surface {
-                        EditorSurface::Markdown => this.child(textarea.flex_1()),
-                        EditorSurface::Preview => {
-                            this.child(render_instruction_reading(editor, false, cx))
-                        }
-                    });
+                // The sheet's own header names the file and offers Version history, and its
+                // footer holds Cancel and Save: the body is the text alone.
+                return this.map(|this| match editor.surface {
+                    EditorSurface::Markdown => this.child(textarea.flex_1()),
+                    EditorSurface::Preview => {
+                        this.child(render_instruction_reading(editor, false, cx))
+                    }
+                });
             }
             // As a Resource's details: the header, the summary band, then the text in the
             // reading column. Reading, the band scrolls with the text; editing, it stays above
@@ -310,6 +307,36 @@ fn render_instruction_editor(
         .into_any_element()
 }
 
+/// Save from the keyboard does what the Save button shows: only once there is something to
+/// save, and on the page only while editing.
+fn instruction_save_key(
+    controller: &ResourceEditorController,
+    host: ResourceEditorHost,
+    window: &mut Window,
+    cx: &mut Context<ResourceEditorController>,
+) {
+    let editor = controller.state.read(cx);
+    let editing = host == ResourceEditorHost::Overlay || editor.surface == EditorSurface::Markdown;
+    let changed =
+        matches!(editor.intent(), Some(ResourceAuthoringIntent::Create)) || editor.is_dirty(cx);
+    if editing && changed {
+        controller.save_resource(window, cx);
+    }
+}
+
+/// Escape: on the page, back to reading, as its Cancel does; in the sheet, closing it.
+fn instruction_cancel_key(
+    controller: &mut ResourceEditorController,
+    host: ResourceEditorHost,
+    window: &mut Window,
+    cx: &mut Context<ResourceEditorController>,
+) {
+    match host {
+        ResourceEditorHost::InlinePage => controller.read_instruction(window, cx),
+        ResourceEditorHost::Overlay => controller.cancel_editor(window, cx),
+    }
+}
+
 /// The file's name, or what a file not created yet is for.
 fn instruction_title(context: &state::InstructionEditorContext) -> SharedString {
     context.file_name.clone().map_or_else(
@@ -324,48 +351,20 @@ fn instruction_title(context: &state::InstructionEditorContext) -> SharedString 
     )
 }
 
-/// The edit sheet's bar: the file's name on the left, then quiet secondary actions (Open in
-/// editor, Version history) and the edit actions flush-right.
-fn render_instruction_toolbar(
-    view: &Entity<ResourceEditorController>,
-    editor: &state::ResourceEditorState,
+/// Open in the person's editor, for the sheet's header: a file on disk only.
+pub(crate) fn instruction_open_in_editor_button(
     context: &state::InstructionEditorContext,
     cx: &App,
-) -> impl IntoElement {
-    let path = context.path.clone();
-    h_flex()
-        .id("instruction-toolbar")
-        .w_full()
-        .flex_none()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            div().flex_1().min_w_0().child(
-                heading("instruction-title", instruction_title(context), 2)
-                    .text_base()
-                    .font_semibold()
-                    .truncate(),
-            ),
-        )
-        .child(
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap_1p5()
-                .when_some(path, |this, path| {
-                    let path = std::path::PathBuf::from(path);
-                    this.child(
-                        quiet_button("instruction-open-in-editor", cx)
-                            .label(desktop_app::editors::open_with(&path, cx).label())
-                            .on_click(move |_, _, cx| {
-                                desktop_app::editors::open(&path, cx);
-                            }),
-                    )
-                })
-                .children(instruction_history_button(view, cx))
-                .children(instruction_edit_actions(view, editor, cx)),
-        )
+) -> Option<gpui::AnyElement> {
+    let path = std::path::PathBuf::from(context.path.clone()?);
+    Some(
+        quiet_button("instruction-open-in-editor", cx)
+            .label(desktop_app::editors::open_with(&path, cx).label())
+            .on_click(move |_, _, cx| {
+                desktop_app::editors::open(&path, cx);
+            })
+            .into_any_element(),
+    )
 }
 
 const UNSAVED_CHANGES: &str = "Unsaved changes";
@@ -379,9 +378,10 @@ fn render_instruction_header(
     window_drag: Option<&WindowDrag>,
     cx: &App,
 ) -> gpui::AnyElement {
-    let unsaved = editor.is_saving()
-        || editor.is_dirty(cx)
-        || matches!(editor.intent(), Some(ResourceAuthoringIntent::Create));
+    // Compared in full once per draw: the status and Save both follow it.
+    let changed =
+        matches!(editor.intent(), Some(ResourceAuthoringIntent::Create)) || editor.is_dirty(cx);
+    let unsaved = editor.is_saving() || changed;
     let header = panel_header(
         "instruction-toolbar",
         kind_tile("instruction-kind", ResourceKind::Instruction, false, cx).into_any_element(),
@@ -409,7 +409,7 @@ fn render_instruction_header(
                 h_flex()
                     .items_center()
                     .gap_1()
-                    .children(instruction_edit_actions(view, editor, cx))
+                    .children(instruction_edit_actions(view, editor, changed, cx))
                     .children(instruction_more_actions(context, cx)),
             ),
     );
@@ -453,10 +453,9 @@ fn render_instruction_summary(
     cx: &App,
 ) -> gpui::AnyElement {
     let labels = px(FACT_LABEL_WIDTH);
-    let text = editor.content.read(cx).value();
-    let lines = text.lines().count() as u64;
+    let state::InstructionLength { lines, tokens } = editor.instruction_length;
     let over = lines > INSTRUCTION_LINES_GUIDANCE;
-    let length = instruction_length_label(lines, domain::tokens::approximate_tokens(&text));
+    let length = instruction_length_label(lines, tokens);
     let path = context.path.as_deref().map(|path| {
         SharedString::from(resource_presenters::home_shortened(
             path,
@@ -575,10 +574,12 @@ fn instruction_versions_fact(
 }
 
 /// As a Resource's details do: reading offers Edit; editing, Cancel (read again, asking first
-/// when something changed) and Save, which waits for a change.
+/// when something changed) and Save, which waits for a change (`changed`: a new file, or text
+/// that differs from the saved).
 fn instruction_edit_actions(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
+    changed: bool,
     cx: &App,
 ) -> Vec<gpui::AnyElement> {
     if editor.surface == EditorSurface::Preview {
@@ -593,8 +594,6 @@ fn instruction_edit_actions(
         ];
     }
     let saving = editor.is_saving();
-    let creates = matches!(editor.intent(), Some(ResourceAuthoringIntent::Create));
-    let changed = creates || editor.is_dirty(cx);
     let cancel_view = view.clone();
     let save_shortcut = binding_keystroke(&SaveResource, "ResourceEditor", cx);
     let os = cx.platform_info().os;

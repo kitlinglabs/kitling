@@ -144,14 +144,27 @@ fn on_input_event(
     cx: &mut Context<ResourceEditorState>,
 ) {
     if matches!(event, InputEvent::Change) {
-        state.field_changed(field, cx);
         if field == DraftField::Content && state.instruction_context.is_some() {
-            // The instruction editor shows the length as you type; redraw only when it changes.
-            let lines = state.content.read(cx).value().lines().count();
-            if lines != state.instruction_lines {
-                state.instruction_lines = lines;
-                cx.notify();
-            }
+            // The instruction editor shows the length as you type: counted once per edit, not
+            // on every draw. Settling the edit redraws.
+            state.instruction_length = InstructionLength::of(&state.content.read(cx).value());
+        }
+        state.field_changed(field, cx);
+    }
+}
+
+/// How long the text is, for the instruction editor's Size fact.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct InstructionLength {
+    pub(crate) lines: u64,
+    pub(crate) tokens: u64,
+}
+
+impl InstructionLength {
+    fn of(text: &str) -> Self {
+        Self {
+            lines: text.lines().count() as u64,
+            tokens: domain::tokens::approximate_tokens(text),
         }
     }
 }
@@ -159,7 +172,8 @@ fn on_input_event(
 pub struct ResourceEditorState {
     pub(super) library: Entity<LibrarySessionController>,
     pub(crate) instruction_context: Option<InstructionEditorContext>,
-    instruction_lines: usize,
+    /// The text's length, counted when the text is set or edited.
+    pub(crate) instruction_length: InstructionLength,
     pub(crate) instruction_history_open: bool,
     pub(super) authoring: ResourceAuthoringSession,
     pub(super) surface: EditorSurface,
@@ -180,7 +194,8 @@ pub struct ResourceEditorState {
 }
 
 impl ResourceEditorState {
-    pub(crate) fn set_values(&self, draft: &EditorDraft, window: &mut Window, cx: &mut App) {
+    pub(crate) fn set_values(&mut self, draft: &EditorDraft, window: &mut Window, cx: &mut App) {
+        self.instruction_length = InstructionLength::of(&draft.content);
         for (input, value) in [
             (AnyInputState::from(self.name.clone()), &draft.name),
             (self.description.clone().into(), &draft.description),
@@ -219,7 +234,7 @@ impl ResourceEditorState {
             library,
             authoring: ResourceAuthoringSession::default(),
             instruction_context: None,
-            instruction_lines: 0,
+            instruction_length: InstructionLength::default(),
             instruction_history_open: false,
             surface: EditorSurface::Markdown,
             name,

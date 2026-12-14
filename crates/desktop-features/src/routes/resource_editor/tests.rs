@@ -172,7 +172,7 @@ fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppCont
         ),
     ] {
         content.update_in(cx, |content, window, cx| {
-            content.set_value(vec![line; lines].join("\n"), window, cx);
+            content.replace_all(vec![line; lines].join("\n"), window, cx);
         });
         settle_library(cx);
         cx.update(|window, cx| {
@@ -520,4 +520,53 @@ fn new_resource_sheet_tab_leaves_instructions_to_cancel(cx: &mut gpui::TestAppCo
         vec!["Some(Button):Some(\"Cancel\")"],
         "viewport={viewport:?} inst_bounds={inst_bounds:?} before={before:?} after={after:?}"
     );
+}
+
+/// Arrow keys move between the create sheet's four kinds only: Prompt and Context, which leave
+/// the sheet for their own pages, are never reached by arrowing.
+#[gpui::test]
+fn arrowing_past_instruction_stays_among_the_four_kinds(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, click, open_library, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::NewResource), cx));
+    settle_library(cx);
+    let instruction = (
+        "editor-kind",
+        crate::routes::library::library_projection::kind_index(ResourceKind::Instruction),
+    );
+    click(instruction, cx);
+    settle_library(cx);
+    let editor = view.update_in(
+        cx,
+        crate::shell::desktop_shell::KitlingDesktop::resource_editor,
+    );
+    // Whether the sheet is still open without asking anything, and its kind.
+    let kind = |cx: &mut gpui::VisualTestContext| {
+        let asking = cx.has_pending_prompt();
+        editor.read_with(cx, |editor, cx| {
+            (
+                editor.intent(cx).is_some() && !asking,
+                editor.state.read(cx).kind(),
+            )
+        })
+    };
+    assert_eq!(kind(cx), (true, ResourceKind::Instruction));
+    let route = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route)
+    };
+    let before = route(cx);
+    let sheet = crate::test_harness::topmost_sheet(cx)
+        .unwrap_or_else(|| panic!("the New resource sheet is open"));
+    cx.cx.dispatch_keystroke(
+        sheet,
+        gpui::Keystroke::parse("right").unwrap_or_else(|error| panic!("{error}")),
+    );
+    settle_library(cx);
+    assert_eq!(
+        kind(cx),
+        (true, ResourceKind::Skill),
+        "Right wraps to the first kind; the sheet stays open"
+    );
+    assert_eq!(route(cx), before);
 }

@@ -82,8 +82,9 @@ fn one_off() -> Result<Scenario, InvalidScenarioId> {
     )
 }
 
-/// New opens the flat sheet with six kinds (Prompt and Context hand over to their pages), tags and
-/// automatic loading behind one disclosure, and focuses Name.
+/// New opens the flat sheet with the four kinds as radios and Prompt and Context as buttons
+/// beside them (they hand over to their pages), tags and automatic loading behind one
+/// disclosure, and focuses Name.
 fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Skills, "new", Seed::fixture())?
@@ -93,8 +94,10 @@ fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
             ))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Radio),
-                count: 6,
+                count: 4,
             })
+            .expect(Expectation::Present(Query::button("New Prompt")))
+            .expect(Expectation::Present(Query::button("New Context")))
             .expect(Expectation::Present(Query::button(
                 "Options (tags & automatic loading)",
             )))

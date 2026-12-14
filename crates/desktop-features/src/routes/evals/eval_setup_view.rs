@@ -412,7 +412,8 @@ impl EvalSetupView {
                             view.pick(ModelSlot::Drafting, value, window, cx);
                         });
                     }),
-                );
+                )
+                .slot(ModelSlot::Drafting);
                 let controls = if eligible.len() > 1 {
                     let options: Vec<(HarnessId, &'static str)> =
                         eligible.iter().map(|r| (r.harness, r.name)).collect();

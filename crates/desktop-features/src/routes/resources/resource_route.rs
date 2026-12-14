@@ -70,7 +70,7 @@ mod tags;
 #[path = "resource_turn_off.rs"]
 pub(crate) mod turn_off;
 #[path = "resource_version_restore.rs"]
-mod version_restore;
+pub(crate) mod version_restore;
 
 use desktop_app::navigation::Route;
 use desktop_app::resource_edit_session::ResourceEditSession;

@@ -827,22 +827,6 @@ impl ModelPins {
         self.models.is_empty() && self.efforts.is_empty()
     }
 
-    pub fn pinned(&self) -> impl Iterator<Item = (HarnessId, &str)> {
-        self.models.iter().filter_map(|(harness, model)| {
-            HarnessId::parse(harness)
-                .ok()
-                .map(|harness| (harness, model.as_str()))
-        })
-    }
-
-    pub fn pinned_efforts(&self) -> impl Iterator<Item = (HarnessId, &EvalEffort)> {
-        self.efforts.iter().filter_map(|(harness, effort)| {
-            HarnessId::parse(harness)
-                .ok()
-                .map(|harness| (harness, effort))
-        })
-    }
-
     /// These pins with `this_run`'s choice in place of each harness's it names: a harness
     /// `this_run` names takes both its model and its effort from `this_run`, either possibly
     /// absent.

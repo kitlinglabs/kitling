@@ -216,11 +216,6 @@ pub(crate) enum HistoryScope {
     Attempts,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum HistoryRow {
-    Version(usize),
-}
-
 pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) -> String {
     let mut letters = agent.chars();
     let agent = letters.next().map_or_else(String::new, |first| {
@@ -245,17 +240,20 @@ pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) 
 }
 
 /// The rows a history in `scope` draws: indexes into its items.
-pub(crate) fn history_rows(items: &[VersionHistoryItem], scope: HistoryScope) -> Vec<HistoryRow> {
+pub(crate) fn history_rows(items: &[VersionHistoryItem], scope: HistoryScope) -> Vec<usize> {
     items
         .iter()
         .enumerate()
         .filter(|(_, item)| (scope == HistoryScope::Attempts) == item.attempt.is_some())
-        .map(|(index, _)| HistoryRow::Version(index))
+        .map(|(index, _)| index)
         .collect()
 }
 
+/// Who tried the current version's attempts when more than one agent did.
+const SEVERAL_AGENTS: &str = "Agents";
+
 /// "Claude tried 3 versions, best: Better on evals": the attempts on the current version, for
-/// the line pointing to their review in Evals.
+/// the line pointing to their review in Evals. Attempts by several agents read "Agents tried …".
 pub(crate) fn current_attempts_summary(items: &[VersionHistoryItem]) -> Option<String> {
     let current = items.iter().find(|item| item.is_current)?;
     let attempts: Vec<&Attempt> = items
@@ -264,9 +262,14 @@ pub(crate) fn current_attempts_summary(items: &[VersionHistoryItem]) -> Option<S
         .filter(|attempt| attempt.parent == current.revision_id)
         .collect();
     let first = attempts.first()?;
+    let agent = if attempts.iter().all(|attempt| attempt.agent == first.agent) {
+        first.agent.as_str()
+    } else {
+        SEVERAL_AGENTS
+    };
     let verdicts: Vec<Option<ChangeVerdict>> =
         attempts.iter().map(|attempt| attempt.verdict).collect();
-    Some(attempts_summary(&first.agent, &verdicts))
+    Some(attempts_summary(agent, &verdicts))
 }
 
 /// A verdict's one word, beside a version's eval score.
@@ -667,6 +670,8 @@ pub(crate) struct VersionDiffRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VersionRestoreRequest {
     pub(crate) resource_id: ResourceId,
+    /// The Resource's name, for the notice: the history's own, never the Library's selection.
+    pub(crate) name: SharedString,
     pub(crate) revision_id: RevisionId,
     pub(crate) expected_head_revision_id: RevisionId,
     pub(crate) attempt_by: Option<String>,
@@ -726,6 +731,8 @@ pub(crate) struct VersionHistory {
     library: Entity<LibrarySessionController>,
     pub(super) focus_handle: FocusHandle,
     resource_id: Option<ResourceId>,
+    /// The open Resource's name.
+    resource_name: SharedString,
     sources: Vec<NativeSourceRef>,
     session: u64,
     initial_expand: InitialExpand,
@@ -745,7 +752,7 @@ pub(crate) struct VersionHistory {
     pub(super) focus_row: Option<FocusRow>,
     use_blocked: Option<SharedString>,
     scope: HistoryScope,
-    rows: Rc<[HistoryRow]>,
+    rows: Rc<[usize]>,
 }
 
 impl EventEmitter<VersionHistoryEvent> for VersionHistory {}
@@ -756,6 +763,7 @@ impl VersionHistory {
             library,
             focus_handle: cx.focus_handle(),
             resource_id: None,
+            resource_name: SharedString::default(),
             sources: Vec::new(),
             session: 0,
             initial_expand: InitialExpand::Default,
@@ -785,6 +793,10 @@ impl VersionHistory {
 
     pub(crate) const fn resource_id(&self) -> Option<&ResourceId> {
         self.resource_id.as_ref()
+    }
+
+    pub(crate) const fn resource_name(&self) -> &SharedString {
+        &self.resource_name
     }
 
     pub(crate) const fn list(&self) -> &VersionListState {
@@ -833,7 +845,7 @@ impl VersionHistory {
     }
 
     /// The rows the list draws; made again only when the list or its scope changes.
-    pub(crate) fn rows(&self) -> Rc<[HistoryRow]> {
+    pub(crate) fn rows(&self) -> Rc<[usize]> {
         Rc::clone(&self.rows)
     }
 
@@ -847,8 +859,13 @@ impl VersionHistory {
 
     /// The versions an agent tried for `resource_id` and left unpublished, for their review in
     /// Evals. Use this version publishes one, as it would from the Version history.
-    pub(crate) fn open_attempts(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
-        self.begin_open(resource_id, None);
+    pub(crate) fn open_attempts(
+        &mut self,
+        resource_id: ResourceId,
+        name: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_open(resource_id, name, None);
         self.scope = HistoryScope::Attempts;
         self.sources = Vec::new();
         self.request_list(cx);
@@ -858,12 +875,13 @@ impl VersionHistory {
     pub(crate) fn open(
         &mut self,
         resource_id: ResourceId,
+        name: SharedString,
         sources: Vec<NativeSourceRef>,
         select: Option<RevisionId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.begin_open(resource_id, select);
+        self.begin_open(resource_id, name, select);
         self.sources = sources;
         self.focus_handle.focus(window, cx);
         self.request_list(cx);
@@ -873,11 +891,12 @@ impl VersionHistory {
     pub(crate) fn open_waiting_update(
         &mut self,
         resource_id: ResourceId,
+        name: SharedString,
         sources: Vec<NativeSourceRef>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.begin_open(resource_id, None);
+        self.begin_open(resource_id, name, None);
         self.waiting_row = WaitingRow::Collapsed;
         self.sources = sources;
         self.focus_handle.focus(window, cx);
@@ -888,10 +907,11 @@ impl VersionHistory {
     pub(crate) fn preload(
         &mut self,
         resource_id: ResourceId,
+        name: SharedString,
         sources: Vec<NativeSourceRef>,
         cx: &mut Context<Self>,
     ) {
-        self.begin_open(resource_id, None);
+        self.begin_open(resource_id, name, None);
         self.sources = sources;
         self.request_list(cx);
         cx.notify();
@@ -920,9 +940,15 @@ impl VersionHistory {
         }
     }
 
-    pub(crate) fn begin_open(&mut self, resource_id: ResourceId, select: Option<RevisionId>) {
+    pub(crate) fn begin_open(
+        &mut self,
+        resource_id: ResourceId,
+        name: SharedString,
+        select: Option<RevisionId>,
+    ) {
         self.reset();
         self.resource_id = Some(resource_id);
+        self.resource_name = name;
         self.initial_expand = select.map_or(InitialExpand::Default, InitialExpand::Version);
         self.focus_row = Some(FocusRow::Expanded);
     }
@@ -1303,6 +1329,7 @@ impl VersionHistory {
         }
         let request = VersionRestoreRequest {
             resource_id,
+            name: self.resource_name.clone(),
             revision_id: selected.revision_id.clone(),
             // An attempt is published on the version it was tried against.
             expected_head_revision_id: selected.attempt.as_ref().map_or_else(

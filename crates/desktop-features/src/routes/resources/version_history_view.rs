@@ -8,12 +8,11 @@
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::version_history::{
     CHANGED_FROM_BEFORE, CHANGED_FROM_CURRENT, DESCRIPTION_PATH, FIRST_VERSION_FILES, FocusRow,
-    HistoryRow, HistoryScope, LINES_CUT_SHORT, NO_CHANGES, NO_WAITING_UPDATE, OTHER_FORMAT,
-    PREVIEW_DIFF_LINES, RestoreState, TRIED_ON_EARLIER, VERSION_DIFF_LOAD_FAILED,
-    VERSION_DIFF_LOAD_FAILED_DESCRIPTION, VersionDiffState, VersionHistory, VersionHistoryEvent,
-    VersionHistoryItem, VersionListState, VersionUse, WAITING_UPDATE_ROW, binary_file_line,
-    current_attempts_summary, diff_line_text, file_change_summary, same_text_line,
-    version_accessible_name,
+    HistoryScope, LINES_CUT_SHORT, NO_CHANGES, NO_WAITING_UPDATE, OTHER_FORMAT, PREVIEW_DIFF_LINES,
+    RestoreState, TRIED_ON_EARLIER, VERSION_DIFF_LOAD_FAILED, VERSION_DIFF_LOAD_FAILED_DESCRIPTION,
+    VersionDiffState, VersionHistory, VersionHistoryEvent, VersionHistoryItem, VersionListState,
+    VersionUse, WAITING_UPDATE_ROW, binary_file_line, current_attempts_summary, diff_line_text,
+    file_change_summary, same_text_line, version_accessible_name,
 };
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, quiet_open_button};
@@ -274,10 +273,8 @@ impl VersionHistory {
         let items = self.shared_items();
         let rows = self.rows();
         let expanded = self.selected_index();
-        let expanded_row = expanded.and_then(|expanded| {
-            rows.iter()
-                .position(|row| *row == HistoryRow::Version(expanded))
-        });
+        let expanded_row =
+            expanded.and_then(|expanded| rows.iter().position(|index| *index == expanded));
         let restore_pending = self.restore_pending();
         let roving = RovingFocus::new(
             "version-history-rows",
@@ -291,48 +288,46 @@ impl VersionHistory {
         let elements = rows
             .iter()
             .enumerate()
-            .map(|(position, row)| match row {
-                HistoryRow::Version(index) => {
-                    let item = &items[*index];
-                    let is_expanded = expanded == Some(*index);
-                    let revision_id = item.revision_id.clone();
-                    let row = gpui_base::Button::new(("version-history-row", *index))
-                        .accessibility_label(version_accessible_name(item))
-                        .aria_expanded(is_expanded)
-                        .disabled(restore_pending)
-                        .track_focus(roving.focus_handle(position))
-                        .tab_stop(tab_stop == Some(position))
-                        .claim_activation_keys()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(cx.theme().transparent)
-                        .when(!is_expanded, |this| {
-                            this.hover(|style| style.bg(cx.theme().list_hover))
-                        })
-                        .focus_visible(|style| style.border_color(cx.theme().ring))
-                        .cursor_pointer()
-                        .child(render_row_text(
-                            &item.label,
-                            &item.when,
-                            item.is_current.then_some(*index),
-                            is_expanded,
-                            cx,
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_version(revision_id.clone(), cx);
-                        }));
-                    v_flex()
-                        .id(("version-history-item", *index))
-                        .role(Role::ListItem)
-                        .w_full()
-                        .when(is_expanded, |this| expanded_frame(this, cx))
-                        .child(row)
-                        .when(is_expanded, |this| this.child(self.render_expanded(cx)))
-                        .into_any_element()
-                }
+            .map(|(position, index)| {
+                let item = &items[*index];
+                let is_expanded = expanded == Some(*index);
+                let revision_id = item.revision_id.clone();
+                let row = gpui_base::Button::new(("version-history-row", *index))
+                    .accessibility_label(version_accessible_name(item))
+                    .aria_expanded(is_expanded)
+                    .disabled(restore_pending)
+                    .track_focus(roving.focus_handle(position))
+                    .tab_stop(tab_stop == Some(position))
+                    .claim_activation_keys()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().transparent)
+                    .when(!is_expanded, |this| {
+                        this.hover(|style| style.bg(cx.theme().list_hover))
+                    })
+                    .focus_visible(|style| style.border_color(cx.theme().ring))
+                    .cursor_pointer()
+                    .child(render_row_text(
+                        &item.label,
+                        &item.when,
+                        item.is_current.then_some(*index),
+                        is_expanded,
+                        cx,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_version(revision_id.clone(), cx);
+                    }));
+                v_flex()
+                    .id(("version-history-item", *index))
+                    .role(Role::ListItem)
+                    .w_full()
+                    .when(is_expanded, |this| expanded_frame(this, cx))
+                    .child(row)
+                    .when(is_expanded, |this| this.child(self.render_expanded(cx)))
+                    .into_any_element()
             })
             .collect::<Vec<_>>();
         let published = self.scope() == HistoryScope::Published;
@@ -439,7 +434,7 @@ impl VersionHistory {
     fn move_focus(
         &mut self,
         items: &[VersionHistoryItem],
-        rows: &[HistoryRow],
+        rows: &[usize],
         expanded: Option<usize>,
         roving: &RovingFocus,
         window: &Window,
@@ -450,9 +445,9 @@ impl VersionHistory {
         };
         let index = match &target {
             FocusRow::Expanded => expanded.filter(|_| self.focus_handle.is_focused(window)),
-            FocusRow::Version(revision_id) => rows.iter().position(|row| {
-                matches!(row, HistoryRow::Version(index) if &items[*index].revision_id == revision_id)
-            }),
+            FocusRow::Version(revision_id) => rows
+                .iter()
+                .position(|index| &items[*index].revision_id == revision_id),
         };
         if let Some(index) = index {
             let row = roving.focus_handle(index).clone();
