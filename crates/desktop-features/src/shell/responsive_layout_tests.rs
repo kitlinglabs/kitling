@@ -111,10 +111,41 @@ fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// Three Skills, one tagged, so Filter has a Tag section to offer: with no harness active and
+/// nothing tagged its menu would be empty, and an empty Filter is disabled and out of the Tab
+/// order.
+fn mount_tagged_skills(cx: &mut gpui::TestAppContext) -> &mut VisualTestContext {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            let request = route.page_request(cx);
+            let request = route.start_initial_resource_page_request(request);
+            let entries = (0..3)
+                .map(|index| {
+                    desktop_app::resource_test_support::test_list_entry(&format!("skill-{index}"))
+                })
+                .collect();
+            let mut page =
+                desktop_app::resource_test_support::test_resource_page(&request, entries);
+            page.total_count = 3;
+            page.on_count = 3;
+            page.kind_counts = [3, 0, 0, 0];
+            page.tag_counts = vec![("imported".into(), 1)];
+            page.untagged_count = 2;
+            assert_eq!(
+                route.accept_library_page(std::sync::Arc::new(page)),
+                crate::routes::library::library_route::ResourcePageAcceptance::Initial
+            );
+            cx.notify();
+        });
+    });
+    settle(cx);
+    cx
+}
+
 #[gpui::test]
 fn tab_reaches_search_then_filter_then_sort(cx: &mut gpui::TestAppContext) {
-    let (_, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
-    settle(cx);
+    let cx = mount_tagged_skills(cx);
     let mut order = Vec::new();
     for _ in 0..32 {
         // Tab moves focus to the next stop in the window's tab order.

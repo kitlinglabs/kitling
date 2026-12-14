@@ -1,6 +1,9 @@
 //! Resource editor create, import, harness instruction, and sheet lifecycle workflows.
 
 use crate::presenters::user_operation_error;
+use crate::routes::instructions::instructions_route::{
+    InstructionFile, InstructionState, InstructionsRoute,
+};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::drafts::clear_resource_draft;
 use crate::routes::resource_editor::editor_controller::{
@@ -12,7 +15,7 @@ use crate::routes::resource_editor::{
     instruction_history_button, instruction_used_by, render_editor_sheet_footer,
     render_resource_create_dialog_footer,
 };
-use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
+use crate::routes::settings::settings_route::HeldNavigation;
 use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet, push_host_notification};
 use desktop_app::library_session::{LibraryMutationSubmissionError, LibraryOperationAdmission};
 use desktop_app::navigation::Route;
@@ -375,13 +378,16 @@ impl ResourceEditorController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pending = self.settings_route.read(cx).pending_instruction().cloned();
-        let Some((Some(resource_id), harness)) = pending else {
+        let InstructionState::Opening(file) = self.instructions_route.read(cx).state().clone()
+        else {
             return;
         };
+        let InstructionFile {
+            resource_id,
+            harness,
+        } = file.clone();
         if self.shell_state.read(cx).route() != Route::Instructions {
-            self.settings_route
-                .update(cx, SettingsRoute::drop_pending_instruction);
+            self.instructions_route.update(cx, InstructionsRoute::close);
             return;
         }
         if self
@@ -404,9 +410,8 @@ impl ResourceEditorController {
         let Some(context) = self.global_instruction_context(&resource_id, Some(harness), cx) else {
             return;
         };
-        self.settings_route.update(cx, |route, cx| {
-            route.instruction_editor_opened((Some(resource_id.clone()), harness), cx);
-        });
+        self.instructions_route
+            .update(cx, |route, cx| route.opened(&file, cx));
         let sources = self
             .resource_route
             .read(cx)
@@ -499,8 +504,8 @@ impl ResourceEditorController {
         if self.intent(cx).is_some() {
             return;
         }
-        self.settings_route
-            .update(cx, |route, cx| route.start_new_instruction(harness, cx));
+        self.instructions_route
+            .update(cx, |route, cx| route.start_new(harness, cx));
         let draft = EditorDraft {
             name: format!(
                 "{} instructions",
@@ -523,7 +528,7 @@ impl ResourceEditorController {
             return;
         }
         self.creation.end_creation();
-        if self.settings_route.read(cx).instruction_target().is_none() {
+        if !self.instructions_route.read(cx).is_active() {
             Self::defer_editor_sheet(window, cx);
         }
     }
@@ -590,7 +595,7 @@ impl ResourceEditorController {
         }) {
             return false;
         }
-        if self.settings_route.read(cx).instruction_target().is_none() {
+        if !self.instructions_route.read(cx).is_active() {
             // User-wide instructions open in the instruction editor wherever they are edited
             // from: the Library never lists them, so its Resource fields mean nothing for them.
             if let Some(context) = self.global_instruction_context(&typed_resource_id, None, cx) {
@@ -613,12 +618,11 @@ impl ResourceEditorController {
             state.clear();
             state.clear_error();
         });
-        self.settings_route
-            .update(cx, SettingsRoute::instruction_editor_closed);
+        self.instructions_route.update(cx, InstructionsRoute::close);
     }
 
     pub(crate) fn close_editor(&mut self, cx: &mut Context<Self>) {
-        if self.settings_route.read(cx).instruction_target().is_some() {
+        if self.instructions_route.read(cx).is_active() {
             self.clear_editor(cx);
             return;
         }
@@ -880,17 +884,15 @@ impl ResourceEditorController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let resource_id = crate::routes::library::library_projection::global_instruction_summaries_from_read_model(
+        let resource_id = crate::routes::instructions::instructions_route::first_instruction_files(
             self.library_route
                 .read(cx)
                 .model()
                 .library_status_read_model
                 .as_deref(),
-            Some(harness),
         )
         .into_iter()
-        .next()
-        .map(|entry| entry.id);
+        .find_map(|(reader, entry)| (reader == harness).then_some(entry.id));
         if let Some(resource_id) = resource_id {
             self.open_harness_instruction(harness, resource_id, window, cx);
         } else {
@@ -899,17 +901,11 @@ impl ResourceEditorController {
     }
 
     pub(crate) fn retry_harness_instruction(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((resource_id, harness)) =
-            self.settings_route.read(cx).instruction_target().cloned()
+        let Some(InstructionFile { resource_id, .. }) =
+            self.instructions_route.update(cx, InstructionsRoute::retry)
         else {
             return;
         };
-        let Some(resource_id) = resource_id else {
-            return;
-        };
-        self.settings_route.update(cx, |route, cx| {
-            route.await_instruction_detail((Some(resource_id.clone()), harness), cx);
-        });
         self.resource_route.update(cx, |route, cx| {
             route.select(Some(resource_id), cx);
             route.request_detail(window, cx);
@@ -926,7 +922,7 @@ impl ResourceEditorController {
     ) {
         if self.intent(cx).is_some() {
             if self.is_dirty(cx) {
-                let held = HeldNavigation::Instruction((None, harness));
+                let held = HeldNavigation::NewInstruction(harness);
                 self.confirm_discard(Some(held), window, cx);
                 return;
             }
@@ -944,14 +940,23 @@ impl ResourceEditorController {
     ) {
         if self.intent(cx).is_some() {
             if self.is_dirty(cx) {
-                let held = HeldNavigation::Instruction((Some(resource_id), harness));
+                let held = HeldNavigation::OpenInstruction(InstructionFile {
+                    resource_id,
+                    harness,
+                });
                 self.confirm_discard(Some(held), window, cx);
                 return;
             }
             self.clear_editor(cx);
         }
-        self.settings_route.update(cx, |route, cx| {
-            route.open_instruction((Some(resource_id.clone()), harness), cx);
+        self.instructions_route.update(cx, |route, cx| {
+            route.open(
+                InstructionFile {
+                    resource_id: resource_id.clone(),
+                    harness,
+                },
+                cx,
+            );
         });
         self.resource_route.update(cx, |route, cx| {
             route.select(Some(resource_id), cx);
@@ -966,8 +971,7 @@ impl ResourceEditorController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.settings_route.read(cx).instruction_target().is_none() || self.intent(cx).is_none()
-        {
+        if !self.instructions_route.read(cx).is_active() || self.intent(cx).is_none() {
             return false;
         }
         if self.is_dirty(cx) {

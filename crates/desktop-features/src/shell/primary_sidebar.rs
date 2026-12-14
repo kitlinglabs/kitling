@@ -33,7 +33,7 @@ use crate::{
 use desktop_app::account_session::AccountRuntime;
 use desktop_app::eval_runs::EvalRuns;
 use desktop_app::navigation::Route;
-use desktop_app::supervisor::{ApplicationSupervisor, LibraryRequestHandle};
+use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability, LibraryRequestHandle};
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
@@ -43,7 +43,6 @@ use desktop_ui::primitives::button::{
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
-use engine::harness_catalog::HarnessConfigurationReadModel;
 use gpui::{
     Action, AnyElement, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, Render,
     SharedString, Subscription, Window, div, prelude::*, px,
@@ -91,21 +90,17 @@ pub(crate) struct SidebarHarnesses {
 }
 
 impl SidebarHarnesses {
-    pub(crate) fn from_read_model(read_model: &HarnessConfigurationReadModel, known: bool) -> Self {
+    pub(crate) fn from_availability(availability: &HarnessAvailability) -> Self {
         Self {
-            active: read_model
+            active: availability
+                .read_model()
                 .harnesses
                 .iter()
                 .filter(|state| state.active)
                 .map(|state| state.harness)
                 .collect(),
-            missing: read_model
-                .harnesses
-                .iter()
-                .filter(|state| state.enabled && !state.detected)
-                .map(|state| state.harness)
-                .collect(),
-            known,
+            missing: availability.missing().collect(),
+            known: availability.detection_landed(),
         }
     }
 
@@ -247,19 +242,9 @@ impl PrimarySidebarView {
             .try_global::<ApplicationSupervisor>()
             .map(|supervisor| supervisor.harness_availability().clone())
         {
-            harnesses = {
-                let availability = availability.read(cx);
-                SidebarHarnesses::from_read_model(
-                    availability.read_model(),
-                    availability.detection_landed(),
-                )
-            };
+            harnesses = SidebarHarnesses::from_availability(availability.read(cx));
             subscriptions.push(cx.observe(&availability, |this, availability, cx| {
-                let availability = availability.read(cx);
-                let current = SidebarHarnesses::from_read_model(
-                    availability.read_model(),
-                    availability.detection_landed(),
-                );
+                let current = SidebarHarnesses::from_availability(availability.read(cx));
                 if current != this.harnesses {
                     this.harnesses = current;
                     cx.notify();
@@ -899,6 +884,43 @@ mod tests {
             });
             settle(cx);
         }
+    }
+
+    /// Before detection lands the read model is a placeholder in which nothing is detected: an
+    /// enabled harness is not yet missing. Once it lands, one still not found is.
+    #[test]
+    fn a_harness_is_missing_only_once_detection_lands() {
+        use super::SidebarHarnesses;
+        use desktop_app::supervisor::{Detection, HarnessAvailability};
+        use domain::harness::HarnessId;
+        use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
+        let read_model = HarnessConfigurationReadModel {
+            confirmed: true,
+            harnesses: [HarnessId::ClaudeCode, HarnessId::Cursor]
+                .map(|harness| DeviceHarnessState {
+                    harness,
+                    detected: false,
+                    enabled: true,
+                    active: false,
+                    folder: None,
+                    folder_from_env: None,
+                })
+                .to_vec(),
+        };
+        let pending = SidebarHarnesses::from_availability(&HarnessAvailability::for_test(
+            read_model.clone(),
+            Detection::Pending,
+        ));
+        assert_eq!(pending.missing, Vec::<HarnessId>::new());
+        assert_eq!(pending.label().as_ref(), "No harnesses");
+        assert!(!pending.needs_attention());
+
+        let landed = SidebarHarnesses::from_availability(&HarnessAvailability::for_test(
+            read_model,
+            Detection::Landed,
+        ));
+        assert_eq!(landed.missing, [HarnessId::ClaudeCode, HarnessId::Cursor]);
+        assert!(landed.needs_attention());
     }
 
     /// The warning never stands alone: the label says what is wrong in words, and the tooltip

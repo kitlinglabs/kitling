@@ -316,7 +316,7 @@ impl ResourceEditorController {
         }
         if save.instructions {
             LibraryRoute::mutate(&self.library_route, cx, |r| r.accept_status(read_model));
-            // Closes the sheet when they were edited in one; the Settings page stays open.
+            // Closes the sheet when they were edited in one; the Instructions page stays open.
             self.close_editor(cx);
             // An update can be undone: Undo restores the version it replaced.
             match (save.previous_head, new_head) {

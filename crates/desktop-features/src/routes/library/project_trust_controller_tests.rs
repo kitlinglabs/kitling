@@ -793,7 +793,7 @@ fn a_settle_during_an_auto_trust_read_reads_again(cx: &mut gpui::TestAppContext)
     .unwrap_or_else(|error| panic!("{error}"));
     view.update_in(cx, |view, _, cx| {
         view.library
-            .update(cx, |library, cx| library.queue_refresh(cx));
+            .update(cx, crate::routes::library::library_session_controller::LibrarySessionController::queue_refresh);
     });
     settle_library(cx);
     cx.executor()

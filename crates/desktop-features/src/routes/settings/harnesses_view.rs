@@ -81,6 +81,8 @@ pub(crate) struct HarnessesView {
     library: Entity<LibrarySessionController>,
     harness_availability: Option<Entity<HarnessAvailability>>,
     status: StatusLoad,
+    /// Each harness's instructions file name, read again whenever the Library notifies.
+    instruction_files: Vec<(HarnessId, String)>,
     plugins: Entity<HarnessPlugins>,
     /// The harnesses whose plugin details disclosure is open.
     plugin_details_open: Vec<HarnessId>,
@@ -116,7 +118,8 @@ impl HarnessesView {
             .map(|supervisor| supervisor.harness_availability().clone());
         let mut subscriptions = vec![
             // The Library route and session notify on every query, page, and sync change; the
-            // page renders only whether its status has loaded.
+            // page renders only whether its status has loaded, and the instructions files it
+            // names.
             cx.observe(&library_route, |this, _, cx| this.observe_status(cx)),
             cx.observe(library, |this, _, cx| this.observe_status(cx)),
             cx.observe(&settings_route, |_, _, cx| cx.notify()),
@@ -130,6 +133,7 @@ impl HarnessesView {
         }));
         let mut view = Self {
             status: Self::status_load(library, cx),
+            instruction_files: Self::read_instruction_files(library, cx),
             library: library.clone(),
             harness_availability,
             settings_route,
@@ -350,8 +354,10 @@ impl HarnessesView {
 
     fn observe_status(&mut self, cx: &mut Context<Self>) {
         let status = Self::status_load(&self.library, cx);
-        if self.status != status {
+        let instruction_files = Self::read_instruction_files(&self.library, cx);
+        if self.status != status || self.instruction_files != instruction_files {
             self.status = status;
+            self.instruction_files = instruction_files;
             cx.notify();
         }
     }
@@ -574,11 +580,12 @@ impl HarnessesView {
         harness: HarnessId,
         instruction_file: Option<String>,
         catalog: &engine::harness_catalog::HarnessCatalog,
-        read_model: &HarnessConfigurationReadModel,
+        availability: &HarnessAvailability,
         broken_links: &[(std::path::PathBuf, usize)],
         plugins: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let read_model = availability.read_model();
         let observation = Self::harness_observation(harness, read_model);
         let detected = observation.is_some_and(|observation| observation.detected);
         let enabled = observation.is_some_and(|observation| observation.enabled);
@@ -588,7 +595,8 @@ impl HarnessesView {
         let skills_only = harness.is_skills_only();
         let folder = crate::presenters::harness_folder_line(harness, read_model);
         // A built-in still on but gone from this Mac: a warning and Turn off, no switch.
-        let missing = !spec_controlled && !detected && enabled;
+        let missing = !spec_controlled
+            && observation.is_some_and(|observation| availability.is_missing(observation));
         let status = Self::row_status(harness, detected, enabled, folder.as_deref());
         // Only a spec written by hand keeps its folder on a line of its own: a built-in's is
         // its status.
@@ -783,7 +791,7 @@ impl HarnessesView {
 
     fn render_your_own(
         &self,
-        read_model: &HarnessConfigurationReadModel,
+        availability: &HarnessAvailability,
         broken_links: &[(std::path::PathBuf, usize)],
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -803,9 +811,9 @@ impl HarnessesView {
                 } else {
                     Self::render_harness_settings_row(
                         harness,
-                        self.instruction_file(harness, cx),
+                        self.instruction_file(harness),
                         &self.catalog,
-                        read_model,
+                        availability,
                         broken_links,
                         None,
                         cx,
@@ -1034,21 +1042,21 @@ impl HarnessesView {
 
     fn render_installation_groups(
         &self,
-        read_model: &HarnessConfigurationReadModel,
+        availability: &HarnessAvailability,
         broken_links: &[(std::path::PathBuf, usize)],
         cx: &Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
         let catalog = &*self.catalog;
-        let (on_this_mac, not_installed) = copy::installation_groups(catalog, read_model);
+        let (on_this_mac, not_installed) = copy::installation_groups(catalog, availability);
         let rows = |harnesses: Vec<HarnessId>| {
             harnesses
                 .into_iter()
                 .map(|harness| {
                     Self::render_harness_settings_row(
                         harness,
-                        self.instruction_file(harness, cx),
+                        self.instruction_file(harness),
                         catalog,
-                        read_model,
+                        availability,
                         broken_links,
                         self.render_unread_line(harness, cx)
                             .or_else(|| self.render_plugin_line(harness, cx)),
@@ -1098,16 +1106,26 @@ impl HarnessesView {
         (on_this_mac, not_installed)
     }
 
-    /// The name of the instructions file `harness` reads, from the Library's status.
-    fn instruction_file(&self, harness: HarnessId, cx: &App) -> Option<String> {
-        let library = self.library.read(cx).library_route().read(cx);
-        crate::routes::library::library_projection::global_instruction_summaries_from_read_model(
+    /// The name of the instructions file `harness` reads.
+    fn instruction_file(&self, harness: HarnessId) -> Option<String> {
+        self.instruction_files
+            .iter()
+            .find(|(reader, _)| *reader == harness)
+            .map(|(_, file)| file.clone())
+    }
+
+    /// Each harness's instructions file name, from the Library's status.
+    fn read_instruction_files(
+        library: &Entity<LibrarySessionController>,
+        cx: &App,
+    ) -> Vec<(HarnessId, String)> {
+        let library = library.read(cx).library_route().read(cx);
+        crate::routes::instructions::instructions_route::first_instruction_files(
             library.model().library_status_read_model.as_deref(),
-            Some(harness),
         )
         .into_iter()
-        .next()
-        .map(|entry| entry.filename)
+        .map(|(harness, entry)| (harness, entry.filename))
+        .collect()
     }
 
     fn group_note(text: &'static str, cx: &Context<Self>) -> AnyElement {
@@ -1144,17 +1162,20 @@ impl HarnessesView {
             };
             return error.into_any_element();
         }
+        // Before detection lands nothing reads as found, so every enabled harness would read as
+        // missing: the page waits for it.
         let Some(availability) = self
             .harness_availability
             .as_ref()
-            .filter(|_| self.status == StatusLoad::Loaded)
+            .map(|availability| availability.read(cx))
+            .filter(|availability| {
+                self.status == StatusLoad::Loaded && availability.detection_landed()
+            })
         else {
             return loading_panel("harness-settings-loading", "Loading Harness settings", cx)
                 .into_any_element();
         };
-        let read_model = availability.read(cx).read_model();
         let root_changes = availability
-            .read(cx)
             .root_changes()
             .iter()
             .map(|change| Self::render_root_change(change, cx))
@@ -1162,13 +1183,13 @@ impl HarnessesView {
         let catalog = &self.catalog;
         let broken_links = self.library.read(cx).broken_link_folders(cx);
         let (on_this_mac, not_installed) =
-            self.render_installation_groups(read_model, &broken_links, cx);
+            self.render_installation_groups(availability, &broken_links, cx);
         v_flex()
             .gap_6()
             .children(root_changes)
             .children(on_this_mac)
             .children(not_installed)
-            .child(self.render_your_own(read_model, &broken_links, cx))
+            .child(self.render_your_own(availability, &broken_links, cx))
             .children(
                 catalog
                     .rejected

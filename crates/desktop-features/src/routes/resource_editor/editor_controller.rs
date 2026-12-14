@@ -1,17 +1,17 @@
 //! The Resource editor controller: owns the editor state and its create flow, and runs the sheet,
-//! create dialog, import, save, and Settings harness instruction workflows (in `controller.rs`
-//! and `save.rs`). It follows the Resources route for the detail a
-//! proposal review or an instruction page waits on. Routing and navigation history stay with the
-//! shell, which subscribes to [`ResourceEditorEvent`] for what a save, an import, or a discard
-//! leads to.
+//! create dialog, import, save, and Instructions page workflows (in `controller.rs` and
+//! `save.rs`). It follows the Resources route for the detail a proposal review or an instruction
+//! file waits on. Routing and navigation history stay with the shell, which subscribes to
+//! [`ResourceEditorEvent`] for what a save, an import, or a discard leads to.
 
+use crate::routes::instructions::instructions_route::InstructionsRoute;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::controller::ResourceCreation;
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
 use crate::routes::resources::version_history::{VersionHistory, VersionHistoryEvent};
-use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
+use crate::routes::settings::settings_route::HeldNavigation;
 use crate::shell::desktop_shell::{MutationState, MutationTicket};
 use crate::shell::native_sheet::NativeSheetHandle;
 use crate::shell::shell_state::ShellState;
@@ -43,7 +43,7 @@ pub(crate) struct ResourceEditorController {
     pub(super) library: Entity<LibrarySessionController>,
     pub(super) library_route: Entity<LibraryRoute>,
     pub(super) resource_route: Entity<ResourceRoute>,
-    pub(super) settings_route: Entity<SettingsRoute>,
+    pub(super) instructions_route: Entity<InstructionsRoute>,
     pub(super) shell_state: Entity<ShellState>,
     pub(super) discard: DiscardPhase,
     pub(crate) instruction_history: Entity<VersionHistory>,
@@ -83,7 +83,7 @@ impl ResourceEditorController {
         state: Entity<ResourceEditorState>,
         library: Entity<LibrarySessionController>,
         resource_route: Entity<ResourceRoute>,
-        settings_route: Entity<SettingsRoute>,
+        instructions_route: Entity<InstructionsRoute>,
         shell_state: Entity<ShellState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -98,8 +98,8 @@ impl ResourceEditorController {
                     this.finish_harness_instruction_open(window, cx);
                 }
                 ResourceRouteEvent::DetailFailed { resource_id } => {
-                    this.settings_route.update(cx, |route, cx| {
-                        route.instruction_detail_failed(resource_id, cx);
+                    this.instructions_route.update(cx, |route, cx| {
+                        route.detail_failed(resource_id, cx);
                     });
                 }
                 ResourceRouteEvent::CloseDetails
@@ -125,7 +125,7 @@ impl ResourceEditorController {
                 VersionHistoryEvent::AllowPermissions | VersionHistoryEvent::OpenInEvals => {}
             },
         ));
-        // The sheet's title and the Settings page header show Version history once earlier
+        // The sheet's title and the Instructions page header show Version history once earlier
         // versions load; neither observes the history, so the window redraws.
         subscriptions.push(cx.observe(&instruction_history, |_, _, cx| cx.refresh_windows()));
         // An instruction file waits on a change still writing to it, such as its own save: it
@@ -142,7 +142,7 @@ impl ResourceEditorController {
             library,
             library_route,
             resource_route,
-            settings_route,
+            instructions_route,
             shell_state,
             discard: DiscardPhase::default(),
             instruction_history,

@@ -79,25 +79,20 @@ impl KitlingDesktop {
         let current = self.route(cx);
         let resource_files_scope_changed =
             route != current && route.is_library() != current.is_library();
-        if route == Route::Settings {
-            if current != Route::Settings {
-                let return_location = self.navigation_location(cx);
-                self.library.update(cx, |library, cx| {
-                    library.settings_opened(cx);
-                });
-                self.settings_route.update(cx, |settings, cx| {
-                    settings.set_return_location(return_location, cx);
-                });
-            }
-        } else {
-            self.settings_route
-                .update(cx, |settings, cx| settings.left_settings(route, cx));
+        if route == Route::Settings && current != Route::Settings {
+            let return_location = self.navigation_location(cx);
+            self.library.update(cx, |library, cx| {
+                library.settings_opened(cx);
+            });
+            self.settings_route.update(cx, |settings, cx| {
+                settings.set_return_location(return_location, cx);
+            });
         }
         // An instruction is open only while its page shows.
         if route != Route::Instructions {
-            self.settings_route.update(
+            self.instructions_route.update(
                 cx,
-                crate::routes::settings::settings_route::SettingsRoute::close_instruction,
+                crate::routes::instructions::instructions_route::InstructionsRoute::close,
             );
         }
         self.shell_state()
@@ -287,11 +282,11 @@ impl KitlingDesktop {
 
     fn restore_navigation_location(
         &mut self,
-        location: NavigationLocation,
+        location: &NavigationLocation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.apply_navigation_location(&location, true, window, cx);
+        self.apply_navigation_location(location, true, window, cx);
     }
 
     pub(crate) fn record_shown_editors(&self, cx: &mut Context<Self>) {
@@ -328,9 +323,9 @@ impl KitlingDesktop {
             .update(cx, |route, cx| route.focus_collection(window, cx));
     }
 
-    /// The one leave gate: settles an open instruction editor before `held` leaves its Settings
-    /// page; an editor that was never built has nothing open. Returns whether unsaved changes
-    /// stop the navigation, which then resumes only after Discard.
+    /// The one leave gate: settles an open instruction editor before `held` leaves the
+    /// Instructions page; an editor that was never built has nothing open. Returns whether
+    /// unsaved changes stop the navigation, which then resumes only after Discard.
     pub(crate) fn settle_instruction_editor(
         &self,
         held: HeldNavigation,
@@ -379,7 +374,7 @@ impl KitlingDesktop {
         }
         let location = self.shell_state().update(cx, step);
         if let Some(location) = location {
-            self.restore_navigation_location(location, window, cx);
+            self.restore_navigation_location(&location, window, cx);
         }
     }
 
@@ -803,12 +798,12 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         match held {
-            HeldNavigation::Instruction((Some(resource_id), harness)) => {
+            HeldNavigation::OpenInstruction(file) => {
                 self.resource_editor(window, cx).update(cx, |editor, cx| {
-                    editor.open_harness_instruction(harness, resource_id, window, cx);
+                    editor.open_harness_instruction(file.harness, file.resource_id, window, cx);
                 });
             }
-            HeldNavigation::Instruction((None, harness)) => {
+            HeldNavigation::NewInstruction(harness) => {
                 self.resource_editor(window, cx).update(cx, |editor, cx| {
                     editor.new_harness_instruction(harness, window, cx);
                 });
@@ -947,7 +942,7 @@ impl KitlingDesktop {
             .shell_state()
             .update(cx, ShellState::discard_current_and_go_back)
         {
-            Some(location) => self.restore_navigation_location(location, window, cx),
+            Some(location) => self.restore_navigation_location(&location, window, cx),
             None => self.show_skills(&ShowSkills, window, cx),
         }
         if let Some(location) = settings_return.filter(|_| self.route(cx) == Route::Settings) {

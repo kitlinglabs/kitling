@@ -122,6 +122,44 @@ impl HarnessAvailability {
     pub fn none_active(&self) -> bool {
         self.detection_landed && self.read_model.harnesses.iter().all(|state| !state.active)
     }
+
+    /// Whether `state` is turned on but not found on this Mac. Until the first detection pass
+    /// lands the read model is a placeholder in which nothing is detected, so nothing is missing
+    /// yet.
+    #[must_use]
+    pub const fn is_missing(&self, state: &engine::harness_catalog::DeviceHarnessState) -> bool {
+        self.detection_landed && state.enabled && !state.detected
+    }
+
+    /// The harnesses [`Self::is_missing`] reports, in read-model order.
+    pub fn missing(&self) -> impl Iterator<Item = domain::harness::HarnessId> + '_ {
+        self.read_model
+            .harnesses
+            .iter()
+            .filter(|state| self.is_missing(state))
+            .map(|state| state.harness)
+    }
+
+    /// Availability as a window would see it: `read_model`, before or after the first
+    /// detection pass lands.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn for_test(read_model: HarnessConfigurationReadModel, detection: Detection) -> Self {
+        Self {
+            read_model,
+            detection_landed: matches!(detection, Detection::Landed),
+            root_changes: Vec::new(),
+            plugin_name: None,
+        }
+    }
+}
+
+/// Whether [`HarnessAvailability::for_test`] builds availability after the first detection pass.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Detection {
+    Pending,
+    Landed,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

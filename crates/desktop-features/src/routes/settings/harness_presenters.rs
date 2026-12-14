@@ -1,8 +1,9 @@
 //! What Settings › Harnesses says about each group of harnesses, and the Add a harness sheet's
 //! copy.
 
+use desktop_app::supervisor::HarnessAvailability;
 use domain::harness::HarnessId;
-use engine::harness_catalog::{HarnessCatalog, HarnessConfigurationReadModel};
+use engine::harness_catalog::HarnessCatalog;
 use engine::plugin_provision::{HarnessPluginSummary, UnfollowableReason};
 use gpui::SharedString;
 use runtime::custom_harness::{FolderCheck, NameProblem};
@@ -67,10 +68,11 @@ pub(crate) fn saved_as(file: &str) -> String {
 /// harnesses, then the skills-only ones), so a row never moves when it is turned on or off.
 pub(crate) fn installation_groups(
     catalog: &HarnessCatalog,
-    read_model: &HarnessConfigurationReadModel,
+    availability: &HarnessAvailability,
 ) -> (Vec<HarnessId>, Vec<HarnessId>) {
     let state = |harness: HarnessId| {
-        read_model
+        availability
+            .read_model()
             .harnesses
             .iter()
             .find(|state| state.harness == harness)
@@ -80,7 +82,8 @@ pub(crate) fn installation_groups(
         .filter(|harness| harness.is_built_in())
         .partition(|harness| state(*harness).is_some_and(|state| state.detected || state.enabled));
     // The ones still on but gone from this Mac go last, where their warning reads as one.
-    on_this_mac.sort_by_key(|harness| state(*harness).is_some_and(|state| !state.detected));
+    on_this_mac
+        .sort_by_key(|harness| state(*harness).is_some_and(|state| availability.is_missing(state)));
     (on_this_mac, not_installed)
 }
 
@@ -330,7 +333,8 @@ pub(crate) fn unread_plugins_line(harness: HarnessId, count: usize) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::harness_catalog::DeviceHarnessState;
+    use desktop_app::supervisor::{Detection, HarnessAvailability};
+    use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
 
     /// Pi, Kiro and Cline say how many plugins they have whose skills Kitling can't see, in
     /// their own word for them, and nothing while they have none.
@@ -612,7 +616,10 @@ mod tests {
             })
             .to_vec(),
         };
-        let (on_this_mac, not_installed) = installation_groups(&catalog, &read_model);
+        let (on_this_mac, not_installed) = installation_groups(
+            &catalog,
+            &HarnessAvailability::for_test(read_model, Detection::Landed),
+        );
         assert_eq!(
             on_this_mac,
             [

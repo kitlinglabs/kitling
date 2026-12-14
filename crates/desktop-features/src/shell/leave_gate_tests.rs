@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::actions::{NavigateBack, ShowInstructions, ShowSettings, ShowSkills};
+use crate::routes::instructions::instructions_route::InstructionState;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::{EditorDraft, ResourceEditorState};
 use crate::shell::navigation::SettingsPage;
@@ -54,12 +55,9 @@ fn settings_page(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Setti
     view.read_with(cx, |view, cx| view.settings_route.read(cx).page())
 }
 
-fn instruction_target(
-    view: &Entity<KitlingDesktop>,
-    cx: &VisualTestContext,
-) -> Option<crate::routes::settings::settings_route::HarnessInstruction> {
+fn instruction_state(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> InstructionState {
     view.read_with(cx, |view, cx| {
-        view.settings_route.read(cx).instruction_target().cloned()
+        view.instructions_route.read(cx).state().clone()
     })
 }
 
@@ -79,7 +77,10 @@ fn open_dirty_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestCont
     start_instruction(view, cx);
     type_content(view, "Explain changes plainly.", cx);
     settle_library(cx);
-    assert!(instruction_target(view, cx).is_some());
+    assert_eq!(
+        instruction_state(view, cx),
+        InstructionState::New(HarnessId::Codex)
+    );
     assert!(editor_open(view, cx));
 }
 
@@ -121,7 +122,10 @@ fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
         cx.simulate_prompt_answer("Keep editing");
         settle_library(cx);
         assert_eq!(route(&view, cx), Route::Instructions);
-        assert!(instruction_target(&view, cx).is_some());
+        assert_eq!(
+            instruction_state(&view, cx),
+            InstructionState::New(HarnessId::Codex)
+        );
         assert!(editor_open(&view, cx));
 
         view.update_in(cx, |view, window, cx| {
@@ -137,7 +141,7 @@ fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
             "the held route change resumes"
         );
         assert!(!editor_open(&view, cx), "no editor is left without a page");
-        assert!(instruction_target(&view, cx).is_none());
+        assert_eq!(instruction_state(&view, cx), InstructionState::Closed);
         Ok(())
     })());
 }
@@ -214,8 +218,8 @@ fn a_refused_discard_drops_the_instruction_it_held(cx: &mut gpui::TestAppContext
         view.update_in(cx, |view, window, cx| {
             view.show_settings(&ShowSettings, window, cx);
             view.show_instructions(&ShowInstructions, window, cx);
-            view.settings_route.update(cx, |route, cx| {
-                route.start_new_instruction(HarnessId::Codex, cx);
+            view.instructions_route.update(cx, |route, cx| {
+                route.start_new(HarnessId::Codex, cx);
             });
             view.resource_route.update(cx, |route, cx| {
                 route.select(Some(resource_id.clone()), cx);
@@ -250,8 +254,8 @@ fn a_refused_discard_drops_the_instruction_it_held(cx: &mut gpui::TestAppContext
         );
 
         assert_eq!(
-            instruction_target(&view, cx),
-            Some((None, HarnessId::Codex)),
+            instruction_state(&view, cx),
+            InstructionState::New(HarnessId::Codex),
             "the held instruction did not open"
         );
         leave_instruction(&view, cx);
@@ -403,8 +407,8 @@ fn a_second_leave_during_a_discard_is_refused(cx: &mut gpui::TestAppContext) {
         view.update_in(cx, |view, window, cx| {
             view.show_settings(&ShowSettings, window, cx);
             view.show_instructions(&ShowInstructions, window, cx);
-            view.settings_route.update(cx, |route, cx| {
-                route.start_new_instruction(HarnessId::Codex, cx);
+            view.instructions_route.update(cx, |route, cx| {
+                route.start_new(HarnessId::Codex, cx);
             });
             view.resource_route.update(cx, |route, cx| {
                 route.select(Some(resource_id.clone()), cx);

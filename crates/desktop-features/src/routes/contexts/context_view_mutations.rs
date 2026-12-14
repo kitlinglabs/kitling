@@ -185,7 +185,7 @@ impl ContextView {
         .id("context-text-sheet")
         .scrollable_body(true);
         // The field is made in the sheet's own window, so it has the caret there.
-        let _ = crate::shell::native_sheet::open_native_sheet_with(
+        if let Err(error) = crate::shell::native_sheet::open_native_sheet_with(
             window,
             cx,
             spec,
@@ -243,7 +243,9 @@ impl ContextView {
                     .initial_focus(move |_, cx| Some(focused_input.read(cx).focus_handle(cx)));
                 (spec, ())
             },
-        );
+        ) {
+            tracing::warn!(%error, "failed to open the context text sheet");
+        }
     }
 
     pub(super) fn delete_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {

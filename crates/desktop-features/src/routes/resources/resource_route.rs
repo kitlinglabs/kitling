@@ -6,7 +6,7 @@
 //! detached subscription, an added project), applies its collection's paging and filter
 //! requests, owns query resets, deletion, and the version history shown in place of the details,
 //! and writes the [`Selection`] its panes observe. It reports [`ResourceRouteEvent`]s: a loaded or
-//! failed detail, which a proposal review in the editor sheet and a Settings instruction page
+//! failed detail, which a proposal review in the editor sheet and a file on the Instructions page
 //! wait on, and the detail pane's close and the version history's opening and leaving, which the
 //! shell records in navigation history.
 

@@ -7,7 +7,6 @@
 //! that helps; a Library that is open elsewhere is waited for, never asked about.
 
 use crate::actions::{CheckForUpdates, RefreshStatus, StartNewLibrary};
-use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::setup::setup_view::{CONTENT_MAX_WIDTH, brand_row};
 use desktop_app::library_session::{LibraryErrorCause, LibraryOpen};
@@ -22,6 +21,7 @@ use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex, spinner::Spinner, v_flex,
 };
 use runtime::errors::SupervisorError;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long an open runs before the window says it is opening. A normal launch opens sooner,
@@ -107,43 +107,78 @@ impl LibraryGate {
             Self::OpeningQuiet | Self::Workspace => None,
         }
     }
-
-    pub(crate) const fn blocks_workspace(self) -> bool {
-        !matches!(self, Self::Workspace)
-    }
 }
 
 /// Fine-grained reactive gate state observed by `KitlingDesktop` and `LibraryUnavailableView` so
-/// routine Library status and query notifications do not wake frame-level observers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// routine Library status and query notifications do not wake frame-level observers. It holds
+/// everything the screen shows, so the screen redraws whenever any of it changes: a retry that
+/// fails for another reason keeps the screen but changes its details.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LibraryGateState {
     gate: LibraryGate,
-    has_data_root: bool,
+    data_root: Option<PathBuf>,
+    /// What Copy details copies, while the gate shows a screen.
+    detail: Option<String>,
 }
 
 impl LibraryGateState {
-    pub(crate) const fn new(gate: LibraryGate, has_data_root: bool) -> Self {
+    pub(crate) fn new(open: &LibraryOpen, gate: LibraryGate, data_root: Option<&Path>) -> Self {
         Self {
             gate,
-            has_data_root,
+            data_root: data_root.map(Path::to_path_buf),
+            detail: Self::detail_for(open, gate, data_root),
         }
     }
 
-    pub(crate) const fn gate(self) -> LibraryGate {
+    fn detail_for(
+        open: &LibraryOpen,
+        gate: LibraryGate,
+        data_root: Option<&Path>,
+    ) -> Option<String> {
+        gate.unavailable_screen()
+            .map(|_| unavailable_detail(open, data_root))
+    }
+
+    pub(crate) const fn gate(&self) -> LibraryGate {
         self.gate
     }
 
-    pub(crate) const fn unavailable_screen(self) -> Option<UnavailableScreen> {
+    pub(crate) const fn unavailable_screen(&self) -> Option<UnavailableScreen> {
         self.gate.unavailable_screen()
     }
 
-    pub(crate) fn sync(&mut self, gate: LibraryGate, has_data_root: bool, cx: &mut Context<Self>) {
-        if self.gate != gate || self.has_data_root != has_data_root {
+    pub(crate) fn sync(
+        &mut self,
+        open: &LibraryOpen,
+        gate: LibraryGate,
+        data_root: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = Self::detail_for(open, gate, data_root);
+        if self.gate != gate || self.data_root.as_deref() != data_root || self.detail != detail {
             self.gate = gate;
-            self.has_data_root = has_data_root;
+            self.data_root = data_root.map(Path::to_path_buf);
+            self.detail = detail;
             cx.notify();
         }
     }
+}
+
+/// Why the Library could not open, its folder, and this Kitling's version: the screen's details.
+fn unavailable_detail(open: &LibraryOpen, data_root: Option<&Path>) -> String {
+    let failure = match open.error_page() {
+        Some(LibraryErrorCause::Registration(error)) => error.to_string(),
+        Some(LibraryErrorCause::NoLibrary) => {
+            "there is no Library folder: HOME is not set".to_owned()
+        }
+        None => "the Library is opening".to_owned(),
+    };
+    let folder =
+        data_root.map_or_else(|| "no folder".to_owned(), |root| root.display().to_string());
+    format!(
+        "{failure}\n{folder} (Kitling {})",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 impl UnavailableScreen {
@@ -181,7 +216,6 @@ impl UnavailableScreen {
 
 pub(crate) struct LibraryUnavailableView {
     gate: Entity<LibraryGateState>,
-    library: Entity<LibrarySessionController>,
     shell_focus: FocusHandle,
     main_focus: FocusHandle,
     details_focus: FocusHandle,
@@ -192,14 +226,12 @@ pub(crate) struct LibraryUnavailableView {
 impl LibraryUnavailableView {
     pub(crate) fn new(
         gate: Entity<LibraryGateState>,
-        library: Entity<LibrarySessionController>,
         shell_focus: FocusHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let observed = cx.observe(&gate, |_, _, cx| cx.notify());
         Self {
             gate,
-            library,
             shell_focus,
             main_focus: cx.focus_handle(),
             details_focus: cx.focus_handle(),
@@ -210,12 +242,13 @@ impl LibraryUnavailableView {
 
     pub(crate) fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.details_open = false;
-        let state = *self.gate.read(cx);
+        let state = self.gate.read(cx);
+        let has_root = state.data_root.is_some();
         let handle = match state.unavailable_screen() {
             None | Some(UnavailableScreen::Opening) => None,
-            Some(UnavailableScreen::NewerKitling) => Some(&self.main_focus),
-            Some(UnavailableScreen::CouldNotOpen) if state.has_data_root => Some(&self.main_focus),
-            Some(_) => Some(&self.details_focus),
+            Some(UnavailableScreen::NewerKitling) => Some(self.main_focus.clone()),
+            Some(UnavailableScreen::CouldNotOpen) if has_root => Some(self.main_focus.clone()),
+            Some(_) => Some(self.details_focus.clone()),
         };
         if let Some(handle) = handle {
             handle.focus(window, cx);
@@ -228,7 +261,7 @@ impl LibraryUnavailableView {
     }
 
     fn actions(&self, screen: UnavailableScreen, cx: &Context<Self>) -> Option<AnyElement> {
-        let has_root = self.gate.read(cx).has_data_root;
+        let has_root = self.gate.read(cx).data_root.is_some();
         let row = h_flex()
             .id("library-unavailable-actions")
             .gap_2()
@@ -283,9 +316,9 @@ impl LibraryUnavailableView {
     }
 
     fn details(&self, cx: &Context<Self>) -> AnyElement {
-        let library = self.library.read(cx);
-        let detail = shown_detail(library.unavailable_detail(), cx);
-        let root = library.data_root().map(std::path::Path::to_path_buf);
+        let state = self.gate.read(cx);
+        let detail = shown_detail(state.detail.clone().unwrap_or_default(), cx);
+        let root = state.data_root.clone();
         let copied = detail.clone();
         v_flex()
             .id("library-unavailable-details")
@@ -299,6 +332,7 @@ impl LibraryUnavailableView {
             .child(
                 div()
                     .id("library-unavailable-detail")
+                    .test_support()
                     .role(Role::Paragraph)
                     .aria_label(SharedString::from(detail.clone()))
                     .font_family(cx.theme().mono_font_family.clone())

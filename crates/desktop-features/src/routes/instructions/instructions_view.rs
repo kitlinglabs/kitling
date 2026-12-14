@@ -1,12 +1,14 @@
 //! The Instructions page: the Library's global instruction files beside the inline instruction
-//! editor. Opening a file goes to the Resource editor, which settles unsaved changes first;
-//! whenever no file is open (the page was just entered, a save or Discard closed the editor),
-//! the page opens the one last shown, else the first.
+//! editor. Opening a file goes to the Resource editor, which settles unsaved changes first and
+//! records the file in the [`InstructionsRoute`]; whenever no file is open (the page was just
+//! entered, a save or Discard closed the editor), the page opens the one last shown, else the
+//! first.
 
 use crate::features::collection_route::{
     PaneLayout, PaneWidths, list_column, pane_toolbar, route_root, split_or_stacked,
 };
 use crate::features::retry::load_failed;
+use crate::routes::instructions::instructions_route::{InstructionState, InstructionsRoute};
 use crate::routes::library::library_projection::{
     GlobalInstructionSummary, global_instruction_summaries_from_read_model,
 };
@@ -15,7 +17,6 @@ use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::{
     ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode,
 };
-use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::usage::usage_presenters::join_names;
 use crate::shell::shell_state::ShellState;
@@ -32,15 +33,21 @@ use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Role,
-    SharedString, Window, div, prelude::*, px,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
+use gpui_component::notification::Notification;
 use gpui_component::resizable::ResizableState;
-use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 
 pub(crate) const INSTRUCTIONS_TITLE: &str = "Instructions";
 
 const INSTRUCTIONS_LOAD_FAILED: &str = "Couldn’t load these instructions";
+
+/// Said when New finds no file to start or open: no enabled harness on this Mac reads
+/// instructions.
+pub(crate) const NO_HARNESS_FOR_INSTRUCTIONS: &str =
+    "Turn on a harness that reads instructions in Settings › Harnesses to write some.";
 
 /// As the Prompts and Contexts lists: resizable, beside the open file.
 const INSTRUCTION_PANES: PaneWidths = PaneWidths {
@@ -52,8 +59,8 @@ const INSTRUCTION_PANES: PaneWidths = PaneWidths {
 
 pub(crate) struct InstructionsView {
     library_route: Entity<LibraryRoute>,
-    resource_route: Entity<ResourceRoute>,
     settings_route: Entity<SettingsRoute>,
+    instructions_route: Entity<InstructionsRoute>,
     shell_state: Entity<ShellState>,
     resource_editor: Option<Entity<ResourceEditorController>>,
     editor_body: Option<Entity<ResourceEditorBodyView>>,
@@ -63,6 +70,9 @@ pub(crate) struct InstructionsView {
     panel_sizes: Entity<ResizableState>,
     window_drag: WindowDrag,
     focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+    /// Follows the attached editor's state; replaced when another editor is attached.
+    editor_observer: Option<Subscription>,
 }
 
 /// The harness an entry opens for: the first that reads it.
@@ -118,34 +128,34 @@ fn harnesses_without_instructions(
 impl InstructionsView {
     pub(crate) fn new(
         library_route: Entity<LibraryRoute>,
-        resource_route: Entity<ResourceRoute>,
         settings_route: Entity<SettingsRoute>,
+        instructions_route: Entity<InstructionsRoute>,
         shell_state: Entity<ShellState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_in(&library_route, window, |this, _, window, cx| {
-            this.ensure_open(window, cx);
-            cx.notify();
-        })
-        .detach();
-        cx.observe_in(&settings_route, window, |this, _, window, cx| {
-            this.ensure_open(window, cx);
-            cx.notify();
-        })
-        .detach();
-        cx.observe_in(&shell_state, window, |this, _, window, cx| {
-            this.ensure_open(window, cx);
-        })
-        .detach();
-        cx.observe(&resource_route, |_, _, cx| cx.notify()).detach();
         let panel_sizes = cx.new(|_| ResizableState::default());
-        // The shell caches this view, so a dragged divider must re-render it.
-        cx.observe(&panel_sizes, |_, _, cx| cx.notify()).detach();
+        let subscriptions = vec![
+            cx.observe_in(&library_route, window, |this, _, window, cx| {
+                this.ensure_open(window, cx);
+                cx.notify();
+            }),
+            // The harnesses turned on decide which can start new instructions.
+            cx.observe(&settings_route, |_, _, cx| cx.notify()),
+            cx.observe_in(&instructions_route, window, |this, _, window, cx| {
+                this.ensure_open(window, cx);
+                cx.notify();
+            }),
+            cx.observe_in(&shell_state, window, |this, _, window, cx| {
+                this.ensure_open(window, cx);
+            }),
+            // The shell caches this view, so a dragged divider must re-render it.
+            cx.observe(&panel_sizes, |_, _, cx| cx.notify()),
+        ];
         Self {
             library_route,
-            resource_route,
             settings_route,
+            instructions_route,
             shell_state,
             resource_editor: None,
             editor_body: None,
@@ -154,6 +164,8 @@ impl InstructionsView {
             panel_sizes,
             window_drag: WindowDrag::default(),
             focus_handle: cx.focus_handle(),
+            _subscriptions: subscriptions,
+            editor_observer: None,
         }
     }
 
@@ -174,11 +186,10 @@ impl InstructionsView {
             )
         });
         // A save or Discard closes the editor: the page opens its file again.
-        cx.observe_in(&state, window, |this, _, window, cx| {
+        self.editor_observer = Some(cx.observe_in(&state, window, |this, _, window, cx| {
             this.ensure_open(window, cx);
             cx.notify();
-        })
-        .detach();
+        }));
         self.resource_editor = Some(resource_editor.clone());
         self.editor_body = Some(body);
         self.ensure_open(window, cx);
@@ -203,19 +214,30 @@ impl InstructionsView {
         )
     }
 
-    /// The file open or opening, if any.
+    /// The file open, opening, or failed, if any.
     fn shown(&self, cx: &App) -> Option<ResourceId> {
-        let settings = self.settings_route.read(cx);
-        settings
-            .pending_instruction()
-            .or_else(|| settings.instruction_target())
-            .and_then(|(id, _)| id.clone())
+        self.instructions_route
+            .read(cx)
+            .state()
+            .file()
+            .map(|file| file.resource_id.clone())
     }
 
     fn editor_open(&self, cx: &App) -> bool {
         self.resource_editor
             .as_ref()
             .is_some_and(|editor| editor.read(cx).intent(cx).is_some())
+    }
+
+    /// The entry last shown, else the first.
+    fn selected_entry<'a>(
+        &self,
+        entries: &'a [GlobalInstructionSummary],
+    ) -> Option<&'a GlobalInstructionSummary> {
+        self.selected
+            .as_ref()
+            .and_then(|selected| entries.iter().find(|entry| entry.id == *selected))
+            .or_else(|| entries.first())
     }
 
     /// Opens the file last shown, else the first, while the page shows and nothing is open.
@@ -226,21 +248,14 @@ impl InstructionsView {
         let Some(editor) = self.resource_editor.clone() else {
             return;
         };
-        if self.shell_state.read(cx).route() != Route::Instructions || self.editor_open(cx) {
+        if self.shell_state.read(cx).route() != Route::Instructions
+            || self.editor_open(cx)
+            || self.instructions_route.read(cx).is_active()
+        {
             return;
         }
-        {
-            let settings = self.settings_route.read(cx);
-            if settings.pending_instruction().is_some() || settings.instruction_target().is_some() {
-                return;
-            }
-        }
         let entries = self.entries(cx);
-        let entry = self
-            .selected
-            .as_ref()
-            .and_then(|selected| entries.iter().find(|entry| entry.id == *selected))
-            .or_else(|| entries.first());
+        let entry = self.selected_entry(&entries);
         let Some((resource_id, harness)) =
             entry.and_then(|entry| Some((entry.id.clone(), entry_harness(entry)?)))
         else {
@@ -276,7 +291,9 @@ impl InstructionsView {
         });
     }
 
-    /// New on this page: instructions for the first enabled harness that reads none.
+    /// New on this page: instructions for the first enabled harness that reads none. With none
+    /// left to start, the file selected (else the first) opens instead; with no file either, a
+    /// notice says why nothing opened.
     pub(crate) fn create_for_next_harness(&self, window: &mut Window, cx: &mut Context<Self>) {
         let entries = self.entries(cx);
         if let Some(harness) =
@@ -285,6 +302,13 @@ impl InstructionsView {
                 .copied()
         {
             self.create(harness, window, cx);
+            return;
+        }
+        match self.selected_entry(&entries) {
+            // Already on screen: nothing to open.
+            Some(entry) if self.editor_open(cx) && self.shown(cx).as_ref() == Some(&entry.id) => {}
+            Some(entry) => self.open(entry, window, cx),
+            None => window.push_notification(Notification::info(NO_HARNESS_FOR_INSTRUCTIONS), cx),
         }
     }
 
@@ -508,9 +532,11 @@ impl InstructionsView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let editor_open = self.editor_open(cx);
-        let target = self.settings_route.read(cx).instruction_target().is_some();
-        let failed =
-            !editor_open && target && self.resource_route.read(cx).inspector().error().is_some();
+        let failed = !editor_open
+            && matches!(
+                self.instructions_route.read(cx).state(),
+                InstructionState::Failed(_)
+            );
         let stacked = self.pane_layout == PaneLayout::Stacked;
         v_flex()
             .id("instructions-editor-pane")
@@ -606,10 +632,7 @@ impl Render for InstructionsView {
         let entries = self.entries(cx);
         let missing = harnesses_without_instructions(&entries, self.settings_route.read(cx), cx);
         // A file open, opening, or new shows even with nothing to list it yet.
-        let busy = self.editor_open(cx) || {
-            let settings = self.settings_route.read(cx);
-            settings.instruction_target().is_some() || settings.pending_instruction().is_some()
-        };
+        let busy = self.editor_open(cx) || self.instructions_route.read(cx).is_active();
         let route = route_root(
             "instructions-route",
             "instructions-heading",

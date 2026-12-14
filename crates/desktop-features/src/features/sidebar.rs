@@ -119,13 +119,6 @@ pub fn sidebar_labeled_section(
     SidebarGroup::new(name).child(SidebarMenu::new().gap_1p5().children(items))
 }
 
-pub fn sidebar_compact_labeled_section(
-    name: impl Into<SharedString>,
-    items: impl IntoIterator<Item = SidebarMenuItem>,
-) -> SidebarGroup<SidebarMenu> {
-    SidebarGroup::new(name).child(SidebarMenu::new().gap_0p5().children(items))
-}
-
 /// Keeps Kitling's native macOS sidebar geometry around a gpui-component sidebar.
 ///
 /// The frame releases its layout width when the wrapped sidebar is off-canvas; the

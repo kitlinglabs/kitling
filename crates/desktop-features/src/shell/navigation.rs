@@ -36,12 +36,14 @@ pub(crate) const fn page_kind(route: Route) -> Option<KindFilter> {
     }
 }
 
-/// The single-kind Library page that lists `kind`; Skills for every kind without its own page.
+/// The page that lists `kind` outside a Project: its single-kind Library page, or the
+/// Instructions page for an instruction file.
 pub(crate) const fn page_for_kind(kind: domain::resource::ResourceKind) -> Route {
     match kind {
+        domain::resource::ResourceKind::Skill => Route::Skills,
         domain::resource::ResourceKind::Agent => Route::Agents,
         domain::resource::ResourceKind::Command => Route::Commands,
-        _ => Route::Skills,
+        domain::resource::ResourceKind::Instruction => Route::Instructions,
     }
 }
 
@@ -205,5 +207,15 @@ mod tests {
         }
         assert_eq!(page_kind(Route::Project), None);
         assert_eq!(page_kind(Route::Instructions), None);
+    }
+
+    /// A saved instruction file shows on the Instructions page, never on Skills, which never
+    /// lists it.
+    #[test]
+    fn an_instruction_opens_on_the_instructions_page() {
+        assert_eq!(
+            page_for_kind(domain::resource::ResourceKind::Instruction),
+            Route::Instructions
+        );
     }
 }

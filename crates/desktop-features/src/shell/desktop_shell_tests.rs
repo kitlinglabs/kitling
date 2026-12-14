@@ -215,8 +215,8 @@ fn the_instructions_page_shows_the_inline_editor(cx: &mut gpui::TestAppContext) 
             );
             cx.notify();
         });
-        view.settings_route.update(cx, |route, cx| {
-            route.start_new_instruction(domain::harness::HarnessId::Codex, cx);
+        view.instructions_route.update(cx, |route, cx| {
+            route.start_new(domain::harness::HarnessId::Codex, cx);
         });
     });
     settle(cx);
@@ -244,7 +244,10 @@ fn the_instructions_page_shows_the_inline_editor(cx: &mut gpui::TestAppContext) 
                 .is_none_or(|editor| editor.read(cx).intent(cx).is_none()),
             "leaving the page settles the open instruction editor"
         );
-        assert!(view.settings_route.read(cx).instruction_target().is_none());
+        assert_eq!(
+            view.instructions_route.read(cx).state(),
+            &crate::routes::instructions::instructions_route::InstructionState::Closed
+        );
     });
 }
 
@@ -433,7 +436,7 @@ fn a_saved_instruction_reopens_to_read_on_its_page(cx: &mut gpui::TestAppContext
         });
     });
     crate::test_harness::settle_library(cx);
-    let editor = shell.update_in(cx, |shell, window, cx| shell.resource_editor(window, cx));
+    let editor = shell.update_in(cx, KitlingDesktop::resource_editor);
     editor.update_in(cx, |editor, window, cx| editor.edit_instruction(window, cx));
     let content = editor.read_with(cx, |editor, cx| {
         editor.state().read(cx).content_input().clone()
@@ -481,6 +484,61 @@ fn a_saved_instruction_reopens_to_read_on_its_page(cx: &mut gpui::TestAppContext
             "the page shows the saved text, not Loading instructions"
         );
     });
+}
+
+/// New while a file's details are still loading replaces the opening file: when the details
+/// land, the new file stays the one open and targeted, and nothing is refused.
+#[gpui::test]
+fn new_while_a_file_is_opening_keeps_the_new_file(cx: &mut gpui::TestAppContext) {
+    use domain::harness::HarnessId;
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(HarnessId::Codex, "First rules.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    let notices = crate::test_harness::notice_count(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        shell.resource_editor(window, cx).update(cx, |editor, cx| {
+            editor.open_harness_instruction(HarnessId::Codex, id.clone(), window, cx);
+            // The file's details are still loading.
+            editor.new_harness_instruction(HarnessId::ClaudeCode, window, cx);
+        });
+    });
+    crate::test_harness::settle_library(cx);
+    shell.read_with(cx, |shell, cx| {
+        let editor = shell
+            .resource_editor
+            .as_ref()
+            .unwrap_or_else(|| panic!("the editor was built"))
+            .read(cx);
+        assert_eq!(
+            editor.intent(cx),
+            Some(ResourceAuthoringIntent::Create),
+            "the new file stays open"
+        );
+        assert_eq!(
+            editor
+                .state()
+                .read(cx)
+                .instruction_context
+                .as_ref()
+                .map(|context| context.harness),
+            Some(HarnessId::ClaudeCode)
+        );
+        assert_eq!(
+            shell.instructions_route.read(cx).state(),
+            &crate::routes::instructions::instructions_route::InstructionState::New(
+                HarnessId::ClaudeCode
+            ),
+            "the page targets the new file, not the one that was opening"
+        );
+    });
+    assert_eq!(
+        crate::test_harness::notice_count(cx),
+        notices,
+        "nothing was refused"
+    );
 }
 
 #[gpui::test]
@@ -976,6 +1034,29 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
         (false, false),
         "Cancel Editing closed the editor"
     );
+}
+
+/// New on a page that lists no Resources (Discover, Usage, Evals) creates a Skill, whatever
+/// kind the last Library page listed.
+#[gpui::test]
+fn new_away_from_the_library_creates_a_skill(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = shell_window(cx);
+    settle(cx);
+    for away in [Route::Discover, Route::Usage, Route::Evals] {
+        view.update_in(cx, |view, window, cx| {
+            view.set_route(Route::Agents, window, cx);
+            view.set_route(away, window, cx);
+            view.new_resource(&crate::actions::NewResource, window, cx);
+        });
+        settle(cx);
+        let kind = view.update_in(cx, |view, window, cx| {
+            let editor = view.resource_editor(window, cx);
+            let kind = editor.read(cx).state().read(cx).current_draft(cx).kind;
+            editor.update(cx, |editor, cx| editor.clear_editor(cx));
+            kind
+        });
+        assert_eq!(kind, domain::resource::ResourceKind::Skill, "on {away:?}");
+    }
 }
 
 /// The sidebar is gpui-component's `SidebarMenuItem`: each item is a Tab stop that Enter
@@ -1778,6 +1859,55 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
     assert!(
         !drawn("library-unavailable-heading", cx),
         "Settings shows over the screen"
+    );
+}
+
+/// The details follow the Library's current error: a retry that fails again for another reason
+/// shows the new reason, though the screen stays the same.
+#[gpui::test]
+fn the_unavailable_details_follow_the_current_error(cx: &mut gpui::TestAppContext) {
+    use desktop_ui::rendered_node;
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ChromeActionProbe::new);
+    let fail = |reason: &str, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.library.update(cx, |library, cx| {
+                let open = library.session_mut().open_mut();
+                open.begin_registration();
+                open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
+                    reason.into(),
+                ));
+                library.sync_gate(cx);
+                cx.notify();
+            });
+        });
+        settle(cx);
+    };
+    view.update(cx, |view, cx| {
+        view.library.update(cx, |library, cx| {
+            library.switch_library("/nonexistent/Kitling/Library".into(), cx);
+        });
+    });
+    fail("database disk image is malformed", cx);
+    click_rendered(&["library-unavailable-details-toggle"], cx);
+    let detail = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            rendered_node(window, "library-unavailable-detail")
+                .label()
+                .unwrap_or_default()
+                .to_owned()
+        })
+    };
+    assert!(
+        detail(cx).contains("database disk image is malformed"),
+        "{}",
+        detail(cx)
+    );
+    fail("unable to open database file", cx);
+    let shown = detail(cx);
+    assert!(
+        shown.contains("unable to open database file"),
+        "the details still show the earlier error: {shown}"
     );
 }
 

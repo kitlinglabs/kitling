@@ -390,8 +390,9 @@ impl KitlingDesktop {
                 let view = self.instructions_view(window, cx);
                 view.update(cx, |view, cx| view.create_for_next_harness(window, cx));
             }
-            // A Project's tab names the kind; elsewhere a Skill.
-            _ => {
+            // A Library page (a Project's tab, or a single-kind page) names the kind; a page
+            // that lists no Resources keeps none, whatever the last Library page listed.
+            route if route.is_library() => {
                 let kind = self
                     .library_route
                     .read(cx)
@@ -401,6 +402,7 @@ impl KitlingDesktop {
                     .unwrap_or(ResourceKind::Skill);
                 self.new_resource_of_kind(kind, window, cx);
             }
+            _ => self.new_resource_of_kind(ResourceKind::Skill, window, cx),
         }
     }
 
@@ -566,36 +568,34 @@ impl KitlingDesktop {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        use crate::features::library_unavailable::LibraryGate;
         let gate = self.library.read(cx).gate().read(cx).gate();
-        let gated = route != Route::Settings && gate.blocks_workspace();
-        if gated || route == Route::Setup {
-            let content = if gated {
-                match gate {
-                    crate::features::library_unavailable::LibraryGate::OpeningQuiet => div()
-                        .id("library-opening-quiet")
-                        .test_support()
-                        .size_full()
-                        .into_any_element(),
-                    crate::features::library_unavailable::LibraryGate::Unavailable(_) => {
-                        cached_unless_a11y(
-                            self.library_unavailable.clone(),
-                            StyleRefinement::default().size_full(),
-                            window,
-                        )
-                    }
-                    crate::features::library_unavailable::LibraryGate::Workspace => {
-                        unreachable!("gated implies gate.blocks_workspace()")
-                    }
-                }
-            } else {
-                self.render_route_content(route, window, cx)
-            };
+        // Every page but Settings needs the Library; Setup has a bare window of its own.
+        let bare = match (gate, route) {
+            (LibraryGate::OpeningQuiet, route) if route != Route::Settings => Some((
+                "library-unavailable-window",
+                div()
+                    .id("library-opening-quiet")
+                    .test_support()
+                    .size_full()
+                    .into_any_element(),
+            )),
+            (LibraryGate::Unavailable(_), route) if route != Route::Settings => Some((
+                "library-unavailable-window",
+                cached_unless_a11y(
+                    self.library_unavailable.clone(),
+                    StyleRefinement::default().size_full(),
+                    window,
+                ),
+            )),
+            (_, Route::Setup) => {
+                Some(("setup-window", self.render_route_content(route, window, cx)))
+            }
+            _ => None,
+        };
+        if let Some((id, content)) = bare {
             return div()
-                .id(if gated {
-                    "library-unavailable-window"
-                } else {
-                    "setup-window"
-                })
+                .id(id)
                 .size_full()
                 .min_h_0()
                 .overflow_hidden()

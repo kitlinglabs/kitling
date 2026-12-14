@@ -9,6 +9,7 @@ use crate::routes::contexts::context_view::{ContextView, ContextViewEvent};
 use crate::routes::discover::discover_picks::{DiscoverLinkMissed, DiscoverLocation};
 use crate::routes::discover::discover_view::{DiscoverView, DiscoverViewEvent};
 use crate::routes::evals::evals_view::{EvalsView, EvalsViewEvent};
+use crate::routes::instructions::instructions_route::InstructionsRoute;
 use crate::routes::instructions::instructions_view::InstructionsView;
 use crate::routes::library::library_changes::ChangeArrived;
 use crate::routes::library::library_requests::{
@@ -140,6 +141,8 @@ impl MutationState {
 pub struct KitlingDesktop {
     shell_state: Entity<ShellState>,
     pub(crate) settings_route: Entity<SettingsRoute>,
+    /// Which instruction file the Instructions page's editor holds.
+    pub(crate) instructions_route: Entity<InstructionsRoute>,
     pub(crate) settings_view: Option<Entity<SettingsView>>,
     pub(crate) setup_route: Entity<SetupRoute>,
     pub(crate) setup_view: Option<Entity<SetupView>>,
@@ -292,6 +295,7 @@ impl KitlingDesktop {
         });
         let account_runtime = AccountRuntime::shared(cx);
         let settings_route = cx.new(|cx| SettingsRoute::new(account_runtime.clone(), cx));
+        let instructions_route = cx.new(|_| InstructionsRoute::default());
         let resource_route = cx.new(|cx| {
             ResourceRoute::new(
                 library.clone(),
@@ -313,11 +317,12 @@ impl KitlingDesktop {
         });
         let titlebar_controls = cx.new(|cx| TitlebarControlsView::new(shell_state.clone(), cx));
         let gate = library.read(cx).gate().clone();
-        let library_unavailable = cx
-            .new(|cx| LibraryUnavailableView::new(gate, library.clone(), focus_handle.clone(), cx));
+        let library_unavailable =
+            cx.new(|cx| LibraryUnavailableView::new(gate, focus_handle.clone(), cx));
         let mut this = Self {
             shell_state,
             settings_route,
+            instructions_route,
             settings_view: None,
             setup_route,
             setup_view: None,
@@ -1001,15 +1006,15 @@ impl KitlingDesktop {
             return view.clone();
         }
         let library_route = self.library_route.clone();
-        let resource_route = self.resource_route.clone();
         let settings_route = self.settings_route.clone();
+        let instructions_route = self.instructions_route.clone();
         let shell_state = self.shell_state.clone();
         let layout = self.pane_layout(window, cx);
         let view = cx.new(|cx| {
             let mut view = InstructionsView::new(
                 library_route,
-                resource_route,
                 settings_route,
+                instructions_route,
                 shell_state,
                 window,
                 cx,
@@ -1108,7 +1113,7 @@ impl KitlingDesktop {
                 state.clone(),
                 self.library.clone(),
                 self.resource_route.clone(),
-                self.settings_route.clone(),
+                self.instructions_route.clone(),
                 self.shell_state.clone(),
                 window,
                 cx,

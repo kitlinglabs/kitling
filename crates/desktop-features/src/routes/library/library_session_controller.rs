@@ -36,8 +36,8 @@ use crate::{
 };
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::library_session::{
-    DEBOUNCE_DELAY, LibraryErrorCause, LibraryOpen, LibrarySession, LibraryWatchStatus,
-    LibraryWatchStatusError, MUTATION_RECHECK_DELAY, RefreshGate, ReloadAction, refresh_gate,
+    DEBOUNCE_DELAY, LibraryOpen, LibrarySession, LibraryWatchStatus, LibraryWatchStatusError,
+    MUTATION_RECHECK_DELAY, RefreshGate, ReloadAction, refresh_gate,
 };
 use desktop_app::library_status::{LibraryDataErrorKind, library_data_error_kind};
 use desktop_app::library_watch::WatchMessage;
@@ -356,7 +356,8 @@ impl LibrarySessionController {
             *session.open_mut() = LibraryOpen::no_library();
         }
         let initial_gate = LibraryGate::of(session.open(), false, None);
-        let gate = cx.new(|_| LibraryGateState::new(initial_gate, data_root.is_some()));
+        let gate =
+            cx.new(|_| LibraryGateState::new(session.open(), initial_gate, data_root.as_deref()));
         Self {
             session,
             data_root,
@@ -567,27 +568,9 @@ impl LibrarySessionController {
 
     pub(crate) fn sync_gate(&self, cx: &mut App) {
         let gate = self.library_gate();
-        let has_data_root = self.data_root.is_some();
-        self.gate
-            .update(cx, |state, cx| state.sync(gate, has_data_root, cx));
-    }
-
-    pub(crate) fn unavailable_detail(&self) -> String {
-        let failure = match self.session.open().error_page() {
-            Some(LibraryErrorCause::Registration(error)) => error.to_string(),
-            Some(LibraryErrorCause::NoLibrary) => {
-                "there is no Library folder: HOME is not set".to_owned()
-            }
-            None => "the Library is opening".to_owned(),
-        };
-        let folder = self
-            .data_root
-            .as_deref()
-            .map_or_else(|| "no folder".to_owned(), |root| root.display().to_string());
-        format!(
-            "{failure}\n{folder} (Kitling {})",
-            env!("CARGO_PKG_VERSION")
-        )
+        self.gate.update(cx, |state, cx| {
+            state.sync(self.session.open(), gate, self.data_root.as_deref(), cx);
+        });
     }
 
     pub(crate) fn library_data_error_kind(&self, cx: &App) -> Option<LibraryDataErrorKind> {

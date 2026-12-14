@@ -1,4 +1,5 @@
 use crate::presenters::preference_error_message;
+use crate::routes::instructions::instructions_route::InstructionFile;
 use crate::shell::navigation::{NavigationLocation, SettingsPage};
 use desktop_app::account::AccountSessionState;
 use desktop_app::account_session::{AccountAuthError, AccountRuntime};
@@ -34,7 +35,8 @@ pub(crate) struct SettingsPreferences {
 /// or failed discard, a switch, a save that closes the editor first) drops it with the prompt.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HeldNavigation {
-    Instruction(HarnessInstruction),
+    OpenInstruction(InstructionFile),
+    NewInstruction(domain::harness::HarnessId),
     Page(SettingsPage),
     Leave,
     Route(Route),
@@ -49,11 +51,6 @@ pub(crate) enum HeldNavigation {
     Back,
     Forward,
 }
-
-pub(crate) type HarnessInstruction = (
-    Option<domain::identifiers::ResourceId>,
-    domain::harness::HarnessId,
-);
 
 impl SettingsPreferences {
     fn read(cx: &mut App) -> Self {
@@ -78,8 +75,6 @@ impl SettingsPreferences {
 }
 
 pub struct SettingsRoute {
-    pending_instruction: Option<HarnessInstruction>,
-    instruction_target: Option<HarnessInstruction>,
     preferences: SettingsPreferences,
     _preference_subscription: Subscription,
     page: SettingsPage,
@@ -108,8 +103,6 @@ impl SettingsRoute {
         });
         Self {
             preferences,
-            pending_instruction: None,
-            instruction_target: None,
             _preference_subscription: subscription,
             page: SettingsPage::General,
             return_location: NavigationLocation::initial(Route::Skills),
@@ -226,109 +219,11 @@ impl SettingsRoute {
         self.return_location.clone()
     }
 
-    pub(crate) const fn pending_instruction(&self) -> Option<&HarnessInstruction> {
-        self.pending_instruction.as_ref()
-    }
-
-    pub(crate) const fn instruction_target(&self) -> Option<&HarnessInstruction> {
-        self.instruction_target.as_ref()
-    }
-
-    fn update_instruction(
-        &mut self,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut Option<HarnessInstruction>, &mut Option<HarnessInstruction>),
-    ) {
-        let (pending_before, target_before) = (
-            self.pending_instruction.clone(),
-            self.instruction_target.clone(),
-        );
-        change(&mut self.pending_instruction, &mut self.instruction_target);
-        if self.pending_instruction != pending_before || self.instruction_target != target_before {
-            cx.notify();
-        }
-    }
-
     pub(crate) fn set_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
             cx.notify();
         }
-    }
-
-    pub(crate) fn open_instruction(
-        &mut self,
-        instruction: HarnessInstruction,
-        cx: &mut Context<Self>,
-    ) {
-        self.update_instruction(cx, |pending, target| {
-            *pending = Some(instruction.clone());
-            *target = Some(instruction);
-        });
-    }
-
-    pub(crate) fn await_instruction_detail(
-        &mut self,
-        instruction: HarnessInstruction,
-        cx: &mut Context<Self>,
-    ) {
-        self.update_instruction(cx, |pending, _| *pending = Some(instruction));
-    }
-
-    pub(crate) fn instruction_editor_opened(
-        &mut self,
-        instruction: HarnessInstruction,
-        cx: &mut Context<Self>,
-    ) {
-        self.update_instruction(cx, |pending, target| {
-            *pending = None;
-            *target = Some(instruction);
-        });
-    }
-
-    pub(crate) fn start_new_instruction(
-        &mut self,
-        harness: domain::harness::HarnessId,
-        cx: &mut Context<Self>,
-    ) {
-        self.update_instruction(cx, |_, target| {
-            *target = Some((None, harness));
-        });
-    }
-
-    pub(crate) fn drop_pending_instruction(&mut self, cx: &mut Context<Self>) {
-        self.update_instruction(cx, |pending, _| *pending = None);
-    }
-
-    pub(crate) fn instruction_detail_failed(
-        &mut self,
-        resource_id: &domain::identifiers::ResourceId,
-        cx: &mut Context<Self>,
-    ) {
-        self.update_instruction(cx, |pending, _| {
-            if pending
-                .as_ref()
-                .is_some_and(|(id, _)| id.as_ref() == Some(resource_id))
-            {
-                *pending = None;
-            }
-        });
-    }
-
-    pub(crate) fn instruction_editor_closed(&mut self, cx: &mut Context<Self>) {
-        self.update_instruction(cx, |pending, target| {
-            if target.is_some() {
-                *target = None;
-                *pending = None;
-            }
-        });
-    }
-
-    pub(crate) fn close_instruction(&mut self, cx: &mut Context<Self>) {
-        self.update_instruction(cx, |pending, target| {
-            *target = None;
-            *pending = None;
-        });
     }
 
     pub(crate) fn set_return_location(
@@ -340,10 +235,6 @@ impl SettingsRoute {
             self.return_location = location;
             cx.notify();
         }
-    }
-
-    pub(crate) fn left_settings(&mut self, route: Route, cx: &mut Context<Self>) {
-        self.set_return_location(NavigationLocation::initial(route), cx);
     }
 
     pub(crate) fn account_runtime(&self) -> Entity<AccountRuntime> {
