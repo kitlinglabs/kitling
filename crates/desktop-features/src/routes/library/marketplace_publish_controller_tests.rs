@@ -21,7 +21,7 @@ fn share_into(
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
             library.open_share(skill.clone(), window, cx);
-            library.share_sheet_entity(cx).update(cx, |sheet, cx| {
+            library.share_sheet.entity(cx).update(cx, |sheet, cx| {
                 let request = sheet.open_marketplace(skill.clone(), cx);
                 sheet.receive_candidates(request, Ok(Vec::new()), cx);
                 sheet.add_chosen(folder.to_path_buf(), status, cx);

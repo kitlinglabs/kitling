@@ -66,14 +66,15 @@ impl LibrarySessionController {
         if self.sheet_open(cx) {
             return;
         }
-        self.share_sheet_entity(cx)
+        self.share_sheet
+            .entity(cx)
             .update(cx, |sheet, cx| sheet.open(skill, cx));
         self.show_share_sheet(window, cx);
     }
 
     fn show_share_sheet(&self, window: &Window, cx: &mut Context<Self>) {
         let controller = cx.entity();
-        let sheet = self.share_sheet_entity(cx);
+        let sheet = self.share_sheet.entity(cx);
         let body = cx.new(|cx| {
             ShareSheetView::new(SheetPart::Body, sheet.clone(), controller.downgrade(), cx)
         });
@@ -81,8 +82,8 @@ impl LibrarySessionController {
             ShareSheetView::new(SheetPart::Footer, sheet.clone(), controller.downgrade(), cx)
         });
         let focus = body.read(cx).focus_handle(cx);
-        let title = sheet.clone();
-        let _ = super::open_sheet_dialog(
+        let (title, closing) = (sheet.clone(), sheet.clone());
+        let opened = super::open_sheet_dialog(
             self.sheet_dialogs(),
             Sheet::Share,
             move |cx| title.read(cx).title().into(),
@@ -105,10 +106,14 @@ impl LibrarySessionController {
                 (spec, ())
             },
         );
+        // Nowhere to show it: nothing is being shared.
+        if opened.is_err() {
+            closing.update(cx, ShareSheet::close);
+        }
     }
 
     fn share_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.existing_share_sheet().cloned() else {
+        let Some(sheet) = self.share_sheet.existing().cloned() else {
             return;
         };
         match sheet.read(cx).step() {
@@ -119,14 +124,14 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn cancel_share(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(sheet) = self.existing_share_sheet().cloned() {
+        if let Some(sheet) = self.share_sheet.existing().cloned() {
             sheet.update(cx, ShareSheet::close);
         }
         self.close_sheet(Sheet::Share, cx);
     }
 
     pub(crate) fn share_show_in_finder(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.existing_share_sheet() else {
+        let Some(sheet) = self.share_sheet.existing() else {
             return;
         };
         let path = match sheet.read(cx).step() {
@@ -138,7 +143,8 @@ impl LibrarySessionController {
 
     pub(crate) fn share_export_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(skill) = self
-            .existing_share_sheet()
+            .share_sheet
+            .existing()
             .and_then(|sheet| sheet.read(cx).skill().cloned())
         else {
             return;
@@ -151,8 +157,9 @@ impl LibrarySessionController {
             };
             let path = with_export_extension(path);
             let Ok(Some(task)) = this.update(cx, |this, cx| {
-                this.share_sheet_entity(cx)
-                    .update(cx, ShareSheet::exporting);
+                if let Some(sheet) = this.share_sheet.existing() {
+                    sheet.update(cx, ShareSheet::exporting);
+                }
                 let library = library?;
                 Some(
                     cx.global::<ApplicationSupervisor>()
@@ -161,27 +168,31 @@ impl LibrarySessionController {
                 )
             }) else {
                 let _ = this.update(cx, |this, cx| {
-                    this.share_sheet_entity(cx).update(cx, |sheet, cx| {
-                        sheet.export_ended(Err(not_open().to_string()), cx);
-                    });
+                    if let Some(sheet) = this.share_sheet.existing() {
+                        sheet.update(cx, |sheet, cx| {
+                            sheet.export_ended(Err(not_open().to_string()), cx);
+                        });
+                    }
                 });
                 return;
             };
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.share_sheet_entity(cx).update(cx, |sheet, cx| {
-                    sheet.export_ended(
-                        result.map(|()| path).map_err(|failure| failure.to_string()),
-                        cx,
-                    );
-                });
+                if let Some(sheet) = this.share_sheet.existing() {
+                    sheet.update(cx, |sheet, cx| {
+                        sheet.export_ended(
+                            result.map(|()| path).map_err(|failure| failure.to_string()),
+                            cx,
+                        );
+                    });
+                }
             });
         })
         .detach();
     }
 
     pub(crate) fn share_show_marketplaces(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.existing_share_sheet().cloned() else {
+        let Some(sheet) = self.share_sheet.existing().cloned() else {
             return;
         };
         if sheet.read(cx).skill().is_none() {
@@ -209,7 +220,7 @@ impl LibrarySessionController {
     }
 
     fn read_share_preview(&self, request: ShareRequest, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(sheet) = self.existing_share_sheet().cloned() else {
+        let Some(sheet) = self.share_sheet.existing().cloned() else {
             return;
         };
         let Some(skill) = sheet.read(cx).skill().cloned() else {
@@ -243,16 +254,17 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn share_select_marketplace(&self, index: usize, cx: &mut Context<Self>) {
-        if let Some((request, path)) = self
-            .share_sheet_entity(cx)
-            .update(cx, |sheet, cx| sheet.select(index, cx))
-        {
+        let preview = self
+            .share_sheet
+            .existing()
+            .and_then(|sheet| sheet.update(cx, |sheet, cx| sheet.select(index, cx)));
+        if let Some((request, path)) = preview {
             self.read_share_preview(request, path, cx);
         }
     }
 
     pub(crate) fn share_toggle_files(&self, cx: &mut Context<Self>) {
-        if let Some(sheet) = self.existing_share_sheet().cloned() {
+        if let Some(sheet) = self.share_sheet.existing().cloned() {
             sheet.update(cx, ShareSheet::toggle_files);
         }
     }
@@ -288,10 +300,10 @@ impl LibrarySessionController {
             };
             let status: CandidateStatus = status.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some((request, path)) = this
-                    .share_sheet_entity(cx)
-                    .update(cx, |sheet, cx| sheet.add_chosen(folder, status, cx))
-                {
+                let preview = this.share_sheet.existing().and_then(|sheet| {
+                    sheet.update(cx, |sheet, cx| sheet.add_chosen(folder, status, cx))
+                });
+                if let Some((request, path)) = preview {
                     this.read_share_preview(request, path, cx);
                 }
             });
@@ -300,7 +312,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn share_publish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.existing_share_sheet().cloned() else {
+        let Some(sheet) = self.share_sheet.existing().cloned() else {
             return;
         };
         let Some(skill) = sheet.read(cx).skill().cloned() else {
@@ -329,9 +341,11 @@ impl LibrarySessionController {
                 let ended = result
                     .as_ref()
                     .map(|published| (skill_folder(published), !published.written.is_empty()));
-                this.share_sheet_entity(cx).update(cx, |sheet, cx| {
-                    sheet.publish_ended(&row.name, ended, cx);
-                });
+                if let Some(sheet) = this.share_sheet.existing() {
+                    sheet.update(cx, |sheet, cx| {
+                        sheet.publish_ended(&row.name, ended, cx);
+                    });
+                }
                 match result {
                     Ok(_) => this.load_publications(skill.resource_id.clone(), cx),
                     Err(PublishFailure::ChangedThere(_)) => this.open_replace(
@@ -523,7 +537,7 @@ impl LibrarySessionController {
     fn open_replace(&self, target: &ReplaceTarget, window: &Window, cx: &mut Context<Self>) {
         let title = SharedString::from(changed_title(&target.skill, &target.marketplace));
         let controller = cx.entity();
-        let dialog = self.replace_dialog_entity(cx);
+        let dialog = self.replace_dialog.entity(cx);
         let body = cx.new(|cx| ReplaceDialogView::new(dialog.clone(), controller.downgrade(), cx));
         let dialogs = self.sheet_dialogs().clone();
         // Opened first: a sheet that cannot open leaves no dialog or read behind it.
@@ -564,7 +578,7 @@ impl LibrarySessionController {
             .iter()
             .find(|status| status.publication.clone_path == target.clone)
             .map(|status| PathBuf::from(&status.publication.skill_path));
-        let dialog = self.replace_dialog_entity(cx);
+        let dialog = self.replace_dialog.entity(cx);
         let request = dialog.update(cx, |dialog, cx| dialog.open(target.clone(), cx));
         if let Some(library) = self.library_id() {
             let read = cx
@@ -608,14 +622,14 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn cancel_replace(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.existing_replace_dialog().cloned() {
+        if let Some(dialog) = self.replace_dialog.existing().cloned() {
             dialog.update(cx, ReplaceDialog::close);
         }
         self.close_sheet(Sheet::Replace, cx);
     }
 
     pub(crate) fn replace_with_yours(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.existing_replace_dialog().cloned() else {
+        let Some(dialog) = self.replace_dialog.existing().cloned() else {
             return;
         };
         let Some(target) = dialog.update(cx, ReplaceDialog::begin) else {
@@ -635,11 +649,14 @@ impl LibrarySessionController {
             let result = task.await;
             let _ = this.update_in(cx, |this, _, cx| match result {
                 Ok(published) => {
-                    this.replace_dialog_entity(cx)
-                        .update(cx, ReplaceDialog::close);
+                    if let Some(dialog) = this.replace_dialog.existing() {
+                        dialog.update(cx, ReplaceDialog::close);
+                    }
                     this.close_sheet(Sheet::Replace, cx);
-                    if target.from_sheet {
-                        this.share_sheet_entity(cx).update(cx, |sheet, cx| {
+                    if target.from_sheet
+                        && let Some(sheet) = this.share_sheet.existing()
+                    {
+                        sheet.update(cx, |sheet, cx| {
                             if sheet.begin_publish(cx).is_some() {
                                 sheet.publish_ended(
                                     &target.marketplace,
@@ -653,8 +670,9 @@ impl LibrarySessionController {
                 }
                 Err(failure) => {
                     let line = failure_line(&target.marketplace, &failure);
-                    this.replace_dialog_entity(cx)
-                        .update(cx, |dialog, cx| dialog.failed(line, cx));
+                    if let Some(dialog) = this.replace_dialog.existing() {
+                        dialog.update(cx, |dialog, cx| dialog.failed(line, cx));
+                    }
                 }
             });
         });

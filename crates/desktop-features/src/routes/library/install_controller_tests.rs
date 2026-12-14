@@ -98,7 +98,8 @@ fn ready_install(
         view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| sheet.read(cx).can_confirm())),
         "the sheet is not ready to confirm"
     );
@@ -114,7 +115,7 @@ fn confirm_install(
         library.confirm_sheet(window, cx);
         assert!(
             matches!(
-                library.install_sheet_entity(cx).read(cx).phase(),
+                library.install_sheet.entity(cx).read(cx).phase(),
                 super::super::super::install_sheet::InstallPhase::Busy(_)
             ),
             "the decision was not submitted"
@@ -129,7 +130,8 @@ fn sheet_phase_is_busy(
     view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| {
                 matches!(
                     sheet.read(cx).phase(),
@@ -172,7 +174,8 @@ fn an_install_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestAppCon
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
         "the committed install's sheet stayed"
     );
@@ -206,7 +209,8 @@ fn an_install_refused_after_a_reopen_reads_the_files_again(cx: &mut gpui::TestAp
         view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
         "the refused install closed its sheet"
     );
@@ -230,7 +234,8 @@ fn an_install_answered_after_a_switch_does_not_reach_the_new_library(
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
         "the old Library's sheet stayed over the new one"
     );
@@ -247,7 +252,8 @@ fn sheet_shown(
     view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())
     })
 }
@@ -312,7 +318,7 @@ fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
     let read = view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
             library.open_install_sheet(folder.path(), window, cx);
-            library.install_sheet_entity(cx).read(cx).read_token()
+            library.install_sheet.entity(cx).read(cx).read_token()
         })
     });
     view.update_in(cx, |view, window, cx| {
@@ -343,7 +349,7 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
         view.switch_to_library(twin.path(), window, cx);
         let source = SheetSource::Folder(folder.path().to_string_lossy().into_owned());
         view.library
-            .update(cx, |library, cx| library.install_sheet_entity(cx))
+            .update(cx, |library, cx| library.install_sheet.entity(cx))
             .update(cx, |sheet, cx| sheet.begin_loading(source, None, cx));
     });
     settle_library(cx);
@@ -352,7 +358,8 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
         view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| matches!(
                 sheet.read(cx).phase(),
                 InstallPhase::Loading(_)
@@ -380,7 +387,7 @@ fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::
             library.open_sheet(&source, None, window, cx);
             library.dismiss_install(window, cx);
             // The sheet open again on the same source, its own read not yet asked.
-            library.install_sheet_entity(cx).update(cx, |sheet, cx| {
+            library.install_sheet.entity(cx).update(cx, |sheet, cx| {
                 sheet.begin_loading(source.clone(), None, cx);
             });
         });
@@ -390,7 +397,8 @@ fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::
     let phase = view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .map_or(InstallPhase::Closed, |sheet| sheet.read(cx).phase().clone())
     });
     assert!(
@@ -464,7 +472,8 @@ fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppCo
         view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .is_some_and(|sheet| sheet.read(cx).can_confirm())),
         "the read did not answer across a re-open"
     );
@@ -482,7 +491,7 @@ fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestApp
         confirm_install(view, window, cx);
         view.switch_to_library(other.path(), window, cx);
         view.library.update(cx, |library, cx| {
-            library.install_sheet_entity(cx).update(cx, |sheet, cx| {
+            library.install_sheet.entity(cx).update(cx, |sheet, cx| {
                 sheet.show(SheetSubject::Install(Box::new(preview())), cx);
                 sheet.set_answer(
                     question(ApprovalKind::Permissions),
@@ -517,7 +526,8 @@ fn previewed_project(
         match view
             .library
             .read(cx)
-            .existing_install_sheet()
+            .install_sheet
+            .existing()
             .unwrap_or_else(|| panic!("install sheet was never opened"))
             .read(cx)
             .phase()

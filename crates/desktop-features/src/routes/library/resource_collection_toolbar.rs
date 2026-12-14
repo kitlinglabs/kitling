@@ -50,8 +50,9 @@ const OFF: &str = "Off";
 const STATUS_CHOICE_HEIGHT: f32 = 22.;
 pub(crate) const CLEAR_ALL: &str = "Clear all";
 
-/// Below this width the toolbar drops the period from a usage sort, so the On | Off choice, the
-/// search field and Filter keep their room.
+/// Below this page width the toolbar drops the period from a usage sort, so the On | Off choice,
+/// the search field and Filter keep their room. Beside the details the list pane is always
+/// narrower than this (`RESOURCE_LIST_MAX_WIDTH`), so there the period always goes.
 const TIGHT_TOOLBAR_WIDTH: f32 = 700.;
 
 pub(crate) fn resource_filter_button(
@@ -136,26 +137,62 @@ fn count_item(
 /// harness was later turned off in Settings.
 fn filter_harnesses(route: &LibraryRoute, cx: &App) -> Vec<HarnessId> {
     let model = route.model();
-    let mut harnesses: Vec<HarnessId> = cx
-        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-        .map_or_else(
-            || {
-                model
-                    .library_resource_page
-                    .as_deref()
-                    .map_or_default(|page| page.harness_counts.iter().map(|(h, _)| *h).collect())
-            },
-            |supervisor| supervisor.active_harnesses(cx),
-        );
-    if let Some(kind) = model.kind_filter.resource_kind() {
-        harnesses.retain(|harness| runtime::harness_catalog::supports_kind(*harness, kind));
-    }
+    let kind = model.kind_filter.resource_kind();
+    let mut harnesses: Vec<HarnessId> = with_candidate_harnesses(route, cx, |candidates| {
+        candidates
+            .filter(|harness| fits_page(*harness, kind))
+            .collect()
+    });
     if let Some(selected) = model.harness_filter
         && !harnesses.contains(&selected)
     {
         harnesses.push(selected);
     }
     harnesses
+}
+
+/// Whether [`filter_harnesses`] lists any harness, without collecting them.
+fn offers_harnesses(route: &LibraryRoute, cx: &App) -> bool {
+    let model = route.model();
+    let kind = model.kind_filter.resource_kind();
+    model.harness_filter.is_some()
+        || with_candidate_harnesses(route, cx, |mut candidates| {
+            Iterator::any(&mut candidates, |harness| fits_page(harness, kind))
+        })
+}
+
+/// The harnesses the Filter menu can offer before the page's kind narrows them: the active
+/// ones, or without a supervisor the ones the page counts.
+fn with_candidate_harnesses<R>(
+    route: &LibraryRoute,
+    cx: &App,
+    read: impl FnOnce(&mut dyn Iterator<Item = HarnessId>) -> R,
+) -> R {
+    match cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>() {
+        Some(supervisor) => read(
+            &mut supervisor
+                .harness_availability()
+                .read(cx)
+                .read_model()
+                .harnesses
+                .iter()
+                .filter(|state| state.active)
+                .map(|state| state.harness),
+        ),
+        None => read(
+            &mut route
+                .model()
+                .library_resource_page
+                .as_deref()
+                .into_iter()
+                .flat_map(|page| page.harness_counts.iter().map(|(harness, _)| *harness)),
+        ),
+    }
+}
+
+/// Whether `harness` can hold the page's `kind` (every harness fits a page of all kinds).
+fn fits_page(harness: HarnessId, kind: Option<domain::resource::ResourceKind>) -> bool {
+    kind.is_none_or(|kind| runtime::harness_catalog::supports_kind(harness, kind))
 }
 
 /// Tag counts and untagged count for the current page's Filter menu, scoped to its resource
@@ -178,6 +215,15 @@ fn filter_tags(route: &LibraryRoute) -> (Vec<(String, usize)>, usize, Option<Res
         tags.insert(pos, (name.clone(), 0));
     }
     (tags, untagged, selected)
+}
+
+/// Whether [`filter_tags`] gives the menu a Tag section: a tag on the page, or one chosen.
+fn offers_tags(route: &LibraryRoute) -> bool {
+    let model = route.model();
+    (!model.tag_page && model.tag_filter.is_some())
+        || route
+            .projected_resource_rows()
+            .is_some_and(|(page, _)| !page.tag_counts.is_empty())
 }
 
 /// One flat menu, every choice visible at once: Harness, then Tag. `status` (how many are on, and
@@ -311,11 +357,12 @@ impl ResourceCollectionView {
         let route = self.library_route.downgrade();
         let route_ref = self.library_route.read(cx);
         let active = active_filter_count(route_ref, status.is_some());
-        let has_harnesses = !filter_harnesses(route_ref, cx).is_empty();
-        let (tags, _, selected_tag) = filter_tags(route_ref);
-        let has_tags =
-            !tags.is_empty() || matches!(selected_tag, Some(ResourceTagFilter::Untagged));
-        let disabled = disabled || (active == 0 && status.is_none() && !has_harnesses && !has_tags);
+        // With nothing in the menu there is nothing to filter by.
+        let disabled = disabled
+            || (active == 0
+                && status.is_none()
+                && !offers_harnesses(route_ref, cx)
+                && !offers_tags(route_ref));
         let label: SharedString = if active == 0 {
             FILTER.into()
         } else {
@@ -517,6 +564,7 @@ impl ResourceCollectionView {
     pub(super) fn render_resource_results_header(
         &self,
         presentation: ResourceListPresentation,
+        page_width: gpui::Pixels,
         total_count: Option<usize>,
         (on_count, off_count): (usize, usize),
         library_is_empty: bool,
@@ -646,7 +694,7 @@ impl ResourceCollectionView {
                             selected_window,
                             unused,
                             library_is_empty,
-                            self.toolbar_width < px(TIGHT_TOOLBAR_WIDTH),
+                            narrow || page_width < px(TIGHT_TOOLBAR_WIDTH),
                             cx,
                         )),
                 ),

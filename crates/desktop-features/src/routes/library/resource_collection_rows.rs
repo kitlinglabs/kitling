@@ -118,7 +118,7 @@ impl ResourceCollectionView {
     }
 
     /// The leading checkbox: shown on hover, and on every row while several are selected.
-    /// Checking one starts selecting several, as ⌘-click does.
+    /// Checking one starts selecting several with that row.
     fn render_row_checkbox(
         id: &'static str,
         row: &ResourceListEntry,
@@ -129,9 +129,9 @@ impl ResourceCollectionView {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let resource_id = row.id.clone();
-        let selector = format!("resource-row-check-{}", labels.accessibility_id);
+        let accessibility_id = labels.accessibility_id.clone();
         div()
-            .debug_selector(move || selector)
+            .debug_selector(move || format!("resource-row-check-{accessibility_id}"))
             .size_full()
             .when(!selecting, |this| {
                 this.opacity(0.)
@@ -145,15 +145,7 @@ impl ResourceCollectionView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // The row's own click would toggle it back.
                         cx.stop_propagation();
-                        this.click_resource(
-                            resource_id.clone(),
-                            gpui::Modifiers {
-                                platform: true,
-                                ..gpui::Modifiers::default()
-                            },
-                            window,
-                            cx,
-                        );
+                        this.check_resource(resource_id.clone(), window, cx);
                     })),
             )
             .into_any_element()
@@ -1011,9 +1003,80 @@ mod tests {
     }
 
     fn first_row_part(part: &str, cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
-        let selector = format!("resource-row-{part}-resource-resource-0");
+        row_part(0, part, cx)
+    }
+
+    fn row_part(
+        index: usize,
+        part: &str,
+        cx: &mut gpui::VisualTestContext,
+    ) -> gpui::Bounds<gpui::Pixels> {
+        let selector = format!("resource-row-{part}-resource-resource-{index}");
         cx.debug_bounds(Box::leak(selector.into_boxed_str()))
-            .unwrap_or_else(|| panic!("the first row draws its {part}"))
+            .unwrap_or_else(|| panic!("row {index} draws its {part}"))
+    }
+
+    fn tick(index: usize, cx: &mut gpui::VisualTestContext) {
+        let center = row_part(index, "check", cx).center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        crate::test_harness::settle(cx);
+    }
+
+    /// Whether the row's checkbox is drawn checked.
+    fn ticked(name: &str, cx: &mut gpui::VisualTestContext) -> Option<bool> {
+        let label = format!("Select {name}");
+        cx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    node.role() == Some(gpui::Role::CheckBox) && node.label() == Some(&label)
+                })
+                .unwrap_or_else(|| panic!("{label} is not drawn"))
+                .checked()
+        })
+    }
+
+    /// The box on the row whose details are open checks that row; it never takes it out.
+    #[gpui::test]
+    fn ticking_the_open_rows_box_checks_it(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = frame_harness(Route::Skills, cx);
+        view.update(cx, |view, cx| {
+            crate::test_harness::select_resource(view, "resource-0", Some(true), cx);
+        });
+        crate::test_harness::settle(cx);
+        tick(0, cx);
+        assert_eq!(many_ids(&view, cx), Some(ids(&[0])));
+        assert_eq!(ticked("Resource 0", cx), Some(true));
+    }
+
+    /// A row selected while the details are closed shows as nothing; ticking another row's box
+    /// checks that row alone.
+    #[gpui::test]
+    fn ticking_a_box_leaves_out_a_selection_that_does_not_show(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = frame_harness(Route::Skills, cx);
+        view.update(cx, |view, cx| {
+            crate::test_harness::select_resource(view, "resource-1", Some(false), cx);
+        });
+        crate::test_harness::settle(cx);
+        tick(0, cx);
+        assert_eq!(many_ids(&view, cx), Some(ids(&[0])));
+        assert_eq!(ticked("Resource 1", cx), Some(false));
+    }
+
+    /// Space taking out the last checked row ends selecting, as unchecking it by pointer does.
+    #[gpui::test]
+    fn space_unchecking_the_last_row_ends_selecting(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = frame_harness(Route::Skills, cx);
+        cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
+        view.update_in(cx, |view, window, cx| {
+            view.focus_library_collection(window, cx);
+        });
+        cx.simulate_keystrokes("down space");
+        crate::test_harness::settle(cx);
+        assert_eq!(many_ids(&view, cx), Some(ids(&[0])));
+        cx.simulate_keystrokes("space");
+        crate::test_harness::settle(cx);
+        assert_eq!(many_ids(&view, cx), None);
     }
 
     /// Names start under the page's name, and stay there while a row is hovered, while the

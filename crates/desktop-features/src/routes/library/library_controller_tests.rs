@@ -1,5 +1,8 @@
 //! Tests for the Library session controller.
 
+use crate::routes::library::share_sheet::{ShareStep, SharedSkill};
+use crate::routes::library::source_folder::{FolderPhase, SourceTarget};
+use crate::test_harness::{TempLibrary, open_library, settle_library};
 use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
 use engine::insights::activity::ActivityWindow;
 use engine::queries::ResourcePageRequest;
@@ -7,6 +10,7 @@ use engine::{
     insights::activity::{ActivityCoverageStatus, ResourceInsightSummary},
     read_models::ResourceListEntry,
 };
+use gpui::AppContext as _;
 
 #[test]
 fn activity_failure_degrades_existing_page_without_erasing_footprint() {
@@ -34,4 +38,79 @@ fn activity_failure_degrades_existing_page_without_erasing_footprint() {
         page.entries[0].insights.current_instruction_tokens,
         Some(128)
     );
+}
+
+struct Blank;
+
+impl gpui::Render for Blank {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::Empty
+    }
+}
+
+/// A sheet that cannot open (here its window is still being built, so nothing can attach to it)
+/// leaves the state behind it closed: nothing shows it, and nothing waits on it.
+#[gpui::test]
+fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let resource_id = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let controller = view.read_with(cx, |view, _| view.library.clone());
+    let skill = SharedSkill {
+        resource_id: resource_id.clone(),
+        name: "Review".to_owned(),
+        slug: "review".to_owned(),
+    };
+    let target = SourceTarget {
+        resource_id,
+        source_id: desktop_app::test_id("source"),
+        folder: None,
+        name: "review".into(),
+    };
+    cx.cx.add_window(|window, cx| {
+        controller.update(cx, |library, cx| {
+            library.open_share(skill, window, cx);
+            library.open_add_from_git(window, cx);
+            library.open_change_source_folder(target, window, cx);
+        });
+        gpui_component::Root::new(cx.new(|_| Blank), window, cx)
+    });
+    settle_library(cx);
+    controller.read_with(cx, |library, cx| {
+        assert!(!library.sheet_open(cx), "a sheet is recorded as open");
+        assert_eq!(
+            library
+                .share_sheet
+                .existing()
+                .map(|sheet| sheet.read(cx).step().clone()),
+            Some(ShareStep::Closed),
+            "Share"
+        );
+        assert_eq!(
+            library
+                .add_from_git
+                .existing()
+                .map(|sheet| sheet.read(cx).is_shown()),
+            Some(false),
+            "Add from git"
+        );
+        assert!(
+            library.add_from_git_view.is_none(),
+            "Add from git kept its fields"
+        );
+        assert_eq!(
+            library
+                .source_folder
+                .existing()
+                .map(|sheet| sheet.read(cx).phase()),
+            Some(FolderPhase::Closed),
+            "Change source folder"
+        );
+    });
 }

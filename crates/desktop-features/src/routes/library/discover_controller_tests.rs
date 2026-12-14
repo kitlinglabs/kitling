@@ -286,7 +286,7 @@ fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext)
     });
     let sheet = controller
         .read_with(cx, |controller, _| {
-            controller.existing_add_from_git().cloned()
+            controller.add_from_git.existing().cloned()
         })
         .unwrap_or_else(|| panic!("add from git sheet was never opened"));
     assert_eq!(

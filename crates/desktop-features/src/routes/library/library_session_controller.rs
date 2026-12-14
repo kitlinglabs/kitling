@@ -187,6 +187,28 @@ impl LibraryConnectionTask {
     }
 }
 
+/// A sheet's state: made the first time the sheet opens, then kept for the window's life.
+struct LazySheet<T>(std::cell::OnceCell<Entity<T>>);
+
+impl<T> Default for LazySheet<T> {
+    fn default() -> Self {
+        Self(std::cell::OnceCell::new())
+    }
+}
+
+impl<T: Default + 'static> LazySheet<T> {
+    /// The state, made now when the sheet has never opened.
+    fn entity(&self, cx: &mut App) -> Entity<T> {
+        self.0.get_or_init(|| cx.new(|_| T::default())).clone()
+    }
+
+    /// The state once the sheet has opened. An answer arriving after it updates this, so it
+    /// never makes the state of a sheet that was not opened.
+    fn existing(&self) -> Option<&Entity<T>> {
+        self.0.get()
+    }
+}
+
 pub(crate) struct LibrarySessionController {
     seen_changes: Option<
         std::collections::HashMap<
@@ -209,21 +231,20 @@ pub(crate) struct LibrarySessionController {
     mutation_state: Entity<MutationState>,
     requests: Entity<LibraryRequests>,
     changes: Entity<LibraryChanges>,
-    project_trust: std::cell::OnceCell<Entity<ProjectTrustSheet>>,
-    install_sheet: std::cell::OnceCell<Entity<InstallSheet>>,
+    project_trust: LazySheet<ProjectTrustSheet>,
+    install_sheet: LazySheet<InstallSheet>,
     discover_picks: Entity<DiscoverPicks>,
     harness_plugins: Entity<HarnessPlugins>,
     plugin_queue: Option<harness_plugins_queue::PluginQueue>,
     later_plugin_queues: std::collections::VecDeque<harness_plugins_queue::PluginQueue>,
     sources: Entity<SourcesState>,
-    add_from_git: std::cell::OnceCell<Entity<AddFromGitSheet>>,
+    add_from_git: LazySheet<AddFromGitSheet>,
     add_from_git_view: Option<Entity<AddFromGitView>>,
-    source_folder: std::cell::OnceCell<Entity<SourceFolderSheet>>,
+    source_folder: LazySheet<SourceFolderSheet>,
     sheet_dialogs: Entity<SheetDialogs>,
-    share_sheet: std::cell::OnceCell<Entity<crate::routes::library::share_sheet::ShareSheet>>,
+    share_sheet: LazySheet<crate::routes::library::share_sheet::ShareSheet>,
     publications: Entity<crate::routes::library::publications::Publications>,
-    replace_dialog:
-        std::cell::OnceCell<Entity<crate::routes::library::publications::ReplaceDialog>>,
+    replace_dialog: LazySheet<crate::routes::library::publications::ReplaceDialog>,
     source_scan_wanted: bool,
     usage_history_read: bool,
     usage_history_reading: Vec<domain::harness::HarnessId>,
@@ -346,7 +367,7 @@ impl LibrarySessionController {
             mutation_state,
             requests,
             changes: cx.new(|_| LibraryChanges::default()),
-            project_trust: std::cell::OnceCell::new(),
+            project_trust: LazySheet::default(),
             seen_changes: None,
             #[cfg(test)]
             source_refreshes: std::cell::Cell::new(0),
@@ -354,19 +375,19 @@ impl LibrarySessionController {
             adoption_batches: std::cell::Cell::new(0),
             #[cfg(test)]
             auto_trust_reads: std::cell::Cell::new(0),
-            install_sheet: std::cell::OnceCell::new(),
+            install_sheet: LazySheet::default(),
             discover_picks,
             harness_plugins: cx.new(|_| HarnessPlugins::default()),
             plugin_queue: None,
             later_plugin_queues: std::collections::VecDeque::new(),
             sources,
-            add_from_git: std::cell::OnceCell::new(),
+            add_from_git: LazySheet::default(),
             add_from_git_view: None,
-            source_folder: std::cell::OnceCell::new(),
+            source_folder: LazySheet::default(),
             sheet_dialogs: cx.new(|_| SheetDialogs::default()),
-            share_sheet: std::cell::OnceCell::new(),
+            share_sheet: LazySheet::default(),
             publications: cx.new(|_| crate::routes::library::publications::Publications::default()),
-            replace_dialog: std::cell::OnceCell::new(),
+            replace_dialog: LazySheet::default(),
             source_scan_wanted: false,
             usage_history_read: false,
             usage_history_reading: Vec::new(),
@@ -550,77 +571,6 @@ impl LibrarySessionController {
         self.gate
             .update(cx, |state, cx| state.sync(gate, has_data_root, cx));
     }
-    pub(super) fn project_trust_sheet(&self, cx: &mut App) -> Entity<ProjectTrustSheet> {
-        self.project_trust
-            .get_or_init(|| cx.new(|_| ProjectTrustSheet::default()))
-            .clone()
-    }
-
-    pub(super) fn existing_project_trust(&self) -> Option<&Entity<ProjectTrustSheet>> {
-        self.project_trust.get()
-    }
-
-    pub(super) fn install_sheet_entity(&self, cx: &mut App) -> Entity<InstallSheet> {
-        self.install_sheet
-            .get_or_init(|| cx.new(|_| InstallSheet::default()))
-            .clone()
-    }
-
-    pub(super) fn existing_install_sheet(&self) -> Option<&Entity<InstallSheet>> {
-        self.install_sheet.get()
-    }
-
-    pub(super) fn add_from_git_sheet(&self, cx: &mut App) -> Entity<AddFromGitSheet> {
-        self.add_from_git
-            .get_or_init(|| cx.new(|_| AddFromGitSheet::default()))
-            .clone()
-    }
-
-    pub(super) fn existing_add_from_git(&self) -> Option<&Entity<AddFromGitSheet>> {
-        self.add_from_git.get()
-    }
-
-    pub(super) fn source_folder_sheet(&self, cx: &mut App) -> Entity<SourceFolderSheet> {
-        self.source_folder
-            .get_or_init(|| cx.new(|_| SourceFolderSheet::default()))
-            .clone()
-    }
-
-    pub(super) fn existing_source_folder(&self) -> Option<&Entity<SourceFolderSheet>> {
-        self.source_folder.get()
-    }
-
-    pub(super) fn share_sheet_entity(
-        &self,
-        cx: &mut App,
-    ) -> Entity<crate::routes::library::share_sheet::ShareSheet> {
-        self.share_sheet
-            .get_or_init(|| cx.new(|_| crate::routes::library::share_sheet::ShareSheet::default()))
-            .clone()
-    }
-
-    pub(super) fn existing_share_sheet(
-        &self,
-    ) -> Option<&Entity<crate::routes::library::share_sheet::ShareSheet>> {
-        self.share_sheet.get()
-    }
-
-    pub(super) fn replace_dialog_entity(
-        &self,
-        cx: &mut App,
-    ) -> Entity<crate::routes::library::publications::ReplaceDialog> {
-        self.replace_dialog
-            .get_or_init(|| {
-                cx.new(|_| crate::routes::library::publications::ReplaceDialog::default())
-            })
-            .clone()
-    }
-
-    pub(super) fn existing_replace_dialog(
-        &self,
-    ) -> Option<&Entity<crate::routes::library::publications::ReplaceDialog>> {
-        self.replace_dialog.get()
-    }
 
     pub(crate) fn unavailable_detail(&self) -> String {
         let failure = match self.session.open().error_page() {
@@ -691,23 +641,23 @@ impl LibrarySessionController {
     fn close_sheets_for_switch(&mut self, cx: &mut Context<Self>) {
         // The plugins chosen from the old Library's are not brought into the new one.
         self.end_plugin_queue();
-        if let Some(sheet) = self.project_trust.get() {
+        if let Some(sheet) = self.project_trust.existing() {
             sheet.update(cx, ProjectTrustSheet::reset);
         }
-        if let Some(sheet) = self.install_sheet.get() {
+        if let Some(sheet) = self.install_sheet.existing() {
             sheet.update(cx, InstallSheet::finished);
         }
-        if let Some(sheet) = self.add_from_git.get() {
+        if let Some(sheet) = self.add_from_git.existing() {
             sheet.update(cx, AddFromGitSheet::close);
         }
         self.add_from_git_view = None;
-        if let Some(sheet) = self.source_folder.get() {
+        if let Some(sheet) = self.source_folder.existing() {
             sheet.update(cx, SourceFolderSheet::close);
         }
-        if let Some(sheet) = self.share_sheet.get() {
+        if let Some(sheet) = self.share_sheet.existing() {
             sheet.update(cx, crate::routes::library::share_sheet::ShareSheet::close);
         }
-        if let Some(dialog) = self.replace_dialog.get() {
+        if let Some(dialog) = self.replace_dialog.existing() {
             dialog.update(
                 cx,
                 crate::routes::library::publications::ReplaceDialog::close,
@@ -1021,8 +971,10 @@ impl LibrarySessionController {
             return;
         }
         tracing::debug!("queueing indexed library refresh");
+        // Every refresh scans the sources too. Without a subscription the next one loads the
+        // Library's indexed data anyway but scans no sources by itself, so its attach asks for
+        // the scan still wanted here.
         self.source_scan_wanted = true;
-        // but scans no sources by itself, so its attach asks for a scan that is still wanted.
         if self.session.subscription().is_none() {
             return;
         }
@@ -1059,15 +1011,11 @@ impl LibrarySessionController {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                let include_sources = this.source_scan_wanted;
                 let sent = this.session.accept_refresh(generation)
-                    && this.session.subscription().is_some_and(|subscription| {
-                        if include_sources {
-                            subscription.request_source_refresh()
-                        } else {
-                            subscription.request_refresh()
-                        }
-                    });
+                    && this
+                        .session
+                        .subscription()
+                        .is_some_and(LibrarySubscription::request_source_refresh);
                 if sent {
                     this.source_scan_wanted = false;
                 } else {

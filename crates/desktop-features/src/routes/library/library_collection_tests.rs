@@ -454,6 +454,49 @@ fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
     assert!(rendered("resource-search-control", cx));
 }
 
+/// Beside the details the list pane is narrow however wide the window is: a usage sort drops its
+/// period there, so Sort keeps its room.
+#[gpui::test]
+fn a_usage_sort_drops_its_period_beside_the_details(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    // The seeded page stays: sorting here asks for no other page.
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            route.set_resource_sort(
+                engine::insights::resource_ordering::ResourceSort::LastObservedNewest,
+            );
+            cx.notify();
+        });
+    });
+    settle(cx);
+    let sort_width = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            desktop_ui::rendered_node(window, "resource-sort")
+                .bounds()
+                .size
+                .width
+        })
+    };
+    let full = sort_width(cx);
+    view.update(cx, |view, cx| {
+        select_resource(view, "resource-0", Some(true), cx);
+    });
+    settle(cx);
+    let beside = sort_width(cx);
+    assert!(
+        beside < full,
+        "Sort keeps its period beside the details ({beside:?}, {full:?} on the full page)"
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-sort").label(),
+            Some("Sort by Recently used (30 days)"),
+            "its name still gives the period"
+        );
+    });
+}
+
 /// A Library refresh that fails above items already shown: a quiet "Couldn’t refresh" status
 /// whose "Try again" emits one reload and then gives way to "Updating" while its retry runs.
 /// When the failure shows and when its retry does is covered by the `LibraryDataErrorBanner`
@@ -785,9 +828,12 @@ fn the_status_choice_sits_centred_and_clips_nothing(cx: &mut gpui::TestAppContex
     }
 }
 
-#[gpui::test]
-fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+/// Accepts an empty page with `off` resources turned off.
+fn accept_empty_page_with_off(
+    view: &Entity<KitlingDesktop>,
+    off: usize,
+    cx: &mut gpui::VisualTestContext,
+) {
     view.update(cx, |view, cx| {
         view.library_route.update(cx, |route, cx| {
             let request = route.page_request(cx);
@@ -797,12 +843,18 @@ fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::T
                 engine::ids::Generation::default(),
                 &request,
             );
-            page.off_count = 2;
+            page.off_count = off;
             route.accept_library_page(std::sync::Arc::new(page));
             cx.notify();
         });
     });
     settle(cx);
+}
+
+#[gpui::test]
+fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    accept_empty_page_with_off(&view, 2, cx);
     cx.update(|window, _| {
         let empty = desktop_ui::rendered_node(window, "resource-empty-state");
         assert!(
@@ -816,6 +868,28 @@ fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::T
         assert_eq!(show_off.role(), Some(gpui::Role::Button));
         assert_eq!(show_off.label(), Some("Show off"));
     });
+}
+
+/// A search that only off ones match offers them, and the way out of the search.
+#[gpui::test]
+fn a_search_matching_only_off_ones_offers_show_off_and_clear_search(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    let search = view.read_with(cx, |view, cx| {
+        view.library_route.read(cx).model().search.clone()
+    });
+    cx.update(|window, cx| search.update(cx, |state, cx| state.set_value("zzz", window, cx)));
+    accept_empty_page_with_off(&view, 2, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "show-off-resources").label(),
+            Some("Show off")
+        );
+        let clear = desktop_ui::rendered_node(window, "clear-library-filters");
+        assert_eq!(clear.role(), Some(gpui::Role::Button));
+        assert_eq!(clear.label(), Some("Clear search"));
+    });
+    click_rendered_id("clear-library-filters", cx);
+    assert_eq!(cx.read(|cx| search.read(cx).value().to_string()), "");
 }
 
 #[gpui::test]
@@ -930,29 +1004,25 @@ fn a_resource_item_is_highlighted_only_while_its_details_are_open(
 
 in_each_layout!(a_resource_item_is_highlighted_only_while_its_details_are_open);
 
-/// The Filter menu lists only active harnesses (never inactive built-in ones) and shows tag
-/// and untagged counts from the current page rather than library-wide status totals.
-#[gpui::test]
-fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
-    cx: &mut gpui::TestAppContext,
+/// Installs a supervisor that detects, and so makes active, only `active` harnesses.
+fn install_supervisor_with_active(
+    active: &'static [domain::harness::HarnessId],
+    cx: &gpui::TestAppContext,
 ) {
-    use domain::harness::HarnessId;
     use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
-    use engine::read_models::{LibraryStatusReadModel, TagSummary};
-
     cx.update(|cx| {
         desktop_app::supervisor::ApplicationSupervisor::install_for_test(cx);
         let handle = cx
             .global::<desktop_app::supervisor::ApplicationSupervisor>()
             .handle();
-        handle.set_harness_detector_for_test(|host| {
+        handle.set_harness_detector_for_test(move |host| {
             let configuration = host.snapshot();
             HarnessConfigurationReadModel {
                 confirmed: configuration.confirmed,
                 harnesses: runtime::harness_catalog::harnesses()
                     .into_iter()
                     .map(|harness| {
-                        let detected = matches!(harness, HarnessId::ClaudeCode | HarnessId::Codex);
+                        let detected = active.contains(&harness);
                         let enabled = configuration.is_enabled_for_detection(harness, detected);
                         DeviceHarnessState {
                             harness,
@@ -966,30 +1036,27 @@ fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
                     .collect(),
             }
         });
-        handle.configure_harnesses(cx, true, [HarnessId::ClaudeCode, HarnessId::Codex]);
+        handle.configure_harnesses(cx, true, active.iter().copied());
     });
-    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
-    settle(cx);
+}
 
-    // Seed library-wide status with larger cross-kind tag totals, while the Skills page holds
-    // only the counts scoped to Skills.
+/// Library-wide status with larger cross-kind tag totals, while the Skills page holds only the
+/// counts scoped to Skills: 12 skills, 4 tagged `imported`, 8 untagged.
+fn seed_tag_counts_wider_than_the_page(
+    view: &Entity<KitlingDesktop>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    use engine::read_models::{LibraryStatusReadModel, TagSummary};
+    let tag = |name: &str, resource_count| TagSummary {
+        name: name.into(),
+        resource_count,
+        switchable: Vec::new(),
+        idle_tokens: None,
+    };
     view.update(cx, |view, cx| {
         view.library_route.update(cx, |route, cx| {
             let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
-            status.tags = vec![
-                TagSummary {
-                    name: "agent-only".into(),
-                    resource_count: 9,
-                    switchable: Vec::new(),
-                    idle_tokens: None,
-                },
-                TagSummary {
-                    name: "imported".into(),
-                    resource_count: 74,
-                    switchable: Vec::new(),
-                    idle_tokens: None,
-                },
-            ];
+            status.tags = vec![tag("agent-only", 9), tag("imported", 74)];
             status.untagged_count = 149;
             route.accept_status(status);
 
@@ -1013,6 +1080,19 @@ fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
         });
     });
     settle(cx);
+}
+
+/// The Filter menu lists only active harnesses (never inactive built-in ones) and shows tag
+/// and untagged counts from the current page rather than library-wide status totals.
+#[gpui::test]
+fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
+    cx: &mut gpui::TestAppContext,
+) {
+    use domain::harness::HarnessId;
+    install_supervisor_with_active(&[HarnessId::ClaudeCode, HarnessId::Codex], cx);
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    settle(cx);
+    seed_tag_counts_wider_than_the_page(&view, cx);
 
     click_rendered_id("resource-filter", cx);
     let menu_labels: Vec<String> = cx.update(|window, _| {

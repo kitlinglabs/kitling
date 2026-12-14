@@ -544,6 +544,67 @@ mod tests {
         assert_adoption_ended(&view, cx);
     }
 
+    /// How many times the window found its Library in use and waits to open it again; `None`
+    /// while it is not waiting.
+    fn in_use_waits(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Option<u32> {
+        view.read_with(cx, |view, cx| match &view.library.read(cx).connection {
+            super::super::LibraryConnectionTask::WaitingInUse { attempts, .. } => Some(*attempts),
+            _ => None,
+        })
+    }
+
+    /// Another owner holds the Library: the window opens it again after 1 s, then a wait that
+    /// doubles up to 30 s, and attaches once the owner lets go.
+    #[gpui::test]
+    fn an_in_use_library_is_opened_again_after_a_growing_wait(cx: &mut gpui::TestAppContext) {
+        use std::time::Duration;
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        let location = storage::library_location::resolve_library_location(library.path())
+            .unwrap_or_else(|error| panic!("{error}"));
+        let owner = runtime::owner::RuntimeOwner::acquire(&location)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        assert_eq!(in_use_waits(&view, cx), Some(1));
+        let last_millisecond = Duration::from_millis(1);
+        for (waits, millis) in [
+            (1, 1_000),
+            (2, 2_000),
+            (3, 4_000),
+            (4, 8_000),
+            (5, 16_000),
+            (6, 30_000),
+            (7, 30_000),
+        ] {
+            cx.executor()
+                .advance_clock(Duration::from_millis(millis - 1));
+            settle_library(cx);
+            assert_eq!(
+                in_use_waits(&view, cx),
+                Some(waits),
+                "opened again before {millis} ms"
+            );
+            cx.executor().advance_clock(last_millisecond);
+            settle_library(cx);
+            assert_eq!(
+                in_use_waits(&view, cx),
+                Some(waits + 1),
+                "not opened again after {millis} ms"
+            );
+        }
+        drop(owner);
+        cx.executor().advance_clock(Duration::from_secs(30));
+        settle_library(cx);
+        view.read_with(cx, |view, cx| {
+            assert!(
+                matches!(
+                    view.library.read(cx).connection,
+                    super::super::LibraryConnectionTask::Subscribed { .. }
+                ),
+                "the Library did not attach once its owner let go"
+            );
+        });
+    }
+
     fn refresh_finding(id: &str) -> engine::read_models::SourceRefreshResult {
         let scan = agent_scan(id);
         engine::read_models::SourceRefreshResult {

@@ -77,7 +77,7 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
             });
             library.continue_add_from_git(window, cx);
             assert!(
-                library.add_from_git_sheet(cx).read(cx).is_fetching(),
+                library.add_from_git.entity(cx).read(cx).is_fetching(),
                 "no fetch"
             );
         });
@@ -85,7 +85,7 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
         view.library.update(cx, |library, cx| {
             library.open_add_from_git(window, cx);
             // The new Library's own fetch, begun without reaching git.
-            let begun = library.add_from_git_sheet(cx).update(cx, |sheet, cx| {
+            let begun = library.add_from_git.entity(cx).update(cx, |sheet, cx| {
                 sheet.begin("https://github.com/acme/skills", "", "", cx)
             });
             assert!(begun.is_some(), "the reopened sheet did not fetch");
@@ -97,7 +97,8 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
         let sheet = view
             .library
             .read(cx)
-            .existing_add_from_git()
+            .add_from_git
+            .existing()
             .unwrap_or_else(|| panic!("add from git sheet was never opened"))
             .read(cx);
         (
@@ -244,7 +245,8 @@ fn folder_phase(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Folder
     view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
-            .existing_source_folder()
+            .source_folder
+            .existing()
             .map_or(FolderPhase::Closed, |sheet| sheet.read(cx).phase())
     })
 }
@@ -270,7 +272,8 @@ fn a_folder_list_answered_after_a_switch_does_not_fill_the_reopened_sheet(
         // The new Library's sheet, loading another source, before its own read is asked.
         view.library.update(cx, |library, cx| {
             library
-                .source_folder_sheet(cx)
+                .source_folder
+                .entity(cx)
                 .update(cx, |sheet, cx| sheet.open(folder_target("new-source"), cx));
         });
     });
