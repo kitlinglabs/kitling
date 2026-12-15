@@ -398,8 +398,9 @@ fn cargo_build_args(profile: BuildProfile) -> Vec<&'static str> {
         CLI_BINARY_NAME,
     ];
     if profile.is_release() {
-        // Release bundles precompile the Metal shaders instead of compiling them at launch.
-        args.extend(["--release", "--no-default-features"]);
+        // Release bundles build with the `dist` profile (whole-program LTO) and precompile the
+        // Metal shaders instead of compiling them at launch.
+        args.extend(["--profile", "dist", "--no-default-features"]);
     }
     args
 }
@@ -654,7 +655,7 @@ impl BuildProfile {
     const fn directory(self) -> &'static str {
         match self {
             Self::Debug => "debug",
-            Self::Release => "release",
+            Self::Release => "dist",
         }
     }
 
@@ -847,7 +848,8 @@ mod tests {
                 "kitling-cli",
                 "--bin",
                 "kitling",
-                "--release",
+                "--profile",
+                "dist",
                 "--no-default-features",
             ]
         );

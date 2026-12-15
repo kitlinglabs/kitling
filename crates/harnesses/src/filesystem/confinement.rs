@@ -119,27 +119,15 @@ pub(super) fn open_directory_without_following(
     expected_identity: DirectoryIdentity,
 ) -> Result<rustix::fd::OwnedFd> {
     let canonical = fs::canonicalize(path).at(path)?;
-    let mut components = canonical.components();
-    if !matches!(components.next(), Some(Component::RootDir)) {
+    if !canonical.is_absolute() {
         return Err(HarnessError::InvalidRoot(path.to_path_buf()));
     }
-    let mut directory = openat(
-        CWD,
-        Path::new("/"),
-        no_follow_directory_flags(),
-        Mode::empty(),
-    )
-    .map_err(|error| descriptor_error(path, error))?;
-    for component in components {
-        let Component::Normal(name) = component else {
-            return Err(HarnessError::PathEscapesRoot {
-                root: path.to_path_buf(),
-                path: path.to_path_buf(),
-            });
-        };
-        directory = openat(&directory, name, no_follow_directory_flags(), Mode::empty())
-            .map_err(|error| descriptor_error(path, error))?;
-    }
+    // One open, not one per component: the identity check below is what proves the descriptor
+    // is the validated directory. A component swapped for a symlink after `canonicalize` leads
+    // to a directory with another identity, which is refused; one that leads back to the same
+    // directory opened what was validated.
+    let directory = openat(CWD, &canonical, no_follow_directory_flags(), Mode::empty())
+        .map_err(|error| descriptor_error(path, error))?;
     if opened_directory_identity(&directory, path)? != expected_identity {
         return Err(HarnessError::TargetChanged(path.to_path_buf()));
     }
@@ -182,22 +170,28 @@ pub(crate) fn open_confined_parent(
     Ok((directory, PathBuf::from(name)))
 }
 
-/// Flushes a directory's entries so renames, links, and unlinks inside it survive a crash.
+/// Submits a file's or directory's writes and orders them ahead of every later write, so each
+/// phase of a transaction reaches the drive before the next one (renames, links, and unlinks
+/// inside a directory included).
 ///
-/// On Apple platforms `F_FULLFSYNC` also flushes the drive cache; filesystems that reject it for
-/// directories fall back to a plain `fsync`.
+/// On Apple platforms this is `F_BARRIERFSYNC`: it does not wait for the drive to empty its
+/// cache, so a power loss may undo the newest commits, each whole. Filesystems that reject it
+/// get the full device flush, and those that reject that a plain `fsync`.
 #[cfg(unix)]
-pub(super) fn sync_directory(directory: &rustix::fd::OwnedFd, path: &Path) -> Result<()> {
+pub(super) fn sync_directory(descriptor: impl rustix::fd::AsFd, path: &Path) -> Result<()> {
     #[cfg(target_vendor = "apple")]
     {
-        if !relaxed_device_flush() && rustix::fs::fcntl_fullfsync(directory).is_ok() {
+        if !relaxed_device_flush()
+            && (nix::fcntl::fcntl(&descriptor, nix::fcntl::FcntlArg::F_BARRIERFSYNC).is_ok()
+                || rustix::fs::fcntl_fullfsync(&descriptor).is_ok())
+        {
             return Ok(());
         }
     }
-    rustix::fs::fsync(directory).map_err(|error| descriptor_error(path, error))
+    rustix::fs::fsync(descriptor).map_err(|error| descriptor_error(path, error))
 }
 
-/// Whether this process replaces device flushes (`F_FULLFSYNC`) with a plain `fsync`.
+/// Whether this process replaces device flushes and barriers with a plain `fsync`.
 ///
 /// Only debug builds started with `KITLING_TEST_RELAXED_DURABILITY=1` do, which
 /// `.cargo/config.toml` sets for processes cargo runs (tests). Crash tests inject crashes as
@@ -230,14 +224,41 @@ pub(super) fn sync_parent(root: &Path, path: &Path) -> Result<()> {
     }
 }
 
+/// The confined parents of `from` and `to` and their names, the parent walked to once when
+/// both share it (a rename aside in one folder, as every quarantine is).
+#[cfg(unix)]
+fn open_confined_parents(
+    root: &Path,
+    from: &Path,
+    to: &Path,
+) -> Result<(
+    rustix::fd::OwnedFd,
+    PathBuf,
+    Option<rustix::fd::OwnedFd>,
+    PathBuf,
+)> {
+    let (from_parent, from_name) = open_confined_parent(root, from)?;
+    if from.parent() == to.parent() {
+        validate_confined_absolute(root, to)?;
+        let to_name = to
+            .file_name()
+            .map(PathBuf::from)
+            .ok_or_else(|| HarnessError::TargetShape(to.to_path_buf()))?;
+        return Ok((from_parent, from_name, None, to_name));
+    }
+    let (to_parent, to_name) = open_confined_parent(root, to)?;
+    Ok((from_parent, from_name, Some(to_parent), to_name))
+}
+
 pub(super) fn confined_rename(root: &Path, from: &Path, to: &Path) -> Result<()> {
     #[cfg(unix)]
     {
-        let (from_parent, from_name) = open_confined_parent(root, from)?;
-        let (to_parent, to_name) = open_confined_parent(root, to)?;
-        renameat(&from_parent, &from_name, &to_parent, &to_name)
+        let (from_parent, from_name, other_parent, to_name) =
+            open_confined_parents(root, from, to)?;
+        let to_parent = other_parent.as_ref().unwrap_or(&from_parent);
+        renameat(&from_parent, &from_name, to_parent, &to_name)
             .map_err(|error| descriptor_error(to, error))?;
-        sync_directory(&to_parent, to)?;
+        sync_directory(to_parent, to)?;
         if from.parent() != to.parent() {
             sync_directory(&from_parent, from)?;
         }
@@ -257,9 +278,10 @@ pub(super) fn confined_rename(root: &Path, from: &Path, to: &Path) -> Result<()>
 pub(super) fn confined_rename_unflushed(root: &Path, from: &Path, to: &Path) -> Result<()> {
     #[cfg(unix)]
     {
-        let (from_parent, from_name) = open_confined_parent(root, from)?;
-        let (to_parent, to_name) = open_confined_parent(root, to)?;
-        renameat(&from_parent, &from_name, &to_parent, &to_name)
+        let (from_parent, from_name, other_parent, to_name) =
+            open_confined_parents(root, from, to)?;
+        let to_parent = other_parent.as_ref().unwrap_or(&from_parent);
+        renameat(&from_parent, &from_name, to_parent, &to_name)
             .map_err(|error| descriptor_error(to, error))
     }
     #[cfg(not(unix))]

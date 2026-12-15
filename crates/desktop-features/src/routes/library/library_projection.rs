@@ -1,4 +1,4 @@
-use crate::routes::library::library_presenters::ResourceRowLabels;
+use crate::routes::library::library_presenters::ResourceRows;
 use domain::{harness::HarnessId, resource::ResourceKind};
 use engine::{
     queries::ResourceInstructionFilter,
@@ -34,7 +34,7 @@ pub struct ResourceListView {
     pub on_count: usize,
     pub off_count: usize,
     pub page: Option<Arc<ResourcePage>>,
-    pub rows: Rc<[ResourceRowLabels]>,
+    pub rows: Rc<ResourceRows>,
     pub loading: bool,
 }
 
@@ -95,7 +95,7 @@ fn global_instruction_summary(entry: &GlobalInstructionEntry) -> Option<GlobalIn
 }
 
 pub fn project_resource_list_view(
-    page: Option<(Arc<ResourcePage>, Rc<[ResourceRowLabels]>)>,
+    page: Option<(Arc<ResourcePage>, Rc<ResourceRows>)>,
     refreshing: bool,
     page_matches_request: bool,
 ) -> ResourceListView {
@@ -110,7 +110,7 @@ pub fn project_resource_list_view(
 
 pub fn derive_resource_page_list_view(
     page: &Arc<ResourcePage>,
-    rows: Rc<[ResourceRowLabels]>,
+    rows: Rc<ResourceRows>,
 ) -> ResourceListView {
     ResourceListView {
         total_count: page.total_count,
@@ -141,7 +141,7 @@ mod tests {
     fn refresh_keeps_published_rows_and_startup_has_no_fallback() {
         let request = ResourcePageRequest::new(0, 32, "", None);
         let page = Arc::new(test_resource_page(&request, Vec::new()));
-        let rows = || Some((Arc::clone(&page), Rc::from([])));
+        let rows = || Some((Arc::clone(&page), Rc::default()));
         for matches in [true, false] {
             let refreshing = project_resource_list_view(rows(), true, matches);
             assert_eq!(refreshing.loading, !matches);

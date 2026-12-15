@@ -99,6 +99,11 @@ pub(super) fn sync_directory(path: &Path) -> Result<(), AuthoringError> {
         .map_err(|source| io_error("sync directory", path, source))
 }
 
+pub(super) fn barrier_sync_directory(path: &Path) -> Result<(), AuthoringError> {
+    crate::durability::barrier_sync_directory(path)
+        .map_err(|source| io_error("order directory writes", path, source))
+}
+
 pub(super) fn full_sync_directory(path: &Path) -> Result<(), AuthoringError> {
     crate::durability::full_sync_directory(path)
         .map_err(|source| io_error("flush directory", path, source))

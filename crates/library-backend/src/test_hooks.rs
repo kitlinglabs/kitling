@@ -8,6 +8,17 @@ thread_local! {
     static PANICKING_MUTATIONS: Cell<usize> = const { Cell::new(0) };
     static READ_HOOK: RefCell<Option<ReadHook>> = const { RefCell::new(None) };
     static TARGET_DISCOVERIES: Cell<usize> = const { Cell::new(0) };
+    static INSTALL_PLANS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Install plans this thread prepared since the last call.
+#[must_use]
+pub fn take_install_plans() -> usize {
+    INSTALL_PLANS.replace(0)
+}
+
+pub(super) fn note_install_plan() {
+    INSTALL_PLANS.set(INSTALL_PLANS.get() + 1);
 }
 
 #[must_use]

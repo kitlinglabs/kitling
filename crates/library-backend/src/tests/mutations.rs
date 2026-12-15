@@ -353,6 +353,37 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
+/// A detail read checks the canonical files on every open: damage after an earlier read of
+/// the same Resource still fails the next one.
+#[test]
+fn a_second_detail_read_still_finds_damage_to_the_canonical_files() -> Result<(), Box<dyn Error>> {
+    let root = tempdir()?;
+    let created = ResourceAuthoring::default()
+        .create_resource(root.path(), skill_input("Damaged later", "# Damaged later"))?;
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        installed_home_environment(root.path().join("home")),
+    ));
+    let read = || -> Result<bool, Box<dyn Error>> {
+        Ok(matches!(
+            coordinator.execute(LibraryCommand::ReadResource {
+                generation: coordinator.current_generation()?,
+                resource_id: storage::test_support::test_id::<ResourceId>(created.id.clone()),
+            }),
+            Ok(CommandResult::Resource { .. })
+        ))
+    };
+    assert!(read()?);
+    let file = storage::canonical_resource_root(root.path(), &created.id)?
+        .join(&created.files[0].relative_path);
+    fs::write(&file, "damaged after it was read")?;
+    assert!(
+        !read()?,
+        "the damaged bundle was served from the earlier read"
+    );
+    Ok(())
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn a_tag_change_is_one_operation_and_makes_no_version() -> Result<(), Box<dyn Error>> {

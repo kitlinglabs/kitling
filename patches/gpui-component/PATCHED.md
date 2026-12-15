@@ -73,6 +73,10 @@ descriptions in `test_support` snapshots.
 - `src/alert.rs`, `src/skeleton.rs`, `src/checkbox.rs`: an `Alert` is named and observed by
   `test_support`, so verify's `alert` queries and the alert-beside-empty-state rule see it;
   `Skeleton` holds still under reduced motion; `Checkbox::track_focus`.
+- `src/command/item.rs`, `src/command/state.rs`: `CommandItem::stable_child` declares that a
+  custom child's size depends only on what its builder captured, so a palette keeps the measured
+  rows of items cloned with the same builder instead of laying out every row on every frame
+  (Kitling's search palette lists hundreds of results). One test.
 - `src/title_bar.rs`: a fullscreen macOS window keeps no left padding for the traffic lights.
 - `src/tab/tab.rs`, `src/tab/tab_bar.rs`: `TabVariant::Segmented` paints its active pill and
   indicator with `tokens.tab_active` instead of `tokens.background`, so dark themes lift the

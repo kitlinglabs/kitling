@@ -479,3 +479,56 @@ fn editing_the_description_rewrites_skill_frontmatter() -> Result<(), Box<dyn st
     assert_eq!(canonical.files()[0].content, expected.as_bytes());
     Ok(())
 }
+
+/// A delete touches only the deleted Resource: another Resource whose canonical file was
+/// damaged on disk does not stop it, keeps its row and files as they were, and is still
+/// refused when it is read.
+#[test]
+fn deleting_a_resource_leaves_every_other_resource_untouched()
+-> Result<(), Box<dyn std::error::Error>> {
+    let library = tempdir()?;
+    let service = author(&["kept-1", "tx-1", "doomed-1", "tx-2", "tx-3"]);
+    let kept = service.create_resource(library.path(), skill_input("Kept", "# Kept\n"))?;
+    let doomed = service.create_resource(library.path(), skill_input("Doomed", "# Doomed\n"))?;
+    let kept_file = library
+        .path()
+        .join("resources")
+        .join(&kept.id)
+        .join("canonical")
+        .join(&kept.entrypoint_path);
+    fs::write(&kept_file, "# Damaged\n")?;
+    let kept_row = |store: &LibraryStore| store.resource_metadata(kept.id.as_str());
+    let before = kept_row(&LibraryStore::open(library.path())?)?;
+
+    let removed = LibraryWriteSession::acquire(library.path())?
+        .remove_canonical_resource(&doomed.id, &doomed.bundle_digest)?;
+
+    assert_eq!(
+        removed
+            .resources
+            .iter()
+            .map(|resource| resource.id.as_str())
+            .collect::<Vec<_>>(),
+        [kept.id.as_str()]
+    );
+    let store = LibraryStore::open(library.path())?;
+    assert_eq!(
+        kept_row(&store)?,
+        before,
+        "the kept Resource's row is as it was"
+    );
+    assert!(store.resource_metadata(doomed.id.as_str())?.is_none());
+    assert!(
+        !library.path().join("resources").join(&doomed.id).exists(),
+        "the deleted Resource's files are gone"
+    );
+    assert_eq!(fs::read_to_string(&kept_file)?, "# Damaged\n");
+    assert!(
+        matches!(
+            store.resource_with_files(kept.id.as_str()),
+            Err(crate::LibraryError::SizeMismatch { .. })
+        ),
+        "reading the damaged Resource still finds the damage"
+    );
+    Ok(())
+}

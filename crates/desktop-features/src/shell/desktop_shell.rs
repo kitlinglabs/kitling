@@ -991,6 +991,13 @@ impl KitlingDesktop {
                 UsageViewEvent::PeriodChanged(previous) => {
                     this.record_usage_period_step(*previous, cx);
                 }
+                UsageViewEvent::ManageHarnesses => {
+                    this.open_settings_page(
+                        crate::shell::navigation::SettingsPage::Harnesses,
+                        window,
+                        cx,
+                    );
+                }
             }),
         );
         self.usage_view = Some(view.clone());

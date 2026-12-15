@@ -33,7 +33,7 @@ pub fn deliver_created_resource(
     let active_harnesses = runtime
         .harness_configuration
         .active_harnesses(&runtime.harness_environment);
-    let detail = match reconciliation_resource_detail(coordinator, resource_id.clone()) {
+    let detail = match reconciliation_resource_detail(coordinator, resource_id.clone(), None) {
         Ok(ReadAnswer::Current(Some(detail))) => detail,
         Ok(ReadAnswer::Current(None) | ReadAnswer::Stale | ReadAnswer::Cancelled) => {
             return CreatedResourceDelivery::Unverified;
@@ -174,7 +174,11 @@ fn deliver_created_target(
     read_model: &mut LibraryStatusReadModel,
     outcome: &mut DeliveryOutcome,
 ) {
-    let current_detail = match reconciliation_resource_detail(coordinator, resource_id.clone()) {
+    let current_detail = match reconciliation_resource_detail(
+        coordinator,
+        resource_id.clone(),
+        None,
+    ) {
         Ok(ReadAnswer::Current(Some(detail))) => detail,
         Ok(ReadAnswer::Current(None) | ReadAnswer::Stale | ReadAnswer::Cancelled) => {
             outcome.failed.push(target.harness);

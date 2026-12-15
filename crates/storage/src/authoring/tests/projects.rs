@@ -202,3 +202,75 @@ fn removing_a_project_with_nothing_from_its_repository() -> Result<(), Box<dyn s
     assert_eq!(snapshot.resources.len(), 1, "the user's own skill stays");
     Ok(())
 }
+
+#[test]
+fn removing_a_project_keeps_a_resource_found_elsewhere_without_the_project_source()
+-> Result<(), Box<dyn std::error::Error>> {
+    let library = tempdir()?;
+    let project = tempdir()?;
+    let service = author(&[
+        "resource-1",
+        "tx-1",
+        "resource-2",
+        "tx-2",
+        "project-1",
+        "tx-3",
+        "tx-4",
+    ]);
+    let doomed = service.create_resource(library.path(), skill_input("Doomed", "# Doomed\n"))?;
+    let kept = service.create_resource(library.path(), skill_input("Kept", "# Kept\n"))?;
+    let added = service.add_project(
+        library.path(),
+        AddProjectInput {
+            name: "Project".into(),
+            path: project.path().display().to_string(),
+        },
+    )?;
+    let project_id = added.projects[0].id.clone();
+    let project_source = |id: &str, digest: &str| domain::resource::NativeSourceRef {
+        scope: domain::resource::Scope::Project,
+        project_id: Some(project_id.clone()),
+        adopted_digest: digest.to_owned(),
+        ..source_ref(
+            id,
+            HarnessId::Cursor,
+            &format!("/project/.cursor/skills/{id}"),
+        )
+    };
+    let user_source = domain::resource::NativeSourceRef {
+        adopted_digest: kept.bundle_digest.to_string(),
+        ..source_ref("kept-user", HarnessId::Cursor, "/.cursor/skills/kept")
+    };
+    let mut store = LibraryStore::open(library.path())?;
+    let mut snapshot = store.authoritative_snapshot()?;
+    for resource in &mut snapshot.resources {
+        if resource.id == doomed.id {
+            resource.add_source(project_source("doomed-project", &doomed.bundle_digest))?;
+        } else {
+            resource.add_source(project_source("kept-project", &kept.bundle_digest))?;
+            resource.add_source(user_source.clone())?;
+        }
+    }
+    store.publish_authoritative_snapshot(&snapshot, "project-sources")?;
+    drop(store);
+
+    let removed = LibraryWriteSession::acquire(library.path())?.remove_project(&project_id, &[])?;
+
+    assert_eq!(removed, vec![doomed.id.to_string()]);
+    let snapshot = load_authority_snapshot(library.path())?;
+    assert!(snapshot.projects.is_empty());
+    let [resource] = snapshot.resources.as_slice() else {
+        return Err(format!(
+            "expected only the kept Resource, got {:?}",
+            snapshot.resources
+        )
+        .into());
+    };
+    assert_eq!(resource.id, kept.id);
+    assert_eq!(
+        resource.sources,
+        vec![user_source],
+        "the kept Resource loses only the Project's source, in the store"
+    );
+    Ok(())
+}

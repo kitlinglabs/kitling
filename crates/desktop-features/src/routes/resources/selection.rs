@@ -186,17 +186,21 @@ impl Selection {
         cx.notify();
     }
 
+    /// Applies `change`, then remembers the shown rows `shown` returns for the predicate it is
+    /// given: Resources newly selected that the selection does not know yet.
     pub(crate) fn update_many(
         &mut self,
-        shown: impl IntoIterator<Item = SelectedResource>,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut ManySelection),
+        shown: impl FnOnce(&dyn Fn(&ResourceId) -> bool) -> Vec<SelectedResource>,
     ) {
         let Some(many) = self.many.as_mut() else {
             return;
         };
         change(many);
-        self.remember(shown);
+        let (many, targets) = (&*many, &self.targets);
+        let added = shown(&|id| many.contains(id.as_str()) && !targets.contains_key(id));
+        self.remember(added);
         cx.notify();
     }
 

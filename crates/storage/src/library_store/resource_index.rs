@@ -129,7 +129,9 @@ struct NameCursor {
     id: String,
 }
 
-fn read_generation(store: &LibraryStore) -> Result<(i64, i64), LibraryError> {
+/// The database's change generation as this connection sees it: another connection's commit
+/// moves `data_version`, this one's own writes `total_changes`.
+pub(super) fn read_generation(store: &LibraryStore) -> Result<(i64, i64), LibraryError> {
     store
         .connection
         .prepare_cached("SELECT (SELECT data_version FROM pragma_data_version), total_changes()")
@@ -822,7 +824,7 @@ impl<'a> ResourcePageQuery<'a> {
                     listed_head.revision_id, listed_revision.bundle_digest, {ORIGIN_PATH_SQL},
                     EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id),
                     {EDITED_IN_SQL}, listed_revision.created_at_ms,
-                    COALESCE(json_extract(resource.payload_json, '$.slug'), resource.id)
+                    COALESCE(resource.slug, resource.id)
              FROM resources AS resource
              {selected_join}
              LEFT JOIN activity ON activity.resource_id = resource.id

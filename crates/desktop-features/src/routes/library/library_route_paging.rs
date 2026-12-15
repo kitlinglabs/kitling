@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::page_transitions::PageRequest;
 use super::{LibraryRoute, ProjectedPageCache, ResourcePageAcceptance, ResourcePageFailure};
-use crate::routes::library::library_presenters::{ResourceRowLabels, resource_row_labels};
+use crate::routes::library::library_presenters::{ResourceRows, resource_row_labels};
 use crate::routes::library::pending_projection::project_page;
 use crate::routes::library::project_page_header::ProjectKinds;
 use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore};
@@ -19,7 +19,7 @@ use engine::{queries::ResourcePageRequest, read_models::ResourcePage};
 impl LibraryRoute {
     pub(crate) fn start_initial_resource_page_request(
         &mut self,
-        request: ResourcePageRequest,
+        mut request: ResourcePageRequest,
     ) -> ResourcePageRequest {
         debug_assert_eq!(request.offset, 0);
         let revalidation = self
@@ -28,6 +28,13 @@ impl LibraryRoute {
             .as_ref()
             .filter(|page| page.matches_request(&request))
             .and_then(|page| PrefixRevalidation::new(page.entries.len(), request.limit));
+        // A long list read again asks for every row it shows in one read (up to the largest
+        // page), not a page at a time.
+        if let Some(revalidation) = &revalidation {
+            request.limit = revalidation
+                .remaining()
+                .clamp(request.limit, engine::queries::MAX_RESOURCE_PAGE_SIZE);
+        }
         self.start_resource_page_request(request, revalidation)
     }
 
@@ -112,9 +119,7 @@ impl LibraryRoute {
         self.projected_resource_rows().map(|(page, _)| page)
     }
 
-    pub(crate) fn projected_resource_rows(
-        &self,
-    ) -> Option<(Arc<ResourcePage>, Rc<[ResourceRowLabels]>)> {
+    pub(crate) fn projected_resource_rows(&self) -> Option<(Arc<ResourcePage>, Rc<ResourceRows>)> {
         let base = self.model.library_resource_page.as_ref()?;
         let lens = self.row_harness_lens();
         let now_ms = runtime::now_ms();

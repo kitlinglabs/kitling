@@ -475,3 +475,32 @@ fn retention_keeps_saved_copies_and_their_files_past_seven_days() -> TestResult 
     );
     Ok(())
 }
+
+/// A crash after an authoring transaction staged its bundle but before its journal reached the
+/// drive leaves stage folders no journal names; maintenance removes them and the Resource folder
+/// they alone held, and leaves every committed bundle alone.
+#[test]
+fn maintenance_sweeps_stages_a_crash_left_without_a_journal() -> TestResult {
+    let root = tempdir()?;
+    let kept = create_test_resource(root.path(), skill_input("Kept", "# Kept"))?;
+    let resources = root.path().join(crate::authoring::RESOURCES_DIR);
+    let kept_root = resources.join(&kept.id);
+    let kept_stage = kept_root.join(".canonical-abandoned.tmp");
+    fs::create_dir_all(&kept_stage)?;
+    fs::write(kept_stage.join("SKILL.md"), b"# Half written")?;
+    let new_root = resources.join("resource-never-committed");
+    fs::create_dir_all(new_root.join(".canonical-abandoned.tmp"))?;
+
+    let mut session = LibraryWriteSession::acquire(root.path())?;
+    assert!(matches!(
+        session.maintain_storage(NOW)?,
+        StorageMaintenance::Ran(_)
+    ));
+    drop(session);
+
+    assert!(!kept_stage.exists());
+    assert!(!new_root.exists());
+    assert!(kept_root.join(crate::authoring::CANONICAL_DIR).is_dir());
+    LibraryStore::open(root.path())?.authoritative_snapshot()?;
+    Ok(())
+}

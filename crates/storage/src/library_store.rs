@@ -29,6 +29,7 @@ mod content_proposals;
 mod context_documents;
 mod context_save;
 mod delivery_exclusions;
+mod delivery_in_sync;
 mod drafts;
 pub mod evals;
 pub mod file_approvals;
@@ -115,6 +116,16 @@ impl PreparedRevisionPublication {
     pub(crate) fn with_meta(mut self, meta: Vec<(String, String)>) -> Self {
         self.meta = meta;
         self
+    }
+
+    /// A publication that appends no revision: removing Resources changes no other one.
+    pub(crate) const fn without_revisions() -> Self {
+        Self {
+            changes: Vec::new(),
+            upstream: Vec::new(),
+            imported: None,
+            meta: Vec::new(),
+        }
     }
 }
 
@@ -404,6 +415,9 @@ pub struct LibraryStore {
     data_root: PathBuf,
     connection: Connection,
     page_cache: resource_index::PageCache,
+    /// The last [`Self::waiting_approvals`] answer and the database generation it was read at.
+    waiting_approvals_cache:
+        std::cell::RefCell<Option<((i64, i64), engine::install_preview::WaitingApprovals)>>,
 }
 
 impl LibraryStore {
@@ -412,6 +426,7 @@ impl LibraryStore {
             data_root,
             connection,
             page_cache: resource_index::PageCache::default(),
+            waiting_approvals_cache: std::cell::RefCell::new(None),
         }
     }
 }

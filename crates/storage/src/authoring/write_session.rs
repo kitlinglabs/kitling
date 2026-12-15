@@ -296,7 +296,7 @@ impl LibraryWriteSession {
     pub(super) fn root_and_store(&mut self) -> Result<(&Path, &mut LibraryStore), AuthoringError> {
         let store = match self.store.take() {
             Some(store) => store,
-            None => LibraryStore::open(&self.data_root)?,
+            None => LibraryStore::open_for_write_session(&self.data_root)?,
         };
         Ok((&self.data_root, self.store.insert(store)))
     }
@@ -339,7 +339,11 @@ impl LibraryWriteSession {
         if self.has_live_operations()? {
             return Ok(StorageMaintenance::OperationsLive);
         }
-        Ok(self.store()?.maintain(now_ms)?)
+        let maintenance = self.store()?.maintain(now_ms)?;
+        if matches!(maintenance, StorageMaintenance::Ran(_)) {
+            super::journal::sweep_abandoned_stages(self)?;
+        }
+        Ok(maintenance)
     }
 
     pub(crate) fn record_installation(
@@ -578,7 +582,7 @@ impl LibraryWriteSession {
                 },
             )
             .collect::<Vec<_>>();
-        commit_authority_with_removals(self, &snapshot, &bundles, &SystemDependencies)?;
+        commit_authority_with_removals(self, &snapshot, &bundles, &SystemDependencies, true)?;
         // The publication replaces source and installation authority from `snapshot`, so the
         // removed Resources' rows leave in the same transaction as their canonical bytes.
         // Pruning is idempotent and only removes baseline capsules no upstream member refers to.
@@ -650,7 +654,8 @@ impl LibraryWriteSession {
         if removals.is_empty() {
             commit_metadata(self, &snapshot, &RevisionOrigins::default())?;
         } else {
-            commit_authority_with_removals(self, &snapshot, &removals, &SystemDependencies)?;
+            // Kept Resources lose the removed Project's sources: a full publication.
+            commit_authority_with_removals(self, &snapshot, &removals, &SystemDependencies, false)?;
         }
         prune_capsules(self)?;
         Ok(removed

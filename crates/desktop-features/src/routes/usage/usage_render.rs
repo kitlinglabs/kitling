@@ -1,28 +1,26 @@
-//! Lays out the Usage page: a centred column with the period control, then any notice, the
-//! headline over one bar per harness of what loads at session start (each part's tokens printed
-//! in its stretch), What you can trim as one table per tab, Instructions, and the footnote.
-//! All copy comes from [`super::usage_presenters`].
+//! Lays out the Usage page: a toolbar with the title, any status, and the period; one line
+//! about what the numbers can't show yet; then three sections on the page itself: what loads
+//! at session start (one bar per harness, harnesses that load the same sharing a row),
+//! Everything that loads as one list of groups whose rows look alike, and Instructions. All
+//! copy comes from [`super::usage_presenters`].
 
 use super::usage_presenters::{
-    self as copy, BarSegment, ChangeDirection, ContextChange, ContextSummary, HarnessBar, Headline,
-    InstructionRow, PERIODS, Trend, TrimColumns, TrimGroup, TrimGroupKind, TrimRow, TrimSection,
-    UsageNotice, UsagePage,
+    self as copy, BarSegment, ChangeDirection, CleanupSummary, ContextChange, ContextSummary,
+    HarnessBar, InstructionRow, LoadGroup, LoadRow, LoadsIntro, LoadsSection, PERIODS, UsageNotice,
+    UsagePage,
 };
-use super::usage_view::{TrimSort, UsageView, UsageViewEvent};
-use crate::features::harness_icons::{
-    icon as harness_icon, icon_with_size as harness_icon_with_size,
-};
+use super::usage_view::{UsageView, UsageViewEvent, WindowWidth};
+use crate::features::harness_icons::icon as harness_icon;
 use crate::features::menu::more_actions_button;
-use crate::features::resource_components::resource_kind_icon;
 use crate::features::retry::{load_failed, refresh_failed};
+use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, quiet_open_button,
 };
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
-use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
-use desktop_ui::tokens;
+use desktop_ui::tokens::{PAGE_GUTTER, SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT};
 use domain::identifiers::ResourceId;
 use gpui::{
     AnyElement, App, Context, FontWeight, Hsla, IntoElement, Render, Role, SharedString, Window,
@@ -33,11 +31,9 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
-    group_box::{GroupBox, GroupBoxVariants as _},
     h_flex,
     scroll::ScrollableElement as _,
     skeleton::Skeleton,
-    spinner::Spinner,
     tab::{Tab, TabBar},
     table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
     tooltip::Tooltip,
@@ -45,47 +41,55 @@ use gpui_component::{
 };
 use std::collections::BTreeSet;
 
-const PAGE_MAX_WIDTH: f32 = 960.;
-const ROW_NAME_WIDTH: f32 = 240.;
-const ROW_TOKENS_WIDTH: f32 = 104.;
-const TRIM_SELECT_WIDTH: f32 = 36.;
-const TRIM_DETAIL_WIDTH: f32 = 112.;
-const TRIM_EVERY_SESSION_WIDTH: f32 = 112.;
-const TRIM_EACH_USE_WIDTH: f32 = 128.;
-const MENU_WIDTH: f32 = 44.;
-const TRIM_TYPE_WIDTH: f32 = 104.;
-const TRIM_TYPE_ICON_WIDTH: f32 = 48.;
-const TYPE_LABELS_MIN_WINDOW_WIDTH: f32 = 1_100.;
-const DETAIL_ICON_SIZE: f32 = 14.;
-const TRIM_LISTING_BAR_WIDTH: f32 = 40.;
-const TRIM_LISTING_WIDTH: f32 = 44.;
-const HARNESS_NAME_WIDTH: f32 = 120.;
-const HARNESS_TOTAL_WIDTH: f32 = 48.;
-const SUGGESTED_FILL_OPACITY: f32 = 0.35;
-const INSTRUCTION_NAME_WIDTH: f32 = 260.;
-const INSTRUCTION_LENGTH_WIDTH: f32 = 96.;
-const INSTRUCTION_TOKENS_WIDTH: f32 = 88.;
-const EDIT_WIDTH: f32 = 44.;
-const TRIM_ROW_HEIGHT: f32 = 32.;
-const HARNESS_CHANGE_WIDTH: f32 = 64.;
+const CLEANUP_SUMMARY_HEIGHT: f32 = 112.;
+const CLEANUP_BAR_HEIGHT: f32 = 10.;
+const LOAD_ROW_HEIGHT: f32 = 40.;
+const LOAD_BAR_WIDTH: f32 = 140.;
+const LOAD_COST_WIDTH: f32 = 112.;
+const KEEP_WIDTH: f32 = 56.;
 const BAR_HEIGHT: f32 = 6.;
+/// The name column never gives way past this; the harnesses column narrows first, truncating.
+const NAME_MIN_WIDTH: f32 = 140.;
+const EVERY_SESSION_WIDTH: f32 = 112.;
+const MENU_WIDTH: f32 = 44.;
+const INSTRUCTION_ROW_HEIGHT: f32 = 32.;
+/// Below this window width the rows leave out their bars, and Instructions its harnesses.
+const NARROW_WINDOW_WIDTH: f32 = 1_100.;
+const HARNESS_NAME_WIDTH: f32 = 272.;
+const HARNESS_TOTAL_WIDTH: f32 = 48.;
+const HARNESS_WARNING_WIDTH: f32 = 128.;
+const HARNESS_CHANGE_WIDTH: f32 = 64.;
+const HARNESS_ROW_GAP: f32 = 12.;
+/// What a chart row spends beside its bar: the gutters, its name and total, and their gaps.
+const CHART_ROW_BESIDE_BAR: f32 = PAGE_GUTTER
+    + PAGE_GUTTER
+    + HARNESS_NAME_WIDTH
+    + HARNESS_TOTAL_WIDTH
+    + HARNESS_ROW_GAP
+    + HARNESS_ROW_GAP;
+const SUGGESTED_FILL_OPACITY: f32 = 0.35;
+const INSTRUCTION_HARNESSES_WIDTH: f32 = 200.;
+const INSTRUCTION_LINES_WIDTH: f32 = 96.;
 const CONTEXT_BAR_HEIGHT: f32 = 20.;
 const DARK_LABEL_LUMINANCE: f32 = 0.179;
-const TREND_HEIGHT: f32 = 16.;
-const TREND_BAR_WIDTH: f32 = 4.;
-const TREND_GAP: f32 = 2.;
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "LOAD_BUCKETS is a small bar count"
-)]
-const TREND_WIDTH: f32 = ((engine::insights::usage_overview::LOAD_BUCKETS - 1) as f32).mul_add(
-    TREND_GAP,
-    engine::insights::usage_overview::LOAD_BUCKETS as f32 * TREND_BAR_WIDTH,
-);
 const SEGMENT_GAP: f32 = 2.;
-const NEUTRAL_BAR_OPACITY: f32 = 0.7;
-const TRIM_PLACEHOLDER_BANDS: usize = 2;
+/// A count printed in a stretch of a bar: about this wide a character at `text_xs`, plus the
+/// stretch's own padding. A stretch narrower than its count prints none rather than clipping it.
+const SEGMENT_LABEL_CHAR_WIDTH: f32 = 7.;
+const SEGMENT_LABEL_PADDING: f32 = 12.;
+/// The small table's cell padding: tables sit on the page pulled out by it, so their text
+/// lines up with the headings above them.
+const TABLE_CELL_INSET: f32 = 6.;
 const SKELETON_ROWS: usize = 3;
+
+/// A row's Keep: a suggestion's button, an empty slot that keeps a list with suggestions lined
+/// up, or nothing in a list without any.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum KeepSlot {
+    Button,
+    Empty,
+    None,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PeriodControl {
@@ -99,14 +103,10 @@ impl PeriodControl {
             return Self::Hidden;
         }
         match page {
-            Some(page)
-                if matches!(
-                    page.notice,
-                    Some(UsageNotice::Unavailable | UsageNotice::NoSessionsYet)
-                ) =>
-            {
-                Self::Hidden
-            }
+            Some(UsagePage {
+                notice: Some(notice),
+                ..
+            }) if notice.hides_period() => Self::Hidden,
             Some(_) => Self::Shown,
             None if has_shown => Self::Shown,
             None => Self::Hidden,
@@ -115,121 +115,126 @@ impl PeriodControl {
 }
 
 impl UsageView {
-    fn header(&self, period_control: PeriodControl, cx: &Context<Self>) -> AnyElement {
+    /// The page's titlebar row: its title, then what's in flight, then the period.
+    fn toolbar(
+        &self,
+        period_control: PeriodControl,
+        reading: Option<&str>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let view = cx.weak_entity();
-        h_flex()
-            .id("usage-header")
-            .w_full()
-            .justify_between()
+        self.window_drag
+            .apply(h_flex().id("usage-toolbar"))
+            .flex_none()
+            .h(px(WINDOW_TOOLBAR_HEIGHT))
+            .gap_3()
+            .px(px(PAGE_GUTTER))
             .items_center()
-            .gap_4()
+            .border_b_1()
+            .border_color(cx.theme().border)
             .child(
                 heading("usage-title", copy::PAGE_TITLE, 1)
-                    .text_lg()
+                    .flex_shrink_0()
+                    .text_sm()
                     .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    // The first read shows skeletons; one for a new period keeps the numbers
-                    // and says so.
-                    .children(
-                        self.read
-                            .is_loading_another_period(self.period)
-                            .then(|| RefreshStatus::updating("usage-updating", copy::UPDATING)),
-                    )
-                    // A refresh that failed keeps the numbers and says so in the same spot.
-                    .children(
-                        self.read
-                            .error()
-                            .filter(|_| self.read.shown_for(self.period).is_some())
-                            .map(|_| {
-                                let view = view.clone();
-                                refresh_failed(
-                                    "usage-refresh-failed",
-                                    copy::REFRESH_FAILED,
-                                    "usage-refresh-retry",
-                                    move |_, _, cx| {
-                                        let _ = view.update(cx, Self::refresh);
-                                    },
-                                )
-                            }),
-                    )
-                    .when(period_control == PeriodControl::Shown, |controls| {
-                        controls.child(
-                            TabBar::new("usage-period")
-                                .segmented()
-                                .when_some(
-                                    PERIODS.iter().position(|period| *period == self.period),
-                                    TabBar::selected_index,
-                                )
-                                .children(
-                                    PERIODS
-                                        .map(|period| Tab::new().label(copy::period_label(period))),
-                                )
-                                .on_click(move |index, _, cx| {
-                                    if let Some(period) = PERIODS.get(*index).copied() {
-                                        let _ = view
-                                            .update(cx, |view, cx| view.choose_period(period, cx));
-                                    }
-                                }),
+            .child(div().flex_1())
+            // Session history is read once; the tabs that need it appear when it's done.
+            .children(reading.map(|status| {
+                RefreshStatus::updating("usage-reading", SharedString::from(status.to_owned()))
+            }))
+            // The first read shows skeletons; one for a new period keeps the numbers and says so.
+            .children(
+                self.read
+                    .is_loading_another_period(self.period)
+                    .then(|| RefreshStatus::updating("usage-updating", copy::UPDATING)),
+            )
+            // A refresh that failed keeps the numbers and says so in the same spot.
+            .children(
+                self.read
+                    .error()
+                    .filter(|_| self.read.shown_for(self.period).is_some())
+                    .map(|_| {
+                        let view = view.clone();
+                        refresh_failed(
+                            "usage-refresh-failed",
+                            copy::REFRESH_FAILED,
+                            "usage-refresh-retry",
+                            move |_, _, cx| {
+                                let _ = view.update(cx, Self::refresh);
+                            },
                         )
                     }),
             )
+            .when(period_control == PeriodControl::Shown, |controls| {
+                controls.child(
+                    TabBar::new("usage-period")
+                        .segmented()
+                        .when_some(
+                            PERIODS.iter().position(|period| *period == self.period),
+                            TabBar::selected_index,
+                        )
+                        .children(
+                            PERIODS.map(|period| Tab::new().label(copy::period_label(period))),
+                        )
+                        .on_click(move |index, _, cx| {
+                            if let Some(period) = PERIODS.get(*index).copied() {
+                                let _ = view.update(cx, |view, cx| view.choose_period(period, cx));
+                            }
+                        }),
+                )
+            })
             .into_any_element()
     }
 
-    fn context(
-        headline: Option<&Headline>,
-        context: Option<&ContextSummary>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let headline_label = headline.map_or_else(SharedString::default, |headline| {
-            SharedString::from(format!("{}. {}", headline.title, headline.detail))
-        });
-        v_flex()
-            .id("usage-context")
+    /// The one line under the toolbar about what the numbers can't show yet.
+    fn notice_line(notice: UsageNotice, cx: &Context<Self>) -> AnyElement {
+        let text = SharedString::from(notice.text());
+        h_flex()
+            .id("usage-notice")
             .test_support()
-            .role(Role::Group)
-            .aria_label(headline_label)
-            .gap_3()
-            .children(headline.map(|headline| {
-                v_flex()
-                    .id("usage-headline")
-                    .test_support()
-                    .gap_1()
-                    .child(
-                        heading("usage-headline-title", headline.title.clone(), 2)
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(headline.warning, |title| title.text_color(theme.warning)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(headline.detail.clone()),
-                    )
-            }))
-            .children(context.map(|context| Self::context_panel(context, cx)))
+            .role(Role::Note)
+            .aria_label(text.clone())
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px(px(PAGE_GUTTER))
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().colors.list)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(Icon::new(IconName::Info).size_4().flex_none())
+            // Shrinkable, so a long line wraps inside the window instead of running past it.
+            .child(div().min_w_0().child(text))
+            .when(notice.offers_setup(), |line| {
+                line.child(
+                    quiet_open_button("usage-set-up-harnesses", SET_UP_HARNESSES, cx)
+                        .flex_none()
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(UsageViewEvent::ManageHarnesses);
+                        })),
+                )
+            })
             .into_any_element()
     }
 
-    fn context_panel(context: &ContextSummary, cx: &Context<Self>) -> AnyElement {
+    fn context(context: &ContextSummary, track_width: f32, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let any_change = context.bars.iter().any(|bar| bar.change.is_some());
-        let bars = v_flex()
-            .id("usage-context-bars")
-            .test_support()
-            .gap_2()
-            .children(
-                context
-                    .bars
-                    .iter()
-                    .map(|bar| harness_bar(bar, any_change, cx)),
-            );
+        let any_warning = context.bars.iter().any(|bar| bar.warning.is_some());
+        let track_width = track_width
+            - if any_change {
+                HARNESS_CHANGE_WIDTH + HARNESS_ROW_GAP
+            } else {
+                0.
+            }
+            - if any_warning {
+                HARNESS_WARNING_WIDTH + HARNESS_ROW_GAP
+            } else {
+                0.
+            };
         let legend = h_flex()
             .id("usage-context-legend")
             .gap_4()
@@ -246,493 +251,51 @@ impl UsageView {
                     )
                     .child(div().text_color(theme.muted_foreground).child(entry.label))
             }));
-        panel(
-            "usage-context-panel",
-            v_flex().gap_3().child(legend).child(bars),
-            cx,
-        )
-    }
-
-    fn trim(&self, trim: &TrimSection, unavailable: bool, cx: &Context<Self>) -> AnyElement {
-        let (heading, description) = if unavailable {
-            (copy::COST_HEADING, copy::COST_DESCRIPTION)
-        } else {
-            (copy::TRIM_HEADING, copy::TRIM_DESCRIPTION)
-        };
-        let kinds = trim
-            .groups
-            .iter()
-            .map(|group| group.kind)
-            .collect::<Vec<_>>();
-        let shown = self
-            .trim_tab_among(&kinds)
-            .and_then(|kind| trim.groups.iter().find(|group| group.kind == kind));
-        let view = cx.weak_entity();
-        // One group has nothing to switch to: its own line says what it holds.
-        let tabs = (trim.groups.len() > 1).then(|| {
-            let theme = cx.theme();
-            TabBar::new("usage-trim-tabs")
-                .underline()
-                .when_some(
-                    shown.and_then(|shown| kinds.iter().position(|kind| *kind == shown.kind)),
-                    TabBar::selected_index,
-                )
-                .children(trim.groups.iter().map(|group| {
-                    Tab::new().label(group.heading).suffix(
-                        div()
-                            .pl_1()
-                            .text_color(theme.muted_foreground)
-                            .child(group.count.clone()),
-                    )
-                }))
-                .on_click(move |index, _, cx| {
-                    if let Some(kind) = kinds.get(*index).copied() {
-                        let _ = view.update(cx, |view, cx| view.choose_trim_tab(kind, cx));
-                    }
-                })
-        });
-        section(
-            "usage-trim",
-            heading,
-            description,
-            panel(
-                "usage-trim-panel",
-                v_flex()
-                    .gap_3()
-                    .children(trim.status.as_ref().map(|status| trim_status(status, cx)))
-                    .children(tabs)
-                    .children(shown.map(|group| self.trim_group(group, trim.columns, cx)))
-                    .children(trim.status.is_some().then(|| trim_placeholders(cx))),
-                cx,
-            ),
-            cx,
-        )
-    }
-
-    fn trim_group(
-        &self,
-        group: &TrimGroup,
-        columns: TrimColumns,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let kind = group.kind;
-        let slug = kind.slug();
-        let selecting = kind == TrimGroupKind::Suggested;
-        // The sorted orders were worked out when the page was derived.
-        let rows = match self.trim_sort {
-            Some(TrimSort::EverySession) => group
-                .by_every_session
-                .iter()
-                .map(|&place| &group.rows[place])
-                .collect::<Vec<_>>(),
-            Some(TrimSort::EachUse) => group
-                .by_each_use
-                .iter()
-                .map(|&place| &group.rows[place])
-                .collect(),
-            None => group.rows.iter().collect(),
-        };
-        let show_all = self.trim_show_all.contains(&kind);
-        let shown = if show_all {
-            rows.len()
-        } else {
-            copy::TRIM_ROWS_SHOWN.min(rows.len())
-        };
-        let trend_slot = group
-            .rows
-            .iter()
-            .any(|row| matches!(row.trend, Trend::Bars(_)));
-        let table = Table::new()
-            .small()
-            .accessibility_label(SharedString::from(group.title.clone()))
-            .rounded(theme.radius)
-            .child(TableHeader::new().child(self.trim_header(kind, columns, cx)))
-            .child(
-                TableBody::new().children(rows.iter().take(shown).flat_map(|row| {
-                    let open = self.row_actions.as_ref() == Some(&row.resource_id);
-                    std::iter::once(self.trim_row(row, columns, selecting, trend_slot, cx))
-                        .chain(open.then(|| Self::row_actions_line(row, cx)))
-                })),
-            );
-        let mut content = v_flex()
-            .id(SharedString::from(format!("usage-trim-{slug}")))
+        let bars = v_flex()
+            .id("usage-context-bars")
             .test_support()
-            .role(Role::Group)
-            .aria_label(SharedString::from(group.title.clone()))
             .gap_2()
-            .children(group.description.as_ref().map(|description| {
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(description.clone())
-            }))
-            .when(!group.reasons.is_empty(), |this| {
-                this.child(Self::trim_reasons(slug, &group.reasons, cx))
-            })
-            .child(table);
-        if group.rows.len() > copy::TRIM_ROWS_SHOWN {
-            let view = cx.weak_entity();
-            content = content.child(
-                h_flex().child(
-                    disclosure_button(
-                        SharedString::from(format!("usage-trim-show-all-{slug}")),
-                        if show_all {
-                            SharedString::from(copy::SHOW_FEWER)
-                        } else {
-                            SharedString::from(group.show_all.clone())
-                        },
-                        show_all,
-                        cx,
-                    )
-                    .ml_neg_2p5()
-                    .on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |view, cx| {
-                            view.show_all_in(kind, !show_all, cx);
-                        });
-                    }),
-                ),
+            .children(
+                context
+                    .bars
+                    .iter()
+                    .map(|bar| harness_bar(bar, any_change, any_warning, track_width, cx)),
             );
-        }
-        if selecting && !self.selected.is_empty() {
-            content = content.child(self.selection_bar(cx));
-        }
-        if let Some(showing) = &group.showing {
-            content = content.child(plain_status_line(
-                SharedString::from(format!("usage-trim-showing-{slug}")),
-                showing.clone(),
-                Tone::Neutral,
-                cx,
-            ));
-        }
-        content.into_any_element()
+        section(
+            "usage-context",
+            copy::CONTEXT_HEADING,
+            v_flex().gap_3().child(legend).child(bars),
+        )
     }
 
-    fn trim_reasons(
-        slug: &'static str,
-        reasons: &[String],
+    /// Opens or closes a row's actions on a line under it rather than in a popup so the rows
+    /// and numbers around it stay visible.
+    fn row_menu(
+        &self,
+        id: gpui::ElementId,
+        name: &str,
+        resource_id: &ResourceId,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .id(SharedString::from(format!("usage-trim-reasons-{slug}")))
-            .test_support()
-            .role(Role::List)
-            .aria_label("Why")
-            .gap_1()
-            .children(reasons.iter().enumerate().map(|(index, reason)| {
-                let reason = SharedString::from(reason.clone());
-                div()
-                    .id((slug, index))
-                    .test_support()
-                    .role(Role::ListItem)
-                    .aria_label(reason.clone())
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(reason)
+        let open = self.row_actions.as_ref() == Some(resource_id);
+        let resource_id = resource_id.clone();
+        more_actions_button(id, copy::more_label(name), cx)
+            .small()
+            .aria_expanded(open)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.row_actions = if view.row_actions.as_ref() == Some(&resource_id) {
+                    None
+                } else {
+                    Some(resource_id.clone())
+                };
+                cx.notify();
             }))
     }
 
-    fn trim_header(
-        &self,
-        kind: TrimGroupKind,
-        columns: TrimColumns,
-        cx: &Context<Self>,
-    ) -> TableRow {
-        let theme = cx.theme();
-        let sort_head = |id: &'static str, label: &'static str, sort: TrimSort, width: f32| {
-            let view = cx.weak_entity();
-            let active = self.trim_sort == Some(sort);
-            fixed_head(width)
-                .text_right()
-                .accessibility_label(label)
-                .child(
-                    Button::new(id)
-                        .ghost()
-                        .xsmall()
-                        .label(label)
-                        .when(active, |button| button.icon(IconName::ArrowDown))
-                        .accessibility_label(copy::sort_label(label, active))
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |view, cx| view.sort_trim(sort, cx));
-                        }),
-                )
-        };
-        let mut header = TableRow::new().text_xs().text_color(theme.muted_foreground);
-        if kind == TrimGroupKind::Suggested {
-            let view = cx.weak_entity();
-            header = header.child(
-                fixed_head(TRIM_SELECT_WIDTH).child(
-                    Checkbox::new("usage-trim-select-all")
-                        .small()
-                        .accessibility_label(copy::SELECT_ALL)
-                        .checked(self.all_selected())
-                        .on_click(move |checked, _, cx| {
-                            let checked = *checked;
-                            let _ = view.update(cx, |view, cx| view.select_all(checked, cx));
-                        }),
-                ),
-            );
-        }
-        header = header
-            .child(
-                TableHead::new()
-                    .flex_1()
-                    .min_w_0()
-                    .accessibility_label(copy::NAME_COLUMN)
-                    .child(copy::NAME_COLUMN),
-            )
-            .child(
-                fixed_head(self.type_width())
-                    .accessibility_label(copy::TYPE_COLUMN)
-                    .child(copy::TYPE_COLUMN),
-            );
-        if columns.usage.is_shown() {
-            header = header.child(
-                fixed_head(TRIM_DETAIL_WIDTH)
-                    .accessibility_label(kind.detail_column())
-                    .child(kind.detail_column()),
-            );
-        }
-        if columns.every_session.is_shown() {
-            header = header.child(sort_head(
-                "usage-trim-sort-every-session",
-                copy::EVERY_SESSION_COLUMN,
-                TrimSort::EverySession,
-                TRIM_EVERY_SESSION_WIDTH,
-            ));
-        }
-        header
-            .child(sort_head(
-                "usage-trim-sort-each-use",
-                copy::EACH_USE_COLUMN,
-                TrimSort::EachUse,
-                TRIM_EACH_USE_WIDTH,
-            ))
-            .child(fixed_head(MENU_WIDTH).accessibility_label(copy::ACTIONS_COLUMN))
-    }
-
-    const fn type_width(&self) -> f32 {
-        if self.type_labels {
-            TRIM_TYPE_WIDTH
-        } else {
-            TRIM_TYPE_ICON_WIDTH
-        }
-    }
-
-    fn type_cell(&self, row: &TrimRow, cx: &Context<Self>) -> TableCell {
-        let kind = SharedString::from(row.kind);
-        let labels = self.type_labels;
-        fixed_cell(self.type_width())
-            .accessibility_label(kind.clone())
-            .child(
-                h_flex()
-                    .id(keyed_id(
-                        "usage-trim-type",
-                        row.resource_id.as_str().to_owned(),
-                    ))
-                    .min_w_0()
-                    .gap_1p5()
-                    .items_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Icon::new(resource_kind_icon(row.resource_kind)).size_4())
-                    .map(|cell| {
-                        if labels {
-                            cell.child(div().truncate().child(kind))
-                        } else {
-                            cell.tooltip(move |window, cx| {
-                                Tooltip::new(kind.clone()).build(window, cx)
-                            })
-                        }
-                    }),
-            )
-    }
-
-    fn trim_row(
-        &self,
-        row: &TrimRow,
-        columns: TrimColumns,
-        selecting: bool,
-        trend_slot: bool,
-        cx: &Context<Self>,
-    ) -> TableRow {
-        let theme = cx.theme();
-        let mut line = TableRow::new().min_h(px(TRIM_ROW_HEIGHT));
-        if selecting {
-            let view = cx.weak_entity();
-            let toggle_id = row.resource_id.clone();
-            line = line.child(
-                fixed_cell(TRIM_SELECT_WIDTH).child(
-                    Checkbox::new(keyed_id(
-                        "usage-trim-select",
-                        row.resource_id.as_str().to_owned(),
-                    ))
-                    .small()
-                    .accessibility_label(copy::select_row_label(&row.name))
-                    .checked(self.selected.contains(&row.resource_id))
-                    .on_click(move |checked, _, cx| {
-                        let checked = *checked;
-                        let _ = view.update(cx, |view, cx| {
-                            view.set_selected(&toggle_id, checked, cx);
-                        });
-                    }),
-                ),
-            );
-        }
-        line = line.child(
-            TableCell::new()
-                .flex_1()
-                .min_w_0()
-                .child(Self::trim_name_cell(row, cx)),
-        );
-        line = line.child(self.type_cell(row, cx));
-        if columns.usage.is_shown() {
-            line = line.child(Self::trim_detail_cell(row, trend_slot, cx));
-        }
-        if columns.every_session.is_shown() {
-            line = line.child(
-                fixed_cell(TRIM_EVERY_SESSION_WIDTH)
-                    .text_right()
-                    .accessibility_label(row.listing_label.clone())
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            // An unknown listing size draws no bar, not an empty track.
-                            .when(row.idle_tokens > 0, |cell| {
-                                cell.child(
-                                    h_flex()
-                                        .w(px(TRIM_LISTING_BAR_WIDTH))
-                                        .flex_shrink_0()
-                                        .child(bar(
-                                            row.fraction,
-                                            if row.candidate {
-                                                theme.progress_bar
-                                            } else {
-                                                theme.muted_foreground
-                                            },
-                                            cx,
-                                        )),
-                                )
-                            })
-                            .child(number_cell(row.listing.clone(), TRIM_LISTING_WIDTH)),
-                    ),
-            );
-        }
-        line.child(
-            fixed_cell(TRIM_EACH_USE_WIDTH)
-                .text_right()
-                .text_color(theme.muted_foreground)
-                .accessibility_label(row.each_use_label.clone())
-                .child(row.each_use.clone()),
-        )
-        .child(
-            fixed_cell(MENU_WIDTH)
-                .text_right()
-                .child(self.trim_menu(row, cx)),
-        )
-    }
-
-    fn trim_detail_cell(row: &TrimRow, trend_slot: bool, cx: &Context<Self>) -> TableCell {
-        let theme = cx.theme();
-        fixed_cell(TRIM_DETAIL_WIDTH)
-            .accessibility_label(row.detail_label.clone())
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .gap_2()
-                    .items_center()
-                    .when(trend_slot, |cell| {
-                        cell.child(trend(
-                            keyed_id("usage-trim-trend", row.resource_id.as_str().to_owned()),
-                            row,
-                            cx,
-                        ))
-                    })
-                    .children(row.detail_harness.map(|harness| {
-                        harness_icon_with_size(harness, theme.mode.is_dark(), px(DETAIL_ICON_SIZE))
-                    }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if row.candidate {
-                                theme.foreground
-                            } else {
-                                theme.muted_foreground
-                            })
-                            .child(row.detail.clone()),
-                    ),
-            )
-    }
-
-    fn trim_name_cell(row: &TrimRow, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let evidence = SharedString::from(row.evidence.clone());
-        v_flex()
-            .id(keyed_id(
-                "usage-trim-row",
-                row.resource_id.as_str().to_owned(),
-            ))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(SharedString::from(row.label.clone()))
-            .w_full()
-            .min_w_0()
-            .child(
-                h_flex()
-                    .id(keyed_id(
-                        "usage-trim-detail",
-                        row.resource_id.as_str().to_owned(),
-                    ))
-                    .min_w_0()
-                    .gap_2()
-                    .items_baseline()
-                    .tooltip(move |window, cx| Tooltip::new(evidence.clone()).build(window, cx))
-                    .child(div().min_w_0().ml_neg_2().truncate().child(open_link(
-                        keyed_id("usage-trim-open", row.resource_id.as_str().to_owned()),
-                        &row.name,
-                        &row.resource_id,
-                        None,
-                        cx,
-                    ))),
-            )
-            .children(row.note.as_ref().map(|note| {
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .truncate()
-                    .child(note.clone())
-            }))
-            .into_any_element()
-    }
-
-    /// Opens or closes the row's actions on a line under it rather than in a popup so the rows
-    /// and numbers around it stay visible.
-    fn trim_menu(&self, row: &TrimRow, cx: &Context<Self>) -> impl IntoElement {
-        let open = self.row_actions.as_ref() == Some(&row.resource_id);
-        let resource_id = row.resource_id.clone();
-        more_actions_button(
-            keyed_id("usage-trim-more", row.resource_id.as_str().to_owned()),
-            copy::more_label(&row.name),
-            cx,
-        )
-        .small()
-        .aria_expanded(open)
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.row_actions = if view.row_actions.as_ref() == Some(&resource_id) {
-                None
-            } else {
-                Some(resource_id.clone())
-            };
-            cx.notify();
-        }))
-    }
-
-    fn row_actions_line(row: &TrimRow, cx: &Context<Self>) -> TableRow {
+    /// A row's actions, on a line under it while its menu is open. Keep sits on the row itself.
+    fn load_row_actions(row: &LoadRow, cx: &Context<Self>) -> AnyElement {
         let resource_id = row.resource_id.clone();
         let name = row.name.clone();
-        let only = BTreeSet::from([resource_id.clone()]);
         let key = resource_id.as_str().to_owned();
         let action = |id: &'static str, label: &str, a11y: String, role: ButtonRole| {
             app_button(keyed_id(id, key.clone()), role)
@@ -740,19 +303,6 @@ impl UsageView {
                 .label(label.to_owned())
                 .accessibility_label(a11y)
         };
-        let keep = row.candidate.then(|| {
-            let only = only.clone();
-            action(
-                "usage-row-keep",
-                copy::KEEP,
-                format!("Keep {name}"),
-                ButtonRole::Neutral,
-            )
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.row_actions = None;
-                view.keep(&only, window, cx);
-            }))
-        });
         let edit = {
             let resource_id = resource_id.clone();
             action(
@@ -767,6 +317,7 @@ impl UsageView {
             }))
         };
         let open = {
+            let resource_id = resource_id.clone();
             action(
                 "usage-row-open",
                 copy::OPEN_IN_LIBRARY,
@@ -779,7 +330,7 @@ impl UsageView {
             }))
         };
         let turn_off = row.turn_off.map(|label| {
-            let resource_id = row.resource_id.clone();
+            let resource_id = resource_id.clone();
             let turn_on = row.off;
             action(
                 "usage-row-turn-off",
@@ -792,6 +343,7 @@ impl UsageView {
                 view.turn_off(&resource_id, turn_on, cx);
             }))
         });
+        let only = BTreeSet::from([resource_id]);
         let delete = action(
             "usage-row-delete",
             copy::DELETE,
@@ -802,27 +354,18 @@ impl UsageView {
             view.row_actions = None;
             view.delete(&only, cx);
         }));
-        TableRow::new().child(
-            TableCell::new().w_full().child(
-                Toolbar::new(keyed_id(
-                    "usage-row-actions",
-                    row.resource_id.as_str().to_owned(),
-                ))
-                .flex()
-                .flex_row()
-                .items_center()
-                .aria_label(SharedString::from(format!("Actions for {name}")))
-                .w_full()
-                .py_1()
-                .gap_2()
-                .justify_end()
-                .children(keep)
-                .child(edit)
-                .child(open)
-                .children(turn_off)
-                .child(delete),
-            ),
-        )
+        div()
+            .w_full()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                actions_toolbar(keyed_id("usage-row-actions", key.clone()), &name)
+                    .child(edit)
+                    .child(open)
+                    .children(turn_off)
+                    .child(delete),
+            )
+            .into_any_element()
     }
 
     fn selection_bar(&self, cx: &Context<Self>) -> AnyElement {
@@ -838,25 +381,31 @@ impl UsageView {
             .flex_row()
             .items_center()
             .aria_label(summary.clone())
+            .flex_none()
             .w_full()
-            .pt_3()
+            .px(px(PAGE_GUTTER))
+            .py_3()
             .border_t_1()
             .border_color(cx.theme().border)
+            .bg(cx.theme().colors.list)
             .gap_2()
             .items_center()
             .child(div().flex_1().min_w_0().text_sm().child(summary))
-            .child(
-                app_button("usage-selection-keep", ButtonRole::Neutral)
-                    .small()
-                    .label(copy::KEEP)
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        let _ = keep_view.update(cx, |view, cx| {
-                            let selected = view.selected.clone();
-                            view.keep(&selected, window, cx);
-                        });
-                    }),
-            )
+            // Only a suggestion can be kept.
+            .when(self.selection_is_suggestions(), |bar| {
+                bar.child(
+                    app_button("usage-selection-keep", ButtonRole::Neutral)
+                        .small()
+                        .label(copy::KEEP)
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            let _ = keep_view.update(cx, |view, cx| {
+                                let selected = view.selected.clone();
+                                view.keep(&selected, window, cx);
+                            });
+                        }),
+                )
+            })
             .child(
                 app_button("usage-selection-delete", ButtonRole::Destructive)
                     .small()
@@ -872,192 +421,598 @@ impl UsageView {
             .into_any_element()
     }
 
-    fn instructions_panel(rows: &[InstructionRow], cx: &Context<Self>) -> AnyElement {
-        let header = h_flex()
-            .id("usage-instructions-header")
-            .w_full()
-            .gap_3()
-            .items_center()
+    fn instructions(&self, rows: &[InstructionRow], cx: &Context<Self>) -> AnyElement {
+        let header = TableRow::new()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .whitespace_nowrap()
-            .child(div().w(px(INSTRUCTION_NAME_WIDTH)).flex_shrink_0())
-            .child(div().flex_1().child(copy::LENGTH_COLUMN))
-            .child(number_cell(copy::EVERY_SESSION_COLUMN, INSTRUCTION_TOKENS_WIDTH).text_xs())
-            .child(div().w(px(EDIT_WIDTH)).flex_shrink_0());
-        panel(
-            "usage-instructions-panel",
-            v_flex().gap_1().child(header).children(
-                rows.iter()
-                    .enumerate()
-                    .map(|(index, row)| Self::instruction_row(index, row, cx)),
+            .child(
+                TableHead::new()
+                    .flex_1()
+                    .min_w(px(NAME_MIN_WIDTH))
+                    .accessibility_label(copy::NAME_COLUMN)
+                    .child(copy::NAME_COLUMN),
+            )
+            .when(self.width == WindowWidth::Regular, |header| {
+                header.child(
+                    narrowing_head(INSTRUCTION_HARNESSES_WIDTH)
+                        .accessibility_label(copy::HARNESSES_COLUMN)
+                        .child(div().truncate().child(copy::HARNESSES_COLUMN)),
+                )
+            })
+            .child(
+                fixed_head(INSTRUCTION_LINES_WIDTH)
+                    .accessibility_label(copy::LINES_COLUMN)
+                    .child(copy::LINES_COLUMN),
+            )
+            .child(
+                fixed_head(EVERY_SESSION_WIDTH)
+                    .text_right()
+                    .accessibility_label(copy::EVERY_SESSION_COLUMN)
+                    .child(copy::EVERY_SESSION_COLUMN),
+            )
+            .child(fixed_head(MENU_WIDTH).accessibility_label(copy::ACTIONS_COLUMN));
+        section(
+            "usage-instructions",
+            copy::INSTRUCTIONS,
+            flat(
+                Table::new()
+                    .small()
+                    .accessibility_label(copy::INSTRUCTIONS)
+                    .bg(gpui::transparent_black())
+                    .child(
+                        TableHeader::new()
+                            .bg(gpui::transparent_black())
+                            .child(header),
+                    )
+                    .child(TableBody::new().children(rows.iter().enumerate().flat_map(
+                        |(index, row)| {
+                            let open = self.row_actions.as_ref() == Some(&row.resource_id);
+                            std::iter::once(self.instruction_row(index, row, cx))
+                                .chain(open.then(|| Self::instruction_actions(index, row, cx)))
+                        },
+                    ))),
             ),
-            cx,
         )
     }
 
-    fn instruction_row(index: usize, row: &InstructionRow, cx: &Context<Self>) -> AnyElement {
+    fn instruction_row(&self, index: usize, row: &InstructionRow, cx: &Context<Self>) -> TableRow {
         let theme = cx.theme();
-        let view = cx.weak_entity();
-        let resource_id = row.resource_id.clone();
-        let over = row.lines.is_some_and(|lines| lines.over);
-        h_flex()
-            .id(("usage-instructions-row", index))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(SharedString::from(row.label.clone()))
-            .w_full()
-            .min_h(px(TRIM_ROW_HEIGHT))
-            .gap_3()
-            .items_center()
+        TableRow::new()
+            .min_h(px(INSTRUCTION_ROW_HEIGHT))
             .child(
-                h_flex()
-                    .w(px(INSTRUCTION_NAME_WIDTH))
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .gap_2()
-                    .items_baseline()
-                    .child(div().flex_shrink_0().ml_neg_2().child(open_link(
-                        ("usage-instructions-open", index).into(),
-                        &row.name,
-                        &row.resource_id,
-                        Some(row.evidence.as_str()),
-                        cx,
-                    )))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(row.harnesses.clone()),
-                    ),
+                TableCell::new().flex_1().min_w(px(NAME_MIN_WIDTH)).child(
+                    div()
+                        .id(("usage-instructions-row", index))
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(SharedString::from(row.label.clone()))
+                        .min_w_0()
+                        .ml_neg_2()
+                        .truncate()
+                        .child(open_link(
+                            ("usage-instructions-open", index).into(),
+                            &row.name,
+                            &row.resource_id,
+                            Some(row.evidence.as_str()),
+                            cx,
+                        )),
+                ),
             )
-            // An unknown length keeps the slot, so the costs still line up.
-            .child(row.lines.map_or_else(
-                || div().flex_1().into_any_element(),
-                |lines| {
-                    bar(
-                        lines.fraction,
-                        if lines.over {
-                            theme.warning
-                        } else {
-                            theme.muted_foreground.opacity(NEUTRAL_BAR_OPACITY)
-                        },
-                        cx,
-                    )
-                    .into_any_element()
-                },
-            ))
+            .when(self.width == WindowWidth::Regular, |line| {
+                line.child(
+                    narrowing_cell(INSTRUCTION_HARNESSES_WIDTH)
+                        .text_color(theme.muted_foreground)
+                        .child(div().min_w_0().truncate().child(row.harnesses.clone())),
+                )
+            })
             .child(
-                div()
-                    .w(px(INSTRUCTION_LENGTH_WIDTH))
-                    .flex_shrink_0()
-                    .text_right()
-                    .text_xs()
-                    .whitespace_nowrap()
-                    .text_color(if over {
+                fixed_cell(INSTRUCTION_LINES_WIDTH)
+                    .text_color(if row.over {
                         theme.warning
                     } else {
                         theme.muted_foreground
                     })
                     .children(row.length.clone()),
             )
-            .child(number_cell(row.tokens.clone(), INSTRUCTION_TOKENS_WIDTH))
             .child(
-                app_button(
-                    SharedString::from(format!("usage-instructions-edit-{index}")),
-                    ButtonRole::Neutral,
+                fixed_cell(EVERY_SESSION_WIDTH)
+                    .text_right()
+                    .child(row.tokens.clone()),
+            )
+            .child(fixed_cell(MENU_WIDTH).text_right().child(self.row_menu(
+                ("usage-instructions-more", index).into(),
+                &row.name,
+                &row.resource_id,
+                cx,
+            )))
+    }
+
+    fn instruction_actions(index: usize, row: &InstructionRow, cx: &Context<Self>) -> TableRow {
+        let name = &row.name;
+        let edit = {
+            let resource_id = row.resource_id.clone();
+            app_button(
+                SharedString::from(format!("usage-instructions-edit-{index}")),
+                ButtonRole::Neutral,
+            )
+            .small()
+            .label(copy::EDIT)
+            .accessibility_label(copy::edit_label(name))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.row_actions = None;
+                cx.emit(UsageViewEvent::EditResource(resource_id.clone()));
+            }))
+        };
+        let open = {
+            let resource_id = row.resource_id.clone();
+            app_button(
+                SharedString::from(format!("usage-instructions-open-in-library-{index}")),
+                ButtonRole::Neutral,
+            )
+            .small()
+            .label(copy::OPEN_IN_LIBRARY)
+            .accessibility_label(format!("Open {name} in Library"))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.row_actions = None;
+                cx.emit(UsageViewEvent::OpenResource(resource_id.clone()));
+            }))
+        };
+        actions_line(
+            actions_toolbar(("usage-instructions-actions", index).into(), name)
+                .child(edit)
+                .child(open),
+        )
+    }
+
+    /// Everything that loads: what deleting the suggestions frees, or why there are none, then
+    /// every row in its group.
+    fn loads(&self, loads: &LoadsSection, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let intro = loads.intro.as_ref().map(|intro| match intro {
+            LoadsIntro::Reading => Skeleton::new()
+                .secondary()
+                .w_full()
+                .h(px(CLEANUP_SUMMARY_HEIGHT))
+                .rounded(theme.radius_lg)
+                .into_any_element(),
+            LoadsIntro::Note { text, all_used } => h_flex()
+                .id("usage-loads-note")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(SharedString::from(text.clone()))
+                .gap_2()
+                .items_center()
+                .text_color(theme.muted_foreground)
+                .child(if *all_used {
+                    Icon::new(IconName::Check)
+                        .size_4()
+                        .text_color(theme.success)
+                } else {
+                    Icon::new(IconName::Info).size_4()
+                })
+                .child(div().min_w_0().child(text.clone()))
+                .into_any_element(),
+            LoadsIntro::Suggestions(summary) => self.cleanup_summary(summary, cx),
+        });
+        // Rows keep a Keep slot only in a list that has suggestions to keep.
+        let keeps = loads.groups.iter().any(|group| group.kind.is_suggestion());
+        section(
+            "usage-loads",
+            copy::EVERYTHING_HEADING,
+            v_flex().gap_6().children(intro).children(
+                loads
+                    .groups
+                    .iter()
+                    .map(|group| self.load_group(group, keeps, cx)),
+            ),
+        )
+    }
+
+    /// What deleting every suggestion frees, as a number and a before-and-after bar, and the
+    /// one action that starts it: select them all to look over.
+    fn cleanup_summary(&self, summary: &CleanupSummary, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let fill = theme.chart_1;
+        let view = cx.weak_entity();
+        let headline = summary.amount.as_ref().map_or_else(
+            || {
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(summary.subject.clone())
+                    .into_any_element()
+            },
+            |amount| {
+                v_flex()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .items_baseline()
+                            .gap_x_2()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(amount.frees.clone()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_color(theme.muted_foreground)
+                                    .child(amount.rest.clone()),
+                            ),
+                    )
+                    .child(
+                        // What stays solid, what deleting frees faint: the bar is all that loads now.
+                        div()
+                            .w_full()
+                            .h(px(CLEANUP_BAR_HEIGHT))
+                            .rounded_full()
+                            .bg(fill.opacity(SUGGESTED_FILL_OPACITY))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(amount.kept_fraction))
+                                    .rounded_full()
+                                    .bg(fill),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .gap_4()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(amount.before.clone())
+                            .child(amount.after.clone()),
+                    )
+                    .into_any_element()
+            },
+        );
+        h_flex()
+            .id("usage-cleanup-summary")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(summary.label.clone()))
+            .w_full()
+            .items_center()
+            .gap_6()
+            .p_5()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.colors.list)
+            .child(div().flex_1().min_w_0().child(headline))
+            // Once anything is selected the selection bar at the bottom carries the actions.
+            .when(self.selected.is_empty(), |card| {
+                card.child(
+                    app_button("usage-cleanup-review", ButtonRole::Primary)
+                        .label(summary.review.clone())
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |view, cx| view.select_all(true, cx));
+                        }),
                 )
-                .small()
-                .label(copy::EDIT)
-                .accessibility_label(copy::edit_label(&row.name))
-                .on_click(move |_, _, cx| {
-                    let event = UsageViewEvent::EditResource(resource_id.clone());
-                    let _ = view.update(cx, |_, cx| cx.emit(event));
-                }),
+            })
+            .into_any_element()
+    }
+
+    fn load_group(&self, group: &LoadGroup, keeps: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let kind = group.kind;
+        let slug = kind.slug();
+        let show_all = self.show_all.contains(&kind);
+        let shown = if show_all {
+            group.rows.len()
+        } else {
+            copy::ROWS_SHOWN.min(group.rows.len())
+        };
+        let more_view = cx.weak_entity();
+        v_flex()
+            .id(SharedString::from(format!("usage-group-{slug}")))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(group.title.clone()))
+            .child(self.group_header(group, cx))
+            .children(group.explainer.as_ref().map(|explainer| {
+                div()
+                    .id(SharedString::from(format!("usage-group-explainer-{slug}")))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(SharedString::from(explainer.clone()))
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(explainer.clone())
+            }))
+            .children(group.rows.iter().take(shown).flat_map(|row| {
+                let open = self.row_actions.as_ref() == Some(&row.resource_id);
+                let keep = if kind.is_suggestion() {
+                    KeepSlot::Button
+                } else if keeps {
+                    KeepSlot::Empty
+                } else {
+                    KeepSlot::None
+                };
+                std::iter::once(self.load_row(row, keep, cx))
+                    .chain(open.then(|| Self::load_row_actions(row, cx)))
+            }))
+            .when(group.rows.len() > copy::ROWS_SHOWN, |content| {
+                content.child(
+                    h_flex().pt_2().child(
+                        disclosure_button(
+                            SharedString::from(format!("usage-group-show-all-{slug}")),
+                            if show_all {
+                                SharedString::from(copy::SHOW_FEWER)
+                            } else {
+                                SharedString::from(copy::show_more_label(
+                                    group.rows.len() - copy::ROWS_SHOWN,
+                                ))
+                            },
+                            show_all,
+                            cx,
+                        )
+                        .ml_neg_2p5()
+                        .on_click(move |_, _, cx| {
+                            let _ = more_view.update(cx, |view, cx| {
+                                view.show_all_in(kind, !show_all, cx);
+                            });
+                        }),
+                    ),
+                )
+            })
+            // Past what the engine sent, said rather than offered, once every row it sent shows.
+            .children(
+                group
+                    .capped
+                    .as_ref()
+                    .filter(|_| shown == group.rows.len())
+                    .map(|capped| {
+                        div()
+                            .id(SharedString::from(format!("usage-group-capped-{slug}")))
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(SharedString::from(capped.clone()))
+                            .pt_2()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(capped.clone())
+                    }),
             )
             .into_any_element()
     }
 
-    fn content(&self, page: &UsagePage, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// A group's checkbox, which selects or clears its rows, its heading and count, and what
+    /// its rows all share.
+    fn group_header(&self, group: &LoadGroup, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let ids = group
+            .rows
+            .iter()
+            .map(|row| row.resource_id.clone())
+            .collect::<Vec<_>>();
+        let all_selected = !ids.is_empty() && ids.iter().all(|id| self.selected.contains(id));
+        let select_view = cx.weak_entity();
+        h_flex()
+            .gap_3()
+            .items_center()
+            .pb_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Checkbox::new(SharedString::from(format!(
+                    "usage-group-select-{}",
+                    group.kind.slug()
+                )))
+                .small()
+                .accessibility_label(copy::select_group_label(&group.title))
+                .checked(all_selected)
+                .on_click(move |checked, _, cx| {
+                    let checked = *checked;
+                    let ids = ids.clone();
+                    let _ = select_view.update(cx, |view, cx| {
+                        view.select_rows(ids, checked, cx);
+                    });
+                }),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(group.heading)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(theme.muted_foreground)
+                            .child(group.count.clone()),
+                    ),
+            )
+            .children(group.note.as_ref().map(|note| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(format!("· {note}")))
+            }))
+    }
+
+    /// A suggestion's Keep, or the empty slot that keeps a list with suggestions lined up.
+    fn keep_slot(row: &LoadRow, keep: KeepSlot, cx: &Context<Self>) -> Option<AnyElement> {
+        if keep == KeepSlot::None {
+            return None;
+        }
+        let keep_id = BTreeSet::from([row.resource_id.clone()]);
+        Some(
+            div()
+                .w(px(KEEP_WIDTH))
+                .flex_shrink_0()
+                .flex()
+                .justify_end()
+                .when(keep == KeepSlot::Button, |slot| {
+                    slot.child(
+                        Button::new(keyed_id(
+                            "usage-row-keep",
+                            row.resource_id.as_str().to_owned(),
+                        ))
+                        .ghost()
+                        .small()
+                        .label(copy::KEEP)
+                        .accessibility_label(format!("Keep {}", row.name))
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.keep(&keep_id, window, cx);
+                            },
+                        )),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// One row, alike in every group: select it, open it by its name, see what it adds to every
+    /// session, keep it when it's a suggestion, or open its other actions.
+    fn load_row(&self, row: &LoadRow, keep: KeepSlot, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let key = row.resource_id.as_str().to_owned();
+        let toggle_view = cx.weak_entity();
+        let toggle_id = row.resource_id.clone();
+        h_flex()
+            .id(keyed_id("usage-row", key.clone()))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(row.label.clone()))
+            .w_full()
+            .min_h(px(LOAD_ROW_HEIGHT))
+            .gap_3()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Checkbox::new(keyed_id("usage-row-select", key.clone()))
+                    .small()
+                    .accessibility_label(copy::select_row_label(&row.name))
+                    .checked(self.selected.contains(&row.resource_id))
+                    .on_click(move |checked, _, cx| {
+                        let checked = *checked;
+                        let _ = toggle_view.update(cx, |view, cx| {
+                            view.set_selected(&toggle_id, checked, cx);
+                        });
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    // The name keeps its width; the kind and reason give way first.
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w_full()
+                            .ml_neg_2()
+                            .truncate()
+                            .child(open_link(
+                                keyed_id("usage-row-name", key.clone()),
+                                &row.name,
+                                &row.resource_id,
+                                Some(row.evidence.as_str()),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(row.detail.clone()),
+                    ),
+            )
+            .when(self.width == WindowWidth::Regular, |line| {
+                line.child(
+                    div()
+                        .w(px(LOAD_BAR_WIDTH))
+                        .flex_shrink_0()
+                        .h(px(BAR_HEIGHT))
+                        .rounded_full()
+                        .bg(theme.muted)
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(row.fraction))
+                                .rounded_full()
+                                .bg(theme.chart_1),
+                        ),
+                )
+            })
+            .child(number_cell(row.cost.clone(), LOAD_COST_WIDTH))
+            .children(Self::keep_slot(row, keep, cx))
+            .child(
+                div()
+                    .w(px(MENU_WIDTH))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .child(self.row_menu(
+                        keyed_id("usage-row-more", key),
+                        &row.name,
+                        &row.resource_id,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn content(&self, page: &UsagePage, track_width: f32, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut content = Vec::new();
-        if let Some(notice) = page.notice {
-            content.push(notice_alert(notice, cx));
+        if let Some(context) = &page.context {
+            content.push(Self::context(context, track_width, cx));
         }
-        if page.headline.is_some() || page.context.is_some() {
-            content.push(Self::context(
-                page.headline.as_ref(),
-                page.context.as_ref(),
-                cx,
-            ));
-        }
-        if let Some(trim) = &page.trim {
-            content.push(self.trim(trim, page.notice == Some(UsageNotice::Unavailable), cx));
+        if let Some(loads) = &page.loads {
+            content.push(self.loads(loads, cx));
         }
         if !page.instructions.is_empty() {
-            content.push(section(
-                "usage-instructions",
-                copy::INSTRUCTIONS,
-                copy::INSTRUCTIONS_DESCRIPTION,
-                Self::instructions_panel(&page.instructions, cx),
-                cx,
-            ));
-        }
-        if let Some(footnote) = &page.footnote {
-            content.push(
-                div()
-                    .id("usage-footnote")
-                    .test_support()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(footnote.clone())
-                    .into_any_element(),
-            );
+            content.push(self.instructions(&page.instructions, cx));
         }
         content
     }
 
     fn loading(cx: &Context<Self>) -> Vec<AnyElement> {
-        let rows = panel(
-            "usage-trim-skeleton",
-            v_flex().gap_4().children((0..SKELETON_ROWS).map(|_| {
-                h_flex()
-                    .gap_4()
-                    .items_center()
-                    .child(Skeleton::new().w(px(ROW_NAME_WIDTH)).h_4())
-                    .child(Skeleton::new().secondary().flex_1().h(px(BAR_HEIGHT)))
-                    .child(Skeleton::new().w(px(ROW_TOKENS_WIDTH)).h_4())
-            })),
-            cx,
-        );
         vec![
             v_flex()
                 .id("usage-loading")
                 .test_support()
                 .role(Role::Status)
                 .aria_label(copy::LOADING)
-                .gap_6()
+                .gap_8()
                 .child(
                     v_flex()
                         .gap_3()
-                        .child(Skeleton::new().w(px(420.)).h_6())
-                        .child(Skeleton::new().secondary().w(px(320.)).h_4())
-                        .child(panel(
-                            "usage-context-skeleton",
+                        .child(Skeleton::new().w(px(180.)).h_5())
+                        .children((0..SKELETON_ROWS).map(|_| {
                             Skeleton::new()
                                 .secondary()
                                 .w_full()
-                                .h(px(CONTEXT_BAR_HEIGHT)),
-                            cx,
-                        )),
+                                .h(px(CONTEXT_BAR_HEIGHT))
+                        })),
                 )
                 .child(
                     v_flex()
-                        .id("usage-trim")
+                        .id("usage-loads-skeleton")
                         .gap_3()
-                        .child(Skeleton::new().w(px(160.)).h_4())
-                        .child(rows),
+                        .child(Skeleton::new().w(px(160.)).h_5())
+                        .children((0..SKELETON_ROWS).map(|_| {
+                            Skeleton::new()
+                                .secondary()
+                                .w_full()
+                                .h(px(LOAD_ROW_HEIGHT))
+                                .rounded(cx.theme().radius)
+                        })),
                 )
                 .into_any_element(),
         ]
@@ -1081,10 +1036,20 @@ impl UsageView {
 
 impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.type_labels = window.viewport_size().width >= px(TYPE_LABELS_MIN_WINDOW_WIDTH);
+        self.width = if window.viewport_size().width < px(NARROW_WINDOW_WIDTH) {
+            WindowWidth::Narrow
+        } else {
+            WindowWidth::Regular
+        };
         let page = self.page(cx);
+        // How wide a bar of the largest harness draws, at least: the window less the sidebar
+        // (as if shown), the gutters, and the row's name and total. It decides which stretches
+        // are wide enough to print their count.
+        let track_width = f32::from(window.viewport_size().width)
+            - f32::from(SIDEBAR_MEASUREMENTS.width(false))
+            - CHART_ROW_BESIDE_BAR;
         let body: Vec<AnyElement> = if let Some(page) = &page {
-            self.content(page, cx)
+            self.content(page, track_width, cx)
         } else if let Some(error) = self.read.error().cloned() {
             Self::failed(&error, cx)
         } else {
@@ -1095,6 +1060,10 @@ impl Render for UsageView {
             page.as_deref(),
             self.read.shown().is_some(),
         );
+        let reading = page
+            .as_deref()
+            .and_then(|page| page.loads.as_ref())
+            .and_then(|loads| loads.status.as_deref());
         v_flex()
             .id("usage-route")
             .test_support()
@@ -1103,6 +1072,12 @@ impl Render for UsageView {
             .size_full()
             .text_sm()
             .bg(cx.theme().background)
+            .child(self.toolbar(period_control, reading, cx))
+            .children(
+                page.as_deref()
+                    .and_then(|page| page.notice.as_ref())
+                    .map(|notice| Self::notice_line(*notice, cx)),
+            )
             .child(
                 v_flex()
                     .flex_1()
@@ -1121,117 +1096,68 @@ impl Render for UsageView {
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .max_w(px(PAGE_MAX_WIDTH))
-                                    .mx_auto()
-                                    .px(px(tokens::PAGE_GUTTER))
+                                    .px(px(PAGE_GUTTER))
                                     .py_6()
-                                    .gap_6()
-                                    .child(self.header(period_control, cx))
+                                    .gap_8()
                                     .children(body),
                             ),
                     )
                     .vertical_scrollbar(&self.scroll),
             )
+            // Pinned under the page, so the selection's actions stay in reach wherever it scrolls.
+            .when(!self.selected.is_empty(), |route| {
+                route.child(self.selection_bar(cx))
+            })
     }
 }
 
-/// A level 2 section of the page: its heading and description over its panel.
+/// A level 2 section of the page: its heading over its content.
 fn section(
     id: &'static str,
-    title: &'static str,
-    description: impl Into<SharedString>,
-    panel: AnyElement,
-    cx: &App,
+    title: impl Into<SharedString>,
+    content: impl IntoElement,
 ) -> AnyElement {
+    let title = title.into();
     v_flex()
         .id(id)
         .test_support()
         .role(Role::Group)
-        .aria_label(title)
+        .aria_label(title.clone())
         .gap_3()
         .child(
-            v_flex()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    heading(SharedString::from(format!("{id}-heading")), title, 2)
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(description.into()),
-                ),
+            heading(SharedString::from(format!("{id}-heading")), title, 2)
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(panel)
+        .child(content)
         .into_any_element()
 }
 
-fn panel(id: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
-    // Observed by its id; full width, as the `GroupBox` is, so it sits where the box did.
+/// A table drawn on the page, pulled out by its cells' padding so its text lines up with the
+/// heading above it.
+fn flat(table: impl IntoElement) -> AnyElement {
     div()
-        .id(id)
-        .test_support()
+        .mx(px(-TABLE_CELL_INSET))
+        .child(table)
+        .into_any_element()
+}
+
+/// A row's actions, named for the row they act on.
+fn actions_toolbar(id: gpui::ElementId, name: &str) -> Toolbar {
+    Toolbar::new(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .aria_label(SharedString::from(format!("Actions for {name}")))
         .w_full()
-        .child(
-            GroupBox::new()
-                .fill()
-                .content_style(tokens::panel_content_style(cx.theme()))
-                .child(content),
-        )
-        .into_any_element()
+        .py_1()
+        .gap_2()
+        .justify_end()
 }
 
-/// While session history is read, faint rows where the groups still to come will appear, so the
-/// table doesn't jump when they do. Decorative: the status line says the same in words.
-fn trim_placeholders(cx: &App) -> AnyElement {
-    v_flex()
-        .id("usage-trim-placeholders")
-        .test_support()
-        .gap_2()
-        .children((0..TRIM_PLACEHOLDER_BANDS).map(|_| {
-            Skeleton::new()
-                .secondary()
-                .w_full()
-                .h(px(TRIM_ROW_HEIGHT))
-                .rounded(cx.theme().radius)
-        }))
-        .into_any_element()
-}
-
-fn trim_status(status: &str, cx: &App) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    h_flex()
-        .id("usage-trim-status")
-        .test_support()
-        .role(Role::Status)
-        .aria_label(SharedString::from(status.to_owned()))
-        .child(announce("usage-trim-status", status.to_owned()))
-        .px_2()
-        .pb_2()
-        .gap_2()
-        .items_start()
-        .text_sm()
-        .text_color(muted)
-        // As tall as one line of text_sm, so the spinner centres on the first line.
-        .child(
-            h_flex()
-                .flex_none()
-                .h_5()
-                .child(Spinner::new().small().color(muted)),
-        )
-        // Shrinkable, so a long status wraps inside the panel instead of running past it.
-        .child(
-            div()
-                .id("usage-trim-status-text")
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .child(status.to_owned()),
-        )
-        .into_any_element()
+/// The line under a row while its menu is open.
+fn actions_line(actions: Toolbar) -> TableRow {
+    TableRow::new().child(TableCell::new().w_full().child(actions))
 }
 
 /// A table head of a fixed `width`. Table cells shrink by default, so a fixed column would
@@ -1242,6 +1168,16 @@ fn fixed_head(width: f32) -> TableHead {
 
 fn fixed_cell(width: f32) -> TableCell {
     TableCell::new().w(px(width)).flex_shrink_0().min_w_0()
+}
+
+/// The words column: `width` while there's room, narrower (its text truncating) before the
+/// name column would go under its minimum.
+fn narrowing_head(width: f32) -> TableHead {
+    TableHead::new().w(px(width)).min_w_0()
+}
+
+fn narrowing_cell(width: f32) -> TableCell {
+    TableCell::new().w(px(width)).min_w_0()
 }
 
 fn number_cell(text: impl Into<SharedString>, width: f32) -> gpui::Div {
@@ -1296,52 +1232,6 @@ fn context_change(slug: &str, change: &ContextChange, cx: &App) -> impl IntoElem
         .child(change.label.clone())
 }
 
-fn trend(id: gpui::ElementId, row: &TrimRow, cx: &App) -> impl IntoElement {
-    let fill = cx.theme().muted_foreground;
-    let label = row.trend_label.clone().map(SharedString::from);
-    h_flex()
-        .id(id)
-        .flex_shrink_0()
-        .w(px(TREND_WIDTH))
-        .h(px(TREND_HEIGHT))
-        .gap(px(TREND_GAP))
-        .items_end()
-        .when_some(label, |slot, label| {
-            slot.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-        })
-        .children(match &row.trend {
-            Trend::Bars(bars) => bars
-                .iter()
-                .map(|height| {
-                    div()
-                        .w(px(TREND_BAR_WIDTH))
-                        .h(if *height > 0. {
-                            relative(height.max(0.15))
-                        } else {
-                            px(2.).into()
-                        })
-                        .rounded_xs()
-                        .bg(if *height > 0. {
-                            fill
-                        } else {
-                            fill.opacity(0.35)
-                        })
-                })
-                .collect::<Vec<_>>(),
-            Trend::None => Vec::new(),
-        })
-}
-
-fn bar(fraction: f32, fill: Hsla, cx: &App) -> impl IntoElement {
-    div()
-        .flex_1()
-        .min_w(px(40.))
-        .h(px(BAR_HEIGHT))
-        .rounded_full()
-        .bg(cx.theme().muted)
-        .child(div().h_full().w(relative(fraction)).rounded_full().bg(fill))
-}
-
 fn part_fill(part: usize, cx: &App) -> Hsla {
     let theme = cx.theme();
     [theme.chart_2, theme.chart_1, theme.chart_3]
@@ -1362,26 +1252,48 @@ fn swatch(part: usize, suggested: bool, cx: &App) -> gpui::Div {
     }
 }
 
-fn harness_bar(bar: &HarnessBar, any_change: bool, cx: &App) -> AnyElement {
+fn harness_bar(
+    bar: &HarnessBar,
+    any_change: bool,
+    any_warning: bool,
+    track_width: f32,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
-    let slug = bar.harness.wire_value();
+    let slug = bar
+        .harnesses
+        .first()
+        .map_or("harness", |harness| harness.wire_value());
+    let name = SharedString::from(bar.name.clone());
+    let bar_width = track_width * bar.fraction;
     h_flex()
         .id(SharedString::from(format!("usage-context-bar-{slug}")))
         .test_support()
         .role(Role::Group)
         .aria_label(SharedString::from(bar.label.clone()))
         .w_full()
-        .gap_3()
+        .gap(px(HARNESS_ROW_GAP))
         .items_center()
         .child(
             h_flex()
+                .id(SharedString::from(format!("usage-context-name-{slug}")))
                 .w(px(HARNESS_NAME_WIDTH))
                 .flex_shrink_0()
                 .min_w_0()
                 .gap_2()
                 .items_center()
-                .child(harness_icon(bar.harness, theme.mode.is_dark()))
-                .child(div().truncate().child(bar.name)),
+                .tooltip({
+                    let name = name.clone();
+                    move |window, cx| Tooltip::new(name.clone()).build(window, cx)
+                })
+                .child(
+                    h_flex().flex_none().gap_0p5().children(
+                        bar.harnesses
+                            .iter()
+                            .map(|harness| harness_icon(*harness, theme.mode.is_dark())),
+                    ),
+                )
+                .child(div().min_w_0().truncate().child(name)),
         )
         .child(
             div().flex_1().min_w_0().child(
@@ -1389,33 +1301,55 @@ fn harness_bar(bar: &HarnessBar, any_change: bool, cx: &App) -> AnyElement {
                     .w(relative(bar.fraction))
                     .h(px(CONTEXT_BAR_HEIGHT))
                     .gap(px(SEGMENT_GAP))
-                    .children(
-                        bar.segments
-                            .iter()
-                            .enumerate()
-                            .map(|(index, segment)| segment_element(slug, index, segment, cx)),
-                    ),
+                    .children(bar.segments.iter().enumerate().map(|(index, segment)| {
+                        segment_element(slug, index, segment, bar_width, cx)
+                    })),
             ),
         )
+        .when(any_warning, |row| {
+            row.child(
+                div()
+                    .w(px(HARNESS_WARNING_WIDTH))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_right()
+                    .text_color(theme.warning)
+                    .truncate()
+                    .children(bar.warning.clone()),
+            )
+        })
         .child(number_cell(bar.total.clone(), HARNESS_TOTAL_WIDTH))
-        .children(any_change.then(|| {
-            div()
-                .w(px(HARNESS_CHANGE_WIDTH))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .children(
-                    bar.change
-                        .as_ref()
-                        .map(|change| context_change(slug, change, cx)),
-                )
-        }))
+        .when(any_change, |row| {
+            row.child(
+                div()
+                    .w(px(HARNESS_CHANGE_WIDTH))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .children(
+                        bar.change
+                            .as_ref()
+                            .map(|change| context_change(slug, change, cx)),
+                    ),
+            )
+        })
         .into_any_element()
 }
 
-fn segment_element(slug: &str, index: usize, segment: &BarSegment, cx: &App) -> impl IntoElement {
+/// One stretch of a bar; it prints its count only when the count fits, never clipped.
+fn segment_element(
+    slug: &str,
+    index: usize,
+    segment: &BarSegment,
+    bar_width: f32,
+    cx: &App,
+) -> impl IntoElement {
     let tip = SharedString::from(segment.tip.clone());
     let fill = part_fill(segment.part, cx);
+    #[allow(clippy::cast_precision_loss, reason = "a short count's length")]
+    let label_width = (segment.label.chars().count() as f32)
+        .mul_add(SEGMENT_LABEL_CHAR_WIDTH, SEGMENT_LABEL_PADDING);
+    let fits = bar_width * segment.fraction >= label_width;
     swatch(segment.part, segment.suggested, cx)
         .id(SharedString::from(format!(
             "usage-context-segment-{slug}-{index}"
@@ -1436,7 +1370,7 @@ fn segment_element(slug: &str, index: usize, segment: &BarSegment, cx: &App) -> 
         } else {
             label_on(fill)
         })
-        .children(segment.label.clone())
+        .when(fits, |stretch| stretch.child(segment.label.clone()))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
@@ -1458,39 +1392,4 @@ fn label_on(fill: Hsla) -> Hsla {
     } else {
         gpui::white()
     }
-}
-
-fn notice_alert(notice: UsageNotice, cx: &App) -> AnyElement {
-    let title = notice.title();
-    let description = notice.description();
-    let theme = cx.theme();
-    h_flex()
-        .id("usage-notice")
-        .test_support()
-        .role(Role::Note)
-        .aria_label(format!("{title}. {description}"))
-        .w_full()
-        .gap_3()
-        .items_start()
-        .px_4()
-        .py_3()
-        .rounded(theme.radius_lg)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.colors.list)
-        .child(
-            Icon::new(IconName::Info)
-                .small()
-                .mt_0p5()
-                .text_color(theme.info),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_color(theme.muted_foreground).child(description)),
-        )
-        .into_any_element()
 }

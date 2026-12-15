@@ -237,6 +237,12 @@ library_commands! {
         ReadResourcePage { request: ResourcePageRequest } => InteractiveRead, Page;
         ReadResourceIds { after: Option<ResourceId>, limit: usize } => InteractiveRead, ResourceIds;
         ReadResource { resource_id: ResourceId } => InteractiveRead, Resource;
+        // A delivery pass's read: `targets` are the Targets the pass discovered at its start,
+        // so each Resource's read does not discover them again.
+        ReadResourceForDelivery {
+            resource_id: ResourceId,
+            targets: std::sync::Arc<[domain::installation::HarnessTarget]>,
+        } => InteractiveRead, Resource;
         ReadResourceReview { resource_id: ResourceId } => InteractiveRead, Resource;
         ResolveResource { selector: ResourceSelector } => InteractiveRead, ResourceResolution;
         ReadResourceDraft { resource_id: ResourceId } => InteractiveRead, ResourceDraft;
@@ -518,6 +524,16 @@ fn execute_application<B: LibraryBackend>(
         }
         LibraryCommand::ReadResource { resource_id, .. } => completed(
             backend.read_resource(library, &resource_id, false, operation),
+            |detail| ExecutionResult::Resource {
+                detail: Box::new(detail),
+            },
+        ),
+        LibraryCommand::ReadResourceForDelivery {
+            resource_id,
+            targets,
+            ..
+        } => completed(
+            backend.read_resource_for_delivery(library, &resource_id, &targets, operation),
             |detail| ExecutionResult::Resource {
                 detail: Box::new(detail),
             },
@@ -1104,6 +1120,7 @@ mod tests {
         OperationKind::ReadResourcePage,
         OperationKind::ReadResourceIds,
         OperationKind::ReadResource,
+        OperationKind::ReadResourceForDelivery,
         OperationKind::ReadResourceReview,
         OperationKind::ResolveResource,
         OperationKind::ReadResourceDraft,

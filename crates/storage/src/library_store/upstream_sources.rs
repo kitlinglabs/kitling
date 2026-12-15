@@ -914,7 +914,7 @@ impl LibraryStore {
     pub fn library_skills(&self) -> Result<Vec<engine::upstream::LibrarySkill>, LibraryError> {
         let rows = super::query_vec(
             &self.connection,
-            "SELECT id, name, json_extract(payload_json, '$.slug') FROM resources
+            "SELECT id, name, slug FROM resources
              WHERE kind = 'skill'
              ORDER BY name COLLATE NOCASE, id",
             [],

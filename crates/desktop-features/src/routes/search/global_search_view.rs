@@ -73,65 +73,72 @@ impl GlobalSearchView {
             GlobalSearchTarget::Context(id) => format!("global-search-off-context-{id}").into(),
         });
         let is_context = matches!(entry.target, GlobalSearchTarget::Context(_));
-        CommandItem::new().label(name.clone()).child(move |_, cx| {
-            // The palette tints a selected row's text with the accent; as in the Library list,
-            // only the kind icon takes it, and the name keeps the foreground.
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_3()
-                .child(
-                    // The sidebar's marks: a folder for a Context, a page for a Prompt.
-                    div().flex_none().when(off, |icon| icon.opacity(0.6)).child(
-                        kind.map_or_else(
-                            || {
-                                Icon::new(if is_context {
-                                    IconName::FolderOpen
-                                } else {
-                                    IconName::File
-                                })
-                            },
-                            |kind| Icon::new(resource_kind_icon(kind)),
-                        )
-                        .size_4(),
-                    ),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(1.))
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(if off {
-                                            cx.theme().muted_foreground
-                                        } else {
-                                            cx.theme().foreground
-                                        })
-                                        .child(name.clone()),
-                                )
-                                .when_some(off_id.clone(), |this, off_id| {
-                                    this.child(
-                                        status_badge(off_id, OFF, StatusTone::Neutral).flex_none(),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(detail.clone()),
+        CommandItem::new()
+            .label(name.clone())
+            .child(move |_, cx| {
+                // The palette tints a selected row's text with the accent; as in the Library list,
+                // only the kind icon takes it, and the name keeps the foreground.
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(
+                        // The sidebar's marks: a folder for a Context, a page for a Prompt.
+                        div().flex_none().when(off, |icon| icon.opacity(0.6)).child(
+                            kind.map_or_else(
+                                || {
+                                    Icon::new(if is_context {
+                                        IconName::FolderOpen
+                                    } else {
+                                        IconName::File
+                                    })
+                                },
+                                |kind| Icon::new(resource_kind_icon(kind)),
+                            )
+                            .size_4(),
                         ),
-                )
-        })
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(if off {
+                                                cx.theme().muted_foreground
+                                            } else {
+                                                cx.theme().foreground
+                                            })
+                                            .child(name.clone()),
+                                    )
+                                    .when_some(off_id.clone(), |this, off_id| {
+                                        this.child(
+                                            status_badge(off_id, OFF, StatusTone::Neutral)
+                                                .flex_none(),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(detail.clone()),
+                            ),
+                    )
+            })
+            // The row is drawn from the entry alone, and the route builds its items once per
+            // result change: the palette keeps their measured rows instead of laying out every
+            // result on every frame it draws (each keystroke, cursor blink, and spinner frame).
+            .stable_child()
     }
 
     fn source_failures(route: &GlobalSearchRoute) -> [Option<(&'static str, SharedString)>; 3] {

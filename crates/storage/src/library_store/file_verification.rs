@@ -196,8 +196,18 @@ pub(crate) fn forget_removed_resources(
         "read removed Resources",
         |row| row.get::<_, String>(0),
     )?;
-    if removed.is_empty() {
-        return Ok(removed);
+    forget_resources(connection, roots, &removed)?;
+    Ok(removed)
+}
+
+/// Removes the verification records of `resource_ids`' canonical files and revision files.
+pub(crate) fn forget_resources(
+    connection: &Connection,
+    roots: &RecordRoots,
+    resource_ids: &[String],
+) -> Result<(), LibraryError> {
+    if resource_ids.is_empty() {
+        return Ok(());
     }
     // A range over the primary key: every path under a root (the root and its separator) sorts
     // at or after that prefix and before the root followed by the character after the separator.
@@ -207,7 +217,7 @@ pub(crate) fn forget_removed_resources(
     let after_separator = char::from_u32(u32::from(MAIN_SEPARATOR) + 1).ok_or_else(|| {
         LibraryError::Invalid("the path separator has no successor character".into())
     })?;
-    for resource_id in &removed {
+    for resource_id in resource_ids {
         let canonical_roots = roots.resources.iter().map(|resources_root| {
             resources_root
                 .join(resource_id)
@@ -226,7 +236,7 @@ pub(crate) fn forget_removed_resources(
                 .context("remove file verification records")?;
         }
     }
-    Ok(removed)
+    Ok(())
 }
 
 impl super::LibraryStore {
@@ -235,9 +245,14 @@ impl super::LibraryStore {
         resources: impl IntoIterator<Item = &'a domain::resource::Resource>,
     ) -> Result<(), LibraryError> {
         let mut verified = Vec::new();
+        let mut resources_root = None;
         for resource in resources {
+            let resources_root = match resources_root {
+                Some(ref root) => root,
+                None => resources_root.insert(crate::resolved_resources_root(&self.data_root)?),
+            };
             crate::verify_resource_files_cached(
-                &self.data_root,
+                resources_root,
                 resource,
                 &self.connection,
                 &mut verified,

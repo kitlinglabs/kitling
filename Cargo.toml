@@ -65,6 +65,7 @@ regex = "1"
 ring = "0.17"
 rusqlite = { version = "0.42", features = ["bundled"] }
 rustix = { version = "1.1.4", features = ["fs"] }
+nix = { version = "0.32", default-features = false, features = ["fs"] }
 # Property-based tests (docs/testing.md).
 proptest = "1"
 serde = { version = "1", features = ["derive"] }
@@ -126,6 +127,12 @@ missing_panics_doc = "allow"
 debug = false
 split-debuginfo = "packed"
 
+# What `cargo xtask macos bundle` ships: release with whole-program LTO. Measured 2026-12-15:
+# the app 51.1 → 47.0 MB and the CLI 17.3 → 16.0 MB, for a 469 s build of both.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+
 # Dependencies keep limited debug info, so an lldb build of the workspace crates (above) still
 # steps into them; changing this rebuilds every dependency.
 [profile.dev.package."*"]
@@ -145,9 +152,10 @@ opt-level = 3
 [profile.release]
 opt-level = 3
 strip = "symbols"
-# Measured 2026-10-02 (cold, no sccache): `lto = "fat"` cuts the binary 7% but adds 83% to the
-# build. `panic = "abort"` would cut 18% more, but crates/runtime's `execute_contained` catches
-# Library job panics with `catch_unwind`, so release must keep unwinding.
+# Benches, release verify runs and `kitling-bombadil` builds keep thin LTO for build time;
+# shipped bundles use `dist` (below). `panic = "abort"` would cut 18% more, but crates/runtime's
+# `execute_contained` catches Library job panics with `catch_unwind`, so release must keep
+# unwinding.
 lto = "thin"
 codegen-units = 1
 # Keep line tables in a packed .dSYM (produced before stripping) so release

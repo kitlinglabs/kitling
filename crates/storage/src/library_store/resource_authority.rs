@@ -230,24 +230,26 @@ impl LibraryStore {
     ) -> Result<ResourceRevision, LibraryError> {
         let (payload, origin, unpublished, saved_copy) = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT revision.payload_json, revision.origin_json,
                         EXISTS(SELECT 1 FROM unpublished_revisions AS attempt
                                WHERE attempt.revision_id = revision.revision_id),
                         EXISTS(SELECT 1 FROM saved_copy_revisions AS saved
                                WHERE saved.revision_id = revision.revision_id)
                  FROM resource_revisions AS revision WHERE revision.revision_id = ?1",
-                params![revision_id.as_str()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, bool>(2)?,
-                        row.get::<_, bool>(3)?,
-                    ))
-                },
             )
-            .optional()
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![revision_id.as_str()], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, bool>(2)?,
+                            row.get::<_, bool>(3)?,
+                        ))
+                    })
+                    .optional()
+            })
             .context("read resource revision")?
             .ok_or_else(|| {
                 LibraryError::Invalid(format!("resource revision {revision_id} was not found"))
@@ -317,37 +319,74 @@ impl LibraryStore {
         &self,
         resource_id: &ResourceId,
     ) -> Result<Option<ResourceHead>, LibraryError> {
-        let revision_id = self
-            .connection
-            .query_row(
-                "SELECT revision_id FROM resource_heads WHERE resource_id = ?1",
-                params![resource_id.as_str()],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .context("read Resource head")?;
-        let head = revision_id
-            .map(|revision_id| {
-                RevisionId::try_new(revision_id)
-                    .map(|revision_id| ResourceHead::new(resource_id.clone(), revision_id))
-                    .map_err(|error| LibraryError::Validation(Box::new(error)))
+        Ok(self
+            .verified_resource_head(resource_id)?
+            .map(|(head, _)| head))
+    }
+
+    /// The selected head revision's id as indexed, without reading or verifying the revision:
+    /// enough to tell that a Resource is unchanged since an earlier verified read.
+    pub fn resource_head_id(&self, resource_id: &str) -> Result<Option<String>, LibraryError> {
+        self.connection
+            .prepare_cached("SELECT revision_id FROM resource_heads WHERE resource_id = ?1")
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![resource_id], |row| row.get(0))
+                    .optional()
             })
-            .transpose()?;
-        if let Some(head) = &head {
-            let revision = self.resource_revision(&head.revision_id)?;
-            if !revision.content_available {
-                return Err(LibraryError::Invalid(format!(
-                    "selected Resource head {} does not have durable bytes",
-                    head.revision_id
-                )));
-            }
-            super::revisions::verify_pinned_revision_cached(
-                &self.data_root,
-                &self.connection,
-                &revision,
-            )?;
+            .context("read Resource head id")
+    }
+
+    /// [`Self::resource_head`] with the head revision it read and verified, so a caller that
+    /// needs the revision does not read and decode it again.
+    pub(crate) fn verified_resource_head(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<Option<(ResourceHead, ResourceRevision)>, LibraryError> {
+        let head = self.resource_head_revision(resource_id)?;
+        if let Some((_, revision)) = &head {
+            self.verify_head_bytes(revision)?;
         }
         Ok(head)
+    }
+
+    /// The selected head and its decoded revision, without reading its pinned bytes
+    /// ([`Self::verify_head_bytes`]).
+    pub(crate) fn resource_head_revision(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<Option<(ResourceHead, ResourceRevision)>, LibraryError> {
+        let revision_id = self
+            .connection
+            .prepare_cached("SELECT revision_id FROM resource_heads WHERE resource_id = ?1")
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![resource_id.as_str()], |row| row.get::<_, String>(0))
+                    .optional()
+            })
+            .context("read Resource head")?;
+        let Some(revision_id) = revision_id else {
+            return Ok(None);
+        };
+        let head = RevisionId::try_new(revision_id)
+            .map(|revision_id| ResourceHead::new(resource_id.clone(), revision_id))
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        let revision = self.resource_revision(&head.revision_id)?;
+        if !revision.content_available {
+            return Err(LibraryError::Invalid(format!(
+                "selected Resource head {} does not have durable bytes",
+                head.revision_id
+            )));
+        }
+        Ok(Some((head, revision)))
+    }
+
+    /// Checks a head revision's pinned bytes against its manifest.
+    pub(crate) fn verify_head_bytes(
+        &self,
+        revision: &ResourceRevision,
+    ) -> Result<(), LibraryError> {
+        super::revisions::verify_pinned_revision_cached(&self.data_root, &self.connection, revision)
     }
 
     pub(crate) fn materialize_revision(
@@ -404,12 +443,12 @@ impl LibraryStore {
     ) -> Result<ResourceId, LibraryError> {
         let resource_id = self
             .connection
-            .query_row(
-                "SELECT resource_id FROM resource_revisions WHERE revision_id = ?1",
-                params![revision_id.as_str()],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
+            .prepare_cached("SELECT resource_id FROM resource_revisions WHERE revision_id = ?1")
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![revision_id.as_str()], |row| row.get::<_, String>(0))
+                    .optional()
+            })
             .context("read revision Resource identity")?
             .ok_or_else(|| {
                 LibraryError::Invalid(format!("resource revision {revision_id} was not found"))

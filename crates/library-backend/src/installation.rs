@@ -136,9 +136,7 @@ impl SqliteLibraryBackend {
         else {
             return Ok(None);
         };
-        let mut snapshot =
-            self.with_authoritative_index_store(|store| store.authoritative_metadata_snapshot())?;
-        self.plan_inventory(&mut snapshot, request.targets.as_deref());
+        let snapshot = self.plan_snapshot(&metadata.id, request.targets.as_deref())?;
         let active = |target: &HarnessTarget| {
             target.available
                 && self
@@ -295,8 +293,7 @@ impl SqliteLibraryBackend {
         let Some(link) = &plan.linked_alias else {
             return Ok(());
         };
-        let mut snapshot = self.with_index_store(LibraryStore::authoritative_snapshot)?;
-        self.apply_inventory(&mut snapshot);
+        let snapshot = self.plan_snapshot(&resource.id, None)?;
         let owner_target = snapshot.targets.iter().find(|candidate| {
             candidate.id == link.owner_target_id
                 && candidate.available
@@ -532,8 +529,7 @@ impl SqliteLibraryBackend {
                 LibraryError::Conflict("linked group changed after planning".into()).into(),
             );
         }
-        let mut snapshot = self.with_index_store(LibraryStore::authoritative_snapshot)?;
-        self.apply_inventory(&mut snapshot);
+        let snapshot = self.plan_snapshot(&resource.id, None)?;
         if snapshot
             .installation_receipts
             .iter()

@@ -65,7 +65,8 @@ the floor for wall time.
 - **Durability.** On macOS, `File::sync_all` is a full device flush (`F_FULLFSYNC`), which
   serialises every parallel test on the drive. Debug builds started by cargo
   (`KITLING_TEST_RELAXED_DURABILITY=1` in `.cargo/config.toml`) use a plain `fsync` at those
-  sites instead (`storage::durability`, harnesses `filesystem::confinement`). Crash tests inject
+  sites and at the phase barriers (`F_BARRIERFSYNC`) instead (`storage::durability`, harnesses
+  `filesystem::confinement`). Crash tests inject
   crashes as panics, so none of them depend on the device flush. New code that flushes the
   device goes through those helpers. Release builds always flush.
 - **No real waiting.** Use GPUI's test clock (`advance_clock`, `run_until_parked`), an injected

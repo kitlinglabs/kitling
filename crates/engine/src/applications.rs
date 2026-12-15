@@ -297,6 +297,18 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDetail>, Self::Error>;
 
+    /// [`Self::read_resource`] for a delivery pass, with the Targets it already discovered.
+    fn read_resource_for_delivery(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        targets: &[domain::installation::HarnessTarget],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceDetail>, Self::Error> {
+        let _ = targets;
+        self.read_resource(library, resource_id, false, operation)
+    }
+
     fn read_resource_revisions(
         &mut self,
         library: &LibraryId,

@@ -104,7 +104,7 @@ struct ProjectedPageCache {
     projected: Arc<ResourcePage>,
     lens: Option<HarnessId>,
     recency_minute: i64,
-    rows: Rc<[crate::routes::library::library_presenters::ResourceRowLabels]>,
+    rows: Rc<crate::routes::library::library_presenters::ResourceRows>,
 }
 
 /// GPUI-owned state for the Library route.

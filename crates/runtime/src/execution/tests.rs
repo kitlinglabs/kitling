@@ -3680,6 +3680,8 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
         harness_configuration: config.clone(),
         source_references: Arc::new(crate::sources::SourceReferences::default()),
         library_root: library.clone(),
+        in_sync_racy_window: super::in_sync_memo::RACY_WINDOW,
+        installed_harnesses: Arc::new(Mutex::new(None)),
     };
     let request = HarnessReconciliationRequest::all_active();
     let outcome = super::harness_reconciliation::execute_harness_reconciliation(
@@ -3730,5 +3732,159 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     );
     assert!(home.join(".cursor/commands/ai-daily.md").exists());
     assert!(home.join(".config/opencode/commands/ai-daily.md").exists());
+    Ok(())
+}
+
+/// One Skill delivered to Cursor, and a lane runtime for its delivery passes.
+struct InSyncFixture {
+    _root: tempfile::TempDir,
+    library: std::path::PathBuf,
+    copy: std::path::PathBuf,
+    resource_id: domain::identifiers::ResourceId,
+    coordinator: LibraryCoordinator<SqliteLibraryBackend>,
+    lane_runtime: LaneRuntime,
+}
+
+impl InSyncFixture {
+    fn new(racy_window: std::time::Duration) -> TestResult<Self> {
+        let root = tempfile::tempdir()?;
+        let home = root.path().canonicalize()?.join("home");
+        let library = root.path().join("library");
+        let configuration = HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]);
+        std::fs::create_dir_all(home.join(".cursor"))?;
+        create_skill(
+            &home,
+            &library,
+            configuration.clone(),
+            domain::resource::InvocationPolicy::default(),
+        )?;
+        let copy = home.join(".cursor/skills/instant-skill/SKILL.md");
+        assert!(copy.is_file(), "{copy:?}");
+        let resource_id = storage::library_store::LibraryStore::open(&library)?
+            .authoritative_snapshot()?
+            .resources
+            .into_iter()
+            .next()
+            .ok_or("missing skill")?
+            .id
+            .clone();
+        let coordinator = test_coordinator(&home, &library, &configuration);
+        let environment = HarnessEnvironment::for_home(&home);
+        let lane_runtime = LaneRuntime {
+            content_backend: Arc::new(Mutex::new(
+                SqliteLibraryBackend::with_harness_configuration(
+                    library.clone(),
+                    environment.clone(),
+                    configuration.clone(),
+                ),
+            )),
+            harness_environment: environment,
+            harness_configuration: configuration,
+            source_references: Arc::new(crate::sources::SourceReferences::default()),
+            library_root: library.clone(),
+            in_sync_racy_window: racy_window,
+            installed_harnesses: Arc::new(Mutex::new(None)),
+        };
+        Ok(Self {
+            _root: root,
+            library,
+            copy,
+            resource_id,
+            coordinator,
+            lane_runtime,
+        })
+    }
+
+    fn in_sync(&self) -> TestResult<std::collections::HashMap<String, String>> {
+        Ok(storage::library_store::LibraryStore::open(&self.library)?
+            .delivery_in_sync(&self.resource_id)?)
+    }
+
+    /// Runs one delivery pass; the scheduler it ran under and the install plans it prepared.
+    fn pass(&self) -> (LibraryScheduler, usize) {
+        let (scheduler, _, _, _) = crate::scheduling::LibraryScheduler::new();
+        let _ = library_backend::test_hooks::take_install_plans();
+        super::harness_reconciliation::execute_harness_reconciliation(
+            &self.coordinator,
+            &HarnessReconciliationRequest::all_active(),
+            &scheduler,
+            &self.lane_runtime,
+        );
+        (scheduler, library_backend::test_hooks::take_install_plans())
+    }
+
+    /// The first pass, which plans the Target and remembers it in sync; its Target id.
+    fn remembered_pass(&self) -> TestResult<String> {
+        let (_, plans) = self.pass();
+        assert!(plans > 0, "the first pass plans the Target");
+        let remembered = self.in_sync()?;
+        assert_eq!(remembered.len(), 1, "{remembered:?}");
+        Ok(remembered.keys().next().ok_or("no target")?.clone())
+    }
+}
+
+/// A Target found in sync is not planned again while nothing its plan reads has changed.
+#[test]
+fn an_unchanged_target_is_not_planned_again() -> TestResult {
+    let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
+    let target_id = fixture.remembered_pass()?;
+    let remembered = fixture.in_sync()?;
+    let (scheduler, plans) = fixture.pass();
+    assert_eq!(plans, 0, "the second pass skipped the Target");
+    assert_eq!(fixture.in_sync()?, remembered);
+    assert!(!scheduler.automatic_mutation_pending(&fixture.resource_id, &target_id));
+    Ok(())
+}
+
+/// A copy edited after a pass found it in sync is planned (and delivered over) again.
+#[test]
+fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult {
+    let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
+    let target_id = fixture.remembered_pass()?;
+    // Same size, other bytes: only the change time tells.
+    let mut edited = std::fs::read(&fixture.copy)?;
+    edited[0] ^= 1;
+    std::fs::write(&fixture.copy, &edited)?;
+    let (scheduler, plans) = fixture.pass();
+    assert!(plans > 0, "the edited copy was planned again");
+    assert!(scheduler.automatic_mutation_pending(&fixture.resource_id, &target_id));
+    Ok(())
+}
+
+/// A change to the Resource itself after a remembered pass plans its Targets again.
+#[test]
+fn a_resource_changed_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult {
+    let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
+    let target_id = fixture.remembered_pass()?;
+    let remembered = fixture.in_sync()?;
+    let result = fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: engine::mutations::LibraryMutation::ChangeTags {
+            change: engine::mutations::TagChange::Add {
+                tag: "review".into(),
+                resource_ids: vec![fixture.resource_id.clone()],
+            },
+        },
+    })?;
+    assert!(matches!(result, CommandResult::Mutation { .. }));
+    let (_, plans) = fixture.pass();
+    assert!(plans > 0, "the changed Resource was planned again");
+    assert_ne!(
+        fixture.in_sync()?.get(&target_id),
+        remembered.get(&target_id),
+        "the old record no longer stands"
+    );
+    Ok(())
+}
+
+/// A copy written moments ago is never remembered: its change time could still hide an edit.
+#[test]
+fn a_freshly_written_copy_is_not_remembered_in_sync() -> TestResult {
+    let fixture = InSyncFixture::new(super::in_sync_memo::RACY_WINDOW)?;
+    let (_, plans) = fixture.pass();
+    assert!(plans > 0);
+    assert!(fixture.in_sync()?.is_empty());
+    let (_, plans) = fixture.pass();
+    assert!(plans > 0, "the next pass plans it again");
     Ok(())
 }

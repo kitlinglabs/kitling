@@ -152,10 +152,12 @@ impl PageRequest {
         if self.is_pending() {
             return None;
         }
+        // Reading a long list again asks for all it showed at once (up to the largest page),
+        // not a page at a time.
         if let Some(refresh) = self.revalidation() {
             return Some(
                 ResourceCollectionKey::from_request(current)
-                    .page_request(refresh.loaded_count(), limit),
+                    .page_request(refresh.loaded_count(), refresh.remaining().max(limit)),
             );
         }
         next_resource_page_request(page?, current, false, limit)

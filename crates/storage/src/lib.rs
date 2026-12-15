@@ -258,8 +258,9 @@ pub fn load_resource_files(
         .map_err(|error| LibraryError::Validation(Box::new(error)))
 }
 
+/// `resources_root` is [`resolved_resources_root`], resolved once by the caller.
 pub(crate) fn verify_resource_files_cached(
-    data_root: &Path,
+    resources_root: &Path,
     resource: &Resource,
     connection: &rusqlite::Connection,
     verified: &mut Vec<library_store::file_verification::VerifiedFile>,
@@ -272,11 +273,12 @@ pub(crate) fn verify_resource_files_cached(
             resource.id
         )));
     }
-    let canonical_root = canonical_resource_root(data_root, &resource.id)?;
+    // `canonical_resource_root` returns the root already resolved.
+    let canonical_root = canonical_resource_root_in(resources_root, &resource.id)?;
     if resource.files.is_empty() {
         return Ok(());
     }
-    let resolved = resolved_root(&canonical_root)?;
+    let resolved = &canonical_root;
     let mut seen_paths = HashSet::with_capacity(resource.files.len());
     let mut total_bytes = 0_u64;
     for file in &resource.files {
@@ -286,7 +288,7 @@ pub(crate) fn verify_resource_files_cached(
                 resource.id, file.relative_path
             )));
         }
-        let path = confined_file_in(&canonical_root, &resolved, &file.relative_path)?;
+        let path = confined_file_in(&canonical_root, resolved, &file.relative_path)?;
         let metadata = fs::metadata(&path).map_err(|source| LibraryError::Read {
             path: path.clone(),
             source,
@@ -524,22 +526,36 @@ fn hydrate_resource(data_root: &Path, resource: &mut Value) -> Result<(), Librar
 
 pub fn canonical_resource_root(data_root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
     validate_resource_id_shape(id)?;
+    canonical_resource_root_in(&resolved_resources_root(data_root)?, id)
+}
 
-    let resources_root = data_root
+/// The Library's resources folder, resolved: resolve it once for a loop over many Resources
+/// ([`canonical_resource_root_in`]).
+pub(crate) fn resolved_resources_root(data_root: &Path) -> Result<PathBuf, LibraryError> {
+    data_root
         .join(authoring::RESOURCES_DIR)
         .canonicalize()
         .map_err(|source| LibraryError::Read {
             path: data_root.join(authoring::RESOURCES_DIR),
             source,
-        })?;
-    let canonical_root = resources_root
-        .join(id)
-        .join(authoring::CANONICAL_DIR)
-        .canonicalize()
-        .map_err(|source| LibraryError::Read {
-            path: resources_root.join(id).join(authoring::CANONICAL_DIR),
-            source,
-        })?;
+        })
+}
+
+/// [`canonical_resource_root`] below an already resolved resources folder.
+pub(crate) fn canonical_resource_root_in(
+    resources_root: &Path,
+    id: &str,
+) -> Result<PathBuf, LibraryError> {
+    validate_resource_id_shape(id)?;
+    let resources_root = resources_root.to_path_buf();
+    let canonical_root = resolve_below(
+        &resources_root,
+        &Path::new(id).join(authoring::CANONICAL_DIR),
+    )
+    .map_err(|source| LibraryError::Read {
+        path: resources_root.join(id).join(authoring::CANONICAL_DIR),
+        source,
+    })?;
     if !canonical_root.starts_with(&resources_root) {
         return Err(LibraryError::Invalid(format!(
             "resource {id} canonical root escaped the library"
@@ -555,6 +571,23 @@ pub fn canonical_resource_root(data_root: &Path, id: &str) -> Result<PathBuf, Li
         )));
     }
     Ok(canonical_root)
+}
+
+/// `root.join(relative)` resolved, for a resolved `root` and a `relative` path of plain names:
+/// the joined path itself when no component below `root` is a symbolic link (an `lstat` each,
+/// where resolving the whole path costs a lookup per component from `/`), else `canonicalize`.
+fn resolve_below(root: &Path, relative: &Path) -> std::io::Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return root.join(relative).canonicalize();
+        };
+        path.push(name);
+        if fs::symlink_metadata(&path)?.file_type().is_symlink() {
+            return root.join(relative).canonicalize();
+        }
+    }
+    Ok(path)
 }
 
 fn validate_resource_id_shape(id: &str) -> Result<(), LibraryError> {
@@ -590,11 +623,9 @@ fn confined_file_in(
     let relative_path = CanonicalRelativePath::try_new(relative.to_owned())
         .map_err(|error| LibraryError::Validation(Box::new(error)))?;
     let relative_path = Path::new(relative_path.as_str());
-    let candidate = root.join(relative_path);
-    let canonical_candidate = candidate
-        .canonicalize()
-        .map_err(|source| LibraryError::Read {
-            path: candidate,
+    let canonical_candidate =
+        resolve_below(canonical_root, relative_path).map_err(|source| LibraryError::Read {
+            path: root.join(relative_path),
             source,
         })?;
     if !canonical_candidate.starts_with(canonical_root) {

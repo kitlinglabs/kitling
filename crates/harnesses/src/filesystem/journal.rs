@@ -135,7 +135,7 @@ pub(super) fn write_journal(
 ) -> Result<()> {
     let bytes = serde_json::to_vec(journal)?;
     let temporary = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    // `sync_all` issues `F_FULLFSYNC` on Apple platforms; the rename below then fsyncs the parent.
+    // The file is ordered ahead of the rename below, which then orders the parent.
     write_new_file(
         root,
         &temporary,

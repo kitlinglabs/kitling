@@ -8,8 +8,8 @@ use crate::features::resource_components::{
     kind_label, kind_tile as resource_kind_tile, resource_kind_icon,
 };
 use crate::routes::library::library_presenters::{
-    ResourceRowLabels, resource_grid_row_count, resource_sort_shows_usage, resource_usage_caption,
-    resource_usage_level, row_description, rows_show_kind_icon,
+    ResourceRowLabels, ResourceRows, resource_grid_row_count, resource_sort_shows_usage,
+    resource_usage_caption, resource_usage_level, row_description, rows_show_kind_icon,
 };
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::project_page_header::ProjectKinds;
@@ -83,7 +83,7 @@ fn resource_item_id(kind: &'static str, labels: &ResourceRowLabels) -> ElementId
 
 fn projected_row<'a>(
     page: &'a ResourcePage,
-    rows: &'a [ResourceRowLabels],
+    rows: &'a ResourceRows,
     index: usize,
 ) -> Option<ProjectedRow<'a>> {
     Some(ProjectedRow(page.entries.get(index)?, rows.get(index)?))

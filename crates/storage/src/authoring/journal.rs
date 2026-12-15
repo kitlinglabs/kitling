@@ -1,7 +1,7 @@
 //! The transaction journal and recovery of interrupted authoring transactions.
 
 use super::fs_support::{
-    ensure_absent, full_sync_directory, io_error, read_optional_limited, reject_symlink,
+    barrier_sync_directory, ensure_absent, io_error, read_optional_limited, reject_symlink,
     remove_empty_resource_root, remove_generated, sync_directory, write_new_file,
 };
 use super::validation::{validate_capsule_id, validate_internal_name, validate_resource_id};
@@ -97,8 +97,10 @@ pub(super) fn recover_locked(session: &mut LibraryWriteSession) -> Result<(), Au
         if !capsules.is_empty() {
             sync_directory(&capsules_root)?;
         }
+        // The committed change is durable already; this cleanup is ordered ahead of the next
+        // transaction by its journal's barrier, and a crash that loses it leaves the journal,
+        // whose recovery finishes it.
         remove_generated(&journal_path)?;
-        full_sync_directory(data_root)?;
         return Ok(());
     }
 
@@ -170,9 +172,9 @@ pub(super) fn recover_locked(session: &mut LibraryWriteSession) -> Result<(), Au
         sync_directory(&capsules_root)?;
     }
     // Restored bundles must be durable before recovery instructions can disappear.
-    full_sync_directory(data_root)?;
+    barrier_sync_directory(data_root)?;
     remove_generated(&journal_path)?;
-    full_sync_directory(data_root)?;
+    barrier_sync_directory(data_root)?;
     Ok(())
 }
 
@@ -315,9 +317,11 @@ pub(super) fn write_journal(
         source,
     })?;
     write_new_file(&temporary, &bytes, "write authoring journal")?;
+    // The journal is ordered on the drive by the staged barrier that follows the staging, before
+    // anything destructive; a crash ahead of it leaves only staged files, which maintenance
+    // sweeps (`sweep_abandoned_stages`).
     fs::rename(&temporary, &path)
-        .map_err(|source| io_error("commit authoring journal", &temporary, source))?;
-    full_sync_directory(data_root)
+        .map_err(|source| io_error("commit authoring journal", &temporary, source))
 }
 
 fn read_journal(path: &Path) -> Result<Option<TransactionJournal>, AuthoringError> {
@@ -331,4 +335,72 @@ fn read_journal(path: &Path) -> Result<Option<TransactionJournal>, AuthoringErro
             path: path.to_path_buf(),
             source,
         })
+}
+
+/// Removes what an authoring transaction staged before a crash that came ahead of its journal
+/// reaching the drive: a stage folder (`.canonical-<id>.tmp`) inside a Resource's folder, a
+/// Resource folder left holding nothing else, a capsule stage (`.capsules-<id>.tmp`), and an
+/// unrenamed journal (`.<journal>.<id>.tmp`). A journal that did reach the drive is recovered
+/// when the session is acquired, so with none present nothing staged belongs to a live
+/// transaction; the caller holds the session.
+pub(super) fn sweep_abandoned_stages(session: &LibraryWriteSession) -> Result<(), AuthoringError> {
+    let data_root = session.data_root();
+    if data_root
+        .join(JOURNAL_FILE)
+        .try_exists()
+        .map_err(|source| io_error("inspect authoring journal", data_root, source))?
+    {
+        return Ok(());
+    }
+    let staged = |name: &str, prefix: &str| {
+        name.starts_with(prefix) && Path::new(name).extension().is_some_and(|ext| ext == "tmp")
+    };
+    let entries = |folder: &Path| -> Result<Vec<(String, PathBuf, bool)>, AuthoringError> {
+        match fs::read_dir(folder) {
+            Ok(read) => read
+                .map(|entry| {
+                    let entry =
+                        entry.map_err(|source| io_error("list library folder", folder, source))?;
+                    let kind = entry
+                        .file_type()
+                        .map_err(|source| io_error("list library folder", folder, source))?;
+                    Ok((
+                        entry.file_name().to_string_lossy().into_owned(),
+                        entry.path(),
+                        kind.is_dir(),
+                    ))
+                })
+                .collect(),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(source) => Err(io_error("list library folder", folder, source)),
+        }
+    };
+    let journal_temporary = format!(".{JOURNAL_FILE}.");
+    for (name, path, _) in entries(data_root)? {
+        if staged(&name, &journal_temporary) {
+            remove_generated(&path)?;
+        }
+    }
+    for (name, path, _) in entries(&data_root.join(NATIVE_CAPSULES_DIR))? {
+        if staged(&name, ".capsules-") {
+            remove_generated(&path)?;
+        }
+    }
+    let resources_root = data_root.join(RESOURCES_DIR);
+    for (_, resource_root, is_dir) in entries(&resources_root)? {
+        if !is_dir {
+            continue;
+        }
+        let mut removed = false;
+        for (name, path, _) in entries(&resource_root)? {
+            if staged(&name, ".canonical-") {
+                remove_generated(&path)?;
+                removed = true;
+            }
+        }
+        if removed {
+            remove_empty_resource_root(&resource_root, &resources_root)?;
+        }
+    }
+    Ok(())
 }

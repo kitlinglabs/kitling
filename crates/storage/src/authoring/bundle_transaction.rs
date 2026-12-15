@@ -1,14 +1,13 @@
 //! Journaled canonical bundle transactions and their authority commits.
 
 use super::fs_support::{
-    digest, ensure_absent, ensure_directory, full_sync_directory, io_error, reject_symlink,
+    barrier_sync_directory, digest, ensure_absent, ensure_directory, io_error, reject_symlink,
     remove_generated, sync_directory, write_new_file,
 };
 use super::journal::{authority_committed, recover_locked, write_journal};
 use super::validation::{
     validate_capsule_id, validate_internal_name, validate_relative_path, validate_resource_id,
 };
-use super::write_session::load_for_write;
 use super::{
     AuthoringError, BundleContent, CANONICAL_BACKUP_DIR, CANONICAL_DIR, Checkpoint, IdGenerator,
     JOURNAL_FILE, LibraryWriteSession, NATIVE_CAPSULES_DIR, RESOURCES_DIR, StagedFileKey,
@@ -60,6 +59,7 @@ pub(super) fn commit_with_meta<I: IdGenerator>(
         None,
         None,
         meta,
+        false,
     )
 }
 
@@ -75,11 +75,15 @@ pub(super) struct CanonicalBundleRemoval<'a> {
     pub(super) expected_bundle_digest: &'a str,
 }
 
+/// Commits the removal of `removals`. `others_unchanged` says `next` holds every other Resource
+/// exactly as stored, so the publication touches only the removed ones; a caller that changed
+/// another Resource (a removed Project's sources) passes `false` for the full publication.
 pub(super) fn commit_authority_with_removals<I: IdGenerator>(
     session: &mut LibraryWriteSession,
     next: &LibrarySnapshot,
     removals: &[CanonicalBundleRemoval<'_>],
     ids: &I,
+    others_unchanged: bool,
 ) -> Result<(), AuthoringError> {
     commit_authority_with_changes(
         session,
@@ -92,6 +96,7 @@ pub(super) fn commit_authority_with_removals<I: IdGenerator>(
         None,
         None,
         Vec::new(),
+        others_unchanged,
     )
 }
 
@@ -120,6 +125,7 @@ pub(super) fn commit_attempt_publication<I: IdGenerator>(
         Some(attempt),
         None,
         Vec::new(),
+        false,
     )
 }
 
@@ -149,6 +155,7 @@ pub(super) fn commit_authority_with_upstream<I: IdGenerator>(
         None,
         None,
         Vec::new(),
+        false,
     )
 }
 
@@ -170,6 +177,7 @@ pub(super) fn commit_authority_with_files<I: IdGenerator>(
         None,
         None,
         Vec::new(),
+        false,
     )
 }
 
@@ -206,6 +214,7 @@ pub(super) fn commit_imported_library<I: IdGenerator>(
         None,
         imported,
         Vec::new(),
+        false,
     )
 }
 
@@ -221,6 +230,7 @@ fn commit_authority_with_changes<I: IdGenerator>(
     attempt: Option<&domain::revision::ResourceRevision>,
     imported: Option<ImportedRevisions>,
     meta: Vec<(String, String)>,
+    others_unchanged: bool,
 ) -> Result<(), AuthoringError> {
     let capsules = upstream
         .as_ref()
@@ -277,17 +287,19 @@ fn commit_authority_with_changes<I: IdGenerator>(
             remove_canonical: false,
         });
     }
-    // The current authority is read once for every removal, and their bundles verified together
+    // Each removal's current Resource is read by its id, and their bundles verified together
     // through the stat-keyed cache once each removal is checked.
-    let mut current_resources = if removals.is_empty() {
-        HashMap::new()
-    } else {
-        load_for_write(session, false)?
-            .resources
-            .into_iter()
-            .map(|resource| (resource.id.clone(), resource))
-            .collect::<HashMap<_, _>>()
-    };
+    let mut current_resources = HashMap::with_capacity(removals.len());
+    for removal in removals {
+        let resource_id = validate_resource_id(removal.resource_id)?;
+        if let Some(resource) = session
+            .store()?
+            .resource_metadata(resource_id.as_str())
+            .map_err(AuthoringError::Library)?
+        {
+            current_resources.insert(resource.id.clone(), resource);
+        }
+    }
     let mut removed_resources = Vec::with_capacity(removals.len());
     for removal in removals {
         let resource_id = validate_resource_id(removal.resource_id)?;
@@ -422,7 +434,7 @@ fn commit_authority_with_changes<I: IdGenerator>(
         if !writes.is_empty() {
             sync_directory(&library_resources)?;
         }
-        full_sync_directory(session.data_root())?;
+        barrier_sync_directory(session.data_root())?;
         crash_point(Checkpoint::Staged)?;
 
         if has_capsules {
@@ -441,7 +453,7 @@ fn commit_authority_with_changes<I: IdGenerator>(
             sync_directory(&capsules_root)?;
         }
         if has_capsules {
-            full_sync_directory(session.data_root())?;
+            barrier_sync_directory(session.data_root())?;
             crash_point(Checkpoint::CapsulesSwapped)?;
         }
 
@@ -455,7 +467,9 @@ fn commit_authority_with_changes<I: IdGenerator>(
                 sync_directory(&resource_root)?;
             }
         }
-        full_sync_directory(session.data_root())?;
+        // No barrier between the backup and the swap: both are renames in the Resource's own
+        // folder, which the filesystem journals in order, and the staged bytes they expose were
+        // ordered ahead of both above. Recovery handles a crash after either.
         crash_point(Checkpoint::BackedUp)?;
 
         for bundle in journal
@@ -470,10 +484,18 @@ fn commit_authority_with_changes<I: IdGenerator>(
                 .map_err(|source| io_error("commit canonical bundle", &stage, source))?;
             sync_directory(&resource_root)?;
         }
-        full_sync_directory(session.data_root())?;
+        barrier_sync_directory(session.data_root())?;
         crash_point(Checkpoint::BundleSwapped)?;
 
         let (data_root, store) = session.root_and_store()?;
+        // Removing Resources when the caller changed no other one: no revision is prepared, and
+        // the publication reads and rewrites only what the removal changes.
+        let removal_only = others_unchanged
+            && writes.is_empty()
+            && !has_capsules
+            && !removals.is_empty()
+            && imported.is_none()
+            && attempt.is_none();
         let incremental_resource =
             (writes.len() == 1 && !has_capsules && removals.is_empty() && imported.is_none())
                 .then(|| {
@@ -482,7 +504,9 @@ fn commit_authority_with_changes<I: IdGenerator>(
                         .find(|resource| resource.id == writes[0].resource_id)
                 })
                 .flatten();
-        let prepared = if let Some((revisions, heads)) = imported {
+        let prepared = if removal_only {
+            crate::library_store::PreparedRevisionPublication::without_revisions()
+        } else if let Some((revisions, heads)) = imported {
             store.prepare_imported_history(revisions, heads)?
         } else {
             match (incremental_resource, attempt) {
@@ -502,9 +526,21 @@ fn commit_authority_with_changes<I: IdGenerator>(
         }
         .with_upstream(upstream_rows.clone())
         .with_meta(meta);
-        full_sync_directory(data_root)?;
+        // Every preparer that pins revision bytes orders them with its own barrier
+        // (`flush_revision_publication`), and nothing is written between it and the commit.
         crash_point(Checkpoint::RevisionsPinned)?;
-        if let Some(resource) = incremental_resource {
+        if removal_only {
+            let removed = removals
+                .iter()
+                .map(|removal| removal.resource_id.to_owned())
+                .collect::<Vec<_>>();
+            store.publish_resource_removals_prepared(
+                next,
+                &removed,
+                &journal.transaction_id,
+                &prepared,
+            )?;
+        } else if let Some(resource) = incremental_resource {
             store.publish_resource_revision_prepared(
                 next,
                 resource,
@@ -518,7 +554,9 @@ fn commit_authority_with_changes<I: IdGenerator>(
                 &prepared,
             )?;
         }
-        full_sync_directory(data_root)?;
+        // Ordered after every phase before it, not flushed to the device: a power loss may
+        // undo the newest commits, each whole, never part of one.
+        barrier_sync_directory(data_root)?;
         crash_point(Checkpoint::AuthorityCommitted)?;
         recover_locked(session)
     })();

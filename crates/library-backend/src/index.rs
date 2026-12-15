@@ -85,8 +85,8 @@ impl LibraryIndex {
         if store.is_none() {
             // Lanes serialize their first open so a new database is initialized exactly once.
             let initialized = self.lock_initialized();
-            let opened =
-                LibraryStore::open(&self.data_root).map_err(SqliteLibraryBackendError::Index)?;
+            let opened = LibraryStore::open_for_lane(&self.data_root)
+                .map_err(SqliteLibraryBackendError::Index)?;
             opened
                 .record_harness_home(self.harness_home.as_deref())
                 .map_err(SqliteLibraryBackendError::Index)?;

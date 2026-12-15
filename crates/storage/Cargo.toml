@@ -21,6 +21,10 @@ uuid.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# `F_BARRIERFSYNC`, which rustix does not wrap (durability.rs).
+nix.workspace = true
+
 [features]
 # Fixtures for other crates' tests (the Library backend's).
 test-support = []

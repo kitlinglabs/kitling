@@ -66,7 +66,9 @@ pub fn run(root: &Path) -> Result<()> {
     let status = Command::new("hdiutil")
         .args(["create", "-quiet", "-volname", "Kitling", "-srcfolder"])
         .arg(staging.path())
-        .args(["-ov", "-format", "UDZO"])
+        // LZMA (`ULMO`, macOS 10.15+; Kitling needs 13) makes the download about 30% smaller
+        // than zlib (`UDZO`) for the same app.
+        .args(["-ov", "-format", "ULMO"])
         .arg(&disk_image)
         .status()
         .context("could not run hdiutil")?;

@@ -176,7 +176,10 @@ fn row_labels_carry_the_badge_and_one_line_description() {
     );
     page.harness_counts = vec![(HarnessId::ClaudeCode, 2), (HarnessId::Codex, 2)];
 
-    let labels = super::resource_row_labels(&page, None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let labels = (0..rows.len())
+        .filter_map(|index| rows.get(index).cloned())
+        .collect::<Vec<_>>();
     let [gone, present, everywhere] = &*labels else {
         panic!("one label set per entry");
     };
@@ -211,7 +214,10 @@ fn an_off_row_keeps_its_description_clean_and_announces_off() {
     let request = ResourcePageRequest::new(0, 10, "", None);
     let page = test_resource_page(&request, vec![row]);
 
-    let labels = super::resource_row_labels(&page, None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let labels = (0..rows.len())
+        .filter_map(|index| rows.get(index).cloned())
+        .collect::<Vec<_>>();
     let [off] = &*labels else {
         panic!("one label set per entry");
     };
@@ -265,7 +271,10 @@ fn an_edited_row_says_where_it_was_edited() {
         ],
     );
 
-    let labels = super::resource_row_labels(&page, None, NOW);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, NOW);
+    let labels = (0..rows.len())
+        .filter_map(|index| rows.get(index).cloned())
+        .collect::<Vec<_>>();
     let [edited, later, plain] = &*labels else {
         panic!("one label set per entry");
     };
@@ -316,7 +325,10 @@ fn rows_sharing_a_name_say_where_each_came_from() {
         ],
     );
 
-    let labels = super::resource_row_labels(&page, None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let labels = (0..rows.len())
+        .filter_map(|index| rows.get(index).cloned())
+        .collect::<Vec<_>>();
     let [first, second, unique, own] = &*labels else {
         panic!("one label set per entry");
     };

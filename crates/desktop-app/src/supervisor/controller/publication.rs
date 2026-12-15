@@ -262,7 +262,7 @@ impl Publisher<'_> {
         // observation can also change what a list shown before it says, and plugins brought in
         // add sources and Resources. What the harnesses' plugins came to is read again with the
         // sources.
-        let reconciled =
+        let lists_changed =
             runtime::execution::maintenance::reconcile_after_plugin_change(self.scheduler);
         let display_changed =
             runtime::execution::maintenance::plugin_display_changed(self.scheduler);
@@ -270,7 +270,7 @@ impl Publisher<'_> {
             outcome,
             MaintenanceOutcome::PluginsAdopted { changed: true }
         );
-        if (reconciled || display_changed || adopted)
+        if (lists_changed || display_changed || adopted)
             && !self.with_registry(|state, library| {
                 invalidate_and_deliver(state, library, None, invalidate_resource_mutation_queries);
                 invalidate_sources(state, library);

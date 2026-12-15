@@ -466,6 +466,10 @@ fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
              PRIMARY KEY (session_key, model),
              FOREIGN KEY (session_key) REFERENCES usage_sessions(session_key) ON DELETE CASCADE
          ) STRICT, WITHOUT ROWID;
+         DROP TRIGGER resources_slug_insert;
+         DROP TRIGGER resources_slug_update;
+         ALTER TABLE resources DROP COLUMN slug;
+         DROP TABLE delivery_in_sync;
          UPDATE workspace_meta SET value = '31' WHERE key = 'schema_version';",
     )?;
     assert_ne!(schema_shape(&old)?, reference);
@@ -492,6 +496,10 @@ fn a_version_32_upgrade_adds_harness_plugin_adoptions() -> TestResult {
          DROP TRIGGER resource_heads_saved_copy_update;
          DROP TABLE saved_copy_revisions;
          DROP TABLE project_plugin_adoptions;
+         DROP TRIGGER resources_slug_insert;
+         DROP TRIGGER resources_slug_update;
+         ALTER TABLE resources DROP COLUMN slug;
+         DROP TABLE delivery_in_sync;
          UPDATE workspace_meta SET value = '32' WHERE key = 'schema_version';",
     )?;
 
@@ -531,6 +539,10 @@ fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
          DROP TRIGGER resource_heads_saved_copy_update;
          DROP TABLE saved_copy_revisions;
          DROP TABLE project_plugin_adoptions;
+         DROP TRIGGER resources_slug_insert;
+         DROP TRIGGER resources_slug_update;
+         ALTER TABLE resources DROP COLUMN slug;
+         DROP TABLE delivery_in_sync;
          UPDATE workspace_meta SET value = '33' WHERE key = 'schema_version';",
     )?;
 
@@ -589,6 +601,10 @@ fn a_version_34_upgrade_promotes_local_plugin_auto_declines() -> TestResult {
     let mut old = current_library(root.path())?;
     old.execute_batch(
         "DROP TABLE project_plugin_adoptions;
+         DROP TRIGGER resources_slug_insert;
+         DROP TRIGGER resources_slug_update;
+         ALTER TABLE resources DROP COLUMN slug;
+         DROP TABLE delivery_in_sync;
          UPDATE workspace_meta SET value = '34' WHERE key = 'schema_version';
 
          INSERT INTO resources (id, name, description, kind, tags_json, file_count, source_count)
@@ -662,6 +678,10 @@ fn a_version_35_upgrade_adds_project_plugin_adoptions() -> TestResult {
     let mut old = current_library(root.path())?;
     old.execute_batch(
         "DROP TABLE project_plugin_adoptions;
+         DROP TRIGGER resources_slug_insert;
+         DROP TRIGGER resources_slug_update;
+         ALTER TABLE resources DROP COLUMN slug;
+         DROP TABLE delivery_in_sync;
          UPDATE workspace_meta SET value = '35' WHERE key = 'schema_version';",
     )?;
 
@@ -688,5 +708,80 @@ fn a_version_35_upgrade_adds_project_plugin_adoptions() -> TestResult {
         |row| row.get(0),
     )?;
     assert_eq!(source.as_deref(), Some("source-1"));
+    Ok(())
+}
+
+/// A version 36 Library gains `resources.slug`, filled from the payloads it already holds and
+/// kept by the triggers as rows are written.
+#[test]
+fn a_version_36_upgrade_fills_resource_slugs() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    let mut old = current_library(root.path())?;
+    old.execute_batch(
+        "DROP TRIGGER resources_slug_insert;
+         DROP TRIGGER resources_slug_update;
+         ALTER TABLE resources DROP COLUMN slug;
+         DROP TABLE delivery_in_sync;
+         UPDATE workspace_meta SET value = '36' WHERE key = 'schema_version';
+         INSERT INTO resources
+             (id, name, description, kind, tags_json, file_count, source_count, payload_json)
+             VALUES ('skill-1', 'Review', 'd', 'skill', '[]', 0, 0, '{\"slug\":\"review\"}'),
+                    ('skill-2', 'Bare', 'd', 'skill', '[]', 0, 0, NULL);",
+    )?;
+
+    upgrade_library(&mut old, &root.path().join(UPGRADE_BACKUP_FILE))?;
+
+    assert_eq!(stored_version(&old)?, DATABASE_SCHEMA_VERSION.to_string());
+    assert_eq!(schema_shape(&old)?, reference);
+    old.execute_batch(
+        "INSERT INTO resources
+             (id, name, description, kind, tags_json, file_count, source_count, payload_json)
+             VALUES ('skill-3', 'Lint', 'd', 'skill', '[]', 0, 0, '{\"slug\":\"lint\"}');
+         UPDATE resources SET payload_json = '{\"slug\":\"careful-review\"}' WHERE id = 'skill-1';",
+    )?;
+    let slugs: Vec<(String, Option<String>)> = old
+        .prepare("SELECT id, slug FROM resources ORDER BY id")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    assert_eq!(
+        slugs,
+        [
+            ("skill-1".to_owned(), Some("careful-review".to_owned())),
+            ("skill-2".to_owned(), None),
+            ("skill-3".to_owned(), Some("lint".to_owned())),
+        ]
+    );
+    Ok(())
+}
+
+/// A version 37 Library gains the empty `delivery_in_sync` cache, which cascades with its
+/// Resource.
+#[test]
+fn a_version_37_upgrade_adds_the_delivery_in_sync_cache() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    let mut old = current_library(root.path())?;
+    old.execute_batch(
+        "DROP TABLE delivery_in_sync;
+         UPDATE workspace_meta SET value = '37' WHERE key = 'schema_version';",
+    )?;
+
+    upgrade_library(&mut old, &root.path().join(UPGRADE_BACKUP_FILE))?;
+
+    assert_eq!(stored_version(&old)?, DATABASE_SCHEMA_VERSION.to_string());
+    assert_eq!(schema_shape(&old)?, reference);
+    old.execute_batch(&format!(
+        "INSERT INTO resources (id, name, description, kind, tags_json, file_count, source_count)
+             VALUES ('skill-1', 'review', 'd', 'skill', '[]', 0, 0);
+         INSERT INTO delivery_in_sync (resource_id, target_id, inputs_digest)
+             VALUES ('skill-1', 'cursor-user', '{}');
+         DELETE FROM resources WHERE id = 'skill-1';",
+        "0".repeat(64)
+    ))?;
+    let remaining: i64 = old.query_row("SELECT COUNT(*) FROM delivery_in_sync", [], |row| {
+        row.get(0)
+    })?;
+    assert_eq!(remaining, 0);
     Ok(())
 }

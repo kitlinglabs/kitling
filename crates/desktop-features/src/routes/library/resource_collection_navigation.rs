@@ -13,6 +13,7 @@ use crate::routes::resources::selection::{ManySelection, SelectedResource, Selec
 use desktop_app::preferences::LibraryLayout;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, RESOURCE_GRID_COLUMNS};
 use domain::identifiers::ResourceId;
+use engine::read_models::ResourcePage;
 use gpui::{App, Context, Focusable as _, ScrollStrategy, Window, px};
 
 pub(super) fn window_is_compact(window: &Window) -> bool {
@@ -140,20 +141,23 @@ impl ResourceCollectionView {
             })
     }
 
-    fn shown_targets(&self, cx: &App) -> Vec<SelectedResource> {
-        self.resource_list_view(cx)
-            .page
-            .as_ref()
-            .map_or_else(Vec::new, |page| {
-                page.entries
-                    .iter()
-                    .filter_map(SelectedResource::from_entry)
-                    .collect()
-            })
+    /// The shown rows `wanted` picks, as the selection remembers them.
+    fn shown_targets(
+        page: Option<&ResourcePage>,
+        wanted: &dyn Fn(&ResourceId) -> bool,
+    ) -> Vec<SelectedResource> {
+        page.map_or_else(Vec::new, |page| {
+            page.entries
+                .iter()
+                .filter(|entry| wanted(&entry.id))
+                .filter_map(SelectedResource::from_entry)
+                .collect()
+        })
     }
 
     fn begin_selecting(&self, many: ManySelection, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.shown_targets(cx);
+        let page = self.resource_list_view(cx).page;
+        let shown = Self::shown_targets(page.as_deref(), &|id| many.contains(id.as_str()));
         self.selection
             .update(cx, |selection, cx| selection.begin_many(many, shown, cx));
         cx.emit(ResourceCollectionEvent::SelectingStarted);
@@ -161,10 +165,15 @@ impl ResourceCollectionView {
         self.end_selecting_if_empty(window, cx);
     }
 
+    /// Changes the selection of several, reading only the rows it newly takes in: a toggle
+    /// costs the same on a long page as on a short one.
     fn update_many(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut ManySelection)) {
-        let shown = self.shown_targets(cx);
-        self.selection
-            .update(cx, |selection, cx| selection.update_many(shown, cx, change));
+        let page = self.resource_list_view(cx).page;
+        self.selection.update(cx, |selection, cx| {
+            selection.update_many(cx, change, |wanted| {
+                Self::shown_targets(page.as_deref(), wanted)
+            });
+        });
     }
 
     /// The selection bar shows only while something is checked: a set left empty ends selecting.

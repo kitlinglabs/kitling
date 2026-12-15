@@ -33,6 +33,8 @@ pub(super) const MIGRATIONS: &[MigrationStep] = &[
     upgrade_33_to_34,
     upgrade_34_to_35,
     upgrade_35_to_36,
+    upgrade_36_to_37,
+    upgrade_37_to_38,
 ];
 
 /// 31 → 32. Drops `usage_session_models` (model menus list each harness's own catalog; only
@@ -256,6 +258,48 @@ fn upgrade_35_to_36(connection: &Connection) -> Result<(), LibraryError> {
                  ON project_plugin_adoptions (project_id);",
         )
         .map_err(|source| sqlite_error("upgrade the Library from version 35 to 36", source))
+}
+
+/// 36 → 37. Adds `resources.slug`, filled from each row's payload and kept by two triggers, so
+/// Library pages stop parsing every payload for it.
+fn upgrade_36_to_37(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "ALTER TABLE resources ADD COLUMN slug TEXT;
+             UPDATE resources SET slug = json_extract(payload_json, '$.slug');
+
+             CREATE TRIGGER resources_slug_insert
+                 AFTER INSERT ON resources
+                 BEGIN
+                     UPDATE resources SET slug = json_extract(NEW.payload_json, '$.slug') WHERE id = NEW.id;
+             END;
+
+             CREATE TRIGGER resources_slug_update
+                 AFTER UPDATE OF payload_json ON resources
+                 WHEN OLD.payload_json IS NOT NEW.payload_json
+                 BEGIN
+                     UPDATE resources SET slug = json_extract(NEW.payload_json, '$.slug') WHERE id = NEW.id;
+             END;
+
+             INSERT INTO resource_search(resource_search) VALUES ('rebuild');",
+        )
+        .map_err(|source| sqlite_error("upgrade the Library from version 36 to 37", source))
+}
+
+/// 37 → 38. Adds `delivery_in_sync`, empty: the next automatic delivery pass plans every Target
+/// once and fills it.
+fn upgrade_37_to_38(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "CREATE TABLE delivery_in_sync (
+                 resource_id TEXT NOT NULL,
+                 target_id TEXT NOT NULL CHECK (length(CAST(target_id AS BLOB)) BETWEEN 1 AND 512),
+                 inputs_digest TEXT NOT NULL CHECK (length(CAST(inputs_digest AS BLOB)) = 64),
+                 PRIMARY KEY (resource_id, target_id),
+                 FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+             ) STRICT, WITHOUT ROWID;",
+        )
+        .map_err(|source| sqlite_error("upgrade the Library from version 37 to 38", source))
 }
 
 const _: () = assert!(

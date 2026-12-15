@@ -111,9 +111,24 @@ fn row_labels_follow_the_harness_lens_while_reusing_the_projected_page(
             .projected_resource_rows()
             .unwrap_or_else(|| panic!("projected rows"));
         assert_eq!(library_rows.len(), 1);
-        assert_eq!(library_rows[0].name, "a");
-        assert_eq!(library_rows[0].accessibility_id, "resource-a");
-        assert_eq!(library_rows[0].accessible_label, "a, Skill in the Library");
+        assert_eq!(
+            library_rows.get(0).unwrap_or_else(|| panic!("row 0")).name,
+            "a"
+        );
+        assert_eq!(
+            library_rows
+                .get(0)
+                .unwrap_or_else(|| panic!("row 0"))
+                .accessibility_id,
+            "resource-a"
+        );
+        assert_eq!(
+            library_rows
+                .get(0)
+                .unwrap_or_else(|| panic!("row 0"))
+                .accessible_label,
+            "a, Skill in the Library"
+        );
 
         route.set_harness_filter(Some(HarnessId::Codex));
         let (lens_page, lens_rows) = route
@@ -123,7 +138,13 @@ fn row_labels_follow_the_harness_lens_while_reusing_the_projected_page(
             Arc::ptr_eq(&library_page, &lens_page),
             "a lens change re-derives labels without re-projecting the page"
         );
-        assert_eq!(lens_rows[0].accessible_label, "a, Skill in Codex");
+        assert_eq!(
+            lens_rows
+                .get(0)
+                .unwrap_or_else(|| panic!("row 0"))
+                .accessible_label,
+            "a, Skill in Codex"
+        );
     });
 }
 
@@ -156,13 +177,20 @@ fn background_revalidation_preserves_loaded_rows_and_scroll_until_ready(
         let search = cx.new(|cx| InputState::new(window, cx));
         cx.new(|cx| LibraryRoute::new(search, cx))
     });
+    // More rows shown than the largest page, so reading them again takes two reads.
+    let shown = (0..600)
+        .map(|index| format!("r{index:03}"))
+        .collect::<Vec<_>>();
+    let shown = shown.iter().map(String::as_str).collect::<Vec<_>>();
+    let fresh = |count: usize| {
+        std::iter::once("new")
+            .chain(shown.iter().copied())
+            .take(count)
+            .collect::<Vec<_>>()
+    };
     route.update(cx, |route, _| {
         let initial_request = ResourcePageRequest::new(0, 2, "", None);
-        route.model.library_resource_page = Some(Arc::new(page(
-            &initial_request,
-            &["a", "b", "c", "d", "e", "f"],
-            6,
-        )));
+        route.model.library_resource_page = Some(Arc::new(page(&initial_request, &shown, 600)));
         let scroll_offset = gpui::point(gpui::px(0.), gpui::px(-32.));
         for scroll in [
             &route.model.resource_list_scroll,
@@ -172,7 +200,12 @@ fn background_revalidation_preserves_loaded_rows_and_scroll_until_ready(
         }
         let request = route.start_initial_resource_page_request(initial_request);
         assert_eq!(
-            route.accept_library_page(std::sync::Arc::new(page(&request, &["new", "a"], 7))),
+            request.limit,
+            engine::queries::MAX_RESOURCE_PAGE_SIZE,
+            "the first read asks for as many shown rows as one read can"
+        );
+        assert_eq!(
+            route.accept_library_page(std::sync::Arc::new(page(&request, &fresh(512), 601))),
             ResourcePageAcceptance::Revalidating,
         );
         assert_eq!(
@@ -181,7 +214,7 @@ fn background_revalidation_preserves_loaded_rows_and_scroll_until_ready(
                 .library_resource_page
                 .as_ref()
                 .map(|page| page.entries.len()),
-            Some(6)
+            Some(600)
         );
         assert_eq!(
             route
@@ -189,13 +222,13 @@ fn background_revalidation_preserves_loaded_rows_and_scroll_until_ready(
                 .library_resource_page
                 .as_ref()
                 .map(|page| page.entries[0].id.as_str()),
-            Some("a")
+            Some("r000")
         );
 
         let Some(next) = route.start_next_resource_page_request(2) else {
-            panic!("revalidation must request the second page");
+            panic!("revalidation must request the rest");
         };
-        assert_eq!(next.offset, 2);
+        assert_eq!((next.offset, next.limit), (512, 88), "the rest in one read");
         assert!(route.fail_resource_page_request(&next));
         assert_eq!(
             route
@@ -203,38 +236,30 @@ fn background_revalidation_preserves_loaded_rows_and_scroll_until_ready(
                 .library_resource_page
                 .as_ref()
                 .map(|page| page.entries.len()),
-            Some(6)
+            Some(600)
         );
         let Some(retry) = route.retry_resource_page_request() else {
             panic!("the failed revalidation page must be retryable");
         };
         assert_eq!(retry.offset, 0);
         assert_eq!(
-            route.accept_library_page(std::sync::Arc::new(page(
-                &request,
-                &["new", "a", "b", "c"],
-                7
-            ))),
+            route.accept_library_page(std::sync::Arc::new(page(&retry, &fresh(512), 601))),
             ResourcePageAcceptance::Revalidating,
         );
         let Some(next) = route.start_next_resource_page_request(2) else {
-            panic!("revalidation must request the third page");
+            panic!("revalidation must request the rest again");
         };
-        assert_eq!(next.offset, 4);
+        assert_eq!(next.offset, 512);
         assert_eq!(
-            route.accept_library_page(std::sync::Arc::new(page(
-                &request,
-                &["new", "a", "b", "c", "d", "e"],
-                7
-            ))),
+            route.accept_library_page(std::sync::Arc::new(page(&retry, &fresh(600), 601))),
             ResourcePageAcceptance::Initial,
         );
         let Some(refreshed) = route.model.library_resource_page.as_ref() else {
             panic!("the refreshed page must remain visible");
         };
-        assert_eq!(refreshed.entries.len(), 6);
+        assert_eq!(refreshed.entries.len(), 600);
         assert_eq!(refreshed.entries[0].id, "new");
-        assert_eq!(refreshed.total_count, 7);
+        assert_eq!(refreshed.total_count, 601);
         assert!(!route.resource_page_pending());
         for scroll in [
             &route.model.resource_list_scroll,

@@ -38,6 +38,10 @@ pub struct PluginChanges {
     fallback: Arc<AtomicBool>,
     fallback_retry_pending: Arc<AtomicBool>,
     display_changed: Arc<AtomicBool>,
+    /// Whether the change can alter what a list shows: plugins found, or an earlier observed
+    /// inventory replaced. A first observation that finds no plugin decides deferred Targets
+    /// but shows nothing new.
+    lists_changed: Arc<AtomicBool>,
     adoption_due: Arc<AtomicBool>,
 }
 
@@ -45,6 +49,12 @@ impl PluginChanges {
     #[must_use]
     pub fn take(&self) -> bool {
         self.changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether the change taken with [`Self::take`] can alter what a list shows, clearing it.
+    #[must_use]
+    pub fn take_lists(&self) -> bool {
+        self.lists_changed.swap(false, Ordering::AcqRel)
     }
 
     #[must_use]
@@ -77,7 +87,10 @@ impl PluginChanges {
         self.fallback_retry_pending.store(false, Ordering::Release);
     }
 
-    fn record(&self) {
+    fn record(&self, lists: bool) {
+        if lists {
+            self.lists_changed.store(true, Ordering::Release);
+        }
         self.changed.store(true, Ordering::Release);
     }
 }
@@ -201,6 +214,7 @@ impl PluginCache {
         let inventory = Arc::new(inventory);
         let mut state = self.lock();
         state.read = read;
+        let was_observed = matches!(&*state.inventory, PluginInventory::Observed(_));
         let (changed, display_changed) = match &*state.inventory {
             PluginInventory::NotObserved => (
                 std::mem::take(&mut state.consulted_unobserved),
@@ -211,7 +225,7 @@ impl PluginCache {
         state.inventory = inventory;
         drop(state);
         if changed {
-            self.changes.record();
+            self.changes.record(was_observed || finds_plugins);
         } else if display_changed {
             self.changes.display_changed.store(true, Ordering::Release);
         }
@@ -391,6 +405,20 @@ mod tests {
         assert_eq!(
             *consulted.snapshot(),
             PluginInventory::Observed(ObservedPlugins::default())
+        );
+        assert!(consulted.changes.take(), "the deferred Targets are decided");
+        assert!(
+            !consulted.changes.take_lists(),
+            "no plugin found: no list shows anything new"
+        );
+
+        let found = PluginCache::default();
+        let _ = found.snapshot();
+        assert!(found.observe(&fixture.environment, &ACTIVE, &[]));
+        assert!(found.changes.take());
+        assert!(
+            found.changes.take_lists(),
+            "plugins found: lists are read again"
         );
         Ok(())
     }

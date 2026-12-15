@@ -158,9 +158,11 @@ pub(crate) fn execute_harness_reconciliation(
 ) -> ExecutionOutcome {
     // Detection stats every Harness root; resolve the active set once per job. A harness whose
     // folder changed since the last launch is held until the person chooses the folder.
-    let active_harnesses = runtime
-        .harness_configuration
-        .delivery_harnesses(&runtime.harness_environment);
+    // A pass for one harness follows a change to it, so it detects afresh.
+    let active_harnesses = runtime.delivery_harnesses(matches!(
+        request.scope,
+        HarnessReconciliationScope::Harness(_)
+    ));
     if active_harnesses.is_empty() {
         return step(None);
     }
@@ -171,14 +173,18 @@ pub(crate) fn execute_harness_reconciliation(
     }
 
     let mut request = request.clone();
-    let (resource_id, next) = match reconciliation_resource(coordinator, &mut request) {
+    let (resource_id, mut next) = match reconciliation_resource(coordinator, &mut request) {
         Ok(ReadAnswer::Current(Some(step))) => step,
         Ok(ReadAnswer::Current(None) | ReadAnswer::Cancelled) => return step(None),
         // The scan wrote nothing into the request, so it reads the same batch again.
         Ok(ReadAnswer::Stale) => return reconciliation_read_stale(&request, None),
         Err(error) => return reconciliation_read_failed(&request, None, &error),
     };
-    let detail = match reconciliation_resource_detail(coordinator, resource_id) {
+    let detail = match reconciliation_resource_detail(
+        coordinator,
+        resource_id,
+        request.discovered_targets.clone(),
+    ) {
         Ok(ReadAnswer::Current(Some(detail))) => detail,
         Ok(ReadAnswer::Current(None)) => return step(next),
         // The batch just read stays in the request with this Resource at its front.
@@ -186,17 +192,40 @@ pub(crate) fn execute_harness_reconciliation(
         Ok(ReadAnswer::Cancelled) => return step(None),
         Err(error) => return reconciliation_read_failed(&request, next, &error),
     };
-    // Every plan of this step reuses the Targets the detail read discovered.
-    let discovered: std::sync::Arc<[HarnessTarget]> = detail.targets.as_slice().into();
+    // Every plan of this step, and every later step of the pass, reuses the Targets the pass's
+    // first read discovered.
+    let discovered: std::sync::Arc<[HarnessTarget]> = request
+        .discovered_targets
+        .clone()
+        .unwrap_or_else(|| detail.targets.as_slice().into());
+    if let Some(next) = &mut next {
+        next.discovered_targets
+            .get_or_insert_with(|| std::sync::Arc::clone(&discovered));
+    }
     let targets = engine::target_application::automatic_delivery_order(
         &detail.resource,
         automatic_reconciliation_targets(&detail, &request, &active_harnesses),
     )
     .targets;
+    let plan_inputs = super::in_sync_memo::PlanInputs::new(
+        &detail,
+        &(
+            &active_harnesses,
+            &runtime.harness_configuration,
+            &runtime.harness_environment,
+        ),
+        runtime.in_sync_racy_window,
+    );
+    let memo = InSyncTargets::read(runtime, &detail);
     for target in targets {
         // Another request's mutation of this Target is still queued or running: a plan made
         // now would observe the folder before that write, so the Target is left to it.
         if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
+            continue;
+        }
+        // Found in sync before, and nothing its plan would read has changed since.
+        let inputs = plan_inputs.digest(&target);
+        if memo.holds(&target, inputs.as_deref()) {
             continue;
         }
         match reconcile_target(
@@ -207,6 +236,7 @@ pub(crate) fn execute_harness_reconciliation(
             &request,
             scheduler,
             &active_harnesses,
+            inputs.as_deref().map(|inputs| (&memo, inputs)),
         ) {
             ReconcileTargetOutcome::Continue => {}
             ReconcileTargetOutcome::Stop => break,
@@ -240,7 +270,66 @@ enum ReconcileTargetOutcome {
     Queued,
 }
 
-#[allow(clippy::too_many_lines)]
+/// The step's Resource's Targets found in sync on an earlier pass (`delivery_in_sync`).
+struct InSyncTargets<'a> {
+    runtime: &'a LaneRuntime,
+    resource_id: &'a str,
+    in_sync: std::collections::HashMap<String, String>,
+}
+
+impl<'a> InSyncTargets<'a> {
+    fn read(runtime: &'a LaneRuntime, detail: &'a ResourceDetail) -> Self {
+        let resource_id = detail.resource.id.as_str();
+        // An unreadable memo plans every Target.
+        let in_sync = runtime
+            .content_backend
+            .lock()
+            .ok()
+            .and_then(|backend| backend.delivery_in_sync(resource_id).ok())
+            .unwrap_or_default();
+        Self {
+            runtime,
+            resource_id,
+            in_sync,
+        }
+    }
+
+    /// Whether `target` was found in sync with exactly `inputs`. A record for other inputs is
+    /// forgotten: the Target is planned again.
+    fn holds(&self, target: &HarnessTarget, inputs: Option<&str>) -> bool {
+        let Some(remembered) = self.in_sync.get(target.id.as_str()) else {
+            return false;
+        };
+        if inputs == Some(remembered.as_str()) {
+            return true;
+        }
+        self.with_backend(|backend| {
+            backend.forget_delivery_in_sync(self.resource_id, target.id.as_str())
+        });
+        false
+    }
+
+    fn remember(&self, target: &HarnessTarget, inputs: &str) {
+        self.with_backend(|backend| {
+            backend.record_delivery_in_sync(self.resource_id, target.id.as_str(), inputs)
+        });
+    }
+
+    fn with_backend(
+        &self,
+        operation: impl FnOnce(
+            &SqliteLibraryBackend,
+        ) -> Result<(), library_backend::SqliteLibraryBackendError>,
+    ) {
+        if let Ok(backend) = self.runtime.content_backend.lock()
+            && let Err(error) = operation(&backend)
+        {
+            tracing::debug!(%error, "the delivery in-sync memo was not updated");
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn reconcile_target(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     detail: &ResourceDetail,
@@ -249,6 +338,7 @@ fn reconcile_target(
     request: &HarnessReconciliationRequest,
     scheduler: &LibraryScheduler,
     active_harnesses: &[HarnessId],
+    in_sync: Option<(&InSyncTargets<'_>, &str)>,
 ) -> ReconcileTargetOutcome {
     let _span = tracing::info_span!(
         "harness.reconcile_target",
@@ -381,6 +471,14 @@ fn reconcile_target(
     if !plan.needs_automatic_delivery(&detail.resource)
         || !active_harnesses.contains(&plan.plan.harness)
     {
+        if let Some((memo, inputs)) = in_sync
+            && plan.plan.changes.is_empty()
+            && plan.plan.shared_source.is_none()
+            && plan.plan.linked_alias.is_none()
+            && active_harnesses.contains(&plan.plan.harness)
+        {
+            memo.remember(target, inputs);
+        }
         return ReconcileTargetOutcome::Continue;
     }
     if scheduler.enqueue_automatic_harness_mutation(
@@ -529,13 +627,22 @@ pub(crate) fn reconciliation_resource(
 pub(crate) fn reconciliation_resource_detail(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource_id: ResourceId,
+    discovered_targets: Option<std::sync::Arc<[HarnessTarget]>>,
 ) -> Result<ReadAnswer<Option<ResourceDetail>>, RequestError> {
     let generation = coordinator.current_generation()?;
-    let result = coordinator
-        .execute_maintenance(LibraryCommand::ReadResource {
+    let command = match discovered_targets {
+        Some(targets) => LibraryCommand::ReadResourceForDelivery {
             generation,
             resource_id,
-        })
+            targets,
+        },
+        None => LibraryCommand::ReadResource {
+            generation,
+            resource_id,
+        },
+    };
+    let result = coordinator
+        .execute_maintenance(command)
         .map_err(|error| RequestError::from_coordinator(&error))?;
     ReadAnswer::from_command(result, |result| match result {
         CommandResult::Resource { detail, .. } => Ok(Some(*detail)),

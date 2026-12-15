@@ -1182,7 +1182,11 @@ fn one_install_plan_verifies_at_most_one_bundle() -> Result<(), Box<dyn Error>> 
             matches!(result, Ok(CommandResult::TargetInstallPlan { .. })),
             "{harness:?}: {result:?}"
         );
-        assert_eq!(verified, [planned], "{harness:?}");
+        // The detail read just before verified it, so the plan may reuse that bundle.
+        assert!(
+            verified.len() <= 1 && verified.iter().all(|id| *id == planned),
+            "{harness:?}: {verified:?}"
+        );
     }
     Ok(())
 }

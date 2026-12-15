@@ -213,6 +213,163 @@ pub(super) fn upstream_plugin(
 }
 
 impl SqliteLibraryBackend {
+    /// The detail of `resource_id`: the Targets in `known` when a delivery pass already
+    /// discovered them, otherwise discovered now.
+    #[allow(clippy::too_many_lines)]
+    fn read_resource_detail(
+        &self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        review_plugin_copies: bool,
+        known: Option<&[domain::installation::HarnessTarget]>,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceDetail>, SqliteLibraryBackendError> {
+        let _span = tracing::debug_span!(
+            "library.read_resource",
+            library_id = %library,
+            resource_id = %resource_id,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        #[cfg(feature = "test-hooks")]
+        super::test_hooks::run_read_hook();
+        let plugins = self.plugins.snapshot();
+        let LoadedResourceDetail {
+            resource,
+            head_revision_id,
+            head_origin,
+            projects,
+            installation_receipts,
+            withheld_by_project,
+            excluded_target_ids,
+            off,
+            awaiting_approval,
+            declined_permissions,
+            permissions_unreadable,
+            upstream_plugin,
+            recent_saved_copies,
+        } = self.with_projection_index_store(|store| {
+            let Some(metadata) = store.resource_metadata(resource_id.as_str())? else {
+                return Err(LibraryError::NotFound(format!(
+                    "resource {} was not found",
+                    resource_id.as_str()
+                )));
+            };
+            // Verified on every open; the plans that follow a delivery pass's detail read
+            // reuse the bundle read here.
+            let (resource, bundle, head_revision_id) =
+                self.last_bundle
+                    .load_verified(store, resource_id, metadata)?;
+            let head_origin = store.revision_origin(&head_revision_id)?;
+            let projects = store.projects()?;
+            let installation_receipts = store.installations_for_resource(resource_id.as_str())?;
+            let withheld_by_project = !store.withholding_projects(&resource)?.is_empty();
+            let excluded_target_ids = store.delivery_exclusions(resource_id.as_str())?;
+            let off = store.is_off(resource_id.as_str())?;
+            let file_declines = store.file_declines(resource_id.as_str())?;
+            let (awaiting_approval, permissions_unreadable) =
+                approval_status(store, &resource, &bundle, &file_declines)?;
+            let declined_permissions = declined_permissions(&resource, file_declines);
+            let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
+            let recent_saved_copies = store.recent_saved_copies(resource_id, &head_revision_id)?;
+            Ok(LoadedResourceDetail {
+                resource,
+                head_revision_id,
+                head_origin,
+                projects,
+                installation_receipts,
+                withheld_by_project,
+                excluded_target_ids,
+                off,
+                awaiting_approval,
+                declined_permissions,
+                permissions_unreadable,
+                upstream_plugin,
+                recent_saved_copies,
+            })
+        })?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let mut snapshot = LibrarySnapshot {
+            schema_version: domain::library::PortablePackageVersion,
+            resources: vec![resource.clone()],
+            projects,
+            targets: Vec::new(),
+            installation_receipts,
+            history: Vec::new(),
+            harnesses: Vec::new(),
+            ignored_source_paths: None,
+        };
+        self.plan_inventory(&mut snapshot, known);
+        let plugin_targets = self.plugin_targets_of(
+            &plugins,
+            &resource,
+            upstream_plugin.as_ref(),
+            &snapshot.targets,
+            &snapshot.projects,
+        );
+        // Only the app's detail view reviews copies on disk; reconciliation and protocol reads
+        // inspect nothing.
+        let removable_copies = if review_plugin_copies {
+            self.review_provided_copies(
+                &resource,
+                &head_revision_id,
+                &mut snapshot.installation_receipts,
+                &plugin_targets.provided,
+            )?
+        } else {
+            Vec::new()
+        };
+        let own_copy_targets =
+            self.own_copy_targets(&resource, &snapshot.projects, &snapshot.targets);
+        let plugin_may_load = engine::plugin_provision::cached_plugin_loads(
+            &plugins,
+            resource.kind,
+            resource.slug.as_str(),
+            &snapshot.targets,
+        );
+        let mut detail = ResourceDetail {
+            resource,
+            head_revision_id,
+            head_origin,
+            projects: snapshot.projects,
+            targets: snapshot.targets,
+            installation_receipts: snapshot.installation_receipts,
+            withheld_by_project,
+            excluded_target_ids,
+            off,
+            awaiting_approval,
+            declined_permissions,
+            permissions_unreadable,
+            plugin_provided: plugin_targets.provided,
+            plugin_deferred: plugin_targets.deferred,
+            plugin_may_load,
+            own_copy_targets,
+            removable_copies,
+            taken_instruction_files: Vec::new(),
+            instruction_overrides: Vec::new(),
+            taken_copies: Vec::new(),
+            recent_saved_copies,
+        };
+        // Like the copy review above, only the app's detail view inspects the copies on disk and
+        // scopes the returned detail to active harnesses (keeping durable receipts/sources for
+        // disabled or uninstalled harnesses intact in SQLite for deletion and re-enable).
+        if review_plugin_copies {
+            let active_harnesses = self.active_harnesses();
+            detail.taken_instruction_files =
+                self.taken_instruction_files(&detail, &active_harnesses);
+            detail.instruction_overrides =
+                super::taken_instruction::instruction_overrides(&detail, &active_harnesses);
+            detail.taken_copies = self.taken_copies(&detail, &active_harnesses);
+            scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
+        }
+        Ok(OperationResult::Completed(detail))
+    }
+
     pub(super) fn plugin_targets_of(
         &self,
         plugins: &engine::plugin_provision::PluginInventory,
@@ -395,7 +552,6 @@ impl LibraryBackend for SqliteLibraryBackend {
         self.read_resource_page_impl(library, request, operation)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn read_resource(
         &mut self,
         library: &LibraryId,
@@ -403,156 +559,17 @@ impl LibraryBackend for SqliteLibraryBackend {
         review_plugin_copies: bool,
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDetail>, Self::Error> {
-        let _span = tracing::debug_span!(
-            "library.read_resource",
-            library_id = %library,
-            resource_id = %resource_id,
-            generation = operation.generation().get(),
-        )
-        .entered();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        #[cfg(feature = "test-hooks")]
-        super::test_hooks::run_read_hook();
-        let plugins = self.plugins.snapshot();
-        let LoadedResourceDetail {
-            resource,
-            head_revision_id,
-            head_origin,
-            projects,
-            installation_receipts,
-            withheld_by_project,
-            excluded_target_ids,
-            off,
-            awaiting_approval,
-            declined_permissions,
-            permissions_unreadable,
-            upstream_plugin,
-            recent_saved_copies,
-        } = self.with_projection_index_store(|store| {
-            let (resource, bundle) = store
-                .resource_with_files(resource_id.as_str())?
-                .ok_or_else(|| {
-                    LibraryError::NotFound(format!(
-                        "resource {} was not found",
-                        resource_id.as_str()
-                    ))
-                })?;
-            let head_revision_id = store
-                .resource_head(resource_id)?
-                .ok_or_else(|| {
-                    LibraryError::Invalid(format!(
-                        "resource {} has no selected revision head",
-                        resource_id.as_str()
-                    ))
-                })?
-                .revision_id;
-            let head_origin = store.revision_origin(&head_revision_id)?;
-            let projects = store.projects()?;
-            let installation_receipts = store.installations_for_resource(resource_id.as_str())?;
-            let withheld_by_project = !store.withholding_projects(&resource)?.is_empty();
-            let excluded_target_ids = store.delivery_exclusions(resource_id.as_str())?;
-            let off = store.is_off(resource_id.as_str())?;
-            let file_declines = store.file_declines(resource_id.as_str())?;
-            let (awaiting_approval, permissions_unreadable) =
-                approval_status(store, &resource, &bundle, &file_declines)?;
-            let declined_permissions = declined_permissions(&resource, file_declines);
-            let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
-            let recent_saved_copies = store.recent_saved_copies(resource_id, &head_revision_id)?;
-            Ok(LoadedResourceDetail {
-                resource,
-                head_revision_id,
-                head_origin,
-                projects,
-                installation_receipts,
-                withheld_by_project,
-                excluded_target_ids,
-                off,
-                awaiting_approval,
-                declined_permissions,
-                permissions_unreadable,
-                upstream_plugin,
-                recent_saved_copies,
-            })
-        })?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let mut snapshot = LibrarySnapshot {
-            schema_version: domain::library::PortablePackageVersion,
-            resources: vec![resource.clone()],
-            projects,
-            targets: Vec::new(),
-            installation_receipts,
-            history: Vec::new(),
-            harnesses: Vec::new(),
-            ignored_source_paths: None,
-        };
-        self.apply_inventory(&mut snapshot);
-        let plugin_targets = self.plugin_targets_of(
-            &plugins,
-            &resource,
-            upstream_plugin.as_ref(),
-            &snapshot.targets,
-            &snapshot.projects,
-        );
-        // Only the app's detail view reviews copies on disk; reconciliation and protocol reads
-        // inspect nothing.
-        let removable_copies = if review_plugin_copies {
-            self.review_provided_copies(
-                &resource,
-                &head_revision_id,
-                &mut snapshot.installation_receipts,
-                &plugin_targets.provided,
-            )?
-        } else {
-            Vec::new()
-        };
-        let own_copy_targets =
-            self.own_copy_targets(&resource, &snapshot.projects, &snapshot.targets);
-        let plugin_may_load = engine::plugin_provision::cached_plugin_loads(
-            &plugins,
-            resource.kind,
-            resource.slug.as_str(),
-            &snapshot.targets,
-        );
-        let mut detail = ResourceDetail {
-            resource,
-            head_revision_id,
-            head_origin,
-            projects: snapshot.projects,
-            targets: snapshot.targets,
-            installation_receipts: snapshot.installation_receipts,
-            withheld_by_project,
-            excluded_target_ids,
-            off,
-            awaiting_approval,
-            declined_permissions,
-            permissions_unreadable,
-            plugin_provided: plugin_targets.provided,
-            plugin_deferred: plugin_targets.deferred,
-            plugin_may_load,
-            own_copy_targets,
-            removable_copies,
-            taken_instruction_files: Vec::new(),
-            instruction_overrides: Vec::new(),
-            taken_copies: Vec::new(),
-            recent_saved_copies,
-        };
-        // Like the copy review above, only the app's detail view inspects the copies on disk and
-        // scopes the returned detail to active harnesses (keeping durable receipts/sources for
-        // disabled or uninstalled harnesses intact in SQLite for deletion and re-enable).
-        if review_plugin_copies {
-            let active_harnesses = self.active_harnesses();
-            detail.taken_instruction_files =
-                self.taken_instruction_files(&detail, &active_harnesses);
-            detail.instruction_overrides =
-                super::taken_instruction::instruction_overrides(&detail, &active_harnesses);
-            detail.taken_copies = self.taken_copies(&detail, &active_harnesses);
-            scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
-        }
-        Ok(OperationResult::Completed(detail))
+        self.read_resource_detail(library, resource_id, review_plugin_copies, None, operation)
+    }
+
+    fn read_resource_for_delivery(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        targets: &[domain::installation::HarnessTarget],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceDetail>, Self::Error> {
+        self.read_resource_detail(library, resource_id, false, Some(targets), operation)
     }
 
     fn preview_install(
@@ -1572,7 +1589,10 @@ impl LibraryBackend for SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
         #[cfg(feature = "test-hooks")]
-        super::test_hooks::run_read_hook();
+        {
+            super::test_hooks::run_read_hook();
+            super::test_hooks::note_install_plan();
+        }
         if operation.actor() != &engine::operation::Actor::app()
             && let Some(resource) =
                 self.with_index_store(|store| store.resource(request.resource_id.as_str()))?
@@ -1610,9 +1630,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             && plan.plan.linked_alias.is_none()
             && resource.kind == domain::resource::ResourceKind::Skill
         {
-            let mut snapshot = self
-                .with_authoritative_index_store(|store| store.authoritative_metadata_snapshot())?;
-            self.plan_inventory(&mut snapshot, request.targets.as_deref());
+            let snapshot = self.plan_snapshot(&resource.id, request.targets.as_deref())?;
             if let Some(owner_target) = snapshot
                 .targets
                 .iter()
@@ -1684,10 +1702,7 @@ impl LibraryBackend for SqliteLibraryBackend {
                 && plan.plan.linked_alias.is_none()
                 && instruction_path_free
             {
-                let mut snapshot = self.with_authoritative_index_store(|store| {
-                    store.authoritative_metadata_snapshot()
-                })?;
-                self.plan_inventory(&mut snapshot, request.targets.as_deref());
+                let snapshot = self.plan_snapshot(&resource.id, request.targets.as_deref())?;
                 let alias_target = snapshot
                     .targets
                     .iter()

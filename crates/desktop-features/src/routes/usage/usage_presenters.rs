@@ -10,10 +10,10 @@ use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
 use engine::insights::activity::{ActivityCoverageStatus, ActivityWindow};
 use engine::insights::usage_overview::{
-    DeletionCandidate, HarnessContext, HarnessReport, HeldBack, HeldBackCounts,
-    INSTRUCTION_LINES_GUIDANCE, ListingBudget, MIN_LOADS_FOR_TREND, MIN_SESSIONS_FOR_VERDICT,
-    OfferGrade, OfferedSessions, ResourceOrigin, UsageEvidence, UsageOverview, UsageRow,
-    UsageVerdict, is_fading, likely_unused, reported_sessions, strongest_unused_evidence,
+    DeletionCandidate, HarnessContext, HarnessReport, HeldBack, INSTRUCTION_LINES_GUIDANCE,
+    ListingBudget, MIN_SESSIONS_FOR_VERDICT, OfferGrade, OfferedSessions, ResourceOrigin,
+    UsageEvidence, UsageOverview, UsageRow, UsageVerdict, is_fading, likely_unused,
+    reported_sessions, strongest_unused_evidence,
 };
 use engine::mutations::DeletionSkip;
 use engine::usage::UsageSupport;
@@ -33,31 +33,23 @@ pub(crate) const LOADING: &str = "Loading usage";
 pub(crate) const UPDATING: &str = "Updating";
 pub(crate) const REFRESH_FAILED: &str = "Couldn’t refresh";
 pub(crate) const LOAD_FAILED: &str = "Couldn’t load usage";
-pub(crate) const TRIM_HEADING: &str = "What you can trim";
-pub(crate) const COST_HEADING: &str = "What each one costs";
-pub(crate) const COST_DESCRIPTION: &str = "Tokens each one adds when it’s used";
-pub(crate) const TRIM_DESCRIPTION: &str =
-    "Everything listed in every session, and how much it’s used";
-pub(crate) const EVERY_SESSION_COLUMN: &str = "Every session";
-pub(crate) const LAST_USED_COLUMN: &str = "Last used";
+pub(crate) const CONTEXT_HEADING: &str = "Loaded at session start";
+/// The heading of the loaded list when there's nothing Kitling could suggest yet.
+pub(crate) const EVERYTHING_HEADING: &str = "Everything that loads";
+pub(crate) const EVERY_SESSION_COLUMN: &str = "Per session";
 pub(crate) const NAME_COLUMN: &str = "Name";
-pub(crate) const TYPE_COLUMN: &str = "Type";
+pub(crate) const HARNESSES_COLUMN: &str = "Harnesses";
 pub(crate) const ACTIONS_COLUMN: &str = "Actions";
-pub(crate) const INSTRUCTIONS_DESCRIPTION: &str = "Applied in full at the start of every session";
-pub(crate) const EACH_USE_COLUMN: &str = "Tokens each use";
-pub(crate) const LENGTH_COLUMN: &str = "Length";
+pub(crate) const LINES_COLUMN: &str = "Lines";
 pub(crate) const UNKNOWN_SIZE: &str = "-";
 pub(crate) const UNREPORTED: &str = "Usage not reported";
 pub(crate) const INSTRUCTIONS: &str = "Instructions";
 pub(crate) const SKILL_LIST: &str = "Skill list";
 pub(crate) const AGENTS: &str = "Agents";
-pub(crate) const SKILL_LIST_NOTE: &str = "Past the limit, skills trigger less often.";
-pub(crate) const NOT_USED_HINT: &str =
-    "A skill can go unused when its description doesn’t match how you ask.";
 pub(crate) const EDIT_DESCRIPTION: &str = "Edit description";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
-pub(crate) const TRIM_ROWS_SHOWN: usize = 8;
-pub(crate) const SELECT_ALL: &str = "Select all";
+/// A group shows this many rows until asked for all of them.
+pub(crate) const ROWS_SHOWN: usize = 8;
 pub(crate) const KEEP: &str = "Keep";
 pub(crate) const OPEN_IN_LIBRARY: &str = "Open in Library";
 pub(crate) const DELETE: &str = "Delete";
@@ -219,11 +211,6 @@ const fn part_tokens(context: &HarnessContext) -> [u64; 3] {
 }
 
 const PART_LABELS: [&str; 3] = [INSTRUCTIONS, SKILL_LIST, AGENTS];
-const PART_SUBJECTS: [(&str, &str); 3] = [
-    ("Your instructions", "are"),
-    ("Your skill list", "is"),
-    ("Your agents", "are"),
-];
 
 fn loading_harnesses(harnesses: &[HarnessContext]) -> Vec<&HarnessContext> {
     harnesses
@@ -240,30 +227,6 @@ fn largest_harness<'a>(loading: &[&'a HarnessContext]) -> Option<&'a HarnessCont
             largest
         }
     })
-}
-
-fn largest_part(context: &HarnessContext) -> usize {
-    let parts = part_tokens(context);
-    (0..parts.len()).fold(0, |largest, index| {
-        if parts[index] > parts[largest] {
-            index
-        } else {
-            largest
-        }
-    })
-}
-
-fn fullest_listing(harnesses: &[HarnessContext]) -> Option<(&HarnessContext, ListingMeter)> {
-    harnesses
-        .iter()
-        .filter_map(|context| Some((context, context.listing_budget?)))
-        .filter(|(_, budget)| listing_meter(*budget).warning)
-        .reduce(|fullest, candidate| {
-            let fuller = u128::from(candidate.1.used_chars) * u128::from(fullest.1.limit_chars)
-                > u128::from(fullest.1.used_chars) * u128::from(candidate.1.limit_chars);
-            if fuller { candidate } else { fullest }
-        })
-        .map(|(context, budget)| (context, listing_meter(budget)))
 }
 
 const fn part_of(kind: ResourceKind) -> usize {
@@ -291,114 +254,32 @@ fn suggested_tokens(context: &HarnessContext, candidates: &[UsageRow]) -> [u64; 
     [0, 1, 2].map(|index| parts[index].min(whole[index]))
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Headline {
-    pub(crate) title: String,
-    pub(crate) detail: String,
-    pub(crate) warning: bool,
-}
-
-fn candidates_noun(candidates: &[UsageRow], count: usize) -> String {
-    let noun = match candidates.first().map(|row| row.kind) {
-        Some(kind) if candidates.iter().all(|row| row.kind == kind) => {
-            kind_label(kind).to_lowercase()
-        }
-        _ => "resource".to_owned(),
-    };
-    if count == 1 { noun } else { format!("{noun}s") }
-}
-
-pub(crate) fn headline(overview: &UsageOverview) -> Option<Headline> {
-    let harnesses = overview.harnesses.as_slice();
-    let loading = loading_harnesses(harnesses);
-    let largest = largest_harness(&loading)?;
-    if let Some((context, meter)) = fullest_listing(harnesses) {
-        return Some(Headline {
-            title: format!(
-                "{}’s skill list is {}",
-                display_name(context.harness),
-                meter.label
-            ),
-            detail: SKILL_LIST_NOTE.to_owned(),
-            warning: true,
-        });
-    }
-    let frees = loading
-        .iter()
-        .map(|context| suggested_tokens(context, &overview.candidates).iter().sum())
-        .max()
-        .unwrap_or(0_u64);
-    if frees > 0 {
-        let count = overview.candidate_count.max(overview.candidates.len());
-        let when = match overview.window {
-            ActivityWindow::Lifetime => String::new(),
-            bounded => format!(" {}", period_phrase(bounded)),
-        };
-        return Some(Headline {
-            title: format!(
-                "{} {} you haven’t used{when} {} in every session",
-                grouped(count as u64),
-                candidates_noun(&overview.candidates, count),
-                if count == 1 { "loads" } else { "load" }
-            ),
-            detail: format!(
-                "Deleting {} frees up to {} tokens in every session",
-                if count == 1 { "it" } else { "them" },
-                short_count(frees)
-            ),
-            warning: false,
-        });
-    }
-    let part = largest_part(largest);
-    let (subject, verb) = PART_SUBJECTS[part];
-    let amount = if part_tokens(largest)[part] == largest.idle_tokens {
-        "all"
-    } else if part_tokens(largest)[part] * 2 > largest.idle_tokens {
-        "most"
-    } else {
-        "the largest part"
-    };
-    let span = |value: &dyn Fn(&HarnessContext) -> u64| {
-        let values = loading.iter().map(|context| value(context));
-        range_label(values.clone().min().unwrap_or(0), values.max().unwrap_or(0))
-    };
-    let place = match loading.as_slice() {
-        [only] => format!("in {}", display_name(only.harness)),
-        many => format!("in each of your {} harnesses", many.len()),
-    };
-    Some(Headline {
-        title: format!("{subject} {verb} {amount} of what loads before you type"),
-        detail: format!(
-            "{} of {} tokens at session start {place}",
-            span(&|context| part_tokens(context)[part]),
-            span(&|context| context.idle_tokens),
-        ),
-        warning: false,
-    })
-}
-
 pub(crate) const SUGGESTED_PART: &str = "Suggested to delete";
 
+/// One stretch of a harness's bar. Its `label` is the short count the renderer prints inside
+/// it when the stretch is wide enough to hold it; the tooltip and the bar's words always say it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BarSegment {
     pub(crate) part: usize,
     pub(crate) suggested: bool,
     pub(crate) tokens: u64,
     pub(crate) fraction: f32,
-    pub(crate) label: Option<String>,
+    pub(crate) label: String,
     pub(crate) tip: String,
 }
 
-const LABELLED_SHARE: f32 = 0.08;
-
+/// One row of Loaded at session start: one harness, or several that load exactly the same.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HarnessBar {
-    pub(crate) harness: HarnessId,
-    pub(crate) name: &'static str,
+    pub(crate) harnesses: Vec<HarnessId>,
+    pub(crate) name: String,
     pub(crate) total: String,
     pub(crate) fraction: f32,
     pub(crate) segments: Vec<BarSegment>,
     pub(crate) change: Option<ContextChange>,
+    /// "Skill list 92% full" once a skill list nears its limit; past it, skills trigger less
+    /// often.
+    pub(crate) warning: Option<String>,
     pub(crate) label: String,
 }
 
@@ -409,13 +290,14 @@ pub(crate) struct LegendEntry {
     pub(crate) label: &'static str,
 }
 
+/// A harness's bar, and the short words after its name a row of several harnesses says, since
+/// their exact counts differ by a few tokens.
 fn harness_bar(
     context: &HarnessContext,
     candidates: &[UsageRow],
     largest: u64,
     period: ActivityWindow,
-) -> HarnessBar {
-    let name = display_name(context.harness);
+) -> (HarnessBar, String) {
     let whole = part_tokens(context);
     let suggested = suggested_tokens(context, candidates);
     let meter = context.listing_budget.map(listing_meter);
@@ -435,7 +317,7 @@ fn harness_bar(
                 suggested,
                 tokens,
                 fraction: share,
-                label: (share * fraction >= LABELLED_SHARE).then(|| short_count(tokens)),
+                label: short_count(tokens),
                 tip: String::new(),
             };
             segment.tip = segment_label(&segment);
@@ -445,42 +327,96 @@ fn harness_bar(
             segment
         })
         .collect();
-    let parts = (0..whole.len())
-        .filter(|part| whole[*part] > 0)
-        .map(|part| {
-            let mut text = format!("{} {}", PART_LABELS[part], token_count(whole[part]));
-            if suggested[part] > 0 {
-                let _ = write!(
-                    text,
-                    " (about {} suggested to delete)",
-                    token_count(suggested[part])
-                );
-            }
-            text
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let parts = |count: fn(u64) -> String| {
+        (0..whole.len())
+            .filter(|part| whole[*part] > 0)
+            .map(|part| {
+                let mut text = format!("{} {}", PART_LABELS[part], count(whole[part]));
+                if suggested[part] > 0 {
+                    let _ = write!(
+                        text,
+                        " (about {} suggested to delete)",
+                        count(suggested[part])
+                    );
+                }
+                text
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let change = change_line(
         context.idle_tokens,
         context.idle_tokens_at_window_start,
         period,
     );
-    let mut label = format!("{name}, {}: {parts}", tokens_label(context.idle_tokens));
-    if let Some(meter) = &meter {
-        let _ = write!(label, ", skill list {}", meter.label);
+    let mut facts = format!(
+        "{}: {}",
+        tokens_label(context.idle_tokens),
+        parts(token_count)
+    );
+    let mut short_facts = format!(
+        "about {} tokens each: {}",
+        short_count(context.idle_tokens),
+        parts(rough_count)
+    );
+    for text in [&mut facts, &mut short_facts] {
+        if let Some(meter) = &meter {
+            let _ = write!(text, ", skill list {}", meter.label);
+        }
+        if let Some(change) = &change {
+            let _ = write!(text, ", {}", change.description);
+        }
     }
-    if let Some(change) = &change {
-        let _ = write!(label, ", {}", change.description);
-    }
-    HarnessBar {
-        harness: context.harness,
-        name,
+    let name = display_name(context.harness);
+    let bar = HarnessBar {
+        harnesses: vec![context.harness],
+        name: name.to_owned(),
         total: short_count(context.idle_tokens),
         fraction,
         segments,
         change,
-        label,
+        warning: meter
+            .filter(|meter| meter.warning)
+            .map(|meter| format!("{SKILL_LIST} {}", meter.label)),
+        label: format!("{name}, {facts}"),
+    };
+    (bar, short_facts)
+}
+
+/// A count said as roughly as a row of several harnesses can: hundreds under a thousand, then
+/// as short as the chart's totals.
+fn rough_count(count: u64) -> String {
+    match count {
+        0 => "0".to_owned(),
+        1..=999 => ((count + 50) / 100).max(1).saturating_mul(100).to_string(),
+        _ => short_count(count),
     }
+}
+
+/// Whether two rows of the chart would look the same: the same total, the same stretches each
+/// within 1% of the bar, the same warning and change. Harnesses that look the same share a row.
+fn reads_the_same(left: &HarnessBar, right: &HarnessBar) -> bool {
+    let whole = |bar: &HarnessBar| {
+        bar.segments
+            .iter()
+            .map(|segment| segment.tokens)
+            .sum::<u64>()
+    };
+    let tolerance = whole(left).max(whole(right)) / 100;
+    left.total == right.total
+        && left.segments.len() == right.segments.len()
+        && left
+            .segments
+            .iter()
+            .zip(&right.segments)
+            .all(|(left, right)| {
+                left.part == right.part
+                    && left.suggested == right.suggested
+                    && left.tokens.abs_diff(right.tokens) <= tolerance
+            })
+        && left.warning == right.warning
+        && left.change.as_ref().map(|change| &change.label)
+            == right.change.as_ref().map(|change| &change.label)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -494,9 +430,37 @@ pub(crate) fn context_summary(overview: &UsageOverview) -> Option<ContextSummary
     let largest = largest_harness(&loading)?;
     let largest_idle = largest.idle_tokens;
     loading.sort_by_key(|context| std::cmp::Reverse(context.idle_tokens));
-    let bars = loading
-        .iter()
-        .map(|context| harness_bar(context, &overview.candidates, largest_idle, overview.window))
+    // Harnesses whose rows would read the same share one, so the chart shows only differences.
+    let mut merged: Vec<(HarnessBar, String)> = Vec::new();
+    for context in &loading {
+        let (bar, short_facts) =
+            harness_bar(context, &overview.candidates, largest_idle, overview.window);
+        match merged
+            .iter_mut()
+            .find(|(shown, _)| reads_the_same(shown, &bar))
+        {
+            Some((shown, _)) => shown.harnesses.extend(bar.harnesses),
+            None => merged.push((bar, short_facts)),
+        }
+    }
+    let bars = merged
+        .into_iter()
+        .map(|(mut bar, short_facts)| {
+            // Several harnesses' counts differ by a few tokens, so their row says them roughly.
+            if bar.harnesses.len() > 1 {
+                bar.name = join_names(
+                    &bar.harnesses
+                        .iter()
+                        .map(|harness| display_name(*harness))
+                        .collect::<Vec<_>>(),
+                );
+                bar.label = format!("{}, {short_facts}", bar.name);
+                for segment in &mut bar.segments {
+                    segment.tip = rough_segment_label(segment);
+                }
+            }
+            bar
+        })
         .collect::<Vec<HarnessBar>>();
     let drawn = |part: usize, suggested: bool| {
         bars.iter().any(|bar| {
@@ -523,19 +487,15 @@ pub(crate) fn context_summary(overview: &UsageOverview) -> Option<ContextSummary
     Some(ContextSummary { bars, legend })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LinesMeter {
-    pub(crate) fraction: f32,
-    pub(crate) over: bool,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct InstructionRow {
     pub(crate) resource_id: ResourceId,
     pub(crate) name: String,
     pub(crate) harnesses: String,
-    pub(crate) lines: Option<LinesMeter>,
+    /// "117 of 200"; `None` while its length isn't known.
     pub(crate) length: Option<String>,
+    /// Longer than the guidance: the length shows as a warning.
+    pub(crate) over: bool,
     pub(crate) tokens: String,
     pub(crate) label: String,
     pub(crate) evidence: String,
@@ -565,13 +525,12 @@ pub(crate) fn instruction_rows(rows: &[UsageRow], now_ms: i64) -> Vec<Instructio
                 resource_id: row.resource_id.clone(),
                 name: row.name.clone(),
                 harnesses,
-                lines: row.instruction_lines.map(|lines| LinesMeter {
-                    fraction: ratio(lines, INSTRUCTION_LINES_GUIDANCE),
-                    over: lines > INSTRUCTION_LINES_GUIDANCE,
-                }),
-                length: row.instruction_lines.map(|lines| {
-                    format!("{} / {INSTRUCTION_LINES_GUIDANCE} lines", grouped(lines))
-                }),
+                length: row
+                    .instruction_lines
+                    .map(|lines| format!("{} of {INSTRUCTION_LINES_GUIDANCE}", grouped(lines))),
+                over: row
+                    .instruction_lines
+                    .is_some_and(|lines| lines > INSTRUCTION_LINES_GUIDANCE),
                 tokens: token_count(row.idle_tokens),
                 label,
                 evidence: row_evidence(row, now_ms),
@@ -669,93 +628,11 @@ fn trim_note(row: &UsageRow) -> Option<String> {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct TrimDetail {
-    text: String,
-    harness: Option<HarnessId>,
-    spoken: String,
-}
-
-fn group_of(row: &UsageRow) -> TrimGroupKind {
-    TrimGroupKind::ALL
-        .into_iter()
-        .find(|kind| kind.holds(row))
-        .unwrap_or(TrimGroupKind::TooEarly)
-}
-
-fn trim_detail(row: &UsageRow, now_ms: i64) -> TrimDetail {
-    let plain = |text: String| TrimDetail {
-        text,
-        harness: None,
-        spoken: usage_text(row),
-    };
-    match (&row.verdict, group_of(row)) {
-        (UsageVerdict::Candidate(DeletionCandidate::LastUsed { at_ms }), _) => {
-            let ago = ago(*at_ms, now_ms, AgoStyle::Days);
-            TrimDetail {
-                text: capitalised(&ago),
-                harness: None,
-                spoken: format!("last used {ago}"),
-            }
-        }
-        (UsageVerdict::Candidate(_), _) => TrimDetail {
-            text: "Never".to_owned(),
-            harness: None,
-            spoken: "never used".to_owned(),
-        },
-        (UsageVerdict::Used { loads, .. }, _) => {
-            let sessions = reported_sessions(&row.evidence);
-            let mut text = if sessions == 0 {
-                times_used(*loads)
-            } else if *loads >= sessions {
-                "All".to_owned()
-            } else if *loads <= 2 || sessions < MIN_SESSIONS_FOR_VERDICT {
-                format!("{} of {}", grouped(*loads), grouped(sessions))
-            } else {
-                match (sessions + loads / 2) / loads {
-                    0 | 1 => "Most".to_owned(),
-                    every => format!("1 in {}", grouped(every)),
-                }
-            };
-            if is_fading(&row.load_buckets) {
-                text.push_str(", fading");
-            }
-            plain(text)
-        }
-        (_, TrimGroupKind::LikelyUnused) => match strongest_unused_evidence(row) {
-            Some((harness, sessions)) => TrimDetail {
-                text: grouped(sessions),
-                harness: Some(harness),
-                spoken: usage_text(row),
-            },
-            None => plain(usage_text(row)),
-        },
-        (UsageVerdict::HeldBack(HeldBack::Unknown), _) => plain("Not reported".to_owned()),
-        (UsageVerdict::HeldBack(HeldBack::ProjectScope), _) => plain("Projects only".to_owned()),
-        (UsageVerdict::HeldBack(_), _) => plain(grouped(most_offered(row).unwrap_or(0))),
-    }
-}
-
 fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
-}
-
-fn loads(row: &UsageRow) -> u64 {
-    match row.verdict {
-        UsageVerdict::Used { loads, .. } => loads,
-        _ => row
-            .evidence
-            .harnesses
-            .iter()
-            .map(|report| match report.report {
-                HarnessReport::Reported { loads, .. } => loads,
-                HarnessReport::Unreported => 0,
-            })
-            .sum(),
-    }
 }
 
 fn times_used(loads: u64) -> String {
@@ -789,9 +666,9 @@ pub(crate) const fn held_back_label(held: HeldBack) -> &'static str {
     match held {
         HeldBack::Unknown => UNREPORTED,
         HeldBack::New => "Added recently",
-        HeldBack::TooFewSessions => "Not enough history yet",
+        HeldBack::TooFewSessions => "Too few sessions yet",
         HeldBack::ShortHistory => "History doesn’t cover this period",
-        HeldBack::ProjectScope => "Project resource, not judged yet",
+        HeldBack::ProjectScope => "Only in projects",
         HeldBack::Kept => "Kept",
         HeldBack::Off => "Off",
     }
@@ -873,50 +750,6 @@ pub(crate) const fn coverage_suffix(coverage: ActivityCoverageStatus) -> &'stati
     }
 }
 
-pub(crate) fn footnote(harnesses: &[HarnessContext]) -> Option<String> {
-    let (reporting, unreported): (Vec<_>, Vec<_>) = harnesses
-        .iter()
-        .partition(|context| context.support == UsageSupport::Supported);
-    if reporting.is_empty() {
-        return None;
-    }
-    let names = |contexts: &[&HarnessContext]| {
-        join_names(
-            &contexts
-                .iter()
-                .map(|context| display_name(context.harness))
-                .collect::<Vec<_>>(),
-        )
-    };
-    let recording = reporting
-        .iter()
-        .copied()
-        .filter(|context| context.records_offered_skills)
-        .collect::<Vec<_>>();
-    let grades = if recording.is_empty() {
-        "Each resource counts the sessions since Kitling first saw it.".to_owned()
-    } else if recording.len() == reporting.len() {
-        "Skills count the sessions that listed them; anything else counts the sessions since \
-         Kitling first saw it."
-            .to_owned()
-    } else {
-        format!(
-            "Skills count the sessions that listed them in {}; anything else counts the \
-             sessions since Kitling first saw it.",
-            names(&recording)
-        )
-    };
-    let based_on = format!(
-        "Based on {} sessions on this Mac. {grades}",
-        names(&reporting)
-    );
-    Some(match unreported.len() {
-        0 => based_on,
-        1 => format!("{based_on} {} doesn’t report usage.", names(&unreported)),
-        _ => format!("{based_on} {} don’t report usage.", names(&unreported)),
-    })
-}
-
 pub(crate) fn join_names(names: &[&str]) -> String {
     match names.split_last() {
         None => String::new(),
@@ -925,6 +758,9 @@ pub(crate) fn join_names(names: &[&str]) -> String {
     }
 }
 
+/// The one line under the toolbar, only while the whole page is limited: nothing can be
+/// suggested yet. Harnesses whose use Kitling can't see while others report it are said on
+/// Not judged yet instead, beside the rows they hold back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UsageNotice {
     Unavailable,
@@ -933,29 +769,29 @@ pub(crate) enum UsageNotice {
 }
 
 impl UsageNotice {
-    pub(crate) const fn title(self) -> &'static str {
+    pub(crate) fn text(self) -> String {
         match self {
-            Self::Unavailable => "Usage isn’t available",
-            Self::NoSessionsYet => "No sessions recorded yet",
-            Self::NotEnoughHistory => "Not enough history yet",
+            Self::Unavailable => {
+                "None of your AI harnesses report usage. Claude Code and Codex do.".to_owned()
+            }
+            Self::NoSessionsYet => {
+                "No sessions recorded yet. Usage appears as you work.".to_owned()
+            }
+            Self::NotEnoughHistory => format!(
+                "Fewer than {MIN_SESSIONS_FOR_VERDICT} sessions in this period. Suggestions \
+                 appear as you work."
+            ),
         }
     }
 
-    pub(crate) fn description(self) -> String {
-        match self {
-            Self::Unavailable => {
-                "None of your AI harnesses report what they load yet. Turn on one that does, such as Claude Code or Codex, in Settings › Harnesses."
-                    .to_owned()
-            }
-            Self::NoSessionsYet => {
-                "Use your skills in a connected AI harness, and usage will appear here as you work."
-                    .to_owned()
-            }
-            Self::NotEnoughHistory => format!(
-                "Fewer than {MIN_SESSIONS_FOR_VERDICT} sessions so far in this period. \
-                 These numbers fill in as you work."
-            ),
-        }
+    /// Only turning on another harness changes it, so it leads to Settings' Harnesses page.
+    pub(crate) const fn offers_setup(self) -> bool {
+        matches!(self, Self::Unavailable)
+    }
+
+    /// Without any session there is nothing a period could change.
+    pub(crate) const fn hides_period(self) -> bool {
+        matches!(self, Self::Unavailable | Self::NoSessionsYet)
     }
 }
 
@@ -981,6 +817,30 @@ pub(crate) fn notice(overview: &UsageOverview) -> Option<UsageNotice> {
         .then_some(UsageNotice::NotEnoughHistory)
 }
 
+/// While other harnesses report usage, the ones that don't, on Not judged yet: "Kitling can't
+/// see whether Cursor, Pi or Gemini CLI use what they load." `None` when every harness reports,
+/// when no row is held back for it, or while the page's notice already says nothing reports.
+fn unreported_harnesses_line(overview: &UsageOverview) -> Option<String> {
+    if notice(overview).is_some() || overview.listed_counts.not_judged.unknown == 0 {
+        return None;
+    }
+    let names = overview
+        .harnesses
+        .iter()
+        .filter(|context| context.support != UsageSupport::Supported)
+        .map(|context| display_name(context.harness))
+        .collect::<Vec<_>>();
+    match names.split_last()? {
+        (only, []) => Some(format!(
+            "Kitling can’t see whether {only} uses what it loads."
+        )),
+        (last, rest) => Some(format!(
+            "Kitling can’t see whether {} or {last} use what they load.",
+            rest.join(", ")
+        )),
+    }
+}
+
 pub(crate) const fn origin_label(origin: ResourceOrigin) -> &'static str {
     match origin {
         ResourceOrigin::Local => "Local",
@@ -988,261 +848,6 @@ pub(crate) const fn origin_label(origin: ResourceOrigin) -> &'static str {
         ResourceOrigin::Git => "Git source",
         ResourceOrigin::Marketplace => "Marketplace",
     }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Trend {
-    Bars(Vec<f32>),
-    None,
-}
-
-/// Whether a column of What you can trim shows: one with nothing known on any row is left out
-/// rather than drawn empty on every row.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TrimColumn {
-    Shown,
-    Hidden,
-}
-
-impl TrimColumn {
-    const fn when(known: bool) -> Self {
-        if known { Self::Shown } else { Self::Hidden }
-    }
-
-    pub(crate) const fn is_shown(self) -> bool {
-        matches!(self, Self::Shown)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct TrimColumns {
-    pub(crate) every_session: TrimColumn,
-    pub(crate) usage: TrimColumn,
-}
-
-impl TrimColumns {
-    #[cfg(test)]
-    pub(crate) const ALL: Self = Self {
-        every_session: TrimColumn::Shown,
-        usage: TrimColumn::Shown,
-    };
-
-    fn for_rows<'a>(rows: impl IntoIterator<Item = &'a UsageRow> + Clone) -> Self {
-        Self {
-            every_session: TrimColumn::when(
-                rows.clone().into_iter().any(|row| row.idle_tokens > 0),
-            ),
-            usage: TrimColumn::when(rows.into_iter().any(|row| usage_text(row) != UNREPORTED)),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TrimRow {
-    pub(crate) resource_id: ResourceId,
-    pub(crate) name: String,
-    pub(crate) kind: &'static str,
-    pub(crate) resource_kind: ResourceKind,
-    pub(crate) note: Option<String>,
-    pub(crate) candidate: bool,
-    pub(crate) listing: String,
-    pub(crate) idle_tokens: u64,
-    pub(crate) fraction: f32,
-    pub(crate) detail: String,
-    pub(crate) detail_harness: Option<HarnessId>,
-    pub(crate) trend: Trend,
-    pub(crate) trend_label: Option<String>,
-    pub(crate) each_use: String,
-    pub(crate) each_use_tokens: u64,
-    pub(crate) label: String,
-    pub(crate) detail_label: String,
-    pub(crate) listing_label: String,
-    pub(crate) each_use_label: String,
-    pub(crate) evidence: String,
-    pub(crate) edit: &'static str,
-    /// The menu's item above Delete: "Turn off", or "Turn on" for a row held back because it
-    /// is off; `None` for an Instruction, which is never off.
-    pub(crate) turn_off: Option<&'static str>,
-    pub(crate) off: bool,
-}
-
-fn period_phrase(period: ActivityWindow) -> String {
-    match period {
-        ActivityWindow::Lifetime => "so far".to_owned(),
-        bounded => format!("in the last {}", period_label(bounded)),
-    }
-}
-
-pub(crate) fn trim_row(
-    row: &UsageRow,
-    largest_idle_tokens: u64,
-    period: ActivityWindow,
-    now_ms: i64,
-) -> TrimRow {
-    let kind = kind_label(row.kind);
-    let off = matches!(row.verdict, UsageVerdict::HeldBack(HeldBack::Off));
-    let note = trim_note(row);
-    let detail = trim_detail(row, now_ms);
-    let (trend, trend_label) = match row.verdict {
-        // Fewer loads than a trend needs draw no line: it would show no shape.
-        UsageVerdict::Used {
-            loads, last_at_ms, ..
-        } if !row.load_buckets.is_empty() && loads >= MIN_LOADS_FOR_TREND => {
-            let tallest = row.load_buckets.iter().copied().max().unwrap_or(0);
-            (
-                Trend::Bars(
-                    row.load_buckets
-                        .iter()
-                        .map(|bucket| ratio(*bucket, tallest))
-                        .collect(),
-                ),
-                Some(format!(
-                    "{} {}, oldest first: {}. Last used {}.",
-                    if loads == 1 {
-                        "1 use".to_owned()
-                    } else {
-                        format!("{} uses", grouped(loads))
-                    },
-                    period_phrase(period),
-                    row.load_buckets
-                        .iter()
-                        .map(u64::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    ago(last_at_ms, now_ms, AgoStyle::Days)
-                )),
-            )
-        }
-        _ => (Trend::None, None),
-    };
-    let size = |tokens: Option<u64>| tokens.filter(|tokens| *tokens > 0);
-    let listing = size(Some(row.idle_tokens));
-    let each_use = size(row.per_use_tokens);
-    let label = note
-        .as_ref()
-        .map_or_else(|| row.name.clone(), |note| format!("{}, {note}", row.name));
-    let listing_label = listing.map_or_else(
-        || "listing size not known".to_owned(),
-        |tokens| format!("{} every session", tokens_label(tokens)),
-    );
-    let each_use_label = each_use.map_or_else(
-        || "use size not known".to_owned(),
-        |tokens| format!("{} each use", tokens_label(tokens)),
-    );
-    TrimRow {
-        resource_id: row.resource_id.clone(),
-        name: row.name.clone(),
-        kind,
-        resource_kind: row.kind,
-        note,
-        candidate: matches!(row.verdict, UsageVerdict::Candidate(_)),
-        listing: listing.map_or_else(|| UNKNOWN_SIZE.to_owned(), token_count),
-        idle_tokens: row.idle_tokens,
-        fraction: ratio(row.idle_tokens, largest_idle_tokens),
-        detail: detail.text,
-        detail_harness: detail.harness,
-        trend,
-        trend_label,
-        each_use: each_use.map_or_else(|| UNKNOWN_SIZE.to_owned(), token_count),
-        each_use_tokens: each_use.unwrap_or(0),
-        label,
-        detail_label: detail.spoken,
-        listing_label,
-        each_use_label,
-        evidence: row_evidence(row, now_ms),
-        edit: if row.kind == ResourceKind::Instruction {
-            EDIT
-        } else {
-            EDIT_DESCRIPTION
-        },
-        turn_off: (row.kind != ResourceKind::Instruction).then_some(turn_off_label(off)),
-        off,
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum TrimGroupKind {
-    Suggested,
-    Used,
-    LikelyUnused,
-    TooEarly,
-    Kept,
-}
-
-impl TrimGroupKind {
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Suggested,
-        Self::Used,
-        Self::LikelyUnused,
-        Self::TooEarly,
-        Self::Kept,
-    ];
-
-    pub(crate) const fn heading(self) -> &'static str {
-        match self {
-            Self::Suggested => "Suggested to delete",
-            Self::Used => "Used",
-            Self::LikelyUnused => "Likely unused",
-            Self::TooEarly => "Too early to tell",
-            Self::Kept => "Kept",
-        }
-    }
-
-    pub(crate) const fn slug(self) -> &'static str {
-        match self {
-            Self::Suggested => "suggested",
-            Self::Used => "used",
-            Self::LikelyUnused => "likely-unused",
-            Self::TooEarly => "too-early",
-            Self::Kept => "kept",
-        }
-    }
-
-    pub(crate) const fn detail_column(self) -> &'static str {
-        match self {
-            Self::Suggested => LAST_USED_COLUMN,
-            Self::Used => "Sessions used",
-            Self::LikelyUnused => "Unused sessions",
-            Self::TooEarly | Self::Kept => "Sessions offered",
-        }
-    }
-
-    fn holds(self, row: &UsageRow) -> bool {
-        match (self, &row.verdict) {
-            (Self::Suggested, UsageVerdict::Candidate(_))
-            | (Self::Used, UsageVerdict::Used { .. })
-            | (Self::Kept, UsageVerdict::HeldBack(HeldBack::Kept)) => true,
-            (Self::LikelyUnused, UsageVerdict::HeldBack(_)) => likely_unused(row),
-            (Self::TooEarly, UsageVerdict::HeldBack(held)) => {
-                *held != HeldBack::Kept && !likely_unused(row)
-            }
-            _ => false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TrimGroup {
-    pub(crate) kind: TrimGroupKind,
-    pub(crate) heading: &'static str,
-    pub(crate) count: String,
-    pub(crate) title: String,
-    pub(crate) description: Option<String>,
-    pub(crate) reasons: Vec<String>,
-    pub(crate) rows: Vec<TrimRow>,
-    /// [`Self::rows`]' places by what each listing adds to every session, and by what one use
-    /// loads, most first: sorted once as the page is derived, never on a frame.
-    pub(crate) by_every_session: Vec<usize>,
-    pub(crate) by_each_use: Vec<usize>,
-    pub(crate) showing: Option<String>,
-    pub(crate) show_all: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TrimSection {
-    pub(crate) status: Option<String>,
-    pub(crate) columns: TrimColumns,
-    pub(crate) groups: Vec<TrimGroup>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1258,15 +863,14 @@ impl UsageHistory {
     }
 }
 
-pub(crate) const READING_HISTORY: &str =
-    "Reading your sessions. Unused resources appear when it’s done.";
+pub(crate) const READING_HISTORY: &str = "Reading sessions";
 
 fn reading_status(still: &[HarnessId]) -> String {
     if still.is_empty() {
         return READING_HISTORY.to_owned();
     }
     format!(
-        "Still reading {} sessions. Unused resources appear when it’s done.",
+        "Reading {} sessions",
         join_names(
             &still
                 .iter()
@@ -1276,141 +880,494 @@ fn reading_status(still: &[HarnessId]) -> String {
     )
 }
 
-fn too_early_reasons(counts: &HeldBackCounts, period: ActivityWindow) -> Vec<String> {
-    let added = format!("added {}", period_phrase(period));
-    let too_few = format!(
-        "offered in fewer than {MIN_SESSIONS_FOR_VERDICT} sessions or with gaps in a harness’s \
-         history"
-    );
-    [
-        (counts.new, added.as_str()),
-        (counts.too_few_sessions, too_few.as_str()),
-        (
-            counts.short_history,
-            "on a harness with less history than this period",
-        ),
-        (counts.unknown, "not on a harness that reports usage"),
-        (counts.project_scope, "only in projects"),
+/// A group of Everything that loads, in the order the page lists them: the suggestions, safest
+/// to delete first (a copy of one you use loses nothing, one never used was offered and never
+/// picked, one not used recently was picked once), then what Kitling can't judge yet, then what
+/// you use.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum GroupKind {
+    Copies,
+    NeverUsed,
+    NotRecently,
+    NotJudged,
+    Used,
+}
+
+impl GroupKind {
+    pub(crate) const SUGGESTIONS: [Self; 3] = [Self::Copies, Self::NeverUsed, Self::NotRecently];
+    const ALL: [Self; 5] = [
+        Self::Copies,
+        Self::NeverUsed,
+        Self::NotRecently,
+        Self::NotJudged,
+        Self::Used,
+    ];
+
+    pub(crate) const fn heading(self) -> &'static str {
+        match self {
+            Self::Copies => "Copies of ones you use",
+            Self::NeverUsed => "Never used",
+            Self::NotRecently => "Not used recently",
+            Self::NotJudged => "Not judged yet",
+            Self::Used => "Used",
+        }
+    }
+
+    pub(crate) const fn slug(self) -> &'static str {
+        match self {
+            Self::Copies => "copies",
+            Self::NeverUsed => "never-used",
+            Self::NotRecently => "not-recently",
+            Self::NotJudged => "not-judged",
+            Self::Used => "used",
+        }
+    }
+
+    /// A suggestion can be kept, so Usage stops suggesting it.
+    pub(crate) const fn is_suggestion(self) -> bool {
+        matches!(self, Self::Copies | Self::NeverUsed | Self::NotRecently)
+    }
+
+    const fn of(verdict: &UsageVerdict) -> Self {
+        match verdict {
+            UsageVerdict::Candidate(DeletionCandidate::CopyOf { .. }) => Self::Copies,
+            UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => Self::NeverUsed,
+            UsageVerdict::Candidate(DeletionCandidate::LastUsed { .. }) => Self::NotRecently,
+            UsageVerdict::HeldBack(_) => Self::NotJudged,
+            UsageVerdict::Used { .. } => Self::Used,
+        }
+    }
+}
+
+/// What a row's cost counts: what it adds to every session, or, while no listing size is known
+/// for any row, what one use loads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CostUnit {
+    Session,
+    Use,
+}
+
+impl CostUnit {
+    fn for_rows<'a>(mut rows: impl Iterator<Item = &'a UsageRow>) -> Self {
+        if rows.any(|row| row.idle_tokens > 0) {
+            Self::Session
+        } else {
+            Self::Use
+        }
+    }
+
+    fn tokens(self, row: &UsageRow) -> u64 {
+        match self {
+            Self::Session => row.idle_tokens,
+            Self::Use => row.per_use_tokens.unwrap_or(0),
+        }
+    }
+}
+
+/// One row of Everything that loads, alike in every group.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LoadRow {
+    pub(crate) resource_id: ResourceId,
+    pub(crate) name: String,
+    pub(crate) resource_kind: ResourceKind,
+    /// Its kind, then only what its group doesn't say: "Skill", "Skill. Last used 57 days
+    /// ago", "Agent. Usage not reported", "Skill. 1 in 35 sessions".
+    pub(crate) detail: String,
+    /// "477 / session", or "1,944 / use" while no listing size is known.
+    pub(crate) cost: String,
+    /// The cost on the scale of the largest row of the list, for its bar.
+    pub(crate) fraction: f32,
+    pub(crate) label: String,
+    pub(crate) evidence: String,
+    pub(crate) edit: &'static str,
+    /// The actions' item above Delete: "Turn off", or "Turn on" for a row held back because it
+    /// is off; `None` for an Instruction, which is never off.
+    pub(crate) turn_off: Option<&'static str>,
+    pub(crate) off: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LoadGroup {
+    pub(crate) kind: GroupKind,
+    /// "Used", or "Used so far" while session history is read.
+    pub(crate) heading: &'static str,
+    pub(crate) count: String,
+    /// "Never used (114)".
+    pub(crate) title: String,
+    /// What every row of the group shares, said once beside its heading instead of on each row:
+    /// "Last used 57 days ago". Only for a group the engine sent whole.
+    pub(crate) note: Option<String>,
+    /// A line under the heading: on Not judged yet, the harnesses whose use Kitling can't see.
+    pub(crate) explainer: Option<String>,
+    /// Most costly first.
+    pub(crate) rows: Vec<LoadRow>,
+    /// "Showing 200 of 224" when the engine sent fewer rows than the group holds.
+    pub(crate) capped: Option<String>,
+}
+
+/// What deleting every suggestion frees, in the harness it frees the most in.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CleanupAmount {
+    /// "6.4k tokens", or "At least 6.4k tokens" past the rows the engine sent.
+    pub(crate) frees: String,
+    /// "of 18.5k loaded before you type come from 111 skills and agents you haven't used in
+    /// the last 30 days".
+    pub(crate) rest: String,
+    pub(crate) before: String,
+    pub(crate) after: String,
+    /// What stays, as a share of what loads now.
+    pub(crate) kept_fraction: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CleanupSummary {
+    /// `None` when no harness's load includes the suggestions: the subject says it alone.
+    pub(crate) amount: Option<CleanupAmount>,
+    /// "111 skills and agents you haven't used in the last 30 days".
+    pub(crate) subject: String,
+    pub(crate) label: String,
+    pub(crate) review: String,
+}
+
+/// What leads the list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum LoadsIntro {
+    /// Session history is still read; what goes unused isn't known yet.
+    Reading,
+    /// Nothing to suggest, and why: `all_used` when everything was used.
+    Note {
+        text: String,
+        all_used: bool,
+    },
+    Suggestions(CleanupSummary),
+}
+
+/// Everything that loads, one list: what deleting the suggestions frees, then every row grouped
+/// by what Usage knows of it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LoadsSection {
+    /// `None` while nothing can be suggested yet (no harness reports usage, or too few
+    /// sessions), which the page's notice says.
+    pub(crate) intro: Option<LoadsIntro>,
+    /// While session history is read: "Reading sessions", shown in the toolbar.
+    pub(crate) status: Option<String>,
+    pub(crate) groups: Vec<LoadGroup>,
+}
+
+fn period_phrase(period: ActivityWindow) -> String {
+    match period {
+        ActivityWindow::Lifetime => "so far".to_owned(),
+        bounded => format!("in the last {}", period_label(bounded)),
+    }
+}
+
+/// "skills", "agents", or "skills and agents": the kinds among `rows`, plural.
+fn kinds_noun(rows: &[UsageRow]) -> String {
+    let mut kinds = [
+        ResourceKind::Skill,
+        ResourceKind::Agent,
+        ResourceKind::Command,
+        ResourceKind::Instruction,
     ]
     .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, reason)| format!("{} {reason}", grouped(count as u64)))
-    .collect()
+    .filter(|kind| rows.iter().any(|row| row.kind == *kind))
+    .map(|kind| format!("{}s", kind_label(kind).to_lowercase()))
+    .collect::<Vec<_>>();
+    if kinds.is_empty() {
+        kinds.push("resources".to_owned());
+    }
+    join_names(&kinds.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
-fn places_by(rows: &[TrimRow], key: fn(&TrimRow) -> u64) -> Vec<usize> {
-    let mut places = (0..rows.len()).collect::<Vec<_>>();
-    places.sort_by_key(|&place| std::cmp::Reverse(key(&rows[place])));
-    places
+fn cleanup_amount(overview: &UsageOverview, subject: &str) -> Option<CleanupAmount> {
+    let capped = overview.candidate_count > overview.candidates.len();
+    let (context, frees) = loading_harnesses(&overview.harnesses)
+        .into_iter()
+        .map(|context| {
+            let frees: u64 = suggested_tokens(context, &overview.candidates).iter().sum();
+            (context, frees)
+        })
+        .filter(|(_, frees)| *frees > 0)
+        .max_by_key(|(_, frees)| *frees)?;
+    let total = context.idle_tokens;
+    let after = total.saturating_sub(frees);
+    let percent = (frees * 100 + total / 2) / total.max(1);
+    Some(CleanupAmount {
+        frees: format!(
+            "{}{} tokens",
+            if capped { "At least " } else { "" },
+            short_count(frees)
+        ),
+        rest: format!(
+            "of {} loaded before you type come from {subject}",
+            short_count(total)
+        ),
+        before: format!("Before you type: {}", short_count(total)),
+        after: format!("After cleanup: {} (−{percent}%)", short_count(after)),
+        kept_fraction: ratio(after, total),
+    })
 }
 
-/// What you can trim: suggested deletions, then the used rows (most used first), the likely
-/// unused, those too early to tell, and the kept, each group only when it holds anything. While
-/// history is read only the used rows show, under a status line. `None` when nothing is listed.
-pub(crate) fn trim_section(
+fn cleanup_summary(overview: &UsageOverview) -> CleanupSummary {
+    let count = overview.candidate_count.max(overview.candidates.len());
+    let subject = format!(
+        "{} {} you haven’t used {}",
+        grouped(count as u64),
+        kinds_noun(&overview.candidates),
+        period_phrase(overview.window)
+    );
+    let amount = cleanup_amount(overview, &subject);
+    let label = amount.as_ref().map_or_else(
+        || capitalised(&subject),
+        |amount| {
+            format!(
+                "{} {}. {}, {}.",
+                amount.frees, amount.rest, amount.before, amount.after
+            )
+        },
+    );
+    CleanupSummary {
+        amount,
+        subject: capitalised(&subject),
+        label,
+        review: format!("Review {}", grouped(count as u64)),
+    }
+}
+
+/// What the row's group doesn't already say: why a copy or an old one is suggested, how often
+/// a used one is used, or what holds one back.
+fn row_status(row: &UsageRow, now_ms: i64) -> Option<String> {
+    match &row.verdict {
+        UsageVerdict::Candidate(DeletionCandidate::CopyOf { .. }) => {
+            trim_note(row).map(|note| capitalised(&note))
+        }
+        UsageVerdict::Candidate(DeletionCandidate::LastUsed { at_ms }) => {
+            Some(format!("Last used {}", ago(*at_ms, now_ms, AgoStyle::Days)))
+        }
+        UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => None,
+        UsageVerdict::Used { .. } => Some(usage_text(row)),
+        UsageVerdict::HeldBack(held) => Some(if *held != HeldBack::Kept && likely_unused(row) {
+            usage_text(row)
+        } else {
+            held_back_label(*held).to_owned()
+        }),
+    }
+}
+
+fn load_row(
+    row: &UsageRow,
+    status: Option<String>,
+    unit: CostUnit,
+    largest: u64,
+    now_ms: i64,
+) -> LoadRow {
+    let kind = kind_label(row.kind);
+    let detail = status.map_or_else(|| kind.to_owned(), |status| format!("{kind}. {status}"));
+    let tokens = unit.tokens(row);
+    let (cost, spoken) = match (unit, tokens) {
+        (_, 0) => (UNKNOWN_SIZE.to_owned(), "size not known".to_owned()),
+        (CostUnit::Session, tokens) => (
+            format!("{} / session", token_count(tokens)),
+            format!("{} every session", tokens_label(tokens)),
+        ),
+        (CostUnit::Use, tokens) => (
+            format!("{} / use", token_count(tokens)),
+            format!("{} each use", tokens_label(tokens)),
+        ),
+    };
+    let off = matches!(row.verdict, UsageVerdict::HeldBack(HeldBack::Off));
+    LoadRow {
+        resource_id: row.resource_id.clone(),
+        name: row.name.clone(),
+        resource_kind: row.kind,
+        label: format!("{}, {detail}, {spoken}", row.name),
+        detail,
+        cost,
+        fraction: ratio(tokens, largest),
+        evidence: row_evidence(row, now_ms),
+        edit: if row.kind == ResourceKind::Instruction {
+            EDIT
+        } else {
+            EDIT_DESCRIPTION
+        },
+        turn_off: (row.kind != ResourceKind::Instruction).then_some(turn_off_label(off)),
+        off,
+    }
+}
+
+/// Nothing to suggest yet, though suggestions are possible: everything was used, or Kitling
+/// can't judge some of what loads.
+fn nothing_to_suggest(overview: &UsageOverview) -> LoadsIntro {
+    let counts = &overview.listed_counts;
+    let not_judged = counts.likely_unused + counts.not_judged.total();
+    let text = if not_judged == 0 {
+        format!(
+            "Everything that loads was used {}.",
+            period_phrase(overview.window)
+        )
+    } else if counts.used == 0 {
+        "Nothing to suggest deleting. Kitling can’t judge these yet.".to_owned()
+    } else {
+        format!(
+            "Nothing to suggest deleting. Kitling can’t judge {} of these yet.",
+            grouped(not_judged as u64)
+        )
+    };
+    LoadsIntro::Note {
+        text,
+        all_used: not_judged == 0,
+    }
+}
+
+/// One group of `count` rows, of which the engine sent `members`, most costly first. A status
+/// every row of a whole group shares is said once, by the group, rather than on each row; a
+/// shared "Usage not reported" is left to the explainer, which names the harnesses.
+fn load_group(
+    kind: GroupKind,
+    heading: &'static str,
+    members: &[&UsageRow],
+    count: usize,
+    explainer: Option<String>,
+    row: impl Fn(&UsageRow, Option<String>) -> LoadRow,
+    now_ms: i64,
+) -> LoadGroup {
+    let mut statuses = members
+        .iter()
+        .map(|member| row_status(member, now_ms))
+        .collect::<Vec<_>>();
+    let note = match statuses.split_first() {
+        Some((Some(first), rest))
+            if !rest.is_empty()
+                && members.len() == count
+                && rest.iter().all(|status| status.as_ref() == Some(first)) =>
+        {
+            Some(first.clone())
+        }
+        _ => None,
+    };
+    if note.is_some() {
+        statuses.fill(None);
+    }
+    let note = note.filter(|note| !(explainer.is_some() && note == UNREPORTED));
+    let count_text = grouped(count as u64);
+    LoadGroup {
+        kind,
+        heading,
+        title: format!("{heading} ({count_text})"),
+        note,
+        explainer,
+        capped: (members.len() < count)
+            .then(|| format!("Showing {} of {count_text}", grouped(members.len() as u64))),
+        count: count_text,
+        rows: members
+            .iter()
+            .zip(statuses)
+            .map(|(member, status)| row(member, status))
+            .collect(),
+    }
+}
+
+/// Everything that loads as one list: the suggestions (what deleting them all frees, then by
+/// how safe each is to delete), what Kitling can't judge yet, then what you use, each group
+/// most costly first. While session history is read only the used rows show, as used so far.
+/// `None` when nothing loads.
+pub(crate) fn loads_section(
     overview: &UsageOverview,
     history: &UsageHistory,
     now_ms: i64,
-) -> Option<TrimSection> {
+) -> Option<LoadsSection> {
     if overview.listed.is_empty() && overview.candidates.is_empty() {
         return None;
     }
-    let counts = &overview.listed_counts;
-    let largest = overview
-        .listed
-        .iter()
-        .chain(&overview.candidates)
-        .map(|row| row.idle_tokens)
+    let reading = *history != UsageHistory::Read;
+    let can_suggest = !overview.candidates.is_empty()
+        || !matches!(
+            notice(overview),
+            Some(
+                UsageNotice::Unavailable
+                    | UsageNotice::NoSessionsYet
+                    | UsageNotice::NotEnoughHistory
+            )
+        );
+    let intro = can_suggest.then(|| {
+        if reading {
+            LoadsIntro::Reading
+        } else if overview.candidates.is_empty() {
+            nothing_to_suggest(overview)
+        } else {
+            LoadsIntro::Suggestions(cleanup_summary(overview))
+        }
+    });
+    // The suggestions are whole in `candidates`; the rest come from `listed`, which holds the
+    // suggestions too.
+    let rows = overview.candidates.iter().chain(
+        overview
+            .listed
+            .iter()
+            .filter(|row| !matches!(row.verdict, UsageVerdict::Candidate(_))),
+    );
+    let unit = CostUnit::for_rows(rows.clone());
+    let shown = |kind: GroupKind| !reading || kind == GroupKind::Used;
+    let largest = rows
+        .clone()
+        .filter(|row| shown(GroupKind::of(&row.verdict)))
+        .map(|row| unit.tokens(row))
         .max()
         .unwrap_or(0);
-    let columns = TrimColumns::for_rows(overview.listed.iter().chain(&overview.candidates));
-    let groups = TrimGroupKind::ALL
+    let counts = &overview.listed_counts;
+    let unreported = unreported_harnesses_line(overview);
+    let groups = GroupKind::ALL
         .into_iter()
-        .filter(|kind| *history == UsageHistory::Read || *kind == TrimGroupKind::Used)
+        .filter(|kind| shown(*kind))
         .filter_map(|kind| {
-            let (count, description) = match kind {
-                TrimGroupKind::Suggested => (
-                    overview.candidate_count,
-                    Some(format!(
-                        "Not used {}. {NOT_USED_HINT}",
-                        period_phrase(overview.window)
-                    )),
-                ),
-                TrimGroupKind::Used => (counts.used, None),
-                TrimGroupKind::LikelyUnused => (
-                    counts.likely_unused,
-                    Some(format!(
-                        "No uses in {MIN_SESSIONS_FOR_VERDICT} or more sessions of a harness, but \
-                     not every harness can confirm it yet"
-                    )),
-                ),
-                TrimGroupKind::TooEarly => {
-                    (counts.not_judged.total() - counts.not_judged.kept, None)
-                }
-                TrimGroupKind::Kept => (
-                    counts.not_judged.kept,
-                    Some(kept_description(counts.not_judged.kept).to_owned()),
-                ),
-            };
+            let mut members = rows
+                .clone()
+                .filter(|row| GroupKind::of(&row.verdict) == kind)
+                .collect::<Vec<_>>();
+            let count = match kind {
+                GroupKind::NotJudged => counts.likely_unused + counts.not_judged.total(),
+                GroupKind::Used => counts.used,
+                _ => members.len(),
+            }
+            .max(members.len());
             if count == 0 {
                 return None;
             }
-            let source = if kind == TrimGroupKind::Suggested {
-                &overview.candidates
-            } else {
-                &overview.listed
-            };
-            let mut rows = source
-                .iter()
-                .filter(|row| kind.holds(row))
-                .collect::<Vec<_>>();
-            if kind == TrimGroupKind::Used {
-                rows.sort_by_key(|row| std::cmp::Reverse(loads(row)));
-            }
-            let heading = if *history == UsageHistory::Read {
-                kind.heading()
-            } else {
+            members.sort_by_key(|row| std::cmp::Reverse(unit.tokens(row)));
+            let heading = if reading {
                 "Used so far"
+            } else {
+                kind.heading()
             };
-            let count_text = grouped(count as u64);
-            let shown = rows.len();
-            let rows = rows
-                .into_iter()
-                .map(|row| trim_row(row, largest, overview.window, now_ms))
-                .collect::<Vec<_>>();
-            Some(TrimGroup {
+            Some(load_group(
                 kind,
                 heading,
-                title: format!("{heading} ({count_text})"),
-                count: count_text,
-                description,
-                reasons: if kind == TrimGroupKind::TooEarly {
-                    too_early_reasons(&counts.not_judged, overview.window)
-                } else {
-                    Vec::new()
-                },
-                show_all: show_all_label(shown, count),
-                showing: (count > shown).then(|| {
-                    format!(
-                        "Showing {} of {}",
-                        grouped(shown as u64),
-                        grouped(count as u64)
-                    )
-                }),
-                by_every_session: places_by(&rows, |row| row.idle_tokens),
-                by_each_use: places_by(&rows, |row| row.each_use_tokens),
-                rows,
-            })
+                &members,
+                count,
+                unreported.clone().filter(|_| kind == GroupKind::NotJudged),
+                |row, status| load_row(row, status, unit, largest, now_ms),
+                now_ms,
+            ))
         })
         .collect();
-    Some(TrimSection {
+    Some(LoadsSection {
+        intro,
         status: match history {
             UsageHistory::Reading { still } => Some(reading_status(still)),
             UsageHistory::Read => None,
         },
-        columns,
         groups,
     })
+}
+
+fn rough_segment_label(segment: &BarSegment) -> String {
+    let part = PART_LABELS.get(segment.part).copied().unwrap_or(SKILL_LIST);
+    let about = rough_count(segment.tokens);
+    if segment.suggested {
+        format!("{part}, suggested to delete: about {about} tokens each")
+    } else {
+        format!("{part}: about {about} tokens each")
+    }
 }
 
 pub(crate) fn segment_label(segment: &BarSegment) -> String {
@@ -1425,16 +1382,17 @@ pub(crate) fn segment_label(segment: &BarSegment) -> String {
     }
 }
 
-pub(crate) fn sort_label(column: &str, active: bool) -> String {
-    if active {
-        format!("Sorted by {column}, largest first")
-    } else {
-        format!("Sort by {column}, largest first")
-    }
-}
-
 pub(crate) fn select_row_label(name: &str) -> String {
     format!("Select {name}")
+}
+
+pub(crate) fn select_group_label(title: &str) -> String {
+    format!("Select all {title}")
+}
+
+/// "Show 99 more" under a group of suggestions showing its first rows.
+pub(crate) fn show_more_label(hidden: usize) -> String {
+    format!("Show {} more", grouped(hidden as u64))
 }
 
 pub(crate) fn more_label(name: &str) -> String {
@@ -1450,18 +1408,6 @@ pub(crate) fn selection_summary(count: usize, idle_tokens: u64) -> String {
         "{count} selected, frees {} a session",
         tokens_label(idle_tokens)
     )
-}
-
-pub(crate) fn show_all_label(shown: usize, total: usize) -> String {
-    if shown < total {
-        format!(
-            "Show {} of {}",
-            grouped(shown as u64),
-            grouped(total as u64)
-        )
-    } else {
-        format!("Show all {}", grouped(shown as u64))
-    }
 }
 
 pub(crate) fn delete_count_label(count: usize) -> String {
@@ -1574,11 +1520,9 @@ pub(crate) fn read_failure(error: &str) -> &'static str {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UsagePage {
     pub(crate) notice: Option<UsageNotice>,
-    pub(crate) headline: Option<Headline>,
     pub(crate) context: Option<ContextSummary>,
-    pub(crate) trim: Option<TrimSection>,
+    pub(crate) loads: Option<LoadsSection>,
     pub(crate) instructions: Vec<InstructionRow>,
-    pub(crate) footnote: Option<String>,
 }
 
 pub(crate) fn usage_page(
@@ -1596,11 +1540,9 @@ pub(crate) fn usage_page(
     });
     UsagePage {
         notice,
-        headline: headline(overview),
         context: context_summary(overview),
-        trim: trim_section(overview, history, now_ms),
+        loads: loads_section(overview, history, now_ms),
         instructions: instruction_rows(&overview.instructions, now_ms),
-        footnote: footnote(&overview.harnesses),
     }
 }
 

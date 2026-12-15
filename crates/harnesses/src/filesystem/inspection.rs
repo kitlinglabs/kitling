@@ -275,35 +275,11 @@ pub(super) fn list_confined_directory(
     expected: &fs::Metadata,
 ) -> Result<Vec<OsString>> {
     #[cfg(unix)]
-    let mut names = {
-        use std::os::unix::ffi::OsStringExt as _;
-
-        let (parent, name) = open_confined_parent(root, path)?;
-        let directory = openat(&parent, &name, no_follow_directory_flags(), Mode::empty())
-            .map_err(|error| descriptor_error(path, error))?;
-        if opened_directory_identity(&directory, path)? != (expected.dev(), expected.ino()) {
-            return Err(HarnessError::TargetChanged(path.to_path_buf()));
-        }
-        let mut reader = rustix::fs::Dir::read_from(&directory)
-            .map_err(|error| descriptor_error(path, error))?;
-        let mut names = Vec::new();
-        while let Some(entry) = reader.read() {
-            let entry = entry.map_err(|error| descriptor_error(path, error))?;
-            let bytes = entry.file_name().to_bytes();
-            if bytes == b"." || bytes == b".." {
-                continue;
-            }
-            if names.len() >= MAX_INSPECTED_ENTRIES {
-                return Err(HarnessError::TargetPreviewTooManyFiles(
-                    MAX_INSPECTED_ENTRIES,
-                ));
-            }
-            names.push(OsString::from_vec(bytes.to_vec()));
-        }
-        names
-    };
+    {
+        read_directory_names(&open_confined_directory(root, path, expected)?, path)
+    }
     #[cfg(not(unix))]
-    let mut names = {
+    {
         let _ = expected;
         validate_confined_absolute(root, path)?;
         let mut names = Vec::new();
@@ -315,8 +291,64 @@ pub(super) fn list_confined_directory(
             }
             names.push(entry.at(path)?.file_name());
         }
-        names
-    };
+        names.sort();
+        Ok(names)
+    }
+}
+
+/// Opens the confined directory `path` without following links, as the directory `expected`
+/// described.
+#[cfg(unix)]
+pub(super) fn open_confined_directory(
+    root: &Path,
+    path: &Path,
+    expected: &fs::Metadata,
+) -> Result<rustix::fd::OwnedFd> {
+    open_confined_directory_in_parent(root, path, expected).map(|(_, _, directory)| directory)
+}
+
+/// [`open_confined_directory`] with the confined parent it was opened through and its name in
+/// it, so the caller can also remove it without walking from the root again.
+#[cfg(unix)]
+pub(super) fn open_confined_directory_in_parent(
+    root: &Path,
+    path: &Path,
+    expected: &fs::Metadata,
+) -> Result<(rustix::fd::OwnedFd, PathBuf, rustix::fd::OwnedFd)> {
+    let (parent, name) = open_confined_parent(root, path)?;
+    let directory = openat(&parent, &name, no_follow_directory_flags(), Mode::empty())
+        .map_err(|error| descriptor_error(path, error))?;
+    if opened_directory_identity(&directory, path)? != (expected.dev(), expected.ino()) {
+        return Err(HarnessError::TargetChanged(path.to_path_buf()));
+    }
+    Ok((parent, name, directory))
+}
+
+/// The names in an opened directory (`path` names it in errors), sorted and capped at
+/// [`MAX_INSPECTED_ENTRIES`].
+#[cfg(unix)]
+pub(super) fn read_directory_names(
+    directory: &rustix::fd::OwnedFd,
+    path: &Path,
+) -> Result<Vec<OsString>> {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let mut reader =
+        rustix::fs::Dir::read_from(directory).map_err(|error| descriptor_error(path, error))?;
+    let mut names = Vec::new();
+    while let Some(entry) = reader.read() {
+        let entry = entry.map_err(|error| descriptor_error(path, error))?;
+        let bytes = entry.file_name().to_bytes();
+        if bytes == b"." || bytes == b".." {
+            continue;
+        }
+        if names.len() >= MAX_INSPECTED_ENTRIES {
+            return Err(HarnessError::TargetPreviewTooManyFiles(
+                MAX_INSPECTED_ENTRIES,
+            ));
+        }
+        names.push(OsString::from_vec(bytes.to_vec()));
+    }
     names.sort();
     Ok(names)
 }
@@ -350,6 +382,16 @@ pub(super) fn inspect_one(
         });
     } else if metadata.is_dir() {
         check_depth(path, depth)?;
+        #[cfg(unix)]
+        inspect_children(
+            root,
+            path,
+            &open_confined_directory(root, path, &metadata)?,
+            entries,
+            budget,
+            depth,
+        )?;
+        #[cfg(not(unix))]
         for child in list_confined_directory(root, path, &metadata)? {
             inspect_one(root, &path.join(child), entries, budget, depth + 1)?;
         }
@@ -369,6 +411,66 @@ pub(super) fn inspect_one(
             kind: TargetEntryKind::Special,
             size: metadata.len(),
         });
+    }
+    Ok(())
+}
+
+/// [`inspect_one`] for each child of the directory `path` at `depth`, already opened through
+/// confinement as `directory`: a child is opened relative to it, never by walking its path
+/// from the root again. A child that cannot be opened as a file or folder (a link, a special
+/// file) takes [`inspect_one`]'s path instead.
+#[cfg(unix)]
+fn inspect_children(
+    root: &Path,
+    path: &Path,
+    directory: &rustix::fd::OwnedFd,
+    entries: &mut Vec<TargetArtifactEntry>,
+    budget: &mut InspectBudget,
+    depth: usize,
+) -> Result<()> {
+    for child in read_directory_names(directory, path)? {
+        let child_path = path.join(&child);
+        let Ok(opened) = openat(
+            directory,
+            &child,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        ) else {
+            inspect_one(root, &child_path, entries, budget, depth + 1)?;
+            continue;
+        };
+        let file = fs::File::from(opened);
+        let metadata = file.metadata().at(&child_path)?;
+        if metadata.is_dir() {
+            budget.visit()?;
+            check_depth(&child_path, depth + 1)?;
+            let child_directory = rustix::fd::OwnedFd::from(file);
+            inspect_children(
+                root,
+                &child_path,
+                &child_directory,
+                entries,
+                budget,
+                depth + 1,
+            )?;
+        } else if metadata.is_file() {
+            budget.visit()?;
+            let mut hasher = Sha256::new();
+            let size = stream_file(file, &child_path, MAX_INSPECTED_FILE_BYTES, |chunk| {
+                hasher.update(chunk);
+            })?;
+            budget.add_bytes(size)?;
+            entries.push(TargetArtifactEntry {
+                path: path_string(&child_path)?,
+                digest: domain::digest::finalize_hex(hasher),
+                executable: is_executable(&metadata),
+                kind: TargetEntryKind::File,
+                size: metadata.len(),
+            });
+        } else {
+            drop(file);
+            inspect_one(root, &child_path, entries, budget, depth + 1)?;
+        }
     }
     Ok(())
 }

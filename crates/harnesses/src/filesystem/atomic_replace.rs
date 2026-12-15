@@ -6,11 +6,9 @@ use super::confinement::{
     confined_rename_unflushed, confined_unlink, ensure_parent_directories, metadata_if_present,
     safe_relative, sync_parent, validate_existing_ancestors,
 };
-use super::inspection::{
-    InspectBudget, check_depth, confined_file_digest, is_executable, list_confined_directory,
-    path_string,
-};
+use super::inspection::{check_depth, is_executable, list_confined_directory, path_string};
 use super::journal::{Sidecars, journal_for, sidecar_fingerprint, sidecars, write_journal};
+use super::stat_fingerprint::StatFingerprint;
 use super::{JournalPhase, inspect_artifact};
 use crate::catalog::TargetArtifact;
 use crate::error::{HarnessError, Result};
@@ -102,11 +100,13 @@ pub(super) fn remap_entries(
         .collect()
 }
 
+/// Removes the tree at `path`, refusing anything that is not one of the `expected` files (or a
+/// directory of them) with its expected mode. The callers inspected the tree and compared its
+/// digests against what was reviewed just before; the files are not read again here.
 pub(super) fn remove_verified_tree(
     root: &Path,
     path: &Path,
     expected: &std::collections::HashMap<PathBuf, (String, bool)>,
-    budget: &mut InspectBudget,
     depth: usize,
 ) -> Result<()> {
     let Some(metadata) = metadata_if_present(path)? else {
@@ -116,12 +116,10 @@ pub(super) fn remove_verified_tree(
         return Err(HarnessError::SymbolicLink(path.to_path_buf()));
     }
     if metadata.is_file() {
-        let Some((digest, expected_executable)) = expected.get(path) else {
+        let Some((_, expected_executable)) = expected.get(path) else {
             return Err(HarnessError::UnsafeRemoval(path.to_path_buf()));
         };
-        if confined_file_digest(root, path, &metadata, budget)? != *digest
-            || is_executable(&metadata) != *expected_executable
-        {
+        if is_executable(&metadata) != *expected_executable {
             return Err(HarnessError::UnsafeRemoval(path.to_path_buf()));
         }
         confined_unlink(root, path, false)?;
@@ -132,10 +130,77 @@ pub(super) fn remove_verified_tree(
         return Err(HarnessError::SpecialFile(path.to_path_buf()));
     }
     check_depth(path, depth)?;
-    for child in list_confined_directory(root, path, &metadata)? {
-        remove_verified_tree(root, &path.join(child), expected, budget, depth + 1)?;
+    #[cfg(unix)]
+    {
+        let (parent, name, directory) =
+            super::inspection::open_confined_directory_in_parent(root, path, &metadata)?;
+        remove_verified_children(path, &directory, expected, depth)?;
+        rustix::fs::unlinkat(&parent, &name, rustix::fs::AtFlags::REMOVEDIR)
+            .map_err(|error| super::confinement::descriptor_error(path, error))
     }
-    confined_unlink(root, path, true)
+    #[cfg(not(unix))]
+    {
+        for child in list_confined_directory(root, path, &metadata)? {
+            remove_verified_tree(root, &path.join(child), expected, depth + 1)?;
+        }
+        confined_unlink(root, path, true)
+    }
+}
+
+/// [`remove_verified_tree`] for each child of the directory `path` at `depth`, already opened
+/// through confinement as `directory`: each child is checked and removed relative to it.
+#[cfg(unix)]
+fn remove_verified_children(
+    path: &Path,
+    directory: &rustix::fd::OwnedFd,
+    expected: &std::collections::HashMap<PathBuf, (String, bool)>,
+    depth: usize,
+) -> Result<()> {
+    use rustix::fs::{AtFlags, FileType, statat, unlinkat};
+
+    for child in super::inspection::read_directory_names(directory, path)? {
+        let child_path = path.join(&child);
+        let stat = match statat(directory, &child, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            // Gone since it was listed: as for a path that is not there, nothing is removed.
+            Err(rustix::io::Errno::NOENT) => return Err(HarnessError::UnsafeRemoval(child_path)),
+            Err(error) => return Err(super::confinement::descriptor_error(&child_path, error)),
+        };
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Symlink => return Err(HarnessError::SymbolicLink(child_path)),
+            FileType::RegularFile => {
+                let Some((_, expected_executable)) = expected.get(&child_path) else {
+                    return Err(HarnessError::UnsafeRemoval(child_path));
+                };
+                if (stat.st_mode & 0o111 != 0) != *expected_executable {
+                    return Err(HarnessError::UnsafeRemoval(child_path));
+                }
+                unlinkat(directory, &child, AtFlags::empty())
+                    .map_err(|error| super::confinement::descriptor_error(&child_path, error))?;
+                crash::point("removed-a-file");
+            }
+            FileType::Directory => {
+                check_depth(&child_path, depth + 1)?;
+                let child_directory = rustix::fs::openat(
+                    directory,
+                    &child,
+                    super::confinement::no_follow_directory_flags(),
+                    rustix::fs::Mode::empty(),
+                )
+                .map_err(|error| super::confinement::descriptor_error(&child_path, error))?;
+                let opened = rustix::fs::fstat(&child_directory)
+                    .map_err(|error| super::confinement::descriptor_error(&child_path, error))?;
+                if (opened.st_dev, opened.st_ino) != (stat.st_dev, stat.st_ino) {
+                    return Err(HarnessError::TargetChanged(child_path));
+                }
+                remove_verified_children(&child_path, &child_directory, expected, depth + 1)?;
+                unlinkat(directory, &child, AtFlags::REMOVEDIR)
+                    .map_err(|error| super::confinement::descriptor_error(&child_path, error))?;
+            }
+            _ => return Err(HarnessError::SpecialFile(child_path)),
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn rollback(root: &Path, sidecars: &Sidecars, had_current: bool) -> Result<()> {
@@ -181,13 +246,7 @@ pub(super) fn remove_verified_entries(
             )
         })
         .collect();
-    remove_verified_tree(
-        confinement_root,
-        tree_root,
-        &expected,
-        &mut InspectBudget::default(),
-        0,
-    )
+    remove_verified_tree(confinement_root, tree_root, &expected, 0)
 }
 
 pub(super) fn stage_rendered(
@@ -470,6 +529,8 @@ pub(super) fn commit_and_finalize(
         crash::point("backup-removed");
     }
     confined_unlink(root, &transaction.journal, false)?;
+    // Ordered, not flushed to the device: a power loss may undo the newest commits whole,
+    // never part of one (architecture docs, durability).
     sync_parent(root, &transaction.journal)?;
     Ok(installed)
 }
@@ -496,10 +557,33 @@ pub(crate) fn quarantine_and_remove(
     root: &Path,
     artifact_root: &Path,
     expected: &[TargetArtifactEntry],
+    checked_from: std::time::SystemTime,
 ) -> Result<()> {
     let quarantine = quarantine_path(root, artifact_root)?;
     confined_rename(root, artifact_root, &quarantine)?;
-    remove_quarantined(root, artifact_root, &quarantine, expected)
+    let fingerprint = quarantine_fingerprint(artifact_root, &quarantine, expected, checked_from);
+    remove_quarantined(
+        root,
+        artifact_root,
+        &quarantine,
+        expected,
+        fingerprint.as_ref(),
+    )
+}
+
+/// The stat of `expected`'s files moved from `artifact_root` to `quarantine`, whose digests
+/// were checked from `checked_from` on ([`StatFingerprint::take`]).
+pub(crate) fn quarantine_fingerprint(
+    artifact_root: &Path,
+    quarantine: &Path,
+    expected: &[TargetArtifactEntry],
+    checked_from: std::time::SystemTime,
+) -> Option<StatFingerprint> {
+    let moved = remap_entries(expected, artifact_root, quarantine).ok()?;
+    StatFingerprint::take(
+        moved.iter().map(|entry| Path::new(&entry.path)),
+        checked_from,
+    )
 }
 
 /// Moves `artifact_root` aside to its quarantine name without flushing its folder, and returns
@@ -524,15 +608,23 @@ fn quarantine_path(root: &Path, artifact_root: &Path) -> Result<PathBuf> {
 }
 
 /// Verifies the artifact quarantined at `quarantine` again and removes it; when anything fails
-/// and it is still as reviewed, it goes back to `artifact_root`.
+/// and it is still as reviewed, it goes back to `artifact_root`. A `fingerprint` the quarantine
+/// still matches stands in for reading its files again.
 pub(crate) fn remove_quarantined(
     root: &Path,
     artifact_root: &Path,
     quarantine: &Path,
     expected: &[TargetArtifactEntry],
+    fingerprint: Option<&StatFingerprint>,
 ) -> Result<()> {
-    let result = check_quarantined(quarantine, artifact_root, expected)
-        .and_then(|quarantined| remove_verified_entries(root, quarantine, &quarantined));
+    let checked = match fingerprint {
+        Some(fingerprint) if fingerprint.holds(quarantine) => {
+            remap_entries(expected, artifact_root, quarantine)
+        }
+        _ => check_quarantined(quarantine, artifact_root, expected),
+    };
+    let result =
+        checked.and_then(|quarantined| remove_verified_entries(root, quarantine, &quarantined));
 
     if result.is_err() && metadata_if_present(quarantine)?.is_some() {
         restore_quarantine_if_unchanged(root, quarantine, artifact_root, expected)?;

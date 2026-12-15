@@ -123,6 +123,22 @@ impl HarnessConfiguration {
             .collect()
     }
 
+    /// The harnesses Kitling installs `detected` (as [`HarnessEnvironment::is_installed`]
+    /// found them) into now: [`Self::delivery_harnesses`] for a detection the caller already
+    /// made, so a caller that asks often need not stat every harness each time.
+    #[must_use]
+    pub fn delivery_harnesses_among(&self, detected: &[HarnessId]) -> Vec<HarnessId> {
+        let held = self.state.held_mask.load(Ordering::Acquire);
+        detected
+            .iter()
+            .copied()
+            .filter(|&harness| {
+                self.is_enabled_for_detection(harness, true)
+                    && harness_bit(harness).is_none_or(|bit| held & bit == 0)
+            })
+            .collect()
+    }
+
     pub fn hold_delivery(&self, harness: HarnessId) {
         if let Some(bit) = harness_bit(harness) {
             self.state.held_mask.fetch_or(bit, Ordering::AcqRel);

@@ -430,7 +430,6 @@ impl HarnessSpec {
             || source.scope != target.scope
             || source.project_id != target.project_id
             || source.status == domain::resource::SourceStatus::Missing
-            || environment.is_harness_managed_source(source)
         {
             return false;
         }
@@ -438,14 +437,17 @@ impl HarnessSpec {
         let exact_target_match = source_matches_primary_target(source, target, kind);
         // A Target that installs into Kitling's plugin counts only the plugin's copy: the
         // user's own folder beside it holds their copy, which Kitling moves into the plugin.
-        if self.installs_into_plugin(target.scope, kind) {
-            return exact_target_match;
-        }
-        let discovery_target_match = self
-            .target_discovery_roots(environment, target, kind)
-            .iter()
-            .any(|root| source_path_belongs_to_root(source, root));
-        exact_target_match || discovery_target_match
+        let matches = if self.installs_into_plugin(target.scope, kind) {
+            exact_target_match
+        } else {
+            exact_target_match
+                || self
+                    .target_discovery_roots(environment, target, kind)
+                    .iter()
+                    .any(|root| source_path_belongs_to_root(source, root))
+        };
+        // Resolving the harness-managed folders reads the filesystem: only a match needs it.
+        matches && !environment.is_harness_managed_source(source)
     }
 
     #[must_use]

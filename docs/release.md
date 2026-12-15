@@ -12,7 +12,7 @@ cargo xtask macos package   # bundle, then write a DMG and a dSYM ZIP under targ
 
 Notes:
 
-- Bundles use the release profile unless `KITLING_PROFILE=debug` is set.
+- Bundles use the `dist` profile (release with whole-program LTO: a smaller app for a slower build) unless `KITLING_PROFILE=debug` is set. Binaries land in `target/dist/`.
 - `cargo xtask macos bundle` builds with `--no-default-features` to precompile Metal shaders, which requires Xcode's Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 - Local bundles are stamped `ai.kitling.desktop.dev` and ad-hoc signed when `codesign` is available. Set `KITLING_SKIP_CODESIGN=1` to skip signing.
 - Use `target/Kitling-<version>-macos-dSYM.zip` with `atos` to symbolicate crash reports.

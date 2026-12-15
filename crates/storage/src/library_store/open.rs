@@ -19,7 +19,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 impl LibraryStore {
     #[must_use]
@@ -33,7 +33,31 @@ impl LibraryStore {
     /// are never copied into `SQLite`. Opening refuses a Library in which any row names a missing
     /// parent (`PRAGMA foreign_key_check`), such as one edited with foreign keys off.
     pub fn open(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
-        let data_root = data_root.into();
+        Self::open_checking(data_root.into(), ForeignKeyCheck::Always)
+    }
+
+    /// [`Self::open`] for an authoring write session, which opens the Library again for every
+    /// write: the full foreign-key check, a scan of every reference in the Library, runs on the
+    /// first open of the Library in this process and not again on each write. Every connection
+    /// this process opens enforces foreign keys, so only an edit made outside the app could add
+    /// a violation, and the next launch's first open refuses it.
+    pub(crate) fn open_for_write_session(
+        data_root: impl Into<PathBuf>,
+    ) -> Result<Self, LibraryError> {
+        Self::open_checking(data_root.into(), ForeignKeyCheck::OncePerProcess)
+    }
+
+    /// [`Self::open`] for one of the app's long-lived lane connections: as
+    /// [`Self::open_for_write_session`], the full foreign-key check runs on the Library's first
+    /// open in this process, not once more for every lane.
+    pub fn open_for_lane(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
+        Self::open_checking(data_root.into(), ForeignKeyCheck::OncePerProcess)
+    }
+
+    fn open_checking(
+        data_root: PathBuf,
+        foreign_key_check: ForeignKeyCheck,
+    ) -> Result<Self, LibraryError> {
         let database_path = Self::database_path(&data_root);
         let database_existed = match fs::symlink_metadata(&database_path) {
             Ok(metadata) => {
@@ -89,9 +113,35 @@ impl LibraryStore {
         }
 
         validate_physical_schema(&connection, &database_path)?;
-        check_foreign_keys(&connection)?;
+        // The file's identity too: a Library restored or imported over the same path is a new
+        // database and is checked again.
+        let checked_key = fs::canonicalize(&database_path).ok().and_then(|path| {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = fs::metadata(&path).ok()?;
+            Some((path, metadata.dev(), metadata.ino()))
+        });
+        let already_checked = foreign_key_check == ForeignKeyCheck::OncePerProcess
+            && checked_key.as_ref().is_some_and(|key| {
+                FOREIGN_KEYS_CHECKED
+                    .lock()
+                    .is_ok_and(|checked_databases| checked_databases.contains(key))
+            });
+        if !already_checked {
+            check_foreign_keys(&connection)?;
+            // The check reads every referencing table once; its pages are no use to this
+            // connection's later queries, so they are not kept in its cache.
+            connection
+                .execute_batch("PRAGMA shrink_memory;")
+                .context("release the foreign-key check's pages")?;
+            if let (Some(key), Ok(mut checked_databases)) =
+                (checked_key, FOREIGN_KEYS_CHECKED.lock())
+            {
+                checked_databases.insert(key);
+            }
+        }
         read_device_identity(&connection)?;
         read_library_uuid(&connection)?;
+        limit_page_cache(&connection)?;
 
         Ok(Self::from_connection(data_root, connection))
     }
@@ -135,6 +185,7 @@ impl LibraryStore {
         validate_physical_schema(&connection, &database_path)?;
         read_device_identity(&connection)?;
         read_library_uuid(&connection)?;
+        limit_page_cache(&connection)?;
         Ok(Self::from_connection(data_root, connection))
     }
 
@@ -253,6 +304,16 @@ impl LibraryStore {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForeignKeyCheck {
+    Always,
+    OncePerProcess,
+}
+
+/// Databases whose full foreign-key check passed in this process.
+static FOREIGN_KEYS_CHECKED: LazyLock<Mutex<HashSet<(PathBuf, u64, u64)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
 fn check_foreign_keys(connection: &Connection) -> Result<(), LibraryError> {
     match foreign_key_violation(connection)? {
         None => Ok(()),
@@ -298,10 +359,13 @@ pub(super) enum ConnectionRole {
 
 const STATEMENT_CACHE_CAPACITY: usize = 256;
 
+/// Each connection's page cache bound, in KiB (SQLite's default is 2000).
+const PAGE_CACHE_KIB: u32 = 1024;
+
 /// Applies the one connection policy used by every connection storage opens.
 ///
 /// Authoritative connections always run in WAL mode, where `synchronous = NORMAL` is
-/// crash-consistent; publications additionally issue a full device barrier before commit.
+/// crash-consistent; publications additionally order their files with a barrier before commit.
 pub(super) fn configure_connection(
     connection: &Connection,
     role: ConnectionRole,
@@ -316,6 +380,12 @@ pub(super) fn configure_connection(
     // Storage keeps far more `prepare_cached` statements in rotation than rusqlite's default
     // cache of 16 holds, and connections live long: size the cache to keep them all prepared.
     connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
+    connection
+        .set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG,
+            true,
+        )
+        .context("configure library query planner")?;
     connection
         .execute_batch("PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")
         .context("configure library connection")?;
@@ -333,6 +403,18 @@ pub(super) fn configure_connection(
             .context("configure library write-ahead log")?;
     }
     Ok(())
+}
+
+/// Bounds an opened Library connection's page cache.
+///
+/// The app keeps several connections open for its lifetime, and each fills its page cache with
+/// whatever its largest scan read. A query's working set (index interior pages and the rows of
+/// one page of results) fits in 1 MiB; a miss is read from the system's file cache. Applied once
+/// the database is known to be a Library, since setting it reads the file.
+fn limit_page_cache(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(&format!("PRAGMA cache_size = -{PAGE_CACHE_KIB};"))
+        .context("bound library page cache")
 }
 
 /// Switches the connection to WAL, retrying while another connection holds the database.

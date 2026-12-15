@@ -438,8 +438,9 @@ impl ResourceCollectionView {
             .then(|| route.model().kind_filter.resource_kind())
             .flatten();
         // A Turn off in flight shows on the header from the click.
-        let tags = route.shown_tags();
+        // Projecting pending changes onto every tag is only needed for the tag page shown.
         let tag_page = route.tag_page().and_then(|tag| {
+            let tags = route.shown_tags();
             let summary = tags.iter().find(|summary| summary.name == tag)?;
             let busy = summary
                 .switchable

@@ -149,20 +149,20 @@ impl LibraryStore {
             let summary = &revision_summary_from_resource(resource, &paths);
             let resource_id = ResourceId::try_new(summary.resource_id.clone())
                 .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-            let expected_head = self
-                .resource_head(&resource_id)?
-                .map(|head| head.revision_id);
-            let parent_digest = if let Some(head) = &expected_head {
-                // `resource_head` has already verified the pinned head bytes; an unchanged
-                // Resource needs no second pass.
-                let current = self.resource_revision(head)?;
-                if revision_content_matches_summary(&current, summary) {
+            let head = self.resource_head_revision(&resource_id)?;
+            let parent_digest = if let Some((_, current)) = &head {
+                // An unchanged Resource keeps its head: its pinned bytes are not read again here
+                // (its canonical files still are, by `publish_authoritative_snapshot_prepared`).
+                if revision_content_matches_summary(current, summary) {
                     continue;
                 }
+                // A new revision builds on the head, whose bytes must be whole.
+                self.verify_head_bytes(current)?;
                 Some(current.bundle_digest.clone())
             } else {
                 None
             };
+            let expected_head = head.map(|(head, _)| head.revision_id);
             let parents = expected_head
                 .clone()
                 .map_or_else(RevisionParents::initial, RevisionParents::ordinary);
@@ -213,12 +213,9 @@ impl LibraryStore {
         let resource_id = resource.id.clone();
         let resource_id = ResourceId::try_new(resource_id)
             .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-        let expected_head = self
-            .resource_head(&resource_id)?
-            .map(|head| head.revision_id);
-        let parent_digest = if let Some(head) = &expected_head {
-            let current = self.resource_revision(head)?;
-            if revision_content_matches_summary(&current, &summary) {
+        let head = self.verified_resource_head(&resource_id)?;
+        let parent_digest = if let Some((_, current)) = &head {
+            if revision_content_matches_summary(current, &summary) {
                 return Ok(PreparedRevisionPublication {
                     changes: Vec::new(),
                     upstream: Vec::new(),
@@ -230,6 +227,7 @@ impl LibraryStore {
         } else {
             None
         };
+        let expected_head = head.map(|(head, _)| head.revision_id);
         let parents = expected_head
             .clone()
             .map_or_else(RevisionParents::initial, RevisionParents::ordinary);
@@ -274,14 +272,20 @@ impl LibraryStore {
             .collect::<HashSet<_>>();
         let mut persisted_resources = Vec::with_capacity(snapshot.resources.len());
         let mut verified = Vec::new();
+        // Resolved once, at the first unchanged Resource.
+        let mut resources_root = None;
         for resource in &snapshot.resources {
             // Changed Resources are re-read in full; an unchanged Resource rehashes only files
             // whose stat tuple differs from their last verified bytes.
             if changed.contains(resource.id.as_str()) {
                 load_resource_files(&self.data_root, resource)?;
             } else {
+                let resources_root = match resources_root {
+                    Some(ref root) => root,
+                    None => resources_root.insert(crate::resolved_resources_root(&self.data_root)?),
+                };
                 verify_resource_files_cached(
-                    &self.data_root,
+                    resources_root,
                     resource,
                     &self.connection,
                     &mut verified,
@@ -337,6 +341,70 @@ impl LibraryStore {
         // commit: a crash in between leaves only files without rows, which nothing reads and
         // the maintenance sweep removes.
         remove_revision_files(&self.data_root, &removed_ids);
+        super::attempts::remove_attempt_files(&self.data_root, &discarded);
+        Ok(())
+    }
+
+    /// Publishes the removal of the `removed` Resources with `snapshot`'s Projects, Targets,
+    /// receipts and history, as [`Self::publish_authoritative_snapshot_prepared`] would for
+    /// `snapshot`, without reading or rewriting any other Resource: `snapshot` holds every other
+    /// Resource as stored, so their rows, revisions and files stay as they are. The removed
+    /// Resources' revisions and machine-local rows go with their rows.
+    pub(crate) fn publish_resource_removals_prepared(
+        &mut self,
+        snapshot: &LibrarySnapshot,
+        removed: &[String],
+        operation_id: &str,
+        prepared: &PreparedRevisionPublication,
+    ) -> Result<(), LibraryError> {
+        if operation_id.trim().is_empty() {
+            return Err(LibraryError::Invalid(
+                "authoritative publication operation id must not be empty".into(),
+            ));
+        }
+        if !prepared.changes.is_empty() || prepared.imported.is_some() {
+            return Err(LibraryError::Invalid(
+                "a Resource removal appends no revision".into(),
+            ));
+        }
+        let metadata = metadata_summary_from_snapshot(snapshot);
+        let record_roots = file_verification::RecordRoots::of(&self.data_root);
+        let removed_json = serde_json::to_string(removed).map_err(|source| {
+            LibraryError::Invalid(format!("could not encode removed resource ids: {source}"))
+        })?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context("begin Resource removal publication")?;
+        file_verification::forget_resources(&transaction, &record_roots, removed)?;
+        let deleted = transaction
+            .execute(
+                "DELETE FROM resources WHERE id IN (SELECT value FROM json_each(?1))",
+                params![removed_json],
+            )
+            .context("remove deleted Resources")?;
+        let remaining: i64 = transaction
+            .query_row("SELECT COUNT(*) FROM resources", [], |row| row.get(0))
+            .context("count remaining Resources")?;
+        if deleted != removed.len()
+            || usize::try_from(remaining).ok() != Some(snapshot.resources.len())
+        {
+            return Err(LibraryError::Invalid(
+                "a Resource removal disagrees with the stored Library".into(),
+            ));
+        }
+        super::upstream_sources::remove_empty_sources(&transaction)?;
+        let discarded = commit_publication(
+            transaction,
+            prepared,
+            snapshot,
+            &metadata,
+            operation_id,
+            PublicationKind::Snapshot,
+        )?;
+        // The rows are gone (their revisions cascaded with them), so the files go after the
+        // commit, as for a full publication.
+        remove_revision_files(&self.data_root, removed);
         super::attempts::remove_attempt_files(&self.data_root, &discarded);
         Ok(())
     }
@@ -854,9 +922,10 @@ fn remove_stage_folders(resource_root: &Path) {
     }
 }
 
+/// Orders the pinned revision bytes ahead of the publication that names them.
 pub(super) fn flush_revision_publication(data_root: &Path) -> Result<(), LibraryError> {
     sync_revision_directory(&data_root.join(REVISIONS_DIR))?;
-    crate::durability::full_sync_directory(data_root).map_err(|source| LibraryError::Write {
+    crate::durability::barrier_sync_directory(data_root).map_err(|source| LibraryError::Write {
         path: data_root.to_path_buf(),
         source,
     })
@@ -1111,19 +1180,21 @@ fn revision_file_paths(root: &Path, directory: &Path) -> Result<Vec<String>, Lib
             source,
         })?;
         let path = entry.path();
-        let metadata = fs::symlink_metadata(&path).map_err(|source| LibraryError::Read {
+        // The directory entry's own type, which never follows a link (and on APFS needs no
+        // `lstat`).
+        let file_type = entry.file_type().map_err(|source| LibraryError::Read {
             path: path.clone(),
             source,
         })?;
-        if metadata.file_type().is_symlink() {
+        if file_type.is_symlink() {
             return Err(LibraryError::Invalid(format!(
                 "revision content contains a symlink: {}",
                 path.display()
             )));
         }
-        if metadata.is_dir() {
+        if file_type.is_dir() {
             paths.extend(revision_file_paths(root, &path)?);
-        } else if metadata.is_file() {
+        } else if file_type.is_file() {
             let relative = path.strip_prefix(root).map_err(|_| {
                 LibraryError::Invalid(format!("revision path escaped root: {}", path.display()))
             })?;

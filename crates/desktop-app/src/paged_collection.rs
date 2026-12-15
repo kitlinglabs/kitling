@@ -108,6 +108,12 @@ impl PrefixRevalidation {
         self.loaded_count
     }
 
+    /// Rows still to read again before the prefix shown is whole.
+    #[must_use]
+    pub const fn remaining(&self) -> usize {
+        self.target_count.saturating_sub(self.loaded_count)
+    }
+
     pub fn accept(&mut self, loaded_count: usize, total_count: usize) -> bool {
         self.loaded_count = loaded_count;
         loaded_count >= self.target_count.min(total_count)

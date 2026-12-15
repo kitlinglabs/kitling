@@ -893,8 +893,74 @@ fn turn_off(c: &mut Criterion) {
     group.finish();
 }
 
+/// One automatic delivery pass over the whole Library, as every launch runs it: each Resource's
+/// detail read, then a plan for each Target it can be delivered to.
+fn reconciliation_plans(c: &mut Criterion) {
+    let template = TurnOffTemplate::build();
+    let coordinator = template.fixture();
+    let generation = coordinator
+        .current_generation()
+        .unwrap_or_else(|error| panic!("library generation: {error}"));
+    let resource_ids = LibraryStore::open(template.base.path().join("work/library"))
+        .and_then(|mut store| store.authoritative_snapshot())
+        .unwrap_or_else(|error| panic!("read the fixture: {error}"))
+        .resources
+        .into_iter()
+        .map(|resource| {
+            domain::identifiers::ResourceId::try_new(resource.id.clone())
+                .unwrap_or_else(|error| panic!("fixture resource id: {error}"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(resource_ids.len(), TURN_OFF_LIBRARY);
+    let mut group = c.benchmark_group(format!(
+        "reconciliation/library_{TURN_OFF_LIBRARY}/copies_{}",
+        template.copies
+    ));
+    group.sample_size(10);
+    group.bench_function("plan_every_target", |benchmark| {
+        benchmark.iter(|| {
+            let mut plans = 0_usize;
+            for resource_id in &resource_ids {
+                let CommandResult::Resource { detail, .. } = coordinator
+                    .execute(LibraryCommand::ReadResource {
+                        generation,
+                        resource_id: resource_id.clone(),
+                    })
+                    .unwrap_or_else(|error| panic!("read resource: {error}"))
+                else {
+                    panic!("resource read did not complete");
+                };
+                let discovered: std::sync::Arc<[domain::installation::HarnessTarget]> =
+                    detail.targets.as_slice().into();
+                for target in detail.targets.iter().filter(|target| {
+                    target.available && target.scope == domain::resource::Scope::User
+                }) {
+                    let plan = coordinator.execute(LibraryCommand::PrepareInstallPlan {
+                        generation,
+                        resource_id: resource_id.clone(),
+                        target_id: target.id.to_string(),
+                        expected_target_root: target
+                            .install_root(detail.resource.kind)
+                            .to_string_lossy()
+                            .into_owned(),
+                        precondition: detail.precondition(),
+                        targets: Some(std::sync::Arc::clone(&discovered)),
+                    });
+                    if matches!(plan, Ok(CommandResult::TargetInstallPlan { .. })) {
+                        plans += 1;
+                    }
+                }
+            }
+            assert!(plans >= resource_ids.len(), "{plans} plans");
+            black_box(plans);
+        });
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    reconciliation_plans,
     sqlite_page_and_footprints,
     sqlite_activity_scaling,
     receipt_publication,

@@ -598,3 +598,103 @@ fn rollback_does_not_restore_a_substituted_special_file() -> TestResult {
     assert!(fs::symlink_metadata(&quarantine)?.file_type().is_socket());
     Ok(())
 }
+
+/// A run of removals quarantines `skill/` (two files) and returns it, its folder flushed.
+#[cfg(unix)]
+fn quarantined_skill(
+    root: &std::path::Path,
+) -> TestResult<(std::path::PathBuf, super::FlushedQuarantine)> {
+    let artifact = root.join("skill");
+    fs::create_dir_all(&artifact)?;
+    fs::write(artifact.join("SKILL.md"), b"# Skill\n")?;
+    fs::write(artifact.join("notes.md"), b"notes\n")?;
+    let expected = super::inspect_artifact(root, &artifact)?;
+    let reviewed = super::ReviewedArtifact::new(root, &artifact, expected)?;
+    let quarantined = super::quarantine_reviewed_artifact(reviewed)?;
+    let [flushed] = super::flush_quarantines(vec![quarantined])
+        .map_err(|error| error.error)?
+        .try_into()
+        .map_err(|_| "one quarantine")?;
+    assert!(
+        flushed.has_stat_fingerprint(),
+        "a settled copy is fingerprinted, so its removal compares stat"
+    );
+    Ok((artifact, flushed))
+}
+
+/// The quarantine folder `skill/` was moved to.
+#[cfg(unix)]
+fn quarantine_folder(root: &std::path::Path) -> TestResult<std::path::PathBuf> {
+    Ok(fs::read_dir(root)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().ends_with(".remove"))
+        .ok_or("no quarantine")?)
+}
+
+/// With its files settled before the check, a removal trusts their stat; a same-size edit made
+/// in the quarantine afterwards still changes it, so the copy is refused and left whole.
+#[cfg(unix)]
+#[test]
+fn a_settled_copy_edited_in_quarantine_is_not_removed() -> TestResult {
+    super::stat_fingerprint::TEST_RACY_WINDOW.with(|window| {
+        window.set(Some(std::time::Duration::ZERO));
+    });
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().canonicalize()?;
+    let (_artifact, flushed) = quarantined_skill(&root)?;
+    let quarantine = quarantine_folder(&root)?;
+    fs::write(quarantine.join("notes.md"), b"NOTES\n")?;
+
+    assert!(matches!(
+        flushed.remove(),
+        Err(HarnessError::UnsafeRemoval(_))
+    ));
+    assert_eq!(fs::read(quarantine.join("notes.md"))?, b"NOTES\n");
+    assert_eq!(fs::read(quarantine.join("SKILL.md"))?, b"# Skill\n");
+    Ok(())
+}
+
+/// A settled copy left as it was is removed on its stat alone.
+#[cfg(unix)]
+#[test]
+fn a_settled_untouched_copy_is_removed() -> TestResult {
+    super::stat_fingerprint::TEST_RACY_WINDOW.with(|window| {
+        window.set(Some(std::time::Duration::ZERO));
+    });
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().canonicalize()?;
+    let (artifact, flushed) = quarantined_skill(&root)?;
+    flushed.check()?;
+    flushed.remove()?;
+    assert!(!artifact.exists());
+    assert!(sidecar_names(&root)?.is_empty());
+    Ok(())
+}
+
+/// A copy written moments before the check gets no fingerprint: its stat could hide an edit.
+#[cfg(unix)]
+#[test]
+fn a_freshly_written_copy_gets_no_stat_fingerprint() -> TestResult {
+    let fixture = tempfile::tempdir()?;
+    let file = fixture.path().join("SKILL.md");
+    fs::write(&file, b"# Skill\n")?;
+    assert!(
+        super::stat_fingerprint::StatFingerprint::take(
+            [file.as_path()],
+            std::time::SystemTime::now()
+        )
+        .is_none()
+    );
+    super::stat_fingerprint::TEST_RACY_WINDOW.with(|window| {
+        window.set(Some(std::time::Duration::ZERO));
+    });
+    assert!(
+        super::stat_fingerprint::StatFingerprint::take(
+            [file.as_path()],
+            std::time::SystemTime::now()
+        )
+        .is_some()
+    );
+    Ok(())
+}

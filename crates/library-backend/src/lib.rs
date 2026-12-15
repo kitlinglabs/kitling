@@ -52,6 +52,7 @@ mod file_approvals;
 mod folder_install;
 mod index;
 mod installation;
+mod last_bundle;
 pub mod library_file;
 mod mutations;
 mod numbered_copies;
@@ -173,6 +174,7 @@ pub struct SqliteLibraryBackend {
     trash: trash::Trash,
     edit_flow: edit_flow::EditFlow,
     sync_guard: sync_guard::SyncGuard,
+    last_bundle: last_bundle::LastBundleCache,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
     token_footprints_initialized: bool,
     #[cfg(test)]
@@ -348,6 +350,7 @@ impl SqliteLibraryBackend {
             trash,
             edit_flow: edit_flow::EditFlow::default(),
             sync_guard: sync_guard::SyncGuard::default(),
+            last_bundle: last_bundle::LastBundleCache::default(),
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,
             #[cfg(test)]
@@ -428,6 +431,65 @@ impl SqliteLibraryBackend {
             Some(targets) => snapshot.targets = targets.to_vec(),
             None => self.apply_inventory(snapshot),
         }
+    }
+
+    /// What a plan for `resource_id` reads of the Library: the Targets ([`Self::plan_inventory`])
+    /// and that Resource's own receipts. Every plan of an automatic delivery pass reads this, so
+    /// it never decodes the rest of the Library.
+    pub(crate) fn plan_snapshot(
+        &self,
+        resource_id: &str,
+        known: Option<&[domain::installation::HarnessTarget]>,
+    ) -> Result<domain::library::LibrarySnapshot, SqliteLibraryBackendError> {
+        let (projects, installation_receipts) = self.with_index_store(|store| {
+            // Known Targets need no Projects to be discovered from.
+            let projects = if known.is_some() {
+                Vec::new()
+            } else {
+                store.projects()?
+            };
+            Ok((projects, store.installations_for_resource(resource_id)?))
+        })?;
+        let mut snapshot = domain::library::LibrarySnapshot {
+            schema_version: domain::library::PortablePackageVersion,
+            resources: Vec::new(),
+            projects,
+            targets: Vec::new(),
+            installation_receipts,
+            history: Vec::new(),
+            harnesses: Vec::new(),
+            ignored_source_paths: None,
+        };
+        self.plan_inventory(&mut snapshot, known);
+        Ok(snapshot)
+    }
+
+    /// The inputs digest each of `resource_id`'s Targets was last found in sync at
+    /// (`LibraryStore::delivery_in_sync`).
+    pub fn delivery_in_sync(
+        &self,
+        resource_id: &str,
+    ) -> Result<std::collections::HashMap<String, String>, SqliteLibraryBackendError> {
+        self.with_index_store(|store| store.delivery_in_sync(resource_id))
+    }
+
+    pub fn record_delivery_in_sync(
+        &self,
+        resource_id: &str,
+        target_id: &str,
+        inputs_digest: &str,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_index_store(|store| {
+            store.record_delivery_in_sync(resource_id, target_id, inputs_digest)
+        })
+    }
+
+    pub fn forget_delivery_in_sync(
+        &self,
+        resource_id: &str,
+        target_id: &str,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_index_store(|store| store.forget_delivery_in_sync(resource_id, target_id))
     }
 
     #[must_use]

@@ -1717,6 +1717,42 @@ mod tests {
                 );
                 assert!(state.needs_measure);
 
+                // A stable child cloned with its closure keeps its row; a
+                // stable child built again is a new closure and is measured.
+                let stable = || {
+                    vec![CommandEntry::Item(
+                        CommandItem::new()
+                            .label("Custom")
+                            .child(|_, _| div())
+                            .stable_child(),
+                    )]
+                };
+                state.install_model(
+                    CommandModel {
+                        entries: stable(),
+                        ..CommandModel::default()
+                    },
+                    cx,
+                );
+                state.needs_measure = false;
+                let entries = state.model.entries.clone();
+                state.install_model(
+                    CommandModel {
+                        entries,
+                        ..CommandModel::default()
+                    },
+                    cx,
+                );
+                assert!(!state.needs_measure);
+                state.install_model(
+                    CommandModel {
+                        entries: stable(),
+                        ..CommandModel::default()
+                    },
+                    cx,
+                );
+                assert!(state.needs_measure);
+
                 // A changed label or icon style changes how the label wraps,
                 // and a changed disabled flag changes what can be highlighted.
                 let item = || CommandItem::new().label("Renamed");

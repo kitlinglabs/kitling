@@ -35,6 +35,7 @@ use writes::WriteOutcome;
 pub mod content;
 pub(crate) mod created_delivery;
 pub mod harness_reconciliation;
+pub(crate) mod in_sync_memo;
 pub mod maintenance;
 pub mod reads;
 pub mod source_check;
@@ -93,6 +94,49 @@ pub(crate) struct LaneRuntime {
     pub(crate) harness_environment: HarnessEnvironment,
     pub(crate) source_references: Arc<crate::sources::SourceReferences>,
     pub(crate) library_root: std::path::PathBuf,
+    /// How recent a delivered copy's stat may be and still be remembered in sync
+    /// ([`in_sync_memo::RACY_WINDOW`]; tests shorten it).
+    pub(crate) in_sync_racy_window: std::time::Duration,
+    /// The harnesses found installed, and when: every automatic delivery step asks, and
+    /// detection stats each harness's folders and looks for its command.
+    pub(crate) installed_harnesses: Arc<Mutex<Option<InstalledHarnesses>>>,
+}
+
+/// The harnesses found installed, and when.
+type InstalledHarnesses = (std::time::Instant, Vec<domain::harness::HarnessId>);
+
+/// How long a detection of installed harnesses answers automatic delivery steps.
+const INSTALLED_HARNESSES_FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+
+impl LaneRuntime {
+    /// The harnesses automatic delivery writes to, from a detection at most
+    /// [`INSTALLED_HARNESSES_FRESH_FOR`] old unless `fresh`. Enabling, disabling, and holding a
+    /// harness always apply at once; only installing or removing one is seen up to that late.
+    pub(crate) fn delivery_harnesses(&self, fresh: bool) -> Vec<domain::harness::HarnessId> {
+        let now = std::time::Instant::now();
+        let mut cached = self
+            .installed_harnesses
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let detected = match cached.as_ref() {
+            Some((at, detected))
+                if !fresh && now.duration_since(*at) < INSTALLED_HARNESSES_FRESH_FOR =>
+            {
+                detected.clone()
+            }
+            _ => {
+                let detected = harnesses::inventory::supported_harnesses()
+                    .into_iter()
+                    .filter(|&harness| self.harness_environment.is_installed(harness))
+                    .collect::<Vec<_>>();
+                *cached = Some((now, detected.clone()));
+                detected
+            }
+        };
+        drop(cached);
+        self.harness_configuration
+            .delivery_harnesses_among(&detected)
+    }
 }
 
 /// One-shot response channels have capacity for exactly one value, so publication never waits.

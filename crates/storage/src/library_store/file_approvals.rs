@@ -130,7 +130,26 @@ impl LibraryStore {
     /// and verified; for the rest that one file decides, so reading every Resource's files on
     /// each change of the Library is avoided. A Resource whose files cannot be read or verified
     /// is left out and logged: it is not delivered, so nothing of it can wait.
+    ///
+    /// The answer is kept until the database changes: a Resource's files and the approvals
+    /// recorded for them change only with a commit, and windows ask again on every change of
+    /// the Library, most often with nothing new.
     pub fn waiting_approvals(
+        &self,
+        rules: &dyn DeliveryRules,
+    ) -> Result<WaitingApprovals, LibraryError> {
+        let generation = super::resource_index::read_generation(self)?;
+        if let Some((read_at, waiting)) = self.waiting_approvals_cache.borrow().as_ref()
+            && *read_at == generation
+        {
+            return Ok(waiting.clone());
+        }
+        let waiting = self.read_waiting_approvals(rules)?;
+        *self.waiting_approvals_cache.borrow_mut() = Some((generation, waiting.clone()));
+        Ok(waiting)
+    }
+
+    fn read_waiting_approvals(
         &self,
         rules: &dyn DeliveryRules,
     ) -> Result<WaitingApprovals, LibraryError> {

@@ -24,11 +24,27 @@ CREATE TABLE resources (
     ),
     display_order INTEGER NOT NULL DEFAULT 0,
     instruction_placement TEXT
-        GENERATED ALWAYS AS (json_extract(payload_json, '$.instruction.placement')) VIRTUAL
+        GENERATED ALWAYS AS (json_extract(payload_json, '$.instruction.placement')) VIRTUAL,
+    -- `payload_json`'s slug, kept by the `resources_slug_*` triggers: a Library page lists it
+    -- without parsing every row's payload.
+    slug TEXT
 ) STRICT;
 
 CREATE INDEX resources_name_idx
     ON resources (name COLLATE NOCASE, id);
+
+CREATE TRIGGER resources_slug_insert
+    AFTER INSERT ON resources
+    BEGIN
+        UPDATE resources SET slug = json_extract(NEW.payload_json, '$.slug') WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER resources_slug_update
+    AFTER UPDATE OF payload_json ON resources
+    WHEN OLD.payload_json IS NOT NEW.payload_json
+    BEGIN
+        UPDATE resources SET slug = json_extract(NEW.payload_json, '$.slug') WHERE id = NEW.id;
+END;
 
 CREATE TABLE context_collections (
     id TEXT PRIMARY KEY NOT NULL,
@@ -721,6 +737,17 @@ CREATE INDEX delivery_exclusions_project_idx ON delivery_exclusions (project_id)
 CREATE TABLE resource_off (
     resource_id TEXT PRIMARY KEY NOT NULL
         CHECK (length(CAST(resource_id AS BLOB)) BETWEEN 1 AND 128),
+    FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- Machine-local cache: the Targets an automatic delivery pass found holding exactly this
+-- Resource's bundle, each with the digest of everything that plan read (runtime
+-- `in_sync_memo`). A later pass skips planning a Target whose inputs digest is unchanged.
+CREATE TABLE delivery_in_sync (
+    resource_id TEXT NOT NULL,
+    target_id TEXT NOT NULL CHECK (length(CAST(target_id AS BLOB)) BETWEEN 1 AND 512),
+    inputs_digest TEXT NOT NULL CHECK (length(CAST(inputs_digest AS BLOB)) = 64),
+    PRIMARY KEY (resource_id, target_id),
     FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 

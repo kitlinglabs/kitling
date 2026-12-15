@@ -28,6 +28,10 @@ yaml-rust2.workspace = true
 # A shared skill (`.zip`), unpacked for the Install sheet.
 zip.workspace = true
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# `F_BARRIERFSYNC`, which rustix does not wrap (filesystem/confinement.rs).
+nix.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 criterion.workspace = true

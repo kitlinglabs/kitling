@@ -144,6 +144,8 @@ impl LibraryRuntime {
             harness_environment: harness_environment.clone(),
             source_references: Arc::clone(&source_references),
             library_root: location.root.clone(),
+            in_sync_racy_window: crate::execution::in_sync_memo::RACY_WINDOW,
+            installed_harnesses: Arc::new(Mutex::new(None)),
         };
         let lanes = [lane(), lane(), lane()];
         let interactive_backend = backend.fork_execution_lane();

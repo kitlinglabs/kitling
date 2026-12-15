@@ -21,6 +21,11 @@ pub(crate) mod atomic_replace;
 pub(crate) mod confinement;
 pub(crate) mod inspection;
 pub(crate) mod journal;
+#[cfg(unix)]
+pub(crate) mod stat_fingerprint;
+#[cfg(not(unix))]
+#[path = "filesystem/stat_fingerprint_portable.rs"]
+pub(crate) mod stat_fingerprint;
 
 use artifact_files::{
     canonicalize_parent_preserving_leaf, reject_non_files, resolve_symlink_target,
@@ -275,6 +280,7 @@ pub fn remove_reviewed_artifact(reviewed: &ReviewedArtifact) -> Result<()> {
     if metadata_if_present(reviewed.artifact_root())?.is_none() {
         return Ok(());
     }
+    let checked_from = std::time::SystemTime::now();
     let current = inspect_artifact(reviewed.root(), reviewed.artifact_root())?;
     reject_non_files(&current)?;
     if target_fingerprint(&current) != target_fingerprint(reviewed.expected_entries()) {
@@ -288,6 +294,7 @@ pub fn remove_reviewed_artifact(reviewed: &ReviewedArtifact) -> Result<()> {
         reviewed.root(),
         reviewed.artifact_root(),
         reviewed.expected_entries(),
+        checked_from,
     )
 }
 
@@ -305,6 +312,9 @@ pub struct QuarantinedArtifact {
     /// The review and the quarantine name; `None` for an artifact already gone, with nothing
     /// to flush or remove.
     moved: Option<(ReviewedArtifact, PathBuf)>,
+    /// The quarantined files' stat, when they had settled before their digests were checked:
+    /// the checks after the flush compare it instead of reading every file again.
+    fingerprint: Option<stat_fingerprint::StatFingerprint>,
 }
 
 /// A [`QuarantinedArtifact`] whose folder was flushed, so its quarantine name is durable and it
@@ -330,6 +340,7 @@ pub fn quarantine_reviewed_artifact(reviewed: ReviewedArtifact) -> Result<Quaran
     if metadata_if_present(reviewed.artifact_root())?.is_none() {
         return Ok(QuarantinedArtifact::absent());
     }
+    let checked_from = std::time::SystemTime::now();
     let current = inspect_artifact(reviewed.root(), reviewed.artifact_root())?;
     reject_non_files(&current)?;
     if target_fingerprint(&current) != target_fingerprint(reviewed.expected_entries()) {
@@ -340,14 +351,24 @@ pub fn quarantine_reviewed_artifact(reviewed: ReviewedArtifact) -> Result<Quaran
         )));
     }
     let quarantine = quarantine_unflushed(reviewed.root(), reviewed.artifact_root())?;
+    let fingerprint = atomic_replace::quarantine_fingerprint(
+        reviewed.artifact_root(),
+        &quarantine,
+        reviewed.expected_entries(),
+        checked_from,
+    );
     Ok(QuarantinedArtifact {
         moved: Some((reviewed, quarantine)),
+        fingerprint,
     })
 }
 
 impl QuarantinedArtifact {
     pub const fn absent() -> Self {
-        Self { moved: None }
+        Self {
+            moved: None,
+            fingerprint: None,
+        }
     }
 
     /// Puts the artifact back under its own name while it is still as reviewed (its folder
@@ -385,8 +406,23 @@ pub fn flush_quarantines(
 }
 
 impl FlushedQuarantine {
+    /// Whether its later checks can read the files' stat instead of their bytes.
+    #[cfg(test)]
+    pub(crate) const fn has_stat_fingerprint(&self) -> bool {
+        self.0.fingerprint.is_some()
+    }
+
     pub fn check(&self) -> Result<()> {
         match &self.0.moved {
+            Some((_, quarantine))
+                if self
+                    .0
+                    .fingerprint
+                    .as_ref()
+                    .is_some_and(|fingerprint| fingerprint.holds(quarantine)) =>
+            {
+                Ok(())
+            }
             Some((reviewed, quarantine)) => check_quarantined(
                 quarantine,
                 reviewed.artifact_root(),
@@ -406,6 +442,7 @@ impl FlushedQuarantine {
             reviewed.artifact_root(),
             &quarantine,
             reviewed.expected_entries(),
+            self.0.fingerprint.as_ref(),
         )
     }
 }

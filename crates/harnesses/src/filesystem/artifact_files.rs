@@ -2,7 +2,7 @@
 
 use super::confinement::{
     descriptor_error, ensure_parent_directories, metadata_if_present, open_confined_parent,
-    raw_mode, relaxed_device_flush, sync_directory, validate_confined_absolute,
+    raw_mode, sync_directory, validate_confined_absolute,
 };
 use super::validate_symlink_alias;
 use crate::catalog::TargetArtifactFile;
@@ -166,8 +166,12 @@ pub(crate) fn write_new_file(
             .at(path)?
     };
     handle.write_all(&file.content).at(path)?;
-    if relaxed_device_flush() {
-        return rustix::fs::fsync(&handle).map_err(|error| descriptor_error(path, error));
+    #[cfg(unix)]
+    {
+        sync_directory(&handle, path)
     }
-    handle.sync_all().at(path)
+    #[cfg(not(unix))]
+    {
+        handle.sync_all().at(path)
+    }
 }

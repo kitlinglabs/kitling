@@ -18,6 +18,7 @@ use engine::{
 };
 use gpui::SharedString;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceListPresentation {
@@ -339,73 +340,147 @@ fn resource_row_origin(row: &ResourceListEntry) -> String {
     )
 }
 
-pub(crate) fn resource_row_labels(
-    page: &ResourcePage,
+/// A page's row labels, each made the first time its row draws: a page of hundreds of rows
+/// labels only the few a window shows.
+#[derive(Default)]
+pub struct ResourceRows {
+    page: Option<Arc<ResourcePage>>,
     lens: Option<HarnessId>,
     now_ms: i64,
-) -> Rc<[ResourceRowLabels]> {
+    /// Names (lowercased) more than one row carries; those rows also say where they came from.
+    shared_names: std::collections::HashSet<String>,
+    labels: Box<[std::cell::OnceCell<ResourceRowLabels>]>,
+}
+
+impl std::fmt::Debug for ResourceRows {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ResourceRows")
+            .field("len", &self.labels.len())
+            .field("lens", &self.lens)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Two label sets are equal when they label the same rows the same way: the same page, lens,
+/// and minute (row times read in minutes at the finest).
+impl PartialEq for ResourceRows {
+    fn eq(&self, other: &Self) -> bool {
+        self.lens == other.lens
+            && self.now_ms / 60_000 == other.now_ms / 60_000
+            && match (&self.page, &other.page) {
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for ResourceRows {}
+
+impl ResourceRows {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.labels.len()
+    }
+
+    /// The labels of the row at `index`, made now if it has not drawn before.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&ResourceRowLabels> {
+        let page = self.page.as_ref()?;
+        let row = page.entries.get(index)?;
+        Some(self.labels.get(index)?.get_or_init(|| {
+            row_labels(
+                row,
+                &page.scope,
+                self.lens,
+                self.now_ms,
+                self.shared_names.contains(&row.name.to_lowercase()),
+            )
+        }))
+    }
+}
+
+pub(crate) fn resource_row_labels(
+    page: &Arc<ResourcePage>,
+    lens: Option<HarnessId>,
+    now_ms: i64,
+) -> Rc<ResourceRows> {
     let mut name_counts = std::collections::HashMap::<String, usize>::new();
     for row in &page.entries {
         *name_counts.entry(row.name.to_lowercase()).or_default() += 1;
     }
-    page.entries
-        .iter()
-        .map(|row| {
-            // An Off row is in no harness on purpose, and says Off instead.
-            let installed_nowhere =
-                !row.off && resource_row_not_installed_anywhere(row, &page.scope);
-            let mut accessible_label =
-                resource_row_accessible_label(lens, row, kind_label(row.kind), now_ms);
-            let origin = (name_counts
-                .get(&row.name.to_lowercase())
-                .copied()
-                .unwrap_or_default()
-                > 1)
-            .then(|| resource_row_origin(row));
-            if let Some(origin) = &origin {
-                accessible_label.push_str(", ");
-                accessible_label.push_str(origin);
-            }
-            if installed_nowhere {
-                accessible_label.push_str(", ");
-                accessible_label.push_str(NOT_INSTALLED_ANYWHERE_PHRASE);
-            }
-            if row.off {
-                accessible_label.push_str(", ");
-                accessible_label.push_str(OFF);
-            }
-            let edit_lead = edit_lead(row, now_ms);
-            if let Some(lead) = &edit_lead {
-                accessible_label.push_str(", ");
-                accessible_label.push_str(lead);
-            }
-            let summary = resource_description_summary(&row.description);
-            let (description, full_description) = match &origin {
-                Some(origin) => (
-                    row_description(&summary, origin),
-                    row_description(&row.description, origin),
-                ),
-                None => (summary, row.description.clone()),
-            };
-            // The tooltip leads with the edit too; the row draws it as its own coloured part.
-            let full_description = match &edit_lead {
-                Some(lead) => row_description(&full_description, lead),
-                None => full_description,
-            };
-            ResourceRowLabels {
-                name: SharedString::from(row.name.clone()),
-                description: SharedString::from(description),
-                full_description: SharedString::from(full_description),
-                accessibility_id: SharedString::from(format!("resource-{}", row.id)),
-                accessible_label: SharedString::from(accessible_label),
-                metadata: resource_row_metadata_label(row).map(SharedString::from),
-                usage: SharedString::from(resource_usage_label(&row.insights, now_ms)),
-                installed_nowhere,
-                off: row.off,
-                edit_lead,
-            }
-        })
-        .collect()
+    let shared_names = name_counts
+        .into_iter()
+        .filter_map(|(name, count)| (count > 1).then_some(name))
+        .collect();
+    Rc::new(ResourceRows {
+        page: Some(Arc::clone(page)),
+        lens,
+        now_ms,
+        shared_names,
+        labels: page
+            .entries
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect(),
+    })
+}
+
+fn row_labels(
+    row: &ResourceListEntry,
+    scope: &engine::queries::ResourceScope,
+    lens: Option<HarnessId>,
+    now_ms: i64,
+    shares_its_name: bool,
+) -> ResourceRowLabels {
+    // An Off row is in no harness on purpose, and says Off instead.
+    let installed_nowhere = !row.off && resource_row_not_installed_anywhere(row, scope);
+    let mut accessible_label =
+        resource_row_accessible_label(lens, row, kind_label(row.kind), now_ms);
+    let origin = shares_its_name.then(|| resource_row_origin(row));
+    if let Some(origin) = &origin {
+        accessible_label.push_str(", ");
+        accessible_label.push_str(origin);
+    }
+    if installed_nowhere {
+        accessible_label.push_str(", ");
+        accessible_label.push_str(NOT_INSTALLED_ANYWHERE_PHRASE);
+    }
+    if row.off {
+        accessible_label.push_str(", ");
+        accessible_label.push_str(OFF);
+    }
+    let edit_lead = edit_lead(row, now_ms);
+    if let Some(lead) = &edit_lead {
+        accessible_label.push_str(", ");
+        accessible_label.push_str(lead);
+    }
+    let summary = resource_description_summary(&row.description);
+    let (description, full_description) = match &origin {
+        Some(origin) => (
+            row_description(&summary, origin),
+            row_description(&row.description, origin),
+        ),
+        None => (summary, row.description.clone()),
+    };
+    // The tooltip leads with the edit too; the row draws it as its own coloured part.
+    let full_description = match &edit_lead {
+        Some(lead) => row_description(&full_description, lead),
+        None => full_description,
+    };
+    ResourceRowLabels {
+        name: SharedString::from(row.name.clone()),
+        description: SharedString::from(description),
+        full_description: SharedString::from(full_description),
+        accessibility_id: SharedString::from(format!("resource-{}", row.id)),
+        accessible_label: SharedString::from(accessible_label),
+        metadata: resource_row_metadata_label(row).map(SharedString::from),
+        usage: SharedString::from(resource_usage_label(&row.insights, now_ms)),
+        installed_nowhere,
+        off: row.off,
+        edit_lead,
+    }
 }
 
 #[cfg(test)]

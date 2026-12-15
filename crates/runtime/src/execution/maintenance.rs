@@ -339,8 +339,9 @@ pub(crate) fn superseded_reconcile(request: &ReconcileRequest) -> ExecutionOutco
 /// A newly enabled plugin's Targets stop receiving copies,
 /// a disabled or removed one's get them again, and Targets that waited for the first
 /// observation are decided. Settling any maintenance outcome calls this, so a change found by
-/// an observation whose result was superseded is not lost. Returns whether it reconciled, so a
-/// host can refresh what it shows.
+/// an observation whose result was superseded is not lost. Returns whether the change can alter
+/// what a list shows, so a host refreshes it: a first observation that finds no plugin only
+/// decides the Targets that waited for it, and their delivery reports itself.
 #[must_use]
 pub fn reconcile_after_plugin_change(scheduler: &LibraryScheduler) -> bool {
     if !scheduler.plugin_changes().take() {
@@ -350,7 +351,7 @@ pub fn reconcile_after_plugin_change(scheduler: &LibraryScheduler) -> bool {
         scheduler.enqueue_all_harness_reconciliation(),
         "plugin_reconciliation",
     );
-    true
+    scheduler.plugin_changes().take_lists()
 }
 
 /// Whether a list that showed the plugin inventory before the first observation must be shown

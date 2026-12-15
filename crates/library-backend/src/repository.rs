@@ -81,21 +81,7 @@ impl SqliteLibraryBackend {
         targets: Option<&[domain::installation::HarnessTarget]>,
     ) -> Result<TargetContext, SqliteLibraryBackendError> {
         self.with_projection_index_store(|store| {
-            let Some((resource, bundle)) = store.resource_with_files(resource_id.as_str())? else {
-                return Err(LibraryError::Invalid(format!(
-                    "resource {} was not found",
-                    resource_id.as_str()
-                )));
-            };
-            let head_revision_id = store
-                .resource_head(resource_id)?
-                .ok_or_else(|| {
-                    LibraryError::Invalid(format!(
-                        "resource {} has no selected revision head",
-                        resource_id.as_str()
-                    ))
-                })?
-                .revision_id;
+            let (resource, bundle, head_revision_id) = self.last_bundle.load(store, resource_id)?;
             let projects = store.projects()?;
             let receipts = store.installations_for_resource(resource_id.as_str())?;
             let persisted_target = store.target(target_id)?;

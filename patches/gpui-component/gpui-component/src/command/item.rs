@@ -16,6 +16,8 @@ pub struct CommandItem {
     pub(crate) checked: bool,
     disabled: bool,
     pub(crate) content: Option<Rc<CommandItemContent>>,
+    /// Whether the custom child's size depends only on what its builder captured.
+    stable_content: bool,
 }
 
 impl Clone for CommandItem {
@@ -28,6 +30,7 @@ impl Clone for CommandItem {
             checked: self.checked,
             disabled: self.disabled,
             content: self.content.clone(),
+            stable_content: self.stable_content,
         }
     }
 }
@@ -43,6 +46,7 @@ impl CommandItem {
             checked: false,
             disabled: false,
             content: None,
+            stable_content: false,
         }
     }
 
@@ -103,6 +107,17 @@ impl CommandItem {
         self
     }
 
+    /// Declare that the custom child's size depends only on what its builder
+    /// captured, never on state outside the item.
+    ///
+    /// A palette then keeps the measured rows of an item whose clone shares
+    /// the same builder (a host that builds its items once and clones them on
+    /// each render), instead of laying out every row again on every frame.
+    pub fn stable_child(mut self) -> Self {
+        self.stable_content = true;
+        self
+    }
+
     /// Whether this item is non-interactive.
     pub(crate) fn is_disabled(&self) -> bool {
         self.disabled
@@ -135,12 +150,19 @@ impl CommandItem {
     /// palette can keep its rows and row sizes when a host re-render rebuilds
     /// an unchanged model.
     ///
-    /// An item with a custom child never counts as unchanged, even when it is
-    /// a clone sharing the same closure: the child can read state outside the
-    /// item, so only laying it out again tells whether its height changed.
+    /// An item with a custom child counts as unchanged only when both share
+    /// the same closure and declared it [`Self::stable_child`]: any other
+    /// child can read state outside the item, so only laying it out again
+    /// tells whether its height changed.
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
-        self.content.is_none()
-            && other.content.is_none()
+        let same_content = match (&self.content, &other.content) {
+            (None, None) => true,
+            (Some(content), Some(other_content)) => {
+                self.stable_content && other.stable_content && Rc::ptr_eq(content, other_content)
+            }
+            _ => false,
+        };
+        same_content
             && self.label == other.label
             && self.keywords == other.keywords
             && match (&self.icon, &other.icon) {

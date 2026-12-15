@@ -246,9 +246,9 @@ fn every_verdict_has_words() {
     for (held, expected) in [
         (HeldBack::Unknown, "Usage not reported"),
         (HeldBack::New, "Added recently"),
-        (HeldBack::TooFewSessions, "Not enough history yet"),
+        (HeldBack::TooFewSessions, "Too few sessions yet"),
         (HeldBack::ShortHistory, "History doesn’t cover this period"),
-        (HeldBack::ProjectScope, "Project resource, not judged yet"),
+        (HeldBack::ProjectScope, "Only in projects"),
         (HeldBack::Kept, "Kept"),
     ] {
         assert_eq!(label(UsageVerdict::HeldBack(held)), expected);
@@ -309,59 +309,19 @@ fn unused_evidence_says_how_the_offers_are_known() {
 }
 
 #[test]
-fn the_footnote_names_who_reports_and_who_does_not() {
-    let claude = context(HarnessId::ClaudeCode, UsageSupport::Supported, 140);
-    let codex = context(HarnessId::Codex, UsageSupport::Supported, 20);
-    let recording = |mut context: HarnessContext| {
-        context.records_offered_skills = true;
-        context
-    };
-    assert_eq!(
-        footnote(&[recording(claude.clone()), recording(codex.clone())]).as_deref(),
-        Some(
-            "Based on Claude Code and Codex sessions on this Mac. Skills count the sessions \
-             that listed them; anything else counts the sessions since Kitling first saw it."
-        )
-    );
-    assert_eq!(
-        footnote(&[recording(claude.clone()), codex.clone()]).as_deref(),
-        Some(
-            "Based on Claude Code and Codex sessions on this Mac. Skills count the sessions \
-             that listed them in Claude Code; anything else counts the sessions since Kitling \
-             first saw it."
-        )
-    );
-    let cursor = context(HarnessId::Cursor, UsageSupport::Unsupported, 0);
-    let opencode = context(HarnessId::OpenCode, UsageSupport::Unsupported, 0);
-    assert_eq!(
-        footnote(std::slice::from_ref(&claude)).as_deref(),
-        Some(
-            "Based on Claude Code sessions on this Mac. Each resource counts the sessions since \
-             Kitling first saw it."
-        )
-    );
-    assert_eq!(
-        footnote(&[claude.clone(), codex, cursor.clone()]).as_deref(),
-        Some(
-            "Based on Claude Code and Codex sessions on this Mac. Each resource counts the \
-             sessions since Kitling first saw it. Cursor doesn’t report usage."
-        )
-    );
-    assert_eq!(
-        footnote(&[claude, cursor.clone(), opencode]).as_deref(),
-        Some(
-            "Based on Claude Code sessions on this Mac. Each resource counts the sessions since \
-             Kitling first saw it. Cursor and OpenCode don’t report usage."
-        )
-    );
-    assert_eq!(footnote(&[cursor]), None);
-    assert_eq!(footnote(&[]), None);
-}
-
-#[test]
 fn the_page_notices_missing_support_and_thin_history() {
     let mut overview = overview();
-    assert_eq!(notice(&overview), None);
+    assert_eq!(
+        notice(&overview),
+        None,
+        "Claude Code reports: Cursor not reporting limits only what it loads, which Not judged \
+         yet says"
+    );
+    overview.harnesses.pop();
+    assert_eq!(notice(&overview), None, "every harness reports");
+    overview
+        .harnesses
+        .push(context(HarnessId::Cursor, UsageSupport::Unsupported, 0));
 
     overview.harnesses[0].sessions = Some(MIN_SESSIONS_FOR_VERDICT - 1);
     assert_eq!(notice(&overview), Some(UsageNotice::NotEnoughHistory));
@@ -379,27 +339,24 @@ fn the_page_notices_missing_support_and_thin_history() {
     overview.harnesses.clear();
     assert_eq!(notice(&overview), Some(UsageNotice::Unavailable));
 
-    assert_eq!(UsageNotice::Unavailable.title(), "Usage isn’t available");
     assert_eq!(
-        UsageNotice::Unavailable.description(),
-        "None of your AI harnesses report what they load yet. Turn on one that does, such as Claude Code or Codex, in Settings › Harnesses."
+        UsageNotice::Unavailable.text(),
+        "None of your AI harnesses report usage. Claude Code and Codex do."
     );
     assert_eq!(
-        UsageNotice::NoSessionsYet.title(),
-        "No sessions recorded yet"
+        UsageNotice::NoSessionsYet.text(),
+        "No sessions recorded yet. Usage appears as you work."
     );
     assert_eq!(
-        UsageNotice::NoSessionsYet.description(),
-        "Use your skills in a connected AI harness, and usage will appear here as you work."
+        UsageNotice::NotEnoughHistory.text(),
+        "Fewer than 10 sessions in this period. Suggestions appear as you work."
     );
-    assert_eq!(
-        UsageNotice::NotEnoughHistory.title(),
-        "Not enough history yet"
-    );
-    assert_eq!(
-        UsageNotice::NotEnoughHistory.description(),
-        "Fewer than 10 sessions so far in this period. These numbers fill in as you work."
-    );
+    // Only turning on a harness that reports changes Unavailable; without sessions there's no
+    // period to choose.
+    assert!(UsageNotice::Unavailable.offers_setup());
+    assert!(!UsageNotice::NoSessionsYet.offers_setup());
+    assert!(UsageNotice::NoSessionsYet.hides_period());
+    assert!(!UsageNotice::NotEnoughHistory.hides_period());
 }
 
 #[test]
@@ -464,8 +421,12 @@ fn row_controls_have_names_that_say_which_row() {
         (KEEP, OPEN_IN_LIBRARY, DELETE, EDIT),
         ("Keep", "Open in Library", "Delete", "Edit")
     );
-    assert_eq!((SELECT_ALL, UNDO), ("Select all", "Undo"));
-    assert_eq!(show_all_label(1_340, 1_340), "Show all 1,340");
+    assert_eq!(UNDO, "Undo");
+    assert_eq!(
+        select_group_label("Never used (4)"),
+        "Select all Never used (4)"
+    );
+    assert_eq!(show_more_label(1_203), "Show 1,203 more");
 }
 
 #[test]
@@ -604,7 +565,7 @@ fn five_harnesses() -> Vec<HarnessContext> {
 }
 
 #[test]
-fn headline_numbers_are_short() {
+fn chart_numbers_are_short() {
     for (count, expected) in [
         (640, "640"),
         (2_000, "2k"),
@@ -650,130 +611,6 @@ fn with_candidates(
 }
 
 #[test]
-fn the_headline_names_what_loads_the_most() {
-    assert_eq!(
-        headline(&with_harnesses(&five_harnesses())),
-        Some(Headline {
-            title: "Your skill list is most of what loads before you type".to_owned(),
-            detail: "15.4k–15.6k of 17.2k–19.2k tokens at session start in each of your 5 \
-                     harnesses"
-                .to_owned(),
-            warning: false,
-        })
-    );
-
-    // Under half is the largest part, not most; one harness is named.
-    let mut claude = context(HarnessId::ClaudeCode, UsageSupport::Supported, 140);
-    claude.instruction_tokens = 1_900;
-    claude.skill_tokens = 1_700;
-    claude.agent_tokens = 580;
-    let cursor = HarnessContext {
-        idle_tokens: 0,
-        instruction_tokens: 0,
-        skill_tokens: 0,
-        agent_tokens: 0,
-        ..context(HarnessId::Cursor, UsageSupport::Unsupported, 0)
-    };
-    assert_eq!(
-        headline(&with_harnesses(&[claude, cursor.clone()])),
-        Some(Headline {
-            title: "Your instructions are the largest part of what loads before you type"
-                .to_owned(),
-            detail: "1.9k of 4.2k tokens at session start in Claude Code".to_owned(),
-            warning: false,
-        }),
-        "a harness that loads nothing is left out"
-    );
-
-    // A skill list near its limit is the headline, the fullest one first, even over suggestions.
-    let mut warned = five_harnesses();
-    warned[0].listing_budget = Some(ListingBudget {
-        used_chars: 8_600,
-        limit_chars: 10_000,
-    });
-    warned[1].listing_budget = Some(ListingBudget {
-        used_chars: 9_200,
-        limit_chars: 10_000,
-    });
-    let suggested = vec![offered(
-        "seo",
-        ResourceKind::Skill,
-        296,
-        &[HarnessId::Codex],
-    )];
-    assert_eq!(
-        headline(&with_candidates(&warned, suggested, 1)),
-        Some(Headline {
-            title: "Codex’s skill list is 92% full".to_owned(),
-            detail: "Past the limit, skills trigger less often.".to_owned(),
-            warning: true,
-        })
-    );
-
-    assert_eq!(headline(&with_harnesses(&[cursor])), None, "nothing loads");
-    assert_eq!(headline(&with_harnesses(&[])), None);
-}
-
-#[test]
-fn the_headline_leads_with_what_deleting_frees() {
-    let suggested = vec![
-        offered(
-            "base-ui-react",
-            ResourceKind::Skill,
-            410,
-            &[HarnessId::ClaudeCode, HarnessId::Codex],
-        ),
-        offered("seo", ResourceKind::Skill, 296, &[HarnessId::Codex]),
-        offered("imagegen", ResourceKind::Skill, 172, &[HarnessId::Pi]),
-    ];
-    assert_eq!(
-        headline(&with_candidates(&five_harnesses(), suggested.clone(), 61)),
-        Some(Headline {
-            title: "61 skills you haven’t used in the last 30 days load in every session"
-                .to_owned(),
-            detail: "Deleting them frees up to 706 tokens in every session".to_owned(),
-            warning: false,
-        }),
-        "Codex offers two of them: 410 + 296; the count is the engine's, past the cap"
-    );
-
-    let one = with_candidates(&five_harnesses(), suggested[..1].to_vec(), 1);
-    assert_eq!(
-        headline(&UsageOverview {
-            window: ActivityWindow::Lifetime,
-            ..one
-        })
-        .map(|headline| (headline.title, headline.detail)),
-        Some((
-            "1 skill you haven’t used loads in every session".to_owned(),
-            "Deleting it frees up to 410 tokens in every session".to_owned()
-        )),
-        "all time has no period to name"
-    );
-
-    let mixed = vec![
-        offered("seo", ResourceKind::Skill, 296, &[HarnessId::Codex]),
-        offered("reviewer", ResourceKind::Agent, 120, &[HarnessId::Codex]),
-    ];
-    assert_eq!(
-        headline(&with_candidates(&five_harnesses(), mixed, 2)).map(|headline| headline.title),
-        Some("2 resources you haven’t used in the last 30 days load in every session".to_owned())
-    );
-
-    // Claude Code lists no agents, so an agent only it offers frees nothing there.
-    let nothing = vec![offered(
-        "reviewer",
-        ResourceKind::Agent,
-        120,
-        &[HarnessId::ClaudeCode],
-    )];
-    assert_eq!(
-        headline(&with_candidates(&five_harnesses(), nothing, 1)).map(|headline| headline.title),
-        Some("Your skill list is most of what loads before you type".to_owned())
-    );
-}
-
-#[test]
 fn every_harness_draws_a_bar_on_one_scale() {
     let summary = context_summary(&with_harnesses(&five_harnesses()))
         .unwrap_or_else(|| panic!("the harnesses load something"));
@@ -781,24 +618,29 @@ fn every_harness_draws_a_bar_on_one_scale() {
         summary
             .bars
             .iter()
-            .map(|bar| (bar.name, bar.total.as_str()))
+            .map(|bar| (bar.name.as_str(), bar.total.as_str()))
             .collect::<Vec<_>>(),
         [
-            ("Cursor", "19.2k"),
-            ("Codex", "19.2k"),
+            ("Cursor and Codex", "19.2k"),
             ("OpenCode", "19.1k"),
             ("Pi", "17.4k"),
             ("Claude Code", "17.2k"),
-        ]
+        ],
+        "Cursor and Codex differ by 14 tokens: their rows would read the same"
+    );
+    assert_eq!(
+        summary.bars[0].label,
+        "Cursor and Codex, about 19.2k tokens each: Instructions 2k, Skill list 15.6k, \
+         Agents 1.6k"
     );
     assert!((summary.bars[0].fraction - 1.).abs() < f32::EPSILON);
     assert!(
-        (summary.bars[4].fraction - 17_220. / 19_200.).abs() < 0.001,
+        (summary.bars[3].fraction - 17_220. / 19_200.).abs() < 0.001,
         "Claude Code on Cursor's scale: {}",
-        summary.bars[4].fraction
+        summary.bars[3].fraction
     );
     assert_eq!(
-        summary.bars[4]
+        summary.bars[3]
             .segments
             .iter()
             .map(|segment| (segment.part, segment.suggested, segment.tokens))
@@ -821,22 +663,19 @@ fn every_harness_draws_a_bar_on_one_scale() {
         ["Instructions", "Skill list", "Agents"]
     );
     assert_eq!(
-        summary.bars[4]
+        summary.bars[3]
             .segments
             .iter()
-            .map(|segment| segment.label.as_deref())
+            .map(|segment| segment.label.as_str())
             .collect::<Vec<_>>(),
-        [Some("1.8k"), Some("15.5k")]
+        ["1.8k", "15.5k"]
     );
+    assert_eq!(summary.bars[0].warning, None);
     assert_eq!(
-        summary.bars[0]
-            .segments
-            .iter()
-            .map(|segment| segment.label.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("2k"), Some("15.6k"), Some("1.6k")]
+        summary.bars[0].segments[1].tip, "Skill list: about 15.6k tokens each",
+        "a shared row's counts are rough"
     );
-    assert_eq!(summary.bars[0].segments[1].tip, "Skill list: 15,563 tokens");
+    assert_eq!(summary.bars[1].segments[1].tip, "Skill list: 15,560 tokens");
 
     let mut full = five_harnesses();
     full[2].listing_budget = Some(ListingBudget {
@@ -853,6 +692,62 @@ fn every_harness_draws_a_bar_on_one_scale() {
     assert_eq!(
         summary.bars[0].segments[1].tip,
         "Skill list: 15,563 tokens, 90% full"
+    );
+    assert_eq!(
+        summary.bars[0].warning.as_deref(),
+        Some("Skill list 90% full"),
+        "a skill list near its limit says so on its own row"
+    );
+}
+
+/// Harnesses that load exactly the same share one row, named together; one that differs in
+/// anything, its change or its skill list's fill included, keeps its own.
+#[test]
+fn harnesses_that_load_the_same_share_a_row() {
+    let mut harnesses = five_harnesses();
+    for context in &mut harnesses[1..4] {
+        context.instruction_tokens = 2_025;
+        context.skill_tokens = 15_563;
+        context.agent_tokens = 1_612;
+        context.idle_tokens = 19_200;
+    }
+    let summary = context_summary(&with_harnesses(&harnesses))
+        .unwrap_or_else(|| panic!("the harnesses load something"));
+    assert_eq!(
+        summary
+            .bars
+            .iter()
+            .map(|bar| (bar.harnesses.clone(), bar.name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                vec![HarnessId::Codex, HarnessId::Cursor, HarnessId::OpenCode],
+                "Codex, Cursor and OpenCode"
+            ),
+            (vec![HarnessId::Pi], "Pi"),
+            (vec![HarnessId::ClaudeCode], "Claude Code"),
+        ]
+    );
+    assert_eq!(
+        summary.bars[0].label,
+        "Codex, Cursor and OpenCode, about 19.2k tokens each: Instructions 2k, Skill list \
+         15.6k, Agents 1.6k"
+    );
+
+    harnesses[2].idle_tokens_at_window_start = Some(19_000);
+    harnesses[3].listing_budget = Some(ListingBudget {
+        used_chars: 900,
+        limit_chars: 1_000,
+    });
+    let summary = context_summary(&with_harnesses(&harnesses))
+        .unwrap_or_else(|| panic!("the harnesses load something"));
+    assert_eq!(
+        summary
+            .bars
+            .iter()
+            .map(|bar| bar.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Codex", "Cursor", "OpenCode", "Pi", "Claude Code"]
     );
 }
 
@@ -891,10 +786,9 @@ fn a_bar_marks_the_suggested_deletions_in_each_part() {
         cursor
             .segments
             .iter()
-            .map(|segment| segment.label.as_deref())
+            .map(|segment| segment.label.as_str())
             .collect::<Vec<_>>(),
-        [Some("2k"), Some("15.2k"), None, Some("1.6k")],
-        "410 tokens is about 2% of the bar: too narrow for a number"
+        ["2k", "15.2k", "410", "1.6k"]
     );
     assert_eq!(
         cursor.label,
@@ -929,7 +823,10 @@ fn a_harness_bar_says_its_change_only_with_a_baseline() {
     harnesses[0].idle_tokens_at_window_start = Some(17_400);
     let summary = context_summary(&with_harnesses(&harnesses))
         .unwrap_or_else(|| panic!("the harnesses load something"));
-    let claude = &summary.bars[4];
+    let claude = summary
+        .bars
+        .last()
+        .unwrap_or_else(|| panic!("Claude Code loads the least"));
     assert_eq!(
         claude.change.as_ref().map(|change| change.label.as_str()),
         Some("↓ 180")
@@ -950,8 +847,8 @@ fn instruction_rows_measure_their_length_against_the_guidance() {
     let rows = instruction_rows(&overview().instructions, NOW);
     assert_eq!(rows[0].harnesses, "Claude Code");
     assert_eq!(rows[0].tokens, "2,400");
-    assert_eq!(rows[0].lines, None, "its length is unknown");
-    assert_eq!(rows[0].length, None);
+    assert_eq!(rows[0].length, None, "its length is unknown");
+    assert!(!rows[0].over);
     assert_eq!(
         rows[0].label,
         "CLAUDE.md, Claude Code, 2,400 tokens every session"
@@ -967,26 +864,14 @@ fn instruction_rows_measure_their_length_against_the_guidance() {
     long.instruction_lines = Some(264);
     let rows = instruction_rows(&[shared, long], NOW);
     assert_eq!(rows[0].harnesses, "Claude Code and Codex");
-    assert_eq!(rows[0].length.as_deref(), Some("117 / 200 lines"));
-    assert_eq!(
-        rows[0].lines,
-        Some(LinesMeter {
-            fraction: 0.585,
-            over: false,
-        })
-    );
+    assert_eq!(rows[0].length.as_deref(), Some("117 of 200"));
+    assert!(!rows[0].over);
     assert_eq!(
         rows[0].label,
         "AGENTS.md, Claude Code and Codex, 117 of 200 lines, 900 tokens every session"
     );
-    assert_eq!(rows[1].length.as_deref(), Some("264 / 200 lines"));
-    assert_eq!(
-        rows[1].lines,
-        Some(LinesMeter {
-            fraction: 1.,
-            over: true,
-        })
-    );
+    assert_eq!(rows[1].length.as_deref(), Some("264 of 200"));
+    assert!(rows[1].over, "past the guidance");
     assert_eq!(
         rows[1].label,
         "CLAUDE.md, Claude Code, 264 lines, guidance is under 200, 2,400 tokens every session"
@@ -996,22 +881,33 @@ fn instruction_rows_measure_their_length_against_the_guidance() {
 #[test]
 fn the_page_model_holds_every_section() {
     let page = usage_page(&overview(), &UsageHistory::Read, NOW);
-    assert_eq!(page.notice, None);
-    assert!(page.headline.is_some());
+    assert_eq!(page.notice, None, "Claude Code reports usage");
     assert_eq!(
         page.context.as_ref().map(|context| context.bars.len()),
-        Some(2)
-    );
-    assert_eq!(
-        page.trim.as_ref().map(|trim| trim.groups.len()),
         Some(1),
+        "Claude Code and Cursor load the same"
+    );
+    let loads = page
+        .loads
+        .as_ref()
+        .unwrap_or_else(|| panic!("listed rows make a section"));
+    assert_eq!(
+        loads
+            .groups
+            .iter()
+            .map(|group| group.kind)
+            .collect::<Vec<_>>(),
+        [GroupKind::Used],
         "only Used"
     );
     assert_eq!(page.instructions.len(), 1);
-    assert!(page.footnote.is_some());
 }
 
-fn group_rows(section: &TrimSection, kind: TrimGroupKind) -> Vec<&TrimRow> {
+fn loads(overview: &UsageOverview, history: &UsageHistory) -> LoadsSection {
+    loads_section(overview, history, NOW).unwrap_or_else(|| panic!("listed rows make a section"))
+}
+
+fn group_rows(section: &LoadsSection, kind: GroupKind) -> Vec<&LoadRow> {
     section
         .groups
         .iter()
@@ -1019,140 +915,219 @@ fn group_rows(section: &TrimSection, kind: TrimGroupKind) -> Vec<&TrimRow> {
         .map_or_default(|group| group.rows.iter().collect())
 }
 
+fn summary(section: &LoadsSection) -> &CleanupSummary {
+    match &section.intro {
+        Some(LoadsIntro::Suggestions(summary)) => summary,
+        other => panic!("suggestions, not {other:?}"),
+    }
+}
+
+/// Everything that loads is one list: what deleting the suggestions frees, the suggestions by
+/// how safe each is to delete, then what you use, every row alike and on one scale, each
+/// saying only what its group doesn't.
 #[test]
-fn the_trim_list_groups_rows_by_what_is_known() {
-    let section = trim_section(&overview_with_candidates(), &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
+fn everything_that_loads_is_one_list_of_groups() {
+    let section = loads(&overview_with_candidates(), &UsageHistory::Read);
+    // Claude Code loads 4,180 tokens; the three skills it lists are 1,590 of them.
+    assert_eq!(
+        summary(&section).amount,
+        Some(CleanupAmount {
+            frees: "1.6k tokens".to_owned(),
+            rest: "of 4.2k loaded before you type come from 3 skills you haven’t used in the \
+                   last 30 days"
+                .to_owned(),
+            before: "Before you type: 4.2k".to_owned(),
+            after: "After cleanup: 2.6k (−38%)".to_owned(),
+            kept_fraction: 2_590. / 4_180.,
+        })
+    );
+    assert_eq!(summary(&section).review, "Review 3");
     assert_eq!(
         section
             .groups
             .iter()
-            .map(|group| (
-                group.kind,
-                group.title.as_str(),
-                group.description.as_deref()
-            ))
+            .map(|group| (group.kind, group.title.as_str(), group.capped.as_deref()))
             .collect::<Vec<_>>(),
         [
-            (
-                TrimGroupKind::Suggested,
-                "Suggested to delete (3)",
-                Some(
-                    "Not used in the last 30 days. A skill can go unused when its description \
-                     doesn’t match how you ask."
-                )
-            ),
-            (TrimGroupKind::Used, "Used (2)", None),
+            (GroupKind::Copies, "Copies of ones you use (1)", None),
+            (GroupKind::NeverUsed, "Never used (1)", None),
+            (GroupKind::NotRecently, "Not used recently (1)", None),
+            (GroupKind::Used, "Used (2)", None),
         ]
     );
-    let suggested = group_rows(&section, TrimGroupKind::Suggested);
+    let rows = section
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| (row.name.as_str(), row.detail.as_str(), row.cost.as_str()))
+        .collect::<Vec<_>>();
     assert_eq!(
-        suggested
-            .iter()
-            .map(|row| (
-                row.name.as_str(),
-                row.note.as_deref(),
-                row.listing.as_str(),
-                row.detail.as_str(),
-                row.each_use.as_str(),
-            ))
-            .collect::<Vec<_>>(),
+        rows,
         [
-            ("seo-hreflang", None, "1,200", "Never", "4,800"),
-            ("domain-modeling-2", None, "300", "40 days ago", "1,200"),
             (
                 "review",
-                Some("same name as the one from Git source"),
-                "90",
-                "Never",
-                "360"
+                "Skill. Same name as the one from Git source",
+                "90 / session"
             ),
-        ]
+            ("seo-hreflang", "Skill", "1,200 / session"),
+            (
+                "domain-modeling-2",
+                "Skill. Last used 40 days ago",
+                "300 / session"
+            ),
+            ("review", "Skill", "120 / session"),
+            ("deploy", "Agent", "80 / session"),
+        ],
+        "never used is the group's own reason, so its rows don't repeat it; the used rows, most \
+         costly first, share how often they're used, which their group says once"
     );
-    assert!(
-        suggested
+    assert_eq!(
+        section
+            .groups
             .iter()
-            .all(|row| row.candidate && row.trend == Trend::None),
-        "the detail says it went unused; a flat line would repeat it"
+            .map(|group| group.note.as_deref())
+            .collect::<Vec<_>>(),
+        [None, None, None, Some("1 in 35 sessions")],
+        "a group of one says its row's reason on the row"
     );
-    assert_eq!(suggested[0].kind, "Skill");
-    assert_eq!(suggested[0].resource_kind, ResourceKind::Skill);
+    let seo = &section.groups[1].rows[0];
+    assert!((seo.fraction - 1.).abs() < f32::EPSILON, "the largest");
     assert!(
-        (suggested[0].fraction - 1.).abs() < f32::EPSILON,
-        "the largest"
+        (section.groups[3].rows[0].fraction - 0.1).abs() < 0.001,
+        "the used rows share the suggestions' scale"
     );
-    assert!((suggested[1].fraction - 0.25).abs() < 0.001);
+    assert_eq!(seo.label, "seo-hreflang, Skill, 1,200 tokens every session");
     assert_eq!(
-        (
-            suggested[0].label.as_str(),
-            suggested[0].listing_label.as_str(),
-            suggested[0].detail_label.as_str(),
-            suggested[0].each_use_label.as_str(),
-        ),
-        (
-            "seo-hreflang",
-            "1,200 tokens every session",
-            "never used",
-            "4,800 tokens each use"
-        )
-    );
-    assert_eq!(suggested[0].trend_label, None);
-    assert_eq!(
-        suggested[0].evidence,
+        seo.evidence,
         "Never used. Claude Code: offered in 140 sessions, not used. Cursor doesn’t report usage."
     );
-    assert_eq!(suggested[0].edit, "Edit description");
-
-    let mut instruction = candidate("RULES.md", 10, DeletionCandidate::NeverUsed);
-    instruction.kind = ResourceKind::Instruction;
     assert_eq!(
-        trim_row(&instruction, 10, ActivityWindow::Days30, NOW).edit,
-        "Edit"
+        (seo.edit, seo.turn_off, seo.off),
+        ("Edit description", Some("Turn off"), false)
     );
+}
+
+#[test]
+fn the_summary_says_what_it_can_of_what_deleting_frees() {
+    // Past the rows the engine sent, the total is a floor; with mixed kinds, the subject names
+    // them all.
+    let mut capped = overview_with_candidates();
+    capped.candidate_count = 250;
+    capped.candidates[0].kind = ResourceKind::Agent;
+    let section = loads(&capped, &UsageHistory::Read);
+    assert_eq!(
+        summary(&section)
+            .amount
+            .as_ref()
+            .map(|amount| (amount.frees.as_str(), amount.rest.as_str())),
+        Some((
+            "At least 470 tokens",
+            "of 4.2k loaded before you type come from 250 skills and agents you haven’t used in \
+             the last 30 days"
+        )),
+        "skills 300 + 90; the 1,200-token agent frees no more than Claude Code's 80 of agents"
+    );
+    assert_eq!(summary(&section).review, "Review 250");
+
+    // No harness's load holds them: the subject says it alone.
+    let unloaded = UsageOverview {
+        harnesses: Vec::new(),
+        ..overview_with_candidates()
+    };
+    let section = loads(&unloaded, &UsageHistory::Read);
+    assert_eq!(summary(&section).amount, None);
+    assert_eq!(
+        summary(&section).subject,
+        "3 skills you haven’t used in the last 30 days"
+    );
+
     let mut empty = overview();
     empty.listed.clear();
-    assert_eq!(trim_section(&empty, &UsageHistory::Read, NOW), None);
+    assert_eq!(loads_section(&empty, &UsageHistory::Read, NOW), None);
+}
+
+#[test]
+fn the_list_says_when_there_is_nothing_to_suggest() {
+    let intro = |overview: &UsageOverview, history: &UsageHistory| {
+        loads_section(overview, history, NOW).and_then(|section| section.intro)
+    };
+    assert_eq!(
+        intro(&overview(), &UsageHistory::Read),
+        Some(LoadsIntro::Note {
+            text: "Everything that loads was used in the last 30 days.".to_owned(),
+            all_used: true,
+        })
+    );
+    let mut held = overview();
+    held.listed_counts.not_judged.unknown = 206;
+    held.listed_counts.used = 18;
+    assert_eq!(
+        intro(&held, &UsageHistory::Read),
+        Some(LoadsIntro::Note {
+            text: "Nothing to suggest deleting. Kitling can’t judge 206 of these yet.".to_owned(),
+            all_used: false,
+        }),
+        "not everything was used: some aren't judged"
+    );
+    held.listed_counts.used = 0;
+    assert_eq!(
+        intro(&held, &UsageHistory::Read),
+        Some(LoadsIntro::Note {
+            text: "Nothing to suggest deleting. Kitling can’t judge these yet.".to_owned(),
+            all_used: false,
+        }),
+        "none of them: the count isn't said"
+    );
+    assert_eq!(
+        intro(&overview_with_candidates(), &UsageHistory::reading()),
+        Some(LoadsIntro::Reading),
+        "use may still change while sessions are read"
+    );
+    let lifetime = UsageOverview {
+        window: ActivityWindow::Lifetime,
+        ..overview_with_candidates()
+    };
+    assert_eq!(
+        summary(&loads(&lifetime, &UsageHistory::Read)).subject,
+        "3 skills you haven’t used so far"
+    );
+    // Nothing can be suggested yet; the notice says why, and the list shows without an intro.
+    let mut thin = overview();
+    thin.harnesses[0].sessions = Some(3);
+    assert_eq!(intro(&thin, &UsageHistory::Read), None);
+    assert_eq!(loads(&thin, &UsageHistory::Read).groups.len(), 1);
+    let unavailable = UsageOverview {
+        harnesses: vec![context(HarnessId::Cursor, UsageSupport::Unsupported, 0)],
+        ..overview()
+    };
+    assert_eq!(intro(&unavailable, &UsageHistory::Read), None);
 }
 
 /// A row's actions offer Turn off above Delete for a Skill, Agent or Command, Turn on for one
 /// held back because it is off, and nothing for an Instruction, which is never off.
 #[test]
 fn a_row_offers_turn_off_except_for_an_instruction() {
-    let trim = |row: &UsageRow| trim_row(row, 10, ActivityWindow::Days30, NOW);
-    let skill = row("review", ResourceKind::Skill, 10, None);
-    assert_eq!(trim(&skill).turn_off, Some("Turn off"));
+    let row_of = |row: UsageRow| {
+        let mut overview = overview();
+        overview.listed = vec![row];
+        loads(&overview, &UsageHistory::Read)
+            .groups
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .next()
+            .unwrap_or_else(|| panic!("one row"))
+    };
+    let skill = row_of(row("review", ResourceKind::Skill, 10, None));
+    assert_eq!(
+        (skill.turn_off, skill.edit),
+        (Some("Turn off"), "Edit description")
+    );
     let mut off = row("review", ResourceKind::Agent, 10, None);
     off.verdict = UsageVerdict::HeldBack(HeldBack::Off);
-    let off = trim(&off);
+    let off = row_of(off);
     assert_eq!((off.turn_off, off.off), (Some("Turn on"), true));
-    let instruction = row("RULES.md", ResourceKind::Instruction, 10, None);
-    assert_eq!(trim(&instruction).turn_off, None);
-}
-
-#[test]
-fn the_used_group_lists_the_most_used_first() {
-    let section = trim_section(&overview_with_candidates(), &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    let used = group_rows(&section, TrimGroupKind::Used);
-    assert_eq!(
-        used.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-        ["review", "deploy"]
-    );
-    assert!((used[0].fraction - 0.1).abs() < 0.001, "one scale");
-    let mut busier = overview_with_candidates();
-    busier.listed[4].verdict = UsageVerdict::Used {
-        loads: 30,
-        last_at_ms: NOW,
-    };
-    let section = trim_section(&busier, &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    assert_eq!(
-        group_rows(&section, TrimGroupKind::Used)
-            .iter()
-            .map(|row| row.name.as_str())
-            .collect::<Vec<_>>(),
-        ["deploy", "review"]
-    );
+    let instruction = row_of(row("RULES.md", ResourceKind::Instruction, 10, None));
+    assert_eq!((instruction.turn_off, instruction.edit), (None, "Edit"));
 }
 
 fn overview_without_verdicts() -> UsageOverview {
@@ -1212,243 +1187,156 @@ fn overview_without_verdicts() -> UsageOverview {
     overview
 }
 
+/// What Kitling can't judge yet is one group, each row saying why in its own words, the most
+/// costly first.
 #[test]
-fn rows_without_a_verdict_say_how_much_evidence_they_have() {
-    let overview = overview_without_verdicts();
-    let section = trim_section(&overview, &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
+fn rows_without_a_verdict_say_why() {
+    let mut overview = overview_without_verdicts();
+    overview.listed[3].idle_tokens = 500;
+    let section = loads(&overview, &UsageHistory::Read);
     assert_eq!(
         section
             .groups
             .iter()
-            .map(|group| (
-                group.kind,
-                group.title.as_str(),
-                group.description.as_deref(),
-                group.kind.detail_column()
-            ))
+            .map(|group| (group.kind, group.title.as_str()))
+            .collect::<Vec<_>>(),
+        [(GroupKind::NotJudged, "Not judged yet (5)")]
+    );
+    assert_eq!(
+        group_rows(&section, GroupKind::NotJudged)
+            .iter()
+            .map(|row| (row.name.as_str(), row.detail.as_str()))
             .collect::<Vec<_>>(),
         [
-            (
-                TrimGroupKind::LikelyUnused,
-                "Likely unused (1)",
-                Some(
-                    "No uses in 10 or more sessions of a harness, but not every harness can \
-                     confirm it yet"
-                ),
-                "Unused sessions"
-            ),
-            (
-                TrimGroupKind::TooEarly,
-                "Too early to tell (3)",
-                None,
-                "Sessions offered"
-            ),
-            (
-                TrimGroupKind::Kept,
-                "Kept (1)",
-                Some("Usage won’t suggest deleting it until it changes."),
-                "Sessions offered"
-            ),
-        ]
+            ("cursor", "Skill. Usage not reported"),
+            ("likely", "Skill. No uses in 140 Claude Code sessions"),
+            ("fresh", "Skill. Added recently"),
+            ("unseen", "Skill. Added recently"),
+            ("kept", "Skill. Kept"),
+        ],
+        "kept wins over the sessions without a use"
     );
-    // Too early to tell says why as a short list, one line a reason, not one long sentence.
     assert_eq!(
-        section
-            .groups
-            .iter()
-            .find(|group| group.kind == TrimGroupKind::TooEarly)
-            .map(|group| group.reasons.clone()),
-        Some(vec![
-            "2 added in the last 30 days".to_owned(),
-            "1 not on a harness that reports usage".to_owned(),
-        ])
+        section.groups[0].explainer.as_deref(),
+        Some("Kitling can’t see whether Cursor uses what it loads.")
     );
-    let usage = |kind| {
-        group_rows(&section, kind)
-            .iter()
-            .map(|row| (row.name.as_str(), row.detail.as_str(), row.detail_harness))
-            .collect::<Vec<_>>()
+    assert_eq!(section.groups[0].note, None, "the rows' reasons differ");
+}
+
+/// While another harness reports usage, Not judged yet names the ones that don't, once, in
+/// place of the rows' shared "Usage not reported".
+#[test]
+fn not_judged_yet_names_the_harnesses_kitling_cant_see() {
+    let unreported = |name: &str| {
+        let mut row = row(name, ResourceKind::Skill, 200, None);
+        row.verdict = UsageVerdict::HeldBack(HeldBack::Unknown);
+        row
     };
-    // Each count is short, since its column says what it counts; the harness whose sessions
-    // show no use is its icon.
+    let mut overview = overview();
+    overview.harnesses = vec![
+        context(HarnessId::ClaudeCode, UsageSupport::Supported, 140),
+        context(HarnessId::Cursor, UsageSupport::Unsupported, 0),
+        context(HarnessId::Pi, UsageSupport::Unsupported, 0),
+        context(HarnessId::Gemini, UsageSupport::Unsupported, 0),
+    ];
+    overview.listed = vec![unreported("api"), unreported("lint")];
+    overview.listed_counts = ListedCounts {
+        not_judged: HeldBackCounts {
+            unknown: 2,
+            ..HeldBackCounts::default()
+        },
+        ..ListedCounts::default()
+    };
+    let section = loads(&overview, &UsageHistory::Read);
+    let group = &section.groups[0];
     assert_eq!(
-        usage(TrimGroupKind::LikelyUnused),
-        [("likely", "140", Some(HarnessId::ClaudeCode))]
+        group.explainer.as_deref(),
+        Some("Kitling can’t see whether Cursor, Pi or Gemini CLI use what they load.")
     );
+    assert_eq!(group.note, None, "the explainer says it, naming them");
+    assert_eq!(group.rows[0].detail, "Skill");
+
+    // Nothing reports: the page's notice says so, and the group doesn't repeat it.
+    overview.harnesses.remove(0);
+    let section = loads(&overview, &UsageHistory::Read);
+    assert_eq!(section.groups[0].explainer, None);
     assert_eq!(
-        usage(TrimGroupKind::TooEarly),
-        [
-            ("fresh", "3", None),
-            ("unseen", "0", None),
-            ("cursor", "Not reported", None),
-        ]
-    );
-    assert_eq!(usage(TrimGroupKind::Kept), [("kept", "140", None)]);
-    // The detail cell's words say it in full.
-    assert_eq!(
-        group_rows(&section, TrimGroupKind::LikelyUnused)[0].detail_label,
-        "No uses in 140 Claude Code sessions"
-    );
-    assert!(
-        group_rows(&section, TrimGroupKind::TooEarly)
-            .iter()
-            .all(|row| row.trend == Trend::None)
-    );
-    assert!(
-        section
-            .groups
-            .iter()
-            .flat_map(|group| &group.rows)
-            .all(|row| row.note.is_none() && !row.candidate),
-        "only a suggestion carries a reason line"
+        section.groups[0].note.as_deref(),
+        Some("Usage not reported")
     );
 }
 
-/// A used row says how often against the sessions it had, in words, with its trend; a sample
-/// too small for a rate says the count, and a size that isn't known is said, never drawn as 0.
+/// A used row says how often against the sessions it had, in words; a sample too small for a
+/// rate says the count.
 #[test]
-fn a_used_row_says_its_rate_and_trend() {
-    let trim = |row: &UsageRow| trim_row(row, 1_200, ActivityWindow::Days30, NOW);
-    let review = trim(&row("review", ResourceKind::Skill, 120, Some(900)));
-    assert_eq!(
-        review.detail, "1 in 35",
-        "the column says it counts sessions; the cell's words say it in full"
-    );
-    assert_eq!(review.note, None);
-    assert_eq!(
-        (review.listing.as_str(), review.each_use.as_str()),
-        ("120", "900")
-    );
-    let Trend::Bars(bars) = &review.trend else {
-        panic!(
-            "a used row with timed loads draws its trend: {:?}",
-            review.trend
-        )
-    };
-    assert_eq!(bars.len(), 8);
-    assert!(bars[0].abs() < f32::EPSILON, "no loads, no height");
-    assert!((bars[2] - 1.).abs() < f32::EPSILON, "the tallest");
-    assert_eq!(
-        review.trend_label.as_deref(),
-        Some(
-            "4 uses in the last 30 days, oldest first: 0, 0, 1, 0, 1, 1, 0, 1. Last used \
-             yesterday."
-        )
-    );
-    assert_eq!(
-        (
-            review.label.as_str(),
-            review.listing_label.as_str(),
-            review.detail_label.as_str(),
-            review.each_use_label.as_str(),
-        ),
-        (
-            "review",
-            "120 tokens every session",
-            "1 in 35 sessions",
-            "900 tokens each use"
-        )
-    );
-    let mut agent = row("deploy", ResourceKind::Agent, 80, None);
-    agent.load_buckets = Vec::new();
-    assert_eq!(
-        (trim(&agent).kind, trim(&agent).resource_kind),
-        ("Agent", ResourceKind::Agent)
-    );
-
-    let rate = |loads: u64, sessions: u64, buckets: Vec<u64>| {
-        let mut row = row("review", ResourceKind::Skill, 120, None);
-        row.verdict = UsageVerdict::Used {
-            loads,
+fn a_used_row_says_its_rate() {
+    let rate = |uses: u64, sessions: u64, buckets: Vec<u64>| {
+        let mut used = row("review", ResourceKind::Skill, 120, None);
+        used.verdict = UsageVerdict::Used {
+            loads: uses,
             last_at_ms: NOW,
         };
-        row.evidence.harnesses = vec![reported(HarnessId::ClaudeCode, loads, sessions)];
-        row.load_buckets = buckets;
-        trim(&row)
+        used.evidence.harnesses = vec![reported(HarnessId::ClaudeCode, uses, sessions)];
+        used.load_buckets = buckets;
+        let mut overview = overview();
+        overview.listed = vec![used];
+        loads(&overview, &UsageHistory::Read).groups[0].rows[0]
+            .detail
+            .clone()
     };
-    assert_eq!(rate(150, 140, Vec::new()).detail, "All");
-    assert_eq!(rate(100, 140, Vec::new()).detail, "Most");
-    assert_eq!(rate(4, 9, Vec::new()).detail, "4 of 9", "too few sessions");
-    let fading = rate(9, 155, vec![4, 3, 1, 1, 0, 0, 0, 0]);
-    assert_eq!(fading.detail, "1 in 17, fading");
-    assert_eq!(fading.detail_label, "1 in 17 sessions, fading");
-    // One or two uses are counted, not read as a rate, and draw no trend: a line through
-    // fewer than four loads shows no shape.
-    let once = rate(1, 83, vec![0, 0, 0, 0, 0, 0, 0, 1]);
-    assert_eq!(once.detail, "1 of 83");
-    assert_eq!(once.trend, Trend::None);
-    assert_eq!(once.trend_label, None);
+    assert_eq!(rate(150, 140, Vec::new()), "Skill. Every session");
+    assert_eq!(rate(100, 140, Vec::new()), "Skill. Most sessions");
     assert_eq!(
-        rate(2, 140, vec![0, 0, 0, 0, 0, 1, 0, 1]).detail,
-        "2 of 140"
+        rate(4, 9, Vec::new()),
+        "Skill. Used 4 times",
+        "too few sessions"
     );
     assert_eq!(
-        rate(3, 140, vec![0, 0, 0, 0, 1, 1, 0, 1]).trend,
-        Trend::None,
-        "three loads"
+        rate(9, 155, vec![4, 3, 1, 1, 0, 0, 0, 0]),
+        "Skill. 1 in 17 sessions, fading"
     );
-    // Loads from a harness that doesn't time them draw no trend.
-    let untimed = rate(4, 140, Vec::new());
-    assert_eq!(untimed.trend, Trend::None);
-    assert_eq!(untimed.trend_label, None);
-    assert_eq!(untimed.each_use, "-");
+    // One or two uses are counted, not read as a rate.
     assert_eq!(
-        (
-            untimed.detail_label.as_str(),
-            untimed.each_use_label.as_str()
-        ),
-        ("1 in 35 sessions", "use size not known")
+        rate(1, 83, vec![0, 0, 0, 0, 0, 0, 0, 1]),
+        "Skill. Once in 83 sessions"
     );
-
-    let mut unknown = row("orphan", ResourceKind::Skill, 0, Some(400));
-    unknown.load_buckets = Vec::new();
-    let unknown = trim(&unknown);
-    assert_eq!(unknown.listing, "-");
-    assert!(unknown.fraction.abs() < f32::EPSILON);
-    assert_eq!(unknown.listing_label, "listing size not known");
+    assert_eq!(
+        rate(2, 140, vec![0, 0, 0, 0, 0, 1, 0, 1]),
+        "Skill. Twice in 140 sessions"
+    );
 }
 
+/// A group the engine sent only some rows of counts them all and says how many it shows.
 #[test]
-fn a_capped_group_says_how_much_it_shows() {
+fn a_capped_group_says_how_many_it_shows() {
     let mut capped = overview_with_candidates();
-    capped.candidate_count = 1_340;
-    capped.listed_counts.not_used = 1_340;
-    let section = trim_section(&capped, &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    assert_eq!(
-        section.groups[0].showing.as_deref(),
-        Some("Showing 3 of 1,340")
-    );
-    assert_eq!(section.groups[0].title, "Suggested to delete (1,340)");
-    assert_eq!(section.groups[1].showing, None, "every used row is listed");
-}
-
-#[test]
-fn show_all_names_every_row_it_can_show() {
-    assert_eq!(show_all_label(19, 19), "Show all 19");
-    assert_eq!(show_all_label(200, 234), "Show 200 of 234");
-    let mut capped = overview_with_candidates();
-    capped.candidate_count = 1_340;
-    capped.listed_counts.not_used = 1_340;
-    let section = trim_section(&capped, &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    assert_eq!(section.groups[0].show_all, "Show 3 of 1,340");
-    assert_eq!(section.groups[1].show_all, "Show all 2");
+    capped.listed_counts.used = 1_340;
+    let section = loads(&capped, &UsageHistory::Read);
+    let used = section
+        .groups
+        .iter()
+        .find(|group| group.kind == GroupKind::Used)
+        .unwrap_or_else(|| panic!("a used group"));
+    assert_eq!(used.title, "Used (1,340)");
+    assert_eq!(used.capped.as_deref(), Some("Showing 2 of 1,340"));
 }
 
 #[test]
 fn while_history_is_read_only_used_rows_show() {
-    let reading = trim_section(&overview_with_candidates(), &UsageHistory::reading(), NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
+    let reading = loads(&overview_with_candidates(), &UsageHistory::reading());
     assert_eq!(reading.status.as_deref(), Some(READING_HISTORY));
+    assert_eq!(reading.intro, Some(LoadsIntro::Reading));
     assert_eq!(
         reading
             .groups
             .iter()
-            .map(|group| (group.kind, group.heading, group.count.as_str()))
+            .map(|group| (group.kind, group.title.as_str()))
             .collect::<Vec<_>>(),
-        [(TrimGroupKind::Used, "Used so far", "2")]
+        [(GroupKind::Used, "Used so far (2)")]
+    );
+    assert!(
+        (reading.groups[0].rows[0].fraction - 1.).abs() < f32::EPSILON,
+        "on the scale of what shows"
     );
 
     let mut nothing_used = overview();
@@ -1456,20 +1344,13 @@ fn while_history_is_read_only_used_rows_show() {
     for row in &mut nothing_used.listed {
         row.verdict = UsageVerdict::HeldBack(HeldBack::TooFewSessions);
     }
-    let section = trim_section(&nothing_used, &UsageHistory::reading(), NOW)
-        .unwrap_or_else(|| panic!("the status still shows"));
+    let section = loads(&nothing_used, &UsageHistory::reading());
     assert!(section.groups.is_empty());
     assert_eq!(section.status.as_deref(), Some(READING_HISTORY));
 
-    let read = trim_section(&overview_with_candidates(), &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    assert_eq!(read.status, None);
     assert_eq!(
-        read.groups
-            .iter()
-            .map(|group| (group.heading, group.count.as_str()))
-            .collect::<Vec<_>>(),
-        [("Suggested to delete", "3"), ("Used", "2")]
+        loads(&overview_with_candidates(), &UsageHistory::Read).status,
+        None
     );
 }
 
@@ -1501,7 +1382,7 @@ fn reading_history_holds_back_the_thin_history_notice() {
 #[test]
 fn the_reading_status_names_the_harnesses_still_to_read() {
     let still = |harnesses: Vec<HarnessId>| {
-        trim_section(
+        loads_section(
             &overview(),
             &UsageHistory::Reading { still: harnesses },
             NOW,
@@ -1511,18 +1392,20 @@ fn the_reading_status_names_the_harnesses_still_to_read() {
     assert_eq!(still(Vec::new()).as_deref(), Some(READING_HISTORY));
     assert_eq!(
         still(vec![HarnessId::Codex]).as_deref(),
-        Some("Still reading Codex sessions. Unused resources appear when it’s done.")
+        Some("Reading Codex sessions")
     );
     assert_eq!(
         still(vec![HarnessId::Codex, HarnessId::Cursor]).as_deref(),
-        Some("Still reading Codex and Cursor sessions. Unused resources appear when it’s done.")
+        Some("Reading Codex and Cursor sessions")
     );
 }
 
+/// While no row's listing size is known, the list counts what one use loads instead, and a
+/// size that isn't known is said, never drawn as 0.
 #[test]
-fn columns_with_nothing_known_on_any_row_are_left_out() {
-    let unreported = |name: &str| {
-        let mut row = row(name, ResourceKind::Skill, 0, Some(115));
+fn without_a_listing_size_the_cost_is_per_use() {
+    let unreported = |name: &str, per_use: Option<u64>| {
+        let mut row = row(name, ResourceKind::Skill, 0, per_use);
         row.verdict = UsageVerdict::HeldBack(HeldBack::Unknown);
         row.load_buckets = Vec::new();
         row.evidence.harnesses = Vec::new();
@@ -1530,7 +1413,7 @@ fn columns_with_nothing_known_on_any_row_are_left_out() {
     };
     let mut overview = overview();
     overview.harnesses = vec![context(HarnessId::Cursor, UsageSupport::Unsupported, 0)];
-    overview.listed = vec![unreported("api"), unreported("lint")];
+    overview.listed = vec![unreported("api", Some(115)), unreported("lint", None)];
     overview.listed_counts = ListedCounts {
         not_judged: HeldBackCounts {
             unknown: 2,
@@ -1538,45 +1421,51 @@ fn columns_with_nothing_known_on_any_row_are_left_out() {
         },
         ..ListedCounts::default()
     };
-    let section = trim_section(&overview, &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
+    let costs = |overview: &UsageOverview| {
+        loads(overview, &UsageHistory::Read).groups[0]
+            .rows
+            .iter()
+            .map(|row| (row.cost.clone(), row.label.clone()))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        section.columns,
-        TrimColumns {
-            every_session: TrimColumn::Hidden,
-            usage: TrimColumn::Hidden,
-        }
+        costs(&overview),
+        [
+            (
+                "115 / use".to_owned(),
+                "api, Skill, 115 tokens each use".to_owned()
+            ),
+            ("-".to_owned(), "lint, Skill, size not known".to_owned()),
+        ]
     );
     assert_eq!(
-        section.groups[0].rows[0].each_use_label,
-        "115 tokens each use"
-    );
-    // The column's header names the unit its numbers are in, as each cell's words do.
-    assert!(
-        section.groups[0].rows[0]
-            .each_use_label
-            .ends_with(&format!("115 {}", EACH_USE_COLUMN.to_lowercase())),
-        "{EACH_USE_COLUMN:?} does not name the unit of {:?}",
-        section.groups[0].rows[0].each_use
-    );
-    assert_eq!(section.groups[0].description, None);
-    assert_eq!(
-        section.groups[0].reasons,
-        ["2 not on a harness that reports usage"]
+        loads(&overview, &UsageHistory::Read).groups[0]
+            .note
+            .as_deref(),
+        Some("Usage not reported")
     );
 
     let mut sized = overview;
     sized.listed[1].idle_tokens = 40;
-    let section = trim_section(&sized, &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    assert_eq!(section.columns.every_session, TrimColumn::Shown);
-    assert_eq!(section.columns.usage, TrimColumn::Hidden);
     assert_eq!(
-        section.groups[0].rows[1].listing_label,
-        "40 tokens every session"
+        costs(&sized),
+        [
+            (
+                "40 / session".to_owned(),
+                "lint, Skill, 40 tokens every session".to_owned()
+            ),
+            ("-".to_owned(), "api, Skill, size not known".to_owned()),
+        ],
+        "one known listing size: every row counts per session"
     );
 
-    let reported = trim_section(&overview_with_candidates(), &UsageHistory::Read, NOW)
-        .unwrap_or_else(|| panic!("listed rows make a section"));
-    assert_eq!(reported.columns, TrimColumns::ALL);
+    // Past the rows the engine sent, what the rest share isn't known: each row says its own.
+    let mut capped = sized;
+    capped.listed_counts.not_judged.unknown = 30;
+    let section = loads(&capped, &UsageHistory::Read);
+    assert_eq!(section.groups[0].note, None);
+    assert_eq!(
+        section.groups[0].rows[0].detail,
+        "Skill. Usage not reported"
+    );
 }

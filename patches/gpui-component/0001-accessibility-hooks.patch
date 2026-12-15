@@ -851,6 +851,125 @@ index 058837f..d57ba91 100644
          let is_focused = focus_handle.is_focused(window);
  
          let unchecked_border = cx.theme().input;
+diff --git a/gpui-component/src/command/item.rs b/gpui-component/src/command/item.rs
+index 69f2f7f..e4dd9cb 100644
+--- a/gpui-component/src/command/item.rs
++++ b/gpui-component/src/command/item.rs
+@@ -16,6 +16,8 @@ pub struct CommandItem {
+     pub(crate) checked: bool,
+     disabled: bool,
+     pub(crate) content: Option<Rc<CommandItemContent>>,
++    /// Whether the custom child's size depends only on what its builder captured.
++    stable_content: bool,
+ }
+ 
+ impl Clone for CommandItem {
+@@ -28,6 +30,7 @@ impl Clone for CommandItem {
+             checked: self.checked,
+             disabled: self.disabled,
+             content: self.content.clone(),
++            stable_content: self.stable_content,
+         }
+     }
+ }
+@@ -43,6 +46,7 @@ impl CommandItem {
+             checked: false,
+             disabled: false,
+             content: None,
++            stable_content: false,
+         }
+     }
+ 
+@@ -103,6 +107,17 @@ impl CommandItem {
+         self
+     }
+ 
++    /// Declare that the custom child's size depends only on what its builder
++    /// captured, never on state outside the item.
++    ///
++    /// A palette then keeps the measured rows of an item whose clone shares
++    /// the same builder (a host that builds its items once and clones them on
++    /// each render), instead of laying out every row again on every frame.
++    pub fn stable_child(mut self) -> Self {
++        self.stable_content = true;
++        self
++    }
++
+     /// Whether this item is non-interactive.
+     pub(crate) fn is_disabled(&self) -> bool {
+         self.disabled
+@@ -135,12 +150,19 @@ impl CommandItem {
+     /// palette can keep its rows and row sizes when a host re-render rebuilds
+     /// an unchanged model.
+     ///
+-    /// An item with a custom child never counts as unchanged, even when it is
+-    /// a clone sharing the same closure: the child can read state outside the
+-    /// item, so only laying it out again tells whether its height changed.
++    /// An item with a custom child counts as unchanged only when both share
++    /// the same closure and declared it [`Self::stable_child`]: any other
++    /// child can read state outside the item, so only laying it out again
++    /// tells whether its height changed.
+     pub(crate) fn same_layout(&self, other: &Self) -> bool {
+-        self.content.is_none()
+-            && other.content.is_none()
++        let same_content = match (&self.content, &other.content) {
++            (None, None) => true,
++            (Some(content), Some(other_content)) => {
++                self.stable_content && other.stable_content && Rc::ptr_eq(content, other_content)
++            }
++            _ => false,
++        };
++        same_content
+             && self.label == other.label
+             && self.keywords == other.keywords
+             && match (&self.icon, &other.icon) {
+diff --git a/gpui-component/src/command/state.rs b/gpui-component/src/command/state.rs
+index 7db52fe..5b5505a 100644
+--- a/gpui-component/src/command/state.rs
++++ b/gpui-component/src/command/state.rs
+@@ -1717,6 +1717,42 @@ mod tests {
+                 );
+                 assert!(state.needs_measure);
+ 
++                // A stable child cloned with its closure keeps its row; a
++                // stable child built again is a new closure and is measured.
++                let stable = || {
++                    vec![CommandEntry::Item(
++                        CommandItem::new()
++                            .label("Custom")
++                            .child(|_, _| div())
++                            .stable_child(),
++                    )]
++                };
++                state.install_model(
++                    CommandModel {
++                        entries: stable(),
++                        ..CommandModel::default()
++                    },
++                    cx,
++                );
++                state.needs_measure = false;
++                let entries = state.model.entries.clone();
++                state.install_model(
++                    CommandModel {
++                        entries,
++                        ..CommandModel::default()
++                    },
++                    cx,
++                );
++                assert!(!state.needs_measure);
++                state.install_model(
++                    CommandModel {
++                        entries: stable(),
++                        ..CommandModel::default()
++                    },
++                    cx,
++                );
++                assert!(state.needs_measure);
++
+                 // A changed label or icon style changes how the label wraps,
+                 // and a changed disabled flag changes what can be highlighted.
+                 let item = || CommandItem::new().label("Renamed");
 diff --git a/gpui-component/src/dialog/dialog.rs b/gpui-component/src/dialog/dialog.rs
 index 2a385aa..1999817 100644
 --- a/gpui-component/src/dialog/dialog.rs
@@ -1622,7 +1741,7 @@ index 5f79c62..bfa9225 100644
                      h_flex()
                          .flex_row_dir(cx)
 diff --git a/gpui-component/src/sidebar/menu.rs b/gpui-component/src/sidebar/menu.rs
-index 98eb80c..4d61b84 100644
+index 98eb80c..c75a25a 100644
 --- a/gpui-component/src/sidebar/menu.rs
 +++ b/gpui-component/src/sidebar/menu.rs
 @@ -96,6 +96,8 @@ impl Styled for SidebarMenu {

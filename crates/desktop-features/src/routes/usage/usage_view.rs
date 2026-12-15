@@ -1,5 +1,5 @@
 //! The Usage page's entity: the period, the overview read, and the page's own choices (the
-//! trim tab and sort, the selection). The overview is an interactive read
+//! groups shown whole, the selection). The overview is an interactive read
 //! beside the query store, so the view asks again on every visit, on a new period, and whenever
 //! the Library's status changes while it shows.
 
@@ -12,7 +12,7 @@ use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::resource_route::delete::DeletionTarget;
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
 use crate::routes::usage::usage_presenters::{
-    DEFAULT_PERIOD, TrimGroupKind, UsageHistory, UsagePage, read_failure, usage_page,
+    DEFAULT_PERIOD, GroupKind, UsageHistory, UsagePage, read_failure, usage_page,
 };
 use crate::routes::usage::usage_presenters::{
     UNDO, UNDO_FAILED, keep_failed, kept_description, kept_notice, not_kept_line,
@@ -52,12 +52,15 @@ pub(crate) enum UsageViewEvent {
         turn_on: bool,
     },
     PeriodChanged(ActivityWindow),
+    /// Open Settings' Harnesses page, where another harness that reports usage is turned on.
+    ManageHarnesses,
 }
 
+/// How wide the window was at the last frame: a narrow one leaves secondary columns out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TrimSort {
-    EverySession,
-    EachUse,
+pub(crate) enum WindowWidth {
+    Narrow,
+    Regular,
 }
 
 /// One overview read, matched against the latest so a slow older answer never replaces a newer
@@ -199,10 +202,12 @@ pub(crate) struct UsageView {
     pub(super) scroll: ScrollHandle,
     pub(super) selected: BTreeSet<ResourceId>,
     pub(super) row_actions: Option<ResourceId>,
-    pub(super) trim_tab: Option<TrimGroupKind>,
-    pub(super) trim_sort: Option<TrimSort>,
-    pub(super) trim_show_all: BTreeSet<TrimGroupKind>,
-    pub(super) type_labels: bool,
+    /// The groups shown whole rather than their first rows.
+    pub(super) show_all: BTreeSet<GroupKind>,
+    /// The toolbar drags the window, as the titlebar it replaces would.
+    pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
+    /// A narrow window leaves out the rows' bars and Instructions' harnesses.
+    pub(super) width: WindowWidth,
     page: Option<(UsageHistory, Arc<PendingResources>, Rc<UsagePage>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -265,10 +270,9 @@ impl UsageView {
             scroll: ScrollHandle::new(),
             selected: BTreeSet::new(),
             row_actions: None,
-            trim_tab: None,
-            trim_sort: None,
-            trim_show_all: BTreeSet::new(),
-            type_labels: true,
+            show_all: BTreeSet::new(),
+            window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
+            width: WindowWidth::Regular,
             page: None,
             _subscriptions: vec![subscription, pending],
         }
@@ -364,11 +368,12 @@ impl UsageView {
             }
             ReadOutcome::Applied => {
                 self.page = None;
-                // A row that is no longer a candidate (kept, deleted, used) leaves the selection.
+                // A row no longer listed (deleted, or no longer loading) leaves the selection.
                 if let Some((overview, _)) = self.read.shown() {
                     let shown = overview
                         .candidates
                         .iter()
+                        .chain(&overview.listed)
                         .map(|row| &row.resource_id)
                         .collect::<BTreeSet<_>>();
                     self.selected.retain(|id| shown.contains(id));
@@ -453,44 +458,36 @@ impl UsageView {
         cx.notify();
     }
 
-    pub(super) fn trim_tab_among(&self, shown: &[TrimGroupKind]) -> Option<TrimGroupKind> {
-        self.trim_tab
-            .filter(|kind| shown.contains(kind))
-            .or_else(|| shown.first().copied())
-    }
-
-    /// Shows one group. The selection lives in Suggested to delete, so leaving it clears the
-    /// selection rather than keeping it out of sight.
-    pub(super) fn choose_trim_tab(&mut self, kind: TrimGroupKind, cx: &mut Context<Self>) {
-        self.trim_tab = Some(kind);
-        if kind != TrimGroupKind::Suggested {
-            self.selected.clear();
-        }
-        cx.notify();
-    }
-
-    pub(super) fn sort_trim(&mut self, sort: TrimSort, cx: &mut Context<Self>) {
-        self.trim_sort = Some(sort);
-        cx.notify();
-    }
-
-    pub(super) fn show_all_in(
+    pub(super) fn select_rows(
         &mut self,
-        kind: TrimGroupKind,
-        show_all: bool,
+        ids: Vec<ResourceId>,
+        selected: bool,
         cx: &mut Context<Self>,
     ) {
-        if show_all {
-            self.trim_show_all.insert(kind);
+        if selected {
+            self.selected.extend(ids);
         } else {
-            self.trim_show_all.remove(&kind);
+            for id in &ids {
+                self.selected.remove(id);
+            }
         }
         cx.notify();
     }
 
+    pub(super) fn show_all_in(&mut self, kind: GroupKind, show_all: bool, cx: &mut Context<Self>) {
+        if show_all {
+            self.show_all.insert(kind);
+        } else {
+            self.show_all.remove(&kind);
+        }
+        cx.notify();
+    }
+
+    /// Selects every suggestion and shows every group of them whole, so each one selected is
+    /// in view to look over before the selection bar deletes them.
     pub(super) fn select_all(&mut self, selected: bool, cx: &mut Context<Self>) {
         if selected {
-            self.trim_show_all.insert(TrimGroupKind::Suggested);
+            self.show_all.extend(GroupKind::SUGGESTIONS);
         }
         self.selected = if selected {
             self.candidates()
@@ -510,20 +507,21 @@ impl UsageView {
             .any(|resource_id| route.resource_mutation_pending(resource_id))
     }
 
-    pub(super) fn all_selected(&self) -> bool {
-        let candidates = self.candidates();
-        !candidates.is_empty()
-            && candidates
-                .iter()
-                .all(|row| self.selected.contains(&row.resource_id))
-    }
-
     pub(super) fn selected_idle_tokens(&self) -> u64 {
-        self.candidates()
+        self.listed_among(&self.selected)
             .iter()
-            .filter(|row| self.selected.contains(&row.resource_id))
             .map(|row| row.idle_tokens)
             .sum()
+    }
+
+    /// Keep applies only to suggestions: a selection holding anything else offers Delete alone.
+    pub(super) fn selection_is_suggestions(&self) -> bool {
+        let candidates = self
+            .candidates()
+            .iter()
+            .map(|row| &row.resource_id)
+            .collect::<BTreeSet<_>>();
+        self.selected.iter().all(|id| candidates.contains(id))
     }
 
     pub(super) fn delete(&self, ids: &BTreeSet<ResourceId>, cx: &mut Context<Self>) {

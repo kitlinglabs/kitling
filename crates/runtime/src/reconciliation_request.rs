@@ -25,6 +25,10 @@ pub struct HarnessReconciliationRequest {
     pub transient_failures: u8,
     // Consecutive stale reads at the current position (a write overlapped each).
     pub stale_reads: u8,
+    /// The Targets the pass's first Resource read discovered: the rest of the pass reads with
+    /// them instead of discovering them for every Resource. A change to a Project or a harness
+    /// queues its own pass, which discovers again.
+    pub discovered_targets: Option<Arc<[domain::installation::HarnessTarget]>>,
 }
 
 impl HarnessReconciliationRequest {
@@ -55,6 +59,7 @@ impl HarnessReconciliationRequest {
             processed_target_ids: Vec::new(),
             transient_failures: 0,
             stale_reads: 0,
+            discovered_targets: None,
         }
     }
 

@@ -41,7 +41,7 @@ impl LibraryStore {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         for predicate in [
             "resource.id = ?2",
-            "json_extract(resource.payload_json, '$.slug') = ?2",
+            "resource.slug = ?2",
             "lower(resource.name) = lower(?2)",
         ] {
             let sql = format!(
