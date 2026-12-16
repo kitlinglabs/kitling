@@ -931,6 +931,7 @@ impl LibrarySessionController {
                             this.close_sheet(Sheet::AddFromGit, cx);
                             // Tried again, `owner/repo@skill` reads the folder it resolved to.
                             let retry = super::one_click::git_retry(
+                                this.install.downgrade(),
                                 &preview
                                     .kind
                                     .proposed()

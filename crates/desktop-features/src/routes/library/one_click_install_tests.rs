@@ -1277,3 +1277,48 @@ fn a_takeover_is_not_reported_as_replaced() {
         "an answered Replace is reported"
     );
 }
+
+/// "Try again" on a failed install runs its retry outside the [`InstallFlow`], so a retry that
+/// starts the install again through the Library, as Discover's do, does not re-enter the flow.
+#[gpui::test]
+fn try_again_can_start_the_install_again_through_the_library(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{open_library, settle};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let controller = view.read_with(cx, |view, _| view.library.clone());
+    let install = controller.read_with(cx, |controller, _| controller.install().clone());
+    let retried = Rc::new(Cell::new(0));
+    let retry: super::Retry = {
+        let controller = controller.downgrade();
+        let retried = Rc::clone(&retried);
+        Rc::new(move |_, cx| {
+            let _ = controller.update(cx, |controller, cx| {
+                controller
+                    .install()
+                    .update(cx, |_, _| retried.set(retried.get() + 1));
+            });
+        })
+    };
+    cx.update(|window, cx| {
+        install.update(cx, |_, cx| {
+            super::InstallFlow::install_failed(
+                "acme",
+                "Could not install".to_owned(),
+                Some(retry),
+                window,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    let center = cx.update(|window, _| {
+        let again = desktop_ui::rendered_node(window, "install-try-again");
+        assert_eq!(again.role(), Some(gpui::Role::Button));
+        again.bounds().center()
+    });
+    cx.simulate_click(center, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(retried.get(), 1, "the retry ran once");
+}

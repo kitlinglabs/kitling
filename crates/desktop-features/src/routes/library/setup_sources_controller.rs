@@ -94,7 +94,7 @@ impl LibrarySessionController {
                     request: None,
                     plugin: None,
                 },
-                Some(git_retry(source, None, authority)),
+                Some(git_retry(cx.weak_entity(), source, None, authority)),
                 Ended::inline(move |_, end, _, cx| done(vec![end.clone()], cx)),
                 window,
                 cx,

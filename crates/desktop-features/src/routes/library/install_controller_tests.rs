@@ -756,3 +756,40 @@ fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppC
     settle_library(cx);
     assert_eq!(notices(cx), before + 1, "the refusal is shown");
 }
+
+/// A zip that launched the app before its Library attached waits for it, then opens once: the
+/// first zip waiting is the one the Install sheet reads, and nothing is left waiting.
+#[gpui::test]
+fn a_launched_archive_opens_once_the_library_attaches(cx: &mut gpui::TestAppContext) {
+    use super::super::super::install_sheet::SheetSource;
+    use crate::test_harness::{TempLibrary, open_library_unsettled, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library_unsettled(cx, library.path(), |_| {});
+    let controller = view.read_with(cx, |view, _| view.library.clone());
+    let install = controller.read_with(cx, |controller, _| controller.install().clone());
+    let first = library.path().join("First.zip");
+    cx.update(|window, cx| {
+        install.update(cx, |flow, cx| {
+            assert!(
+                flow.link.session().read(cx).subscription().is_none(),
+                "the Library has not attached yet"
+            );
+            flow.open_archive_sheet(&first, window, cx);
+            flow.open_archive_sheet(&library.path().join("Second.zip"), window, cx);
+        });
+    });
+    settle_library(cx);
+    install.read_with(cx, |flow, cx| {
+        assert!(flow.waiting_archive.is_none(), "nothing is left waiting");
+        let sheet = flow
+            .install_sheet
+            .existing()
+            .unwrap_or_else(|| panic!("the Install sheet opened"));
+        assert_eq!(
+            sheet.read(cx).source(),
+            Some(SheetSource::Archive {
+                path: first.to_string_lossy().into_owned(),
+            })
+        );
+    });
+}

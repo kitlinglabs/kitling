@@ -393,7 +393,7 @@ impl LibrarySessionController {
         self.install.update(cx, |install, cx| {
             install.install_pick(
                 entry,
-                Some(std::rc::Rc::new(move |_, window, cx| {
+                Some(std::rc::Rc::new(move |window, cx| {
                     let _ = controller.update(cx, |controller, cx| {
                         controller.open_pick_install(again.clone(), window, cx);
                     });
@@ -427,7 +427,7 @@ impl LibrarySessionController {
         self.install.update(cx, |install, cx| {
             install.install_plugin(
                 plugin,
-                Some(std::rc::Rc::new(move |_, window, cx| {
+                Some(std::rc::Rc::new(move |window, cx| {
                     let _ = controller.update(cx, |controller, cx| {
                         controller.open_plugin_install(again.clone(), window, cx);
                     });

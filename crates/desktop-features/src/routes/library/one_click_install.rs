@@ -54,7 +54,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(crate) type Retry = Rc<dyn Fn(&mut InstallFlow, &mut Window, &mut Context<InstallFlow>)>;
+pub(crate) type Retry = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum InstallEnd {
@@ -442,7 +442,7 @@ impl InstallFlow {
         cx: &mut Context<Self>,
     ) {
         let name = source.url.short_name();
-        let retry = git_retry(&source, request.as_ref(), authority);
+        let retry = git_retry(cx.weak_entity(), &source, request.as_ref(), authority);
         let (Some(library), Some(git)) = (self.link.library_id(cx), GitService::get(cx)) else {
             Self::install_failed(&name, NEEDS_GIT.to_owned(), Some(retry), window, cx);
             return;
@@ -1011,17 +1011,13 @@ impl InstallFlow {
     ) {
         let mut notification = Notification::warning(line);
         if let Some(retry) = retry {
-            let controller = cx.entity().downgrade();
+            // The retry runs outside this flow's update: it may start the install again
+            // through the Library, which updates this flow.
             notification = notification.action(move |_, _, _| {
-                let controller = controller.clone();
                 let retry = Rc::clone(&retry);
                 Button::new("install-try-again")
                     .label(TRY_AGAIN)
-                    .on_click(move |_, window, cx| {
-                        if let Some(controller) = controller.upgrade() {
-                            controller.update(cx, |this, cx| retry(this, window, cx));
-                        }
-                    })
+                    .on_click(move |_, window, cx| retry(window, cx))
             });
         }
         crate::shell::native_sheet::push_host_notification(
@@ -1164,14 +1160,17 @@ struct InstallKind {
 }
 
 pub(crate) fn git_retry(
+    flow: gpui::WeakEntity<InstallFlow>,
     source: &domain::upstream::ProposedSource,
     request: Option<&SourceRequestRef>,
     authority: FetchAuthority,
 ) -> Retry {
     let source = source.clone();
     let request = request.cloned();
-    Rc::new(move |this, window, cx| {
-        this.install_git_source(source.clone(), request.clone(), authority, window, cx);
+    Rc::new(move |window, cx| {
+        let _ = flow.update(cx, |this, cx| {
+            this.install_git_source(source.clone(), request.clone(), authority, window, cx);
+        });
     })
 }
 
