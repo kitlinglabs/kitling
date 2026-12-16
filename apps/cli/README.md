@@ -139,7 +139,9 @@ supports) beside the `initialize` revisions `2025-11-25`, `2025-06-18` and `2025
 are built around an agent's jobs: `status`, `search` (every kind at once: skills, agents,
 commands, instructions, prompts, contexts), `get`, `save` (create, change, or add a local file;
 `publish false` keeps a change unpublished; `off true|false` with `slug_or_id` turns a skill,
-agent or command off or on), `publish`, `delete`, `install`, and `project_add`;
+agent or command off or on), `publish`, `delete`, `install`, `project_add`, and `send_feedback`
+(drafts a public issue: its repo, title and body for the agent to submit with `gh` when the user
+asks, and a prefilled link for the user to submit; it sends nothing itself);
 and the eval loop's `eval_run` (with `dry_run`), `eval_status`, `eval_cancel`, `eval_results`,
 `eval_trial`, `eval_suite_get`, `eval_suite_save` and `eval_cases_draft`. Eval runs happen in the
 Kitling app, which must have the Library open, and need "Agents can run evals" in Settings →

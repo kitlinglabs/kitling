@@ -38,7 +38,7 @@ use super::help_presenters::{
     HIDE_LOG_LINES, INCLUDE_LOG_LINES, LOG_LINES, NO_LOG_LINES, ON_CLIPBOARD, OPEN_GITHUB_ISSUE,
     PREVIEW, PREVIEW_DIAGNOSTICS, PUBLIC_NOTE, READING_LOG_LINES, REPORT_A_PROBLEM, SHOW,
     SHOW_LOG_LINES, UNEXPECTED_QUIT, arch_label, diagnostics_lines, diagnostics_summary,
-    issue_link, issue_title, report_text,
+    issue_link, report_text,
 };
 use super::whats_new::VERSION;
 
@@ -196,7 +196,10 @@ impl ReportProblemSheet {
     }
 
     fn open_issue(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = issue_link(&issue_title(&self.description_text(cx)), &self.report(cx));
+        let link = issue_link(
+            &domain::issue::title(&self.description_text(cx)),
+            &self.report(cx),
+        );
         if let Some(text) = &link.clipboard {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }

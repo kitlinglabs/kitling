@@ -305,7 +305,8 @@ fn instructions(policy: AgentWritePolicy) -> String {
          publish false and, once it is the one to keep, publish it with publish. To improve a \
          skill against its evals, loop: save with publish false, eval_run with that revision_id, \
          eval_status until it ends, eval_results for the verdict, and publish the version that \
-         is better."
+         is better. When the user wants to send feedback about Kitling, draft it with \
+         send_feedback, then submit it with gh if they asked you to, or give them its url."
     )
 }
 

@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 
 use desktop_app::help::{LastProblem, ProblemSeverity};
+use domain::issue;
 #[must_use]
 pub(crate) fn whats_new_row_title(version: &str) -> String {
     format!("What’s new in {version}")
@@ -64,14 +65,10 @@ pub(crate) fn whats_new_title(version: &str) -> String {
 pub(crate) const READ_ALL_CHANGES: &str = "Read all changes";
 pub(crate) const DONE: &str = "Done";
 
-pub(crate) const NEW_ISSUE_URL: &str = "https://github.com/kitlinglabs/kitling/issues/new";
-
 #[must_use]
 pub(crate) fn release_notes_url(version: &str) -> String {
     format!("https://github.com/kitlinglabs/kitling/releases/tag/v{version}")
 }
-
-pub(crate) const ISSUE_URL_LIMIT: usize = 7_500;
 
 pub(crate) const PASTE_HERE: &str =
     "The report was too long for a link, so Kitling put it on your clipboard. Paste it here.";
@@ -196,18 +193,6 @@ pub(crate) fn report_text(
     text
 }
 
-#[must_use]
-pub(crate) fn issue_title(description: &str) -> String {
-    const MOST: usize = 80;
-    let first = description.trim().lines().next().unwrap_or_default().trim();
-    if first.chars().count() <= MOST {
-        return first.to_owned();
-    }
-    let mut cut = first.chars().take(MOST - 1).collect::<String>();
-    cut.push('…');
-    cut
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IssueLink {
     pub(crate) url: String,
@@ -216,36 +201,17 @@ pub(crate) struct IssueLink {
 
 #[must_use]
 pub(crate) fn issue_link(title: &str, body: &str) -> IssueLink {
-    let url = |body: &str| {
-        format!(
-            "{NEW_ISSUE_URL}?title={}&body={}",
-            percent_encoded(title),
-            percent_encoded(body)
-        )
-    };
-    let full = url(body);
-    if full.len() <= ISSUE_URL_LIMIT {
+    let full = issue::new_issue_url(title, body);
+    if full.len() <= issue::URL_LIMIT {
         return IssueLink {
             url: full,
             clipboard: None,
         };
     }
     IssueLink {
-        url: url(PASTE_HERE),
+        url: issue::new_issue_url(title, PASTE_HERE),
         clipboard: Some(body.to_owned()),
     }
-}
-
-fn percent_encoded(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
 }
 
 #[cfg(test)]
@@ -355,15 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn the_title_is_the_descriptions_first_line() {
-        assert_eq!(issue_title("Sync stopped\nmore detail"), "Sync stopped");
-        assert_eq!(issue_title("   "), "");
-        let long = "x".repeat(100);
-        assert_eq!(issue_title(&long).chars().count(), 80);
-        assert!(issue_title(&long).ends_with('…'));
-    }
-
-    #[test]
     fn a_report_too_long_for_a_link_goes_to_the_clipboard() {
         let short = issue_link("It froze", "a b&c=d\n~é");
         assert_eq!(
@@ -376,13 +333,7 @@ mod tests {
         let body = "line\n".repeat(2_000);
         let long = issue_link("", &body);
         assert_eq!(long.clipboard.as_deref(), Some(body.as_str()));
-        assert_eq!(
-            long.url,
-            format!(
-                "{NEW_ISSUE_URL}?title=&body={}",
-                percent_encoded(PASTE_HERE)
-            )
-        );
-        assert!(long.url.len() <= ISSUE_URL_LIMIT);
+        assert_eq!(long.url, issue::new_issue_url("", PASTE_HERE));
+        assert!(long.url.len() <= issue::URL_LIMIT);
     }
 }

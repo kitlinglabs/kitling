@@ -344,7 +344,7 @@ fn each_tool_sends_only_library_requests() {
         arguments.extend(self::arguments(fields));
         Value::Object(arguments)
     };
-    let table: [(&str, Value, &[&str]); 23] = [
+    let table: [(&str, Value, &[&str]); 24] = [
         ("status", json!({}), &["library_status"]),
         (
             "search",
@@ -410,6 +410,7 @@ fn each_tool_sends_only_library_requests() {
             json!({ "name": "P", "path": "/p" }),
             &["project_add"],
         ),
+        ("send_feedback", json!({ "message": "Hi" }), &[]),
         (
             "eval_run",
             json!({ "slug_or_id": "keeper" }),
@@ -553,6 +554,7 @@ fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
         ("install", skill(json!({}))),
         ("install", skill(json!({ "dry_run": true }))),
         ("project_add", json!({ "name": "P", "path": "/p" })),
+        ("send_feedback", json!({ "message": "Hi" })),
         ("eval_run", json!({ "slug_or_id": "keeper" })),
         (
             "eval_run",
@@ -591,6 +593,63 @@ fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
         .filter(|operation| operation.exposure() == Exposure::Mcp)
         .collect();
     assert_eq!(library.sent, offered);
+}
+
+#[test]
+fn feedback_is_a_prefilled_issue_link_titled_by_its_first_line_unless_titled() {
+    let version = env!("CARGO_PKG_VERSION");
+    let body = |message: &str| {
+        format!("{message}\n\n### Sent with it\n\n```\nKitling {version} (MCP)\n```\n")
+    };
+    for (asked, title, message) in [
+        (
+            json!({ "message": "  Search & sort are slow\nWith 400 skills.\n" }),
+            "Search & sort are slow",
+            "Search & sort are slow\nWith 400 skills.",
+        ),
+        (
+            json!({ "message": "It works", "title": "  Praise  " }),
+            "Praise",
+            "It works",
+        ),
+        (
+            json!({ "message": "It works", "title": " " }),
+            "It works",
+            "It works",
+        ),
+    ] {
+        let shown = asked.to_string();
+        let (requests, reply) = sent("send_feedback", asked);
+        assert_eq!(requests, [], "{shown}");
+        let reply = reply.unwrap_or_else(|failure| panic!("{shown}: {:?}", failure.response.error));
+        assert_eq!(
+            reply,
+            json!({
+                "url": domain::issue::new_issue_url(title, &body(message)),
+                "repo": "kitlinglabs/kitling",
+                "title": title,
+                "body": body(message),
+            }),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn feedback_refuses_an_empty_message_or_one_too_long_for_a_link() {
+    assert_eq!(
+        refusal("send_feedback", json!({ "message": " \n " })),
+        "message is empty: say what the user wants to tell Kitling"
+    );
+    assert_eq!(
+        refusal("send_feedback", json!({ "title": "Idea" })),
+        "missing field `message`"
+    );
+    let long = refusal("send_feedback", json!({ "message": "é".repeat(2_000) }));
+    assert!(
+        long.starts_with("message is too long for an issue link (") && long.ends_with("shorten it"),
+        "{long}"
+    );
 }
 
 #[test]

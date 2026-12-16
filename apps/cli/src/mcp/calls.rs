@@ -109,6 +109,7 @@ pub fn call(
             };
             library.send(request).map(Reply::into_result)
         }
+        "send_feedback" => feedback(arguments),
         _ => library.send(Request::LibraryStatus).map(Reply::into_result),
     });
     result.map_err(|mut failure| {
@@ -125,6 +126,35 @@ pub fn call(
         }
         failure
     })
+}
+
+/// A public issue drafted for the user or their agent to submit (with the link, or `gh`):
+/// nothing goes to the Library or leaves this Mac.
+fn feedback(arguments: &Map<String, Value>) -> Result<Value, Failure> {
+    let message = required(arguments, "message")?.trim();
+    if message.is_empty() {
+        return Err(Failure::usage(
+            "message is empty: say what the user wants to tell Kitling",
+        ));
+    }
+    let title = match text(arguments, "title")?.map(str::trim) {
+        Some(title) if !title.is_empty() => domain::issue::title(title),
+        _ => domain::issue::title(message),
+    };
+    let body = format!(
+        "{message}\n\n### Sent with it\n\n```\nKitling {} (MCP)\n```\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let url = domain::issue::new_issue_url(&title, &body);
+    if url.len() > domain::issue::URL_LIMIT {
+        return Err(Failure::usage(format!(
+            "message is too long for an issue link ({} characters once encoded, at most {}): \
+             shorten it",
+            url.len(),
+            domain::issue::URL_LIMIT
+        )));
+    }
+    Ok(json!({ "url": url, "repo": domain::issue::REPO, "title": title, "body": body }))
 }
 
 fn fields<const N: usize>(entries: [(&str, Value); N]) -> Map<String, Value> {

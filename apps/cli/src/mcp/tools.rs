@@ -1,8 +1,9 @@
 //! The MCP tool list: tools built around an agent's jobs (find, read, save, publish, delete,
-//! install, plus `status` and `project_add`) and the eval loop's (run, wait, stop, read results
-//! and trials, read and change a suite, draft cases), each with a `title`, `annotations`, an
-//! `inputSchema`, and an `outputSchema` its `structuredContent` conforms to. [`super::calls`]
-//! turns each call into `kitling.cli/1` requests.
+//! install, plus `status`, `project_add` and `send_feedback`) and the eval loop's (run, wait,
+//! stop, read results and trials, read and change a suite, draft cases), each with a `title`,
+//! `annotations`, an `inputSchema`, and an `outputSchema` its `structuredContent` conforms to.
+//! [`super::calls`] turns each call into `kitling.cli/1` requests; `send_feedback` sends none
+//! and only builds a link.
 //!
 //! The list is static (the 2026-07-28 spec says `tools/list` must not vary per connection), so
 //! write tools are always listed and the write policy is said in `status`, the server
@@ -838,6 +839,41 @@ fn tools() -> Vec<Value> {
             ),
         },
         Tool {
+            name: "send_feedback",
+            title: "Draft feedback about Kitling",
+            effect: Effect::Read,
+            description: "When the user wants to send feedback about Kitling (a problem, an \
+                idea, a request, or praise), draft it here. This call sends nothing: it returns \
+                the issue's repo, title and body, and a url that opens it prefilled in \
+                Kitling's public issue tracker. If the user asked you to submit it and you can \
+                run the gh CLI, submit it with gh issue create --repo <repo> --title <title> \
+                --body <body> and give the user the issue it made; otherwise give the user the \
+                url to review and submit themselves. Write what the user said in their words. \
+                The issue is public: leave out the contents and names of their skills and other \
+                items, file paths, tokens, and anything else private unless the user asks to \
+                include it.",
+            required: &["message"],
+            properties: vec![
+                (
+                    "message",
+                    string("The feedback, in Markdown: what happened or what the user wants, and why"),
+                ),
+                (
+                    "title",
+                    string("A short title for the issue; the message's first line unless set"),
+                ),
+            ],
+            output: output(
+                &["url", "repo", "title", "body"],
+                &[
+                    ("url", of("string")),
+                    ("repo", of("string")),
+                    ("title", of("string")),
+                    ("body", of("string")),
+                ],
+            ),
+        },
+        Tool {
             name: "eval_run",
             title: "Run a skill's evals",
             effect: Effect::Spend,
@@ -1225,6 +1261,7 @@ mod tests {
                 "delete",
                 "install",
                 "project_add",
+                "send_feedback",
                 "eval_run",
                 "eval_status",
                 "eval_cancel",
@@ -1304,8 +1341,8 @@ mod tests {
                 "{name}"
             );
             let (read, destructive, idempotent) = match name {
-                "status" | "search" | "get" | "history" | "eval_status" | "eval_results"
-                | "eval_trial" | "eval_suite_get" => (true, None, None),
+                "status" | "search" | "get" | "history" | "send_feedback" | "eval_status"
+                | "eval_results" | "eval_trial" | "eval_suite_get" => (true, None, None),
                 "save" | "project_add" | "eval_suite_save" | "eval_run" | "eval_cases_draft" => {
                     (false, Some(false), Some(false))
                 }

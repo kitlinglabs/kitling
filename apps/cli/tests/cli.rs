@@ -499,7 +499,7 @@ fn mcp_serves_tools_as_the_client_agent() -> TestResult {
         .collect();
     assert_eq!(
         names.join(" "),
-        "status search get save publish history restore delete install project_add eval_run eval_status \
+        "status search get save publish history restore delete install project_add send_feedback eval_run eval_status \
          eval_cancel eval_results eval_trial eval_suite_get eval_suite_save eval_cases_draft"
     );
     assert_eq!(tools["result"]["tools"][0]["inputSchema"]["type"], "object");
@@ -1717,7 +1717,7 @@ fn mcp_serves_stateless_2026_requests_without_initialize() -> TestResult {
     );
     assert_eq!(
         listed["result"]["tools"].as_array().map(Vec::len),
-        Some(18),
+        Some(19),
         "{listed}"
     );
 
@@ -2417,6 +2417,7 @@ fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
         "project_add",
         json!({ "name": "App", "path": project.to_string_lossy() }),
     )?;
+    call("send_feedback", json!({ "message": "Contexts are handy" }))?;
     assert_eq!(
         checked.iter().collect::<Vec<_>>(),
         tools

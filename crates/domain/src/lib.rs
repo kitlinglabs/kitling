@@ -16,6 +16,7 @@ pub mod digest;
 pub mod discover_link;
 pub mod errors;
 pub mod identifiers;
+pub mod issue;
 #[cfg(test)]
 mod model_tests;
 pub mod text_relevance;
