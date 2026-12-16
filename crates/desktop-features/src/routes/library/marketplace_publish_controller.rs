@@ -12,9 +12,9 @@ use crate::routes::library::share_sheet::{
     failure_line, with_export_extension,
 };
 use crate::routes::library::share_sheet_view::{ReplaceDialogView, ShareSheetView, SheetPart};
-use crate::routes::library::sheet_dialogs::LazySheet;
-use crate::routes::library::sheet_dialogs::Sheet;
 use crate::shell::library_link::LibraryLink;
+use crate::shell::sheet_dialogs::LazySheet;
+use crate::shell::sheet_dialogs::Sheet;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use domain::identifiers::ResourceId;
 use engine::publication::OnChangedThere;
@@ -121,7 +121,7 @@ impl PublishFlow {
         });
         let focus = body.read(cx).focus_handle(cx);
         let (title, closing) = (sheet.clone(), sheet.clone());
-        let opened = crate::routes::library::library_session_controller::open_sheet_dialog(
+        let opened = crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::Share,
             move |cx| title.read(cx).title().into(),
@@ -579,7 +579,7 @@ impl PublishFlow {
         let body = cx.new(|cx| ReplaceDialogView::new(dialog.clone(), controller.downgrade(), cx));
         let dialogs = self.link.sheet_dialogs().clone();
         // Opened first: a sheet that cannot open leaves no dialog or read behind it.
-        let opened = crate::routes::library::library_session_controller::open_sheet_dialog(
+        let opened = crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::Replace,
             move |_| title.clone(),

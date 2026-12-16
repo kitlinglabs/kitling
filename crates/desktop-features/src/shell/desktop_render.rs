@@ -778,7 +778,7 @@ impl KitlingDesktop {
                     library
                         .install()
                         .clone()
-                        .update(cx, super::super::routes::library::library_session_controller::installs::InstallFlow::dismiss_team_plugins);
+                        .update(cx, crate::routes::discover::install::install_controller::InstallFlow::dismiss_team_plugins);
                 },
             ))
             .on_action(Self::on_library::<RemoveSelectedProject>(

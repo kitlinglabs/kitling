@@ -2,7 +2,7 @@
 //! Sheets close by identity (`NativeSheetHandle::close`), so another sheet opened on top stays.
 
 use crate::shell::native_sheet::NativeSheetHandle;
-use gpui::{AnyWindowHandle, App, AppContext as _, Entity};
+use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Window};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Sheet {
@@ -92,6 +92,51 @@ impl<T: Default + 'static> LazySheet<T> {
     /// never makes the state of a sheet that was not opened.
     pub(crate) fn existing(&self) -> Option<&Entity<T>> {
         self.0.get()
+    }
+}
+
+const SHEET_MIN_WIDTH: f32 = 400.;
+const SHEET_MIN_HEIGHT: f32 = 280.;
+
+/// Opens `sheet` as a native macOS modal sheet recorded in `dialogs`, which closes it by
+/// identity. `content` finishes the sheet inside its own window, as
+/// [`open_native_sheet_with`](crate::shell::native_sheet::open_native_sheet_with)'s does: it
+/// gets `sheet`'s spec (its preferred size, resizable, a scrolling body under `title`, the record
+/// forgotten once the window closes) and adds the body, footer, focus, and the Return and Escape
+/// handlers, each of which says whether the sheet may close.
+///
+/// Returns what `content` kept. When the sheet cannot open, the error is logged and returned: the
+/// caller leaves its state as it was.
+pub(crate) fn open_sheet_dialog<T>(
+    dialogs: &Entity<SheetDialogs>,
+    sheet: Sheet,
+    title: impl Fn(&App) -> gpui::SharedString + 'static,
+    window: &Window,
+    cx: &mut App,
+    content: impl FnOnce(
+        crate::shell::native_sheet::NativeSheetSpec,
+        &mut Window,
+        &mut App,
+    ) -> (crate::shell::native_sheet::NativeSheetSpec, T),
+) -> anyhow::Result<T> {
+    use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet_with};
+    use gpui::{px, size};
+
+    let forget = dialogs.clone();
+    let spec = NativeSheetSpec::without_body(title, sheet.default_size())
+        .min_size(size(px(SHEET_MIN_WIDTH), px(SHEET_MIN_HEIGHT)))
+        .resizable(true)
+        .scrollable_body(true)
+        .on_close(move |closed, cx| forget.update(cx, |dialogs, _| dialogs.forget(closed)));
+    match open_native_sheet_with(window, cx, spec, content) {
+        Ok((handle, kept)) => {
+            dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, handle));
+            Ok(kept)
+        }
+        Err(error) => {
+            tracing::warn!(?sheet, error = %error, "failed to open native sheet");
+            Err(error)
+        }
     }
 }
 

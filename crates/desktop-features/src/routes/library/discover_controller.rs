@@ -308,15 +308,17 @@ impl DiscoverFlow {
         let picks = self.discover_picks.clone();
         self.install.update(cx, |install, cx| {
             install.install_git(
-                &super::one_click::GitInstall {
+                &crate::routes::discover::install::one_click_install::GitInstall {
                     git: preview,
                     request: None,
                     plugin: None,
                 },
                 None,
-                super::one_click::Ended::notify(move |_, _, _, cx| {
-                    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
-                }),
+                crate::routes::discover::install::one_click_install::Ended::notify(
+                    move |_, _, _, cx| {
+                        picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+                    },
+                ),
                 window,
                 cx,
             );
@@ -394,9 +396,11 @@ impl DiscoverFlow {
                         controller.open_pick_install(again.clone(), window, cx);
                     });
                 })),
-                super::one_click::Ended::notify(move |_, _, _, cx| {
-                    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
-                }),
+                crate::routes::discover::install::one_click_install::Ended::notify(
+                    move |_, _, _, cx| {
+                        picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+                    },
+                ),
                 window,
                 cx,
             );
@@ -428,9 +432,11 @@ impl DiscoverFlow {
                         controller.open_plugin_install(again.clone(), window, cx);
                     });
                 })),
-                super::one_click::Ended::notify(move |_, _, _, cx| {
-                    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
-                }),
+                crate::routes::discover::install::one_click_install::Ended::notify(
+                    move |_, _, _, cx| {
+                        picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+                    },
+                ),
                 window,
                 cx,
             );

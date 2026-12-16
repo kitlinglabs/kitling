@@ -170,7 +170,9 @@ impl Render for SourceFolderView {
                     .child(muted_line("source-folder-failed-text", COULDNT_LIST, cx))
                     .child(
                         app_button("source-folder-retry", ButtonRole::Neutral)
-                            .label(super::install_sheet_presenters::RETRY)
+                            .label(
+                                crate::routes::discover::install::install_sheet_presenters::RETRY,
+                            )
                             .on_click(move |_, _, cx| {
                                 let _ = controller.update(cx, |controller, cx| {
                                     controller.retry_source_folders(cx);

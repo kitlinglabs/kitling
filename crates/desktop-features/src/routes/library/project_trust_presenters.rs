@@ -2,7 +2,7 @@
 //! (design spec S1, a trust grant underneath), opened from the Project page's banner.
 
 use crate::routes::discover::discover_presenters::harness_names;
-use crate::routes::library::install_sheet_presenters::permission_sentence;
+use crate::routes::discover::install::install_sheet_presenters::permission_sentence;
 use domain::trust::visible_text;
 use engine::project_trust::ProjectTrustSummary;
 

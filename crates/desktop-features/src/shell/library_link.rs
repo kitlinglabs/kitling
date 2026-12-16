@@ -2,7 +2,7 @@
 //! window's sheets. A flow holds a [`LibraryLink`] instead of the session, so it
 //! owns its own state and never reaches into the session's.
 
-use crate::routes::library::sheet_dialogs::{Sheet, SheetDialogs};
+use crate::shell::sheet_dialogs::{Sheet, SheetDialogs};
 use desktop_app::library_queries::{CachedQuery, LibraryQueryKey};
 use desktop_app::library_session::LibrarySession;
 use desktop_app::query_state::QuerySnapshot;

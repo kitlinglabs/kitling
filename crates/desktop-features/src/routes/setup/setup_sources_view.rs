@@ -6,8 +6,8 @@ use crate::features::github_connection::{
     self, CHOOSE_ORGANIZATIONS, GITHUB_ICON_PATH, GitHubAction, GitHubLine, ORGANIZATIONS_HEADING,
     Place, code_chip, github_line, perform,
 };
+use crate::routes::discover::install::one_click_install::UndoReplace;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::library::library_session_controller::one_click::UndoReplace;
 use crate::routes::library::library_session_controller::setup_sources::{
     SetupInstallDone, SetupSourceRead,
 };

@@ -5,9 +5,11 @@
 //! sheet installs none of them. No install here pushes a notification: how each ended goes back
 //! to the source's row, which says it in place, so nothing points away from Setup.
 
-use super::harness_plugins_queue::PluginQueue;
-use super::one_click::{Ended, GitInstall, InstallEnd, git_retry};
 use super::sources::DiscoverFlow;
+use crate::routes::discover::install::harness_plugins_controller::PluginQueue;
+use crate::routes::discover::install::one_click_install::{
+    Ended, GitInstall, InstallEnd, git_retry,
+};
 use crate::routes::library::add_from_git::{Recovery, library_not_open, source_error_line};
 use crate::routes::library::git_sheet_preview::PluginRef;
 use desktop_app::supervisor::ApplicationSupervisor;

@@ -52,8 +52,8 @@ use crate::actions::{
 use crate::debounce::Debounced;
 use crate::features::collection_route::search_field;
 use crate::features::retry::refresh_failed;
+use crate::routes::discover::install::install_sheet_presenters::INSTALL_BUSY;
 use crate::routes::library::git_sheet_preview::PluginRef;
-use crate::routes::library::install_sheet_presenters::INSTALL_BUSY;
 use desktop_ui::primitives::feedback::busy_indicator;
 
 pub(super) const OFFLINE_DETAIL: &str =

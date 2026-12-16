@@ -18,7 +18,7 @@ fn discover_copy_never_vouches_for_a_pick() {
         NOTHING_HERE,
         LOADING_PICKS,
         REFRESHING_PICKS,
-        crate::routes::library::install_sheet_presenters::KITLING_PICK,
+        crate::routes::discover::install::install_sheet_presenters::KITLING_PICK,
     ] {
         let lower = copy.to_lowercase();
         for word in ["safe", "verified", "official", "curated", "no issues"] {

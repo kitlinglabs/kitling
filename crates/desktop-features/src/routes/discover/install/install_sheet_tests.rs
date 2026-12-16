@@ -229,7 +229,7 @@ fn nothing_to_install_is_typed_and_has_no_retry(cx: &mut TestAppContext) {
 
 #[test]
 fn a_target_reading_another_harness_folder_says_so() {
-    use super::super::install_sheet_view::preview_target_label;
+    use crate::routes::discover::install::install_sheet_view::preview_target_label;
     let mut target = preview().targets[0].clone();
     target.label = "Claude Code in kitling".into();
     target.harness = HarnessId::ClaudeCode;

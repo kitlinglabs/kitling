@@ -14,18 +14,19 @@ pub(crate) const AUTO_ADOPTION_QUIET: std::time::Duration = std::time::Duration:
 pub(crate) const AUTO_ADOPTION_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 use crate::features::library_unavailable::{LibraryGate, LibraryGateState, UnavailableScreen};
 use crate::routes::discover::discover_picks::DiscoverPicks;
+use crate::routes::discover::install::install_controller::InstallFlow;
 use crate::routes::library::library_changes::LibraryChanges;
 use crate::routes::library::library_requests::LibraryRequests;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::marketplace_publish_controller::PublishFlow;
 use crate::routes::library::project_trust::ProjectTrustSheet;
-use crate::routes::library::sheet_dialogs::{LazySheet, Sheet, SheetDialogs};
 use crate::routes::library::sources_state::SourcesState;
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::setup::setup_presenters::adoption_progress_label;
 use crate::routes::setup::setup_route::SetupRoute;
 use crate::shell::desktop_shell::MutationState;
 use crate::shell::library_link::LibraryLink;
+use crate::shell::sheet_dialogs::{LazySheet, Sheet, SheetDialogs};
 use crate::shell::shell_state::ShellState;
 use crate::{
     presenters::{library_watch_error_message, source_scan_last_checked_label},
@@ -44,7 +45,6 @@ use desktop_app::workspace_selection::WorkspaceSelection;
 use engine::queries::ResourcePageRequest;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
-use installs::InstallFlow;
 use sources::DiscoverFlow;
 use std::path::{Path, PathBuf};
 
@@ -53,61 +53,10 @@ pub(crate) mod discover;
 #[path = "requests_controller.rs"]
 pub(crate) mod requests;
 
-const SHEET_MIN_WIDTH: f32 = 400.;
-const SHEET_MIN_HEIGHT: f32 = 280.;
-
-/// Opens `sheet` as a native macOS modal sheet recorded in `dialogs`, which closes it by
-/// identity. `content` finishes the sheet inside its own window, as
-/// [`open_native_sheet_with`](crate::shell::native_sheet::open_native_sheet_with)'s does: it
-/// gets `sheet`'s spec (its preferred size, resizable, a scrolling body under `title`, the record
-/// forgotten once the window closes) and adds the body, footer, focus, and the Return and Escape
-/// handlers, each of which says whether the sheet may close.
-///
-/// Returns what `content` kept. When the sheet cannot open, the error is logged and returned: the
-/// caller leaves its state as it was.
-pub(crate) fn open_sheet_dialog<T>(
-    dialogs: &Entity<SheetDialogs>,
-    sheet: Sheet,
-    title: impl Fn(&App) -> gpui::SharedString + 'static,
-    window: &Window,
-    cx: &mut App,
-    content: impl FnOnce(
-        crate::shell::native_sheet::NativeSheetSpec,
-        &mut Window,
-        &mut App,
-    ) -> (crate::shell::native_sheet::NativeSheetSpec, T),
-) -> anyhow::Result<T> {
-    use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet_with};
-    use gpui::{px, size};
-
-    let forget = dialogs.clone();
-    let spec = NativeSheetSpec::without_body(title, sheet.default_size())
-        .min_size(size(px(SHEET_MIN_WIDTH), px(SHEET_MIN_HEIGHT)))
-        .resizable(true)
-        .scrollable_body(true)
-        .on_close(move |closed, cx| forget.update(cx, |dialogs, _| dialogs.forget(closed)));
-    match open_native_sheet_with(window, cx, spec, content) {
-        Ok((handle, kept)) => {
-            dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, handle));
-            Ok(kept)
-        }
-        Err(error) => {
-            tracing::warn!(?sheet, error = %error, "failed to open native sheet");
-            Err(error)
-        }
-    }
-}
-
 #[path = "change_watch.rs"]
 mod change_watch;
-#[path = "harness_plugins_controller.rs"]
-pub(crate) mod harness_plugins_queue;
-#[path = "install_controller.rs"]
-pub(crate) mod installs;
 #[path = "marketplace_follow_controller.rs"]
 pub(crate) mod marketplace_follow;
-#[path = "one_click_install.rs"]
-pub(crate) mod one_click;
 #[path = "library_controller.rs"]
 mod opening;
 #[path = "project_removal_controller.rs"]

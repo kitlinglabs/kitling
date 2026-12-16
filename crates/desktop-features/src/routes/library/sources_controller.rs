@@ -13,7 +13,6 @@ use crate::routes::library::add_from_git::{
 use crate::routes::library::add_from_git_view::{AddFromGitFooter, AddFromGitView};
 use crate::routes::library::git_sheet_preview::{Discovered, SourceRequestRef};
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::sheet_dialogs::{LazySheet, Sheet};
 use crate::routes::library::source_folder::{SourceFolderSheet, SourceTarget};
 use crate::routes::library::source_folder_view::{SourceFolderFooter, SourceFolderView};
 use crate::routes::library::source_presenters::{CHANGE_SOURCE_FOLDER, STOP_UPDATES, list_name};
@@ -26,6 +25,7 @@ use crate::routes::settings::sources_settings::{
     stop_member_title,
 };
 use crate::shell::library_link::LibraryLink;
+use crate::shell::sheet_dialogs::{LazySheet, Sheet};
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService, SourceAccess};
@@ -45,12 +45,12 @@ const PROGRESS_POLL: Duration = Duration::from_millis(250);
 
 /// Finding and following sources: Discover's picks and searches, marketplace follows, the
 /// Library's sources and their update checks, Add from git, a source's folder, and Setup's
-/// sources step. Installs go to the [`InstallFlow`](super::installs::InstallFlow); the open
+/// sources step. Installs go to the [`InstallFlow`](crate::routes::discover::install::install_controller::InstallFlow); the open
 /// Library is read through its [`LibraryLink`].
 pub(crate) struct DiscoverFlow {
     pub(super) link: LibraryLink,
     pub(super) library_route: Entity<LibraryRoute>,
-    pub(super) install: Entity<super::installs::InstallFlow>,
+    pub(super) install: Entity<crate::routes::discover::install::install_controller::InstallFlow>,
     /// The window's Library data folder, set again when the window switches Library.
     pub(super) data_root: Option<std::path::PathBuf>,
     pub(super) sources: Entity<SourcesState>,
@@ -66,7 +66,7 @@ impl DiscoverFlow {
     pub(crate) fn new(
         link: LibraryLink,
         library_route: Entity<LibraryRoute>,
-        install: Entity<super::installs::InstallFlow>,
+        install: Entity<crate::routes::discover::install::install_controller::InstallFlow>,
         data_root: Option<std::path::PathBuf>,
         sources: Entity<SourcesState>,
         discover_picks: Entity<DiscoverPicks>,
@@ -832,7 +832,7 @@ impl DiscoverFlow {
         sheet.update(cx, |sheet, cx| sheet.open(request, cx));
         let controller = cx.entity();
         let (titled, closing) = (sheet.clone(), sheet.clone());
-        let opened = super::open_sheet_dialog(
+        let opened = crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::AddFromGit,
             // A proposed source made editable by a recovery becomes plain Add from git.
@@ -988,7 +988,7 @@ impl DiscoverFlow {
                             this.add_from_git_view = None;
                             this.link.close_sheet(Sheet::AddFromGit, cx);
                             // Tried again, `owner/repo@skill` reads the folder it resolved to.
-                            let retry = super::one_click::git_retry(
+                            let retry = crate::routes::discover::install::one_click_install::git_retry(
                                 this.install.downgrade(),
                                 &preview
                                     .kind
@@ -999,13 +999,13 @@ impl DiscoverFlow {
                             );
                             this.install.update(cx, |flow, cx| {
                                 flow.install_git(
-                                    &super::one_click::GitInstall {
+                                    &crate::routes::discover::install::one_click_install::GitInstall {
                                         git: preview,
                                         request,
                                         plugin: None,
                                     },
                                     Some(retry),
-                                    super::one_click::nothing_after(),
+                                    crate::routes::discover::install::one_click_install::nothing_after(),
                                     window,
                                     cx,
                                 );
@@ -1131,7 +1131,7 @@ impl DiscoverFlow {
             cx.new(|cx| SourceFolderFooter::new(sheet.clone(), controller.downgrade(), cx));
         let focus = body.read(cx).focus_handle(cx);
         let closing = sheet.clone();
-        let opened = super::open_sheet_dialog(
+        let opened = crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::SourceFolder,
             |_| CHANGE_SOURCE_FOLDER.into(),

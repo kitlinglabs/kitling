@@ -296,7 +296,7 @@ pub(crate) fn installation_facts(
             fact.place = format!(
                 "{}, {}",
                 fact.place,
-                crate::routes::library::install_sheet_view::reads_folder_text(owner)
+                crate::routes::discover::install::install_sheet_view::reads_folder_text(owner)
             );
         }
         fact

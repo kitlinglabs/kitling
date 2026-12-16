@@ -6,7 +6,7 @@
 //! grants trust: a plugin asking for permissions asks once, in the dialog any install opens.
 //! How an install ended shows on its row, never in a notification that leads out of Setup.
 
-use crate::routes::library::library_session_controller::one_click::{
+use crate::routes::discover::install::one_click_install::{
     InstallEnd, Replaced, UNDO_REPLACE, UndoReplace, replaced_words, undo_words,
 };
 use crate::routes::setup::setup_presenters::library_size_label;
@@ -377,7 +377,7 @@ pub(crate) fn suggested_sources(skip: &[String]) -> Vec<ProposedSource> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routes::library::library_session_controller::one_click::{InstallEnd, Replaced};
+    use crate::routes::discover::install::one_click_install::{InstallEnd, Replaced};
 
     #[test]
     fn a_typed_address_gains_https_and_loses_a_trailing_slash() {

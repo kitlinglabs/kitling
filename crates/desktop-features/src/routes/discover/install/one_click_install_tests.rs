@@ -208,7 +208,7 @@ fn comma_separated_tools_are_counted_once_each() {
     }
     .read_install();
     let questions = install.questions();
-    let access = crate::routes::library::install_questions_presenters::ToolAccess::of(
+    let access = crate::routes::discover::install::install_questions_presenters::ToolAccess::of(
         &questions,
         Vec::new(),
     )
@@ -411,8 +411,8 @@ fn git_reads_keep_try_again() -> Result<(), Box<dyn std::error::Error>> {
 mod asking {
     use super::super::{GitInstall, InstallEnd, Replaced, nothing_after};
     use super::{plugin_preview, plugin_with, preview_of};
-    use crate::routes::library::sheet_dialogs::Sheet;
     use crate::shell::desktop_shell::KitlingDesktop;
+    use crate::shell::sheet_dialogs::Sheet;
     use crate::test_harness::{
         TempLibrary, check, click, drawn, label_of, notice_count, open_library, redraw, select,
         settle_library,
@@ -561,7 +561,7 @@ mod asking {
             );
             assert_eq!(
                 label_of("install-questions-permissions-heading", cx).as_deref(),
-                Some(crate::routes::library::install_questions_presenters::TOOL_ACCESS)
+                Some(crate::routes::discover::install::install_questions_presenters::TOOL_ACCESS)
             );
             assert_eq!(
                 label_of("install-questions-tools", cx).as_deref(),

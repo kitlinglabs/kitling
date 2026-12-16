@@ -5,9 +5,9 @@
 use super::super::project_trust::{ProjectTrustSheet, TrustProjectRef};
 use super::super::project_trust_presenters::trust_project_title;
 use super::super::project_trust_sheet::ProjectTrustSheetView;
-use super::super::sheet_dialogs::Sheet;
 use super::LibrarySessionController;
 use crate::routes::library::library_route::{AutoTrust, AutoTrustRead, LibraryRoute};
+use crate::shell::sheet_dialogs::Sheet;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::project_trust::ProjectTrustSummary;
@@ -123,7 +123,7 @@ impl LibrarySessionController {
         let title = gpui::SharedString::from(trust_project_title(name));
         let focus = body.read(cx).focus_handle(cx);
         let dialogs = self.sheet_dialogs().clone();
-        super::open_sheet_dialog(
+        crate::shell::sheet_dialogs::open_sheet_dialog(
             self.sheet_dialogs(),
             Sheet::ProjectTrust,
             move |_| title.clone(),

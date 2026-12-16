@@ -3,9 +3,9 @@
 //! name it declares; a marketplace plugin by its plugin name ("From plugin release-tools" on its
 //! Resource page), with its marketplace in the list's muted line.
 
-use super::install_sheet_presenters::{OFFLINE, TRY_AGAIN};
 use super::sources_state::{SourceActionFailure, SourceCondition, SourcesState};
 use crate::features::relative_time::{AgoStyle, ago};
+use crate::routes::discover::install::install_sheet_presenters::{OFFLINE, TRY_AGAIN};
 use crate::routes::settings::sources_settings::action_failed_line;
 use domain::trust::visible_text;
 use domain::upstream::UpstreamSourceKind;

@@ -165,7 +165,7 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(
             "cmd-enter",
             crate::actions::ConfirmInstall,
-            Some(crate::routes::library::install_sheet_view::INSTALL_CONTEXT),
+            Some(crate::routes::discover::install::install_sheet_view::INSTALL_CONTEXT),
         ),
         KeyBinding::new(
             "cmd-enter",

@@ -1,6 +1,6 @@
 use super::{InstallEnd, PluginQueue};
 use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer};
-use crate::routes::library::install_questions_view::ReviewSheet;
+use crate::routes::discover::install::install_questions_view::ReviewSheet;
 use crate::test_harness::{
     TempLibrary, click, drawn, label_of, notice_count, open_library, redraw, settle_library,
 };
@@ -138,7 +138,7 @@ fn a_marketplace_read_once_serves_each_of_its_plugins(cx: &mut gpui::TestAppCont
     let failed = (0..4usize)
         .map(|index| label_of(("queue-summary-failure", index), cx))
         .collect::<Vec<_>>();
-    let needs_git = crate::routes::library::install_sheet_presenters::NEEDS_GIT;
+    let needs_git = crate::routes::discover::install::install_sheet_presenters::NEEDS_GIT;
     assert_eq!(
         failed,
         [
@@ -201,7 +201,7 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn the_reading_sheet_asks_in_place(cx: &mut gpui::TestAppContext) {
-    use super::super::one_click::tests::{plugin_with, preview_of};
+    use crate::routes::discover::install::one_click_install::tests::{plugin_with, preview_of};
     use crate::test_harness::dialog_layers;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     library
@@ -335,7 +335,10 @@ fn queue_with_release_tools(
     offers: Vec<PluginOffer>,
     cx: &mut gpui::VisualTestContext,
 ) {
-    let preview = super::super::one_click::tests::plugin_preview(library, "release-tools");
+    let preview = crate::routes::discover::install::one_click_install::tests::plugin_preview(
+        library,
+        "release-tools",
+    );
     queue_from(view, vec![preview], offers, false, cx);
 }
 
@@ -356,7 +359,7 @@ fn queue_from(
                 let (plugin, _) = queue
                     .begin_read()
                     .unwrap_or_else(|| panic!("a plugin waits"));
-                let install = super::super::one_click::GitInstall {
+                let install = crate::routes::discover::install::one_click_install::GitInstall {
                     git,
                     request: None,
                     plugin: Some(crate::routes::library::git_sheet_preview::PluginRef {
@@ -466,7 +469,7 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
             .read(cx)
             .sheet_dialogs()
             .read(cx)
-            .dialog(crate::routes::library::sheet_dialogs::Sheet::QueueSummary)
+            .dialog(crate::shell::sheet_dialogs::Sheet::QueueSummary)
             .is_some()),
         "one summary sheet opens"
     );
@@ -513,7 +516,7 @@ fn queue_replacing_mine<'a>(
     gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
     &'a mut gpui::VisualTestContext,
 ) {
-    use super::super::one_click::tests::{plugin_with, preview_of};
+    use crate::routes::discover::install::one_click_install::tests::{plugin_with, preview_of};
     let mine = library
         .create_skill("review", "# Mine\n")
         .unwrap_or_else(|error| panic!("{error}"));
@@ -563,7 +566,7 @@ fn queue_of_two_clashing<'a>(
     gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
     &'a mut gpui::VisualTestContext,
 ) {
-    use super::super::one_click::tests::{plugin_with, preview_of};
+    use crate::routes::discover::install::one_click_install::tests::{plugin_with, preview_of};
     for name in ["review", "notes"] {
         library
             .create_skill(name, "# Mine\n")
@@ -600,7 +603,7 @@ fn asking(
             .read(cx)
             .sheet_dialogs()
             .read(cx)
-            .dialog(crate::routes::library::sheet_dialogs::Sheet::InstallQuestions)
+            .dialog(crate::shell::sheet_dialogs::Sheet::InstallQuestions)
             .is_some()
     })
 }
@@ -649,7 +652,7 @@ fn a_queue_asks_every_plugins_questions_in_one_sheet(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn a_clash_between_two_plugins_in_a_batch_is_asked_once(cx: &mut gpui::TestAppContext) {
-    use super::super::one_click::tests::{plugin_with, preview_of};
+    use crate::routes::discover::install::one_click_install::tests::{plugin_with, preview_of};
     use crate::test_harness::dialog_layers;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let tools = "---\nname: review\ndescription: Tools'.\n---\n# Tools'\n";
@@ -790,7 +793,7 @@ fn the_summary_sheet_offers_undo_replace(cx: &mut gpui::TestAppContext) {
     );
     assert_eq!(
         label_of("queue-summary-undo-replace", cx).as_deref(),
-        Some(super::super::one_click::UNDO_REPLACE)
+        Some(crate::routes::discover::install::one_click_install::UNDO_REPLACE)
     );
     click("queue-summary-undo-replace", cx);
     settle_library(cx);

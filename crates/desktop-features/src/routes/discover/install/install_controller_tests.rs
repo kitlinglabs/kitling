@@ -5,8 +5,10 @@ use super::confirm_mutation;
 /// time (which the sheet does not read).
 #[gpui::test]
 fn the_install_lands_in_the_previewed_project(cx: &mut gpui::TestAppContext) {
-    use super::super::super::install_sheet::tests::{preview, question};
-    use super::super::super::install_sheet::{InstallAnswer, InstallSheet, SheetSubject};
+    use crate::routes::discover::install::install_sheet::tests::{preview, question};
+    use crate::routes::discover::install::install_sheet::{
+        InstallAnswer, InstallSheet, SheetSubject,
+    };
     use domain::trust::ApprovalKind;
     use engine::mutations::LibraryMutation;
     use gpui::AppContext as _;
@@ -37,7 +39,7 @@ fn the_install_lands_in_the_previewed_project(cx: &mut gpui::TestAppContext) {
 
 #[test]
 fn replace_yours_submits_a_new_version_of_the_taken_skill() {
-    use super::super::super::install_sheet::SheetConfirm;
+    use crate::routes::discover::install::install_sheet::SheetConfirm;
     use domain::identifiers::ResourceId;
     use engine::install_preview::ReviewedInstall;
     use engine::mutations::LibraryMutation;
@@ -128,7 +130,7 @@ fn confirm_install(
                     .update(cx, |flow, cx| flow.install_sheet.entity(cx))
                     .read(cx)
                     .phase(),
-                super::super::super::install_sheet::InstallPhase::Busy(_)
+                crate::routes::discover::install::install_sheet::InstallPhase::Busy(_)
             ),
             "the decision was not submitted"
         );
@@ -149,7 +151,7 @@ fn sheet_phase_is_busy(
             .is_some_and(|sheet| {
                 matches!(
                     sheet.read(cx).phase(),
-                    super::super::super::install_sheet::InstallPhase::Busy(_)
+                    crate::routes::discover::install::install_sheet::InstallPhase::Busy(_)
                 )
             })
     })
@@ -369,7 +371,7 @@ fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui::TestAppContext) {
-    use super::super::super::install_sheet::{InstallPhase, SheetSource};
+    use crate::routes::discover::install::install_sheet::{InstallPhase, SheetSource};
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let folder = skill_folder();
@@ -414,7 +416,7 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
 /// stopped fetch's answer lands while the new read runs: it must not fail the new sheet.
 #[gpui::test]
 fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::TestAppContext) {
-    use super::super::super::install_sheet::{InstallPhase, SheetSource};
+    use crate::routes::discover::install::install_sheet::{InstallPhase, SheetSource};
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let cache = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -539,8 +541,8 @@ fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppCo
 
 #[gpui::test]
 fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestAppContext) {
-    use super::super::super::install_sheet::tests::{preview, question};
-    use super::super::super::install_sheet::{InstallAnswer, SheetSubject};
+    use crate::routes::discover::install::install_sheet::tests::{preview, question};
+    use crate::routes::discover::install::install_sheet::{InstallAnswer, SheetSubject};
     use crate::test_harness::{TempLibrary, settle_library};
     use domain::trust::ApprovalKind;
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -598,7 +600,10 @@ fn previewed_project(
             .read(cx)
             .phase()
         {
-            super::super::super::install_sheet::InstallPhase::Ready { subject, .. } => subject
+            crate::routes::discover::install::install_sheet::InstallPhase::Ready {
+                subject,
+                ..
+            } => subject
                 .install_preview()
                 .and_then(|preview| preview.project_id.clone()),
             phase => panic!("the sheet is not ready: {phase:?}"),
@@ -608,7 +613,7 @@ fn previewed_project(
 
 #[gpui::test]
 fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
-    use super::super::super::install_sheet::InstallPlace;
+    use crate::routes::discover::install::install_sheet::InstallPlace;
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     // Projects are added to an initialized Library, as after setup.
@@ -697,8 +702,8 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
 /// nothing, rather than a sheet with no digest that could never tell the folder changed.
 #[test]
 fn a_trust_request_with_a_malformed_digest_opens_nothing() {
-    use super::super::super::install_sheet::SheetSource;
     use super::trust_request_opening;
+    use crate::routes::discover::install::install_sheet::SheetSource;
     use protocol::request::{InstallReview, Request};
     let request = |digest: &str| {
         serde_json::to_string(&Request::ResourceImport {
@@ -761,7 +766,7 @@ fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppC
 /// first zip waiting is the one the Install sheet reads, and nothing is left waiting.
 #[gpui::test]
 fn a_launched_archive_opens_once_the_library_attaches(cx: &mut gpui::TestAppContext) {
-    use super::super::super::install_sheet::SheetSource;
+    use crate::routes::discover::install::install_sheet::SheetSource;
     use crate::test_harness::{TempLibrary, open_library_unsettled, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library_unsettled(cx, library.path(), |_| {});

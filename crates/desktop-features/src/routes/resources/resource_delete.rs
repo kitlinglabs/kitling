@@ -6,8 +6,6 @@
 
 use crate::presenters::user_operation_error;
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::library_session_controller::open_sheet_dialog;
-use crate::routes::library::sheet_dialogs::Sheet;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::delete_sheet_presenters::{
     COULDNT_CHECK, MemberReview, SheetAction, SheetMember, skill_switches,
@@ -17,6 +15,8 @@ use crate::routes::resources::resource_presenters::{
     COPY_CHANGED, COPY_NOT_REMOVED, PluginCopyPhase, PluginCopyRemoval, remove_copy_prompt_detail,
 };
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
+use crate::shell::sheet_dialogs::Sheet;
+use crate::shell::sheet_dialogs::open_sheet_dialog;
 use desktop_app::diagnostics::{self, Milestone};
 use desktop_app::library_session;
 use domain::identifiers::ResourceId;

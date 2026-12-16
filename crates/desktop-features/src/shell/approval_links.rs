@@ -49,7 +49,7 @@ pub(crate) fn shared_skill_path(url: &str) -> Option<std::path::PathBuf> {
     }
     let decoded = percent_decode(path)?;
     let path = std::path::PathBuf::from(decoded);
-    crate::routes::library::install_sheet::is_zip(&path).then_some(path)
+    crate::routes::discover::install::install_sheet::is_zip(&path).then_some(path)
 }
 
 /// `text` with each `%XX` decoded, or `None` when an escape is malformed, decodes to a NUL, or

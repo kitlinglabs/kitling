@@ -5,10 +5,9 @@
 
 use super::change_notices::HeldNotice;
 use super::desktop_shell::KitlingDesktop;
-use crate::routes::library::library_session_controller::{
-    LibrarySessionController, open_sheet_dialog,
-};
-use crate::routes::library::sheet_dialogs::Sheet;
+use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::shell::sheet_dialogs::Sheet;
+use crate::shell::sheet_dialogs::open_sheet_dialog;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
