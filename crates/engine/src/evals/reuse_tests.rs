@@ -488,3 +488,133 @@ fn trials_on_a_model_the_alias_moved_from_are_not_reused() {
         "every stored trial of the cell counts, as the page shows them"
     );
 }
+
+/// A run that reused `cells` for the skill at `current`, started at 20, with no trials of its
+/// own unless `ran` is given.
+fn reusing_run(cells: Vec<EvalCell>, ran: Vec<EvalArmRecord>) -> EvalRunRecord {
+    EvalRunRecord {
+        run_id: EvalRunId::try_new("run-2").unwrap_or_else(|error| panic!("{error}")),
+        resource_id: resource(),
+        started_at_ms: 20,
+        finished_at_ms: 30,
+        trigger: domain::eval_run::EvalTrigger::Manual,
+        started_by: None,
+        status: domain::eval_run::EvalRunStatus::Done,
+        arms: ran,
+        reused: cells,
+    }
+}
+
+fn reused_cell(arm: &Arm, case: &str, trial_no: u32) -> EvalCell {
+    EvalCell {
+        arm: arm.clone(),
+        harness: HarnessId::ClaudeCode,
+        case_id: case_id(case),
+        trial_no,
+    }
+}
+
+/// A run's reused cells come back as the trials the earlier run stored for them, under the
+/// digest the arm delivers, and each names the run it came from.
+#[test]
+fn reused_trials_are_put_back_from_the_run_that_stored_them() {
+    let suite = suite("Write it");
+    let current = Arm::Revision(revision('b'));
+    let stored = vec![
+        Stored {
+            run: "run-1",
+            finished_at_ms: 10,
+            arm: current.clone(),
+            delivered: delivered('e'),
+            version: VERSION,
+            ran_on: "claude-sonnet-4-5",
+            suite: &suite,
+            cases: &["asks", "writes"],
+            trials: 2,
+        }
+        .arm(),
+    ];
+    let cells = vec![
+        reused_cell(&current, "writes", 2),
+        reused_cell(&current, "asks", 1),
+    ];
+    let delivered = BTreeMap::from([(current.clone(), Some(delivered('e')))]);
+
+    let (record, from) =
+        with_reused_trials(reusing_run(cells.clone(), Vec::new()), &stored, &delivered);
+
+    assert_eq!(record.reused, cells);
+    let [arm] = record.arms.as_slice() else {
+        panic!("one arm: {:?}", record.arms);
+    };
+    assert_eq!(arm.arm, current);
+    assert_eq!(
+        arm.trials
+            .iter()
+            .map(|trial| (trial.case_id.as_str(), trial.trial_no))
+            .collect::<Vec<_>>(),
+        [("asks", 1), ("writes", 2)],
+        "sorted by case and trial"
+    );
+    let run_1 = EvalRunId::try_new("run-1").unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        from,
+        BTreeMap::from([(cells[0].clone(), run_1.clone()), (cells[1].clone(), run_1)])
+    );
+}
+
+/// A stored trial is reused only from what this run ran on and from before it started, under
+/// the digest the arm delivers; a cell with nothing matching is left out.
+#[test]
+fn a_reused_cell_without_a_matching_stored_trial_is_left_out() {
+    let suite = suite("Write it");
+    let current = Arm::Revision(revision('b'));
+    let unknown = Arm::Revision(revision('c'));
+    let stored_on = |run, finished_at_ms, version, digest| {
+        Stored {
+            run,
+            finished_at_ms,
+            arm: current.clone(),
+            delivered: digest,
+            version,
+            ran_on: "claude-sonnet-4-5",
+            suite: &suite,
+            cases: &["asks"],
+            trials: 1,
+        }
+        .arm()
+    };
+    let stored = vec![
+        // Another harness version than this run's own arm ran on.
+        stored_on("older-version", 10, "2.0.0", delivered('e')),
+        // Started after this run.
+        stored_on("later", 40, VERSION, delivered('e')),
+        // Another delivered digest.
+        stored_on("other-digest", 10, VERSION, delivered('f')),
+    ];
+    let own = Stored {
+        run: "run-2",
+        finished_at_ms: 30,
+        arm: Arm::NoSkill,
+        delivered: DeliveredDigest::nothing(),
+        version: VERSION,
+        ran_on: "claude-sonnet-4-5",
+        suite: &suite,
+        cases: &["asks"],
+        trials: 1,
+    }
+    .arm()
+    .arm;
+    let cells = vec![
+        reused_cell(&current, "asks", 1),
+        reused_cell(&unknown, "asks", 1),
+    ];
+    let delivered = BTreeMap::from([(current.clone(), Some(delivered('e'))), (unknown, None)]);
+
+    let (record, from) =
+        with_reused_trials(reusing_run(cells, vec![own.clone()]), &stored, &delivered);
+
+    assert_eq!(record.reused, []);
+    assert_eq!(record.arms, [own]);
+    assert_eq!(from, BTreeMap::new());
+}

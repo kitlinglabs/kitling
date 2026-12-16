@@ -23,9 +23,12 @@ use domain::harness::HarnessId;
 use crate::eval_checks::{EvalRunStart, RunSubject, StoredResults};
 use crate::eval_estimate::CaseShape;
 use crate::eval_overview::EvalSkillCard;
-use crate::eval_records::{EvalTrialRecord, LatestEvalArm, TrialAddress};
+use crate::eval_records::{
+    EvalArmRecord, EvalRunRecord, EvalTrialRecord, LatestEvalArm, TrialAddress,
+};
 use crate::eval_run::{EvalCell, RunCells, TrialRecord};
 use crate::eval_statistics::RunOn;
+use domain::eval_run::EvalRunId;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RunContext {
@@ -388,6 +391,106 @@ fn planned_cells(
         }
     }
     planned
+}
+
+/// What a run ran on for one harness: its version, and the model and effort asked for.
+type RanOn<'run> = (&'run str, Option<&'run str>, Option<&'run EvalEffort>);
+
+/// Puts the trials a run reused back into its record, from the stored results they came from.
+///
+/// A run keeps only the trials it ran; each cell it reused (`record.reused`) is looked up in
+/// `stored`: the trial a run of the same harness, harness version, asked model and effort stored
+/// for that cell under the digest `delivered` names for the cell's arm, started no later than
+/// this run. A cell whose arm delivered nothing known, or whose trial is no longer stored, is
+/// left out. Returns the record with those trials, sorted by case and trial, and for each cell
+/// put back the run it came from.
+#[must_use]
+pub fn with_reused_trials(
+    mut record: EvalRunRecord,
+    stored: &[LatestEvalArm],
+    delivered: &BTreeMap<Arm, Option<DeliveredDigest>>,
+) -> (EvalRunRecord, BTreeMap<EvalCell, EvalRunId>) {
+    let mut reused_from = BTreeMap::new();
+    // A reused trial was stored under what the run ran on, per harness.
+    let ran_on: BTreeMap<HarnessId, RanOn<'_>> = record
+        .arms
+        .iter()
+        .map(|arm| {
+            (
+                arm.harness,
+                (
+                    arm.harness_version.as_str(),
+                    arm.asked_model.as_deref(),
+                    arm.asked_effort.as_ref(),
+                ),
+            )
+        })
+        .collect();
+    let mut found = Vec::new();
+    for cell in &record.reused {
+        let Some(Some(digest)) = delivered.get(&cell.arm) else {
+            continue;
+        };
+        let Some((stored_arm, trial)) = stored
+            .iter()
+            .filter(|stored| {
+                stored.started_at_ms <= record.started_at_ms
+                    && stored.arm.harness == cell.harness
+                    && &stored.arm.delivered_digest == digest
+                    && ran_on
+                        .get(&cell.harness)
+                        .is_none_or(|(version, asked, effort)| {
+                            stored.arm.harness_version == *version
+                                && stored.arm.asked_model.as_deref() == *asked
+                                && stored.arm.asked_effort.as_ref() == *effort
+                        })
+            })
+            .find_map(|stored| {
+                stored
+                    .arm
+                    .trials
+                    .iter()
+                    .find(|trial| trial.case_id == cell.case_id && trial.trial_no == cell.trial_no)
+                    .map(|trial| (stored, trial))
+            })
+        else {
+            continue;
+        };
+        found.push((cell.clone(), digest.clone(), stored_arm, trial.clone()));
+    }
+    let suite_digest = record.arms.first().map(|arm| arm.suite_digest.clone());
+    record.reused.clear();
+    for (cell, digest, stored_arm, trial) in found {
+        reused_from.insert(cell.clone(), stored_arm.run_id.clone());
+        if let Some(arm) = record
+            .arms
+            .iter_mut()
+            .find(|arm| arm.arm == cell.arm && arm.harness == cell.harness)
+        {
+            arm.trials.push(trial);
+        } else {
+            record.arms.push(EvalArmRecord {
+                arm: cell.arm.clone(),
+                harness: cell.harness,
+                model: stored_arm.arm.model.clone(),
+                asked_model: stored_arm.arm.asked_model.clone(),
+                asked_effort: stored_arm.arm.asked_effort.clone(),
+                harness_version: stored_arm.arm.harness_version.clone(),
+                suite_digest: suite_digest
+                    .clone()
+                    .unwrap_or_else(|| stored_arm.arm.suite_digest.clone()),
+                delivered_digest: digest,
+                trials: vec![trial],
+            });
+        }
+        record.reused.push(cell);
+    }
+    for arm in &mut record.arms {
+        arm.trials.sort_by(|left, right| {
+            (&left.case_id, left.trial_no).cmp(&(&right.case_id, right.trial_no))
+        });
+    }
+    (record, reused_from)
 }
 
 #[cfg(test)]
