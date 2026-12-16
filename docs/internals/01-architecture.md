@@ -65,7 +65,7 @@ flowchart TD
   engine --> domain
 ```
 
-`cargo xtask arch` enforces inward dependency rules across the workspace (ratcheted by [xtask/arch-allowlist.toml](../../xtask/arch-allowlist.toml)).
+`cargo xtask arch` enforces inward dependency rules across the workspace, and that production code does not name built-in harnesses outside a few files that do so by design (both ratcheted by [xtask/arch-allowlist.toml](../../xtask/arch-allowlist.toml)).
 
 ### Desktop four-layer rule
 

@@ -2,4 +2,158 @@
 # `cargo xtask arch`. This list may only shrink: fix a violation, then run
 # `cargo xtask arch --prune`. Never add an entry.
 
-violation = []
+[[violation]]
+rule = "harness-named-in-code"
+file = "apps/cli/src/eval.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "apps/cli/src/mcp_eval/mod.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "apps/desktop/src/infrastructure/agent_connections.rs"
+target = "a built-in HarnessId"
+count = 13
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-app/src/agent_setup.rs"
+target = "a built-in HarnessId"
+count = 24
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-app/src/eval_harnesses.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-features/src/routes/discover/discover_presenters.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-features/src/routes/evals/eval_setup.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-features/src/routes/resources/resource_presenters.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-features/src/routes/settings/harness_presenters.rs"
+target = "a built-in HarnessId"
+count = 3
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/desktop-features/src/verify/mount.rs"
+target = "a built-in HarnessId"
+count = 3
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/engine/src/delivery/plugin_provision.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/engine/src/delivery/target_application.rs"
+target = "a built-in HarnessId"
+count = 5
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/eval-runner/src/mcp.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/eval-runner/src/trial.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/folder_import.rs"
+target = "a built-in HarnessId"
+count = 2
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/marketplace/catalog.rs"
+target = "a built-in HarnessId"
+count = 5
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/plugins/claude.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/plugins/claude_cache.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/plugins/codex.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/plugins/cursor.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/plugins/unread.rs"
+target = "a built-in HarnessId"
+count = 8
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/harnesses/src/skill_placeholders.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/library-backend/src/recovery_inspection.rs"
+target = "a built-in HarnessId"
+count = 1
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/runtime/src/harness_cli.rs"
+target = "a built-in HarnessId"
+count = 18
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/runtime/src/preferences/eval_setup.rs"
+target = "a built-in HarnessId"
+count = 4
+
+[[violation]]
+rule = "harness-named-in-code"
+file = "crates/runtime/src/scheduling_properties.rs"
+target = "a built-in HarnessId"
+count = 1

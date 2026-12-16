@@ -1,7 +1,7 @@
 //! `cargo xtask arch`: checks that dependencies point inward, as the layer rules in
 //! `docs/internals/01-architecture.md` ("Crates and dependency direction") require.
 //!
-//! Two checks:
+//! Three checks:
 //!
 //! - Workspace crates: from `cargo metadata`, each core crate depends only on the workspace
 //!   crates its layer allows, and none depends on GPUI.
@@ -9,6 +9,9 @@
 //!   column (`crate::presentation` from `application/` is a violation, and so on). The
 //!   application layer may name `runtime`'s harness and storage value types, since `runtime`'s
 //!   API is typed with them.
+//! - Harness names: production code under `crates/*/src` and `apps/*/src` names no built-in
+//!   harness (`HarnessId::Codex`) outside [`HARNESS_NAMING_EXEMPT`]; what a harness does
+//!   belongs in its TOML spec.
 //!
 //! Known violations live in [`ALLOWLIST`] with a count each. The list is a ratchet: a new
 //! violation, or more of an allowlisted one, fails; so does an entry that overstates what is
@@ -137,6 +140,7 @@ pub fn run(options: &Options) -> Result<()> {
     let root = repo_root()?;
     let mut found = crate_violations(&cargo_metadata(&root)?)?;
     found.extend(desktop_violations(&root.join(DESKTOP_SRC))?);
+    found.extend(harness_naming(&root)?);
     let allowlist_path = root.join(ALLOWLIST);
     let allowed = load_allowlist(&allowlist_path)?;
     let report = compare(&found, &allowed);
@@ -306,6 +310,100 @@ fn crate_violations(metadata: &serde_json::Value) -> Result<BTreeMap<Key, usize>
     Ok(found)
 }
 
+/// The rule a production file breaks by naming a built-in harness (`HarnessId::Codex`): what a
+/// harness does belongs in its TOML spec (docs/internals/03-delivery-and-harnesses.md), so a new
+/// harness is a spec file, not code in many places.
+const HARNESS_NAMING_RULE: &str = "harness-named-in-code";
+const HARNESS_NAMING_TARGET: &str = "a built-in HarnessId";
+
+/// Files that name built-in harnesses by design, and why.
+const HARNESS_NAMING_EXEMPT: &[(&str, &str)] = &[
+    (
+        "crates/domain/src/delivery/harness.rs",
+        "defines the built-in harness ids",
+    ),
+    (
+        "crates/harnesses/src/spec/mod.rs",
+        "registers each built-in spec under its id",
+    ),
+    (
+        "crates/engine/src/delivery/harness_catalog.rs",
+        "a persisted bit per harness, which must never move",
+    ),
+    (
+        "crates/desktop-features/src/features/harness_icons.rs",
+        "each harness's icon is an asset",
+    ),
+];
+
+/// Built-in harness ids named in production code under `crates/*/src` and `apps/*/src`, per
+/// file, outside test files, test modules, and [`HARNESS_NAMING_EXEMPT`].
+fn harness_naming(root: &Path) -> Result<BTreeMap<Key, usize>> {
+    let variants: Vec<String> = domain::harness::HarnessId::BUILT_IN
+        .iter()
+        .map(|id| format!("HarnessId::{id:?}"))
+        .collect();
+    let mut files = Vec::new();
+    for parent in ["crates", "apps"] {
+        let parent = root.join(parent);
+        if !parent.is_dir() {
+            continue;
+        }
+        for entry in
+            fs::read_dir(&parent).with_context(|| format!("could not list {}", parent.display()))?
+        {
+            let src = entry?.path().join("src");
+            if src.is_dir() {
+                collect_rust_files(&src, &mut files)?;
+            }
+        }
+    }
+    files.sort();
+    let mut found = BTreeMap::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(root)
+            .context("source file outside the repository")?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if is_test_file(&relative)
+            || HARNESS_NAMING_EXEMPT
+                .iter()
+                .any(|(exempt, _)| *exempt == relative)
+        {
+            continue;
+        }
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("could not read {}", path.display()))?;
+        let production = strip_test_modules(&strip_comments(&text));
+        let count = variants
+            .iter()
+            .map(|variant| named(&production, variant))
+            .sum::<usize>();
+        if count > 0 {
+            let key = Key {
+                rule: HARNESS_NAMING_RULE.to_owned(),
+                file: relative,
+                target: HARNESS_NAMING_TARGET.to_owned(),
+            };
+            found.insert(key, count);
+        }
+    }
+    Ok(found)
+}
+
+/// How many times `code` names `path` as a whole path (`HarnessId::Pi`, not `HarnessId::Pin`).
+fn named(code: &str, path: &str) -> usize {
+    let bytes = code.as_bytes();
+    code.match_indices(path)
+        .filter(|(at, _)| {
+            let before = at.checked_sub(1).map(|before| bytes[before]);
+            let after = bytes.get(at + path.len()).copied();
+            !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+        })
+        .count()
+}
+
 fn desktop_violations(src: &Path) -> Result<BTreeMap<Key, usize>> {
     let mut files = Vec::new();
     collect_rust_files(src, &mut files)?;
@@ -409,29 +507,80 @@ fn strip_comments(text: &str) -> String {
     out
 }
 
+/// `code` without its inline test modules: a `mod … { … }` under a `#[cfg(…)]` whose predicate
+/// names `test` (`test`, `all(test, unix)`, `any(test, feature = "test-support")`).
 fn strip_test_modules(code: &str) -> String {
+    const CFG: &str = "#[cfg(";
     let mut out = String::with_capacity(code.len());
     let mut rest = code;
-    while let Some(at) = rest.find("#[cfg(test)]") {
+    while let Some(at) = rest.find(CFG) {
         out.push_str(&rest[..at]);
-        let after = &rest[at + "#[cfg(test)]".len()..];
+        let predicate_start = &rest[at + CFG.len()..];
+        let Some(close) = closing_paren(predicate_start) else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        let attribute_end = at + CFG.len() + close + ")]".len();
+        let attribute = &rest[at..attribute_end.min(rest.len())];
+        let after = &rest[attribute_end.min(rest.len())..];
         let item = after.trim_start();
-        let is_module = item.starts_with("mod ") || item.starts_with("pub(crate) mod ");
+        let is_module = item.starts_with("mod ")
+            || item.starts_with("pub mod ")
+            || item.starts_with("pub(crate) mod ");
         let open = item.find(['{', ';']);
         match open {
-            Some(open) if is_module && item.as_bytes()[open] == b'{' => {
+            Some(open)
+                if is_module
+                    && item.as_bytes()[open] == b'{'
+                    && names_test(&predicate_start[..close]) =>
+            {
                 let body = &item[open..];
                 let end = matching_brace(body).map_or(body.len(), |end| end + 1);
                 rest = &body[end..];
             }
             _ => {
-                out.push_str("#[cfg(test)]");
+                out.push_str(attribute);
                 rest = after;
             }
         }
     }
     out.push_str(rest);
     out
+}
+
+/// The index of the `)` closing a `cfg(` predicate that starts at `text`.
+fn closing_paren(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, character) in text.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(index),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a `cfg` predicate names `test` itself, not only inside a string such as
+/// `feature = "test-support"`.
+fn names_test(predicate: &str) -> bool {
+    let mut in_string = false;
+    let mut word = String::new();
+    for character in predicate.chars().chain([' ']) {
+        if character == '"' {
+            in_string = !in_string;
+            word.clear();
+        } else if !in_string && (character.is_ascii_alphanumeric() || character == '_') {
+            word.push(character);
+        } else {
+            if word == "test" {
+                return true;
+            }
+            word.clear();
+        }
+    }
+    false
 }
 
 fn matching_brace(text: &str) -> Option<usize> {
@@ -550,8 +699,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        Key, compare, crate_violations, desktop_violations, paths, pruned, strip_comments,
-        strip_test_modules,
+        HARNESS_NAMING_RULE, HARNESS_NAMING_TARGET, Key, compare, crate_violations,
+        desktop_violations, harness_naming, paths, pruned, strip_comments, strip_test_modules,
     };
 
     #[test]
@@ -576,6 +725,52 @@ mod tests {
         assert!(paths(&code).is_empty());
         let code = "fn a() {}\n#[cfg(test)]\nmod tests {\n    use crate::presentation::x;\n    fn b() { let _ = format!(\"{}\", 1); }\n}\nuse crate::presentation::y;";
         assert_eq!(paths(&strip_test_modules(code)), ["crate::presentation::y"]);
+    }
+
+    /// A test module under any `cfg` naming `test` is stripped; one gated only on a feature whose
+    /// name contains "test" is production code and stays.
+    #[test]
+    fn test_modules_under_compound_cfgs_are_ignored() {
+        let code = "#[cfg(all(test, unix))]\nmod tests { use crate::presentation::a; }\n\
+             #[cfg(any(test, feature = \"test-support\"))]\npub mod support { use crate::presentation::b; }\n\
+             #[cfg(feature = \"test-support\")]\nmod hooks { use crate::presentation::c; }\n";
+        assert_eq!(paths(&strip_test_modules(code)), ["crate::presentation::c"]);
+    }
+
+    /// A production file naming a built-in harness is counted per file; test files, test
+    /// modules, exempt files and longer names that only start the same are not.
+    #[test]
+    fn a_planted_harness_name_in_production_code_fails() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let src = temp.path().join("crates/runtime/src");
+        std::fs::create_dir_all(&src)?;
+        std::fs::write(
+            src.join("delivery.rs"),
+            "fn f(id: HarnessId) -> bool { id == HarnessId::Codex || id == HarnessId::Pi }\n\
+             const P: &str = \"HarnessId::Kiro\"; // HarnessId::Cline\n\
+             fn g() { let _ = HarnessId::Pin; }\n\
+             #[cfg(all(test, unix))]\nmod tests { fn t() { let _ = HarnessId::Codex; } }\n",
+        )?;
+        std::fs::write(src.join("delivery_tests.rs"), "let _ = HarnessId::Codex;\n")?;
+        let exempt = temp.path().join("crates/domain/src/delivery");
+        std::fs::create_dir_all(&exempt)?;
+        std::fs::write(
+            exempt.join("harness.rs"),
+            "Self::Codex; HarnessId::Codex;\n",
+        )?;
+
+        let found = harness_naming(temp.path())?;
+
+        let key = Key {
+            rule: HARNESS_NAMING_RULE.to_owned(),
+            file: "crates/runtime/src/delivery.rs".to_owned(),
+            target: HARNESS_NAMING_TARGET.to_owned(),
+        };
+        // The string literal still names it; only comments, tests and exempt files are skipped.
+        assert_eq!(found, BTreeMap::from([(key.clone(), 3)]));
+        let report = compare(&found, &BTreeMap::from([(key, 2)]));
+        assert_eq!(report.new.len(), 1, "one more than allowed fails");
+        Ok(())
     }
 
     #[test]
