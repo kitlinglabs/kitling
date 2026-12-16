@@ -88,12 +88,6 @@ count = 2
 
 [[violation]]
 rule = "harness-named-in-code"
-file = "crates/harnesses/src/marketplace/catalog.rs"
-target = "a built-in HarnessId"
-count = 5
-
-[[violation]]
-rule = "harness-named-in-code"
 file = "crates/harnesses/src/plugins/claude.rs"
 target = "a built-in HarnessId"
 count = 1
@@ -115,12 +109,6 @@ rule = "harness-named-in-code"
 file = "crates/harnesses/src/plugins/cursor.rs"
 target = "a built-in HarnessId"
 count = 1
-
-[[violation]]
-rule = "harness-named-in-code"
-file = "crates/harnesses/src/plugins/unread.rs"
-target = "a built-in HarnessId"
-count = 8
 
 [[violation]]
 rule = "harness-named-in-code"

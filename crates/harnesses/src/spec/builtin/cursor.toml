@@ -161,6 +161,8 @@ marketplace_clones = "plugins/marketplaces"
 kinds = ["skill"]
 user_settings = "settings.json"
 project_settings = [".claude/settings.json", ".claude/settings.local.json"]
+# Cursor resolves a bare plugin name at the repository root when no pluginRoot is named.
+catalog = { folder = ".cursor-plugin", file = "marketplace.json", bare_names_at_root = true }
 
 [detect]
 commands = ["cursor", "cursor-agent"]

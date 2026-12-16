@@ -819,13 +819,20 @@ fn a_plugin_per_folder_marketplace_reads_each_folder() -> Result<(), CatalogErro
 
 #[test]
 fn a_cursor_only_marketplace_is_read() -> Result<(), CatalogError> {
+    // A repository's first catalog in this order is the one read, in its harness's format.
+    let catalog = |folder, harness| CatalogFile {
+        folder,
+        file: "marketplace.json",
+        harness,
+    };
     assert_eq!(
-        CATALOG_FILES.last(),
-        Some(&(".cursor-plugin", "marketplace.json"))
+        catalog_files(),
+        [
+            catalog(".claude-plugin", HarnessId::ClaudeCode),
+            catalog(".agents/plugins", HarnessId::Codex),
+            catalog(".cursor-plugin", HarnessId::Cursor),
+        ]
     );
-    assert_eq!(catalog_harness(".cursor-plugin"), HarnessId::Cursor);
-    assert_eq!(catalog_harness(".claude-plugin"), HarnessId::ClaudeCode);
-    assert_eq!(catalog_harness(".agents/plugins"), HarnessId::Codex);
     assert!(HARNESS_PLUGIN_MANIFESTS.contains(&".cursor-plugin/plugin.json"));
 
     let bytes = br#"{"name": "cursor-team", "owner": {"name": "Team"},

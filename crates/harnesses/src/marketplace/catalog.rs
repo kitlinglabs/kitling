@@ -14,19 +14,34 @@ use engine::marketplace::{CatalogPlugin, MarketplaceCatalog, PluginSource, catal
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-pub const CATALOG_FILES: [(&str, &str); 3] = [
-    (".claude-plugin", "marketplace.json"),
-    (".agents/plugins", "marketplace.json"),
-    (".cursor-plugin", "marketplace.json"),
-];
+/// A marketplace catalog a repository may publish: its folder and file, relative to the
+/// repository root, and the harness whose format it is in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CatalogFile {
+    pub folder: &'static str,
+    pub file: &'static str,
+    pub harness: HarnessId,
+}
 
+/// Every catalog a repository may publish, from the harness specs' `[plugins] catalog`, in
+/// registry order: the first a repository holds is the one read.
 #[must_use]
-pub fn catalog_harness(folder: &str) -> HarnessId {
-    match folder {
-        ".claude-plugin" => HarnessId::ClaudeCode,
-        ".cursor-plugin" => HarnessId::Cursor,
-        _ => HarnessId::Codex,
-    }
+pub fn catalog_files() -> Vec<CatalogFile> {
+    crate::spec::registry::HarnessRegistry::current()
+        .harnesses()
+        .filter_map(|harness| {
+            let catalog = crate::spec::spec(harness)
+                .plugins
+                .as_ref()?
+                .catalog
+                .as_ref()?;
+            Some(CatalogFile {
+                folder: &catalog.folder,
+                file: &catalog.file,
+                harness,
+            })
+        })
+        .collect()
 }
 
 pub const MAX_CATALOG_PLUGINS: usize = 1_000;
@@ -34,19 +49,48 @@ pub const MAX_CATALOG_PLUGINS: usize = 1_000;
 /// Parses the catalog `bytes` of the marketplace repository `identity` (host and
 /// owner/repository, from its URL), flagging a name that claims what the repository is not.
 ///
-/// It reads the catalog in Claude Code's format; [`parse_catalog_for`] reads another harness's.
+/// It reads a catalog whose bare plugin names need a `metadata.pluginRoot`;
+/// [`parse_catalog_for`] reads a harness's own format.
 pub fn parse_catalog(bytes: &[u8], identity: &str) -> Result<MarketplaceCatalog, CatalogError> {
-    parse_catalog_for(bytes, identity, HarnessId::ClaudeCode)
+    parse_catalog_with(bytes, identity, BareNames::UnderPluginRoot)
 }
 
-/// Parses the catalog `bytes` in the format of `harness` ([`catalog_harness`]).
+/// Parses the catalog `bytes` in the format of `harness` ([`CatalogFile::harness`]).
 ///
-/// It reads as [`parse_catalog`] does, except that a Cursor catalog also takes a bare plugin
-/// name as a folder of the repository (under `metadata.pluginRoot` when it names one).
+/// It reads as [`parse_catalog`] does, except that a harness whose spec sets
+/// `bare_names_at_root` (Cursor) also takes a bare plugin name as a folder of the repository
+/// (under `metadata.pluginRoot` when it names one).
 pub fn parse_catalog_for(
     bytes: &[u8],
     identity: &str,
     harness: HarnessId,
+) -> Result<MarketplaceCatalog, CatalogError> {
+    let at_root = crate::spec::spec(harness)
+        .plugins
+        .as_ref()
+        .and_then(|plugins| plugins.catalog.as_ref())
+        .is_some_and(|catalog| catalog.bare_names_at_root);
+    let bare_names = if at_root {
+        BareNames::AtRoot
+    } else {
+        BareNames::UnderPluginRoot
+    };
+    parse_catalog_with(bytes, identity, bare_names)
+}
+
+/// Where a catalog's bare plugin name is a folder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BareNames {
+    /// Only under the catalog's `metadata.pluginRoot`.
+    UnderPluginRoot,
+    /// Under `metadata.pluginRoot`, or at the repository root when it names none.
+    AtRoot,
+}
+
+fn parse_catalog_with(
+    bytes: &[u8],
+    identity: &str,
+    bare_names: BareNames,
 ) -> Result<MarketplaceCatalog, CatalogError> {
     let value = parse_json(bytes)?;
     let plugins = value
@@ -57,8 +101,7 @@ pub fn parse_catalog_for(
         .pointer("/metadata/pluginRoot")
         .and_then(Value::as_str)
         .map(relative_path)
-        // Cursor resolves a bare name at the repository root when no pluginRoot is named.
-        .or_else(|| (harness == HarnessId::Cursor).then_some(Ok(None)));
+        .or_else(|| (bare_names == BareNames::AtRoot).then_some(Ok(None)));
     let raw_name = value
         .get("name")
         .and_then(Value::as_str)

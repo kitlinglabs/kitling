@@ -4042,7 +4042,11 @@ fn source_statuses_and_library_skills_read_without_the_writer_gate() -> TestResu
 fn catalog_reads(folders: &[String]) -> usize {
     folders
         .iter()
-        .filter(|folder| CATALOG_FILES.iter().any(|(catalog, _)| folder == catalog))
+        .filter(|folder| {
+            catalog_files()
+                .iter()
+                .any(|catalog| *folder == catalog.folder)
+        })
         .count()
 }
 

@@ -49,7 +49,7 @@ use crate::bundle_entries::{
     BundleLimits, EntryChecks, EntryDecision, EntryKind, EntryOptions, SkipReason,
 };
 use crate::inventory::HarnessEnvironment;
-use crate::marketplace::catalog::{CATALOG_FILES, catalog_harness, parse_catalog_for};
+use crate::marketplace::catalog::{CatalogFile, catalog_files, parse_catalog_for};
 use crate::marketplace::{CatalogError, MAX_CATALOG_BYTES};
 use crate::spec::{PluginsSpec, spec};
 use domain::{
@@ -300,7 +300,7 @@ pub fn team_plugins(project: &Path) -> Vec<TeamPlugin> {
 /// The catalog of the marketplace repository `identity`, read from a harness's local clone of it.
 ///
 /// The clone is Claude Code's `installLocation`, as [`PluginMember::marketplace_clone`] names it;
-/// the catalog is the first that a catalog folder holds ([`CATALOG_FILES`]), returned with that
+/// the catalog is the first that a catalog folder holds ([`catalog_files`]), returned with that
 /// format's harness.
 ///
 /// The file is read without following a link, only through real folders below `clone`, and
@@ -309,7 +309,12 @@ pub fn read_clone_catalog(
     clone: &Path,
     identity: &str,
 ) -> Result<(MarketplaceCatalog, HarnessId), CatalogError> {
-    for (folder, file) in CATALOG_FILES {
+    for CatalogFile {
+        folder,
+        file,
+        harness,
+    } in catalog_files()
+    {
         let path = clone.join(folder).join(file);
         crate::filesystem::confinement::validate_existing_ancestors(clone, &path)
             .map_err(|_| CatalogError::Invalid("its folder is a link".to_owned()))?;
@@ -322,7 +327,6 @@ pub fn read_clone_catalog(
                 }
                 Err(_) => return Err(CatalogError::Invalid("it could not be read".to_owned())),
             };
-        let harness = catalog_harness(folder);
         return Ok((parse_catalog_for(&bytes, identity, harness)?, harness));
     }
     Err(CatalogError::Missing)

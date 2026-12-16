@@ -31,7 +31,7 @@ use crate::filesystem::confinement::{
     safe_relative, validate_existing_ancestors, validate_root,
 };
 use crate::fingerprint::sha256;
-use crate::marketplace::catalog::{CATALOG_FILES, catalog_harness, parse_catalog_for};
+use crate::marketplace::catalog::{CatalogFile, catalog_files, parse_catalog_for};
 use crate::project_ownership::{Untracked, git_config, git_status};
 
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
@@ -155,10 +155,15 @@ impl PublishPlan {
 pub fn layout_of(root: &Path) -> Result<Layout> {
     validate_root(root)?;
     let mut catalogs = Vec::new();
-    for (folder, file) in CATALOG_FILES {
+    for CatalogFile {
+        folder,
+        file,
+        harness,
+    } in catalog_files()
+    {
         let relative = Path::new(folder).join(file);
         match read_json(root, &relative) {
-            Ok(Some(value)) => catalogs.push((folder, value)),
+            Ok(Some(value)) => catalogs.push((harness, value)),
             Ok(None) => {}
             Err(_) => {
                 return Ok(Layout::Unsupported(format!(
@@ -176,8 +181,8 @@ pub fn layout_of(root: &Path) -> Result<Layout> {
         });
     }
     let mut layouts = Vec::with_capacity(catalogs.len());
-    for (folder, value) in &catalogs {
-        layouts.push(catalog_layout(folder, value));
+    for (harness, value) in &catalogs {
+        layouts.push(catalog_layout(*harness, value));
     }
     let first = layouts.swap_remove(0);
     if let Some(other) = layouts.into_iter().find(|layout| *layout != first) {
@@ -190,13 +195,9 @@ pub fn layout_of(root: &Path) -> Result<Layout> {
     Ok(first)
 }
 
-fn catalog_layout(folder: &str, value: &Value) -> Layout {
+fn catalog_layout(harness: domain::harness::HarnessId, value: &Value) -> Layout {
     let unsupported = |reason: &str| Layout::Unsupported(reason.to_owned());
-    let Ok(catalog) = parse_catalog_for(
-        value.to_string().as_bytes(),
-        "local",
-        catalog_harness(folder),
-    ) else {
+    let Ok(catalog) = parse_catalog_for(value.to_string().as_bytes(), "local", harness) else {
         return unsupported("its catalog lists no plugins");
     };
     if catalog.unreadable > 0 {
@@ -398,7 +399,12 @@ fn catalog_entries(root: &Path, plugins: &Path, skill: &str) -> Result<Vec<Plann
     let folder = plugins.join(skill);
     let source = format!("./{}", folder.display());
     let mut records = Vec::new();
-    for (catalog_folder, file) in CATALOG_FILES {
+    for CatalogFile {
+        folder: catalog_folder,
+        file,
+        ..
+    } in catalog_files()
+    {
         let path = Path::new(catalog_folder).join(file);
         let Some(mut catalog) = read_json(root, &path)? else {
             continue;

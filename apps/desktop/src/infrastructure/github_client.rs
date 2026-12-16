@@ -41,14 +41,23 @@ const MANIFEST_ALIAS: &str = "manifest";
 
 /// The repository query Kitling sends, one page at a time. It asks which files make a
 /// repository worth suggesting, on its default branch: every marketplace catalog
-/// (`CATALOG_FILES`), every harness's plugin manifest (`HARNESS_PLUGIN_MANIFESTS`) and a
+/// (`catalog_files`), every harness's plugin manifest (`HARNESS_PLUGIN_MANIFESTS`) and a
 /// `skills` folder. Manifests are fetched only to leave a repository out: Kitling installs
 /// plugins through a marketplace, and a plugin manifest without one can't be added.
 fn repositories_query() -> String {
-    use harnesses::marketplace::{catalog::CATALOG_FILES, plugin::HARNESS_PLUGIN_MANIFESTS};
+    use harnesses::marketplace::{
+        catalog::{CatalogFile, catalog_files},
+        plugin::HARNESS_PLUGIN_MANIFESTS,
+    };
     use std::fmt::Write as _;
     let mut objects = String::new();
-    for (index, (folder, name)) in CATALOG_FILES.iter().enumerate() {
+    for (
+        index,
+        CatalogFile {
+            folder, file: name, ..
+        },
+    ) in catalog_files().into_iter().enumerate()
+    {
         let _ = writeln!(
             objects,
             r#"        {CATALOG_ALIAS}{index}: object(expression: "HEAD:{folder}/{name}") {{ __typename }}"#
@@ -591,9 +600,15 @@ mod tests {
 
     #[test]
     fn discovery_asks_about_every_file_the_add_pipeline_recognises() {
-        use harnesses::marketplace::{catalog::CATALOG_FILES, plugin::HARNESS_PLUGIN_MANIFESTS};
+        use harnesses::marketplace::{
+            catalog::{CatalogFile, catalog_files},
+            plugin::HARNESS_PLUGIN_MANIFESTS,
+        };
         let query = repositories_query();
-        for (folder, name) in CATALOG_FILES {
+        for CatalogFile {
+            folder, file: name, ..
+        } in catalog_files()
+        {
             let path = format!("HEAD:{folder}/{name}");
             assert!(
                 query.contains(&path),

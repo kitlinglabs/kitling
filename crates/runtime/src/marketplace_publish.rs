@@ -25,7 +25,7 @@ use engine::publication::{
 };
 use engine::read_models::{RevisionFile, RevisionFileContent};
 use engine::upstream::{UpstreamAnswer, UpstreamQuery};
-use harnesses::marketplace::catalog::CATALOG_FILES;
+use harnesses::marketplace::catalog::{CatalogFile, catalog_files};
 use harnesses::marketplace_publish::{
     Layout, PublishError, SkillFile, apply, can_make_marketplace, create_bundle, folder_digest,
     git_status_of, git_user_name, layout_of, origin_identity, plan_publish,
@@ -149,10 +149,12 @@ impl From<CommandFailure> for PublishFailure {
 
 /// Whether `root` has any of the three plugin catalogs, never read through a link.
 fn has_catalog(root: &Path) -> bool {
-    CATALOG_FILES.iter().any(|(folder, file)| {
-        std::fs::symlink_metadata(root.join(folder).join(file))
-            .is_ok_and(|metadata| metadata.is_file())
-    })
+    catalog_files()
+        .into_iter()
+        .any(|CatalogFile { folder, file, .. }| {
+            std::fs::symlink_metadata(root.join(folder).join(file))
+                .is_ok_and(|metadata| metadata.is_file())
+        })
 }
 
 fn folder_name(path: &Path) -> String {
