@@ -110,7 +110,7 @@ kitling (CLI / MCP process) → desktop socket when served, else in-process Libr
 
 ## Local and cloud invariants
 
-Only optional account sign-in (`kitling.app`) is built today. Personal sync ([personal-sync-plan.md](../personal-sync-plan.md)) and future organisation libraries ([vision.md](../../vision.md)) rely on invariants kept true now:
+Only optional account sign-in (`kitling.app`) is built today. Personal sync and future organisation libraries ([vision.md](../../vision.md)) rely on invariants kept true now:
 
 - **Desktop ships independently:** No release depends on a cloud service; the local Library works offline with neither git nor an account.
 - **Only the canonical library crosses the network:** Compilation into harness directories always stays local.

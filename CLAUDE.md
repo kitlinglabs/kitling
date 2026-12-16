@@ -65,15 +65,6 @@ gpui-kit.com, or upstream HEAD clones of Zed or GPUI Kit: they describe other ve
   control flow, or per-PR changelogs in prose, and do not commit new implementation plans or
   scratch notes (track work in GitHub Issues/Discussions).
 
-## Website (kitling.app)
-
-The website lives in the separate `cloud` repository (`kitlinglabs/cloud`), checked out beside
-this one at `../cloud`; the page is `apps/landing`. Read and follow that repository's own
-`AGENTS.md` when working there, and never describe its implementation in this public repository.
-
-- `bun run sync:kitling` copies the skills directory, the brand files in `public/` and the
-  harness marks from here. Change them here, never in the copies.
-
 ## Library database
 
 The schema is frozen at version 31 (2026-11-30, ahead of the first release): never change `crates/storage/src/library_store/schema.sql` in place. Every change edits `schema.sql`, bumps `DATABASE_SCHEMA_VERSION`, and adds one step to `MIGRATIONS` in `crates/storage/src/library_store/migrations.rs` (its module docs list the rules). A step starts from the previous version as it was frozen: version 31 is `crates/storage/tests/fixtures/schemas/v31.sql`, not an older build's `schema.sql`. Steps a Library has already run, `v31.sql`, and the Libraries in `crates/storage/tests/fixtures/libraries/` are never edited.

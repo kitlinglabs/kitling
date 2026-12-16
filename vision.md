@@ -73,5 +73,5 @@ When sharing back, **Share → Add to a marketplace** writes into your local git
 
 ## Roadmap
 
-- **Personal sync (planned):** Optional end-to-end encrypted sync of your revisions, follow list, pins, usage totals, and eval results across your own Macs ([personal-sync-plan.md](./docs/personal-sync-plan.md)). Every Mac keeps a full offline Library; desktop releases never depend on the service.
+- **Personal sync (planned):** Optional end-to-end encrypted sync of your revisions, follow list, pins, usage totals, and eval results across your own Macs. Every Mac keeps a full offline Library; desktop releases never depend on the service.
 - **Organisation library (later):** A Kitling-hosted or self-hosted control plane for organisations that need role-based approval, policy (required/blocked sources), revocation, audit trails, and optional cloud MCP delivery for headless/CI sessions—supporting bring-your-own-git, hosted, or self-hosted content storage identified by digest.
