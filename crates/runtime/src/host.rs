@@ -120,15 +120,18 @@ pub const TRANSCRIPTS_OFF: &str = "Agents can't read eval transcripts. The user 
     on in Kitling → Settings → Agents → Agents can read eval transcripts.";
 
 impl Access {
-    /// Classifies `request`. Unknown shapes are writes, so new operations fail closed. A
-    /// request is a trust grant exactly when the mutation it becomes is one
+    /// Classifies `request`. Every request is listed, so a new one cannot compile until it is
+    /// classified. A request is a trust grant exactly when the mutation it becomes is one
     /// (`LibraryMutation::is_trust_grant`), the one classification the engine also enforces.
     #[must_use]
     pub fn of(request: &Request) -> Self {
-        if let Some((operation, _)) = crate::upstream_access::SourceOperation::of(request) {
-            return operation.access();
-        }
         match request {
+            Request::SourceList { .. }
+            | Request::SourceStatus { .. }
+            | Request::SourcePropose { .. }
+            | Request::SourcePreview { .. }
+            | Request::SourceCheck { .. } => crate::upstream_access::SourceOperation::of(request)
+                .map_or(Self::Write, |(operation, _)| operation.access()),
             Request::Status
             | Request::ResourceList { .. }
             | Request::ResourceGet { .. }
@@ -155,24 +158,54 @@ impl Access {
                 Self::Spend
             }
             Request::EvalTrial { .. } => Self::ReadTranscript,
-            _ if grants_trust(request) => Self::Trust,
-            _ => Self::Write,
+            Request::Import { .. } | Request::FileApprove { .. } if grants_trust(request) => {
+                Self::Trust
+            }
+            Request::Import { .. }
+            | Request::FileApprove { .. }
+            | Request::ResourceCreate { .. }
+            | Request::ResourceUpdate { .. }
+            | Request::ResourcePublish { .. }
+            | Request::ResourceDelete { .. }
+            | Request::ResourceTurnOff { .. }
+            | Request::ResourceTurnOn { .. }
+            | Request::ResourcePropose { .. }
+            | Request::InstallApply { .. }
+            | Request::InstallApplyPlan { .. }
+            | Request::Uninstall { .. }
+            | Request::PromptCreate { .. }
+            | Request::PromptUpdate { .. }
+            | Request::PromptDelete { .. }
+            | Request::PromptPropose { .. }
+            | Request::ContextCreate { .. }
+            | Request::ContextUpdate { .. }
+            | Request::ContextDelete { .. }
+            | Request::ContextDocumentCreate { .. }
+            | Request::ContextDocumentUpdate { .. }
+            | Request::ContextDocumentDelete { .. }
+            | Request::ContextSave { .. }
+            | Request::ContextPropose { .. }
+            | Request::ProposalDismiss { .. }
+            | Request::ContextFileAdd { .. }
+            | Request::ContextFileRemove { .. }
+            | Request::ContextFileRefresh { .. }
+            | Request::ProjectAdd { .. }
+            | Request::LibraryExport { .. }
+            | Request::LibraryImport { .. }
+            | Request::InstallPreview { .. }
+            | Request::EvalSuiteSave { .. } => Self::Write,
         }
     }
 }
 
+/// Whether an `Import` or `FileApprove` becomes a trust grant.
 fn grants_trust(request: &Request) -> bool {
     let context = EngineContext {
         generation: engine::ids::Generation::default(),
         now: String::new(),
         now_ms: 0,
     };
-    // Only the requests that can become trust grants are converted, so no other request is
-    // copied for classification.
     matches!(
-        request,
-        Request::Import { .. } | Request::FileApprove { .. }
-    ) && matches!(
         request.clone().into_engine(&context),
         Ok(EngineRequest::Command(command)) if matches!(
             *command,

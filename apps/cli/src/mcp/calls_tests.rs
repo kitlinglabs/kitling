@@ -12,9 +12,11 @@ use domain::{
 use protocol::{
     install_target::TargetQuery,
     request::{ContextSaveFields, Request},
+    request_op::{Exposure, RequestOp},
     response::{ErrorBody, ErrorCode, Response},
 };
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// Keeps every request and answers each with the same item, whose kind is `holds`.
 struct Recorder {
@@ -453,6 +455,136 @@ fn each_tool_sends_only_library_requests() {
             .collect::<Vec<_>>();
         assert_eq!(operations, expected, "{tool} {asked}");
     }
+}
+
+/// Answers each request with the data the tool needs to carry on to its next request: a context
+/// with one note, and an install plan to apply.
+struct Answering {
+    sent: BTreeSet<RequestOp>,
+}
+
+impl Library for Answering {
+    fn request(&mut self, request: Request) -> Response {
+        self.sent.insert(request.op());
+        let data = match request.op() {
+            RequestOp::ContextGet => json!({
+                "id": "context-1",
+                "slug": "keeper",
+                "tokens": 1,
+                "documents": [{ "id": "note-1", "relative_path": "notes/a.md" }],
+            }),
+            RequestOp::InstallApply => json!({
+                "change_count": 0,
+                "plan": {
+                    "id": "plan-1",
+                    "resourceId": "resource-1",
+                    "targetId": "codex:user:home",
+                    "targetLabel": "Codex",
+                    "harness": "codex",
+                    "compatibility": "exact",
+                    "compatibilityNote": "",
+                    "expectedTargetFingerprint": "fingerprint",
+                    "changes": [],
+                },
+            }),
+            _ => json!({ "resource_id": "resource-1", "slug": "keeper" }),
+        };
+        Response::success(data, Some("etag-1".to_owned()))
+    }
+}
+
+/// The tools send exactly the ops exposed to MCP (`Exposure::Mcp`): an op exposed to MCP
+/// without a tool, or a tool sending an op not exposed to MCP, fails here.
+#[test]
+fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
+    let skill = |fields: Value| {
+        let mut item = arguments(json!({ "kind": "skill", "slug_or_id": "keeper" }));
+        item.extend(arguments(fields));
+        Value::Object(item)
+    };
+    let calls = [
+        ("status", json!({})),
+        ("search", json!({})),
+        ("get", skill(json!({}))),
+        ("get", json!({ "kind": "prompt", "slug_or_id": "keeper" })),
+        ("get", json!({ "kind": "context", "slug_or_id": "keeper" })),
+        (
+            "get",
+            json!({ "kind": "context", "slug_or_id": "keeper", "render": true }),
+        ),
+        (
+            "save",
+            json!({ "kind": "skill", "name": "K", "content": "x" }),
+        ),
+        ("save", skill(json!({ "if_match": "etag-1", "name": "K" }))),
+        ("save", skill(json!({ "off": true }))),
+        ("save", skill(json!({ "off": false }))),
+        (
+            "save",
+            json!({ "kind": "skill", "from_path": "/skills/k/SKILL.md" }),
+        ),
+        (
+            "save",
+            json!({ "kind": "prompt", "name": "P", "content": "x" }),
+        ),
+        (
+            "save",
+            json!({ "kind": "prompt", "slug_or_id": "keeper", "if_match": "etag-1", "name": "P" }),
+        ),
+        ("save", json!({ "kind": "context", "title": "C" })),
+        (
+            "publish",
+            skill(json!({ "revision_id": "r", "if_match": "etag-1" })),
+        ),
+        ("delete", skill(json!({ "if_match": "etag-1" }))),
+        (
+            "delete",
+            json!({ "kind": "prompt", "slug_or_id": "keeper", "if_match": "etag-1" }),
+        ),
+        (
+            "delete",
+            json!({ "kind": "context", "slug_or_id": "keeper", "if_match": "etag-1" }),
+        ),
+        ("install", skill(json!({}))),
+        ("project_add", json!({ "name": "P", "path": "/p" })),
+        ("eval_run", json!({ "slug_or_id": "keeper" })),
+        (
+            "eval_run",
+            json!({ "slug_or_id": "keeper", "dry_run": true }),
+        ),
+        ("eval_status", json!({ "run_id": "r" })),
+        ("eval_cancel", json!({ "run_id": "r" })),
+        ("eval_results", json!({ "run_id": "r" })),
+        ("eval_trial", json!({ "run_id": "r", "trial_id": "t" })),
+        ("eval_suite_get", json!({ "slug_or_id": "keeper" })),
+        (
+            "eval_suite_save",
+            json!({ "slug_or_id": "keeper", "if_match": "etag-1" }),
+        ),
+        ("eval_cases_draft", json!({ "slug_or_id": "keeper" })),
+    ];
+    let called: BTreeSet<&str> = calls.iter().map(|(tool, _)| *tool).collect();
+    let offered_tools: BTreeSet<&str> = TOOLS
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(called, offered_tools, "every tool is called");
+
+    let mut library = Answering {
+        sent: BTreeSet::new(),
+    };
+    for (tool, asked) in calls {
+        let shown = asked.to_string();
+        if let Err(failure) = call(tool, &arguments(asked), &mut library, None) {
+            panic!("{tool} {shown} failed: {:?}", failure.response.error);
+        }
+    }
+    let offered: BTreeSet<RequestOp> = RequestOp::ALL
+        .iter()
+        .copied()
+        .filter(|operation| operation.exposure() == Exposure::Mcp)
+        .collect();
+    assert_eq!(library.sent, offered);
 }
 
 #[test]
