@@ -375,7 +375,6 @@ fn a_fence_refuses_a_sandbox_holding_the_real_home() {
 
 /// A Library folder with its database, files and a link, plus a database and a lock at the top
 /// and deeper down, as a person's Library can hold after an upgrade's backup.
-#[cfg(feature = "test-support")]
 fn library_folder(root: &Path) -> PathBuf {
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap_or_else(|error| panic!("{error}"));
@@ -400,7 +399,6 @@ fn library_folder(root: &Path) -> PathBuf {
 
 /// A copy takes the Library's files and links, but no database or lock at any depth: those
 /// are consistent only through the backup, and name paths the copy has to rewrite.
-#[cfg(feature = "test-support")]
 #[test]
 fn a_library_copy_takes_files_and_links_but_no_database_or_lock() {
     let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -445,7 +443,6 @@ fn a_library_copy_takes_files_and_links_but_no_database_or_lock() {
 }
 
 /// A copy never lands on something already there, or through a link someone placed on the way.
-#[cfg(feature = "test-support")]
 #[test]
 fn a_clone_refuses_to_write_over_a_path_or_through_a_link() {
     let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -479,7 +476,6 @@ fn a_clone_refuses_to_write_over_a_path_or_through_a_link() {
 }
 
 /// Where the volume makes no clones, the byte copy keeps links as links, never following one.
-#[cfg(feature = "test-support")]
 #[test]
 fn the_byte_copy_keeps_links_as_links() {
     let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));

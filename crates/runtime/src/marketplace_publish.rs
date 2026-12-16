@@ -147,7 +147,7 @@ impl From<CommandFailure> for PublishFailure {
     }
 }
 
-/// Whether `root` has any of the three plugin catalogs, never read through a link.
+/// Whether `root` has any plugin catalog in [`catalog_files`], never read through a link.
 fn has_catalog(root: &Path) -> bool {
     catalog_files()
         .into_iter()

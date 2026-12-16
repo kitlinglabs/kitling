@@ -16,7 +16,7 @@ pub const SERVER_NAME: &str = "kitling";
 pub const CLI: &str = "kitling";
 const SERVER_PLACEHOLDER: &str = "{server}";
 const CLI_PLACEHOLDER: &str = "{cli}";
-const HARNESS_PLACEHOLDER: &str = "{harness}";
+pub(crate) const HARNESS_PLACEHOLDER: &str = "{harness}";
 /// The placeholders `mcp_client.connect.args` may hold.
 pub const CONNECT_PLACEHOLDERS: [&str; 3] =
     [SERVER_PLACEHOLDER, CLI_PLACEHOLDER, HARNESS_PLACEHOLDER];
@@ -78,11 +78,6 @@ impl McpSettingsSpec {
             .unwrap_or_default()
     }
 }
-
-/// The placeholders `mcp_client.connect.args` may hold.
-pub const MCP_CONNECT_PLACEHOLDERS: [&str; 3] = ["server", "cli", "harness"];
-/// The placeholder `mcp_client.prompt_command` holds for the prompt's name.
-pub const MCP_PROMPT: &str = "{prompt}";
 
 /// How a harness's MCP settings file lists its servers.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]

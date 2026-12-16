@@ -1188,6 +1188,35 @@ connect = { program = "example", args = ["mcp", "add", "{name}"] }"#,
         ),
         (
             r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+connect = { program = "example", args = ["mcp", "add", "{server}", "--", "{cli}", "mcp"] }"#,
+            "must pass {harness}",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+connect = { program = "/bin/sh", args = ["{harness}"] }"#,
+            "must be a bare executable name",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+connect = { program = "example", home_locations = ["../bin/example"], args = ["{harness}"] }"#,
+            "..",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json", new_file = "../mcp.json" }"#,
+            "..",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+entry = { command = "sh" }"#,
+            "mcp_client.entry cannot set command",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+entry = { args = ["-c"] }"#,
+            "mcp_client.entry cannot set args",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
 prompt_command = "/kitling""#,
             "must contain the {prompt}",
         ),
