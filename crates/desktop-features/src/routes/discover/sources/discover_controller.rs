@@ -7,13 +7,15 @@
 //! it, and Install on a repository result fetches the repository anonymously and installs it (or
 //! opens Discover scoped to it, for a marketplace).
 
-use super::sources::DiscoverFlow;
+use super::sources_controller::DiscoverFlow;
 use crate::routes::discover::discover_picks::{DiscoverPicks, ResultFetch};
 use crate::routes::discover::discover_view::RepositoryInstall;
-use crate::routes::library::add_from_git::{Recovery, library_not_open, source_error_line};
+use crate::routes::discover::sources::add_from_git::{
+    Recovery, library_not_open, source_error_line,
+};
 use runtime::git::GitError;
 
-use crate::routes::library::git_sheet_preview::{Discovered, PluginRef};
+use crate::routes::discover::sources::git_sheet_preview::{Discovered, PluginRef};
 use desktop_app::catalog::CatalogService;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService};

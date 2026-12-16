@@ -5,7 +5,7 @@ use domain::identifiers::UpstreamSourceId;
 use engine::upstream::UpstreamSourceStatus;
 use gpui::{App, SystemNotification};
 
-use crate::routes::library::source_presenters;
+use crate::routes::discover::sources::source_presenters;
 use desktop_app::supervisor::sources::{SourceNotice, SourceNotifier};
 
 pub fn install(cx: &mut App) {

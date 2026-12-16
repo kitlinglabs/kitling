@@ -5,7 +5,6 @@
 //! ⌘Return (named in the Copy button's tooltip). A bare Return reaches the dialog's confirm handler, which does nothing; Escape
 //! cancels.
 
-use super::add_from_git_view::on_controller;
 use super::library_session_controller::LibrarySessionController;
 use super::project_trust::{ProjectTrustPhase, ProjectTrustSheet, can_trust};
 use super::project_trust_presenters::{
@@ -17,6 +16,7 @@ use super::project_trust_presenters::{
     trust_project_unreadable,
 };
 use crate::actions::ConfirmProjectTrust;
+use crate::routes::discover::sources::add_from_git_view::on_controller;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::muted_line;

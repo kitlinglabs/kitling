@@ -3,7 +3,7 @@
 
 use super::plain_refusal;
 use super::{GitInstall, plugin_address, upstream_read};
-use crate::routes::library::git_sheet_preview::PluginRef;
+use crate::routes::discover::sources::git_sheet_preview::PluginRef;
 use crate::test_harness::TempLibrary;
 use domain::upstream::{
     CommitId, ProposedSource, UpstreamFile, UpstreamName, UpstreamSnapshot, UpstreamSourceKind,
@@ -988,7 +988,7 @@ mod asking {
             );
             assert_eq!(
                 label_of("restore-resume-updates", cx).as_deref(),
-                Some(crate::routes::library::source_presenters::RESUME_UPDATES)
+                Some(crate::routes::discover::sources::source_presenters::RESUME_UPDATES)
             );
             Ok(())
         })());

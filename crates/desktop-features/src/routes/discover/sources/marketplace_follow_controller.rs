@@ -2,7 +2,7 @@
 //! whether the marketplace shown is followed and which of its plugins are new, records them as
 //! seen, and follows or unfollows it. Nothing is installed.
 
-use super::sources::DiscoverFlow;
+use super::sources_controller::DiscoverFlow;
 use crate::routes::discover::discover_picks::{DiscoverPicks, MarketplaceFollow};
 use desktop_app::supervisor::ApplicationSupervisor;
 use engine::marketplace_follow::{MarketplaceFollowWrite, marketplace_key};

@@ -7,10 +7,10 @@ use crate::features::github_connection::{
     Place, code_chip, github_line, perform,
 };
 use crate::routes::discover::install::one_click_install::UndoReplace;
-use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::library::library_session_controller::setup_sources::{
+use crate::routes::discover::sources::setup_sources_controller::{
     SetupInstallDone, SetupSourceRead,
 };
+use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::setup::setup_sources::{
     Adding, FIELD_ERROR, FIELD_LABEL, FIELD_PLACEHOLDER, ORGANIZATION_ROWS, PRIVATE_NOTE,
     RowAction, RowGroups, SUGGESTED_HEADING, SUGGESTED_REASON, SourceOrigin, SourceRow,

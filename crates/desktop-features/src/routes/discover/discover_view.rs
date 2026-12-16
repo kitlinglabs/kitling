@@ -53,12 +53,12 @@ use crate::debounce::Debounced;
 use crate::features::collection_route::search_field;
 use crate::features::retry::refresh_failed;
 use crate::routes::discover::install::install_sheet_presenters::INSTALL_BUSY;
-use crate::routes::library::git_sheet_preview::PluginRef;
+use crate::routes::discover::sources::git_sheet_preview::PluginRef;
 use desktop_ui::primitives::feedback::busy_indicator;
 
 pub(super) const OFFLINE_DETAIL: &str =
     "Offline. Showing the list Kitling last saw; installing waits for a connection.";
-use crate::routes::library::sources_state::{SourcesState, follows_plugin};
+use crate::routes::discover::sources::sources_state::{SourcesState, follows_plugin};
 use desktop_ui::primitives::button::{
     ButtonRole, GITHUB_ICON_PATH, REFRESH_ICON_PATH, button as app_button, icon_button,
 };

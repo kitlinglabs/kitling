@@ -6,17 +6,19 @@
 
 use crate::busy_backoff::BusyRetry;
 use crate::routes::discover::discover_picks::DiscoverPicks;
-use crate::routes::library::add_from_git::{
+use crate::routes::discover::sources::add_from_git::{
     ADD_TITLE, AddFromGitSheet, Begun, FetchToken, ProposedRequest, REQUEST_TITLE, host,
     library_not_open,
 };
-use crate::routes::library::add_from_git_view::{AddFromGitFooter, AddFromGitView};
-use crate::routes::library::git_sheet_preview::{Discovered, SourceRequestRef};
+use crate::routes::discover::sources::add_from_git_view::{AddFromGitFooter, AddFromGitView};
+use crate::routes::discover::sources::git_sheet_preview::{Discovered, SourceRequestRef};
+use crate::routes::discover::sources::source_folder::{SourceFolderSheet, SourceTarget};
+use crate::routes::discover::sources::source_folder_view::{SourceFolderFooter, SourceFolderView};
+use crate::routes::discover::sources::source_presenters::{
+    CHANGE_SOURCE_FOLDER, STOP_UPDATES, list_name,
+};
+use crate::routes::discover::sources::sources_state::{SourceActionFailure, SourcesState};
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::source_folder::{SourceFolderSheet, SourceTarget};
-use crate::routes::library::source_folder_view::{SourceFolderFooter, SourceFolderView};
-use crate::routes::library::source_presenters::{CHANGE_SOURCE_FOLDER, STOP_UPDATES, list_name};
-use crate::routes::library::sources_state::{SourceActionFailure, SourcesState};
 use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resources::resource_route::delete::SourceMemberTarget;
 use crate::routes::settings::sources_settings::{
@@ -48,17 +50,17 @@ const PROGRESS_POLL: Duration = Duration::from_millis(250);
 /// sources step. Installs go to the [`InstallFlow`](crate::routes::discover::install::install_controller::InstallFlow); the open
 /// Library is read through its [`LibraryLink`].
 pub(crate) struct DiscoverFlow {
-    pub(super) link: LibraryLink,
-    pub(super) library_route: Entity<LibraryRoute>,
-    pub(super) install: Entity<crate::routes::discover::install::install_controller::InstallFlow>,
+    pub(crate) link: LibraryLink,
+    pub(crate) library_route: Entity<LibraryRoute>,
+    pub(crate) install: Entity<crate::routes::discover::install::install_controller::InstallFlow>,
     /// The window's Library data folder, set again when the window switches Library.
-    pub(super) data_root: Option<std::path::PathBuf>,
-    pub(super) sources: Entity<SourcesState>,
-    pub(super) discover_picks: Entity<DiscoverPicks>,
-    pub(super) add_from_git: LazySheet<AddFromGitSheet>,
-    pub(super) add_from_git_view: Option<Entity<AddFromGitView>>,
-    pub(super) source_folder: LazySheet<SourceFolderSheet>,
-    pub(super) sources_busy_retry: BusyRetry,
+    pub(crate) data_root: Option<std::path::PathBuf>,
+    pub(crate) sources: Entity<SourcesState>,
+    pub(crate) discover_picks: Entity<DiscoverPicks>,
+    pub(crate) add_from_git: LazySheet<AddFromGitSheet>,
+    pub(crate) add_from_git_view: Option<Entity<AddFromGitView>>,
+    pub(crate) source_folder: LazySheet<SourceFolderSheet>,
+    pub(crate) sources_busy_retry: BusyRetry,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -112,7 +114,7 @@ impl DiscoverFlow {
 }
 
 impl DiscoverFlow {
-    pub(super) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
+    pub(crate) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources_busy_retry.reset();
         self.sources.update(cx, SourcesState::reset);
         if let Some(handle) = self.link.request_handle(cx) {
@@ -141,7 +143,7 @@ impl DiscoverFlow {
         }
     }
 
-    pub(super) fn show_sources(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_sources(&mut self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) = self
             .link
             .query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources, cx)
@@ -166,7 +168,7 @@ impl DiscoverFlow {
             .update(cx, |sources, cx| sources.show(observed, cx));
     }
 
-    pub(super) fn show_library_skills(&self, cx: &mut Context<Self>) {
+    pub(crate) fn show_library_skills(&self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) = self
             .link
             .query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills, cx)
@@ -1284,7 +1286,7 @@ impl DiscoverFlow {
         source_id: &domain::identifiers::UpstreamSourceId,
         cx: &mut Context<Self>,
     ) {
-        use crate::routes::library::sources_state::SourceActionFailure;
+        use crate::routes::discover::sources::sources_state::SourceActionFailure;
         let Some(paths) = self.new_members_of(source_id, cx) else {
             return;
         };
@@ -1329,7 +1331,7 @@ impl DiscoverFlow {
         source_id: &domain::identifiers::UpstreamSourceId,
         cx: &mut Context<Self>,
     ) {
-        use crate::routes::library::sources_state::SourceActionFailure;
+        use crate::routes::discover::sources::sources_state::SourceActionFailure;
         let Some(paths) = self.new_members_of(source_id, cx) else {
             return;
         };

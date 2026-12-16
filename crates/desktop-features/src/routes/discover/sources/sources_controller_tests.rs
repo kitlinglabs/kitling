@@ -1,5 +1,5 @@
-use crate::routes::library::source_folder::FolderPhase;
-use crate::routes::library::source_folder::SourceTarget;
+use crate::routes::discover::sources::source_folder::FolderPhase;
+use crate::routes::discover::sources::source_folder::SourceTarget;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, dialog_layers, open_library, settle_library};
 use domain::identifiers::ResourceId;
@@ -146,7 +146,7 @@ fn a_check_running_at_a_reopen_keeps_running_and_its_answer_applies(cx: &mut gpu
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
-    let sources = view.read_with(cx, |view, cx| view.library.read(cx).sources.clone());
+    let sources = view.read_with(cx, |view, cx| view.library.read(cx).sources().clone());
     // A check in flight whose answer has not come.
     let run = sources.update(cx, |sources, cx| {
         sources
@@ -218,7 +218,7 @@ fn a_quick_check_of_every_source_leaves_no_count_in_the_file_menu(cx: &mut gpui:
 
     assert!(
         !view.read_with(cx, |view, cx| {
-            view.library.read(cx).sources.read(cx).is_checking_all()
+            view.library.read(cx).sources().read(cx).is_checking_all()
         }),
         "the second check did not end"
     );
@@ -419,7 +419,7 @@ fn window_source(
     cx: &VisualTestContext,
 ) -> engine::upstream::UpstreamSourceStatus {
     view.read_with(cx, |view, cx| {
-        match view.library.read(cx).sources.read(cx).statuses() {
+        match view.library.read(cx).sources().read(cx).statuses() {
             [source] => source.clone(),
             other => panic!("the window lists {} sources, not one", other.len()),
         }

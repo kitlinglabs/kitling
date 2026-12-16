@@ -5,7 +5,7 @@ use super::super::discover_search::ResultFilter;
 use super::super::discover_search::tests::{release_marketplace, repository};
 use super::super::discover_view::tests::{description_of, focus, focused, label_of, redraw, view};
 use super::*;
-use crate::routes::library::sources_state::tests::status;
+use crate::routes::discover::sources::sources_state::tests::status;
 use domain::catalog::CatalogCategory;
 use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
 use gpui_component::input::InputEvent;

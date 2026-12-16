@@ -450,7 +450,7 @@ fn a_switch_closes_every_sheet_it_ends(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::TestAppContext) {
-    use crate::routes::library::source_folder::SourceTarget;
+    use crate::routes::discover::sources::source_folder::SourceTarget;
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let next = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (_library, _root, view, cx) = ready_trust(cx);

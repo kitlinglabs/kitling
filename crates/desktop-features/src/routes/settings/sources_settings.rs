@@ -19,19 +19,19 @@ use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::features::settings_layout::settings_group;
 use crate::routes::discover::install::harness_plugins::HarnessPlugins;
-use crate::routes::library::add_from_git::ADD_TITLE;
-use crate::routes::library::library_projection::kind_index;
-use crate::routes::library::library_route::SourceFilter;
-use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::library::library_session_controller::sources::DiscoverFlow;
-use crate::routes::library::source_presenters::{
+use crate::routes::discover::sources::add_from_git::ADD_TITLE;
+use crate::routes::discover::sources::source_presenters::{
     CHECK_NOW, OPENING_MARKETPLACE, PAUSE_UPDATES, RESUME_UPDATES, SourceAction, SourceLine,
     checked_ago, list_name, source_line,
 };
-use crate::routes::library::source_presenters::{CHECKING, COULDNT_CHECK};
-use crate::routes::library::sources_state::{
+use crate::routes::discover::sources::source_presenters::{CHECKING, COULDNT_CHECK};
+use crate::routes::discover::sources::sources_controller::DiscoverFlow;
+use crate::routes::discover::sources::sources_state::{
     SourceActionFailure, SourcesLoad, SourcesState, listed_in_settings,
 };
+use crate::routes::library::library_projection::kind_index;
+use crate::routes::library::library_route::SourceFilter;
+use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resources::resource_route::ResourceRoute;
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
@@ -513,7 +513,7 @@ impl SourcesSettingsView {
         line_status: &str,
         busy: bool,
     ) -> gpui::AnyElement {
-        use crate::routes::library::source_presenters::new_members_action_label;
+        use crate::routes::discover::sources::source_presenters::new_members_action_label;
         let button = |action: SourceAction, role: ButtonRole, position: usize| {
             let source_id = status.source.id.clone();
             let library = self.library.clone();
@@ -1060,8 +1060,8 @@ mod tests {
     #[test]
     fn a_moved_plugin_opens_its_marketplace_from_the_row() {
         use super::*;
-        use crate::routes::library::source_presenters::OPEN_MARKETPLACE;
-        use crate::routes::library::sources_state::SourceCondition;
+        use crate::routes::discover::sources::source_presenters::OPEN_MARKETPLACE;
+        use crate::routes::discover::sources::sources_state::SourceCondition;
         use domain::upstream::{ProposedSource, UpstreamName, UpstreamSourceKind};
         let source = |url: &str| {
             ProposedSource::parse(url, None, None).unwrap_or_else(|error| panic!("{error}"))
@@ -1136,7 +1136,7 @@ mod tests {
     #[gpui::test]
     fn an_unavailable_source_has_try_again_on_its_row(cx: &mut gpui::TestAppContext) {
         use super::*;
-        use crate::routes::library::sources_state::tests::{check, status};
+        use crate::routes::discover::sources::sources_state::tests::{check, status};
         cx.update(gpui_component::init);
         let (view, cx) = cx.add_window_view(|window, cx| {
             let library = LibrarySessionController::unattached(window, cx);
@@ -1169,7 +1169,7 @@ mod tests {
     #[gpui::test]
     fn a_rows_count_opens_its_members_in_the_library(cx: &mut gpui::TestAppContext) {
         use super::*;
-        use crate::routes::library::sources_state::tests::status;
+        use crate::routes::discover::sources::sources_state::tests::status;
         cx.update(gpui_component::init);
         let (view, cx) = cx.add_window_view(|window, cx| {
             let library = LibrarySessionController::unattached(window, cx);
@@ -1217,7 +1217,7 @@ mod tests {
     #[test]
     fn an_up_to_date_row_shows_only_its_name() {
         use super::*;
-        use crate::routes::library::sources_state::SourceCondition;
+        use crate::routes::discover::sources::sources_state::SourceCondition;
         use domain::upstream::{ProposedSource, UpstreamName, UpstreamSourceKind};
         let source = |url: &str| {
             ProposedSource::parse(url, None, None).unwrap_or_else(|error| panic!("{error}"))

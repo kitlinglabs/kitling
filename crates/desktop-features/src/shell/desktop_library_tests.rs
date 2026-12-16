@@ -1678,7 +1678,7 @@ fn use_this_version_on_a_following_skill_offers_resume_updates(cx: &mut gpui::Te
         click_control("use-this-version", cx);
         assert_eq!(
             rendered_label("restore-resume-updates", cx),
-            crate::routes::library::source_presenters::RESUME_UPDATES
+            crate::routes::discover::sources::source_presenters::RESUME_UPDATES
         );
         assert!(!rendered("restore-undo", cx));
         Ok(())
@@ -1691,7 +1691,7 @@ fn follow_a_source(
     updates: engine::upstream::FollowState,
     cx: &mut VisualTestContext,
 ) {
-    let mut status = crate::routes::library::sources_state::tests::status(None);
+    let mut status = crate::routes::discover::sources::sources_state::tests::status(None);
     status.members[0].resource_id = resource_id.clone();
     status.members[0].updates = updates;
     status.source.members[0].resource_id = resource_id.clone();
@@ -1724,7 +1724,7 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
         );
         assert_eq!(
             rendered_label("resource-follow-banner-resume", cx),
-            crate::routes::library::source_presenters::RESUME_UPDATES
+            crate::routes::discover::sources::source_presenters::RESUME_UPDATES
         );
         assert!(!rendered("resource-follow-banner-use-update", cx));
         assert_eq!(
@@ -1797,15 +1797,14 @@ fn a_waiting_update_offers_use_update(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn an_update_the_banner_offers_is_not_repeated_on_the_source_line(cx: &mut gpui::TestAppContext) {
-    use crate::routes::library::sources_state::tests::{check as checked, pin};
+    use crate::routes::discover::sources::sources_state::tests::{check as checked, pin};
     use engine::upstream::{FollowState, WaitingBecause};
     check((|| {
         let (_library, resource_id, view, cx) = open_with_two_versions(cx)?;
         let offered = |updates: FollowState| {
-            let mut status = crate::routes::library::sources_state::tests::status(Some(checked(
-                Some(pin('b')),
-                None,
-            )));
+            let mut status = crate::routes::discover::sources::sources_state::tests::status(Some(
+                checked(Some(pin('b')), None),
+            ));
             status.members[0].resource_id = resource_id.clone();
             status.members[0].updates = updates;
             status.source.members[0].resource_id = resource_id.clone();
@@ -2336,9 +2335,9 @@ fn a_failed_switch_shows_none_of_the_old_librarys_sources(cx: &mut gpui::TestApp
         let sources = view.read_with(cx, |view, cx| view.library.read(cx).sources().clone());
         sources.update(cx, |sources, cx| {
             sources.receive(
-                Ok(vec![crate::routes::library::sources_state::tests::status(
-                    None,
-                )]),
+                Ok(vec![
+                    crate::routes::discover::sources::sources_state::tests::status(None),
+                ]),
                 cx,
             );
         });

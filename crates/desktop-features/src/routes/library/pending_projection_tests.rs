@@ -267,7 +267,7 @@ fn the_details_say_off_from_the_click() {
 
 #[test]
 fn sources_lose_their_members_being_deleted() {
-    let mut source = crate::routes::library::sources_state::tests::status(None);
+    let mut source = crate::routes::discover::sources::sources_state::tests::status(None);
     let mut second = source.members[0].clone();
     second.resource_id = id("second");
     source.members.push(second);

@@ -8,11 +8,11 @@ use super::{
     emit_on_click,
 };
 use crate::features::{harness_stack::HarnessAvatarStack, resource_components::kind_label};
+use crate::routes::discover::sources::source_presenters::{SourceAction, SourceLine};
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, render_tag_picker_body,
 };
-use crate::routes::library::source_presenters::{SourceAction, SourceLine};
 use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
@@ -630,7 +630,7 @@ const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";
 fn see_changes_button(view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
     icon_button(
         "resource-follow-banner-see-changes",
-        crate::routes::library::source_presenters::SEE_CHANGES,
+        crate::routes::discover::sources::source_presenters::SEE_CHANGES,
         Icon::empty().path(SEE_CHANGES_ICON_PATH),
         cx,
     )
@@ -680,7 +680,7 @@ pub(super) fn render_follow_banner(
         .when(resume, |this| {
             this.action(
                 app_button("resource-follow-banner-resume", ButtonRole::Neutral)
-                    .label(crate::routes::library::source_presenters::RESUME_UPDATES)
+                    .label(crate::routes::discover::sources::source_presenters::RESUME_UPDATES)
                     .on_click(banner_action(
                         view.clone(),
                         Banner::Follow,
@@ -958,7 +958,7 @@ fn source_status_line(
         .when(line.busy && !opening && !answering, |this| {
             this.child(busy_indicator(
                 "resource-source-line-busy",
-                crate::routes::library::source_presenters::CHECKING,
+                crate::routes::discover::sources::source_presenters::CHECKING,
                 gpui_component::spinner::Spinner::new().xsmall(),
             ))
         })
@@ -1006,7 +1006,7 @@ fn source_status_line(
                             button
                                 .label(action.label())
                                 .accessibility_label(
-                                    crate::routes::library::source_presenters::new_members_action_label(
+                                    crate::routes::discover::sources::source_presenters::new_members_action_label(
                                         action, &status,
                                     ),
                                 )
@@ -1034,7 +1034,7 @@ fn source_status_line(
             this.child(
                 button
                     .label(if opening {
-                        crate::routes::library::source_presenters::OPENING_MARKETPLACE
+                        crate::routes::discover::sources::source_presenters::OPENING_MARKETPLACE
                     } else {
                         action.label()
                     })

@@ -48,7 +48,7 @@ pub(super) struct DetailSummary {
     pub(super) tag_picker: super::facts::DetailTagPicker,
     pub(super) publications: Vec<super::facts::PublicationRow>,
     pub(super) facts: Arc<[InstallationFact]>,
-    pub(super) source_line: Option<crate::routes::library::source_presenters::SourceLine>,
+    pub(super) source_line: Option<crate::routes::discover::sources::source_presenters::SourceLine>,
     pub(super) permissions: Option<PermissionsFact>,
     /// Unapproved permissions cannot be read or left out, so nothing is sent until approved.
     pub(super) permissions_unreadable: bool,

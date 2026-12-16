@@ -4,10 +4,10 @@
 //! Retry; and Cancel and Use folder (↩). The list takes focus when it
 //! arrives.
 
-use super::library_session_controller::sources::DiscoverFlow;
 use super::source_folder::{
     COULDNT_LIST, FolderPhase, NO_OTHER_FOLDERS, SourceFolderSheet, USE_FOLDER, folder_label,
 };
+use crate::routes::discover::sources::sources_controller::DiscoverFlow;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::muted_line;

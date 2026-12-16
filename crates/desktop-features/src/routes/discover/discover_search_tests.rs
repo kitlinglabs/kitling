@@ -1,6 +1,6 @@
 use super::*;
 use crate::routes::discover::discover_picks::tests::{catalog, marketplace, name};
-use crate::routes::library::sources_state::tests::status;
+use crate::routes::discover::sources::sources_state::tests::status;
 use domain::catalog::CatalogCategory;
 
 fn names(results: &[DiscoverResult]) -> Vec<&str> {
@@ -679,10 +679,12 @@ fn a_followed_repository_compares_locations_and_skips_moved_plugins() {
         Follows::Marketplace,
         "the same repository, spelled another way"
     );
-    let mut moved = status(Some(crate::routes::library::sources_state::tests::check(
-        None,
-        Some(engine::upstream::UpdateCheckErrorKind::Moved),
-    )));
+    let mut moved = status(Some(
+        crate::routes::discover::sources::sources_state::tests::check(
+            None,
+            Some(engine::upstream::UpdateCheckErrorKind::Moved),
+        ),
+    ));
     moved.source.kind = plugin_source(&marketplace, "remote");
     let sources = [moved];
     assert_eq!(

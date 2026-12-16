@@ -7,7 +7,7 @@ use crate::actions::SaveResource;
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::resource_components::kind_tile as resource_kind_tile;
 use crate::features::retry::refresh_failed;
-use crate::routes::library::source_presenters::SHOW_SOURCE;
+use crate::routes::discover::sources::source_presenters::SHOW_SOURCE;
 use crate::routes::paged_query_collection::REFRESH_FAILED;
 use crate::routes::resources::resource_presenters::{SHOW_IN_FINDER, TURN_OFF};
 use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};

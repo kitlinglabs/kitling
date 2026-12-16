@@ -1464,7 +1464,8 @@ pub(crate) fn check_stopped_follow(source: &str) -> String {
 }
 
 /// The banner's titles, which a list row also shows after where it came from.
-pub(crate) const UPDATES_PAUSED: &str = crate::routes::library::source_presenters::UPDATES_PAUSED;
+pub(crate) const UPDATES_PAUSED: &str =
+    crate::routes::discover::sources::source_presenters::UPDATES_PAUSED;
 pub(crate) const UPDATE_AVAILABLE: &str = "Update available";
 /// The banner's buttons.
 pub(crate) const USE_UPDATE: &str = "Use update";

@@ -1,7 +1,7 @@
 //! The Discover page's state (design spec S7a, S7b, and S7c): the Kitling picks shown, by category,
 //! how the last refresh went, and what the page is scoped to. Which picks the Library has comes
 //! from the window's sources
-//! ([`crate::routes::library::sources_state::SourcesState`]).
+//! ([`crate::routes::discover::sources::sources_state::SourcesState`]).
 //!
 //! The view observes this entity; the Library session controller loads it (the catalog offline
 //! first, then a refresh). A failed refresh never blanks the page: the saved or bundled picks
@@ -19,7 +19,7 @@
 //! own, whose skills replace the page.
 
 use super::discover_search::{ResultFilter, directory_result_key, known_owners, owner_flags};
-use crate::routes::library::add_from_git::Recovery;
+use crate::routes::discover::sources::add_from_git::Recovery;
 use desktop_app::catalog::RefreshFailure;
 use domain::catalog::{Catalog, CatalogCategory, CatalogEntry};
 use domain::discover_link::DiscoverLink;

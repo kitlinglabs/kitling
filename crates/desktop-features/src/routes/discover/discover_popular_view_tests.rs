@@ -366,7 +366,7 @@ fn a_failed_fetch_shows_under_its_row(cx: &mut TestAppContext) {
         picks.install_failed(
             &fetch,
             "Couldn't reach github.com".to_owned(),
-            Some(crate::routes::library::add_from_git::Recovery::Retry),
+            Some(crate::routes::discover::sources::add_from_git::Recovery::Retry),
             cx,
         );
         assert!(matches!(

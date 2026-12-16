@@ -18,8 +18,8 @@ use crate::routes::discover::install::install_questions_presenters::plugins_titl
 use crate::routes::discover::install::install_questions_view::{
     CancelAction, ReviewSheet, ReviewSheetFooter,
 };
-use crate::routes::library::git_sheet_preview::PluginRef;
-use crate::routes::library::library_session_controller::setup_sources::SetupInstallDone;
+use crate::routes::discover::sources::git_sheet_preview::PluginRef;
+use crate::routes::discover::sources::setup_sources_controller::SetupInstallDone;
 use crate::routes::query_observation::observe;
 use crate::shell::sheet_dialogs::open_sheet_dialog;
 use desktop_app::library_queries::{HarnessPluginsRead, LibraryQueryKey};
@@ -739,13 +739,14 @@ impl InstallFlow {
             return;
         };
         let started = self.link.session().read(cx).begin_operation();
-        let read = crate::routes::library::library_session_controller::sources::DiscoverFlow::read_marketplace(
-            git,
-            source,
-            crate::routes::library::library_session_controller::discover::DISCOVERED_FETCH,
-            Arc::clone(&turn.0),
-            cx,
-        );
+        let read =
+            crate::routes::discover::sources::sources_controller::DiscoverFlow::read_marketplace(
+                git,
+                source,
+                crate::routes::discover::sources::discover_controller::DISCOVERED_FETCH,
+                Arc::clone(&turn.0),
+                cx,
+            );
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {

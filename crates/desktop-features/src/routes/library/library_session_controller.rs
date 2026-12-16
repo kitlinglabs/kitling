@@ -15,12 +15,13 @@ pub(crate) const AUTO_ADOPTION_MAX_WAIT: std::time::Duration = std::time::Durati
 use crate::features::library_unavailable::{LibraryGate, LibraryGateState, UnavailableScreen};
 use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::discover::install::install_controller::InstallFlow;
+use crate::routes::discover::sources::sources_controller::DiscoverFlow;
+use crate::routes::discover::sources::sources_state::SourcesState;
 use crate::routes::library::library_changes::LibraryChanges;
 use crate::routes::library::library_requests::LibraryRequests;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::marketplace_publish_controller::PublishFlow;
 use crate::routes::library::project_trust::ProjectTrustSheet;
-use crate::routes::library::sources_state::SourcesState;
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::setup::setup_presenters::adoption_progress_label;
 use crate::routes::setup::setup_route::SetupRoute;
@@ -45,28 +46,19 @@ use desktop_app::workspace_selection::WorkspaceSelection;
 use engine::queries::ResourcePageRequest;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
-use sources::DiscoverFlow;
 use std::path::{Path, PathBuf};
 
-#[path = "discover_controller.rs"]
-pub(crate) mod discover;
 #[path = "requests_controller.rs"]
 pub(crate) mod requests;
 
 #[path = "change_watch.rs"]
 mod change_watch;
-#[path = "marketplace_follow_controller.rs"]
-pub(crate) mod marketplace_follow;
 #[path = "library_controller.rs"]
 mod opening;
 #[path = "project_removal_controller.rs"]
 mod project_removal;
 #[path = "project_suggestions_controller.rs"]
 mod project_suggestions;
-#[path = "setup_sources_controller.rs"]
-pub(crate) mod setup_sources;
-#[path = "sources_controller.rs"]
-pub(crate) mod sources;
 #[path = "project_trust_controller.rs"]
 mod trust;
 #[path = "library_updates.rs"]
