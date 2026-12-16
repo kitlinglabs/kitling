@@ -5,13 +5,15 @@
 //! sheet installs none of them. No install here pushes a notification: how each ended goes back
 //! to the source's row, which says it in place, so nothing points away from Setup.
 
-use super::sources::DiscoverFlow;
+use super::sources_controller::DiscoverFlow;
 use crate::routes::discover::install::harness_plugins_controller::PluginQueue;
 use crate::routes::discover::install::one_click_install::{
     Ended, GitInstall, InstallEnd, git_retry,
 };
-use crate::routes::library::add_from_git::{Recovery, library_not_open, source_error_line};
-use crate::routes::library::git_sheet_preview::PluginRef;
+use crate::routes::discover::sources::add_from_git::{
+    Recovery, library_not_open, source_error_line,
+};
+use crate::routes::discover::sources::git_sheet_preview::PluginRef;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService};
 use domain::upstream::{ProposedSource, UpstreamName};

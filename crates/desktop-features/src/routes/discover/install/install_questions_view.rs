@@ -25,7 +25,7 @@ use super::install_questions_presenters::{
     SHARED_NOTE, SHOW_ALL, SHOW_FEWER, TOOL_ACCESS, keeping_yours, name_options, names_heading,
     quiet_line, quiet_names, replace_note, shared_heading,
 };
-use crate::routes::library::add_from_git::CANCEL;
+use crate::routes::discover::sources::add_from_git::CANCEL;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::feedback::loading_panel;

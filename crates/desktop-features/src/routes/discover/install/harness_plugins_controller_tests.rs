@@ -362,12 +362,15 @@ fn queue_from(
                 let install = crate::routes::discover::install::one_click_install::GitInstall {
                     git,
                     request: None,
-                    plugin: Some(crate::routes::library::git_sheet_preview::PluginRef {
-                        marketplace: crate::routes::discover::discover_picks::tests::marketplace(1),
-                        plugin: domain::upstream::UpstreamName::parse(&plugin.name())
-                            .unwrap_or_else(|error| panic!("{error}")),
-                        flags: Vec::new(),
-                    }),
+                    plugin: Some(
+                        crate::routes::discover::sources::git_sheet_preview::PluginRef {
+                            marketplace:
+                                crate::routes::discover::discover_picks::tests::marketplace(1),
+                            plugin: domain::upstream::UpstreamName::parse(&plugin.name())
+                                .unwrap_or_else(|error| panic!("{error}")),
+                            flags: Vec::new(),
+                        },
+                    ),
                 }
                 .read_install();
                 queue.read_done(install);

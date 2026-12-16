@@ -8,5 +8,6 @@ pub(crate) mod discover_search;
 pub(crate) mod discover_search_view;
 pub(crate) mod discover_view;
 pub(crate) mod install;
+pub(crate) mod sources;
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 pub(crate) mod verify_scenarios;

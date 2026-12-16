@@ -284,7 +284,7 @@ fn an_install_the_page_left_does_not_end_the_next_one(cx: &mut TestAppContext) {
 
 #[test]
 fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() {
-    use crate::routes::library::git_sheet_preview::PluginRef;
+    use crate::routes::discover::sources::git_sheet_preview::PluginRef;
     let plugin = |anonymous: bool| {
         let mut marketplace =
             (*crate::routes::discover::discover_picks::tests::marketplace(1)).clone();

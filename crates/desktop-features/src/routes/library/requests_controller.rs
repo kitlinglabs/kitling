@@ -5,7 +5,7 @@
 //! no longer lists it.
 
 use super::LibrarySessionController;
-use crate::routes::library::git_sheet_preview::SourceRequestRef;
+use crate::routes::discover::sources::git_sheet_preview::SourceRequestRef;
 use crate::routes::library::library_requests::RequestKey;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::request_presenters::{

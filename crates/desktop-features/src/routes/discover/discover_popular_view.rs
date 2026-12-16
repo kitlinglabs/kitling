@@ -16,7 +16,7 @@ use super::discover_view::{
     flag_pills,
 };
 use crate::features::menu::checked_items;
-use crate::routes::library::add_from_git::GETTING_FILES;
+use crate::routes::discover::sources::add_from_git::GETTING_FILES;
 use crate::routes::library::library_collection_view::toolbar::resource_filter_button;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;

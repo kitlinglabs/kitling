@@ -14,9 +14,9 @@ use super::install_sheet_presenters::{
 use super::install_sheet_view::{InstallSheetFooter, InstallSheetView};
 use super::one_click_install::Replaced;
 use crate::routes::discover::install::harness_plugins::HarnessPlugins;
-use crate::routes::library::add_from_git::FILES_REFUSED;
+use crate::routes::discover::sources::add_from_git::FILES_REFUSED;
+use crate::routes::discover::sources::sources_state::SourcesState;
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::sources_state::SourcesState;
 use crate::shell::library_link::LibraryLink;
 use crate::shell::sheet_dialogs::LazySheet;
 use crate::shell::sheet_dialogs::Sheet;

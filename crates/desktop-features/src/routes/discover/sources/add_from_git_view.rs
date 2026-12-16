@@ -10,8 +10,8 @@ use super::add_from_git::{
     ErrorField, FOLDER_LABEL, FieldFocus, GETTING_FILES, NEW_HOST, REVIEW_FILES, Recovery,
     URL_HINT, URL_LABEL,
 };
-use super::library_session_controller::sources::DiscoverFlow;
 use crate::presenters::actor_display;
+use crate::routes::discover::sources::sources_controller::DiscoverFlow;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::announce;

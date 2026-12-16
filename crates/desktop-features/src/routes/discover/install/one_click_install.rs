@@ -29,8 +29,8 @@ use crate::routes::discover::install::install_sheet_presenters::{
     ALREADY_ADDED, INSTALL_FAILED, NEEDS_GIT, OFFLINE, SOURCE_CHANGED, TRY_AGAIN,
     copy_changed_line, install_refusal, refusal_line,
 };
-use crate::routes::library::add_from_git::{Recovery, source_error_line};
-use crate::routes::library::git_sheet_preview::{PluginRef, SourceRequestRef};
+use crate::routes::discover::sources::add_from_git::{Recovery, source_error_line};
+use crate::routes::discover::sources::git_sheet_preview::{PluginRef, SourceRequestRef};
 use crate::routes::library::library_changes::CHANGED_SINCE;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::shell::sheet_dialogs::Sheet;

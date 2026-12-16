@@ -33,7 +33,9 @@ pub(crate) enum AfterRestore {
 impl AfterRestore {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::ResumeUpdates => crate::routes::library::source_presenters::RESUME_UPDATES,
+            Self::ResumeUpdates => {
+                crate::routes::discover::sources::source_presenters::RESUME_UPDATES
+            }
             Self::Undo => "Undo",
         }
     }

@@ -25,8 +25,8 @@
 use crate::routes::discover::discover_presenters::{
     bundle_line, bundle_number, plugin_kind, sort_number, top_skill_installs,
 };
-use crate::routes::library::git_sheet_preview::PluginRef;
-use crate::routes::library::sources_state::{SourcesState, follows_plugin};
+use crate::routes::discover::sources::git_sheet_preview::PluginRef;
+use crate::routes::discover::sources::sources_state::{SourcesState, follows_plugin};
 use domain::catalog::{Catalog, CatalogEntry};
 use domain::identifiers::ResourceId;
 use domain::text_relevance::{TextQuery, rank};

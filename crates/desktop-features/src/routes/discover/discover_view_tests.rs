@@ -39,7 +39,7 @@ pub(crate) fn view(
 }
 
 pub(crate) fn pick_status(id: &str) -> engine::upstream::UpstreamSourceStatus {
-    let mut status = crate::routes::library::sources_state::tests::status(None);
+    let mut status = crate::routes::discover::sources::sources_state::tests::status(None);
     status.source.kind = domain::upstream::UpstreamSourceKind::KitlingCatalog { entry: name(id) };
     status
 }
@@ -660,7 +660,7 @@ fn a_plugin_added_through_another_catalog_shows_added(cx: &mut TestAppContext) {
     else {
         panic!("a fetchable plugin");
     };
-    let mut status = crate::routes::library::sources_state::tests::status(None);
+    let mut status = crate::routes::discover::sources::sources_state::tests::status(None);
     status.source.kind = domain::upstream::UpstreamSourceKind::Marketplace {
         catalog: domain::upstream::ProposedSource::parse(
             "https://github.com/other/mirror",
@@ -702,8 +702,8 @@ fn a_moved_plugin_shows_install_not_added(cx: &mut TestAppContext) {
         .unwrap_or_else(|| panic!("listed"));
     let kind = super::super::discover_presenters::plugin_kind(&shown, plugin)
         .unwrap_or_else(|| panic!("a fetchable plugin"));
-    let mut moved = crate::routes::library::sources_state::tests::status(Some(
-        crate::routes::library::sources_state::tests::check(
+    let mut moved = crate::routes::discover::sources::sources_state::tests::status(Some(
+        crate::routes::discover::sources::sources_state::tests::check(
             None,
             Some(engine::upstream::UpdateCheckErrorKind::Moved),
         ),
@@ -880,7 +880,7 @@ fn a_pick_named_like_a_library_skill_is_in_your_library(cx: &mut TestAppContext)
 
 /// A plugin source the Library holds from `catalog` (a marketplace repository).
 fn plugin_status(catalog: &str, plugin: &str) -> engine::upstream::UpstreamSourceStatus {
-    let mut status = crate::routes::library::sources_state::tests::status(None);
+    let mut status = crate::routes::discover::sources::sources_state::tests::status(None);
     let catalog = domain::upstream::ProposedSource::parse(catalog, None, None)
         .unwrap_or_else(|error| panic!("{error}"));
     status.source.kind = domain::upstream::UpstreamSourceKind::Marketplace {

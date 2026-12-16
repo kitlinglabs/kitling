@@ -27,7 +27,7 @@ use super::install_sheet_presenters::{
 };
 use crate::actions::ConfirmInstall;
 use crate::routes::discover::install::install_controller::InstallFlow;
-use crate::routes::library::add_from_git_view::on_controller;
+use crate::routes::discover::sources::add_from_git_view::on_controller;
 use desktop_app::catalog::ReadFailure;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::controls::choice;
@@ -701,9 +701,9 @@ impl Render for InstallSheetView {
                         .when(*failure == ReadFailure::NeedsGit, |this| {
                             this.child(
                                 app_button("install-install-tools", ButtonRole::Neutral)
-                                    .label(crate::routes::library::add_from_git::Recovery::InstallTools.label())
+                                    .label(crate::routes::discover::sources::add_from_git::Recovery::InstallTools.label())
                                     .on_click(|_, _, cx| {
-                                        crate::routes::library::library_session_controller::sources::DiscoverFlow::install_command_line_tools(cx);
+                                        crate::routes::discover::sources::sources_controller::DiscoverFlow::install_command_line_tools(cx);
                                     }),
                             )
                         })

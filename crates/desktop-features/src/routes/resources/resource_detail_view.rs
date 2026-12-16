@@ -12,10 +12,12 @@
 
 use crate::actions::{CancelEditor, LeaveVersionHistory};
 use crate::features::retry::load_failed;
+use crate::routes::discover::sources::source_folder::SourceTarget;
+use crate::routes::discover::sources::source_presenters::{
+    SourceLine, detail_source_line, stopped_line,
+};
+use crate::routes::discover::sources::sources_state::{SourcesLoad, SourcesState};
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::source_folder::SourceTarget;
-use crate::routes::library::source_presenters::{SourceLine, detail_source_line, stopped_line};
-use crate::routes::library::sources_state::{SourcesLoad, SourcesState};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, TakenFileChoice, available_harnesses,
@@ -505,7 +507,9 @@ impl ResourceDetailView {
             status.source.kind,
             domain::upstream::UpstreamSourceKind::KitlingCatalog { .. }
         ))
-        .then(|| crate::routes::library::source_presenters::list_name(&status.source.kind));
+        .then(|| {
+            crate::routes::discover::sources::source_presenters::list_name(&status.source.kind)
+        });
         Some(header::SourceActions {
             followed,
             listed_source,
@@ -596,8 +600,9 @@ impl ResourceDetailView {
                 )
             });
             let follow_banner = sources.for_resource(&resource.id).and_then(|status| {
-                let source =
-                    crate::routes::library::source_presenters::list_name(&status.source.kind);
+                let source = crate::routes::discover::sources::source_presenters::list_name(
+                    &status.source.kind,
+                );
                 let mut banner = follow_banner(status.updates_of(&resource.id)?, &source)?;
                 // Nothing tests the update while its check is stopped: say so, not that it is
                 // being tested.
@@ -1317,7 +1322,7 @@ impl super::ResourceRoute {
                         .read(cx)
                         .status(&source_id)
                         .map_or_else(String::new, |status| {
-                            crate::routes::library::source_presenters::list_name(
+                            crate::routes::discover::sources::source_presenters::list_name(
                                 &status.source.kind,
                             )
                         });

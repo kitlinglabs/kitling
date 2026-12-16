@@ -4,8 +4,8 @@
 //! and What changed (its Version history); several close together are told as one count whose
 //! What changed opens the first. The window decides when to show them (never over Setup).
 
+use crate::routes::discover::sources::source_presenters::list_name;
 use crate::routes::library::request_presenters::requester;
-use crate::routes::library::source_presenters::list_name;
 use desktop_app::supervisor::{ApplicationSupervisor, sources::AppliedUpdate};
 use domain::identifiers::{ResourceId, RevisionId};
 use domain::trust::visible_text;

@@ -381,9 +381,10 @@ impl LibrarySessionController {
                 }
                 self.receive_resource_page_query(&key, window, cx);
             }
-            LibraryQueryKey::Sources => self
-                .discover
-                .update(cx, super::sources::DiscoverFlow::show_sources),
+            LibraryQueryKey::Sources => self.discover.update(
+                cx,
+                crate::routes::discover::sources::sources_controller::DiscoverFlow::show_sources,
+            ),
             LibraryQueryKey::LibrarySkills => self
                 .discover
                 .update(cx, |flow, cx| flow.show_library_skills(cx)),
