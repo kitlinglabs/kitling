@@ -87,7 +87,7 @@ fn render_summary(out: &mut String, map: &Map<String, Value>) {
 fn render_object(out: &mut String, map: &Map<String, Value>, etag: Option<&str>) {
     let width = map.keys().map(String::len).max().unwrap_or(0).max(4);
     for (key, value) in map {
-        if BODY_FIELDS.contains(&key.as_str()) || key == "plan" {
+        if BODY_FIELDS.contains(&key.as_str()) || key == "changes" {
             continue;
         }
         let text = match key.as_str() {

@@ -215,13 +215,14 @@ impl SandboxLibrary {
 
 impl SandboxLibrary {
     fn uninstall(&self, removal: &SeedUninstall) -> Result<(), SandboxError> {
-        let uninstall = |artifact_id: Option<String>, dry_run: bool| Request::Uninstall {
-            kind: removal.kind,
-            selector: removal.selector.clone(),
-            artifact_id,
-            if_match: None,
-            dry_run,
-        };
+        let uninstall =
+            |artifact_id: Option<String>, dry_run: bool| Request::ResourceDeliveryRemove {
+                kind: removal.kind,
+                selector: removal.selector.clone(),
+                artifact_id,
+                if_match: None,
+                dry_run,
+            };
         let plan = self.data(uninstall(None, true))?;
         let artifact = plan
             .get("artifacts")

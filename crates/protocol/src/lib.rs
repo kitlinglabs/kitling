@@ -43,10 +43,10 @@
 //! Collections. Updates and deletes require it; a stale value fails with `conflict`.
 //! `resource_create` accepts an `idempotency_key` so a retried create never duplicates.
 //!
-//! Installs are reviewed plans: `install_plan` returns the plan document, `install_apply`
-//! plans and applies in one step (or only plans with `dry_run`), and `install_apply_plan`
-//! applies a previously written plan document unchanged. `resource_delete` and `uninstall`
-//! follow the same plan-then-apply shape with `dry_run`.
+//! Delivery is previewed, then written: `resource_delivery_preview` returns the changes and an
+//! `expected_target_fingerprint`, and `resource_deliver` writes only while the Target still
+//! matches it, never replacing a file Kitling did not write. `resource_delete` and
+//! `resource_delivery_remove` preview with `dry_run`.
 //!
 //! [`request::Request::into_engine`] turns a request into an [`request::EngineRequest`]: a
 //! direct engine command, or a selector resolution followed by a

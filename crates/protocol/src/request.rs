@@ -7,7 +7,6 @@ use domain::{
         AddProjectInput, CreatePromptInput, CreateResourceInput, ImportResourceInput,
         UpdatePromptInput, UpdateResourceInput,
     },
-    installation::InstallPlan,
     lineage::{AuthoredDigest, Precondition},
     prompt_context::{ContentFormat, ContextCollection, ContextDocument, Prompt},
     resource::{InvocationPolicy, Resource, ResourceKind},
@@ -61,8 +60,8 @@ pub struct RequestEnvelope {
 /// meaning.
 const REMOVED_FIELDS: [(&str, &str); 1] = [(
     "plan_out",
-    "the host never writes files for a client; save the plan document from the response \
-     (`kitling install --plan-out` does this locally)",
+    "the host never writes files for a client; preview with resource_delivery_preview and \
+     deliver with its expected_target_fingerprint",
 )];
 
 impl RequestEnvelope {
@@ -241,7 +240,9 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    InstallPlan {
+    /// What delivering a Resource to one Target would change, and the Target's fingerprint now.
+    /// Writes nothing.
+    ResourceDeliveryPreview {
         kind: ResourceKind,
         selector: String,
         #[serde(flatten)]
@@ -249,20 +250,21 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
     },
-    InstallApply {
+    /// Delivers a Resource to one Target. With `expected_target_fingerprint` from a preview, it
+    /// writes only while the Target is still as previewed. Files Kitling did not write are never
+    /// replaced.
+    ResourceDeliver {
         kind: ResourceKind,
         selector: String,
         #[serde(flatten)]
         target: TargetQuery,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
-        #[serde(default)]
-        dry_run: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_target_fingerprint: Option<String>,
     },
-    InstallApplyPlan {
-        plan: Box<InstallPlan>,
-    },
-    Uninstall {
+    /// Removes Kitling's delivered copy of a Resource from one Target.
+    ResourceDeliveryRemove {
         kind: ResourceKind,
         selector: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -719,9 +721,14 @@ pub enum ResolvedAction {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FollowUp {
     Report,
-    ApplyInstall,
+    /// Applies the plan just made, while the Target still has this fingerprint when one is given.
+    Deliver {
+        expected_target_fingerprint: Option<String>,
+    },
     DeleteResource,
-    RemoveAvailability { artifact_id: Option<String> },
+    RemoveAvailability {
+        artifact_id: Option<String>,
+    },
 }
 
 fn invalid<E: std::fmt::Display>(field: &str) -> impl FnOnce(E) -> ErrorBody + '_ {
@@ -1009,7 +1016,7 @@ impl Request {
                     ));
                 }
             },
-            Self::InstallPlan {
+            Self::ResourceDeliveryPreview {
                 kind,
                 selector,
                 target,
@@ -1026,12 +1033,12 @@ impl Request {
                     },
                 )?
             }
-            Self::InstallApply {
+            Self::ResourceDeliver {
                 kind,
                 selector,
                 target,
                 if_match,
-                dry_run,
+                expected_target_fingerprint,
             } => {
                 target.validate()?;
                 resolve(
@@ -1040,18 +1047,13 @@ impl Request {
                     ResolvedAction::PlanInstall {
                         target,
                         precondition: optional_precondition(if_match.as_deref())?,
-                        then: if dry_run {
-                            FollowUp::Report
-                        } else {
-                            FollowUp::ApplyInstall
+                        then: FollowUp::Deliver {
+                            expected_target_fingerprint,
                         },
                     },
                 )?
             }
-            Self::InstallApplyPlan { plan } => {
-                mutate(generation, LibraryMutation::InstallReviewedPlan { plan })
-            }
-            Self::Uninstall {
+            Self::ResourceDeliveryRemove {
                 kind,
                 selector,
                 artifact_id,
@@ -1564,7 +1566,21 @@ impl FollowUp {
     ) -> Result<Option<LibraryCommand>, ErrorBody> {
         let mutation = match (self, result) {
             (Self::Report, _) => return Ok(None),
-            (Self::ApplyInstall, CommandResult::TargetInstallPlan { plan, .. }) => {
+            (
+                Self::Deliver {
+                    expected_target_fingerprint,
+                },
+                CommandResult::TargetInstallPlan { plan, .. },
+            ) => {
+                if expected_target_fingerprint
+                    .as_deref()
+                    .is_some_and(|expected| expected != plan.expected_target_fingerprint())
+                {
+                    return Err(ErrorBody::new(
+                        ErrorCode::Conflict,
+                        "the target changed since it was previewed; preview the delivery again",
+                    ));
+                }
                 LibraryMutation::InstallReviewedPlan {
                     plan: Box::new(plan.plan.clone()),
                 }

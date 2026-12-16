@@ -885,33 +885,38 @@ fn install(library: &mut impl Library, arguments: &Map<String, Value>) -> Result
         project: text(arguments, "project")?.map(str::to_owned),
         ..TargetQuery::default()
     };
-    let planned = library
-        .send(Request::InstallApply {
-            kind,
-            selector,
-            target,
-            if_match: None,
-            dry_run: true,
+    // Delivering with no changes still records the installation, so Kitling tracks a copy that
+    // was already there.
+    let answered = library
+        .send(if dry_run {
+            Request::ResourceDeliveryPreview {
+                kind,
+                selector,
+                target,
+                if_match: None,
+            }
+        } else {
+            Request::ResourceDeliver {
+                kind,
+                selector,
+                target,
+                if_match: None,
+                expected_target_fingerprint: None,
+            }
         })?
         .data;
-    let change_count = planned["change_count"].as_u64().unwrap_or(0);
-    let changes = planned["plan"]["changes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|change| json!({ "path": change["path"], "change": change["kind"] }))
-        .collect::<Vec<_>>();
+    let change_count = answered["change_count"].as_u64().unwrap_or(0);
     let mut result = fields([
         ("kind", Value::from(kind.wire_value())),
         ("already_installed", Value::Bool(change_count == 0)),
-        ("resource_id", planned["resource_id"].clone()),
-        ("harness", planned["harness"].clone()),
-        ("target_id", planned["target_id"].clone()),
-        ("target", planned["plan"]["targetLabel"].clone()),
+        ("resource_id", answered["resource_id"].clone()),
+        ("harness", answered["harness"].clone()),
+        ("target_id", answered["target_id"].clone()),
+        ("target", answered["target"].clone()),
         ("change_count", Value::from(change_count)),
-        ("changes", Value::Array(changes)),
+        ("changes", answered["changes"].clone()),
     ]);
-    if let Some(note) = planned["compatibility_note"]
+    if let Some(note) = answered["compatibility_note"]
         .as_str()
         .filter(|note| !note.is_empty())
     {
@@ -919,15 +924,9 @@ fn install(library: &mut impl Library, arguments: &Map<String, Value>) -> Result
     }
     if dry_run {
         result.insert("dry_run".to_owned(), Value::Bool(true));
-        return Ok(Value::Object(result));
     }
-    // Applying a plan with no changes still records the installation, so Kitling tracks a
-    // copy that was already there.
-    let applied = library.send(Request::InstallApplyPlan {
-        plan: decode("plan", &planned["plan"])?,
-    })?;
     for key in ["outcome", "installation_ids"] {
-        if let Some(value) = applied.data.get(key) {
+        if let Some(value) = answered.get(key) {
             result.insert(key.to_owned(), value.clone());
         }
     }

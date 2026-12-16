@@ -56,10 +56,9 @@ request_ops! {
     ResourceTurnOn,
     ResourcePropose,
     ProposalList,
-    InstallPlan,
-    InstallApply,
-    InstallApplyPlan,
-    Uninstall,
+    ResourceDeliveryPreview,
+    ResourceDeliver,
+    ResourceDeliveryRemove,
     PromptList,
     PromptGet,
     PromptCreate,
@@ -115,8 +114,8 @@ impl RequestOp {
             | Self::ResourceDelete
             | Self::ResourceTurnOff
             | Self::ResourceTurnOn
-            | Self::InstallApply
-            | Self::InstallApplyPlan
+            | Self::ResourceDeliveryPreview
+            | Self::ResourceDeliver
             | Self::PromptList
             | Self::PromptGet
             | Self::PromptCreate
@@ -142,8 +141,7 @@ impl RequestOp {
             Self::ResourceHistory
             | Self::ResourcePropose
             | Self::ProposalList
-            | Self::InstallPlan
-            | Self::Uninstall
+            | Self::ResourceDeliveryRemove
             | Self::ContextCreate
             | Self::ContextUpdate
             | Self::ContextDocumentList

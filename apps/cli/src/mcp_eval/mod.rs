@@ -626,7 +626,7 @@ mod tests {
             tags: Some(vec!["api".to_owned(), "review".to_owned()]),
             publish: None,
         })?;
-        library.data(Request::InstallApply {
+        library.data(Request::ResourceDeliver {
             kind: ResourceKind::Skill,
             selector: "docs-writer".to_owned(),
             target: protocol::install_target::TargetQuery {
@@ -635,7 +635,7 @@ mod tests {
                 ..protocol::install_target::TargetQuery::default()
             },
             if_match: None,
-            dry_run: false,
+            expected_target_fingerprint: None,
         })?;
         let workspace = scratch.path().join("workspace");
         std::fs::create_dir_all(&workspace)?;

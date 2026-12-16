@@ -44,14 +44,8 @@ pub enum Verb {
     Command(ResourceArgs),
     /// Instructions.
     Instruction(ResourceArgs),
-    /// Install a Resource into a Harness target (plans first; `--dry-run` stops there).
+    /// Install a Resource into a Harness target (`--dry-run` previews the changes).
     Install(InstallArgs),
-    /// Apply a plan written earlier with `install --plan-out`.
-    Apply {
-        /// The plan document.
-        #[arg(long, value_name = "FILE")]
-        plan: PathBuf,
-    },
     /// Remove one installed artifact of a Resource.
     Uninstall(UninstallArgs),
     /// Prompts.
@@ -423,15 +417,13 @@ pub struct InstallArgs {
     /// Plan against this Resource etag.
     #[arg(long, value_name = "ETAG")]
     pub if_match: Option<String>,
-    /// Only show the plan.
-    #[arg(long, conflicts_with = "plan_out")]
+    /// Only show the changes, and the target's fingerprint to pass to
+    /// `--expected-target-fingerprint`.
+    #[arg(long, conflicts_with = "expected_target_fingerprint")]
     pub dry_run: bool,
-    /// Write the plan for `kitling apply --plan` instead of installing. The file must not exist.
-    #[arg(long, value_name = "FILE")]
-    pub plan_out: Option<PathBuf>,
-    /// Replace an existing `--plan-out` file.
-    #[arg(long, requires = "plan_out")]
-    pub force_overwrite: bool,
+    /// Install only while the target is as a `--dry-run` showed it.
+    #[arg(long, value_name = "FINGERPRINT")]
+    pub expected_target_fingerprint: Option<String>,
 }
 
 /// Which targets `--scope` keeps.

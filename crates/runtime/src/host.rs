@@ -67,10 +67,10 @@ use protocol::{
         EngineContext, EngineRequest, Request, RequestEnvelope, ResolvedAction, SourceRequest,
     },
     response::{
-        DeliveryDto, ErrorBody, ErrorCode, MutationDto, PageDto, ProposalDto, ProposalListDto,
-        ResourceDto, ResourceSummaryDto, Response, StatusDto, WaitingDto, command_data,
-        context_data, context_mutation_data, prompt_data_for, prompt_mutation_data, resolved,
-        to_data,
+        DeliveryDto, DeliveryPreviewDto, ErrorBody, ErrorCode, MutationDto, PageDto, ProposalDto,
+        ProposalListDto, ResourceDto, ResourceSummaryDto, Response, StatusDto, WaitingDto,
+        command_data, context_data, context_mutation_data, prompt_data_for, prompt_mutation_data,
+        resolved, to_data,
     },
 };
 use serde_json::Value;
@@ -145,10 +145,9 @@ impl Access {
             | Request::ContextRender { .. }
             | Request::ContextDocumentList { .. }
             | Request::ContextDocumentGet { .. }
-            | Request::InstallPlan { .. }
+            | Request::ResourceDeliveryPreview { .. }
             | Request::ResourceDelete { dry_run: true, .. }
-            | Request::InstallApply { dry_run: true, .. }
-            | Request::Uninstall { dry_run: true, .. }
+            | Request::ResourceDeliveryRemove { dry_run: true, .. }
             | Request::EvalPlan(_)
             | Request::EvalStatus { .. }
             | Request::EvalResultsGet { .. }
@@ -171,9 +170,8 @@ impl Access {
             | Request::ResourceTurnOff { .. }
             | Request::ResourceTurnOn { .. }
             | Request::ResourcePropose { .. }
-            | Request::InstallApply { .. }
-            | Request::InstallApplyPlan { .. }
-            | Request::Uninstall { .. }
+            | Request::ResourceDeliver { .. }
+            | Request::ResourceDeliveryRemove { .. }
             | Request::PromptCreate { .. }
             | Request::PromptUpdate { .. }
             | Request::PromptDelete { .. }
@@ -376,9 +374,9 @@ fn reviewed_resource_etag(request: &Request) -> Option<&str> {
         | Request::ResourceDelete { if_match, .. }
         | Request::ResourcePublish { if_match, .. } => Some(if_match),
         Request::ResourcePropose { if_match, .. }
-        | Request::InstallPlan { if_match, .. }
-        | Request::InstallApply { if_match, .. }
-        | Request::Uninstall { if_match, .. } => if_match.as_deref(),
+        | Request::ResourceDeliveryPreview { if_match, .. }
+        | Request::ResourceDeliver { if_match, .. }
+        | Request::ResourceDeliveryRemove { if_match, .. } => if_match.as_deref(),
         _ => None,
     }
 }
@@ -752,7 +750,7 @@ impl Host {
             && (matches!(access, Access::Write | Access::Trust)
                 || matches!(
                     envelope.request,
-                    Request::InstallPlan { .. } | Request::InstallApply { .. }
+                    Request::ResourceDeliveryPreview { .. } | Request::ResourceDeliver { .. }
                 ))
         {
             // Observe the harness plugins (stamp-cached, so cheap when nothing changed) before
@@ -1049,7 +1047,18 @@ impl Host {
             None => None,
         };
         let written = applied.as_ref().unwrap_or(&result);
-        self.command_answer(written, &result, actor, None)
+        let (mut data, etag) = self.command_answer(written, &result, actor, None)?;
+        // A delivery answers with what it changed as well as its outcome, so one call is enough.
+        if applied.is_some()
+            && let CommandResult::TargetInstallPlan { plan, .. } = &result
+            && let Value::Object(fields) = &mut data
+            && let Value::Object(preview) = to_data(&DeliveryPreviewDto::from(plan))?
+        {
+            for (key, value) in preview {
+                fields.entry(key).or_insert(value);
+            }
+        }
+        Ok((data, etag))
     }
 
     #[expect(
