@@ -8,6 +8,7 @@ pub(crate) mod desktop_render;
 pub mod desktop_shell;
 pub(crate) mod editor_lifecycle;
 pub(crate) mod layout;
+pub(crate) mod library_link;
 pub mod menu_bar;
 pub(crate) mod native_sheet;
 pub(crate) mod navigation;

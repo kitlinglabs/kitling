@@ -4,7 +4,7 @@
 //! Choose another folder and Start a new marketplace, the files the publish writes behind a
 //! disclosure, and Cancel with the step's primary action. Done is a status region.
 
-use super::library_session_controller::LibrarySessionController;
+use super::marketplace_publish_controller::PublishFlow;
 use super::publications::ReplaceDialog;
 use super::share_sheet::{
     ADD_TO_A_MARKETPLACE, ADD_TO_A_MARKETPLACE_DETAIL, CANCEL, CHOOSE_ANOTHER_FOLDER,
@@ -32,11 +32,10 @@ use gpui_component::{
 };
 use std::path::PathBuf;
 
-type Action =
-    fn(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>);
+type Action = fn(&mut PublishFlow, &mut Window, &mut Context<PublishFlow>);
 
 fn on(
-    controller: &WeakEntity<LibrarySessionController>,
+    controller: &WeakEntity<PublishFlow>,
     action: Action,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     let controller = controller.clone();
@@ -81,7 +80,7 @@ pub(crate) enum SheetPart {
 pub(crate) struct ShareSheetView {
     part: SheetPart,
     sheet: Entity<ShareSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<PublishFlow>,
     focus: FocusHandle,
     _observe: Subscription,
 }
@@ -90,7 +89,7 @@ impl ShareSheetView {
     pub(crate) fn new(
         part: SheetPart,
         sheet: Entity<ShareSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<PublishFlow>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&sheet, |_, _, cx| cx.notify());
@@ -142,14 +141,14 @@ impl ShareSheetView {
                 EXPORT_A_COPY,
                 EXPORT_A_COPY_DETAIL,
                 IconName::ArrowDown,
-                LibrarySessionController::share_export_copy,
+                PublishFlow::share_export_copy,
             ))
             .child(option(
                 "share-add-to-marketplace",
                 ADD_TO_A_MARKETPLACE,
                 ADD_TO_A_MARKETPLACE_DETAIL,
                 IconName::Globe,
-                LibrarySessionController::share_show_marketplaces,
+                PublishFlow::share_show_marketplaces,
             ))
             .into_any_element();
         (body, vec![self.cancel()])
@@ -158,7 +157,7 @@ impl ShareSheetView {
     fn cancel(&self) -> AnyElement {
         app_button("share-cancel", ButtonRole::Neutral)
             .label(CANCEL)
-            .on_click(on(&self.controller, LibrarySessionController::cancel_share))
+            .on_click(on(&self.controller, PublishFlow::cancel_share))
             .into_any_element()
     }
 
@@ -168,17 +167,14 @@ impl ShareSheetView {
             buttons.push(
                 app_button("share-show-in-finder", ButtonRole::Neutral)
                     .label(SHOW_IN_FINDER)
-                    .on_click(on(
-                        &self.controller,
-                        LibrarySessionController::share_show_in_finder,
-                    ))
+                    .on_click(on(&self.controller, PublishFlow::share_show_in_finder))
                     .into_any_element(),
             );
         }
         buttons.push(
             app_button("share-done", ButtonRole::Primary)
                 .label(DONE)
-                .on_click(on(&self.controller, LibrarySessionController::cancel_share))
+                .on_click(on(&self.controller, PublishFlow::cancel_share))
                 .into_any_element(),
         );
         let body = h_flex()
@@ -271,10 +267,7 @@ impl ShareSheetView {
                 .child(
                     app_button("share-marketplaces-retry", ButtonRole::Neutral)
                         .label(RETRY)
-                        .on_click(on(
-                            &self.controller,
-                            LibrarySessionController::share_show_marketplaces,
-                        )),
+                        .on_click(on(&self.controller, PublishFlow::share_show_marketplaces)),
                 )
                 .into_any_element(),
             Candidates::Ready(rows) if rows.is_empty() => plain_status_line(
@@ -320,10 +313,7 @@ impl ShareSheetView {
                     .label(primary_label)
                     .loading(step.busy)
                     .disabled(selected.is_none() || step.busy)
-                    .on_click(on(
-                        &self.controller,
-                        LibrarySessionController::share_publish,
-                    ))
+                    .on_click(on(&self.controller, PublishFlow::share_publish))
                     .into_any_element(),
             );
         }
@@ -349,10 +339,7 @@ impl ShareSheetView {
                             })
                             .small()
                             .disabled(step.busy)
-                            .on_click(on(
-                                &self.controller,
-                                LibrarySessionController::share_choose_folder,
-                            )),
+                            .on_click(on(&self.controller, PublishFlow::share_choose_folder)),
                     )
                     .child(
                         // With no marketplace on this Mac, starting one is the way on.
@@ -367,10 +354,7 @@ impl ShareSheetView {
                         .label(START_A_NEW_MARKETPLACE)
                         .small()
                         .disabled(step.busy)
-                        .on_click(on(
-                            &self.controller,
-                            LibrarySessionController::share_start_marketplace,
-                        )),
+                        .on_click(on(&self.controller, PublishFlow::share_start_marketplace)),
                     ),
             )
             .when(not_yet, |this| {
@@ -434,10 +418,7 @@ impl Render for ShareSheetView {
                     self.cancel(),
                     app_button("share-export-again", ButtonRole::Primary)
                         .label(RETRY)
-                        .on_click(on(
-                            &self.controller,
-                            LibrarySessionController::share_export_copy,
-                        ))
+                        .on_click(on(&self.controller, PublishFlow::share_export_copy))
                         .into_any_element(),
                 ],
             ),
@@ -465,14 +446,14 @@ impl Render for ShareSheetView {
 
 pub(crate) struct ReplaceDialogView {
     dialog: Entity<ReplaceDialog>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<PublishFlow>,
     _observe: Subscription,
 }
 
 impl ReplaceDialogView {
     pub(crate) fn new(
         dialog: Entity<ReplaceDialog>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<PublishFlow>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&dialog, |_, _, cx| cx.notify());
@@ -490,16 +471,13 @@ impl ReplaceDialogView {
         footer(vec![
             app_button("replace-cancel", ButtonRole::Neutral)
                 .label(CANCEL)
-                .on_click(on(&controller, LibrarySessionController::cancel_replace))
+                .on_click(on(&controller, PublishFlow::cancel_replace))
                 .into_any_element(),
             app_button("replace-with-yours", ButtonRole::Primary)
                 .label(REPLACE_WITH_YOURS)
                 .loading(busy)
                 .disabled(busy)
-                .on_click(on(
-                    &controller,
-                    LibrarySessionController::replace_with_yours,
-                ))
+                .on_click(on(&controller, PublishFlow::replace_with_yours))
                 .into_any_element(),
         ])
     }

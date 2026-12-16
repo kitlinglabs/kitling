@@ -19,9 +19,10 @@ fn share_into(
     cx: &mut VisualTestContext,
 ) {
     view.update_in(cx, |view, window, cx| {
-        view.library.update(cx, |library, cx| {
-            library.open_share(skill.clone(), window, cx);
-            library.share_sheet.entity(cx).update(cx, |sheet, cx| {
+        let publish = view.library.read(cx).publish().clone();
+        publish.update(cx, |publish, cx| {
+            publish.open_share(skill.clone(), window, cx);
+            publish.share_sheet.entity(cx).update(cx, |sheet, cx| {
                 let request = sheet.open_marketplace(skill.clone(), cx);
                 sheet.receive_candidates(request, Ok(Vec::new()), cx);
                 sheet.add_chosen(folder.to_path_buf(), status, cx);
@@ -62,6 +63,7 @@ fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
     std::fs::create_dir(&root).unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
     let controller = view.read_with(cx, |view, _| view.library.clone());
+    let publish = view.read_with(cx, |view, cx| view.library.read(cx).publish().clone());
     let skill = SharedSkill {
         resource_id,
         name: "Review".to_owned(),
@@ -76,13 +78,13 @@ fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
         cx,
     );
     view.update_in(cx, |_, window, cx| {
-        controller.update(cx, |library, cx| {
-            library.share_publish(window, cx);
+        publish.update(cx, |publish, cx| {
+            publish.share_publish(window, cx);
         });
     });
     settle_library(cx);
     view.update_in(cx, |_, window, cx| {
-        controller.update(cx, |library, cx| library.cancel_share(window, cx));
+        publish.update(cx, |publish, cx| publish.cancel_share(window, cx));
     });
     settle_library(cx);
     let written = skill_file(&root).unwrap_or_else(|| panic!("the Skill was written"));
@@ -102,7 +104,7 @@ fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
     // Add to the marketplace from the sheet.
     cx.cx
         .update_window(sheet.window_handle(), |_, window, cx| {
-            controller.update(cx, |library, cx| library.share_publish(window, cx));
+            publish.update(cx, |publish, cx| publish.share_publish(window, cx));
         })
         .unwrap_or_else(|error| panic!("update the Share sheet: {error}"));
     // Its window closes before the publish answers.

@@ -4,7 +4,6 @@
 //! yours (after the changed-there dialog), and Locate. Every outcome shows in the sheet, the
 //! dialog, or under the row, never as a toast.
 
-use super::LibrarySessionController;
 use crate::routes::library::publications::{
     PublicationAction, Publications, ReplaceDialog, ReplaceTarget,
 };
@@ -13,7 +12,9 @@ use crate::routes::library::share_sheet::{
     failure_line, with_export_extension,
 };
 use crate::routes::library::share_sheet_view::{ReplaceDialogView, ShareSheetView, SheetPart};
+use crate::routes::library::sheet_dialogs::LazySheet;
 use crate::routes::library::sheet_dialogs::Sheet;
+use crate::shell::library_link::LibraryLink;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use domain::identifiers::ResourceId;
 use engine::publication::OnChangedThere;
@@ -57,13 +58,50 @@ fn skill_folder(published: &Published) -> PathBuf {
         .join(&published.publication.skill_path)
 }
 
-impl LibrarySessionController {
+/// Share on a Skill and its Marketplace rows: the share sheet, the changed-there dialog, and
+/// each Skill's publications. It reads the open Library through its [`LibraryLink`].
+pub(crate) struct PublishFlow {
+    link: LibraryLink,
+    share_sheet: LazySheet<ShareSheet>,
+    publications: gpui::Entity<Publications>,
+    replace_dialog: LazySheet<ReplaceDialog>,
+}
+
+impl PublishFlow {
+    pub(crate) fn new(link: LibraryLink, cx: &mut Context<Self>) -> Self {
+        Self {
+            link,
+            share_sheet: LazySheet::default(),
+            publications: cx.new(|_| Publications::default()),
+            replace_dialog: LazySheet::default(),
+        }
+    }
+
+    /// Ends the share sheet and the changed-there dialog when the window switches Library. It
+    /// reads nothing through the link, so the session may call it while it updates.
+    pub(crate) fn close_for_switch(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.share_sheet.existing() {
+            sheet.update(cx, ShareSheet::close);
+        }
+        if let Some(dialog) = self.replace_dialog.existing() {
+            dialog.update(cx, ReplaceDialog::close);
+        }
+    }
+
+    /// Where the share sheet is, once it has opened.
+    #[cfg(test)]
+    pub(crate) fn share_step(&self, cx: &App) -> Option<ShareStep> {
+        self.share_sheet
+            .existing()
+            .map(|sheet| sheet.read(cx).step().clone())
+    }
+
     pub(crate) const fn publications(&self) -> &gpui::Entity<Publications> {
         &self.publications
     }
 
     pub(crate) fn open_share(&self, skill: SharedSkill, window: &Window, cx: &mut Context<Self>) {
-        if self.sheet_open(cx) {
+        if self.link.sheet_open(cx) {
             return;
         }
         self.share_sheet
@@ -83,8 +121,8 @@ impl LibrarySessionController {
         });
         let focus = body.read(cx).focus_handle(cx);
         let (title, closing) = (sheet.clone(), sheet.clone());
-        let opened = super::open_sheet_dialog(
-            self.sheet_dialogs(),
+        let opened = crate::routes::library::library_session_controller::open_sheet_dialog(
+            self.link.sheet_dialogs(),
             Sheet::Share,
             move |cx| title.read(cx).title().into(),
             window,
@@ -127,7 +165,7 @@ impl LibrarySessionController {
         if let Some(sheet) = self.share_sheet.existing().cloned() {
             sheet.update(cx, ShareSheet::close);
         }
-        self.close_sheet(Sheet::Share, cx);
+        self.link.close_sheet(Sheet::Share, cx);
     }
 
     pub(crate) fn share_show_in_finder(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -150,7 +188,7 @@ impl LibrarySessionController {
             return;
         };
         let chosen = choose_save_path(&export_file_name(&skill.slug), cx);
-        let library = self.library_id();
+        let library = self.link.library_id(cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = chosen.await else {
                 return;
@@ -199,7 +237,7 @@ impl LibrarySessionController {
             return;
         }
         let request = sheet.update(cx, ShareSheet::show_marketplace);
-        let read = self.library_id().map_or_else(
+        let read = self.link.library_id(cx).map_or_else(
             || Task::ready(Err(SupervisorRequestError::NotOpen)),
             |library| {
                 cx.global::<ApplicationSupervisor>()
@@ -226,7 +264,7 @@ impl LibrarySessionController {
         let Some(skill) = sheet.read(cx).skill().cloned() else {
             return;
         };
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.link.library_id(cx) else {
             sheet.update(cx, |sheet, cx| {
                 sheet.receive_preview(
                     request,
@@ -322,7 +360,7 @@ impl LibrarySessionController {
             return;
         };
         let supervisor = cx.global::<ApplicationSupervisor>().handle();
-        let task = match self.library_id() {
+        let task = match self.link.library_id(cx) {
             None => Task::ready(Err(not_open())),
             Some(library) if row.status == CandidateStatus::NotAMarketplaceYet => supervisor
                 .make_marketplace(&library, skill.resource_id.clone(), row.path.clone(), cx),
@@ -375,7 +413,7 @@ impl LibrarySessionController {
             publications.load(resource_id.clone(), cx)
         });
         let publications = self.publications.clone();
-        let read = self.library_id().map_or_else(
+        let read = self.link.library_id(cx).map_or_else(
             || Task::ready(Err(SupervisorRequestError::NotOpen)),
             |library| {
                 cx.global::<ApplicationSupervisor>()
@@ -464,7 +502,7 @@ impl LibrarySessionController {
         {
             return;
         }
-        let task = match self.library_id() {
+        let task = match self.link.library_id(cx) {
             Some(library) => cx.global::<ApplicationSupervisor>().handle().publish_skill(
                 &library,
                 skill.resource_id.clone(),
@@ -514,7 +552,7 @@ impl LibrarySessionController {
         forgets: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(lost), Some(library)) = (forgets, self.library_id()) else {
+        let (Some(lost), Some(library)) = (forgets, self.link.library_id(cx)) else {
             self.load_publications(resource_id.clone(), cx);
             return;
         };
@@ -539,10 +577,10 @@ impl LibrarySessionController {
         let controller = cx.entity();
         let dialog = self.replace_dialog.entity(cx);
         let body = cx.new(|cx| ReplaceDialogView::new(dialog.clone(), controller.downgrade(), cx));
-        let dialogs = self.sheet_dialogs().clone();
+        let dialogs = self.link.sheet_dialogs().clone();
         // Opened first: a sheet that cannot open leaves no dialog or read behind it.
-        let opened = super::open_sheet_dialog(
-            self.sheet_dialogs(),
+        let opened = crate::routes::library::library_session_controller::open_sheet_dialog(
+            self.link.sheet_dialogs(),
             Sheet::Replace,
             move |_| title.clone(),
             window,
@@ -580,7 +618,7 @@ impl LibrarySessionController {
             .map(|status| PathBuf::from(&status.publication.skill_path));
         let dialog = self.replace_dialog.entity(cx);
         let request = dialog.update(cx, |dialog, cx| dialog.open(target.clone(), cx));
-        if let Some(library) = self.library_id() {
+        if let Some(library) = self.link.library_id(cx) {
             let read = cx
                 .global::<ApplicationSupervisor>()
                 .handle()
@@ -625,7 +663,7 @@ impl LibrarySessionController {
         if let Some(dialog) = self.replace_dialog.existing().cloned() {
             dialog.update(cx, ReplaceDialog::close);
         }
-        self.close_sheet(Sheet::Replace, cx);
+        self.link.close_sheet(Sheet::Replace, cx);
     }
 
     pub(crate) fn replace_with_yours(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -635,7 +673,7 @@ impl LibrarySessionController {
         let Some(target) = dialog.update(cx, ReplaceDialog::begin) else {
             return;
         };
-        let task = match self.library_id() {
+        let task = match self.link.library_id(cx) {
             Some(library) => cx.global::<ApplicationSupervisor>().handle().publish_skill(
                 &library,
                 target.resource_id.clone(),
@@ -652,7 +690,7 @@ impl LibrarySessionController {
                     if let Some(dialog) = this.replace_dialog.existing() {
                         dialog.update(cx, ReplaceDialog::close);
                     }
-                    this.close_sheet(Sheet::Replace, cx);
+                    this.link.close_sheet(Sheet::Replace, cx);
                     if target.from_sheet
                         && let Some(sheet) = this.share_sheet.existing()
                     {
@@ -676,108 +714,6 @@ impl LibrarySessionController {
                 }
             });
         });
-    }
-}
-
-// New skills in a followed source
-
-impl LibrarySessionController {
-    pub(crate) fn add_new_members(
-        &self,
-        source_id: &domain::identifiers::UpstreamSourceId,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::routes::library::sources_state::SourceActionFailure;
-        let Some(paths) = self.new_members_of(source_id, cx) else {
-            return;
-        };
-        let (Some(library), true) = (
-            self.library_id(),
-            self.sources
-                .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
-        ) else {
-            return;
-        };
-        let add = cx
-            .global::<ApplicationSupervisor>()
-            .handle()
-            .add_new_members(
-                &library,
-                desktop_app::supervisor::sources::SourceAccess::of_app(self.data_root.clone(), cx),
-                source_id.clone(),
-                paths,
-                cx,
-            );
-        let source_id = source_id.clone();
-        cx.spawn(async move |this, cx| {
-            let result = add.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = &result {
-                    tracing::warn!(%error, "could not add a source's new skills");
-                }
-                let failed = result
-                    .is_err()
-                    .then_some(SourceActionFailure::AddNewMembers);
-                this.sources.update(cx, |sources, cx| {
-                    sources.new_members_ended(source_id, failed, cx);
-                });
-            });
-        })
-        .detach();
-    }
-
-    /// Skip on a source's new skills: they are never offered again on this machine.
-    pub(crate) fn skip_new_members(
-        &self,
-        source_id: &domain::identifiers::UpstreamSourceId,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::routes::library::sources_state::SourceActionFailure;
-        let Some(paths) = self.new_members_of(source_id, cx) else {
-            return;
-        };
-        let (Some(library), true) = (
-            self.library_id(),
-            self.sources
-                .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
-        ) else {
-            return;
-        };
-        let skip = cx
-            .global::<ApplicationSupervisor>()
-            .handle()
-            .record_update_check(
-                &library,
-                source_id.clone(),
-                engine::upstream::UpdateCheckWrite::SkipNewMembers { paths },
-                cx,
-            );
-        let source_id = source_id.clone();
-        cx.spawn(async move |this, cx| {
-            let result = skip.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = &result {
-                    tracing::warn!(%error, "could not skip a source's new skills");
-                }
-                let failed = result
-                    .is_err()
-                    .then_some(SourceActionFailure::SkipNewMembers);
-                this.sources.update(cx, |sources, cx| {
-                    sources.new_members_ended(source_id, failed, cx);
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn new_members_of(
-        &self,
-        source_id: &domain::identifiers::UpstreamSourceId,
-        cx: &App,
-    ) -> Option<Vec<Option<domain::upstream::UpstreamPath>>> {
-        let sources = self.sources.read(cx);
-        let paths = sources.status(source_id)?.new_members().to_vec();
-        (!paths.is_empty()).then_some(paths)
     }
 }
 

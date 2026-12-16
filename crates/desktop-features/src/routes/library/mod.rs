@@ -20,6 +20,7 @@ pub(crate) mod library_requests;
 pub(crate) mod library_route;
 pub(crate) mod library_session_controller;
 pub(crate) mod library_status;
+pub(crate) mod marketplace_publish_controller;
 pub(crate) mod pending_projection;
 pub(crate) mod project_page_header;
 pub(crate) mod project_trust;
