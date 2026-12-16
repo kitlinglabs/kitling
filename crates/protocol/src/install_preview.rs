@@ -1,4 +1,4 @@
-//! `data` for `install_preview`: the one install preview read model on the wire.
+//! `data` for `resource_import_preview`: the one import preview read model on the wire.
 //!
 //! Text from the source (description, names, paths, field values, flag details) is untrusted,
 //! so every string that came from it passes `domain::trust::remote_text` (or, for the

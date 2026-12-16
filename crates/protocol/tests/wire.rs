@@ -572,7 +572,7 @@ fn socket_actors_cannot_escalate_to_the_app_or_across_classes() -> TestResult {
     );
 
     let override_as = |session: &Actor, actor: &str| {
-        let mut envelope = RequestEnvelope::new(Request::Status);
+        let mut envelope = RequestEnvelope::new(Request::LibraryStatus);
         envelope.actor = Some(actor.to_owned());
         envelope
             .actor(session)
@@ -868,7 +868,7 @@ fn every_error_code_maps_to_its_documented_exit_status() {
 
 #[test]
 fn golden_folder_import_request_carries_the_review() -> TestResult {
-    let envelope = RequestEnvelope::new(Request::Import {
+    let envelope = RequestEnvelope::new(Request::ResourceImport {
         path: "/Users/me/skills/release-notes".to_owned(),
         review: Some(protocol::request::InstallReview {
             digest: DIGEST.to_owned(),
@@ -885,7 +885,7 @@ fn golden_folder_import_request_carries_the_review() -> TestResult {
             skip_targets: vec!["cursor:user:user".to_owned()],
         }),
     });
-    assert_golden("request_import_folder.json", &envelope)?;
+    assert_golden("request_resource_import_folder.json", &envelope)?;
     let EngineRequest::Command(command) = envelope.request.into_engine(&context())? else {
         return Err("a folder import is a command".into());
     };
@@ -1036,11 +1036,11 @@ fn golden_source_requests() -> TestResult {
         },
     )?;
     assert_golden(
-        "request_source_check.json",
+        "request_source_update_check.json",
         &RequestEnvelope {
             schema: SCHEMA.to_owned(),
             actor: Some("agent:codex".to_owned()),
-            request: Request::SourceCheck {
+            request: Request::SourceUpdateCheck {
                 source: "source-1".to_owned(),
             },
         },

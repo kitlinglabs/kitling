@@ -1,4 +1,4 @@
-//! `data` for `source_list`, `source_status`, `source_check`, and `source_preview`: upstream
+//! `data` for `source_list`, `source_update_check`, and `source_preview`: upstream
 //! sources on the wire.
 //!
 //! A source is shown by its identity (host and owner/repository), never a self-declared name.

@@ -1,6 +1,6 @@
 {
   "schema": "kitling.cli/1",
-  "op": "import",
+  "op": "resource_import",
   "path": "/Users/me/skills/release-notes",
   "review": {
     "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",

@@ -92,7 +92,7 @@ fn a_session_round_trips_requests_over_a_private_socket() -> TestResult {
     let mut client = IpcClient::connect(&socket, &hello)?;
     assert_eq!(client.welcome().actor, "agent:codex");
     for _ in 0..2 {
-        let response = client.request(&RequestEnvelope::new(Request::Status))?;
+        let response = client.request(&RequestEnvelope::new(Request::LibraryStatus))?;
         assert!(response.ok);
         assert_eq!(response.etag.as_deref(), Some("etag-1"));
         let data = response.data.ok_or("data")?;
@@ -201,7 +201,7 @@ fn malformed_requests_get_usage_errors_and_the_session_continues() -> TestResult
     writeln!(
         stream,
         "{}",
-        serde_json::to_string(&RequestEnvelope::new(Request::Status))?
+        serde_json::to_string(&RequestEnvelope::new(Request::LibraryStatus))?
     )?;
     reader.read_line(&mut line)?;
     assert!(line.contains("\"ok\":true"), "{line}");
@@ -267,7 +267,11 @@ fn a_session_over_the_limit_is_refused_as_busy() -> TestResult {
             "the Kitling host is serving too many sessions",
         ))
     );
-    assert!(session.request(&RequestEnvelope::new(Request::Status))?.ok);
+    assert!(
+        session
+            .request(&RequestEnvelope::new(Request::LibraryStatus))?
+            .ok
+    );
     drop(session);
     server.shutdown(Duration::from_secs(2));
     Ok(())
@@ -298,7 +302,7 @@ fn a_host_directory_routes_real_requests_through_the_socket() -> TestResult {
         ..Hello::new(Some("agent:test".to_owned()))
     };
     let mut client = IpcClient::connect(&socket, &hello)?;
-    let status = client.request(&RequestEnvelope::new(Request::Status))?;
+    let status = client.request(&RequestEnvelope::new(Request::LibraryStatus))?;
     assert!(status.ok, "{status:?}");
     let refused = client.request(&RequestEnvelope::new(Request::ContextCreate {
         title: "Notes".into(),
@@ -393,7 +397,7 @@ fn shutdown_interrupts_and_joins_a_session_stuck_in_a_request() -> TestResult {
     let server = IpcServer::start(ServerConfig::new(socket.clone()), handler.clone())?;
     let mut client = IpcClient::connect(&socket, &Hello::new(None))?;
     let request =
-        std::thread::spawn(move || client.request(&RequestEnvelope::new(Request::Status)));
+        std::thread::spawn(move || client.request(&RequestEnvelope::new(Request::LibraryStatus)));
     entered_receiver.recv_timeout(Duration::from_secs(5))?;
 
     // The interrupt fires at 80% of the drain and the join waits for the rest: a drain of
@@ -483,12 +487,15 @@ fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
             Err(error) => return Err(error.into()),
         }
     };
-    let closed = idle.request(&RequestEnvelope::new(Request::Status));
+    let closed = idle.request(&RequestEnvelope::new(Request::LibraryStatus));
     assert!(
         matches!(closed, Err(ClientError::Frame(_))),
         "the idle session was closed: {closed:?}"
     );
-    assert!(next.request(&RequestEnvelope::new(Request::Status))?.ok);
+    assert!(
+        next.request(&RequestEnvelope::new(Request::LibraryStatus))?
+            .ok
+    );
     drop(next);
     server.shutdown(Duration::from_secs(1));
     Ok(())

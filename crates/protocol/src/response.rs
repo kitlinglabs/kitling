@@ -1216,46 +1216,6 @@ fn prompt_data(prompt: &Prompt) -> Result<(Value, Option<String>), ErrorBody> {
     ))
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PromptMatchDto {
-    pub slug: String,
-    pub name: String,
-    pub description: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PromptSearchDto {
-    pub total_count: usize,
-    pub prompts: Vec<PromptMatchDto>,
-}
-
-impl From<&PromptPage> for PromptSearchDto {
-    fn from(page: &PromptPage) -> Self {
-        Self {
-            total_count: page.total_count,
-            prompts: page
-                .entries
-                .iter()
-                .map(|prompt| PromptMatchDto {
-                    slug: prompt.slug.clone(),
-                    name: prompt.name.clone(),
-                    description: prompt.description.clone(),
-                })
-                .collect(),
-        }
-    }
-}
-
-pub fn prompt_search_data(result: &PromptCommandResult) -> Result<Value, ErrorBody> {
-    match result {
-        PromptCommandResult::Page(page) => to_data(&PromptSearchDto::from(page)),
-        PromptCommandResult::Prompt(_) => Err(ErrorBody::new(
-            ErrorCode::Internal,
-            "a Prompt search returned a single Prompt",
-        )),
-    }
-}
-
 pub fn prompt_data_for(result: &PromptCommandResult) -> Result<(Value, Option<String>), ErrorBody> {
     match result {
         PromptCommandResult::Page(page) => {
@@ -1309,48 +1269,6 @@ impl From<&ContextCollectionSummary> for ContextSummaryDto {
             tokens: collection.token_count,
             etag: collection.updated_at.clone(),
         }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ContextMatchDto {
-    pub slug: String,
-    pub title: String,
-    pub description: String,
-    pub tokens: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ContextSearchDto {
-    pub total_count: usize,
-    pub contexts: Vec<ContextMatchDto>,
-}
-
-impl From<&ContextCollectionPage> for ContextSearchDto {
-    fn from(page: &ContextCollectionPage) -> Self {
-        Self {
-            total_count: page.total_count,
-            contexts: page
-                .entries
-                .iter()
-                .map(|context| ContextMatchDto {
-                    slug: context.slug.clone(),
-                    title: context.title.clone(),
-                    description: context.description.clone(),
-                    tokens: context.token_count,
-                })
-                .collect(),
-        }
-    }
-}
-
-pub fn context_search_data(result: &ContextCommandResult) -> Result<Value, ErrorBody> {
-    match result {
-        ContextCommandResult::Collections(page) => to_data(&ContextSearchDto::from(page)),
-        _ => Err(ErrorBody::new(
-            ErrorCode::Internal,
-            "a Context search returned something other than a page",
-        )),
     }
 }
 

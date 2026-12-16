@@ -16,8 +16,6 @@ pub enum Exposure {
     Cli,
     /// Only the Kitling app sends it, such as a trust approval opened from a link.
     App,
-    /// No Kitling surface sends it.
-    Unsent,
 }
 
 macro_rules! request_ops {
@@ -46,7 +44,7 @@ macro_rules! request_ops {
 }
 
 request_ops! {
-    Status,
+    LibraryStatus,
     ResourceList,
     ResourceGet,
     ResourceCreate,
@@ -63,13 +61,11 @@ request_ops! {
     InstallApplyPlan,
     Uninstall,
     PromptList,
-    PromptSearch,
     PromptGet,
     PromptCreate,
     PromptUpdate,
     PromptDelete,
     ContextList,
-    ContextSearch,
     ContextGet,
     ContextRender,
     ContextCreate,
@@ -81,29 +77,25 @@ request_ops! {
     ContextDocumentUpdate,
     ContextDocumentDelete,
     ContextSave,
-    ContextPropose,
-    PromptPropose,
-    ProposalDismiss,
     ContextFileAdd,
     ContextFileRemove,
     ContextFileRefresh,
     ProjectAdd,
     LibraryExport,
     LibraryImport,
-    Import,
-    InstallPreview,
-    FileApprove,
+    ResourceImport,
+    ResourceImportPreview,
+    ResourceFilesApprove,
     SourcePropose,
     SourceList,
-    SourceStatus,
     SourcePreview,
-    SourceCheck,
+    SourceUpdateCheck,
     EvalPlan,
     EvalStart,
     EvalStatus,
     EvalCancel,
-    EvalResults,
-    EvalTrial,
+    EvalResultsGet,
+    EvalTrialGet,
     EvalSuiteGet,
     EvalSuiteSave,
     EvalCasesDraft,
@@ -114,7 +106,7 @@ impl RequestOp {
     #[must_use]
     pub const fn exposure(self) -> Exposure {
         match self {
-            Self::Status
+            Self::LibraryStatus
             | Self::ResourceList
             | Self::ResourceGet
             | Self::ResourceCreate
@@ -137,13 +129,13 @@ impl RequestOp {
             | Self::ContextDocumentGet
             | Self::ContextSave
             | Self::ProjectAdd
-            | Self::Import
+            | Self::ResourceImport
             | Self::EvalPlan
             | Self::EvalStart
             | Self::EvalStatus
             | Self::EvalCancel
-            | Self::EvalResults
-            | Self::EvalTrial
+            | Self::EvalResultsGet
+            | Self::EvalTrialGet
             | Self::EvalSuiteGet
             | Self::EvalSuiteSave
             | Self::EvalCasesDraft => Exposure::Mcp,
@@ -163,20 +155,14 @@ impl RequestOp {
             | Self::ContextFileRefresh
             | Self::LibraryExport
             | Self::LibraryImport
-            | Self::InstallPreview
+            | Self::ResourceImportPreview
             | Self::SourcePropose
             | Self::SourceList
             | Self::SourcePreview
-            | Self::SourceCheck => Exposure::Cli,
+            | Self::SourceUpdateCheck => Exposure::Cli,
             // Trust approvals open from a link the command line prints; only the app grants
             // them.
-            Self::FileApprove => Exposure::App,
-            Self::PromptSearch
-            | Self::ContextSearch
-            | Self::PromptPropose
-            | Self::ContextPropose
-            | Self::ProposalDismiss
-            | Self::SourceStatus => Exposure::Unsent,
+            Self::ResourceFilesApprove => Exposure::App,
         }
     }
 }

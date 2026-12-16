@@ -167,7 +167,7 @@ fn results(host: &Host, actor: &str, run_id: &str, detailed: bool) -> TestResult
     ok(send(
         host,
         actor,
-        Request::EvalResults {
+        Request::EvalResultsGet {
             run_id: Some(run_id.to_owned()),
             skill: None,
             detailed,
@@ -361,7 +361,7 @@ fn a_finished_runs_spend_counts_against_the_day() -> TestResult {
             "remaining_today_tokens": AgentEvalBudget::DEFAULT.per_day.tokens - 30,
         })
     );
-    let library = ok(send(&host, CLAUDE, Request::Status))?;
+    let library = ok(send(&host, CLAUDE, Request::LibraryStatus))?;
     assert_eq!(library["agent_evals"]["spent_today"]["tokens"], 30);
     Ok(())
 }
@@ -377,7 +377,7 @@ fn held_out_cases_never_reach_an_agent() -> TestResult {
     let detailed = results(&host, CLAUDE, &run_id, true)?;
     assert_eq!(detailed["held_out"]["cases"], 1, "{detailed}");
     assert_eq!(detailed["held_out"]["candidate"], "0 of 1");
-    let tuning_trial = Request::EvalTrial {
+    let tuning_trial = Request::EvalTrialGet {
         run_id: run_id.clone(),
         trial_id: "claude-code/asks/c1".to_owned(),
         offset: 0,
@@ -392,7 +392,7 @@ fn held_out_cases_never_reach_an_agent() -> TestResult {
     let held_trial = send(
         &host,
         CLAUDE,
-        Request::EvalTrial {
+        Request::EvalTrialGet {
             run_id,
             trial_id: "claude-code/moon/c1".to_owned(),
             offset: 0,
@@ -468,7 +468,7 @@ fn transcripts_reach_an_agent_only_with_their_setting() -> TestResult {
     let refused = send(
         &off,
         CLAUDE,
-        Request::EvalTrial {
+        Request::EvalTrialGet {
             run_id: run_id.clone(),
             trial_id: "claude-code/asks/c1".to_owned(),
             offset: 0,

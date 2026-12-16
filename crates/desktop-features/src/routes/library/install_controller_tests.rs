@@ -629,7 +629,7 @@ fn a_trust_request_with_a_malformed_digest_opens_nothing() {
     use super::trust_request_opening;
     use protocol::request::{InstallReview, Request};
     let request = |digest: &str| {
-        serde_json::to_string(&Request::Import {
+        serde_json::to_string(&Request::ResourceImport {
             path: "/skills/demo".into(),
             review: Some(InstallReview {
                 digest: digest.into(),

@@ -58,10 +58,11 @@ impl SourceOperation {
     pub const fn of(request: &Request) -> Option<(Self, Option<&str>)> {
         match request {
             Request::SourceList { .. } => Some((Self::Status, None)),
-            Request::SourceStatus { source } => Some((Self::Status, Some(source.as_str()))),
             Request::SourcePropose { .. } => Some((Self::Propose, None)),
             Request::SourcePreview { .. } => Some((Self::AddFetchPreview, None)),
-            Request::SourceCheck { source } => Some((Self::UpdateCheck, Some(source.as_str()))),
+            Request::SourceUpdateCheck { source } => {
+                Some((Self::UpdateCheck, Some(source.as_str())))
+            }
             _ => None,
         }
     }
@@ -411,11 +412,6 @@ mod tests {
     /// The host's limited set is driven by the operation, never its own list of requests.
     #[test]
     fn requests_map_to_their_source_operation() {
-        let status = Request::SourceStatus { source: "s".into() };
-        assert_eq!(
-            SourceOperation::of(&status),
-            Some((SourceOperation::Status, Some("s")))
-        );
         assert_eq!(
             SourceOperation::of(&Request::SourceList { limit: 1 }),
             Some((SourceOperation::Status, None))
@@ -428,7 +424,7 @@ mod tests {
             }),
             Some((SourceOperation::AddFetchPreview, None))
         );
-        assert_eq!(SourceOperation::of(&Request::Status), None);
+        assert_eq!(SourceOperation::of(&Request::LibraryStatus), None);
     }
 
     /// Actor names are self-declared, so a new name shares its class's budget; the app is never

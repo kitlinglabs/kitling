@@ -44,12 +44,6 @@ const fn default_history_limit() -> usize {
     DEFAULT_HISTORY_LIMIT
 }
 
-pub const DEFAULT_SEARCH_LIMIT: usize = 8;
-
-const fn default_search_limit() -> usize {
-    DEFAULT_SEARCH_LIMIT
-}
-
 /// One request frame: the schema, an optional per-request actor, and the operation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RequestEnvelope {
@@ -149,7 +143,7 @@ pub fn parse_client_actor(value: Option<&str>) -> Result<Actor, ErrorBody> {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
-    Status,
+    LibraryStatus,
     ResourceList {
         kind: ResourceKind,
         #[serde(default)]
@@ -286,12 +280,6 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    PromptSearch {
-        #[serde(default)]
-        query: String,
-        #[serde(default = "default_search_limit")]
-        limit: usize,
-    },
     PromptGet {
         id: String,
     },
@@ -325,12 +313,6 @@ pub enum Request {
         #[serde(default)]
         offset: usize,
         #[serde(default = "default_limit")]
-        limit: usize,
-    },
-    ContextSearch {
-        #[serde(default)]
-        query: String,
-        #[serde(default = "default_search_limit")]
         limit: usize,
     },
     ContextGet {
@@ -406,33 +388,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
     },
-    ContextPropose {
-        #[serde(flatten)]
-        save: ContextSaveFields,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        if_match: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        proposal_id: Option<String>,
-    },
-    PromptPropose {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prompt: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        if_match: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        proposal_id: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        description: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        content: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        content_format: Option<ContentFormat>,
-    },
-    ProposalDismiss {
-        id: String,
-    },
     ContextFileAdd {
         collection_id: String,
         path: String,
@@ -453,15 +408,15 @@ pub enum Request {
     LibraryImport {
         file: String,
     },
-    Import {
+    ResourceImport {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review: Option<InstallReview>,
     },
-    InstallPreview {
+    ResourceImportPreview {
         path: String,
     },
-    FileApprove {
+    ResourceFilesApprove {
         resource_id: String,
         files: Vec<FileApproval>,
     },
@@ -479,9 +434,6 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    SourceStatus {
-        source: String,
-    },
     SourcePreview {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -491,7 +443,7 @@ pub enum Request {
     },
     /// Checks one configured source for an update now (rate-limited for agents and the command
     /// line). Records the check; never applies anything.
-    SourceCheck {
+    SourceUpdateCheck {
         source: String,
     },
     /// Plans an eval run of a skill and starts nothing: the harnesses that can and can't run
@@ -508,7 +460,7 @@ pub enum Request {
     EvalCancel {
         run_id: String,
     },
-    EvalResults {
+    EvalResultsGet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -516,7 +468,7 @@ pub enum Request {
         #[serde(default)]
         detailed: bool,
     },
-    EvalTrial {
+    EvalTrialGet {
         run_id: String,
         trial_id: String,
         #[serde(default)]
@@ -601,11 +553,9 @@ pub enum EngineRequest {
         then: Box<ResolvedAction>,
     },
     Prompt(PromptCommand),
-    PromptSearch(ContentPageRequest),
     PromptMutation(Box<PromptMutation>),
     PromptPatch(Box<PromptPatch>),
     Context(ContextCommand),
-    ContextSearch(ContentPageRequest),
     AllProposals {
         limit: usize,
     },
@@ -908,7 +858,7 @@ impl Request {
     pub fn into_engine(self, context: &EngineContext) -> Result<EngineRequest, ErrorBody> {
         let generation = context.generation;
         Ok(match self {
-            Self::Status => EngineRequest::Status,
+            Self::LibraryStatus => EngineRequest::Status,
             Self::ResourceList {
                 kind,
                 query,
@@ -1128,9 +1078,6 @@ impl Request {
                 page_limit(limit)?,
                 query,
             ))),
-            Self::PromptSearch { query, limit } => {
-                EngineRequest::PromptSearch(ContentPageRequest::new(0, page_limit(limit)?, query))
-            }
             Self::PromptGet { id } => {
                 EngineRequest::Prompt(PromptCommand::Read { id: prompt_id(id)? })
             }
@@ -1176,9 +1123,6 @@ impl Request {
                 page_limit(limit)?,
                 query,
             ))),
-            Self::ContextSearch { query, limit } => {
-                EngineRequest::ContextSearch(ContentPageRequest::new(0, page_limit(limit)?, query))
-            }
             Self::ContextGet { id } => {
                 EngineRequest::Context(ContextCommand::ReadCollection { id })
             }
@@ -1276,61 +1220,6 @@ impl Request {
                     expected_updated_at: if_match,
                 })
             }
-            Self::ContextPropose {
-                save,
-                if_match,
-                proposal_id,
-            } => context_mutation(ContextMutation::Propose {
-                save: save.into(),
-                if_match,
-                proposal_id,
-            }),
-            Self::PromptPropose {
-                prompt: Some(prompt),
-                if_match,
-                proposal_id,
-                name,
-                description,
-                content,
-                content_format,
-            } => EngineRequest::PromptPatch(Box::new(PromptPatch {
-                id: prompt_id(prompt)?,
-                name,
-                description,
-                content,
-                content_format,
-                expected: if_match.as_deref().map(parse_content_etag).transpose()?,
-                via: PatchVia::Proposal { proposal_id },
-            })),
-            Self::PromptPropose {
-                prompt: None,
-                proposal_id,
-                name,
-                description,
-                content,
-                content_format,
-                ..
-            } => {
-                let (Some(name), Some(body)) = (name, content) else {
-                    return Err(ErrorBody::usage(
-                        "prompt_propose without prompt creates one and needs name and content",
-                    ));
-                };
-                prompt_mutation(PromptMutation::Propose {
-                    proposal: ProposedPrompt {
-                        prompt: None,
-                        name,
-                        description: description.unwrap_or_default(),
-                        content: body,
-                        content_format: content_format.unwrap_or_default(),
-                    },
-                    if_match: None,
-                    proposal_id,
-                })
-            }
-            Self::ProposalDismiss { id } => {
-                context_mutation(ContextMutation::DismissProposal { id })
-            }
             Self::ContextFileAdd {
                 collection_id,
                 path,
@@ -1348,13 +1237,13 @@ impl Request {
                     input: AddProjectInput { name, path },
                 },
             ),
-            Self::Import { path, review: None } => mutate(
+            Self::ResourceImport { path, review: None } => mutate(
                 generation,
                 LibraryMutation::ImportResource {
                     input: ImportResourceInput { path },
                 },
             ),
-            Self::Import {
+            Self::ResourceImport {
                 path,
                 review: Some(review),
             } => {
@@ -1389,7 +1278,7 @@ impl Request {
                     file: absolute_file(file)?,
                 },
             ),
-            Self::InstallPreview { path } => command(LibraryCommand::PreviewInstall {
+            Self::ResourceImportPreview { path } => command(LibraryCommand::PreviewInstall {
                 generation,
                 source: InstallSource::Folder { path },
                 project_id: None,
@@ -1431,7 +1320,7 @@ impl Request {
             Self::EvalCancel { run_id } => eval(EvalRequest::Cancel {
                 run_id: crate::evals::run_id(run_id)?,
             }),
-            Self::EvalResults {
+            Self::EvalResultsGet {
                 run_id,
                 skill,
                 detailed,
@@ -1443,7 +1332,7 @@ impl Request {
                 },
                 detailed,
             }),
-            Self::EvalTrial {
+            Self::EvalTrialGet {
                 run_id,
                 trial_id,
                 offset,
@@ -1474,16 +1363,10 @@ impl Request {
             Self::EvalCasesDraft { skill } => eval(EvalRequest::CasesDraft {
                 skill: crate::evals::skill(skill)?,
             }),
-            Self::SourceCheck { source } => {
+            Self::SourceUpdateCheck { source } => {
                 EngineRequest::Source(SourceRequest::Check(upstream_source_id(source)?))
             }
-            Self::SourceStatus { source } => command(LibraryCommand::ReadUpstream {
-                generation,
-                query: engine::upstream::UpstreamQuery::Source {
-                    source_id: upstream_source_id(source)?,
-                },
-            }),
-            Self::FileApprove { resource_id, files } => mutate(
+            Self::ResourceFilesApprove { resource_id, files } => mutate(
                 generation,
                 LibraryMutation::ApproveFiles {
                     resource_id: domain::identifiers::ResourceId::try_new(resource_id)

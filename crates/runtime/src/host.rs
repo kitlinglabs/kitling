@@ -26,7 +26,7 @@
 //! change skills" does not cover. An agent's [`Access::Spend`] needs "Agents can run evals"
 //! ([`AgentEvalSettings`], off until the user turns it on), and an [`Access::ReadTranscript`]
 //! needs "Agents can read eval transcripts" as well; each `approval_denied` names the setting.
-//! Reading results stays a read. What runs may spend is in [`crate::agent_spend`], and `status`
+//! Reading results stays a read. What runs may spend is in [`crate::agent_spend`], and `library_status`
 //! reports the settings, the budget and today's spend as `agent_evals`. The eval requests
 //! themselves (plan, start, wait, stop, results, transcripts, suites) are in [`evals`]: runs
 //! execute in the host serving the Library and agent-started ones are kept in
@@ -69,8 +69,8 @@ use protocol::{
     response::{
         DeliveryDto, ErrorBody, ErrorCode, MutationDto, PageDto, ProposalDto, ProposalListDto,
         ResourceDto, ResourceSummaryDto, Response, StatusDto, WaitingDto, command_data,
-        context_data, context_mutation_data, context_search_data, prompt_data_for,
-        prompt_mutation_data, prompt_search_data, resolved, to_data,
+        context_data, context_mutation_data, prompt_data_for, prompt_mutation_data, resolved,
+        to_data,
     },
 };
 use serde_json::Value;
@@ -127,21 +127,20 @@ impl Access {
     pub fn of(request: &Request) -> Self {
         match request {
             Request::SourceList { .. }
-            | Request::SourceStatus { .. }
             | Request::SourcePropose { .. }
             | Request::SourcePreview { .. }
-            | Request::SourceCheck { .. } => crate::upstream_access::SourceOperation::of(request)
-                .map_or(Self::Write, |(operation, _)| operation.access()),
-            Request::Status
+            | Request::SourceUpdateCheck { .. } => {
+                crate::upstream_access::SourceOperation::of(request)
+                    .map_or(Self::Write, |(operation, _)| operation.access())
+            }
+            Request::LibraryStatus
             | Request::ResourceList { .. }
             | Request::ResourceGet { .. }
             | Request::ResourceHistory { .. }
             | Request::ProposalList { .. }
             | Request::PromptList { .. }
-            | Request::PromptSearch { .. }
             | Request::PromptGet { .. }
             | Request::ContextList { .. }
-            | Request::ContextSearch { .. }
             | Request::ContextGet { .. }
             | Request::ContextRender { .. }
             | Request::ContextDocumentList { .. }
@@ -152,17 +151,19 @@ impl Access {
             | Request::Uninstall { dry_run: true, .. }
             | Request::EvalPlan(_)
             | Request::EvalStatus { .. }
-            | Request::EvalResults { .. }
+            | Request::EvalResultsGet { .. }
             | Request::EvalSuiteGet { .. } => Self::Read,
             Request::EvalStart(_) | Request::EvalCancel { .. } | Request::EvalCasesDraft { .. } => {
                 Self::Spend
             }
-            Request::EvalTrial { .. } => Self::ReadTranscript,
-            Request::Import { .. } | Request::FileApprove { .. } if grants_trust(request) => {
+            Request::EvalTrialGet { .. } => Self::ReadTranscript,
+            Request::ResourceImport { .. } | Request::ResourceFilesApprove { .. }
+                if grants_trust(request) =>
+            {
                 Self::Trust
             }
-            Request::Import { .. }
-            | Request::FileApprove { .. }
+            Request::ResourceImport { .. }
+            | Request::ResourceFilesApprove { .. }
             | Request::ResourceCreate { .. }
             | Request::ResourceUpdate { .. }
             | Request::ResourcePublish { .. }
@@ -176,7 +177,6 @@ impl Access {
             | Request::PromptCreate { .. }
             | Request::PromptUpdate { .. }
             | Request::PromptDelete { .. }
-            | Request::PromptPropose { .. }
             | Request::ContextCreate { .. }
             | Request::ContextUpdate { .. }
             | Request::ContextDelete { .. }
@@ -184,15 +184,13 @@ impl Access {
             | Request::ContextDocumentUpdate { .. }
             | Request::ContextDocumentDelete { .. }
             | Request::ContextSave { .. }
-            | Request::ContextPropose { .. }
-            | Request::ProposalDismiss { .. }
             | Request::ContextFileAdd { .. }
             | Request::ContextFileRemove { .. }
             | Request::ContextFileRefresh { .. }
             | Request::ProjectAdd { .. }
             | Request::LibraryExport { .. }
             | Request::LibraryImport { .. }
-            | Request::InstallPreview { .. }
+            | Request::ResourceImportPreview { .. }
             | Request::EvalSuiteSave { .. } => Self::Write,
         }
     }
@@ -305,11 +303,11 @@ fn hide_trust_requests_from_agents(
 
 fn trust_summary(request: &Request) -> String {
     match request {
-        Request::FileApprove { files, .. } => match files.len() {
+        Request::ResourceFilesApprove { files, .. } => match files.len() {
             1 => format!("Allow {}", files[0].path),
             count => format!("Allow {count} files"),
         },
-        Request::Import { path, review, .. } => {
+        Request::ResourceImport { path, review, .. } => {
             let name = Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
@@ -790,14 +788,6 @@ impl Host {
             EngineRequest::Prompt(command) => {
                 prompt_data_for(&self.runtime.read_prompts(command)?)?
             }
-            EngineRequest::PromptSearch(request) => (
-                prompt_search_data(
-                    &self
-                        .runtime
-                        .read_prompts(PromptCommand::ReadPage(request))?,
-                )?,
-                None,
-            ),
             EngineRequest::PromptMutation(mutation) => self.prompt_mutation(*mutation, actor)?,
             EngineRequest::PromptPatch(patch) => {
                 let PromptCommandResult::Prompt(current) =
@@ -810,14 +800,6 @@ impl Host {
                 self.prompt_mutation(patch.into_mutation(&current), actor)?
             }
             EngineRequest::Context(command) => context_data(&self.runtime.read_contexts(command)?)?,
-            EngineRequest::ContextSearch(request) => (
-                context_search_data(
-                    &self
-                        .runtime
-                        .read_contexts(ContextCommand::ReadCollections(request))?,
-                )?,
-                None,
-            ),
             EngineRequest::ContextMutation(mutation) => self.context_mutation(*mutation, actor)?,
             EngineRequest::ContextPatch(patch) => {
                 let ContextCommandResult::Collection(current) =
