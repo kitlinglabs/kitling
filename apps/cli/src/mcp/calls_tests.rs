@@ -540,6 +540,10 @@ fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
         ("delete", skill(json!({ "if_match": "etag-1" }))),
         (
             "delete",
+            skill(json!({ "if_match": "etag-1", "dry_run": true })),
+        ),
+        (
+            "delete",
             json!({ "kind": "prompt", "slug_or_id": "keeper", "if_match": "etag-1" }),
         ),
         (

@@ -634,6 +634,29 @@ fn a_frame_with_a_plan_out_field_is_a_usage_error() -> TestResult {
     Ok(())
 }
 
+/// Deletes and removals are previewed with their own ops: a `dry_run` from an older client is
+/// refused instead of being ignored, which would delete for real.
+#[test]
+fn a_frame_with_a_dry_run_field_is_a_usage_error() -> TestResult {
+    let frame = serde_json::json!({
+        "schema": SCHEMA, "op": "resource_delete", "kind": "skill", "selector": "review",
+        "if_match": "rev-1", "dry_run": true
+    });
+    let refused = RequestEnvelope::from_frame(frame.clone()).map_err(|error| error.message);
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(
+            "dry_run is not accepted: preview with resource_delete_preview or \
+             resource_delivery_remove_preview"
+                .to_owned()
+        )
+    );
+    let mut accepted = frame;
+    accepted.as_object_mut().ok_or("object")?.remove("dry_run");
+    assert!(RequestEnvelope::from_frame(accepted).is_ok());
+    Ok(())
+}
+
 /// Wire Harness ids must already be known to the process; an unknown one is a usage error and is
 /// never interned, so no client can exhaust the process's Harness key interner.
 #[test]
@@ -753,17 +776,16 @@ fn updates_resolve_first_and_carry_the_if_match_precondition() -> TestResult {
 }
 
 #[test]
-fn dry_runs_only_plan_and_proposals_apply_as_updates() -> TestResult {
-    let delete = Request::ResourceDelete {
+fn previews_only_plan_and_proposals_apply_as_updates() -> TestResult {
+    let delete = Request::ResourceDeletePreview {
         kind: ResourceKind::Skill,
         selector: "code-review".to_owned(),
         if_match: "rev-0001".to_owned(),
-        dry_run: true,
     };
     let EngineRequest::Resolve { then, .. } =
         delete.into_engine(&context()).map_err(|e| e.message)?
     else {
-        return Err("delete must resolve first".into());
+        return Err("a delete preview must resolve first".into());
     };
     let (command, follow_up) = then
         .into_command(&resolved()?, Generation::default())

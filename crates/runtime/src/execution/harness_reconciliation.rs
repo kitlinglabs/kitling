@@ -448,7 +448,7 @@ fn reconcile_target(
         }
         return enqueue_sync_copy(detail, target, request, scheduler);
     }
-    if let Some(path) = plan.instruction_file_taken(&detail.resource) {
+    if let Some(path) = plan.instruction_file_taken(detail.resource.kind) {
         if plan.held_by_other_resource {
             log_instruction_file_taken(path, &detail.resource.id, &target.id);
             scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);

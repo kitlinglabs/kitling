@@ -215,15 +215,11 @@ impl SandboxLibrary {
 
 impl SandboxLibrary {
     fn uninstall(&self, removal: &SeedUninstall) -> Result<(), SandboxError> {
-        let uninstall =
-            |artifact_id: Option<String>, dry_run: bool| Request::ResourceDeliveryRemove {
-                kind: removal.kind,
-                selector: removal.selector.clone(),
-                artifact_id,
-                if_match: None,
-                dry_run,
-            };
-        let plan = self.data(uninstall(None, true))?;
+        let plan = self.data(Request::ResourceDeliveryRemovePreview {
+            kind: removal.kind,
+            selector: removal.selector.clone(),
+            if_match: None,
+        })?;
         let artifact = plan
             .get("artifacts")
             .and_then(Value::as_array)
@@ -244,8 +240,13 @@ impl SandboxLibrary {
                 selector: removal.selector.clone(),
                 harness: removal.harness.clone(),
             })?;
-        self.data(uninstall(Some(artifact.to_owned()), false))
-            .map(drop)
+        self.data(Request::ResourceDeliveryRemove {
+            kind: removal.kind,
+            selector: removal.selector.clone(),
+            artifact_id: Some(artifact.to_owned()),
+            if_match: None,
+        })
+        .map(drop)
     }
 }
 

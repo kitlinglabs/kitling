@@ -151,14 +151,14 @@ impl TargetInstallPlan {
             })
     }
 
-    /// The instruction file this plan would replace although Kitling did not write it for
-    /// `resource` (the user's own file, or another Instruction's copy): automatic delivery
+    /// The instruction file this plan would replace although Kitling did not write it for a
+    /// Resource of `kind` (the user's own file, or another Instruction's copy): automatic delivery
     /// never applies such a plan, and the Resource detail offers Replace and Keep instead. A
     /// verified link to the owner's copy, or a native source of the Resource itself, is not
     /// taken.
     #[must_use]
-    pub fn instruction_file_taken(&self, resource: &Resource) -> Option<&str> {
-        if resource.kind != domain::resource::ResourceKind::Instruction
+    pub fn instruction_file_taken(&self, kind: domain::resource::ResourceKind) -> Option<&str> {
+        if kind != domain::resource::ResourceKind::Instruction
             || self.plan.shared_source.is_some()
             || self.plan.linked_alias.is_some()
         {
@@ -2096,19 +2096,22 @@ mod tests {
             sync_blocked_by_guard: false,
         };
         assert_eq!(
-            projection.instruction_file_taken(&instruction),
+            projection.instruction_file_taken(instruction.kind),
             Some("/home/.claude/CLAUDE.md")
         );
-        assert_eq!(projection.instruction_file_taken(&test_resource()), None);
+        assert_eq!(
+            projection.instruction_file_taken(test_resource().kind),
+            None
+        );
         projection.plan.changes = vec![change(ChangeKind::Create)];
-        assert_eq!(projection.instruction_file_taken(&instruction), None);
+        assert_eq!(projection.instruction_file_taken(instruction.kind), None);
         projection.plan.changes = vec![change(ChangeKind::Restore)];
         projection.plan.shared_source = Some(domain::installation::SharedSourceDelivery {
             root_path: "/home/.claude".into(),
             artifact_path: "CLAUDE.md".into(),
             sources: Vec::new(),
         });
-        assert_eq!(projection.instruction_file_taken(&instruction), None);
+        assert_eq!(projection.instruction_file_taken(instruction.kind), None);
     }
 
     #[test]
@@ -2146,7 +2149,7 @@ mod tests {
             held_by_other_resource: false,
             sync_blocked_by_guard: false,
         };
-        assert_eq!(projection.instruction_file_taken(&instruction), None);
+        assert_eq!(projection.instruction_file_taken(instruction.kind), None);
     }
 
     fn instruction_resource() -> Resource {

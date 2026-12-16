@@ -336,12 +336,6 @@ pub enum LibraryMutation {
     Install {
         plan: Box<InstallPlan>,
     },
-    /// A plan a caller outside the Library reviewed (the command line or an MCP client). It is
-    /// applied only while Kitling would make exactly this plan now, and never over files Kitling
-    /// did not write.
-    InstallReviewedPlan {
-        plan: Box<InstallPlan>,
-    },
     InstallLinkedGroup {
         plan: Box<LinkedInstallGroupPlan>,
     },

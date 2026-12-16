@@ -1750,7 +1750,8 @@ impl LibraryBackend for SqliteLibraryBackend {
         plan.sync_blocked_by_guard =
             self.sync_guard
                 .is_blocked(&resource.id, &plan.target.id, self.edit_flow.now());
-        if plan.replaces_unverified_files() || plan.instruction_file_taken(&resource).is_some() {
+        if plan.replaces_unverified_files() || plan.instruction_file_taken(resource.kind).is_some()
+        {
             plan.held_by_other_resource =
                 self.has_other_holder(&resource.id, &plan.target.id, &plan.plan.changes);
         }

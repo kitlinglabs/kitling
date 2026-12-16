@@ -46,7 +46,8 @@
 //! Delivery is previewed, then written: `resource_delivery_preview` returns the changes and an
 //! `expected_target_fingerprint`, and `resource_deliver` writes only while the Target still
 //! matches it, never replacing a file Kitling did not write. `resource_delete` and
-//! `resource_delivery_remove` preview with `dry_run`.
+//! `resource_delivery_remove` are previewed with `resource_delete_preview` and
+//! `resource_delivery_remove_preview`.
 //!
 //! [`request::Request::into_engine`] turns a request into an [`request::EngineRequest`]: a
 //! direct engine command, or a selector resolution followed by a

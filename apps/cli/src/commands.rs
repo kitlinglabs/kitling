@@ -36,10 +36,12 @@ fn refresh_command(request: &Request) -> Option<String> {
         | Request::ResourcePublish { kind, selector, .. }
         | Request::ResourceRestore { kind, selector, .. }
         | Request::ResourceDelete { kind, selector, .. }
+        | Request::ResourceDeletePreview { kind, selector, .. }
         | Request::ResourcePropose { kind, selector, .. }
         | Request::ResourceDeliveryPreview { kind, selector, .. }
         | Request::ResourceDeliver { kind, selector, .. }
-        | Request::ResourceDeliveryRemove { kind, selector, .. } => {
+        | Request::ResourceDeliveryRemove { kind, selector, .. }
+        | Request::ResourceDeliveryRemovePreview { kind, selector, .. } => {
             Some(format!("kitling {} get {selector}", kind.wire_value()))
         }
         _ => None,
@@ -389,11 +391,18 @@ fn resource(
             dry_run,
         } => {
             let if_match = etag_for_change(session, &precondition, get(&selector))?;
-            session.send(Request::ResourceDelete {
-                kind,
-                selector,
-                if_match,
-                dry_run,
+            session.send(if dry_run {
+                Request::ResourceDeletePreview {
+                    kind,
+                    selector,
+                    if_match,
+                }
+            } else {
+                Request::ResourceDelete {
+                    kind,
+                    selector,
+                    if_match,
+                }
             })
         }
         ResourceAction::Off { selector } => {
@@ -543,12 +552,19 @@ fn install(args: InstallArgs) -> Request {
 }
 
 fn uninstall(args: UninstallArgs) -> Request {
-    Request::ResourceDeliveryRemove {
-        kind: args.kind.into(),
-        selector: args.selector,
-        artifact_id: args.artifact,
-        if_match: args.if_match,
-        dry_run: args.dry_run,
+    if args.dry_run {
+        Request::ResourceDeliveryRemovePreview {
+            kind: args.kind.into(),
+            selector: args.selector,
+            if_match: args.if_match,
+        }
+    } else {
+        Request::ResourceDeliveryRemove {
+            kind: args.kind.into(),
+            selector: args.selector,
+            artifact_id: args.artifact,
+            if_match: args.if_match,
+        }
     }
 }
 

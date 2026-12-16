@@ -146,8 +146,8 @@ impl Access {
             | Request::ContextDocumentList { .. }
             | Request::ContextDocumentGet { .. }
             | Request::ResourceDeliveryPreview { .. }
-            | Request::ResourceDelete { dry_run: true, .. }
-            | Request::ResourceDeliveryRemove { dry_run: true, .. }
+            | Request::ResourceDeletePreview { .. }
+            | Request::ResourceDeliveryRemovePreview { .. }
             | Request::EvalPlan(_)
             | Request::EvalStatus { .. }
             | Request::EvalResultsGet { .. }
@@ -373,12 +373,14 @@ fn reviewed_resource_etag(request: &Request) -> Option<&str> {
     match request {
         Request::ResourceUpdate { if_match, .. }
         | Request::ResourceDelete { if_match, .. }
+        | Request::ResourceDeletePreview { if_match, .. }
         | Request::ResourcePublish { if_match, .. }
         | Request::ResourceRestore { if_match, .. } => Some(if_match),
         Request::ResourcePropose { if_match, .. }
         | Request::ResourceDeliveryPreview { if_match, .. }
         | Request::ResourceDeliver { if_match, .. }
-        | Request::ResourceDeliveryRemove { if_match, .. } => if_match.as_deref(),
+        | Request::ResourceDeliveryRemove { if_match, .. }
+        | Request::ResourceDeliveryRemovePreview { if_match, .. } => if_match.as_deref(),
         _ => None,
     }
 }

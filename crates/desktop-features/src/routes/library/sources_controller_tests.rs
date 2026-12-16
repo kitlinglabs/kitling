@@ -449,7 +449,6 @@ fn a_member_the_command_line_deletes_leaves_the_windows_source(cx: &mut gpui::Te
                     kind: domain::resource::ResourceKind::Skill,
                     selector: alpha.as_str().to_owned(),
                     if_match,
-                    dry_run: false,
                 }),
                 &app,
             )
