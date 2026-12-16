@@ -842,7 +842,8 @@ impl SqliteLibraryBackend {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        if let LibraryMutation::Install { plan } = mutation
+        if let LibraryMutation::Install { plan } | LibraryMutation::InstallReviewedPlan { plan } =
+            mutation
             && !self
                 .harness_configuration
                 .is_active(plan.harness, &self.harness_environment)
@@ -850,6 +851,14 @@ impl SqliteLibraryBackend {
             return Err(SqliteLibraryBackendError::Library(LibraryError::Invalid(
                 "native delivery is disabled for this Harness".to_owned(),
             )));
+        }
+        if let LibraryMutation::InstallReviewedPlan { plan } = mutation
+            && matches!(
+                self.check_reviewed_install(library, plan, operation)?,
+                OperationResult::Cancelled
+            )
+        {
+            return Ok(OperationResult::Cancelled);
         }
         // Turn off: the Resources are off first, then each copy Kitling wrote leaves.
         if matches!(mutation, LibraryMutation::TurnOff { .. }) {

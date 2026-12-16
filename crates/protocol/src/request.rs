@@ -1099,7 +1099,7 @@ impl Request {
                 )?
             }
             Self::InstallApplyPlan { plan } => {
-                mutate(generation, LibraryMutation::Install { plan })
+                mutate(generation, LibraryMutation::InstallReviewedPlan { plan })
             }
             Self::Uninstall {
                 kind,
@@ -1682,7 +1682,7 @@ impl FollowUp {
         let mutation = match (self, result) {
             (Self::Report, _) => return Ok(None),
             (Self::ApplyInstall, CommandResult::TargetInstallPlan { plan, .. }) => {
-                LibraryMutation::Install {
+                LibraryMutation::InstallReviewedPlan {
                     plan: Box::new(plan.plan.clone()),
                 }
             }

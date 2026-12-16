@@ -77,6 +77,261 @@ fn disabled_harness_rejects_native_delivery_before_writing() -> Result<(), Box<d
     Ok(())
 }
 
+/// A Library with one Skill, Cursor and Codex present at user scope, and the Cursor plan a
+/// command-line or MCP caller would review before applying it.
+struct ReviewedPlanFixture {
+    library: tempfile::TempDir,
+    _home: tempfile::TempDir,
+    coordinator: LibraryCoordinator<SqliteLibraryBackend>,
+    plan: domain::installation::InstallPlan,
+}
+
+impl ReviewedPlanFixture {
+    /// `user_file` is written at the Skill's Cursor path before planning, as a file the user
+    /// made there themselves.
+    fn new(enabled: &[HarnessId], user_file: Option<&str>) -> Result<Self, Box<dyn Error>> {
+        let library = tempdir()?;
+        let home = tempdir()?;
+        fs::create_dir_all(home.path().join(".cursor"))?;
+        fs::create_dir_all(home.path().join(".codex"))?;
+        let environment = installed_home_environment(home.path());
+        let resource = ResourceAuthoring::default()
+            .create_resource(library.path(), skill_input("Reviewed", "# Reviewed\n"))?;
+        let mut observed = load_test_snapshot(library.path())?;
+        apply_harness_inventory(&mut observed, &environment);
+        let target = user_target(&observed.targets, HarnessId::Cursor)?;
+        if let Some(content) = user_file {
+            let files = load_resource_files(library.path(), &resource)?;
+            let fresh = plan_install(&resource, &files, &target, None)?;
+            let path = fresh
+                .changes
+                .iter()
+                .map(|change| Path::new(&change.path))
+                .find(|path| path.ends_with("SKILL.md"))
+                .ok_or("no SKILL.md in the plan")?;
+            fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+            fs::write(path, content)?;
+        }
+        let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+            library.path(),
+            environment,
+            HarnessConfiguration::new(true, enabled.iter().copied()),
+        ));
+        let result = coordinator.execute(LibraryCommand::PrepareInstallPlan {
+            generation: coordinator.current_generation()?,
+            resource_id: resource.id.clone(),
+            target_id: target.id.to_string(),
+            expected_target_root: target
+                .install_root(resource.kind)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: current_precondition(&coordinator, &resource.id)?,
+            targets: None,
+        })?;
+        let CommandResult::TargetInstallPlan { plan, .. } = result else {
+            return Err(format!("not a plan: {result:?}").into());
+        };
+        Ok(Self {
+            library,
+            _home: home,
+            coordinator,
+            plan: plan.into_plan(),
+        })
+    }
+
+    fn apply(&self, plan: domain::installation::InstallPlan) -> TestCoordinatorResult {
+        self.coordinator
+            .mutate(LibraryMutation::InstallReviewedPlan {
+                plan: Box::new(plan),
+            })
+    }
+
+    fn receipts(&self) -> Result<usize, Box<dyn Error>> {
+        Ok(load_test_snapshot(self.library.path())?
+            .installation_receipts
+            .len())
+    }
+}
+
+/// The control for the refusals below: a reviewed plan that matches what Kitling plans now is
+/// delivered.
+#[test]
+fn a_reviewed_plan_kitling_would_still_make_is_delivered() -> Result<(), Box<dyn Error>> {
+    let fixture = ReviewedPlanFixture::new(&[HarnessId::Cursor], None)?;
+
+    let result = fixture.apply(fixture.plan.clone());
+
+    assert!(
+        matches!(
+            result,
+            Ok(CommandResult::Mutation {
+                outcome: MutationOutcome::Installed { .. },
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert_eq!(fixture.receipts()?, 1);
+    Ok(())
+}
+
+/// A plan names its harness, but its Target has one too. A plan claiming an enabled harness
+/// for a disabled harness's Target is refused before anything is written.
+#[test]
+fn a_reviewed_plan_naming_another_harness_cannot_deliver_to_a_disabled_one()
+-> Result<(), Box<dyn Error>> {
+    let fixture = ReviewedPlanFixture::new(&[HarnessId::Codex], None)?;
+    let mut plan = fixture.plan.clone();
+    plan.harness = HarnessId::Codex;
+    let paths = plan
+        .changes
+        .iter()
+        .map(|change| change.path.clone())
+        .collect::<Vec<_>>();
+
+    let result = fixture.apply(plan);
+
+    assert!(
+        matches!(
+            &result,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Index(LibraryError::Conflict(message)),
+                ..
+            }) if message == "the plan differs from what Kitling would deliver now; plan the install again"
+        ),
+        "{result:?}"
+    );
+    assert!(paths.iter().all(|path| !Path::new(path).exists()));
+    assert_eq!(fixture.receipts()?, 0);
+    Ok(())
+}
+
+/// A Project's own instruction file belongs to its repository. A reviewed plan made outside
+/// Kitling's planner, with the file's current fingerprint, still never replaces it.
+#[test]
+fn a_reviewed_plan_never_replaces_a_projects_instruction_file() -> Result<(), Box<dyn Error>> {
+    const OURS: &str = "# The team's guidance\n";
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let project = tempdir()?;
+    fs::create_dir_all(home.path().join(".codex"))?;
+    fs::create_dir_all(project.path().join(".codex"))?;
+    ResourceAuthoring::default()
+        .create_resource(library.path(), skill_input("Library seed", "# Seed\n"))?;
+    let environment = installed_home_environment(home.path());
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        HarnessConfiguration::new(true, [HarnessId::Codex]),
+    ));
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Project { project_id, .. },
+        ..
+    } = coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "Team project".into(),
+            path: project.path().to_string_lossy().into_owned(),
+        },
+    })?
+    else {
+        return Err("project was not created".into());
+    };
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Resource { resource_id },
+        ..
+    } = coordinator.mutate(LibraryMutation::CreateResource {
+        input: CreateResourceInput {
+            kind: ResourceKind::Instruction,
+            ..skill_input("Project instruction", "# Project guidance\n")
+        },
+        project_id: Some(project_id.clone()),
+        idempotency_key: None,
+    })?
+    else {
+        return Err("project Instruction was not created".into());
+    };
+    let instruction_file = project.path().join("AGENTS.md");
+    fs::write(&instruction_file, OURS)?;
+    let mut snapshot = load_test_snapshot(library.path())?;
+    apply_harness_inventory(&mut snapshot, &environment);
+    let resource = snapshot
+        .resources
+        .iter()
+        .find(|resource| resource.id == resource_id)
+        .cloned()
+        .ok_or("no Instruction")?;
+    let target = snapshot
+        .targets
+        .iter()
+        .find(|target| {
+            target.harness == HarnessId::Codex
+                && target.scope == Scope::Project
+                && target.project_id.as_deref() == Some(project_id.as_str())
+        })
+        .cloned()
+        .ok_or("no Codex project Target")?;
+    let files = load_resource_files(library.path(), &resource)?;
+    let plan = plan_install(&resource, &files, &target, None)?;
+
+    let result = coordinator.mutate(LibraryMutation::InstallReviewedPlan {
+        plan: Box::new(plan),
+    });
+
+    assert!(
+        matches!(
+            &result,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Target(
+                    engine::target_application::TargetApplicationError::ProjectInstructionExists {
+                        file_name,
+                    }
+                ),
+                ..
+            }) if file_name == "AGENTS.md"
+        ),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_to_string(&instruction_file)?, OURS);
+    assert_eq!(
+        load_test_snapshot(library.path())?
+            .installation_receipts
+            .len(),
+        0
+    );
+    Ok(())
+}
+
+/// A file the user made at the Target is never replaced by a reviewed plan: the user decides
+/// in the app, as for automatic delivery.
+#[test]
+fn a_reviewed_plan_never_replaces_a_file_kitling_did_not_write() -> Result<(), Box<dyn Error>> {
+    const MINE: &str = "---\nname: reviewed\ndescription: my own\n---\n# Mine\n";
+    let fixture = ReviewedPlanFixture::new(&[HarnessId::Cursor], Some(MINE))?;
+    let path = fixture
+        .plan
+        .changes
+        .iter()
+        .map(|change| change.path.clone())
+        .find(|path| path.ends_with("SKILL.md"))
+        .ok_or("no SKILL.md in the plan")?;
+
+    let result = fixture.apply(fixture.plan.clone());
+
+    assert!(
+        matches!(
+            &result,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Index(LibraryError::Conflict(message)),
+                ..
+            }) if message.contains("holds files not written by Kitling")
+        ),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_to_string(path)?, MINE);
+    assert_eq!(fixture.receipts()?, 0);
+    Ok(())
+}
+
 fn delivered_skill_document(name: &str, content: &str) -> Result<String, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
