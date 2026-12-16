@@ -1469,7 +1469,8 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
 #[gpui::test]
 fn a_fact_value_sits_next_to_its_label(cx: &mut gpui::TestAppContext) {
     check((|| {
-        let (_library, _resource_id, _view, cx) = open_with_two_versions(cx)?;
+        // One version: the Versions fact is the quiet button (two or more make it a picker).
+        let (_library, _resource_id, _view, cx) = open_with_selected_skill(cx)?;
         let (value, cell, add_tag) = cx.update(|window, _| {
             let node = |id: &'static str| desktop_ui::rendered_node(window, id).bounds();
             (
@@ -1727,9 +1728,9 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
             crate::routes::discover::sources::source_presenters::RESUME_UPDATES
         );
         assert!(!rendered("resource-follow-banner-use-update", cx));
-        assert_eq!(
-            rendered_label("resource-versions-fact", cx),
-            "2 versions, changed just now"
+        assert!(
+            rendered_label("resource-versions-fact", cx).starts_with("Version 2 · "),
+            "the Versions picker names the version in use"
         );
         cx.update(|window, _| {
             assert!(
@@ -1740,15 +1741,18 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
                 "the details have no Used by row"
             );
         });
-        // The Versions fact is one button named by its words, described as Version history,
-        // with no separate history button beside it; it opens the history.
+        // The Versions fact is one picker, with no separate history button beside it; its
+        // menu's Show full history opens the history.
         cx.update(|window, _| {
             let fact = desktop_ui::rendered_node(window, "resource-versions-fact");
             assert_eq!(fact.role(), Some(gpui::Role::Button));
-            assert_eq!(fact.description(), Some("Version history"));
         });
         assert!(!rendered("resource-version-history", cx));
-        click_control("resource-versions-fact", cx);
+        detail_event(
+            &view,
+            crate::routes::resources::resource_route::detail_view::ResourceDetailEvent::ShowVersionHistory,
+            cx,
+        );
         assert!(rendered("version-history", cx));
         Ok(())
     })());

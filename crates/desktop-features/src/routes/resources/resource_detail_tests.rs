@@ -44,6 +44,7 @@ impl ResourceDetailHarness {
         };
         let selection = route.read(cx).selection().clone();
         let version_history = route.read(cx).version_history().clone();
+        let version_picker = route.read(cx).version_picker().clone();
         let library = self.desktop.read(cx).library.clone();
         let detail = cx.new(|cx| {
             crate::routes::resources::resource_route::detail_view::ResourceDetailView::new(
@@ -52,6 +53,7 @@ impl ResourceDetailHarness {
                 &selection,
                 &library_route,
                 version_history,
+                version_picker,
                 &library,
                 cx,
             )

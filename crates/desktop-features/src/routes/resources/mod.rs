@@ -14,3 +14,4 @@ pub(crate) mod selection;
 pub(crate) mod verify_scenarios;
 pub(crate) mod version_history;
 pub(crate) mod version_history_view;
+pub(crate) mod version_picker;

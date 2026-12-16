@@ -86,6 +86,21 @@ impl ResourceContentKind {
         }
     }
 
+    /// What the details render for `content`: at most the bounded preview (and whether it was
+    /// cut short), as Markdown, without an opening title that repeats `name`.
+    pub(crate) fn preview_markdown(self, content: &str, name: &str) -> (String, bool) {
+        let (preview, truncated) =
+            crate::routes::resources::resource_presenters::detail_content_preview(content);
+        let preview = self.preview_text(&preview);
+        let preview = if self == Self::Markdown {
+            crate::routes::resources::resource_presenters::without_repeated_title(&preview, name)
+                .to_owned()
+        } else {
+            preview
+        };
+        (preview, truncated)
+    }
+
     fn preview_text(self, content: &str) -> String {
         let content = match self {
             Self::Markdown => {
@@ -357,16 +372,8 @@ impl ResourceInspectorView {
 
     pub(crate) fn replace_preview(&mut self, content: &str, cx: &mut Context<Self>) {
         let anchor = self.preview_scroll.logical_scroll_top();
-        let (preview, truncated) =
-            crate::routes::resources::resource_presenters::detail_content_preview(content);
-        let preview = self.content_kind.preview_text(&preview);
-        let preview = if self.content_kind == ResourceContentKind::Markdown {
-            let name = self.name.read(cx).value();
-            crate::routes::resources::resource_presenters::without_repeated_title(&preview, &name)
-                .to_owned()
-        } else {
-            preview
-        };
+        let name = self.name.read(cx).value();
+        let (preview, truncated) = self.content_kind.preview_markdown(content, &name);
         if self.rendered_preview.as_deref() == Some(preview.as_str())
             && self.content_truncated == truncated
         {

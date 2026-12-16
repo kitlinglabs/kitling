@@ -153,6 +153,27 @@ pub(crate) fn parsed_version_date_label(
     }
 }
 
+/// "Dec 12, 14:02": the day and time a version was made, the way the Versions picker names it
+/// ("Dec 12, 2025, 14:02" in another year).
+pub(crate) fn version_time_label(created_at: &str, now: DateTime<Local>) -> String {
+    let Ok(created) = DateTime::parse_from_rfc3339(created_at) else {
+        return display_settings_scan_timestamp(created_at);
+    };
+    parsed_version_time_label(created, now)
+}
+
+pub(crate) fn parsed_version_time_label(
+    created: DateTime<chrono::FixedOffset>,
+    now: DateTime<Local>,
+) -> String {
+    let created = created.with_timezone(&Local);
+    if created.format("%Y").to_string() == now.format("%Y").to_string() {
+        created.format("%b %-d, %H:%M").to_string()
+    } else {
+        created.format("%b %-d, %Y, %H:%M").to_string()
+    }
+}
+
 pub(crate) fn version_day_label(created_at: &str, now: DateTime<Local>) -> String {
     let Ok(created) = DateTime::parse_from_rfc3339(created_at) else {
         return display_settings_scan_timestamp(created_at);
@@ -679,6 +700,30 @@ pub(crate) struct VersionRestoreRequest {
 }
 
 impl VersionRestoreRequest {
+    /// A restore of the published version `revision_id` over `expected_head_revision_id`,
+    /// started outside the Version history (the details' version preview), whose own `session`
+    /// says whether its answer still applies.
+    pub(crate) const fn published(
+        resource_id: ResourceId,
+        name: SharedString,
+        revision_id: RevisionId,
+        expected_head_revision_id: RevisionId,
+        session: u64,
+    ) -> Self {
+        Self {
+            resource_id,
+            name,
+            revision_id,
+            expected_head_revision_id,
+            attempt_by: None,
+            session,
+        }
+    }
+
+    pub(crate) const fn session(&self) -> u64 {
+        self.session
+    }
+
     pub(crate) fn mutation(&self) -> LibraryMutation {
         if self.attempt_by.is_some() {
             return LibraryMutation::PublishAttempt {

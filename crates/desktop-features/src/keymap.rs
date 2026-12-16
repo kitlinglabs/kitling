@@ -16,7 +16,7 @@ use crate::routes::library::library_route::{RESOURCE_GRID_CONTEXT, RESOURCE_LIST
 use crate::routes::library::project_trust_sheet::PROJECT_TRUST_CONTEXT;
 use crate::routes::prompts::prompt_view::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT};
 use crate::routes::resources::resource_route::detail_view::{
-    RESOURCE_EDITING_CONTEXT, VERSION_HISTORY_CONTEXT,
+    RESOURCE_EDITING_CONTEXT, VERSION_HISTORY_CONTEXT, VERSION_PREVIEW_CONTEXT,
 };
 
 pub fn quit(_: &Quit, cx: &mut App) {
@@ -242,6 +242,13 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             "escape",
             crate::actions::LeaveVersionHistory,
             Some(VERSION_HISTORY_CONTEXT),
+        ),
+        // Escape while an earlier version is previewed returns to the version in use, instead of
+        // closing the details.
+        KeyBinding::new(
+            "escape",
+            crate::actions::LeaveVersionPreview,
+            Some(VERSION_PREVIEW_CONTEXT),
         ),
         // Escape leaves the open prompt, as it leaves the Resource editor.
         KeyBinding::new("escape", CancelEditor, Some(PROMPT_EDITOR_CONTEXT)),

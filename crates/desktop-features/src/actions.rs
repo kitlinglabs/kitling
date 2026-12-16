@@ -50,6 +50,7 @@ gpui::actions!(
         ClearLibraryFilters,
         CloseResourceDetails,
         LeaveVersionHistory,
+        LeaveVersionPreview,
         NavigateBack,
         NavigateForward,
         SelectPreviousResource,

@@ -35,6 +35,7 @@ use crate::routes::resources::resource_presenters::{
 use crate::routes::resources::resource_route_view::ResourceRouteView;
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::{VersionHistory, VersionHistoryEvent};
+use crate::routes::resources::version_picker::{VersionPicker, VersionPickerFact};
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::shell::desktop_shell::MutationState;
 use crate::shell::navigation::SettingsPage;
@@ -416,6 +417,8 @@ pub(crate) struct ResourceRoute {
     selection: Entity<Selection>,
     inspector_view: Option<Entity<ResourceInspectorView>>,
     version_history: Entity<VersionHistory>,
+    /// The Versions fact's menu and the version previewed in the details.
+    version_picker: Entity<VersionPicker>,
     collection_view: Entity<ResourceCollectionView>,
     view: Entity<ResourceRouteView>,
     library: Entity<LibrarySessionController>,
@@ -452,6 +455,7 @@ impl ResourceRoute {
         };
         let selection = cx.new(|_| Selection::default());
         let version_history = cx.new(|cx| VersionHistory::new(library.clone(), cx));
+        let version_picker = cx.new(|_| VersionPicker::new(library.clone()));
         let collection_view = cx.new(|cx| {
             ResourceCollectionView::new(library.clone(), selection.clone(), shell_state, cx)
         });
@@ -504,6 +508,7 @@ impl ResourceRoute {
             selection,
             inspector_view: None,
             version_history,
+            version_picker,
             collection_view,
             view,
             library,
@@ -723,6 +728,7 @@ impl ResourceRoute {
             self.pending_row_open = None;
             self.set_inspector_visible(true, cx);
             self.close_version_history(cx);
+            self.leave_version_preview(cx);
             self.ensure_inspector_view(window, cx);
             self.update_resource_inspector(cx, |inspector, cx| {
                 inspector.start_editing(window, cx);
@@ -971,6 +977,11 @@ impl ResourceRoute {
         &self.version_history
     }
 
+    #[cfg(test)]
+    pub(crate) const fn version_picker(&self) -> &Entity<VersionPicker> {
+        &self.version_picker
+    }
+
     pub(crate) const fn view(&self) -> &Entity<ResourceRouteView> {
         &self.view
     }
@@ -997,6 +1008,7 @@ impl ResourceRoute {
                 &self.selection,
                 &self.library_route,
                 self.version_history.clone(),
+                self.version_picker.clone(),
                 &self.library,
                 cx,
             )
@@ -1272,6 +1284,18 @@ impl ResourceRoute {
         self.workflow.edit.notice_window = Some(window.window_handle());
         let (sync_inputs, should_restore_draft) = self.workflow.admit_detail(&detail);
         self.loading_delay.cancel();
+        // A preview is of one version in use: another Resource, or a new version, ends it.
+        let previewed = self.version_picker.read(cx).preview().map(|preview| {
+            (
+                preview.target.resource_id.clone(),
+                preview.target.head.clone(),
+            )
+        });
+        if previewed.is_some_and(|(resource_id, head)| {
+            resource_id != detail.resource.id || head != detail.head_revision_id
+        }) {
+            self.leave_version_preview(cx);
+        }
         // The inspector still renders the outgoing stand-in; it starts over for this detail.
         if self.workflow.inspector.outgoing().is_some() {
             self.update_resource_inspector(cx, ResourceInspectorView::clear_detail);
@@ -1392,6 +1416,51 @@ impl ResourceRoute {
             saved_copies,
             &when,
         ))
+    }
+
+    /// The Versions fact as a picker, once the shown Resource has two or more published
+    /// versions: it names the version in use, or the one previewed.
+    pub(crate) fn version_picker_fact(&self, cx: &App) -> Option<VersionPickerFact> {
+        let head = self.workflow.shown_head_origin()?;
+        if head.versions < 2 {
+            return None;
+        }
+        let shown = self
+            .workflow
+            .inspector
+            .shared_detail()
+            .or_else(|| self.workflow.inspector.outgoing())?;
+        let label = self
+            .version_picker
+            .read(cx)
+            .preview_of(&shown.resource.id, &shown.head_revision_id)
+            .map_or_else(
+                || {
+                    let now = chrono::Local::now();
+                    let time = match &head.created_at {
+                        Ok(created) => {
+                            super::version_history::parsed_version_time_label(*created, now)
+                        }
+                        Err(raw) => super::version_history::version_time_label(raw, now),
+                    };
+                    super::version_picker::trigger_label(
+                        super::version_picker::exact_count(head.versions),
+                        &time,
+                    )
+                },
+                |preview| preview.version.short_label(),
+            );
+        Some(VersionPickerFact {
+            label: label.into(),
+            picker: self.version_picker.clone(),
+        })
+    }
+
+    /// The number of published versions the shown Resource has, when the count is whole.
+    pub(crate) fn exact_version_count(&self) -> Option<usize> {
+        self.workflow
+            .shown_head_origin()
+            .and_then(|head| super::version_picker::exact_count(head.versions))
     }
 
     pub(crate) fn head_origin(

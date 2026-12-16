@@ -7,6 +7,7 @@ use super::{
     Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
     emit_on_click,
 };
+use crate::features::menu::view_item;
 use crate::features::{harness_stack::HarnessAvatarStack, resource_components::kind_label};
 use crate::routes::discover::sources::source_presenters::{SourceAction, SourceLine};
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
@@ -24,6 +25,10 @@ use crate::routes::resources::resource_presenters::{
     UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text, built_in_locations,
     built_in_text, delivery_exception_copy, plugin_uninstall_failed,
 };
+use crate::routes::resources::version_picker::{
+    LOADING_VERSIONS, PickerList, SHOW_FULL_HISTORY, VERSIONS_LOAD_FAILED, VersionPicker,
+    VersionPickerFact, trigger_accessible_name,
+};
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, quiet_open_button,
     tag_button,
@@ -39,7 +44,12 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
-    input::InputState, popover::Popover, skeleton::Skeleton, tooltip::Tooltip, v_flex,
+    input::InputState,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    popover::Popover,
+    skeleton::Skeleton,
+    tooltip::Tooltip,
+    v_flex,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -70,6 +80,8 @@ pub(super) struct FactsStrip {
     /// "3 versions, changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
+    /// With two or more versions: the picker naming the version in use, in its place.
+    pub(super) version_picker: Option<VersionPickerFact>,
     /// The Resource's tags: a row of chips, each opening its tag's page, then Add tag.
     pub(super) tags: Arc<[String]>,
     /// State for the inline tag picker popover alongside the tag chips.
@@ -116,6 +128,7 @@ impl RenderOnce for FactsStrip {
             harnesses,
             invocation,
             versions,
+            version_picker,
             tags,
             tag_picker,
             publications,
@@ -209,7 +222,7 @@ impl RenderOnce for FactsStrip {
                     source_status_line(line, view.clone(), cx),
                 ))
             })
-            .child(versions_row(versions, labels, &view, cx))
+            .child(versions_row(versions, version_picker, labels, &view, cx))
             .child(tags_row(&tags, tag_picker, labels, &view, cx))
             .when_some(permissions_state, |this, state| {
                 this.child(permissions_row(state, labels, view.clone(), cx))
@@ -596,15 +609,25 @@ fn tags_row(
     )
 }
 
-/// The Versions row: "3 versions, changed 2m ago ›" (or "1 version and 1 saved copy, added Dec
-/// 7 ›" when pre-sync harness backups exist on the current head), one quiet button that opens
-/// Version history; its tooltip says so.
+/// The Versions row. With one version: "1 version, added Jan 1 ›" (or "1 version and 1 saved
+/// copy, added Dec 7 ›" when pre-sync harness backups exist on the current head), one quiet
+/// button that opens Version history; its tooltip says so. With two or more: the picker,
+/// "Version 4 · Dec 12, 14:02 ⌄", whose menu lists the published versions.
 fn versions_row(
     versions: Option<String>,
+    picker: Option<VersionPickerFact>,
     labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
+    if let Some(picker) = picker {
+        return fact_row(
+            "resource-versions-fact-value",
+            "Versions",
+            labels,
+            version_picker_trigger(picker, view),
+        );
+    }
     let control = versions.map_or_else(
         || versions_placeholder(cx),
         |versions| {
@@ -621,6 +644,87 @@ fn versions_row(
         },
     );
     fact_row("resource-versions-fact-value", "Versions", labels, control)
+}
+
+/// The Versions picker: a button naming the version shown, whose menu is read when it opens.
+fn version_picker_trigger(
+    fact: VersionPickerFact,
+    view: &WeakEntity<ResourceDetailView>,
+) -> AnyElement {
+    let VersionPickerFact { label, picker } = fact;
+    let menu_view = view.clone();
+    let opened = view.clone();
+    app_button("resource-versions-fact", ButtonRole::Neutral)
+        .xsmall()
+        .label(label.clone())
+        .child(Icon::new(IconName::ChevronDown).xsmall())
+        .accessibility_label(trigger_accessible_name(&label))
+        .min_w_0()
+        .dropdown_menu(move |menu, window, cx| {
+            // The list arrives after the menu opens: its items are made again from it.
+            let view = menu_view.clone();
+            cx.observe_in(&picker, window, move |menu, picker, window, cx| {
+                let view = view.clone();
+                menu.rebuild(window, cx, move |menu, _, cx| {
+                    version_menu_items(menu, &picker, &view, cx)
+                });
+            })
+            .detach();
+            version_menu_items(menu, &picker, &menu_view, cx)
+        })
+        .on_open_change(move |open, _, cx| {
+            if *open {
+                let _ = opened.update(cx, |_, cx| cx.emit(ResourceDetailEvent::OpenVersionMenu));
+            }
+        })
+        .into_any_element()
+}
+
+/// The Versions menu: the published versions, newest first, the one in use checked; or the
+/// list's loading or failure; then Show full history.
+fn version_menu_items(
+    menu: PopupMenu,
+    picker: &Entity<VersionPicker>,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> PopupMenu {
+    let menu = match picker.read(cx).list() {
+        PickerList::Idle | PickerList::Loading => {
+            menu.item(PopupMenuItem::new(LOADING_VERSIONS).disabled(true))
+        }
+        PickerList::Failed => menu.item(PopupMenuItem::new(VERSIONS_LOAD_FAILED).disabled(true)),
+        PickerList::Loaded(versions) => versions.iter().fold(menu, |menu, version| {
+            let title: SharedString = version.title().into();
+            let time: SharedString = version.time.clone().into();
+            let revision_id = version.revision_id.clone();
+            let view = view.clone();
+            menu.item(
+                PopupMenuItem::element(move |_, cx| {
+                    v_flex().min_w_0().child(title.clone()).child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(time.clone()),
+                    )
+                })
+                .accessibility_label(version.accessible_name())
+                .checked(version.is_current)
+                .on_click(move |_, window, cx| {
+                    let event = ResourceDetailEvent::PreviewVersion(revision_id.clone());
+                    let _ = view.update(cx, |view, cx| {
+                        // Focus stays in the details, where Escape leaves the preview, even
+                        // when the menu was opened by a click from the list.
+                        view.heading_focus.focus(window, cx);
+                        cx.emit(event);
+                    });
+                }),
+            )
+        }),
+    };
+    menu.item(PopupMenuItem::separator())
+        .item(view_item(view, SHOW_FULL_HISTORY, |_, _, cx| {
+            cx.emit(ResourceDetailEvent::ShowVersionHistory);
+        }))
 }
 /// See changes' glyph: a file with + and −.
 const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";

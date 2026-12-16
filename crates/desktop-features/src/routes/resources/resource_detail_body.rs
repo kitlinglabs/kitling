@@ -1,6 +1,7 @@
 //! The detail pane's body: the summary (one banner, the facts, and the description),
 //! then, under an "Instructions" label, either the rendered preview or, while Edit is on, the raw
-//! source editor.
+//! source editor. While an earlier version is previewed, its bar leads the summary and its own
+//! content, read-only, takes the preview's place.
 
 use super::description::{ResourceDescriptionSnapshot, render_resource_description, section_label};
 use super::facts::{
@@ -13,16 +14,23 @@ use crate::routes::resources::resource_presenters::{
     RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
     RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown, resource_text_style,
 };
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use crate::routes::resources::version_picker::{
+    BACK_TO_CURRENT, PREVIEW_LOAD_FAILED, PickerVersion, PreviewContent, PreviewRestore, RESTORE,
+    SHOW_IN_HISTORY, VersionPickerFact, preview_body, preview_title,
+};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
+use desktop_ui::primitives::feedback::busy_indicator;
+use desktop_ui::primitives::notice::Notice;
+use desktop_ui::primitives::status::{Tone, status_line};
 use domain::{harness::HarnessId, identifiers::ResourceId, resource::ResourceKind};
 use gpui::{
-    AnyElement, App, Div, Entity, ListState, Role, SharedString, WeakEntity, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, Div, Entity, ListState, Role, ScrollHandle, SharedString, WeakEntity, Window,
+    div, prelude::*, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, h_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex,
     input::{Textarea, TextareaState},
     scroll::ScrollableElement as _,
     text::{TextViewState, TextViewStyle},
@@ -44,6 +52,8 @@ pub(super) struct DetailSummary {
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
     pub(super) invocation: Option<SharedString>,
     pub(super) versions: Option<String>,
+    /// With two or more versions, the Versions fact is a picker instead.
+    pub(super) version_picker: Option<VersionPickerFact>,
     pub(super) tags: Arc<[String]>,
     pub(super) tag_picker: super::facts::DetailTagPicker,
     pub(super) publications: Vec<super::facts::PublicationRow>,
@@ -82,6 +92,7 @@ impl DetailSummary {
                     harnesses: self.harnesses,
                     invocation: self.invocation,
                     versions: self.versions,
+                    version_picker: self.version_picker,
                     tags: self.tags,
                     tag_picker: self.tag_picker,
                     publications: self.publications,
@@ -269,6 +280,178 @@ impl RenderOnce for Overview {
                     ),
             )
     }
+}
+
+/// The details while an earlier version is previewed: the bar saying which and what agents get
+/// meanwhile, with Show in history, Back to current, and Restore; the summary with that
+/// version's description; then its content, read-only.
+#[derive(IntoElement)]
+pub(super) struct VersionPreviewBody {
+    pub(super) resource_id: ResourceId,
+    pub(super) resource_name: SharedString,
+    pub(super) summary: DetailSummary,
+    pub(super) compact: bool,
+    pub(super) inspector: Entity<ResourceInspectorView>,
+    pub(super) version: PickerVersion,
+    /// The number of the version in use, when known.
+    pub(super) current: Option<usize>,
+    pub(super) content: PreviewContent,
+    pub(super) restore: PreviewRestore,
+    pub(super) scroll: ScrollHandle,
+}
+
+impl RenderOnce for VersionPreviewBody {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let view = self.summary.view.clone();
+        let bar = preview_bar(&self.version, self.current, &self.restore, &view, cx);
+        let content = match self.content {
+            PreviewContent::Loading => busy_indicator(
+                "resource-version-preview-loading",
+                "Loading this version",
+                gpui_component::spinner::Spinner::new().small(),
+            )
+            .into_any_element(),
+            PreviewContent::Loaded(state) => div()
+                .debug_selector(|| "resource-version-preview-content".to_owned())
+                .child(resource_markdown(&state, resource_text_style(cx)))
+                .into_any_element(),
+            PreviewContent::Failed => v_flex()
+                .gap_2()
+                .items_start()
+                .child(status_line(
+                    "resource-version-preview-failed",
+                    PREVIEW_LOAD_FAILED,
+                    Tone::Error,
+                    IconName::CircleX,
+                    cx,
+                ))
+                .child(
+                    app_button("resource-version-preview-failed-back", ButtonRole::Neutral)
+                        .label(BACK_TO_CURRENT)
+                        .on_click(leave_preview(view)),
+                )
+                .into_any_element(),
+        };
+        v_flex()
+            .id(format!("resource-detail-body-{}", self.resource_id))
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(
+                frontmatter_band(&self.resource_name, cx).child(
+                    reader_column(self.compact)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(bar)
+                        .children(self.summary.render(self.inspector, cx)),
+                ),
+            )
+            .child(
+                div()
+                    .id("resource-version-preview")
+                    .test_support()
+                    .role(Role::Document)
+                    .aria_label(format!("{BODY_LABEL} in {}", self.version.short_label()))
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(
+                        reader_column(self.compact)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .pt(px(CANVAS_PADDING_TOP_PX))
+                            .pb(px(RESOURCE_CONTENT_VERTICAL_PADDING_PX))
+                            .child(body_label(cx))
+                            .child(content),
+                    ),
+            )
+            .vertical_scrollbar(&self.scroll)
+    }
+}
+
+/// Back to current: the bar and its button go, so focus moves to the heading instead of being
+/// lost with them.
+fn leave_preview(
+    view: WeakEntity<ResourceDetailView>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
+        let _ = view.update(cx, |view, cx| {
+            view.heading_focus.focus(window, cx);
+            cx.emit(ResourceDetailEvent::LeaveVersionPreview);
+        });
+    }
+}
+
+/// "Viewing version 3 · Dec 12, 09:41" and what agents get meanwhile, then its buttons on their
+/// own row at the end: Show in history, Back to current, and Restore, the page's primary.
+fn preview_bar(
+    version: &PickerVersion,
+    current: Option<usize>,
+    restore: &PreviewRestore,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> AnyElement {
+    let pending = *restore == PreviewRestore::Pending;
+    let failed = match restore {
+        PreviewRestore::Failed(message) => Some(message.clone()),
+        PreviewRestore::Idle | PreviewRestore::Pending => None,
+    };
+    // Unnumbered, the version in use is named "the current version" too.
+    let current = version.number.and(current);
+    Notice::new("resource-version-preview-bar", preview_title(version))
+        .body(preview_body(current))
+        .flex_col()
+        .items_stretch()
+        .gap_2()
+        .action(
+            v_flex()
+                .w_full()
+                .gap_2()
+                .when_some(failed, |this, message| {
+                    this.child(status_line(
+                        "resource-version-preview-restore-failed",
+                        message,
+                        Tone::Error,
+                        IconName::CircleX,
+                        cx,
+                    ))
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            toolbar_button("resource-version-preview-show-in-history", cx)
+                                .label(SHOW_IN_HISTORY)
+                                .on_click(emit_on_click(
+                                    view.clone(),
+                                    ResourceDetailEvent::ShowPreviewInHistory,
+                                )),
+                        )
+                        .child(
+                            app_button("resource-version-preview-back", ButtonRole::Neutral)
+                                .label(BACK_TO_CURRENT)
+                                .disabled(pending)
+                                .on_click(leave_preview(view.clone())),
+                        )
+                        .child(
+                            app_button("resource-version-preview-restore", ButtonRole::Primary)
+                                .label(RESTORE)
+                                .loading(pending)
+                                .disabled(pending)
+                                .on_click(emit_on_click(
+                                    view.clone(),
+                                    ResourceDetailEvent::RestorePreviewedVersion,
+                                )),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 
 #[derive(IntoElement)]

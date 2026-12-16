@@ -107,7 +107,11 @@ pub(super) enum FollowedSource {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EditState {
     Reading,
-    Editing { save: SaveState },
+    Editing {
+        save: SaveState,
+    },
+    /// An earlier version is previewed, read-only: there is nothing to edit.
+    Previewing,
 }
 
 /// Whether Save can make a version of the edit and, when it cannot, whether the edit lacks
@@ -172,7 +176,7 @@ impl RenderOnce for DetailHeader {
                 cx,
             ))
             .into_any_element();
-        let editing = self.edit != EditState::Reading;
+        let editing = matches!(self.edit, EditState::Editing { .. });
         let identity = name(
             &self.name,
             editing,
@@ -480,27 +484,31 @@ fn edit_actions(
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let EditState::Editing { save } = edit else {
-        let view = view.clone();
-        return vec![
-            toolbar_button("resource-edit-toggle", cx)
-                .label("Edit")
-                .on_click(move |_, window, cx| {
-                    let _ = view.update(cx, |view, cx| {
-                        // Only the selected detail can be edited, never the outgoing stand-in.
-                        let selected = view
-                            .route
-                            .upgrade()
-                            .is_some_and(|route| route.read(cx).selected_detail().is_some());
-                        if !selected {
-                            return;
-                        }
-                        view.inspector
-                            .update(cx, |inspector, cx| inspector.start_editing(window, cx));
-                    });
-                })
-                .into_any_element(),
-        ];
+    let save = match edit {
+        EditState::Editing { save } => save,
+        EditState::Previewing => return Vec::new(),
+        EditState::Reading => {
+            let view = view.clone();
+            return vec![
+                toolbar_button("resource-edit-toggle", cx)
+                    .label("Edit")
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            // Only the selected detail can be edited, never the outgoing stand-in.
+                            let selected = view
+                                .route
+                                .upgrade()
+                                .is_some_and(|route| route.read(cx).selected_detail().is_some());
+                            if !selected {
+                                return;
+                            }
+                            view.inspector
+                                .update(cx, |inspector, cx| inspector.start_editing(window, cx));
+                        });
+                    })
+                    .into_any_element(),
+            ];
+        }
     };
     let save_shortcut = binding_keystroke(&SaveResource, "Kitling", cx);
     let os = cx.platform_info().os;

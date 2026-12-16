@@ -569,6 +569,9 @@ impl ResourceEditorController {
             return false;
         }
         self.creation.end_creation();
+        // The editor opens on the version in use, so a version preview in the details ends.
+        self.resource_route
+            .update(cx, |route, cx| route.leave_version_preview(cx));
         self.state
             .update(cx, |state, cx| state.set_edit_placeholders(window, cx));
         let typed_resource_id = detail.resource.id.clone();

@@ -2,8 +2,9 @@
 //! Use this version, which may first discard the inspector's unsaved edit and its stored draft
 //! (the Library refuses a restore while a draft exists). A restore of a skill that follows a
 //! source pauses its updates, so its notification offers Resume updates; any other restore
-//! offers Undo. The details' Resume updates and Use update run here too, and Undo on a change
-//! an agent or a source's update made.
+//! offers Undo. The same restore runs from the details' version preview ([`RestoreFrom`]). The
+//! details' Resume updates and Use update run here too, and Undo on a change an agent or a
+//! source's update made.
 
 use crate::presenters::CHANGED_SINCE;
 use crate::presenters::submission_error_message;
@@ -15,6 +16,7 @@ use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::version_history::{
     RESTORE_FAILED, VersionHistory, VersionRestoreRequest, restore_error_message,
 };
+use crate::routes::resources::version_picker::{PreviewTarget, VersionPicker};
 use crate::shell::desktop_shell::MutationState;
 use desktop_app::library_session::LibraryOperationAdmission;
 use desktop_app::resource_edit_session::ResourceEditSession;
@@ -24,6 +26,14 @@ use engine::upstream::FollowUpdates;
 use gpui::{Context, WeakEntity, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationFailureKind, LibraryMutationUpdate};
+
+/// Where a restore was asked for, which tracks it until it is done or failed: the Version
+/// history's Use this version, or the details' version preview's Restore.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RestoreFrom {
+    History,
+    Preview,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AfterRestore {
@@ -102,6 +112,7 @@ struct RestoreDone {
 }
 
 struct ChosenDiscard {
+    from: RestoreFrom,
     resource_id: ResourceId,
     session_id: uuid::Uuid,
     draft_id: DraftId,
@@ -194,6 +205,62 @@ impl ResourceRoute {
 
     pub(crate) fn close_sub_views(&self, cx: &mut Context<Self>) {
         self.close_version_history(cx);
+        self.version_picker.update(cx, VersionPicker::reset);
+    }
+
+    /// The Versions menu opened: read the shown Resource's published versions for it.
+    pub(crate) fn load_version_menu(&self, cx: &mut Context<Self>) {
+        let Some(detail) = self.selected_detail() else {
+            return;
+        };
+        let resource_id = detail.resource.id.clone();
+        let head = detail.head_revision_id.clone();
+        let sources = detail.resource.sources.clone();
+        let count = self.exact_version_count();
+        self.version_picker.update(cx, |picker, cx| {
+            picker.load(resource_id, head, count, sources, cx);
+        });
+    }
+
+    /// A version chosen in the Versions menu: an earlier one shows in the details, read-only;
+    /// the version in use ends any preview. Nothing changes in the Library.
+    pub(crate) fn preview_version(&self, revision_id: &RevisionId, cx: &mut Context<Self>) {
+        let Some(detail) = self.selected_detail() else {
+            return;
+        };
+        let resource = &detail.resource;
+        let target = PreviewTarget {
+            resource_id: resource.id.clone(),
+            name: resource.name.clone().into(),
+            head: detail.head_revision_id.clone(),
+            entrypoint_path: resource.entrypoint_path.clone(),
+            skill: resource.kind == domain::resource::ResourceKind::Skill,
+            content_kind:
+                crate::routes::resources::resource_inspector::ResourceContentKind::for_resource(
+                    resource,
+                ),
+        };
+        self.version_picker.update(cx, |picker, cx| {
+            picker.begin_preview(revision_id, target, cx);
+        });
+    }
+
+    pub(crate) fn leave_version_preview(&self, cx: &mut Context<Self>) {
+        self.version_picker.update(cx, |picker, cx| {
+            picker.leave_preview(cx);
+        });
+    }
+
+    /// The preview's Show in history: the Version history, open on the previewed version.
+    pub(crate) fn show_preview_in_history(&self, cx: &mut Context<Self>) {
+        let select = self
+            .version_picker
+            .read(cx)
+            .preview()
+            .map(|preview| preview.version.revision_id.clone());
+        if select.is_some() {
+            cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select });
+        }
     }
 
     pub(crate) fn restore_version_history(
@@ -220,12 +287,40 @@ impl ResourceRoute {
         }
     }
 
+    /// The Version history's Use this version.
     pub(crate) fn use_selected_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(resource_id) = self.version_history.read(cx).resource_id().cloned() else {
+        self.use_version(RestoreFrom::History, window, cx);
+    }
+
+    /// The version preview's Restore.
+    pub(crate) fn use_previewed_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.use_version(RestoreFrom::Preview, window, cx);
+    }
+
+    /// The Resource `from` would restore a version of, while it shows one.
+    fn restoring_resource(&self, from: RestoreFrom, cx: &Context<Self>) -> Option<ResourceId> {
+        match from {
+            RestoreFrom::History => {
+                let history = self.version_history.read(cx);
+                history
+                    .is_open()
+                    .then(|| history.resource_id().cloned())
+                    .flatten()
+            }
+            RestoreFrom::Preview => self
+                .version_picker
+                .read(cx)
+                .preview()
+                .map(|preview| preview.target.resource_id.clone()),
+        }
+    }
+
+    fn use_version(&mut self, from: RestoreFrom, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(resource_id) = self.restoring_resource(from, cx) else {
             return;
         };
         if !self.has_unsaved_edit(&resource_id) {
-            self.restore_selected_version(window, cx);
+            self.restore_version(from, window, cx);
             return;
         }
         let Some((session_id, draft_id)) = self
@@ -236,7 +331,7 @@ impl ResourceRoute {
             .map(ResourceEditSession::session_id)
             .zip(self.workflow.edit.draft_id.clone())
         else {
-            self.restore_selected_version(window, cx);
+            self.restore_version(from, window, cx);
             return;
         };
         let admission = self.library.read(cx).session().read(cx).begin_operation();
@@ -252,6 +347,7 @@ impl ResourceRoute {
             cx,
         );
         let discard = ChosenDiscard {
+            from,
             resource_id,
             session_id,
             draft_id,
@@ -275,8 +371,8 @@ impl ResourceRoute {
     ///    notice says so.
     /// 2. Discarding the edit. Only once the draft is gone does the inspector show the current
     ///    version again.
-    /// 3. Restoring, only while the history still shows that Resource, which then tracks the
-    ///    restore until it is done or failed.
+    /// 3. Restoring, only while the history (or the preview) still shows that Resource, which
+    ///    then tracks the restore until it is done or failed.
     ///
     /// Moving on while the person decides keeps the edit as its draft; Discard and use then
     /// deletes that draft and restores nothing. A Library switch ends it all.
@@ -333,11 +429,10 @@ impl ResourceRoute {
                     Ok(()) => {
                         if route.end_discard(&discard, true, cx) {
                             route.discard_resource_edit_of(&discard.resource_id, window, cx);
-                            let history = route.version_history.read(cx);
-                            if history.is_open()
-                                && history.resource_id() == Some(&discard.resource_id)
+                            if route.restoring_resource(discard.from, cx).as_ref()
+                                == Some(&discard.resource_id)
                             {
-                                route.restore_selected_version(window, cx);
+                                route.restore_version(discard.from, window, cx);
                             }
                         }
                     }
@@ -366,12 +461,62 @@ impl ResourceRoute {
         true
     }
 
-    fn restore_selected_version(&self, window: &Window, cx: &mut Context<Self>) {
-        let request = self.version_history.update(cx, |history, cx| {
-            cx.notify();
-            history.begin_restore()
-        });
-        let Ok(request) = request else {
+    fn begin_restore_in(
+        &self,
+        from: RestoreFrom,
+        cx: &mut Context<Self>,
+    ) -> Result<VersionRestoreRequest, &'static str> {
+        match from {
+            RestoreFrom::History => self.version_history.update(cx, |history, cx| {
+                cx.notify();
+                history.begin_restore()
+            }),
+            RestoreFrom::Preview => self.version_picker.update(cx, |picker, cx| {
+                cx.notify();
+                picker.begin_restore()
+            }),
+        }
+    }
+
+    fn fail_restore_in(
+        &self,
+        from: RestoreFrom,
+        request: &VersionRestoreRequest,
+        message: impl Into<gpui::SharedString>,
+        stale: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let message = message.into();
+        match from {
+            RestoreFrom::History => self.version_history.update(cx, |history, cx| {
+                history.fail_restore(request, message, stale);
+                cx.notify();
+            }),
+            RestoreFrom::Preview => self.version_picker.update(cx, |picker, cx| {
+                picker.fail_restore(request, message);
+                cx.notify();
+            }),
+        }
+    }
+
+    fn finish_restore_in(
+        &self,
+        from: RestoreFrom,
+        request: &VersionRestoreRequest,
+        cx: &mut Context<Self>,
+    ) {
+        match from {
+            RestoreFrom::History => self.version_history.update(cx, |history, cx| {
+                history.finish_restore(request, cx);
+            }),
+            RestoreFrom::Preview => self.version_picker.update(cx, |picker, cx| {
+                picker.finish_restore(request, cx);
+            }),
+        }
+    }
+
+    fn restore_version(&self, from: RestoreFrom, window: &Window, cx: &mut Context<Self>) {
+        let Ok(request) = self.begin_restore_in(from, cx) else {
             return;
         };
         // Read before the restore, which pauses a following skill's updates.
@@ -391,10 +536,13 @@ impl ResourceRoute {
             match submit_resource_mutation(&self.library, request.mutation(), cx) {
                 Ok(parts) => parts,
                 Err(error) => {
-                    self.version_history.update(cx, |history, cx| {
-                        history.fail_restore(&request, submission_error_message(error), false);
-                        cx.notify();
-                    });
+                    self.fail_restore_in(
+                        from,
+                        &request,
+                        submission_error_message(error),
+                        false,
+                        cx,
+                    );
                     return;
                 }
             };
@@ -414,7 +562,7 @@ impl ResourceRoute {
                     .read(cx)
                     .same_library(admission)
                 {
-                    route.settle_restore(&request, after, result, window, cx);
+                    route.settle_restore(from, &request, after, result, window, cx);
                 }
             });
         })
@@ -423,6 +571,7 @@ impl ResourceRoute {
 
     fn settle_restore(
         &mut self,
+        from: RestoreFrom,
         request: &VersionRestoreRequest,
         after: AfterRestore,
         result: Result<LibraryMutationUpdate, LibraryMutationError>,
@@ -449,9 +598,7 @@ impl ResourceRoute {
                 if self.selected_id_cloned(cx).as_ref() == Some(&request.resource_id) {
                     self.request_detail(window, cx);
                 }
-                self.version_history.update(cx, |history, cx| {
-                    history.finish_restore(request, cx);
-                });
+                self.finish_restore_in(from, request, cx);
                 let done = RestoreDone {
                     resource_id: request.resource_id.clone(),
                     name: request.name.to_string(),
@@ -466,10 +613,7 @@ impl ResourceRoute {
             Ok(LibraryMutationUpdate::Completed { .. }) => (RESTORE_FAILED, false),
             Ok(LibraryMutationUpdate::Error(error)) | Err(error) => restore_error_message(&error),
         };
-        self.version_history.update(cx, |history, cx| {
-            history.fail_restore(request, message, stale);
-            cx.notify();
-        });
+        self.fail_restore_in(from, request, message, stale, cx);
     }
 }
 
