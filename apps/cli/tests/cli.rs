@@ -499,7 +499,7 @@ fn mcp_serves_tools_as_the_client_agent() -> TestResult {
         .collect();
     assert_eq!(
         names.join(" "),
-        "status search get save publish delete install project_add eval_run eval_status \
+        "status search get save publish history restore delete install project_add eval_run eval_status \
          eval_cancel eval_results eval_trial eval_suite_get eval_suite_save eval_cases_draft"
     );
     assert_eq!(tools["result"]["tools"][0]["inputSchema"]["type"], "object");
@@ -1717,7 +1717,7 @@ fn mcp_serves_stateless_2026_requests_without_initialize() -> TestResult {
     );
     assert_eq!(
         listed["result"]["tools"].as_array().map(Vec::len),
-        Some(16),
+        Some(18),
         "{listed}"
     );
 
@@ -2351,11 +2351,31 @@ fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
             "content": "# Review\n\nTry harder.\n", "publish": false }),
     )?;
     assert_eq!(tried["unpublished"], true, "{tried}");
-    call(
+    let published = call(
         "publish",
         json!({ "kind": "skill", "slug_or_id": "review", "revision_id": tried["revision_id"],
             "if_match": tried["etag"] }),
     )?;
+    let history = call(
+        "history",
+        json!({ "kind": "skill", "slug_or_id": "review" }),
+    )?;
+    assert_eq!(
+        history["revisions"][0]["revision_id"], tried["revision_id"],
+        "newest first: {history}"
+    );
+    let before = history["revisions"][1]["revision_id"].clone();
+    let restored = call(
+        "restore",
+        json!({ "kind": "skill", "slug_or_id": "review", "revision_id": before,
+            "if_match": published["etag"] }),
+    )?;
+    assert_ne!(restored["etag"], published["etag"], "{restored}");
+    let current = call("get", json!({ "kind": "skill", "slug_or_id": "review" }))?;
+    assert!(
+        !current.to_string().contains("Try harder"),
+        "the published attempt is undone: {current}"
+    );
     let standup = call(
         "save",
         json!({ "kind": "prompt", "name": "Standup", "content": "Summarise yesterday.\n" }),

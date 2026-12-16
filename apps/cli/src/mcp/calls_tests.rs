@@ -344,7 +344,7 @@ fn each_tool_sends_only_library_requests() {
         arguments.extend(self::arguments(fields));
         Value::Object(arguments)
     };
-    let table: [(&str, Value, &[&str]); 21] = [
+    let table: [(&str, Value, &[&str]); 23] = [
         ("status", json!({}), &["library_status"]),
         (
             "search",
@@ -378,6 +378,12 @@ fn each_tool_sends_only_library_requests() {
             "publish",
             with(json!({ "revision_id": "r", "if_match": "e" })),
             &["resource_publish"],
+        ),
+        ("history", item.clone(), &["resource_history"]),
+        (
+            "restore",
+            with(json!({ "revision_id": "r", "if_match": "e" })),
+            &["resource_restore"],
         ),
         (
             "delete",
@@ -524,6 +530,11 @@ fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
         ("save", json!({ "kind": "context", "title": "C" })),
         (
             "publish",
+            skill(json!({ "revision_id": "r", "if_match": "etag-1" })),
+        ),
+        ("history", skill(json!({}))),
+        (
+            "restore",
             skill(json!({ "revision_id": "r", "if_match": "etag-1" })),
         ),
         ("delete", skill(json!({ "if_match": "etag-1" }))),

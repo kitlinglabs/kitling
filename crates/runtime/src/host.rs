@@ -166,6 +166,7 @@ impl Access {
             | Request::ResourceCreate { .. }
             | Request::ResourceUpdate { .. }
             | Request::ResourcePublish { .. }
+            | Request::ResourceRestore { .. }
             | Request::ResourceDelete { .. }
             | Request::ResourceTurnOff { .. }
             | Request::ResourceTurnOn { .. }
@@ -372,7 +373,8 @@ fn reviewed_resource_etag(request: &Request) -> Option<&str> {
     match request {
         Request::ResourceUpdate { if_match, .. }
         | Request::ResourceDelete { if_match, .. }
-        | Request::ResourcePublish { if_match, .. } => Some(if_match),
+        | Request::ResourcePublish { if_match, .. }
+        | Request::ResourceRestore { if_match, .. } => Some(if_match),
         Request::ResourcePropose { if_match, .. }
         | Request::ResourceDeliveryPreview { if_match, .. }
         | Request::ResourceDeliver { if_match, .. }

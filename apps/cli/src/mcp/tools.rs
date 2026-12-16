@@ -45,6 +45,8 @@ enum Effect {
     Save,
     Install,
     Publish,
+    /// Makes an earlier version current again. Repeating it with the same etag changes nothing.
+    Restore,
     Remove,
     Spend,
     Stop,
@@ -60,7 +62,7 @@ fn annotations(title: &str, effect: Effect) -> Value {
             "idempotentHint": false,
             "openWorldHint": false
         }),
-        Effect::Install | Effect::Publish => json!({
+        Effect::Install | Effect::Publish | Effect::Restore => json!({
             "title": title,
             "readOnlyHint": false,
             "destructiveHint": false,
@@ -661,6 +663,79 @@ fn tools() -> Vec<Value> {
             ),
         },
         Tool {
+            name: "history",
+            title: "List a version history",
+            effect: Effect::Read,
+            description: "List the versions of a skill, agent, command or instruction, newest \
+                first: each revision_id, when it was made, and what made it. Pass \
+                include_unpublished true to see versions saved with publish false. Use it with \
+                eval_results to find the version that scored best, then restore that version.",
+            required: &["kind", "slug_or_id"],
+            properties: vec![
+                ("kind", kind(&RESOURCE_KINDS, "What to list")),
+                ("slug_or_id", string("The item, by slug or id")),
+                (
+                    "include_unpublished",
+                    json!({ "type": "boolean", "description": "List unpublished versions too" }),
+                ),
+                (
+                    "limit",
+                    json!({
+                        "type": "integer",
+                        "minimum": protocol::request::MIN_PAGE_LIMIT,
+                        "maximum": MAX_PAGE,
+                        "description": format!(
+                            "Most versions to list: {} unless set, at most {MAX_PAGE}",
+                            protocol::request::DEFAULT_HISTORY_LIMIT
+                        )
+                    }),
+                ),
+            ],
+            output: output(
+                &["kind", "resource_id", "revisions"],
+                &[
+                    ("kind", json!({ "type": "string", "enum": RESOURCE_KINDS })),
+                    ("resource_id", of("string")),
+                    ("revisions", of("array")),
+                ],
+            ),
+        },
+        Tool {
+            name: "restore",
+            title: "Restore an earlier version",
+            effect: Effect::Restore,
+            description: "Make an earlier version of a skill, agent, command or instruction (a \
+                revision_id from history) the current version again. It is saved as a new \
+                version the user can undo, and delivered to the user's harnesses. if_match is \
+                the current version's etag, from get or your last change; if the item changed \
+                since, it fails with conflict: read it again with get. Use it to undo a change \
+                that made a skill score worse.",
+            required: &["kind", "slug_or_id", "revision_id", "if_match"],
+            properties: vec![
+                ("kind", kind(&RESOURCE_KINDS, "What to restore")),
+                ("slug_or_id", string("The item, by slug or id")),
+                (
+                    "revision_id",
+                    string("The version to make current, as history lists it"),
+                ),
+                (
+                    "if_match",
+                    string("The current version's etag, from get or your last change"),
+                ),
+            ],
+            output: output(
+                &["kind", "slug"],
+                &[
+                    ("kind", json!({ "type": "string", "enum": RESOURCE_KINDS })),
+                    ("outcome", of("string")),
+                    ("resource_id", of("string")),
+                    ("slug", of("string")),
+                    ("waiting_for_you", waiting_for_you()),
+                    ("etag", of("string")),
+                ],
+            ),
+        },
+        Tool {
             name: "delete",
             title: "Delete a skill, agent, command, instruction, prompt, or context",
             effect: Effect::Remove,
@@ -1145,6 +1220,8 @@ mod tests {
                 "get",
                 "save",
                 "publish",
+                "history",
+                "restore",
                 "delete",
                 "install",
                 "project_add",
@@ -1227,12 +1304,12 @@ mod tests {
                 "{name}"
             );
             let (read, destructive, idempotent) = match name {
-                "status" | "search" | "get" | "eval_status" | "eval_results" | "eval_trial"
-                | "eval_suite_get" => (true, None, None),
+                "status" | "search" | "get" | "history" | "eval_status" | "eval_results"
+                | "eval_trial" | "eval_suite_get" => (true, None, None),
                 "save" | "project_add" | "eval_suite_save" | "eval_run" | "eval_cases_draft" => {
                     (false, Some(false), Some(false))
                 }
-                "install" | "publish" => (false, Some(false), Some(true)),
+                "install" | "publish" | "restore" => (false, Some(false), Some(true)),
                 "delete" | "eval_cancel" => (false, Some(true), Some(true)),
                 other => panic!("{other} has no expected annotations"),
             };
@@ -1293,7 +1370,10 @@ mod tests {
                 tool["name"]
             );
         }
-        assert_eq!(described, 4, "save, publish, eval_run and eval_suite_save");
+        assert_eq!(
+            described, 5,
+            "save, publish, restore, eval_run and eval_suite_save"
+        );
     }
 
     #[test]

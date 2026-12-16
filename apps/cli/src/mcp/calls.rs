@@ -98,6 +98,8 @@ pub fn call(
         "get" => get(library, arguments),
         "save" => save(library, arguments),
         "publish" => publish(library, arguments),
+        "history" => history(library, arguments),
+        "restore" => restore(library, arguments),
         "delete" => delete(library, arguments),
         "install" => install(library, arguments),
         "project_add" => {
@@ -822,6 +824,28 @@ fn import(
 fn publish(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
     let kind = required_resource_kind(arguments)?;
     let request = Request::ResourcePublish {
+        kind,
+        selector: required(arguments, "slug_or_id")?.to_owned(),
+        revision_id: required(arguments, "revision_id")?.to_owned(),
+        if_match: required(arguments, "if_match")?.to_owned(),
+    };
+    library.send_as_kind(request, kind.wire_value())
+}
+
+fn history(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
+    let kind = required_resource_kind(arguments)?;
+    let request = Request::ResourceHistory {
+        kind,
+        selector: required(arguments, "slug_or_id")?.to_owned(),
+        include_unpublished: flag(arguments, "include_unpublished")?,
+        limit: number(arguments, "limit")?.unwrap_or(protocol::request::DEFAULT_HISTORY_LIMIT),
+    };
+    library.send_as_kind(request, kind.wire_value())
+}
+
+fn restore(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
+    let kind = required_resource_kind(arguments)?;
+    let request = Request::ResourceRestore {
         kind,
         selector: required(arguments, "slug_or_id")?.to_owned(),
         revision_id: required(arguments, "revision_id")?.to_owned(),

@@ -109,6 +109,19 @@ fn golden_resource_update_request() -> TestResult {
 }
 
 #[test]
+fn golden_resource_restore_request() -> TestResult {
+    assert_golden(
+        "request_resource_restore.json",
+        &RequestEnvelope::new(Request::ResourceRestore {
+            kind: ResourceKind::Skill,
+            selector: "code-review".to_owned(),
+            revision_id: "sha256:0001".to_owned(),
+            if_match: "authored:sha256:0002".to_owned(),
+        }),
+    )
+}
+
+#[test]
 fn golden_resource_delivery_requests() -> TestResult {
     let mut envelope = RequestEnvelope::new(Request::ResourceDeliveryPreview {
         kind: ResourceKind::Skill,

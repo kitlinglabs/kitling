@@ -8,18 +8,20 @@
 //! agent's entrypoint. Allow takes that entrypoint's fields onto the Resource as a new revision
 //! and approves them; Don't allow dismisses the request. A change whose permissions cannot be
 //! read is committed as it is: unreadable permissions are never delivered without the user's
-//! approval anyway.
+//! approval anyway. An agent's restore of a version with permissions the Resource does not have
+//! now is refused: a version is restored as it was, so nothing could be held back.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::{
     content_proposal::{ProposedChange, ProposedPermissions},
+    identifiers::{ResourceId, RevisionId},
     inputs::UpdateResourceInput,
     lineage::Precondition,
     resource::{Resource, ResourceKind},
     revision::RevisionOrigin,
     trust::ApprovalKind,
 };
-use engine::{mutations::MutationOutcome, operation::Actor};
+use engine::{mutations::MutationOutcome, operation::Actor, read_models::RevisionFileContent};
 use harnesses::{
     capabilities::{
         Capabilities, YamlShape, added_permissions, read_capabilities, strip_capabilities,
@@ -118,6 +120,55 @@ impl SqliteLibraryBackend {
             Some(&current.entrypoint_content),
             &mut input.content,
         )
+    }
+
+    /// Refuses an `agent:*` caller's restore of `revision_id` when that version's entrypoint
+    /// has permissions the Resource's current one does not (see [`hold_back`]). Unlike an
+    /// update there is no other content to commit with them held back: the person restores
+    /// it in Kitling. Anyone else's restore is left alone.
+    pub(super) fn refuse_agent_restore_adding_permissions(
+        &self,
+        actor: &Actor,
+        resource_id: &ResourceId,
+        revision_id: &RevisionId,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        if agent_name(actor).is_none() {
+            return Ok(());
+        }
+        let Some((current, _)) = self
+            .with_projection_index_store(|store| store.resource_with_files(resource_id.as_str()))?
+        else {
+            return Ok(());
+        };
+        let files =
+            self.with_index_store(|store| store.revision_files(resource_id, revision_id))?;
+        let mut restored = match files
+            .files
+            .into_iter()
+            .find(|file| file.relative_path == current.entrypoint_path)
+            .map(|file| file.content)
+        {
+            Some(RevisionFileContent::Text(text)) => text,
+            Some(RevisionFileContent::Binary(_)) | None => {
+                return Err(SqliteLibraryBackendError::invalid(
+                    "the permissions this version has could not be compared with the current \
+                     ones, so only the person using Kitling can restore it",
+                ));
+            }
+        };
+        let Some(held) = hold_back(
+            current.kind,
+            Some(&current.entrypoint_content),
+            &mut restored,
+        )?
+        else {
+            return Ok(());
+        };
+        Err(SqliteLibraryBackendError::invalid(format!(
+            "Restoring this version would let it run {} without asking; only the person using \
+             Kitling can restore it",
+            held.added.join(", ")
+        )))
     }
 
     /// Stores `held`, the permissions an agent's committed change to `resource` asked for, as

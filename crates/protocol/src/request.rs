@@ -193,6 +193,14 @@ pub enum Request {
         revision_id: String,
         if_match: String,
     },
+    /// Makes an earlier version a Resource's current version again, as a new version the user
+    /// can undo. `if_match` is the Resource's etag from `resource_get` or its last change.
+    ResourceRestore {
+        kind: ResourceKind,
+        selector: String,
+        revision_id: String,
+        if_match: String,
+    },
     ResourceHistory {
         kind: ResourceKind,
         selector: String,
@@ -698,6 +706,10 @@ pub enum ResolvedAction {
         revision_id: RevisionId,
         precondition: Precondition,
     },
+    Restore {
+        revision_id: RevisionId,
+        precondition: Precondition,
+    },
     History {
         include_unpublished: bool,
         limit: usize,
@@ -932,6 +944,20 @@ impl Request {
                 kind,
                 selector,
                 ResolvedAction::Publish {
+                    revision_id: RevisionId::try_new(revision_id)
+                        .map_err(invalid("revision_id"))?,
+                    precondition: parse_resource_etag(&if_match)?,
+                },
+            )?,
+            Self::ResourceRestore {
+                kind,
+                selector,
+                revision_id,
+                if_match,
+            } => resolve(
+                kind,
+                selector,
+                ResolvedAction::Restore {
                     revision_id: RevisionId::try_new(revision_id)
                         .map_err(invalid("revision_id"))?,
                     precondition: parse_resource_etag(&if_match)?,
@@ -1482,6 +1508,37 @@ impl ResolvedAction {
                 },
                 FollowUp::Report,
             ),
+            Self::Restore {
+                revision_id,
+                precondition,
+            } => {
+                // An authored etag names the Resource's content, not a revision: it holds while
+                // that content is current, and the restore is then bound to the head it was read
+                // at, which the engine checks again when it runs.
+                let expected_head_revision_id = match precondition {
+                    Precondition::Head(head) | Precondition::HeadAndBundle { head, .. } => head,
+                    Precondition::Authored(digest) if digest == resolved.authored_digest => {
+                        resolved.head_revision_id.clone()
+                    }
+                    Precondition::Authored(_) => {
+                        return Err(ErrorBody::new(
+                            ErrorCode::Conflict,
+                            "the resource changed since if_match was read; read it again with get",
+                        ));
+                    }
+                };
+                (
+                    LibraryCommand::Mutate {
+                        generation,
+                        mutation: LibraryMutation::RestoreRevision {
+                            resource_id,
+                            revision_id,
+                            expected_head_revision_id,
+                        },
+                    },
+                    FollowUp::Report,
+                )
+            }
             Self::History {
                 include_unpublished,
                 limit,

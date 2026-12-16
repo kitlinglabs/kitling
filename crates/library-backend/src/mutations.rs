@@ -538,6 +538,11 @@ impl SqliteLibraryBackend {
                 revision_id,
                 expected_head_revision_id,
             } => {
+                self.refuse_agent_restore_adding_permissions(
+                    operation.actor(),
+                    resource_id,
+                    revision_id,
+                )?;
                 let resource = ResourceAuthoring::default().restore_revision(
                     &self.data_root,
                     resource_id,
