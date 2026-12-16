@@ -10,16 +10,17 @@ use bombadil_gpui::screenshot::{ContactSheetFrames, downscale_logical, stitch_co
 use bombadil_gpui::session::Session;
 use clap::{Args, ValueEnum};
 use desktop_app::navigation::Route;
-use desktop_app::preferences::ThemePreference;
 use desktop_app::verify_faults::{ReadFault, VerifyFaults};
 use desktop_features::shell::desktop_shell::KitlingDesktop;
 use desktop_features::verify::mount::{self, MountLibrary, MountPlan};
-use gpui::{App, AssetSource, Bounds, Entity, Pixels, Size, Window, point, px, size};
+use desktop_features::verify::scenario::{ScenarioRoute, theme_preference};
+use gpui::{App, AssetSource, Bounds, Entity, Pixels, Size, Window, point, px};
 use gpui_component::Root;
 use gpui_kit_assets::Assets as ComponentAssets;
 use gpui_verify::execute::frame_nodes;
 use gpui_verify::frame::{FrameNode, contradiction_failures, naming_failures, rule_failures};
 use gpui_verify::logs::LogCapture;
+use gpui_verify::scenario::{Appearance, WidthClass};
 use image::RgbaImage;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
@@ -61,95 +62,10 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// Initial or toggled appearance theme.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeChoice {
-    #[default]
-    Light,
-    Dark,
-}
-
-impl ThemeChoice {
-    #[must_use]
-    pub const fn preference(self) -> ThemePreference {
-        match self {
-            Self::Light => ThemePreference::Light,
-            Self::Dark => ThemePreference::Dark,
-        }
-    }
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
-    }
-}
-
-/// Named viewport width presets matching Kitling's responsive breakpoints.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "snake_case")]
-pub enum WidthChoice {
-    Compact,
-    #[default]
-    Regular,
-}
-
-impl WidthChoice {
-    #[must_use]
-    pub const fn dimensions(self) -> (f32, f32) {
-        match self {
-            Self::Compact => (720.0, 800.0),
-            Self::Regular => (1280.0, 800.0),
-        }
-    }
-
-    #[must_use]
-    pub const fn size(self) -> Size<Pixels> {
-        let (w, h) = self.dimensions();
-        size(px(w), px(h))
-    }
-}
-
-/// Serializable route name for CLI flags and Bombadil custom actions.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "snake_case")]
-pub enum RouteChoice {
-    Setup,
-    #[default]
-    #[serde(alias = "resources")]
-    #[value(alias = "resources")]
-    Skills,
-    Agents,
-    Commands,
-    Instructions,
-    Prompts,
-    Contexts,
-    Discover,
-    Usage,
-    Evals,
-    Settings,
-}
-
-impl RouteChoice {
-    #[must_use]
-    pub const fn route(self) -> Route {
-        match self {
-            Self::Setup => Route::Setup,
-            Self::Skills => Route::Skills,
-            Self::Agents => Route::Agents,
-            Self::Commands => Route::Commands,
-            Self::Instructions => Route::Instructions,
-            Self::Prompts => Route::Prompts,
-            Self::Contexts => Route::Contexts,
-            Self::Discover => Route::Discover,
-            Self::Usage => Route::Usage,
-            Self::Evals => Route::Evals,
-            Self::Settings => Route::Settings,
-        }
-    }
+/// A width class's window size in points, as `(width, height)`.
+pub fn dimensions(width: WidthClass) -> (f32, f32) {
+    let size = width.default_size();
+    (size.width.into(), size.height.into())
 }
 
 /// Kitling-specific custom actions accepted by [`KitlingBombadil`].
@@ -161,9 +77,9 @@ pub enum KitlingAction {
     /// Clear all injected read/mutation faults.
     ClearFaults,
     /// Switch between Light and Dark theme live without remounting.
-    SetTheme { theme: ThemeChoice },
+    SetTheme { theme: Appearance },
     /// Navigate directly to a top-level route.
-    SetRoute { route: RouteChoice },
+    SetRoute { route: ScenarioRoute },
     /// Open a Kitling URL (`kitling://...` approval/discover link).
     OpenUrl { url: String },
 }
@@ -177,12 +93,12 @@ pub struct LaunchArgs {
     /// The Library `--seed library-copy` copies into the sandbox.
     #[arg(long, required_if_eq("seed", "library-copy"))]
     pub library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
-    pub route: RouteChoice,
-    #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
-    pub theme: ThemeChoice,
-    #[arg(long, value_enum, default_value_t = WidthChoice::Regular)]
-    pub width: WidthChoice,
+    #[arg(long, default_value_t = ScenarioRoute::Skills)]
+    pub route: ScenarioRoute,
+    #[arg(long, default_value_t = Appearance::Light)]
+    pub theme: Appearance,
+    #[arg(long, default_value_t = WidthClass::Regular)]
+    pub width: WidthClass,
 }
 
 impl LaunchArgs {
@@ -200,16 +116,17 @@ impl LaunchArgs {
 
     /// Appends these flags to `cmd`, spelled as clap parses them.
     pub fn forward(&self, cmd: &mut Command) {
+        // Every launch value has a spelling: none is skipped on the command line.
+        if let Some(seed) = self.seed.to_possible_value() {
+            cmd.arg("--seed").arg(seed.get_name());
+        }
+        // These print as they parse (`Display` mirrors `FromStr`).
         for (flag, value) in [
-            ("--seed", self.seed.to_possible_value()),
-            ("--route", self.route.to_possible_value()),
-            ("--theme", self.theme.to_possible_value()),
-            ("--width", self.width.to_possible_value()),
+            ("--route", self.route.to_string()),
+            ("--theme", self.theme.to_string()),
+            ("--width", self.width.to_string()),
         ] {
-            // Every launch value has a spelling: none is skipped on the command line.
-            if let Some(value) = value {
-                cmd.arg(flag).arg(value.get_name());
-            }
+            cmd.arg(flag).arg(value);
         }
         if let Some(copy) = &self.library_copy {
             cmd.arg("--library-copy").arg(copy);
@@ -222,9 +139,9 @@ impl LaunchArgs {
 pub struct LaunchConfig {
     pub sandbox: SandboxPaths,
     pub seed: BaseSeed,
-    pub route: RouteChoice,
-    pub theme: ThemeChoice,
-    pub width: WidthChoice,
+    pub route: ScenarioRoute,
+    pub theme: Appearance,
+    pub width: WidthClass,
 }
 
 /// Kitling mounted inside `bombadil-gpui`.
@@ -232,7 +149,7 @@ pub struct KitlingBombadil {
     config: LaunchConfig,
     shell: Option<Entity<KitlingDesktop>>,
     active_faults: Vec<ReadFault>,
-    theme: ThemeChoice,
+    theme: Appearance,
     logs: Option<LogCapture>,
     /// The sandbox's Library as `library_counts` reads it: opened once, on the first
     /// observation that finds its database, or why it could not be.
@@ -254,7 +171,7 @@ impl KitlingBombadil {
     }
 
     #[must_use]
-    pub const fn theme(&self) -> ThemeChoice {
+    pub const fn theme(&self) -> Appearance {
         self.theme
     }
 
@@ -318,7 +235,7 @@ impl BombadilApp for KitlingBombadil {
     }
 
     fn initial_size(&self) -> Size<Pixels> {
-        self.config.width.size()
+        self.config.width.default_size()
     }
 
     fn prepare(&mut self, cx: &mut App) -> Result<(), Self::Error> {
@@ -345,7 +262,7 @@ impl BombadilApp for KitlingBombadil {
         let plan = MountPlan {
             route,
             library,
-            theme: self.theme.preference(),
+            theme: theme_preference(self.theme),
             faults: self.active_faults.clone(),
             picks: false,
             project: None,
@@ -360,7 +277,7 @@ impl BombadilApp for KitlingBombadil {
 
     fn remount(&mut self, window: &mut Window, cx: &mut App) -> Mounted<Self::Root, Self::Error> {
         if let Some(shell) = self.shell.clone() {
-            mount::set_theme(self.theme.preference(), window, cx);
+            mount::set_theme(theme_preference(self.theme), window, cx);
             return Mounted::ok(mount::wrap_shell(shell, window, cx));
         }
         self.mount(window, cx)
@@ -427,7 +344,7 @@ impl BombadilApp for KitlingBombadil {
             }
             KitlingAction::SetTheme { theme } => {
                 self.theme = theme;
-                mount::set_theme(theme.preference(), window, cx);
+                mount::set_theme(theme_preference(theme), window, cx);
             }
             KitlingAction::SetRoute { route } => {
                 let Some(shell) = &self.shell else {
@@ -487,8 +404,8 @@ fn capture_variants(
     session: &mut Session<KitlingBombadil>,
     scale: f32,
 ) -> Result<ContactSheetFrames> {
-    let mut capture = |theme: ThemeChoice, width: WidthChoice| -> Result<RgbaImage> {
-        let (w, h) = width.dimensions();
+    let mut capture = |theme: Appearance, width: WidthClass| -> Result<RgbaImage> {
+        let (w, h) = dimensions(width);
         resize_to(session, w, h)?;
         apply(
             session,
@@ -503,10 +420,10 @@ fn capture_variants(
         Ok(downscale_logical(&image, scale))
     };
     // Grouped by width, so the window is resized only once between them.
-    let light_regular = capture(ThemeChoice::Light, WidthChoice::Regular)?;
-    let dark_regular = capture(ThemeChoice::Dark, WidthChoice::Regular)?;
-    let dark_compact = capture(ThemeChoice::Dark, WidthChoice::Compact)?;
-    let light_compact = capture(ThemeChoice::Light, WidthChoice::Compact)?;
+    let light_regular = capture(Appearance::Light, WidthClass::Regular)?;
+    let dark_regular = capture(Appearance::Dark, WidthClass::Regular)?;
+    let dark_compact = capture(Appearance::Dark, WidthClass::Compact)?;
+    let light_compact = capture(Appearance::Light, WidthClass::Compact)?;
     Ok(ContactSheetFrames {
         light_regular,
         light_compact,
@@ -539,4 +456,63 @@ fn apply(session: &mut Session<KitlingBombadil>, action: Action<KitlingAction>) 
         bail!("{described} was not applied: {reason}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Debug, Parser)]
+    struct Launch {
+        #[command(flatten)]
+        launch: LaunchArgs,
+    }
+
+    fn parse(args: &[&str]) -> Result<LaunchArgs, clap::Error> {
+        Launch::try_parse_from(std::iter::once("kitling-bombadil").chain(args.iter().copied()))
+            .map(|parsed| parsed.launch)
+    }
+
+    /// The session daemon starts with the flags its parent forwards: each launch value parses
+    /// back to itself, and the scenario files' `resources` still names Skills.
+    #[test]
+    fn launch_flags_survive_being_forwarded() -> Result<(), clap::Error> {
+        let launch = parse(&[
+            "--route",
+            "resources",
+            "--theme",
+            "dark",
+            "--width",
+            "compact",
+        ])?;
+        assert_eq!(
+            (launch.route, launch.theme, launch.width),
+            (ScenarioRoute::Skills, Appearance::Dark, WidthClass::Compact)
+        );
+        let mut command = Command::new("kitling-bombadil");
+        launch.forward(&mut command);
+        let forwarded: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let again = parse(&forwarded.iter().map(String::as_str).collect::<Vec<_>>())?;
+        assert_eq!(
+            (again.seed, again.route, again.theme, again.width),
+            (launch.seed, launch.route, launch.theme, launch.width)
+        );
+        Ok(())
+    }
+
+    /// A mistyped value is refused with the values that would have been taken.
+    #[test]
+    fn an_unknown_theme_names_the_ones_there_are() {
+        match parse(&["--theme", "sepia"]) {
+            Err(error) => assert!(
+                error.to_string().contains("expected one of: light, dark"),
+                "{error}"
+            ),
+            Ok(launch) => panic!("took {:?}", launch.theme),
+        }
+    }
 }

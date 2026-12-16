@@ -2,10 +2,7 @@
 //! Kitling session step by step (`start`, `snapshot`, `click`, `hover`, `type`, `key`, `scroll`,
 //! `resize`, `theme`, `route`, `fault`, `clear-faults`, `clock`, `screenshot [--grid]`, `stop`).
 
-use crate::app::{
-    KitlingAction, KitlingBombadil, LaunchArgs, RouteChoice, ThemeChoice, WidthChoice,
-    capture_contact_sheet,
-};
+use crate::app::{KitlingAction, KitlingBombadil, LaunchArgs, capture_contact_sheet, dimensions};
 use crate::sandbox;
 use anyhow::{Context as _, Result, bail};
 use bombadil_gpui::action::{Action, ClickKind, StepMode, TargetQuery};
@@ -14,8 +11,10 @@ use bombadil_gpui::screenshot::encode_png;
 use bombadil_gpui::session::Session;
 use clap::{Args, Subcommand};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault, ReadName};
+use desktop_features::verify::scenario::ScenarioRoute;
 use gpui_verify::logs::LogCapture;
 use gpui_verify::platform::SandboxedPlatform;
+use gpui_verify::scenario::{Appearance, WidthClass};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
@@ -166,8 +165,8 @@ pub struct ScrollArgs {
 pub struct ResizeArgs {
     #[arg(long, default_value = "default")]
     pub name: String,
-    #[arg(long, value_enum)]
-    pub preset: Option<WidthChoice>,
+    #[arg(long)]
+    pub preset: Option<WidthClass>,
     #[arg(long)]
     pub width: Option<f32>,
     #[arg(long)]
@@ -178,16 +177,16 @@ pub struct ResizeArgs {
 pub struct ThemeArgs {
     #[arg(long, default_value = "default")]
     pub name: String,
-    #[arg(value_enum)]
-    pub theme: ThemeChoice,
+    #[arg()]
+    pub theme: Appearance,
 }
 
 #[derive(Debug, Args)]
 pub struct RouteArgs {
     #[arg(long, default_value = "default")]
     pub name: String,
-    #[arg(value_enum)]
-    pub route: RouteChoice,
+    #[arg()]
+    pub route: ScenarioRoute,
 }
 
 #[derive(Debug, Args)]
@@ -309,7 +308,7 @@ fn action_from_command(command: SessionCommand) -> Result<(String, Action<Kitlin
         )),
         SessionCommand::Resize(args) => {
             let (width, height) = match (args.preset, args.width, args.height) {
-                (Some(preset), _, _) => preset.dimensions(),
+                (Some(preset), _, _) => dimensions(preset),
                 (None, Some(w), Some(h)) => (w, h),
                 _ => bail!("provide --preset compact|regular or both --width and --height"),
             };
