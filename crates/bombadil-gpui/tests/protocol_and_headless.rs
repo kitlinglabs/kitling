@@ -80,6 +80,8 @@ impl Render for CounterView {
 #[derive(Debug, Deserialize, Serialize)]
 enum CounterCustom {
     Reset,
+    /// Focuses the counter, so typed keys reach it.
+    Focus,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -136,21 +138,20 @@ impl BombadilApp for CounterApp {
     fn apply_custom(
         &mut self,
         action: Self::CustomAction,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> ActionOutcome {
         let Some(view) = &self.view else {
             return ActionOutcome::NotApplied("view not mounted".to_owned());
         };
         match action {
-            CounterCustom::Reset => {
-                view.update(cx, |this, cx| {
-                    this.count = 0;
-                    cx.notify();
-                });
-                ActionOutcome::Applied
-            }
+            CounterCustom::Reset => view.update(cx, |this, cx| {
+                this.count = 0;
+                cx.notify();
+            }),
+            CounterCustom::Focus => view.read(cx).focus.clone().focus(window, cx),
         }
+        ActionOutcome::Applied
     }
 }
 
@@ -413,5 +414,69 @@ fn contact_sheet_stitches_four_quadrants_and_encodes_png() -> TestResult {
 
     let png = encode_png(&stitched)?;
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    Ok(())
+}
+
+/// Double clicks, typing, key chords, scrolling and the clock reach the app as a person's input
+/// would: each click of a double click counts, every typed character and chord arrives as a
+/// keystroke, a scroll outside the window is refused, and advancing the clock settles.
+#[test]
+fn headless_session_types_presses_scrolls_and_advances_the_clock() -> TestResult {
+    let mut session = Session::open(CounterApp::new(), Backend::headless(7))?;
+    let app_value = |step: &bombadil_gpui::session::StepOutput, key: &str| {
+        step.observation
+            .app
+            .as_ref()
+            .map_or_default(|app| app[key].clone())
+    };
+
+    let double = session.step(Action::ClickPoint {
+        x: 60.,
+        y: 20.,
+        kind: ClickKind::Double,
+        step: StepMode::default(),
+    })?;
+    assert_eq!(double.outcome, ActionOutcome::Applied);
+    assert_eq!(app_value(&double, "count"), json!(2));
+
+    session.step(Action::Custom {
+        action: CounterCustom::Focus,
+        step: StepMode::default(),
+    })?;
+    let typed = session.step(Action::TypeText {
+        text: "ab".to_owned(),
+        step: StepMode::default(),
+    })?;
+    assert_eq!(app_value(&typed, "last_key"), json!("ab"));
+    let pressed = session.step(Action::Key {
+        chord: "x y".to_owned(),
+        step: StepMode::default(),
+    })?;
+    assert_eq!(app_value(&pressed, "last_key"), json!("abxy"));
+
+    let outside = session.step(Action::Scroll {
+        x: 1000.,
+        y: 20.,
+        dx: 0.,
+        dy: -40.,
+        step: StepMode::default(),
+    })?;
+    assert!(
+        matches!(outside.outcome, ActionOutcome::NotApplied(ref reason) if reason.contains("outside viewport")),
+        "{:?}",
+        outside.outcome
+    );
+    let inside = session.step(Action::Scroll {
+        x: 60.,
+        y: 20.,
+        dx: 0.,
+        dy: -40.,
+        step: StepMode::default(),
+    })?;
+    assert_eq!(inside.outcome, ActionOutcome::Applied);
+
+    let later = session.step(Action::AdvanceClock { ms: 250 })?;
+    assert_eq!(later.outcome, ActionOutcome::Applied);
+    assert!(later.observation.settled);
     Ok(())
 }

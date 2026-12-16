@@ -3,11 +3,8 @@
 use crate::action::{ClickKind, TargetQuery};
 use crate::app::ActionOutcome;
 use crate::observe::{ElementNode, read_elements};
-use gpui::{
-    App, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase,
-    Window, point, px,
-};
+use gpui::{App, Keystroke, Modifiers, MouseButton, Pixels, Point, Window, point, px};
+use gpui_verify::input;
 
 /// Resolves an element by its exact GPUI `path` on `window`.
 pub(crate) fn find_by_path(window: &Window, path: &[String]) -> Result<ElementNode, String> {
@@ -60,14 +57,7 @@ pub(crate) fn checked_point(window: &Window, x: f32, y: f32) -> Result<Point<Pix
 
 /// Moves the pointer to `position` without pressing any button.
 pub(crate) fn hover_at(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    window.dispatch_event(
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: None,
-            modifiers: Modifiers::default(),
-        }),
-        cx,
-    );
+    input::hover(position, window, cx);
 }
 
 /// Moves the pointer to `position` and dispatches press + release according to `kind`.
@@ -77,34 +67,12 @@ pub(crate) fn click_at(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let modifiers = Modifiers::default();
     let (button, clicks) = match kind {
         ClickKind::Single => (MouseButton::Left, 1usize),
         ClickKind::Double => (MouseButton::Left, 2usize),
         ClickKind::Right => (MouseButton::Right, 1usize),
     };
-    hover_at(position, window, cx);
-    for click_count in 1..=clicks {
-        window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                button,
-                position,
-                modifiers,
-                click_count,
-                first_mouse: false,
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            PlatformInput::MouseUp(MouseUpEvent {
-                button,
-                position,
-                modifiers,
-                click_count,
-            }),
-            cx,
-        );
-    }
+    input::click(position, button, clicks, window, cx);
 }
 
 /// Dispatches each character of `text` as real keystrokes to the focused control.
@@ -120,8 +88,7 @@ pub(crate) fn type_text(text: &str, window: &mut Window, cx: &mut App) {
                     key: key.clone(),
                     key_char: Some(key),
                 };
-                window.dispatch_keystroke(keystroke.clone(), cx);
-                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+                input::press_and_release(keystroke, window, cx);
             }
         }
     }
@@ -144,8 +111,7 @@ pub(crate) fn press_chord(chord: &str, window: &mut Window, cx: &mut App) -> Act
         }
     }
     for keystroke in parsed {
-        window.dispatch_keystroke(keystroke.clone(), cx);
-        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        input::press_and_release(keystroke, window, cx);
     }
     ActionOutcome::Applied
 }
@@ -166,22 +132,12 @@ pub(crate) fn scroll_at(
         Ok(pos) => pos,
         Err(reason) => return ActionOutcome::NotApplied(reason),
     };
-    window.dispatch_event(
-        PlatformInput::Scroll(ScrollEvent {
-            position,
-            delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
-            modifiers: Modifiers::default(),
-            touch_phase: TouchPhase::Moved,
-            source: ScrollSource::Pointer,
-        }),
-        cx,
-    );
+    input::scroll(position, point(px(dx), px(dy)), window, cx);
     ActionOutcome::Applied
 }
 
 fn press_named(window: &mut Window, cx: &mut App, name: &str) {
     if let Ok(keystroke) = Keystroke::parse_with_os(name, cx.platform_info().os) {
-        window.dispatch_keystroke(keystroke.clone(), cx);
-        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        input::press_and_release(keystroke, window, cx);
     }
 }
