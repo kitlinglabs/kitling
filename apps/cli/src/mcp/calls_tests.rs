@@ -193,7 +193,7 @@ fn save_from_path_adds_a_resource_file_as_it_is() -> Result<(), Failure> {
         assert_eq!(refusal("save", asked.clone()), expected, "{asked}");
     }
 
-    let import = Request::Import {
+    let import = Request::ResourceImport {
         path: "/f".to_owned(),
         review: None,
     };
@@ -345,7 +345,7 @@ fn each_tool_sends_only_library_requests() {
         Value::Object(arguments)
     };
     let table: [(&str, Value, &[&str]); 21] = [
-        ("status", json!({}), &["status"]),
+        ("status", json!({}), &["library_status"]),
         (
             "search",
             json!({}),
@@ -416,11 +416,15 @@ fn each_tool_sends_only_library_requests() {
         ),
         ("eval_status", json!({ "run_id": "r" }), &["eval_status"]),
         ("eval_cancel", json!({ "run_id": "r" }), &["eval_cancel"]),
-        ("eval_results", json!({ "run_id": "r" }), &["eval_results"]),
+        (
+            "eval_results",
+            json!({ "run_id": "r" }),
+            &["eval_results_get"],
+        ),
         (
             "eval_trial",
             json!({ "run_id": "r", "trial_id": "t" }),
-            &["eval_trial"],
+            &["eval_trial_get"],
         ),
         (
             "eval_suite_get",

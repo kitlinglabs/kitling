@@ -107,7 +107,7 @@ pub fn call(
             };
             library.send(request).map(Reply::into_result)
         }
-        _ => library.send(Request::Status).map(Reply::into_result),
+        _ => library.send(Request::LibraryStatus).map(Reply::into_result),
     });
     result.map_err(|mut failure| {
         if failure.code() == Some(ErrorCode::NotFound)
@@ -785,7 +785,7 @@ fn import(
             "from_path adds the file as it is: leave out {field}."
         )));
     }
-    let reply = library.send(Request::Import {
+    let reply = library.send(Request::ResourceImport {
         path: path.to_owned(),
         review: None,
     })?;

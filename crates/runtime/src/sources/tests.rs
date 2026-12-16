@@ -2168,7 +2168,7 @@ fn opening_a_library_starts_no_git_process() -> TestResult {
         .with_policy(|| AgentWritePolicy::On)
         .with_git_sources(Arc::clone(&sources));
     host.runtime().run_until_idle();
-    for request in [Request::Status, Request::SourceList { limit: 10 }] {
+    for request in [Request::LibraryStatus, Request::SourceList { limit: 10 }] {
         assert!(host.handle(RequestEnvelope::new(request)).ok);
     }
     assert!(due_sources(&source_statuses(host.runtime())?, 0).is_empty());
@@ -2382,7 +2382,7 @@ fn hostile_stderr_never_reaches_the_check_row_ledger_or_responses() -> TestResul
     let mut texts = Vec::new();
     for actor in ["app", "agent:codex", "cli:terminal"] {
         let checked = host.handle_as(
-            RequestEnvelope::new(Request::SourceCheck {
+            RequestEnvelope::new(Request::SourceUpdateCheck {
                 source: source_id.to_string(),
             }),
             &Actor::parse(actor).map_err(|error| error.to_string())?,
@@ -3154,7 +3154,7 @@ fn an_ssh_check_failure_keeps_only_its_kind() -> TestResult {
         AgentWritePolicy::On,
     )?;
     let ssh = install_snapshot(host.runtime(), "git@example.invalid:acme/skills")?;
-    let checked = host.handle(RequestEnvelope::new(Request::SourceCheck {
+    let checked = host.handle(RequestEnvelope::new(Request::SourceUpdateCheck {
         source: ssh.to_string(),
     }));
     assert!(checked.ok, "{checked:?}");
@@ -3168,7 +3168,7 @@ fn an_ssh_check_failure_keeps_only_its_kind() -> TestResult {
 
     // Positive control: the same failure over https keeps git's own line.
     let https = install_snapshot(host.runtime(), "https://example.invalid/acme/other")?;
-    let checked = host.handle(RequestEnvelope::new(Request::SourceCheck {
+    let checked = host.handle(RequestEnvelope::new(Request::SourceUpdateCheck {
         source: https.to_string(),
     }));
     assert!(checked.ok, "{checked:?}");

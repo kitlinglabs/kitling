@@ -49,13 +49,13 @@ pub(super) fn call(
                      one of the two.",
                 ));
             }
-            Request::EvalResults {
+            Request::EvalResultsGet {
                 run_id,
                 skill,
                 detailed: format == Format::Detailed,
             }
         }
-        "eval_trial" => Request::EvalTrial {
+        "eval_trial" => Request::EvalTrialGet {
             run_id: needed("run_id")?,
             trial_id: needed("trial_id")?,
             offset: number(arguments, "offset")?.unwrap_or_default(),

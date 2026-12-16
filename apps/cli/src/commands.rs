@@ -126,7 +126,7 @@ pub fn run(session: &mut Session, command: Verb) -> Response {
 
 fn execute(session: &mut Session, command: Verb) -> Outcome<Response> {
     Ok(match command {
-        Verb::Status => session.send(Request::Status),
+        Verb::Status => session.send(Request::LibraryStatus),
         Verb::Skill(args) => resource(session, ResourceKind::Skill, args.action)?,
         Verb::Agent(args) => resource(session, ResourceKind::Agent, args.action)?,
         Verb::Command(args) => resource(session, ResourceKind::Command, args.action)?,
@@ -170,7 +170,7 @@ fn execute(session: &mut Session, command: Verb) -> Outcome<Response> {
         } => {
             let path = absolute(&file)?;
             if !path.is_dir() {
-                return Ok(session.send(Request::Import {
+                return Ok(session.send(Request::ResourceImport {
                     path: path.display().to_string(),
                     review: None,
                 }));
@@ -232,7 +232,7 @@ fn source(action: SourceAction) -> Request {
             path,
         },
         SourceAction::List { limit } => Request::SourceList { limit },
-        SourceAction::Check { source } => Request::SourceCheck { source },
+        SourceAction::Check { source } => Request::SourceUpdateCheck { source },
     }
 }
 
@@ -445,7 +445,7 @@ fn import_folder(
     digest: Option<String>,
     answers: FolderAnswers,
 ) -> Outcome<Response> {
-    let preview = session.require(Request::InstallPreview { path: path.clone() })?;
+    let preview = session.require(Request::ResourceImportPreview { path: path.clone() })?;
     if dry_run {
         return Ok(preview);
     }
@@ -504,7 +504,7 @@ fn import_folder(
             unanswered.join(", ")
         )));
     }
-    Ok(session.send(Request::Import {
+    Ok(session.send(Request::ResourceImport {
         path,
         review: Some(review),
     }))

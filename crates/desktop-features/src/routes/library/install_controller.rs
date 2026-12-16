@@ -83,7 +83,7 @@ fn archives_directory() -> Option<std::path::PathBuf> {
 /// request fails closed instead of applying its answers to whatever the folder holds now.
 fn trust_request_opening(id: &str, request: &str) -> Option<(SheetSource, TrustRequestRef)> {
     match serde_json::from_str::<Request>(request).ok()? {
-        Request::Import {
+        Request::ResourceImport {
             path,
             review: Some(review),
         } => Some((
@@ -96,7 +96,7 @@ fn trust_request_opening(id: &str, request: &str) -> Option<(SheetSource, TrustR
                 excluded_target_ids: review.skip_targets,
             },
         )),
-        Request::FileApprove { resource_id, files } => {
+        Request::ResourceFilesApprove { resource_id, files } => {
             let resource_id = ResourceId::try_new(resource_id).ok()?;
             Some((
                 SheetSource::Resource(resource_id),

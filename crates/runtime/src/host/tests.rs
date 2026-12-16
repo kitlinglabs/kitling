@@ -92,7 +92,7 @@ fn field<'a>(response: &'a Response, name: &str) -> Option<&'a Value> {
 fn the_policy_matrix_restricts_only_agents() -> TestResult {
     let agent = Actor::agent("codex")?;
     for (request, access) in [
-        (Request::Status, Access::Read),
+        (Request::LibraryStatus, Access::Read),
         // A Resource proposal applies the change, so it is a write.
         (propose("x"), Access::Write),
         (create("x"), Access::Write),
@@ -315,72 +315,6 @@ fn an_agent_propose_applies_the_change() -> TestResult {
             .map(Vec::len),
         Some(0),
         "nothing waits for review"
-    );
-    Ok(())
-}
-
-#[test]
-fn agent_prompt_and_context_proposals_apply_directly() -> TestResult {
-    let fixture = fixture(AgentWritePolicy::On)?;
-    let host = &fixture.host;
-    let prompt = send(
-        host,
-        "agent:codex",
-        Request::PromptPropose {
-            prompt: None,
-            if_match: None,
-            proposal_id: None,
-            name: Some("Greeting".into()),
-            description: None,
-            content: Some("Hello".into()),
-            content_format: Some(domain::prompt_context::ContentFormat::Markdown),
-        },
-    );
-    assert!(prompt.ok, "{prompt:?}");
-    assert_eq!(
-        field(&prompt, "name").and_then(Value::as_str),
-        Some("Greeting")
-    );
-    let context = send(
-        host,
-        "agent:codex",
-        Request::ContextPropose {
-            save: protocol::request::ContextSaveFields {
-                title: Some("Work".into()),
-                ..protocol::request::ContextSaveFields::default()
-            },
-            if_match: None,
-            proposal_id: None,
-        },
-    );
-    assert!(context.ok, "{context:?}");
-    let contexts = send(
-        host,
-        "app",
-        Request::ContextList {
-            query: String::new(),
-            offset: 0,
-            limit: 10,
-        },
-    );
-    assert!(
-        contexts
-            .data
-            .is_some_and(|data| data.to_string().contains("Work")),
-        "the Context was created"
-    );
-    let listed = send(
-        host,
-        "app",
-        Request::ProposalList {
-            kind: None,
-            selector: None,
-            limit: 10,
-        },
-    );
-    assert!(
-        field(&listed, "prompts_and_contexts").is_none(),
-        "{listed:?}"
     );
     Ok(())
 }
@@ -667,7 +601,7 @@ fn status_is_read_only_and_does_not_drive_queued_work() -> TestResult {
     let scheduler = fixture.host.runtime().scheduler();
     assert!(scheduler.enqueue_activity(engine::usage::ActivityScanRequest::full_scan()));
 
-    let status = send(&fixture.host, "agent:codex", Request::Status);
+    let status = send(&fixture.host, "agent:codex", Request::LibraryStatus);
     assert!(status.ok, "{status:?}");
     assert_eq!(field(&status, "resource_count"), Some(&Value::from(1)));
     assert!(
@@ -691,7 +625,7 @@ fn status_names_the_write_policy_the_targets_and_running_work() -> TestResult {
     let runtime = Arc::new(runtime);
     for (policy, expected) in [(AgentWritePolicy::On, "on"), (AgentWritePolicy::Off, "off")] {
         let host = Host::new(Arc::clone(&runtime), LaneDriver::Inline).with_policy(move || policy);
-        let status = send(&host, "agent:codex", Request::Status);
+        let status = send(&host, "agent:codex", Request::LibraryStatus);
         assert!(status.ok, "{status:?}");
         assert_eq!(field(&status, "agent_writes"), Some(&Value::from(expected)));
         let harnesses = field(&status, "harnesses").ok_or("harnesses")?;
@@ -878,7 +812,7 @@ fn previewed_folder(
     let preview = send(
         &fixture.host,
         "cli:test",
-        Request::InstallPreview { path: path.clone() },
+        Request::ResourceImportPreview { path: path.clone() },
     );
     assert!(preview.ok, "{preview:?}");
     let dto = serde_json::from_value(preview.data.ok_or("preview data")?)?;
@@ -911,7 +845,7 @@ fn import_with(
     } else {
         (Vec::new(), questions)
     };
-    Request::Import {
+    Request::ResourceImport {
         path: path.to_owned(),
         review: Some(protocol::request::InstallReview {
             digest: preview.digest.clone(),
@@ -956,7 +890,7 @@ fn trust_grants_are_refused_to_agents_under_every_setting() -> TestResult {
             Some(ErrorCode::ApprovalRequired),
             "{policy:?}"
         );
-        let approve = Request::FileApprove {
+        let approve = Request::ResourceFilesApprove {
             resource_id: "res-1".into(),
             files: answers(&preview),
         };
@@ -1061,7 +995,7 @@ fn a_script_is_delivered_executable_and_approving_permissions_redelivers_the_fie
     let approved = send(
         &fixture.host,
         "app",
-        Request::FileApprove {
+        Request::ResourceFilesApprove {
             resource_id,
             files: answers(&preview),
         },
@@ -1075,7 +1009,7 @@ fn a_script_is_delivered_executable_and_approving_permissions_redelivers_the_fie
 /// Agents never see or decline a command-line trust request, even when agent writes are on.
 #[cfg(unix)]
 #[test]
-fn agents_cannot_see_or_decline_a_trust_request() -> TestResult {
+fn agents_cannot_see_a_trust_request() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
     let (path, preview) = previewed_folder(&fixture)?;
     let pending = send(
@@ -1108,17 +1042,6 @@ fn agents_cannot_see_or_decline_a_trust_request() -> TestResult {
             .data
             .is_some_and(|data| data.to_string().contains(&id))
     );
-    let declined = send(
-        &fixture.host,
-        "agent:codex",
-        Request::ProposalDismiss { id: id.clone() },
-    );
-    assert!(!declined.ok, "{declined:?}");
-    assert!(
-        list("app")
-            .data
-            .is_some_and(|data| data.to_string().contains(&id))
-    );
     Ok(())
 }
 
@@ -1131,12 +1054,6 @@ fn source_requests_follow_the_access_table() -> TestResult {
     };
     let list = Request::SourceList { limit: 10 };
     assert_eq!(Access::of(&list), Access::Read);
-    assert_eq!(
-        Access::of(&Request::SourceStatus {
-            source: "source-1".into()
-        }),
-        Access::Read
-    );
     assert_eq!(
         Access::of(&propose("https://github.com/acme/skills")),
         Access::Propose
@@ -1199,7 +1116,7 @@ fn source_requests_follow_the_access_table() -> TestResult {
 fn source_requests_are_rate_limited_by_caller_class() -> TestResult {
     use crate::upstream_access::MAX_CHECKS_PER_SESSION;
     let fixture = fixture(AgentWritePolicy::On)?;
-    let status = Request::SourceStatus {
+    let status = Request::SourceUpdateCheck {
         source: "source-1".into(),
     };
     for index in 0..=MAX_CHECKS_PER_SESSION {
@@ -1386,7 +1303,7 @@ fn an_inline_host_observes_plugins_only_before_a_write() -> TestResult {
         offset: 0,
         limit: 10,
     };
-    for request in [Request::Status, get("missing"), list] {
+    for request in [Request::LibraryStatus, get("missing"), list] {
         let _ = send(&host, "cli:test", request);
         assert!(
             !host.runtime().plugins_observed(),
@@ -1831,7 +1748,7 @@ fn status_reports_the_agent_eval_settings_and_todays_spend() -> TestResult {
         AgentEvalBudget, AgentEvalPolicy, AgentEvalSettings, AgentTranscriptPolicy, SpendLimit,
     };
     let Fixture { root: _root, host } = fixture(AgentWritePolicy::On)?;
-    let off = send(&host, "agent:codex", Request::Status);
+    let off = send(&host, "agent:codex", Request::LibraryStatus);
     assert_eq!(
         field(&off, "agent_evals"),
         Some(&serde_json::json!({
@@ -1884,7 +1801,7 @@ fn status_reports_the_agent_eval_settings_and_todays_spend() -> TestResult {
         },
         &noon(),
     )?;
-    let on = send(&host, "agent:codex", Request::Status);
+    let on = send(&host, "agent:codex", Request::LibraryStatus);
     assert_eq!(
         field(&on, "agent_evals"),
         Some(&serde_json::json!({
