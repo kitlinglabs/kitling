@@ -373,7 +373,7 @@ impl HarnessesView {
         {
             return StatusLoad::Loaded;
         }
-        match library.session().status() {
+        match library.session().read(cx).status() {
             status @ LibraryWatchStatus::Error(_) => StatusLoad::Failed {
                 retryable: library_watch_needs_retry(status),
             },

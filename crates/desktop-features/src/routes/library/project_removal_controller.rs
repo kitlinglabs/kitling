@@ -53,6 +53,7 @@ impl LibrarySessionController {
     fn remove_project(&self, project_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let operation = match self
             .session
+            .read(cx)
             .submit_mutation(LibraryMutation::RemoveProject { project_id })
         {
             Ok(operation) => operation,
@@ -66,7 +67,7 @@ impl LibrarySessionController {
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 match result {

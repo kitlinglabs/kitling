@@ -130,7 +130,7 @@ impl LibrarySessionController {
     ) {
         // A zip that launched the app arrives before its Library is open: it waits for it. The
         // first one waiting opens; the sheet shows one source at a time.
-        if self.session.subscription().is_none() {
+        if self.session.read(cx).subscription().is_none() {
             if self.waiting_archive.is_none() {
                 let path = path.to_path_buf();
                 self.waiting_archive = Some(cx.subscribe_in(
@@ -255,6 +255,7 @@ impl LibrarySessionController {
         let token = token.clone();
         let Some(library) = self
             .session
+            .read(cx)
             .subscription()
             .map(|subscription| subscription.library_id().clone())
         else {
@@ -290,7 +291,7 @@ impl LibrarySessionController {
                 })
             }
         };
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             if let Err(error) = &result {
@@ -298,7 +299,7 @@ impl LibrarySessionController {
             }
             let _ = this.update(cx, |this, cx| {
                 // Another Library's sheet can be reading the same source.
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 if let Some(sheet) = this.install_sheet.existing() {
@@ -319,11 +320,11 @@ impl LibrarySessionController {
             runtime::opened_archives::open_archive(&directory, &archive)
         });
         let token = token.clone();
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         cx.spawn_in(window, async move |this, cx| {
             let opened = unpack.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 match opened {
@@ -461,7 +462,7 @@ impl LibrarySessionController {
             _ => None,
         };
         let mutation = confirm_mutation(confirm);
-        let operation = match self.session.submit_mutation(mutation) {
+        let operation = match self.session.read(cx).submit_mutation(mutation) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a trust decision");
@@ -469,13 +470,13 @@ impl LibrarySessionController {
                 return;
             }
         };
-        let handle = self.request_handle();
+        let handle = self.request_handle(cx);
         let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = receiver.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // The switch closed this decision's sheet. A sheet open now is the new Library's.
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 match result {
@@ -564,7 +565,7 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let operation = match self.session.submit_mutation(mutation.clone()) {
+        let operation = match self.session.read(cx).submit_mutation(mutation.clone()) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a delivery choice");

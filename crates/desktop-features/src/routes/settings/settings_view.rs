@@ -361,8 +361,8 @@ impl ShownFacts {
         let library = library.read(cx);
         Self {
             data_root: library.data_root().map(Path::to_path_buf),
-            watch_error: watch_error(library.session().status()),
-            attached: library.session().subscription().is_some(),
+            watch_error: watch_error(library.session().read(cx).status()),
+            attached: library.session().read(cx).subscription().is_some(),
             source_scan_busy: library.source_scan_busy(cx),
             source_scan_error: setup_route.read(cx).session().source_scan_error().is_some(),
             source_scan_status: library.source_scan_status_label(cx),
@@ -541,7 +541,7 @@ impl SettingsView {
     }
 
     fn show_evals(&mut self, cx: &mut Context<Self>) {
-        let handle = self.library.read(cx).request_handle();
+        let handle = self.library.read(cx).request_handle(cx);
         match &self.evals {
             Some(evals) => evals.update(cx, |evals, cx| evals.reload_saved(handle, cx)),
             None => {
@@ -770,7 +770,12 @@ impl SettingsView {
             app_button("clear-usage-history", ButtonRole::Destructive)
                 .label("Clear history")
                 .disabled(
-                    self.library.read(cx).session().subscription().is_none()
+                    self.library
+                        .read(cx)
+                        .session()
+                        .read(cx)
+                        .subscription()
+                        .is_none()
                         || self.mutation_busy(cx),
                 )
                 .tooltip("Clear saved usage history")
@@ -879,7 +884,7 @@ impl SettingsView {
     /// The Library row's status line, shown only while something needs attention: the row's
     /// trailing side keeps only actions, so it never outgrows its panel.
     fn render_library_status(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let error = watch_error(self.library.read(cx).session().status())?;
+        let error = watch_error(self.library.read(cx).session().read(cx).status())?;
         Some(
             status_line(
                 "library-status",
@@ -895,7 +900,7 @@ impl SettingsView {
     fn render_library_actions(&self, cx: &Context<Self>) -> impl IntoElement {
         let library = self.library.read(cx);
         let reveal_path = library.data_root().map(Path::to_path_buf);
-        let watch_needs_retry = watch_error(library.session().status()).is_some();
+        let watch_needs_retry = watch_error(library.session().read(cx).status()).is_some();
         let reveal_label = if cfg!(target_os = "macos") {
             "Show in Finder"
         } else {

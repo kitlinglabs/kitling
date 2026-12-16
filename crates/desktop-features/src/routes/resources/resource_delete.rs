@@ -97,7 +97,7 @@ struct ResourceDeletionContext {
 impl ResourceDeletionContext {
     fn session_matches(&self, route: &ResourceRoute, cx: &App) -> bool {
         let library = route.library.read(cx);
-        library.session().same_library(self.admission)
+        library.session().read(cx).same_library(self.admission)
             && library.data_root() == Some(self.data_root.as_path())
     }
 
@@ -185,7 +185,7 @@ impl ResourceRoute {
             .map(Path::to_path_buf)
             .ok_or(LIBRARY_LOADING)?;
         Ok(ResourceDeletionContext {
-            admission: library.session().begin_operation(),
+            admission: library.session().read(cx).begin_operation(),
             data_root,
             resource_id: target.resource_id.clone(),
             precondition: target.precondition.clone(),
@@ -231,6 +231,7 @@ impl ResourceRoute {
             .library
             .read(cx)
             .session()
+            .read(cx)
             .subscription()
             .ok_or(LIBRARY_LOADING)?;
         let receiver = subscription
@@ -373,7 +374,7 @@ impl ResourceRoute {
         cx: &mut Context<Self>,
     ) {
         diagnostics::event(Milestone::DeleteSheetRequested);
-        let Some(subscription) = self.library.read(cx).session().subscription() else {
+        let Some(subscription) = self.library.read(cx).session().read(cx).subscription() else {
             window.push_notification(Notification::error(LIBRARY_LOADING), cx);
             return;
         };
@@ -565,6 +566,7 @@ impl ResourceRoute {
             .library
             .read(cx)
             .session()
+            .read(cx)
             .subscription()
             .and_then(|subscription| {
                 subscription.request_resource_heads(

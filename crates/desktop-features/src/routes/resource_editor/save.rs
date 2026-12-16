@@ -71,7 +71,14 @@ impl ResourceEditorController {
     }
 
     fn admit_save(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AdmittedSave> {
-        if self.library.read(cx).session().subscription().is_none() {
+        if self
+            .library
+            .read(cx)
+            .session()
+            .read(cx)
+            .subscription()
+            .is_none()
+        {
             self.update_state(cx, |route| {
                 route.set_error("Your Library is still loading. Try again in a moment.");
             });
@@ -181,7 +188,7 @@ impl ResourceEditorController {
         let ticket = self.begin_mutation(cx);
         // A re-open may leave the window detached when the answer arrives; this handle still
         // reaches the save's Library, and cannot reach another.
-        let draft_handle = self.library.read(cx).request_handle();
+        let draft_handle = self.library.read(cx).request_handle(cx);
 
         crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
             let result = receiver
@@ -190,7 +197,11 @@ impl ResourceEditorController {
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
             let same_library = view
                 .update(cx, |this, cx| {
-                    this.library.read(cx).session().same_library(admission)
+                    this.library
+                        .read(cx)
+                        .session()
+                        .read(cx)
+                        .same_library(admission)
                 })
                 .unwrap_or(false);
             if !same_library {

@@ -363,7 +363,7 @@ impl ResourceEditorState {
                     session_generation,
                     draft_generation,
                 };
-                let handle = self.library.read(cx).request_handle();
+                let handle = self.library.read(cx).request_handle(cx);
                 clear_host_draft(self, Some(edit), resource_id, draft_id, handle, cx);
             }
         }

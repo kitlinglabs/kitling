@@ -131,7 +131,10 @@ fn a_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAppContext
         view.update_in(cx, |view, window, cx| {
             editor.update(cx, |editor, cx| editor.save_resource(window, cx));
             view.library
-                .update(cx, |library, _| library.session_mut().detach_window());
+                .read(cx)
+                .session()
+                .clone()
+                .update(cx, |session, _| session.detach_window());
         });
         settle_library(cx);
         assert!(!state.read_with(cx, |state, _| state.is_saving()));
@@ -491,7 +494,10 @@ fn an_import_answered_while_detached_stays_selected(cx: &mut gpui::TestAppContex
                 editor.import_resource_from_path(&path, window, cx);
             });
             view.library
-                .update(cx, |library, _| library.session_mut().detach_window());
+                .read(cx)
+                .session()
+                .clone()
+                .update(cx, |session, _| session.detach_window());
         });
         settle_library(cx);
         view.update_in(cx, reopen_shell);
@@ -648,7 +654,10 @@ fn a_project_added_while_detached_is_still_shown_and_scanned(cx: &mut gpui::Test
                 library.add_project_from_path(&project, window, cx);
             });
             view.library
-                .update(cx, |library, _| library.session_mut().detach_window());
+                .read(cx)
+                .session()
+                .clone()
+                .update(cx, |session, _| session.detach_window());
         });
         settle_library(cx);
         pause(cx);
@@ -741,7 +750,10 @@ fn an_inline_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAp
                 .update(cx, ResourceRoute::commit_resource_edit)
                 .detach();
             view.library
-                .update(cx, |library, _| library.session_mut().detach_window());
+                .read(cx)
+                .session()
+                .clone()
+                .update(cx, |session, _| session.detach_window());
         });
         settle_library(cx);
         assert_ne!(edit_status(&view, cx), Some(ResourceEditStatus::Saving));

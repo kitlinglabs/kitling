@@ -99,7 +99,13 @@ impl ResourceEditorController {
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
             let _ = editor.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
-                if !this.library.read(cx).session().same_library(admission) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 let (message, stale) = match result {
@@ -202,7 +208,13 @@ impl ResourceEditorController {
             let result = receiver.recv().await;
             let _ = editor.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
-                if !this.library.read(cx).session().same_library(admission) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 match result {
@@ -260,7 +272,7 @@ impl ResourceEditorController {
         let Some(receiver) = self
             .library
             .read(cx)
-            .request_handle()
+            .request_handle(cx)
             .and_then(|handle| handle.request_revision_files(resource_id.clone(), head))
         else {
             return;

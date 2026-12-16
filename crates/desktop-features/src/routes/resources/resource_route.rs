@@ -1214,9 +1214,8 @@ impl ResourceRoute {
 
     pub(crate) fn clear_detail(&mut self, cx: &mut Context<Self>) {
         self.workflow.inspector.clear_detail();
-        self.library.update(cx, |library, _| {
-            library.session_mut().unbind_resource_detail_query();
-        });
+        let session = self.library.read(cx).session().clone();
+        session.update(cx, |session, _| session.unbind_resource_detail_query());
         self.loading_delay.cancel();
         self.write_inspector_pending(cx);
         self.update_resource_inspector(cx, ResourceInspectorView::clear_detail);
@@ -1338,7 +1337,7 @@ impl ResourceRoute {
             return;
         }
         let head = detail.head_revision_id.clone();
-        let Some(receiver) = self.library.read(cx).request_handle().and_then(|handle| {
+        let Some(receiver) = self.library.read(cx).request_handle(cx).and_then(|handle| {
             handle.request_resource_revisions(
                 detail.resource.id.clone(),
                 super::version_history::VERSION_HISTORY_LIMIT,
@@ -1416,10 +1415,9 @@ impl ResourceRoute {
             return;
         };
         self.ensure_inspector_view(window, cx);
-        self.library.update(cx, |library, _| {
-            library
-                .session_mut()
-                .bind_resource_detail_query(&resource_id);
+        let session = self.library.read(cx).session().clone();
+        session.update(cx, |session, _| {
+            session.bind_resource_detail_query(&resource_id);
         });
         let detail_snapshot = self.selected_detail_snapshot(cx);
         let clean_cached_detail = detail_snapshot
@@ -1468,6 +1466,7 @@ impl ResourceRoute {
             .library
             .read(cx)
             .session()
+            .read(cx)
             .subscription()
             .is_some_and(|subscription| subscription.request_resource(resource_id))
         {
@@ -1492,7 +1491,11 @@ impl ResourceRoute {
         &self,
         cx: &App,
     ) -> Option<desktop_app::query_state::QuerySnapshot<Arc<ResourceDetail>>> {
-        self.library.read(cx).session().resource_detail_snapshot()
+        self.library
+            .read(cx)
+            .session()
+            .read(cx)
+            .resource_detail_snapshot()
     }
 
     fn receive_detail(

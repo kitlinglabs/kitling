@@ -74,6 +74,7 @@ impl LibrarySessionController {
     ) {
         let Some(library) = self
             .session
+            .read(cx)
             .subscription()
             .map(|subscription| subscription.library_id().clone())
         else {
@@ -92,12 +93,12 @@ impl LibrarySessionController {
             .global::<ApplicationSupervisor>()
             .handle()
             .read_project_trust(&library, project.id.clone(), cx);
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await.map_err(|error| error.to_string());
             let _ = this.update(cx, |this, cx| {
                 // Another Library's project can have this id, and its answer fill the sheet.
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 if let Some(sheet) = this.project_trust.existing() {
@@ -176,11 +177,14 @@ impl LibrarySessionController {
         let Some(grant) = sheet.update(cx, ProjectTrustSheet::begin_trust) else {
             return;
         };
-        let operation = match self.session.submit_mutation(LibraryMutation::TrustProject {
-            project_id: grant.project_id,
-            resources: grant.resources,
-            scripts: grant.scripts,
-        }) {
+        let operation = match self
+            .session
+            .read(cx)
+            .submit_mutation(LibraryMutation::TrustProject {
+                project_id: grant.project_id,
+                resources: grant.resources,
+                scripts: grant.scripts,
+            }) {
             Ok(operation) => operation,
             Err(error) => {
                 // Shown in the sheet, never as a toast.
@@ -194,7 +198,7 @@ impl LibrarySessionController {
             let result = receiver.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // The switch closed this grant's sheet. A sheet open now is the new Library's.
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 match result {
@@ -254,7 +258,7 @@ impl LibrarySessionController {
     /// Reads the trust summary of every Project waiting to sync on its own; one already being
     /// read reads again once it answers.
     pub(super) fn settle_pending_auto_trust_projects(&self, cx: &mut Context<Self>) {
-        if self.session.subscription().is_none() {
+        if self.session.read(cx).subscription().is_none() {
             return;
         }
         let reads = LibraryRoute::mutate(
@@ -270,6 +274,7 @@ impl LibrarySessionController {
     fn read_auto_trust(&self, project_id: String, cx: &mut Context<Self>) {
         let Some(library) = self
             .session
+            .read(cx)
             .subscription()
             .map(|subscription| subscription.library_id().clone())
         else {
@@ -282,11 +287,11 @@ impl LibrarySessionController {
             .read_project_trust(&library, project_id.clone(), cx);
         #[cfg(test)]
         self.auto_trust_reads.set(self.auto_trust_reads.get() + 1);
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 let answer = LibraryRoute::mutate(&this.library_route, cx, |route| {
@@ -318,6 +323,7 @@ impl LibrarySessionController {
             let scan_pending = self.source_scan_wanted
                 || self
                     .session
+                    .read(cx)
                     .subscription()
                     .is_some_and(|subscription| subscription.source_check_progress().pending);
             LibraryRoute::mutate(&self.library_route, cx, |route| {
@@ -335,11 +341,14 @@ impl LibrarySessionController {
             self.finish_auto_trust_project(&project_id, cx);
             return;
         }
-        let operation = match self.session.submit_mutation(LibraryMutation::TrustProject {
-            project_id: summary.project_id,
-            resources: summary.resources,
-            scripts: summary.scripts,
-        }) {
+        let operation = match self
+            .session
+            .read(cx)
+            .submit_mutation(LibraryMutation::TrustProject {
+                project_id: summary.project_id,
+                resources: summary.resources,
+                scripts: summary.scripts,
+            }) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not auto-sync clean project");
@@ -354,7 +363,7 @@ impl LibrarySessionController {
         cx.spawn(async move |this, cx| {
             let answer = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 LibraryRoute::mutate(&this.library_route, cx, |route| {

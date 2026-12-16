@@ -379,7 +379,7 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) else {
+        let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) else {
             let unread = UnreadPlugin {
                 line: NEEDS_GIT.to_owned(),
                 retryable: true,
@@ -414,12 +414,12 @@ impl LibrarySessionController {
         cx: &Context<Self>,
     ) {
         let name = plugin.plugin.to_string();
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         let address = plugin_address(&plugin);
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 let read = match upstream_read(result, &address, false, true) {
@@ -459,7 +459,7 @@ impl LibrarySessionController {
     ) {
         let name = source.url.short_name();
         let retry = git_retry(&source, request.as_ref(), authority);
-        let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) else {
+        let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) else {
             Self::install_failed(&name, NEEDS_GIT.to_owned(), Some(retry), window, cx);
             return;
         };
@@ -477,11 +477,11 @@ impl LibrarySessionController {
             FetchControls::new(authority),
             cx,
         );
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 match upstream_read(result, &source, request.is_some(), false) {
@@ -728,7 +728,7 @@ impl LibrarySessionController {
         cx: &mut Context<Self>,
     ) {
         let name = entry.name.clone();
-        let (Some(library), Some(service)) = (self.library_id(), CatalogService::get(cx)) else {
+        let (Some(library), Some(service)) = (self.library_id(cx), CatalogService::get(cx)) else {
             let line = format!("Couldn't read {}", visible_text(&name));
             self.failed(&name, line, retry, ended, window, cx);
             return;
@@ -738,11 +738,11 @@ impl LibrarySessionController {
             .global::<ApplicationSupervisor>()
             .handle()
             .preview_pick(&library, service, entry, project_id, cx);
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 match result {
@@ -779,7 +779,7 @@ impl LibrarySessionController {
             replaced,
             names,
         } = submitted;
-        let operation = match self.session.submit_mutation(mutation) {
+        let operation = match self.session.read(cx).submit_mutation(mutation) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit an install");
@@ -787,12 +787,12 @@ impl LibrarySessionController {
                 return;
             }
         };
-        let handle = self.request_handle();
+        let handle = self.request_handle(cx);
         let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = receiver.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 if kind.git {
@@ -960,7 +960,7 @@ impl LibrarySessionController {
             LibraryMutation::RestoreRevision { resource_id, .. } => Some(resource_id.clone()),
             _ => None,
         };
-        let operation = match self.session.submit_mutation(restore) {
+        let operation = match self.session.read(cx).submit_mutation(restore) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit an undo of a replace");
@@ -972,7 +972,7 @@ impl LibrarySessionController {
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = receiver.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 match result {

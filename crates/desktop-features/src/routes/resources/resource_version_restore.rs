@@ -235,7 +235,7 @@ impl ResourceRoute {
             self.restore_selected_version(window, cx);
             return;
         };
-        let admission = self.library.read(cx).session().begin_operation();
+        let admission = self.library.read(cx).session().read(cx).begin_operation();
         self.workflow.edit.confirm_discard();
         let prompt = window.prompt(
             gpui::PromptLevel::Warning,
@@ -287,6 +287,7 @@ impl ResourceRoute {
             .library
             .read(cx)
             .session()
+            .read(cx)
             .same_library(discard.admission)
         {
             return;
@@ -301,7 +302,7 @@ impl ResourceRoute {
         if current {
             self.cancel_draft_work();
         }
-        let handle = self.library.read(cx).request_handle();
+        let handle = self.library.read(cx).request_handle(cx);
         let resource_id = discard.resource_id.clone();
         let Some(clear) = clear_resource_draft(handle, resource_id, discard.draft_id.clone())
         else {
@@ -319,6 +320,7 @@ impl ResourceRoute {
                     .library
                     .read(cx)
                     .session()
+                    .read(cx)
                     .same_library(discard.admission)
                 {
                     return;
@@ -401,7 +403,13 @@ impl ResourceRoute {
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
-                if route.library.read(cx).session().same_library(admission) {
+                if route
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     route.settle_restore(&request, after, result, window, cx);
                 }
             });
@@ -640,7 +648,13 @@ impl ResourceRoute {
             let result = receiver.recv().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
-                if !route.library.read(cx).session().same_library(admission) {
+                if !route
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 match result {

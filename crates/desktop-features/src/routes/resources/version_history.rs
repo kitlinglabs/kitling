@@ -1388,7 +1388,7 @@ impl VersionHistory {
     }
 
     fn request_handle(&self, cx: &Context<Self>) -> Option<LibraryRequestHandle> {
-        self.library.read(cx).request_handle()
+        self.library.read(cx).request_handle(cx)
     }
 }
 

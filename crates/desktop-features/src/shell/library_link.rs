@@ -1,24 +1,22 @@
-//! What a route's flow reads from the window's Library session: the open Library, its data
-//! folder, and the window's sheets. A flow holds a [`LibraryLink`] instead of the session, so it
+//! What a route's flow reads from the window's Library session: the open Library and the
+//! window's sheets. A flow holds a [`LibraryLink`] instead of the session, so it
 //! owns its own state and never reaches into the session's.
 
-use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::sheet_dialogs::{Sheet, SheetDialogs};
+use desktop_app::library_session::LibrarySession;
 use engine::ids::LibraryId;
-use gpui::{App, Entity, WeakEntity};
+use gpui::{App, Entity};
 
-/// A flow's view of the window's Library session, read when the flow acts. A flow never acts
-/// while the session itself is being updated: the session hands work to a flow, it doesn't call
-/// into one.
+/// A flow's view of the window's Library session, read when the flow acts.
 #[derive(Clone)]
 pub(crate) struct LibraryLink {
-    session: WeakEntity<LibrarySessionController>,
+    session: Entity<LibrarySession>,
     sheet_dialogs: Entity<SheetDialogs>,
 }
 
 impl LibraryLink {
     pub(crate) const fn new(
-        session: WeakEntity<LibrarySessionController>,
+        session: Entity<LibrarySession>,
         sheet_dialogs: Entity<SheetDialogs>,
     ) -> Self {
         Self {
@@ -27,14 +25,12 @@ impl LibraryLink {
         }
     }
 
-    fn read<R>(&self, cx: &App, read: impl FnOnce(&LibrarySessionController) -> R) -> Option<R> {
-        self.session.upgrade().map(|session| read(session.read(cx)))
-    }
-
     /// The open Library; `None` while none is open.
     pub(crate) fn library_id(&self, cx: &App) -> Option<LibraryId> {
-        self.read(cx, LibrarySessionController::library_id)
-            .flatten()
+        self.session
+            .read(cx)
+            .subscription()
+            .map(|subscription| subscription.library_id().clone())
     }
 
     pub(crate) const fn sheet_dialogs(&self) -> &Entity<SheetDialogs> {

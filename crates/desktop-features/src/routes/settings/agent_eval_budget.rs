@@ -144,7 +144,7 @@ impl AgentEvalBudgetView {
         let Some(handle) = self
             .library
             .as_ref()
-            .and_then(|library| library.read(cx).request_handle())
+            .and_then(|library| library.read(cx).request_handle(cx))
         else {
             return;
         };

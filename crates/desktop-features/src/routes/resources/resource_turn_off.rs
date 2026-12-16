@@ -101,7 +101,7 @@ impl ResourceRoute {
             let result = receiver.recv().await;
             let _ = cx.update(|window, cx| {
                 // The window moved to another Library: its answer ends without a word.
-                if !library.read(cx).session().same_library(admission) {
+                if !library.read(cx).session().read(cx).same_library(admission) {
                     return;
                 }
                 let notification = match result {

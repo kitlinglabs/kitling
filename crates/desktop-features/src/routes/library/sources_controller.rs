@@ -48,8 +48,9 @@ impl LibrarySessionController {
         &self.sources
     }
 
-    pub(crate) fn library_id(&self) -> Option<LibraryId> {
+    pub(crate) fn library_id(&self, cx: &App) -> Option<LibraryId> {
         self.session
+            .read(cx)
             .subscription()
             .map(|subscription| subscription.library_id().clone())
     }
@@ -57,7 +58,7 @@ impl LibrarySessionController {
     pub(super) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources_busy_retry.reset();
         self.sources.update(cx, SourcesState::reset);
-        if let Some(handle) = self.request_handle() {
+        if let Some(handle) = self.request_handle(cx) {
             let runs = desktop_app::eval_runs::EvalRuns::for_library(&handle, cx);
             self.sources
                 .update(cx, |sources, cx| sources.follow_eval_runs(runs, cx));
@@ -75,7 +76,7 @@ impl LibrarySessionController {
     }
 
     fn read_sources(&mut self, cx: &mut Context<Self>) {
-        if let Some(library) = self.library_id() {
+        if let Some(library) = self.library_id(cx) {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_sources(&library, cx);
@@ -85,7 +86,7 @@ impl LibrarySessionController {
 
     pub(super) fn show_sources(&mut self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) =
-            self.query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+            self.query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources, cx)
         else {
             return;
         };
@@ -109,7 +110,7 @@ impl LibrarySessionController {
 
     pub(super) fn show_library_skills(&self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) =
-            self.query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills)
+            self.query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills, cx)
         else {
             return;
         };
@@ -131,14 +132,15 @@ impl LibrarySessionController {
     pub(super) fn query_snapshot<T: desktop_app::library_queries::CachedQuery>(
         &self,
         key: &LibraryQueryKey,
+        cx: &App,
     ) -> Option<(LibraryId, QuerySnapshot<Arc<T>>)> {
-        let library = self.library_id()?;
-        let snapshot = self.request_handle()?.snapshot::<T>(key)?;
+        let library = self.library_id(cx)?;
+        let snapshot = self.request_handle(cx)?.snapshot::<T>(key)?;
         Some((library, snapshot))
     }
 
     pub(crate) fn check_sources(&self, only: Option<UpstreamSourceId>, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return;
         };
         let Some(run) = self
@@ -186,7 +188,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn collect_git_cache(&self, cx: &Context<Self>) {
-        if let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) {
+        if let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .collect_git_cache(&library, git, cx);
@@ -433,7 +435,7 @@ impl LibrarySessionController {
         failure: SourceActionFailure,
         cx: &Context<Self>,
     ) {
-        let receiver = match self.session.submit_mutation(mutation) {
+        let receiver = match self.session.read(cx).submit_mutation(mutation) {
             Ok(operation) => Some(operation.into_parts().1),
             Err(error) => {
                 tracing::warn!(?error, "could not change a source");
@@ -470,7 +472,7 @@ impl LibrarySessionController {
             >,
         >,
     > {
-        let library = self.library_id()?;
+        let library = self.library_id(cx)?;
         let source_id = self
             .sources
             .read(cx)
@@ -493,7 +495,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn update_source(&self, source_id: &UpstreamSourceId, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return;
         };
         if !self
@@ -516,7 +518,7 @@ impl LibrarySessionController {
             let prepared = prepare.await;
             let submitted = this.update(cx, |this, cx| match prepared {
                 Ok(Some(runtime::sources::UpdateApply::Ready { mutation, .. })) => {
-                    match this.session.submit_mutation(*mutation) {
+                    match this.session.read(cx).submit_mutation(*mutation) {
                         Ok(operation) => Some(operation.into_parts()),
                         Err(error) => {
                             tracing::warn!(?error, "could not submit an update");
@@ -540,7 +542,7 @@ impl LibrarySessionController {
             };
             let result = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 let failed = match result {
@@ -576,7 +578,7 @@ impl LibrarySessionController {
         paused: bool,
         cx: &Context<Self>,
     ) {
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return;
         };
         let write = cx
@@ -653,13 +655,13 @@ impl LibrarySessionController {
             });
             return;
         };
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         let read = Self::read_marketplace(git, catalog, FetchAuthority::User, Arc::default(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // Read for a Library the window has left: its scope and failure belong nowhere.
-                if this.session.same_library(started) {
+                if this.session.read(cx).same_library(started) {
                     this.finish_open_marketplace(source_id, result, window, cx);
                 }
             });
@@ -867,7 +869,7 @@ impl LibrarySessionController {
         else {
             return;
         };
-        let read = match (self.library_id(), GitService::get(cx)) {
+        let read = match (self.library_id(cx), GitService::get(cx)) {
             (Some(library), Some(git)) => Ok((library, git)),
             (None, _) => Err(library_not_open()),
             (_, None) => Err(runtime::sources::SourceError::Git(
@@ -1070,7 +1072,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn dismiss_proposal(&self, id: String, cx: &Context<Self>) {
-        let Some(handle) = self.request_handle() else {
+        let Some(handle) = self.request_handle(cx) else {
             return;
         };
         let Some(receiver) = handle.mutate_context(ContextMutation::DismissProposal { id }) else {
@@ -1145,7 +1147,7 @@ impl LibrarySessionController {
         else {
             return;
         };
-        let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) else {
+        let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) else {
             sheet.update(cx, |sheet, cx| {
                 sheet.receive(request, Err("the folders cannot be listed".into()), cx);
             });
@@ -1188,7 +1190,7 @@ impl LibrarySessionController {
                 );
             });
         };
-        let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) else {
+        let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) else {
             failed(self, cx);
             return;
         };
@@ -1202,6 +1204,7 @@ impl LibrarySessionController {
             let submitted = this.update(cx, |this, cx| {
                 let operation = prepared.and_then(|mutation| {
                     this.session
+                        .read(cx)
                         .submit_mutation(mutation)
                         .map_err(|error| format!("{error:?}"))
                 });
@@ -1219,7 +1222,7 @@ impl LibrarySessionController {
             };
             let result = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 match result {
@@ -1261,7 +1264,7 @@ impl LibrarySessionController {
             return;
         };
         let (Some(library), true) = (
-            self.library_id(),
+            self.library_id(cx),
             self.sources
                 .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
         ) else {
@@ -1306,7 +1309,7 @@ impl LibrarySessionController {
             return;
         };
         let (Some(library), true) = (
-            self.library_id(),
+            self.library_id(cx),
             self.sources
                 .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
         ) else {

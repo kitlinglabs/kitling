@@ -258,10 +258,16 @@ fn sources_invalidated_while_loading_still_finish_loading(cx: &mut TestAppContex
     });
     settle_library(cx);
     let requests = shell.read_with(cx, |shell, cx| {
-        shell.library.read(cx).session().subscription().map_or_else(
-            || panic!("the Library is attached"),
-            desktop_app::supervisor::LibrarySubscription::request_handle,
-        )
+        shell
+            .library
+            .read(cx)
+            .session()
+            .read(cx)
+            .subscription()
+            .map_or_else(
+                || panic!("the Library is attached"),
+                desktop_app::supervisor::LibrarySubscription::request_handle,
+            )
     });
     let library_id = requests.library_id().clone();
     let handle = cx.update(|_, cx| cx.global::<ApplicationSupervisor>().handle());

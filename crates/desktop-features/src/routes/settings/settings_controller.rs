@@ -49,14 +49,21 @@ impl SettingsView {
         if self.mutation_busy(cx) {
             return;
         }
-        if self.library.read(cx).session().subscription().is_none() {
+        if self
+            .library
+            .read(cx)
+            .session()
+            .read(cx)
+            .subscription()
+            .is_none()
+        {
             window.push_notification(
                 Notification::error("Your Library is still loading. Try again in a moment."),
                 cx,
             );
             return;
         }
-        let operation = self.library.read(cx).session().submit_mutation(
+        let operation = self.library.read(cx).session().read(cx).submit_mutation(
             LibraryMutation::ClearActivityHistory {
                 effective_at_ms: current_epoch_ms(),
             },
@@ -78,7 +85,13 @@ impl SettingsView {
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = view.update_in(cx, |this, window, cx| {
-                if !this.library.read(cx).session().same_library(admission) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 match result {
@@ -102,7 +115,7 @@ impl SettingsView {
                         // Detached, nothing can be asked yet, and "still loading, try again" is
                         // wrong for a clear that worked. The next activity scan catches up.
                         this.library.update(cx, |library, cx| {
-                            if library.session().subscription().is_some() {
+                            if library.session().read(cx).subscription().is_some() {
                                 library.refresh_usage_summaries(window, cx);
                             }
                         });
@@ -198,7 +211,9 @@ mod tests {
             let mutation_state = view.read(cx).mutation_state.clone();
             cx.observe(&mutation_state, move |state, cx| {
                 if !state.read(cx).is_busy() && seen.get().is_none() {
-                    seen.set(Some(library.read(cx).session().subscription().is_some()));
+                    seen.set(Some(
+                        library.read(cx).session().read(cx).subscription().is_some(),
+                    ));
                 }
             })
         });
@@ -230,7 +245,10 @@ mod tests {
         view.update_in(cx, |view, window, cx| {
             clear_activity(view, window, cx);
             view.library
-                .update(cx, |library, _| library.session_mut().detach_window());
+                .read(cx)
+                .session()
+                .clone()
+                .update(cx, |session, _| session.detach_window());
         });
         settle_library(cx);
         assert_eq!(notice_count(cx), 1);

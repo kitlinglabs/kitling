@@ -139,7 +139,7 @@ fn stored_draft(
     cx: &mut gpui::VisualTestContext,
 ) -> Option<domain::draft::ResourceDraft> {
     let response = view
-        .read_with(cx, |view, cx| view.library.read(cx).request_handle())
+        .read_with(cx, |view, cx| view.library.read(cx).request_handle(cx))
         .and_then(|handle| handle.request_resource_draft(resource_id.clone()))
         .unwrap_or_else(|| panic!("the Library admits no draft read"));
     settle_library(cx);

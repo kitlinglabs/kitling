@@ -228,6 +228,7 @@ fn a_large_sheet_reads_every_plan_in_one_request(cx: &mut gpui::TestAppContext) 
         view.library
             .read(cx)
             .session()
+            .read(cx)
             .subscription()
             .map(desktop_app::supervisor::LibrarySubscription::deletion_plan_requests)
     });
@@ -266,6 +267,7 @@ fn a_large_source_reads_its_members_versions_in_one_request(cx: &mut gpui::TestA
         view.library
             .read(cx)
             .session()
+            .read(cx)
             .subscription()
             .map(desktop_app::supervisor::LibrarySubscription::head_requests)
     });
@@ -683,7 +685,10 @@ fn a_delete_answered_while_detached_settles_on_the_next_page(cx: &mut gpui::Test
             route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
         });
         view.library
-            .update(cx, |library, _| library.session_mut().detach_window());
+            .read(cx)
+            .session()
+            .clone()
+            .update(cx, |session, _| session.detach_window());
     });
     settle_library(cx);
     library.assert_deleted(&resource_id, "the Resource was not deleted");

@@ -349,7 +349,7 @@ impl ResourceEditorState {
             snapshot,
             edit.draft_generation,
         );
-        let handle = self.library.read(cx).request_handle();
+        let handle = self.library.read(cx).request_handle(cx);
         persist_host_draft(self, edit, draft, handle, cx);
     }
 
