@@ -341,20 +341,23 @@ fn extract_subagent_type(arguments_json: &str) -> Option<String> {
     None
 }
 
+/// Parses a summary time, or `None` when there is none. Antigravity writes Go's zero time
+/// (`0001-01-01`) for a time it never recorded, so any time before the Unix epoch is no time.
 fn parse_timestamp_ms(value: &str) -> Option<i64> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if let Ok(parsed) = DateTime::parse_from_rfc3339(trimmed) {
-        return Some(parsed.timestamp_millis());
-    }
-    for format in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(trimmed, format) {
-            return Some(naive.and_utc().timestamp_millis());
-        }
-    }
-    None
+    let parsed = DateTime::parse_from_rfc3339(trimmed)
+        .map(|parsed| parsed.timestamp_millis())
+        .ok()
+        .or_else(|| {
+            ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
+                .into_iter()
+                .find_map(|format| NaiveDateTime::parse_from_str(trimmed, format).ok())
+                .map(|naive| naive.and_utc().timestamp_millis())
+        })?;
+    (parsed >= 0).then_some(parsed)
 }
 
 struct StepMetadata {

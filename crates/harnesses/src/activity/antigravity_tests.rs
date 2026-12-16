@@ -446,6 +446,35 @@ fn a_resumed_scan_counts_steps_older_than_where_it_resumes() {
     );
 }
 
+/// Antigravity writes Go's zero time (`0001-01-01`) for a time it never recorded. That is no
+/// time at all: a session never starts in year 1, and the usage contract rejects any time before
+/// the Unix epoch, which would fail the whole scan.
+#[test]
+fn a_zero_time_is_no_time() {
+    const ZERO: &str = "0001-01-01 00:00:00+00:00";
+    let fixture = Fixture::new("antigravity");
+    let modified = "2026-12-07 03:51:00.000000+00:00";
+    fixture.summary("no-input", "", 0, modified, ZERO, "antigravity");
+    fixture.summary("never-modified", "", 0, ZERO, ZERO, "antigravity");
+
+    let scan = observe_antigravity_database(
+        &fixture.data_dir,
+        &[],
+        None,
+        None,
+        AntigravityLimits::default(),
+    )
+    .unwrap_or_else(|error| panic!("scan: {error}"));
+
+    assert_eq!(
+        scan.report.sessions,
+        [ActivitySession {
+            relative_path: "conversation/no-input".to_owned(),
+            started_at_ms: 1_796_615_460_000,
+        }]
+    );
+}
+
 #[test]
 fn steps_before_the_history_start_are_not_counted() {
     let fixture = Fixture::new("antigravity");

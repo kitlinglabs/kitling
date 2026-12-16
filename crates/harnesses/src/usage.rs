@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use domain::{harness::HarnessId, resource::ResourceKind};
 use engine::{
-    insights::activity::{ActivityObservation, SessionObservation, SessionOffer},
+    insights::activity::{
+        ActivityContractError, ActivityObservation, SessionObservation, SessionOffer,
+    },
     usage::{
         HarnessUsageCatalog, UsageChangedPath, UsageCheckpoint, UsageCoverageReason,
         UsageEvidenceGateway, UsageFileScanState, UsageObservationBatch, UsageSourceCatalog,
@@ -367,52 +369,90 @@ fn batch_evidence(
     Vec<SessionOffer>,
 ) {
     let harness = scan.source.key.harness;
-    let observations = report
-        .events
-        .iter()
-        // Resource keys are built from validated Resource identities; anything else is not an
-        // observation of a Library Resource.
-        .filter_map(|event| {
-            domain::identifiers::ResourceId::try_new(event.resource_key.clone())
-                .ok()
-                .map(|resource_id| (event, resource_id))
-        })
-        .map(|(event, resource_id)| ActivityObservation {
-            event_key: event.event_key.clone(),
-            resource_id,
-            harness,
-            source_id: scan.source.key.source_id.clone(),
-            scope: None,
-            observed_at_ms: event.observed_at_ms,
-            bundle_digest: None,
-            confidence: event.confidence,
-            detection_method: event.detection_method.wire_id().to_owned(),
-            instruction_tokens: None,
-        })
-        .collect();
-    let sessions = report
-        .sessions
-        .iter()
-        .map(|session| SessionObservation {
+    let observations = keep_valid(
+        harness,
+        "activity observation",
+        report
+            .events
+            .iter()
+            // Resource keys are built from validated Resource identities; anything else is not an
+            // observation of a Library Resource.
+            .filter_map(|event| {
+                domain::identifiers::ResourceId::try_new(event.resource_key.clone())
+                    .ok()
+                    .map(|resource_id| (event, resource_id))
+            })
+            .map(|(event, resource_id)| ActivityObservation {
+                event_key: event.event_key.clone(),
+                resource_id,
+                harness,
+                source_id: scan.source.key.source_id.clone(),
+                scope: None,
+                observed_at_ms: event.observed_at_ms,
+                bundle_digest: None,
+                confidence: event.confidence,
+                detection_method: event.detection_method.wire_id().to_owned(),
+                instruction_tokens: None,
+            }),
+        ActivityObservation::validate,
+    );
+    let sessions = keep_valid(
+        harness,
+        "session",
+        report.sessions.iter().map(|session| SessionObservation {
             session_key: session_key(&scan.source.key.source_id, &session.relative_path),
             harness,
             source_id: scan.source.key.source_id.clone(),
             started_at_ms: session.started_at_ms,
-        })
-        .collect();
-    let offers = report
-        .offers
-        .iter()
-        // As with observations, only validated Resource identities are offers.
-        .filter_map(|offer| {
-            Some(SessionOffer {
-                session_key: session_key(&scan.source.key.source_id, &offer.relative_path),
-                resource_id: domain::identifiers::ResourceId::try_new(offer.resource_key.clone())
+        }),
+        SessionObservation::validate,
+    );
+    let offers = keep_valid(
+        harness,
+        "session offer",
+        report
+            .offers
+            .iter()
+            // As with observations, only validated Resource identities are offers.
+            .filter_map(|offer| {
+                Some(SessionOffer {
+                    session_key: session_key(&scan.source.key.source_id, &offer.relative_path),
+                    resource_id: domain::identifiers::ResourceId::try_new(
+                        offer.resource_key.clone(),
+                    )
                     .ok()?,
-            })
+                })
+            }),
+        SessionOffer::validate,
+    );
+    (observations, sessions, offers)
+}
+
+/// Keeps the evidence the usage contract accepts. The engine rejects a whole batch over one
+/// invalid entry, so one malformed transcript line or database row would otherwise stop every
+/// scan of the source; dropped here, it costs only itself.
+fn keep_valid<T>(
+    harness: HarnessId,
+    kind: &'static str,
+    evidence: impl Iterator<Item = T>,
+    validate: impl Fn(&T) -> Result<(), ActivityContractError>,
+) -> Vec<T> {
+    let mut dropped = 0_usize;
+    let mut first_error = None;
+    let kept = evidence
+        .filter(|item| match validate(item) {
+            Ok(()) => true,
+            Err(error) => {
+                dropped += 1;
+                first_error.get_or_insert(error);
+                false
+            }
         })
         .collect();
-    (observations, sessions, offers)
+    if let Some(error) = first_error {
+        tracing::warn!(?harness, kind, dropped, %error, "dropped usage evidence the usage contract rejects");
+    }
+    kept
 }
 
 impl UsageEvidenceGateway for NativeUsageEvidenceGateway {
@@ -844,6 +884,66 @@ mod tests {
             full_scan: true,
             changed_paths: Vec::new(),
         }
+    }
+
+    /// One entry that breaks the usage contract costs only itself: the rest of the source's
+    /// evidence still forms a batch the engine accepts, instead of the whole scan failing on
+    /// every pass.
+    #[test]
+    fn evidence_that_breaks_the_contract_is_dropped_alone() -> TestResult {
+        use crate::activity::{
+            ActivityDetectionMethod, ActivityEvent, ActivityOffer, ActivitySession,
+        };
+        use engine::insights::activity::ActivityConfidence;
+
+        let (_home, _gateway, source, _root) = usage_source(HarnessId::Antigravity)?;
+        let scan = full_scan(source, Vec::new(), 1_796_615_460_000);
+        let event = |event_key: &str, observed_at_ms| ActivityEvent {
+            resource_key: "skill:review".to_owned(),
+            observed_at_ms,
+            event_key: event_key.to_owned(),
+            confidence: ActivityConfidence::Confirmed,
+            detection_method: ActivityDetectionMethod::CursorReadToolPath,
+        };
+        let session = |relative_path: &str, started_at_ms| ActivitySession {
+            relative_path: relative_path.to_owned(),
+            started_at_ms,
+        };
+        let report = ActivityReport {
+            events: vec![event("good", 1_796_615_440_000), event("bad", -1)],
+            sessions: vec![
+                session("conversation/good", 1_796_615_430_000),
+                session("conversation/bad", -62_135_596_800_000),
+            ],
+            offers: vec![ActivityOffer {
+                relative_path: "conversation/good".to_owned(),
+                resource_key: "skill:review".to_owned(),
+            }],
+            files_scanned: 0,
+            bytes_scanned: 0,
+            truncated: false,
+            continuation: None,
+            file_cursors: Vec::new(),
+        };
+
+        let (observations, sessions, offers) = batch_evidence(&scan, &report);
+
+        assert_eq!(
+            observations
+                .iter()
+                .map(|observation| observation.event_key.as_str())
+                .collect::<Vec<_>>(),
+            ["good"]
+        );
+        assert_eq!(
+            sessions
+                .iter()
+                .map(|session| session.started_at_ms)
+                .collect::<Vec<_>>(),
+            [1_796_615_430_000]
+        );
+        assert_eq!(offers.len(), 1);
+        Ok(())
     }
 
     #[test]
