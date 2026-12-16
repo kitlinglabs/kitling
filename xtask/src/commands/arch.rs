@@ -121,7 +121,8 @@ const LAYER_RULES: &[LayerRule] = &[
         tests: true,
     },
     // Discover is its own bounded context: it reads the open Library through
-    // `shell::library_link`, never through the Library route's modules.
+    // `shell::library_link`, never through the Library route's modules. Like every layer rule
+    // it reads `crate::` paths only; a `super::` chain into `routes::library` is not caught.
     LayerRule {
         name: "discover-to-library",
         root: FEATURES_SRC,
@@ -579,10 +580,12 @@ fn closing_paren(text: &str) -> Option<usize> {
 }
 
 /// Whether a `cfg` predicate names `test` itself, not only inside a string such as
-/// `feature = "test-support"`.
+/// `feature = "test-support"` or under `not(...)`, which is the production build.
 fn names_test(predicate: &str) -> bool {
     let mut in_string = false;
     let mut word = String::new();
+    // For each open parenthesis, whether it opened `not(`.
+    let mut negated = Vec::new();
     for character in predicate.chars().chain([' ']) {
         if character == '"' {
             in_string = !in_string;
@@ -590,8 +593,15 @@ fn names_test(predicate: &str) -> bool {
         } else if !in_string && (character.is_ascii_alphanumeric() || character == '_') {
             word.push(character);
         } else {
-            if word == "test" {
+            if word == "test" && !negated.contains(&true) {
                 return true;
+            }
+            match character {
+                '(' if !in_string => negated.push(word == "not"),
+                ')' if !in_string => {
+                    negated.pop();
+                }
+                _ => {}
             }
             word.clear();
         }
@@ -749,8 +759,17 @@ mod tests {
     fn test_modules_under_compound_cfgs_are_ignored() {
         let code = "#[cfg(all(test, unix))]\nmod tests { use crate::presentation::a; }\n\
              #[cfg(any(test, feature = \"test-support\"))]\npub mod support { use crate::presentation::b; }\n\
-             #[cfg(feature = \"test-support\")]\nmod hooks { use crate::presentation::c; }\n";
-        assert_eq!(paths(&strip_test_modules(code)), ["crate::presentation::c"]);
+             #[cfg(feature = \"test-support\")]\nmod hooks { use crate::presentation::c; }\n\
+             #[cfg(not(test))]\nmod real { use crate::presentation::d; }\n\
+             #[cfg(all(unix, not(any(test, miri))))]\nmod native { use crate::presentation::e; }\n";
+        assert_eq!(
+            paths(&strip_test_modules(code)),
+            [
+                "crate::presentation::c",
+                "crate::presentation::d",
+                "crate::presentation::e"
+            ]
+        );
     }
 
     /// A production file naming a built-in harness is counted per file; test files, test

@@ -396,6 +396,14 @@ impl HarnessSpec {
                 "mcp_client.entry adds fields to an mcp-servers-json entry; this format has none",
             ));
         }
+        if let Some(field) = ["command", "args"]
+            .into_iter()
+            .find(|field| client.entry.contains_key(*field))
+        {
+            return Err(self.invalid(format!(
+                "mcp_client.entry cannot set {field}: Kitling writes how its server starts"
+            )));
+        }
         if client.connect.is_none() && !settings.format.kitling_edits() {
             return Err(self.invalid(format!(
                 "mcp_client.connect is required: Kitling doesn't edit {:?} settings itself",
@@ -425,6 +433,16 @@ impl HarnessSpec {
                         )));
                     }
                 }
+            }
+            if !connect
+                .args
+                .iter()
+                .any(|argument| argument.contains(super::mcp_client::HARNESS_PLACEHOLDER))
+            {
+                return Err(self.invalid(
+                    "mcp_client.connect.args must pass {harness}, so the server knows which \
+                     harness it serves",
+                ));
             }
         }
         if let Some(command) = &client.prompt_command

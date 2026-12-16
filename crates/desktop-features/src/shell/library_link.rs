@@ -1,6 +1,8 @@
-//! What a route's flow reads from the window's Library session: the open Library and the
-//! window's sheets. A flow holds a [`LibraryLink`] instead of the session, so it
-//! owns its own state and never reaches into the session's.
+//! What a route's flow reads from the window's Library session.
+//!
+//! The open Library, the window's sheets, and from the Library route its status, selected
+//! Project, change notices and delivery-error toast. A flow holds a [`LibraryLink`] instead of
+//! the session, so it owns its own state and never reaches into the session's.
 
 use crate::routes::library::library_route::LibraryRoute;
 use crate::shell::sheet_dialogs::{Sheet, SheetDialogs};

@@ -210,7 +210,6 @@ pub fn is_database_file(name: &str) -> bool {
 }
 
 /// Whether the file `name` is a lock another process holds: a copy never takes one.
-#[cfg(feature = "test-support")]
 fn is_lock_file(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".lock")
 }
@@ -219,7 +218,6 @@ fn is_lock_file(name: &str) -> bool {
 ///
 /// Every file is copied except databases and locks, at any depth (clones where the volume makes
 /// them, see [`clone_path`]); then the database comes through [`snapshot_database`].
-#[cfg(feature = "test-support")]
 pub fn copy_library(source: &Path, destination: &Path) -> Result<(), LibraryCopyError> {
     std::fs::create_dir_all(destination).map_err(io_at(destination))?;
     for entry in std::fs::read_dir(source).map_err(io_at(source))? {
@@ -245,7 +243,6 @@ pub fn copy_library(source: &Path, destination: &Path) -> Result<(), LibraryCopy
 ///
 /// It is an APFS clone (`cp -c`) where the volume makes one, a byte copy otherwise. Refuses to
 /// write over something at `to`, or through a symlink on the way to it.
-#[cfg(feature = "test-support")]
 pub fn clone_path(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
     if let Some(link) = to.ancestors().skip(1).find(|ancestor| {
         std::fs::symlink_metadata(ancestor).is_ok_and(|metadata| metadata.is_symlink())
@@ -285,7 +282,6 @@ pub fn clone_path(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
 }
 
 /// Copies `from` to `to` byte for byte, symlinks as symlinks (never followed).
-#[cfg(feature = "test-support")]
 fn copy_bytes(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
     let kind = std::fs::symlink_metadata(from)
         .map_err(io_at(from))?
@@ -313,7 +309,6 @@ fn copy_bytes(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
 }
 
 /// Removes every file below `root` whose name `matches`; symlinks are never followed.
-#[cfg(feature = "test-support")]
 fn remove_matching(root: &Path, matches: &dyn Fn(&str) -> bool) -> Result<(), LibraryCopyError> {
     for entry in std::fs::read_dir(root).map_err(io_at(root))? {
         let entry = entry.map_err(io_at(root))?;
@@ -550,10 +545,8 @@ fn other_databases(root: &Path, scanned: &Path) -> Result<Vec<PathBuf>, LibraryC
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(folder) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries {
+        // A folder that cannot be read fails the scan: what it holds is unknown.
+        for entry in std::fs::read_dir(&folder).map_err(io_at(&folder))? {
             let entry = entry.map_err(io_at(&folder))?;
             let kind = entry.file_type().map_err(io_at(&folder))?;
             let path = entry.path();
