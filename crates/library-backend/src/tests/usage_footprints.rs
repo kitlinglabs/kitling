@@ -352,7 +352,7 @@ fn adoption_token_footprints_preserve_unrelated_cache_rows() -> Result<(), Box<d
     fs::create_dir_all(&native_root)?;
     fs::write(
         native_root.join("SKILL.md"),
-        "---\nname: new-skill\ndescription: New native skill\n---\n\n# New skill\n",
+        skill_md("new-skill", "New native skill", "New skill"),
     )?;
     let unrelated = ResourceAuthoring::default().create_resource(
         root.path(),

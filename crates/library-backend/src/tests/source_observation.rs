@@ -269,7 +269,7 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
     fs::create_dir_all(home.path().join(".dsh"))?;
     let shared_skill = home.path().join(".agents/skills/agents-sdk");
     fs::create_dir_all(&shared_skill)?;
-    let native_content = "---\nname: agents-sdk\ndescription: Build agents\n---\n\n# Agents SDK\n";
+    let native_content = &skill_md("agents-sdk", "Build agents", "Agents SDK");
     fs::write(shared_skill.join("SKILL.md"), native_content)?;
     let before = fs::read(shared_skill.join("SKILL.md"))?;
     let environment = installed_home_environment(home.path());
@@ -368,7 +368,7 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
     fs::create_dir_all(&native_skill)?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: baseline\ndescription: Baseline\n---\n\n# Original\n",
+        skill_md("baseline", "Baseline", "Original"),
     )?;
     let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
@@ -389,7 +389,7 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
 
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: baseline\ndescription: Baseline\n---\n\n# Changed in tool\n",
+        skill_md("baseline", "Baseline", "Changed in tool"),
     )?;
     let (read_model, result) = coordinator.observe_sources()?;
     assert_eq!(
@@ -412,7 +412,7 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
     assert_eq!(settled.id, adopted.id);
     assert_eq!(
         settled.entrypoint_content,
-        "---\nname: baseline\ndescription: Baseline\n---\n\n# Changed in tool\n"
+        skill_md("baseline", "Baseline", "Changed in tool")
     );
     assert_eq!(settled.bundle_digest.as_str(), candidate.item.fingerprint);
     let [source] = settled.sources.as_slice() else {
@@ -437,7 +437,7 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
     fs::create_dir_all(&skill)?;
     fs::write(
         skill.join("SKILL.md"),
-        "---\nname: shared\ndescription: Shared\n---\n\n# Shared\n",
+        skill_md("shared", "Shared", "Shared"),
     )?;
     let environment = installed_home_environment(home.path());
     let initial = discover_native_resources_for_harness(&environment, &[], HarnessId::DeepSeek)?;
@@ -477,7 +477,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
     fs::create_dir_all(&native_skill)?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: canonical\ndescription: Canonical\n---\n\n# Native baseline\n",
+        skill_md("canonical", "Canonical", "Native baseline"),
     )?;
     let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
@@ -494,8 +494,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
             id: adopted.id.clone(),
             name: adopted.name.clone(),
             description: adopted.description.clone(),
-            content: "---\nname: canonical\ndescription: Canonical\n---\n\n# Canonical edit\n"
-                .into(),
+            content: skill_md("canonical", "Canonical", "Canonical edit"),
             tags: adopted.tags.clone(),
         },
     )?;
@@ -513,8 +512,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
     assert!(current.entrypoint_content.contains("# Canonical edit"));
     let later_source = home.path().join(".claude/skills/canonical");
     fs::create_dir_all(&later_source)?;
-    let later_content =
-        "---\nname: canonical\ndescription: Later copy\n---\n\n# Later Harness variant\n";
+    let later_content = &skill_md("canonical", "Later copy", "Later Harness variant");
     fs::write(later_source.join("SKILL.md"), later_content)?;
     let (_, result) = coordinator.observe_sources()?;
     let candidate = result
@@ -536,7 +534,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
     assert!(linked.sources.len() > current.sources.len());
     assert_eq!(
         fs::read_to_string(later_source.join("SKILL.md"))?,
-        later_content
+        *later_content
     );
     Ok(())
 }
@@ -635,10 +633,10 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
     let home = tempdir()?;
     let native_roots = [".claude/skills/shared", ".cursor/skills/shared"];
     let contents = [
-        "---\nname: shared\ndescription: Claude copy\n---\n\n# Claude instructions\n",
-        "---\nname: shared\ndescription: Cursor copy\n---\n\n# Cursor instructions\n",
+        skill_md("shared", "Claude copy", "Claude instructions"),
+        skill_md("shared", "Cursor copy", "Cursor instructions"),
     ];
-    for (path, content) in native_roots.iter().zip(contents) {
+    for (path, content) in native_roots.iter().zip(&contents) {
         let root = home.path().join(path);
         fs::create_dir_all(&root)?;
         fs::write(root.join("SKILL.md"), content)?;
@@ -830,7 +828,7 @@ fn source_inventory_localizes_cursor_changes_and_retains_unaffected_harnesses()
 
     fs::write(
         roots[2].1.join("SKILL.md"),
-        "---\nname: cursor\ndescription: cursor\n---\n\n# Cursor changed\n",
+        skill_md("cursor", "cursor", "Cursor changed"),
     )?;
     let second = inventory.refresh(
         &snapshot,
@@ -875,7 +873,7 @@ fn source_inventory_localizes_layout_root_changes() -> Result<(), Box<dyn Error>
         fs::create_dir_all(root)?;
         fs::write(
             root.join("SKILL.md"),
-            "---\nname: fixture\ndescription: fixture\n---\n\n# Fixture\n",
+            skill_md("fixture", "fixture", "Fixture"),
         )?;
     }
     let snapshot: LibrarySnapshot = serde_json::from_value(json!({
@@ -1021,7 +1019,7 @@ fn source_inventory_full_fallback_handles_deletion_and_ambiguous_dirty_roots()
     fs::create_dir_all(&cursor)?;
     fs::write(
         cursor.join("SKILL.md"),
-        "---\nname: deleted\ndescription: deleted\n---\n\n# Deleted\n",
+        skill_md("deleted", "deleted", "Deleted"),
     )?;
     let snapshot: LibrarySnapshot = serde_json::from_value(json!({
         "schemaVersion": domain::library::CURRENT_PORTABLE_PACKAGE_VERSION,
@@ -1086,7 +1084,7 @@ fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
     fs::create_dir_all(native_skill.join("references"))?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: emptied\ndescription: Emptied\n---\n\n# Original\n",
+        skill_md("emptied", "Emptied", "Original"),
     )?;
     fs::write(native_skill.join("references/notes.md"), "# Notes\n")?;
     let environment = installed_home_environment(home.path());
@@ -1140,7 +1138,7 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
     fs::create_dir_all(native_skill.join("references"))?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: emptied\ndescription: Emptied\n---\n\n# Original\n",
+        skill_md("emptied", "Emptied", "Original"),
     )?;
     fs::write(native_skill.join("references/notes.md"), "# Notes\n")?;
     let environment = installed_home_environment(home.path());
@@ -1153,7 +1151,7 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
     empty_library_files(library.path(), adopted.id.as_str())?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: emptied\ndescription: Emptied\n---\n\n# Changed\n",
+        skill_md("emptied", "Emptied", "Changed"),
     )?;
 
     coordinator.observe_sources()?;

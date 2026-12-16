@@ -73,7 +73,7 @@ fn dangling_symlinked_user_source_is_reported_missing() -> Result<(), Box<dyn Er
     fs::create_dir_all(&target)?;
     fs::write(
         target.join("SKILL.md"),
-        "---\nname: linked\ndescription: Linked\n---\n\n# Linked\n",
+        skill_md("linked", "Linked", "Linked"),
     )?;
     let skills = home.path().join(".cursor/skills");
     fs::create_dir_all(&skills)?;
@@ -194,22 +194,13 @@ fn user_target_ids(home: &Path, harness: HarnessId) -> Vec<String> {
         .collect()
 }
 
-fn write_skill(skills: &Path, folder: &str, name: &str) -> Result<(), Box<dyn Error>> {
-    fs::create_dir_all(skills.join(folder))?;
-    fs::write(
-        skills.join(folder).join("SKILL.md"),
-        format!("---\nname: {name}\ndescription: {name}\n---\n\n# {name}\n"),
-    )?;
-    Ok(())
-}
-
 #[test]
 fn a_copy_gone_beside_another_live_copy_is_forgotten() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
     let skills = home.path().join(".codex/skills");
-    write_skill(&skills, "impact", "impact")?;
-    write_skill(&skills, "impact-2", "impact")?;
+    write_skill(&skills, "impact", &skill_md("impact", "impact", "impact"))?;
+    write_skill(&skills, "impact-2", &skill_md("impact", "impact", "impact"))?;
     // Cursor reads Codex's folder too; set up, it observes the copies it reads.
     fs::create_dir_all(home.path().join(".cursor"))?;
     let coordinator = coordinator_for(library.path(), home.path());
@@ -256,8 +247,8 @@ fn deleting_a_harness_only_copy_stops_sending_it_there() -> Result<(), Box<dyn E
     let library = tempdir()?;
     let home = tempdir()?;
     let skills = home.path().join(".cursor/skills");
-    write_skill(&skills, "gone", "gone")?;
-    write_skill(&skills, "kept", "kept")?;
+    write_skill(&skills, "gone", &skill_md("gone", "gone", "gone"))?;
+    write_skill(&skills, "kept", &skill_md("kept", "kept", "kept"))?;
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
@@ -285,7 +276,7 @@ fn a_harness_losing_most_copies_at_once_keeps_getting_them() -> Result<(), Box<d
     let skills = home.path().join(".cursor/skills");
     let names = ["one", "two", "three", "four", "five", "six"];
     for name in names {
-        write_skill(&skills, name, name)?;
+        write_skill(&skills, name, &skill_md(name, name, name))?;
     }
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
@@ -318,7 +309,7 @@ fn linked_claude_alias_whose_codex_owner_was_deleted_becomes_missing() -> Result
     fs::create_dir_all(&owner)?;
     fs::write(
         owner.join("SKILL.md"),
-        "---\nname: linked-skill\ndescription: Linked delivery\n---\n\n# Linked\n",
+        skill_md("linked-skill", "Linked delivery", "Linked"),
     )?;
     let claude_skills = home.path().join(".claude/skills");
     fs::create_dir_all(&claude_skills)?;
@@ -387,7 +378,7 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
     fs::create_dir_all(&tracked)?;
     fs::write(
         tracked.join("SKILL.md"),
-        "---\nname: tracked\ndescription: Tracked\n---\n\n# Tracked\n",
+        skill_md("tracked", "Tracked", "Tracked"),
     )?;
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
@@ -398,7 +389,7 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
     symlink("../../.agents/skills/untracked", &broken)?;
     fs::write(
         tracked.join("SKILL.md"),
-        "---\nname: tracked\ndescription: Tracked\n---\n\n# Edited\n",
+        skill_md("tracked", "Tracked", "Edited"),
     )?;
     let result = observe(&coordinator)?;
     assert_eq!(
@@ -438,7 +429,7 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     // Canonical, as native real paths are, so the home rule applies to them.
     let home = home_dir.path().canonicalize()?;
     let skill = home.as_path().join(".cursor/skills/returning");
-    let original = "---\nname: returning\ndescription: Returning\n---\n\n# Original\n";
+    let original = &skill_md("returning", "Returning", "Original");
     fs::create_dir_all(&skill)?;
     fs::write(skill.join("SKILL.md"), original)?;
     let coordinator = coordinator_for(library.path(), home.as_path());
@@ -476,7 +467,7 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     fs::create_dir_all(&skill)?;
     fs::write(
         skill.join("SKILL.md"),
-        "---\nname: returning\ndescription: Returning\n---\n\n# Different\n",
+        skill_md("returning", "Returning", "Different"),
     )?;
     let changed = observe(&coordinator)?;
     assert_eq!(
@@ -507,7 +498,7 @@ fn adopted_revisions_record_no_machine_paths() -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(&skill)?;
     fs::write(
         skill.join("SKILL.md"),
-        "---\nname: portable\ndescription: Portable\n---\n\n# Original\n",
+        skill_md("portable", "Portable", "Original"),
     )?;
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
@@ -798,10 +789,7 @@ fn unreadable_harness_folder_leaves_its_sources_unchanged() -> Result<(), Box<dy
     let home = tempdir()?;
     let skill = home.path().join(".cursor/skills/kept");
     fs::create_dir_all(&skill)?;
-    fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: kept\ndescription: Kept\n---\n\n# Kept\n",
-    )?;
+    fs::write(skill.join("SKILL.md"), skill_md("kept", "Kept", "Kept"))?;
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
@@ -855,7 +843,7 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
     let opencode_skill = home.path().join(".config/opencode/skills/code-review");
     fs::create_dir_all(&claude_skill)?;
     fs::create_dir_all(&opencode_skill)?;
-    let body = "---\nname: Code Review\ndescription: Review code\n---\n\n# Code Review\n";
+    let body = &skill_md("Code Review", "Review code", "Code Review");
     fs::write(claude_skill.join("SKILL.md"), body)?;
     fs::write(opencode_skill.join("SKILL.md"), body)?;
 

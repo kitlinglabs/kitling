@@ -14,7 +14,7 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
     fs::create_dir_all(&native_skill)?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: review\ndescription: Review code\n---\n\n# Original\n",
+        skill_md("review", "Review code", "Original"),
     )?;
     let environment = installed_home_environment(home.as_path());
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
@@ -46,10 +46,7 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         .ok_or("adopted resource has no head")?
         .revision_id;
     coordinator.mutate(LibraryMutation::UpdateResource {
-        input: UpdateResourceInput::of(
-            &resolved,
-            "---\nname: review\ndescription: Review code\n---\n\n# Canonical\n",
-        ),
+        input: UpdateResourceInput::of(&resolved, skill_md("review", "Review code", "Canonical")),
         precondition: domain::lineage::Precondition::Head(head),
     })?;
     assert_eq!(

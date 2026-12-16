@@ -676,9 +676,8 @@ fn command_and_skill_of_one_name(skill: &str) -> Result<ClaudeLibrary, Box<dyn E
 #[test]
 fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_over()
 -> Result<(), Box<dyn Error>> {
-    let (library, home, environment, coordinator) = command_and_skill_of_one_name(
-        "---\nname: fix-lint\ndescription: Fix lint\n---\n\n# Fix lint as a skill\n",
-    )?;
+    let (library, home, environment, coordinator) =
+        command_and_skill_of_one_name(&skill_md("fix-lint", "Fix lint", "Fix lint as a skill"))?;
     let mut snapshot = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut snapshot, &environment);
     let id_of = |kind: ResourceKind| {

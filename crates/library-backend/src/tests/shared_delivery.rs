@@ -30,7 +30,7 @@ impl SharedFixture {
         fs::create_dir_all(&physical)?;
         fs::write(
             physical.join("SKILL.md"),
-            "---\nname: shared-review\ndescription: Shared review\n---\n\n# Original\n",
+            skill_md("shared-review", "Shared review", "Original"),
         )?;
         for root in [".codex", ".cursor", ".config/opencode"] {
             fs::create_dir_all(home.path().join(root).join("skills"))?;
@@ -299,8 +299,7 @@ fn shared_delivery_never_overwrites_a_native_edit() -> Result<(), Box<dyn Error>
         .home
         .path()
         .join(".agents/skills/shared-review/SKILL.md");
-    let native_edit =
-        "---\nname: shared-review\ndescription: Shared review\n---\n\n# Native edit\n";
+    let native_edit = &skill_md("shared-review", "Shared review", "Native edit");
     fs::write(&physical, native_edit)?;
     let coordinator = fixture.coordinator();
 
@@ -316,7 +315,7 @@ fn shared_delivery_never_overwrites_a_native_edit() -> Result<(), Box<dyn Error>
     );
     assert_eq!(
         fs::read_to_string(&physical)?,
-        native_edit,
+        *native_edit,
         "the native edit was overwritten"
     );
     Ok(())

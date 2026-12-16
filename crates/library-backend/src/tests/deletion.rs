@@ -15,7 +15,7 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     fs::create_dir_all(&native_skill)?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: delete-me\ndescription: Delete me\n---\n\n# Delete me\n",
+        skill_md("delete-me", "Delete me", "Delete me"),
     )?;
     let environment = installed_home_environment(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
@@ -132,7 +132,7 @@ fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dy
     fs::create_dir_all(&cursor)?;
     fs::write(
         shared.join("SKILL.md"),
-        "---\nname: zero-cost\ndescription: Zero-cost abstractions\n---\n\n# Zero cost\n",
+        skill_md("zero-cost", "Zero-cost abstractions", "Zero cost"),
     )?;
     fs::write(
         cursor.join("SKILL.md"),
@@ -188,7 +188,7 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
     let opencode = home.path().join(".config/opencode/skills/sheets");
     fs::create_dir_all(&shared)?;
     fs::create_dir_all(&opencode)?;
-    let library_text = "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n";
+    let library_text = &skill_md("sheets", "Spreadsheets", "Sheets");
     let changed_text =
         "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n\nAn older version.\n";
     fs::write(shared.join("SKILL.md"), library_text)?;
@@ -259,7 +259,7 @@ fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dy
     let opencode = home.path().join(".config/opencode/skills/sheets");
     fs::create_dir_all(&shared)?;
     fs::create_dir_all(&opencode)?;
-    let library_text = "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n";
+    let library_text = &skill_md("sheets", "Spreadsheets", "Sheets");
     fs::write(shared.join("SKILL.md"), library_text)?;
     fs::write(opencode.join("SKILL.md"), library_text)?;
     let environment = installed_home_environment(home.path());
@@ -439,7 +439,7 @@ fn shared_symlink_availability_removal_keeps_the_library_resource() -> Result<()
     fs::create_dir_all(&claude_skills)?;
     fs::write(
         shared_skill.join("SKILL.md"),
-        "---\nname: shared-skill\ndescription: Shared skill\n---\n\n# Shared skill\n",
+        skill_md("shared-skill", "Shared skill", "Shared skill"),
     )?;
     std::os::unix::fs::symlink(&shared_skill, claude_skills.join("shared-skill"))?;
     let environment = installed_home_environment(home.path());
@@ -533,7 +533,7 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     fs::create_dir_all(&shared_skill)?;
     fs::write(
         shared_skill.join("SKILL.md"),
-        "---\nname: delete-shared\ndescription: Shared deletion fixture\n---\n\n# Delete shared\n",
+        skill_md("delete-shared", "Shared deletion fixture", "Delete shared"),
     )?;
     fs::create_dir_all(home.path().join(".claude/skills"))?;
     symlink("../../.agents/skills/delete-shared", &claude_alias)?;
@@ -1101,7 +1101,7 @@ fn deleting_a_project_source_never_follows_a_link_out_of_the_project() -> Result
     fs::create_dir_all(&native_skill)?;
     fs::write(
         native_skill.join("SKILL.md"),
-        "---\nname: delete-me\ndescription: Delete me\n---\n\n# Delete me\n",
+        skill_md("delete-me", "Delete me", "Delete me"),
     )?;
     let project = project.canonicalize()?;
     ResourceAuthoring::default()

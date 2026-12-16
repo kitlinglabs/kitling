@@ -5,13 +5,6 @@ use std::error::Error;
 
 const IMPACT: &str = "---\nname: impact\ndescription: Impact review\n---\n\n# Impact\n";
 
-fn write_skill(home: &Path, folder: &str, content: &str) -> Result<(), Box<dyn Error>> {
-    let path = home.join(".codex/skills").join(folder);
-    fs::create_dir_all(&path)?;
-    fs::write(path.join("SKILL.md"), content)?;
-    Ok(())
-}
-
 fn adopted_library(
     home: &Path,
     library: &Path,
@@ -41,7 +34,7 @@ fn a_fresh_library_offers_to_remove_identical_numbered_copies() -> Result<(), Bo
     let home = tempdir()?;
     let library = tempdir()?;
     for folder in ["impact", "impact-2", "impact-3"] {
-        write_skill(home.path(), folder, IMPACT)?;
+        write_skill(&home.path().join(".codex/skills"), folder, IMPACT)?;
     }
     let coordinator = adopted_library(home.path(), library.path())?;
 
@@ -91,11 +84,11 @@ fn a_fresh_library_offers_to_remove_identical_numbered_copies() -> Result<(), Bo
 fn a_numbered_copy_with_other_content_is_not_offered() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
     let library = tempdir()?;
-    write_skill(home.path(), "impact", IMPACT)?;
+    write_skill(&home.path().join(".codex/skills"), "impact", IMPACT)?;
     write_skill(
-        home.path(),
+        &home.path().join(".codex/skills"),
         "impact-2",
-        "---\nname: impact\ndescription: Impact review\n---\n\n# Impact, edited by hand\n",
+        &skill_md("impact", "Impact review", "Impact, edited by hand"),
     )?;
     let coordinator = adopted_library(home.path(), library.path())?;
 
