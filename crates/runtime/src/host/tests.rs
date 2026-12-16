@@ -1542,6 +1542,70 @@ fn a_delivery_never_replaces_a_file_kitling_did_not_write() -> TestResult {
     Ok(())
 }
 
+/// The user's own instruction file is never replaced by an Instruction's delivery: like any
+/// file Kitling did not write, the user replaces or keeps it in the app.
+#[test]
+fn a_delivery_never_replaces_the_users_own_instruction_file() -> TestResult {
+    use domain::harness::HarnessId;
+    const MINE: &str = "# My own guidance\n";
+    let (
+        TestLibrary {
+            folder: _root,
+            home,
+            ..
+        },
+        runtime,
+    ) = test_library(claude_code_only(), &[])?;
+    let host =
+        Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
+    // Claude Code is not set up yet, so the create delivers nothing.
+    let created = send(
+        &host,
+        "cli:test",
+        Request::ResourceCreate {
+            kind: ResourceKind::Instruction,
+            name: "Guidance".to_owned(),
+            description: "House rules".to_owned(),
+            content: "# Guidance\n".to_owned(),
+            tags: Vec::new(),
+            project_id: None,
+            idempotency_key: None,
+        },
+    );
+    assert!(created.ok, "{created:?}");
+    std::fs::create_dir_all(home.join(".claude"))?;
+    crate::test_support::install_test_harness_stub(&home, ".claude")?;
+    let mine = home.join(".claude/CLAUDE.md");
+    std::fs::write(&mine, MINE)?;
+
+    let delivered = send(
+        &host,
+        "cli:test",
+        Request::ResourceDeliver {
+            kind: ResourceKind::Instruction,
+            selector: "guidance".to_owned(),
+            target: protocol::install_target::TargetQuery {
+                harness: Some(HarnessId::ClaudeCode),
+                scope: Some(domain::resource::Scope::User),
+                ..protocol::install_target::TargetQuery::default()
+            },
+            if_match: None,
+            expected_target_fingerprint: None,
+        },
+    );
+
+    assert_eq!(code(&delivered), Some(ErrorCode::Conflict), "{delivered:?}");
+    assert!(
+        delivered
+            .error
+            .as_ref()
+            .is_some_and(|error| error.message.contains("holds files not written by Kitling")),
+        "{delivered:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&mine)?, MINE);
+    Ok(())
+}
+
 /// A delivery carrying a preview's fingerprint writes only while the target is as previewed,
 /// and answers with what it changed as well as its outcome.
 #[test]

@@ -58,11 +58,17 @@ pub struct RequestEnvelope {
 /// Fields earlier revisions of `kitling.cli/1` accepted that a host now refuses, with why. A
 /// removed field is refused rather than ignored so an old client learns its request changed
 /// meaning.
-const REMOVED_FIELDS: [(&str, &str); 1] = [(
-    "plan_out",
-    "the host never writes files for a client; preview with resource_delivery_preview and \
-     deliver with its expected_target_fingerprint",
-)];
+const REMOVED_FIELDS: [(&str, &str); 2] = [
+    (
+        "plan_out",
+        "the host never writes files for a client; preview with resource_delivery_preview and \
+         deliver with its expected_target_fingerprint",
+    ),
+    (
+        "dry_run",
+        "preview with resource_delete_preview or resource_delivery_remove_preview",
+    ),
+];
 
 impl RequestEnvelope {
     pub fn from_frame(frame: serde_json::Value) -> Result<Self, ErrorBody> {
