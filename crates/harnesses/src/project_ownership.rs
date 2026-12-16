@@ -9,25 +9,35 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
-use std::io::Read as _;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use domain::library::{ProjectChange, ProjectChangeKind};
 use domain::resource::{Resource, Scope, SourceOwnership};
 
 use crate::error::{HarnessError, Result};
+use crate::process::{BoundedError, find_program_in_path, run_with_deadline};
 
-const READ_ONLY_CONFIGURATION: [&str; 5] = [
+const READ_ONLY_CONFIGURATION: [&str; 10] = [
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
     "core.untrackedCache=false",
+    "core.sshCommand=/usr/bin/false",
+    "core.askPass=",
+    "core.pager=cat",
+    "credential.interactive=false",
+    "diff.external=",
     "gc.auto=0",
     "maintenance.auto=false",
 ];
+
+const GIT_FALLBACK_BIN_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
+
+/// Maximum bytes read from a single read-only git query (`ls-files`, `status`, `config`).
+const MAX_GIT_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Who owns each of `paths` (absolute paths inside `project_root`), in the same order.
 ///
@@ -292,7 +302,7 @@ fn tracked_files(
     if pathspecs.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let mut command = read_only_git(project_root);
+    let mut command = read_only_git(project_root)?;
     command.args(["ls-files", "-z", "--"]).args(
         pathspecs
             .iter()
@@ -313,7 +323,7 @@ fn tracked_files(
 /// The value git reads for the configuration `key` in `repository` (`git config --get`), or
 /// `None` when it is unset or git cannot run. Read-only.
 pub(crate) fn git_config(repository: &Path, key: &str) -> Option<String> {
-    let mut command = read_only_git(repository);
+    let mut command = read_only_git(repository).ok()?;
     command.args(["config", "--get", "--", key]);
     let output = output_within(command, GIT_DEADLINE).ok()?;
     if !output.status.success() {
@@ -329,50 +339,40 @@ pub(crate) fn git_config(repository: &Path, key: &str) -> Option<String> {
 const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
 fn output_within(mut command: Command, deadline: Duration) -> std::io::Result<Output> {
-    let mut child = command.stdout(Stdio::piped()).spawn()?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| std::io::Error::other("git's stdout was not captured"))?;
-    // Read on another thread so a full pipe never stalls git while this one waits.
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout.read_to_end(&mut bytes).map(|_| bytes)
-    });
-    let started = Instant::now();
-    let mut pause = Duration::from_millis(1);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < deadline => {
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_millis(50));
-            }
-            outcome => {
-                // Killing closes the pipe, so the reader thread ends on its own.
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(outcome.err().unwrap_or_else(|| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!("git took longer than {}s", deadline.as_secs()),
-                    )
-                }));
-            }
-        }
-    };
-    let stdout = reader
-        .join()
-        .map_err(|_| std::io::Error::other("reading git's output panicked"))??;
-    Ok(Output {
-        status,
-        stdout,
-        stderr: Vec::new(),
+    match run_with_deadline(&mut command, deadline, MAX_GIT_OUTPUT_BYTES) {
+        Ok(bounded) if bounded.stdout_truncated => Err(std::io::Error::other(
+            "git output exceeded limit; refusing truncated ownership result",
+        )),
+        Ok(bounded) => Ok(Output {
+            status: bounded.status,
+            stdout: bounded.stdout,
+            stderr: bounded.stderr,
+        }),
+        Err(BoundedError::Io(error)) => Err(error),
+        Err(BoundedError::Timeout(elapsed)) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("git took longer than {}s", elapsed.as_secs()),
+        )),
+    }
+}
+
+fn resolve_git_program() -> std::io::Result<PathBuf> {
+    find_program_in_path(
+        std::env::var_os("PATH").as_deref(),
+        "git",
+        &GIT_FALLBACK_BIN_DIRS,
+    )
+    .ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "git was not found in any absolute PATH or system bin directory",
+        )
     })
 }
 
-fn read_only_git(project_root: &Path) -> Command {
-    let mut command = Command::new("git");
+fn read_only_git(project_root: &Path) -> std::io::Result<Command> {
+    let git = resolve_git_program()?;
+    let mut command = Command::new(git);
     command
         .env_clear()
         .envs(
@@ -384,6 +384,7 @@ fn read_only_git(project_root: &Path) -> Command {
         .env("GIT_LITERAL_PATHSPECS", "1")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ATTR_NOSYSTEM", "1")
         .env("LANG", "C")
         .current_dir(project_root)
         .stdin(Stdio::null())
@@ -391,7 +392,7 @@ fn read_only_git(project_root: &Path) -> Command {
     for setting in READ_ONLY_CONFIGURATION {
         command.args(["-c", setting]);
     }
-    command
+    Ok(command)
 }
 
 const MAX_CHANGES: usize = 50;
@@ -430,7 +431,9 @@ pub(crate) fn git_status(
     if pathspecs.is_empty() {
         return Vec::new();
     }
-    let mut command = read_only_git(project_root);
+    let Ok(mut command) = read_only_git(project_root) else {
+        return Vec::new();
+    };
     command
         .args([
             "status",
@@ -494,6 +497,7 @@ mod tests {
     use super::*;
     use crate::test_fixtures::TestResult;
     use std::fs;
+    use std::time::Instant;
 
     fn git(repository: &Path, args: &[&str]) -> TestResult {
         let status = Command::new("git")

@@ -16,7 +16,7 @@ flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["process"] }
 sha2.workspace = true
 tar.workspace = true
 thiserror.workspace = true

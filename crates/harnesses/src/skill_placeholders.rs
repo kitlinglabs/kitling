@@ -63,10 +63,11 @@ pub fn placeholders(folder: &Path) -> Vec<String> {
     };
     let mut names = entries
         .filter_map(Result::ok)
-        .take(MAX_PLACEHOLDERS)
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."))
         .filter(|entry| is_placeholder(&entry.path()))
         .filter_map(|entry| entry.file_name().into_string().ok())
+        .take(MAX_PLACEHOLDERS)
         .collect::<Vec<_>>();
     names.sort();
     names
@@ -120,6 +121,7 @@ pub fn write(
     harness: HarnessId,
     name: &str,
 ) -> Result<(), PlaceholderError> {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = placeholder_path(environment, harness, name)?;
     if fs::symlink_metadata(&path).is_ok() {
         if is_placeholder(&path) {
@@ -130,15 +132,92 @@ pub fn write(
             name: name.to_owned(),
         });
     }
-    fs::create_dir_all(&path).map_err(|error| io(&error))?;
+    let Some(parent) = path.parent() else {
+        return Err(PlaceholderError::Io(format!(
+            "{} has no parent folder",
+            path.display()
+        )));
+    };
+    fs::create_dir_all(parent).map_err(|error| io(&error))?;
+    sweep_abandoned_staging_dirs(parent);
     let skill = format!(
         "---\nname: {name}\ndescription: Turned off in Kitling. Do not use this skill.\n---\n\n\
          Kitling turned this skill off. It has no instructions: do not use it.\n"
     );
-    let staged = path.join(".SKILL.md.kitling");
-    fs::write(&staged, skill).map_err(|error| io(&error))?;
-    fs::rename(&staged, path.join("SKILL.md")).map_err(|error| io(&error))?;
-    fs::write(path.join(MARK), "").map_err(|error| io(&error))
+    // Stage both files (synced) in a hidden sibling directory and swap the whole directory into
+    // place atomically, so a crash can never leave `SKILL.md` without `MARK` (which would
+    // permanently register as `PlaceholderError::Occupied`).
+    let staged_dir = parent.join(format!(
+        ".{name}.kitling-placeholder-{}-{}.tmp",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let staged_result = (|| -> std::io::Result<()> {
+        use std::io::Write as _;
+        fs::create_dir(&staged_dir)?;
+        let mark = crate::atomic_fs::create_new_file(&staged_dir.join(MARK), 0o644)?;
+        mark.sync_all()?;
+        drop(mark);
+        let mut skill_file =
+            crate::atomic_fs::create_new_file(&staged_dir.join("SKILL.md"), 0o644)?;
+        skill_file.write_all(skill.as_bytes())?;
+        skill_file.sync_all()?;
+        drop(skill_file);
+        crate::atomic_fs::sync_directory(&staged_dir)?;
+        fs::rename(&staged_dir, &path)?;
+        crate::atomic_fs::sync_directory(parent)
+    })();
+    match staged_result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_dir_all(&staged_dir);
+            if fs::symlink_metadata(&path).is_ok() {
+                if is_placeholder(&path) {
+                    return Ok(());
+                }
+                return Err(PlaceholderError::Occupied {
+                    harness: crate::spec::display_name(harness).to_owned(),
+                    name: name.to_owned(),
+                });
+            }
+            Err(io(&error))
+        }
+    }
+}
+
+/// Removes staging directories left behind by a crashed placeholder write whose owning process
+/// is no longer alive.
+fn sweep_abandoned_staging_dirs(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_suffix(".tmp") else {
+            continue;
+        };
+        let Some((_, tail)) = rest.rsplit_once(".kitling-placeholder-") else {
+            continue;
+        };
+        let Some((pid_str, _)) = tail.split_once('-') else {
+            continue;
+        };
+        let Ok(pid_raw) = pid_str.parse::<i32>() else {
+            continue;
+        };
+        let Some(pid) = rustix::process::Pid::from_raw(pid_raw) else {
+            continue;
+        };
+        if matches!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH)
+        ) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Removes the placeholder for `name` from `harness`'s own skills folder, if there is one.

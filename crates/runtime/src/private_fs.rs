@@ -2,10 +2,9 @@
 //! lock files share these checks.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub fn owned_by_user(metadata: &fs::Metadata) -> bool {
     metadata.uid() == rustix::process::getuid().as_raw()
@@ -51,17 +50,6 @@ pub fn private_directory(directory: &Path, purpose: &str) -> io::Result<fs::Meta
     Ok(metadata)
 }
 
-pub fn create_private_file(path: &Path) -> io::Result<File> {
-    let no_follow = i32::try_from(rustix::fs::OFlags::NOFOLLOW.bits())
-        .map_err(|_| io::Error::other("O_NOFOLLOW does not fit an open flag"))?;
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(no_follow)
-        .open(path)
-}
-
 /// Opens (creating 0600) a regular file this user owns, never following a link at `path`. The
 /// owner and type are checked on the opened file, so nothing can be swapped in between.
 pub fn open_private_file(path: &Path) -> io::Result<File> {
@@ -86,7 +74,7 @@ pub fn open_private_file(path: &Path) -> io::Result<File> {
 }
 
 pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace_file_with(path, |file| file.write_all(bytes))
+    harnesses::atomic_fs::replace_private_file(path, bytes)
 }
 
 /// Atomically and durably replaces `path` with what `write` writes.
@@ -99,36 +87,7 @@ pub fn replace_file_with(
     path: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} is not a file path", path.display()),
-        ));
-    };
-    let parent = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    };
-    let temporary = parent.join(format!(
-        ".{}.{}-{}.tmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let mut file = create_private_file(&temporary)?;
-        write(&mut file)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)?;
-        File::open(parent)?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    harnesses::atomic_fs::replace_private_file_with(path, write)
 }
 
 #[cfg(test)]

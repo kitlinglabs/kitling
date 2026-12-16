@@ -6,13 +6,13 @@
 //! agent started outlives the trial.
 
 use std::io::{BufRead, BufReader, Read as _, Write as _};
-use std::os::unix::process::CommandExt as _;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use harnesses::process::ChildGroup;
 use harnesses::trial::Next;
 
 const POLL: Duration = Duration::from_millis(100);
@@ -84,9 +84,9 @@ pub fn run<R: Into<Reply>>(
     // The readers start before anything is written, so neither side can fill a pipe the other
     // is not draining.
     let cut_lines = Arc::new(AtomicUsize::new(0));
-    let lines = read_lines(group.child.stdout.take(), Arc::clone(&cut_lines));
-    let stderr = read_stderr(group.child.stderr.take());
-    let mut writer = write_in_background(group.child.stdin.take());
+    let lines = read_lines(group.child_mut().stdout.take(), Arc::clone(&cut_lines));
+    let stderr = read_stderr(group.child_mut().stderr.take());
+    let mut writer = write_in_background(group.child_mut().stdin.take());
     match (&writer, stdin) {
         (Some(open), Stdin::Conversation(first)) => send(open, &first),
         (Some(open), Stdin::Once(bytes)) => {
@@ -153,53 +153,6 @@ fn send(writer: &mpsc::Sender<Vec<u8>>, lines: &[String]) {
     let _ = writer.send(bytes);
 }
 
-/// A child leading its own process group. The group is signalled only while the leader is
-/// unreaped (running or a zombie), so its id cannot have been reused by an unrelated group.
-/// Dropping it, on a panic or an early return, kills the group and reaps the leader.
-struct ChildGroup {
-    child: Child,
-    reaped: bool,
-}
-
-impl ChildGroup {
-    fn spawn(command: &mut Command) -> std::io::Result<Self> {
-        let child = command.process_group(0).spawn()?;
-        Ok(Self {
-            child,
-            reaped: false,
-        })
-    }
-
-    fn leader_exited(&self) -> bool {
-        let options = rustix::process::WaitIdOptions::EXITED
-            | rustix::process::WaitIdOptions::NOHANG
-            | rustix::process::WaitIdOptions::NOWAIT;
-        // An error means there is nothing to wait for; `finish` then kills before it reaps.
-        !matches!(
-            rustix::process::waitid(rustix::process::WaitId::Pid(self.pid()), options),
-            Ok(None)
-        )
-    }
-
-    fn finish(&mut self) -> Option<ExitStatus> {
-        if self.reaped {
-            return None;
-        }
-        let _ = rustix::process::kill_process_group(self.pid(), rustix::process::Signal::KILL);
-        self.reaped = true;
-        self.child.wait().ok()
-    }
-
-    fn pid(&self) -> rustix::process::Pid {
-        rustix::process::Pid::from_child(&self.child)
-    }
-}
-
-impl Drop for ChildGroup {
-    fn drop(&mut self) {
-        let _ = self.finish();
-    }
-}
 
 fn read_lines(stdout: Option<ChildStdout>, cut_lines: Arc<AtomicUsize>) -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();

@@ -4,7 +4,6 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -357,7 +356,7 @@ pub(super) fn run<T>(
     // Wakes the watchdog the moment the child is reaped, so the join below never waits out a
     // whole poll (every git command would otherwise pay up to `POLL` after it exits).
     let (wake, woken) = mpsc::channel::<()>();
-    let (reaped_flag, stop_slot) = (&reaped, &stop);
+    let (reaped_flag, stop_slot, active_slot) = (&reaped, &stop, &active_group);
     let (value, status) = std::thread::scope(|scope| {
         let watchdog = scope.spawn(move || {
             loop {
@@ -391,8 +390,25 @@ pub(super) fn run<T>(
         // Dropping our ends of the pipes lets a child blocked on them finish.
         drop(child.stdin.take());
         drop(child.stdout.take());
+        let wait_options = rustix::process::WaitIdOptions::EXITED
+            | rustix::process::WaitIdOptions::NOHANG
+            | rustix::process::WaitIdOptions::NOWAIT;
         let status = loop {
+            let leader_exited = !matches!(
+                rustix::process::waitid(rustix::process::WaitId::Pid(group), wait_options),
+                Ok(None)
+            );
+            if !leader_exited {
+                std::thread::sleep(REAP_POLL);
+                continue;
+            }
             let mut reaped = reaped.lock().unwrap_or_else(PoisonError::into_inner);
+            // Unregister from active-group tracking before reaping so a concurrent signal
+            // handler can never target a reused PID.
+            active_slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
             match child.try_wait() {
                 Ok(Some(status)) => {
                     *reaped = true;
@@ -436,14 +452,7 @@ pub(super) fn run<T>(
 }
 
 fn find_program(search: &OsStr, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(search)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(name))
-        .find(|candidate| {
-            std::fs::metadata(candidate).is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            })
-        })
+    harnesses::process::find_program_in_path(Some(search), name, &[])
 }
 
 /// What a failed command's stderr says, classified, with a sanitised excerpt.

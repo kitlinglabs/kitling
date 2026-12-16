@@ -283,13 +283,10 @@ pub fn save(
 }
 
 fn write_atomically(file: &Path, text: &str) -> Result<(), SaveError> {
-    let temporary = file.with_extension("toml.saving");
-    let io = |source| SaveError::Io {
+    harnesses::atomic_fs::replace_file(file, text.as_bytes()).map_err(|source| SaveError::Io {
         path: file.to_path_buf(),
         source,
-    };
-    std::fs::write(&temporary, text).map_err(io)?;
-    std::fs::rename(&temporary, file).map_err(io)
+    })
 }
 
 pub fn remove(harness: &CustomHarness) -> std::io::Result<()> {

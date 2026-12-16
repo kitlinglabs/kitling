@@ -6,7 +6,6 @@
 //! them, and never in a sandboxed process.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -356,17 +355,15 @@ fn ask_app_server(
     requests: &[serde_json::Value],
 ) -> Result<serde_json::Value, HarnessCommandError> {
     let failed = |error: std::io::Error| HarnessCommandError::Failed(error.to_string());
-    let mut child = command
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(failed)?;
-    let group = rustix::process::Pid::from_child(&child);
-    let stderr = crate::process::read_in_background(child.stderr.take(), MAX_OUTPUT_BYTES);
+        .stderr(Stdio::piped());
+    let mut group = crate::process::ChildGroup::spawn(command).map_err(failed)?;
+    let stderr =
+        crate::process::read_in_background(group.child_mut().stderr.take(), MAX_OUTPUT_BYTES);
     let (lines, answers) = mpsc::channel();
-    if let Some(stdout) = child.stdout.take() {
+    if let Some(stdout) = group.child_mut().stdout.take() {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout.take(MAX_SERVER_OUTPUT_BYTES)).lines() {
                 let Ok(line) = line else { break };
@@ -376,7 +373,7 @@ fn ask_app_server(
             }
         });
     }
-    let mut stdin = child.stdin.take();
+    let mut stdin = group.child_mut().stdin.take();
     let sent = stdin.as_mut().map_or(Ok(()), |stdin| {
         requests
             .iter()
@@ -400,9 +397,7 @@ fn ask_app_server(
         }
     }
     drop(stdin);
-    // The leader is unreaped until `wait`, so the group id cannot have been reused.
-    crate::process::kill_group(group);
-    let _ = child.wait();
+    let _ = group.finish();
     if let Some(answer) = answer {
         return Ok(answer);
     }

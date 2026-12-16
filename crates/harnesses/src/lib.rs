@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod adapter;
+pub mod atomic_fs;
 pub mod bundle_entries;
 pub mod capabilities;
 pub mod capability;
