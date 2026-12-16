@@ -38,3 +38,7 @@ description_limit = 1024
 [detect]
 commands = ["kiro", "kiro-cli"]
 apps = ["Kiro.app"]
+
+# Its editor and kiro-cli share one file, and run MCP prompts differently.
+[mcp_client]
+settings = { files = ["settings/mcp.json"], format = "mcp-servers-json" }

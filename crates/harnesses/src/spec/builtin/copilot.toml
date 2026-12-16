@@ -59,3 +59,9 @@ project_settings = [".github/copilot/settings.json"]
 [detect]
 commands = ["copilot"]
 extensions = ["github.copilot-", "github.copilot-chat-"]
+
+# Copilot CLI needs `type` and `tools` in a server entry, and documents no way to run MCP
+# prompts.
+[mcp_client]
+settings = { files = ["mcp-config.json"], format = "mcp-servers-json" }
+entry = { type = "local", tools = ["*"] }

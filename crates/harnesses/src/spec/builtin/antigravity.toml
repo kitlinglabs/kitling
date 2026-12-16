@@ -141,3 +141,6 @@ limit_errors = ["rate limit", "quota exceeded", "resource_exhausted", "too many 
 [detect]
 commands = ["agy"]
 apps = ["Antigravity.app"]
+
+[mcp_client]
+settings = { files = ["mcp_config.json"], format = "mcp-servers-json" }

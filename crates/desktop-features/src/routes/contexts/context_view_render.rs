@@ -130,7 +130,10 @@ impl ContextView {
         move |menu, _, _| {
             let slug = slug.clone();
             menu.item(view_item(&view, "Copy load command", move |this, _, cx| {
-                if let Some(command) = load_command(this.load_client(), &slug) {
+                if let Some(command) = this
+                    .load_client()
+                    .and_then(|client| load_command(client, &slug))
+                {
                     this.copy_text(command, None, cx);
                 }
             }))
@@ -275,11 +278,14 @@ impl ContextView {
                     // without a click; the click copies it. Accessible name includes the visible
                     // label (WCAG 2.5.3).
                     let copied = self.shows_copied(Copied::Command);
-                    let command_text = self
-                        .detail
-                        .as_ref()
-                        .and_then(|detail| load_command(self.load_client(), &detail.slug))
-                        .map(|command| format!("In {}: {command}", self.load_client().label()));
+                    let client = self.load_client();
+                    let command_text =
+                        client
+                            .zip(self.detail.as_ref())
+                            .and_then(|(client, detail)| {
+                                load_command(client, &detail.slug)
+                                    .map(|command| format!("In {}: {command}", client.label()))
+                            });
                     let visible_label: SharedString = if copied {
                         COPIED.into()
                     } else {
@@ -302,7 +308,9 @@ impl ContextView {
                         })
                         .label(visible_label)
                         .accessibility_label(accessible_label)
-                        .tooltip(format!("Copy the {} command", self.load_client().label()))
+                        .when_some(client, |this, client| {
+                            this.tooltip(format!("Copy the {} command", client.label()))
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.copy_load_command(cx)))
                 })
                 .child(self.render_context_menu(cx))

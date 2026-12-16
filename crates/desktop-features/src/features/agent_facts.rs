@@ -20,39 +20,58 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _, button::Button,
     clipboard::Clipboard, h_flex, notification::Notification,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// One client's connection, and where its settings file is.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ClientFacts {
+    connection: McpConnection,
+    settings_path: Option<PathBuf>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AgentFacts {
     pub(crate) cli: CliInstall,
-    connections: [McpConnection; McpClient::ALL.len()],
-    settings_paths: [Option<PathBuf>; McpClient::ALL.len()],
+    clients: BTreeMap<McpClient, ClientFacts>,
 }
 
 impl AgentFacts {
     fn read(setup: &dyn AgentSetup) -> Self {
         Self {
             cli: setup.cli_install(),
-            connections: McpClient::ALL.map(|client| setup.connection(client)),
-            settings_paths: McpClient::ALL.map(|client| setup.settings_path(client)),
+            clients: McpClient::all()
+                .into_iter()
+                .map(|client| {
+                    let facts = ClientFacts {
+                        connection: setup.connection(client),
+                        settings_path: setup.settings_path(client),
+                    };
+                    (client, facts)
+                })
+                .collect(),
         }
     }
 
-    pub(crate) const fn connection(&self, client: McpClient) -> McpConnection {
-        self.connections[client.index()]
+    pub(crate) fn connection(&self, client: McpClient) -> McpConnection {
+        self.clients
+            .get(&client)
+            .map_or(McpConnection::Unknown, |facts| facts.connection)
     }
 
     pub(crate) fn any_connected(&self) -> bool {
-        self.connections.iter().any(|connection| {
+        self.clients.values().any(|facts| {
             matches!(
-                connection,
+                facts.connection,
                 McpConnection::Connected | McpConnection::SomeProjects
             )
         })
     }
 
     pub(crate) fn settings_path(&self, client: McpClient) -> Option<&Path> {
-        self.settings_paths[client.index()].as_deref()
+        self.clients
+            .get(&client)
+            .and_then(|facts| facts.settings_path.as_deref())
     }
 }
 
@@ -61,7 +80,7 @@ impl AgentFacts {
 /// the page still says how.
 pub(crate) fn prompt_clients(facts: Option<&AgentFacts>) -> Vec<McpClient> {
     let capable = || {
-        McpClient::ALL
+        McpClient::all()
             .into_iter()
             .filter(|client| client.prompt_command("").is_some())
     };
@@ -328,7 +347,7 @@ pub(crate) fn mcp_snippet_box(
                 .flex_1()
                 .text_xs()
                 .font_family(cx.theme().mono_font_family.clone())
-                .child(snippet),
+                .child(snippet.clone()),
         )
         .child(
             Clipboard::new(copy_id)
@@ -336,4 +355,9 @@ pub(crate) fn mcp_snippet_box(
                 .tooltip(copy_label)
                 .with_size(gpui_component::Size::Small),
         )
+}
+
+/// The element id `prefix` names for `client`'s copy of a control.
+pub(crate) fn client_element_id(prefix: &str, client: McpClient) -> SharedString {
+    format!("{prefix}-{}", client.harness().wire_value()).into()
 }

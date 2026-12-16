@@ -165,3 +165,7 @@ project_settings = [".claude/settings.json", ".claude/settings.local.json"]
 [detect]
 commands = ["cursor", "cursor-agent"]
 apps = ["Cursor.app"]
+
+# Cursor's CLI cannot run MCP prompts.
+[mcp_client]
+settings = { files = ["mcp.json"], format = "mcp-servers-json" }

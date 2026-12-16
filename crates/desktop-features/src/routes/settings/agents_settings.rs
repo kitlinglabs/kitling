@@ -161,91 +161,53 @@ pub(crate) fn socket_state_label(status: &CliSocketStatus) -> (String, Tone) {
     }
 }
 
-// Every snippet launches `kitling mcp --agent <harness>`: the launch, not the client's
-// self-reported name, fixes who the server acts as for the whole process
-
-pub(crate) const CLAUDE_CODE_MCP_COMMAND: &str =
-    "claude mcp add --scope user kitling -- kitling mcp --agent claude-code";
-
-pub(crate) const CODEX_MCP_CONFIG: &str =
-    "[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\", \"--agent\", \"codex\"]";
-
-pub(crate) const CURSOR_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"cursor\"]\n    }\n  }\n}";
-
-pub(crate) const PI_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"pi\"]\n    }\n  }\n}";
-
-pub(crate) const OPENCODE_MCP_COMMAND: &str =
-    "opencode mcp add kitling --global -- kitling mcp --agent opencode";
-
-pub(crate) const GEMINI_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"gemini\"]\n    }\n  }\n}";
-
-/// Copilot CLI requires `tools` on every server.
-pub(crate) const COPILOT_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"type\": \"local\",\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"copilot\"],\n      \"tools\": [\"*\"]\n    }\n  }\n}";
-
-pub(crate) const CLINE_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"cline\"],\n      \"disabled\": false,\n      \"autoApprove\": []\n    }\n  }\n}";
-
-pub(crate) const KIRO_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"kiro\"]\n    }\n  }\n}";
-
-pub(crate) const AMP_MCP_COMMAND: &str = "amp mcp add kitling -- kitling mcp --agent amp";
-
-pub(crate) const ANTIGRAVITY_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"antigravity\"]\n    }\n  }\n}";
-
-pub(crate) const fn mcp_snippet(client: McpClient) -> &'static str {
-    match client {
-        McpClient::ClaudeCode => CLAUDE_CODE_MCP_COMMAND,
-        McpClient::Codex => CODEX_MCP_CONFIG,
-        McpClient::Cursor => CURSOR_MCP_SERVERS_JSON,
-        McpClient::Pi => PI_MCP_SERVERS_JSON,
-        McpClient::OpenCode => OPENCODE_MCP_COMMAND,
-        McpClient::Gemini => GEMINI_MCP_SERVERS_JSON,
-        McpClient::Copilot => COPILOT_MCP_SERVERS_JSON,
-        McpClient::Cline => CLINE_MCP_SERVERS_JSON,
-        McpClient::Kiro => KIRO_MCP_SERVERS_JSON,
-        McpClient::Amp => AMP_MCP_COMMAND,
-        McpClient::Antigravity => ANTIGRAVITY_MCP_SERVERS_JSON,
-    }
+/// What a person runs in Terminal, or pastes into `client`'s settings file, to connect it.
+pub(crate) fn mcp_snippet(client: McpClient) -> String {
+    client.setup_snippet()
 }
 
 pub(crate) fn mcp_instruction(client: McpClient, settings_path: Option<&Path>) -> String {
-    let default_path = match client {
-        McpClient::ClaudeCode | McpClient::OpenCode | McpClient::Amp => {
-            return "Run this in Terminal:".to_owned();
-        }
-        McpClient::Codex => "~/.codex/config.toml",
-        McpClient::Cursor => "~/.cursor/mcp.json",
-        McpClient::Pi => "~/.pi/agent/mcp.json",
-        McpClient::Gemini => "~/.gemini/settings.json",
-        McpClient::Copilot => "~/.copilot/mcp-config.json",
-        McpClient::Cline => "~/.cline/data/settings/cline_mcp_settings.json",
-        McpClient::Kiro => "~/.kiro/settings/mcp.json",
-        McpClient::Antigravity => "~/.gemini/config/mcp_config.json",
-    };
-    format!(
-        "Add this to {}:",
-        settings_path.map_or_else(|| default_path.to_owned(), display_path)
-    )
+    if !client.uses_settings_file() {
+        return "Run this in Terminal:".to_owned();
+    }
+    let path = settings_path.map_or_else(
+        || client.default_settings_path().unwrap_or_default(),
+        display_path,
+    );
+    format!("Add this to {path}:")
 }
 
-pub(crate) const fn mcp_connection_status(
+pub(crate) fn mcp_connection_status(
     client: McpClient,
     connection: McpConnection,
-) -> (&'static str, Tone) {
-    match (client, connection) {
-        (_, McpConnection::Connected) => ("Connected", Tone::Success),
-        (McpClient::ClaudeCode, McpConnection::SomeProjects) => (
-            "Connected for some projects only. Run the command to connect everywhere.",
+) -> (String, Tone) {
+    match connection {
+        McpConnection::Connected => ("Connected".to_owned(), Tone::Success),
+        // Only a settings format with per-project servers (Claude Code's) reads this way.
+        McpConnection::SomeProjects => (
+            "Connected for some projects only. Run the command to connect everywhere.".to_owned(),
             Tone::Warning,
         ),
-        (_, McpConnection::SomeProjects | McpConnection::NotConnected) => {
-            ("Not set up", Tone::Neutral)
-        }
-        (_, McpConnection::NeedsExtension) => (PI_NEEDS_ADAPTER, Tone::Warning),
-        (_, McpConnection::Unknown) => ("Couldn’t read its settings", Tone::Warning),
+        McpConnection::NotConnected => ("Not set up".to_owned(), Tone::Neutral),
+        McpConnection::NeedsExtension => (needs_extension(client), Tone::Warning),
+        McpConnection::Unknown => ("Couldn’t read its settings".to_owned(), Tone::Warning),
     }
 }
 
-pub(crate) const PI_NEEDS_ADAPTER: &str =
-    "Needs the pi-mcp-adapter extension: run pi install npm:pi-mcp-adapter, then restart Pi.";
+/// What `client` needs installed before it runs MCP servers, and how to install it.
+fn needs_extension(client: McpClient) -> String {
+    client.extension().map_or_else(
+        || format!("{} needs an extension first.", client.label()),
+        |extension| {
+            format!(
+                "Needs the {} extension: run {}, then restart {}.",
+                extension.package,
+                extension.install,
+                client.label()
+            )
+        },
+    )
+}
 
 pub(crate) fn cli_install_status(install: &CliInstall) -> (String, Tone) {
     match install {
@@ -321,6 +283,11 @@ pub(crate) fn display_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain::harness::HarnessId;
+
+    fn client(harness: HarnessId) -> McpClient {
+        McpClient::for_harness(harness).unwrap_or_else(|| panic!("its spec has an mcp_client"))
+    }
     use std::path::PathBuf;
 
     #[test]
@@ -524,22 +491,22 @@ mod tests {
                 "mcpServers": { "kitling": { "command": "kitling", "args": ["mcp", "--agent", agent] } }
             }))
         };
-        let parsed = |client| serde_json::from_str::<serde_json::Value>(mcp_snippet(client)).ok();
+        let parsed = |client| serde_json::from_str::<serde_json::Value>(&mcp_snippet(client)).ok();
         assert_eq!(
-            mcp_snippet(McpClient::ClaudeCode),
+            mcp_snippet(client(HarnessId::ClaudeCode)),
             "claude mcp add --scope user kitling -- kitling mcp --agent claude-code",
             "registered for every project, not just the current folder"
         );
         assert_eq!(
-            mcp_snippet(McpClient::Codex),
+            mcp_snippet(client(HarnessId::Codex)),
             "[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\", \"--agent\", \"codex\"]"
         );
-        assert_eq!(parsed(McpClient::Cursor), mcp_servers("cursor"));
-        assert_eq!(parsed(McpClient::Pi), mcp_servers("pi"));
-        assert_eq!(parsed(McpClient::Gemini), mcp_servers("gemini"));
-        assert_eq!(parsed(McpClient::Kiro), mcp_servers("kiro"));
+        assert_eq!(parsed(client(HarnessId::Cursor)), mcp_servers("cursor"));
+        assert_eq!(parsed(client(HarnessId::Pi)), mcp_servers("pi"));
+        assert_eq!(parsed(client(HarnessId::Gemini)), mcp_servers("gemini"));
+        assert_eq!(parsed(client(HarnessId::Kiro)), mcp_servers("kiro"));
         assert_eq!(
-            parsed(McpClient::Copilot),
+            parsed(client(HarnessId::Copilot)),
             Some(serde_json::json!({ "mcpServers": { "kitling": {
                 "type": "local",
                 "command": "kitling",
@@ -548,7 +515,7 @@ mod tests {
             } } }))
         );
         assert_eq!(
-            parsed(McpClient::Cline),
+            parsed(client(HarnessId::Cline)),
             Some(serde_json::json!({ "mcpServers": { "kitling": {
                 "command": "kitling",
                 "args": ["mcp", "--agent", "cline"],
@@ -557,11 +524,11 @@ mod tests {
             } } }))
         );
         assert_eq!(
-            mcp_snippet(McpClient::Amp),
+            mcp_snippet(client(HarnessId::Amp)),
             "amp mcp add kitling -- kitling mcp --agent amp"
         );
         assert_eq!(
-            mcp_snippet(McpClient::OpenCode),
+            mcp_snippet(client(HarnessId::OpenCode)),
             "opencode mcp add kitling --global -- kitling mcp --agent opencode",
             "registered for every project, not just the current folder"
         );
@@ -570,39 +537,59 @@ mod tests {
     #[test]
     fn each_snippet_says_where_it_goes() {
         assert_eq!(
-            mcp_instruction(McpClient::ClaudeCode, None),
+            mcp_instruction(client(HarnessId::ClaudeCode), None),
             "Run this in Terminal:"
         );
         assert_eq!(
-            mcp_instruction(McpClient::OpenCode, None),
+            mcp_instruction(client(HarnessId::OpenCode), None),
             "Run this in Terminal:"
         );
         assert_eq!(
-            mcp_instruction(McpClient::Codex, None),
+            mcp_instruction(client(HarnessId::Codex), None),
             "Add this to ~/.codex/config.toml:"
         );
         assert_eq!(
-            mcp_instruction(McpClient::Cursor, None),
+            mcp_instruction(client(HarnessId::Cursor), None),
             "Add this to ~/.cursor/mcp.json:"
         );
         assert_eq!(
-            mcp_instruction(McpClient::Pi, None),
+            mcp_instruction(client(HarnessId::Pi), None),
             "Add this to ~/.pi/agent/mcp.json:"
         );
+        for (harness, path) in [
+            (HarnessId::Copilot, "~/.copilot/mcp-config.json"),
+            (
+                HarnessId::Cline,
+                "~/.cline/data/settings/cline_mcp_settings.json",
+            ),
+            (HarnessId::Kiro, "~/.kiro/settings/mcp.json"),
+            (HarnessId::Antigravity, "~/.gemini/config/mcp_config.json"),
+        ] {
+            assert_eq!(
+                mcp_instruction(client(harness), None),
+                format!("Add this to {path}:")
+            );
+        }
         assert_eq!(
-            mcp_instruction(McpClient::Gemini, None),
+            mcp_instruction(client(HarnessId::Gemini), None),
             "Add this to ~/.gemini/settings.json:"
         );
         assert_eq!(
-            mcp_instruction(McpClient::Amp, None),
+            mcp_instruction(client(HarnessId::Amp), None),
             "Run this in Terminal:"
         );
         assert_eq!(
-            mcp_connection_status(McpClient::Pi, McpConnection::NeedsExtension),
-            (PI_NEEDS_ADAPTER, Tone::Warning)
+            mcp_connection_status(client(HarnessId::Pi), McpConnection::NeedsExtension),
+            (
+                "Needs the pi-mcp-adapter extension: run pi install npm:pi-mcp-adapter, then restart Pi.".to_owned(),
+                Tone::Warning
+            )
         );
         assert_eq!(
-            mcp_instruction(McpClient::Cursor, Some(Path::new("/elsewhere/mcp.json"))),
+            mcp_instruction(
+                client(HarnessId::Cursor),
+                Some(Path::new("/elsewhere/mcp.json"))
+            ),
             "Add this to /elsewhere/mcp.json:"
         );
     }

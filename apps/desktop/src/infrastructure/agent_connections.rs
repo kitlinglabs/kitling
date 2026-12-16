@@ -7,6 +7,7 @@ use desktop_app::agent_setup::{
     McpConnection,
 };
 use domain::harness::HarnessId;
+use harnesses::spec::mcp_client::{self, McpClientSpec, McpSettingsFormat};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -291,106 +292,17 @@ fn applescript_escape(value: &str) -> String {
     value.replace('\\', r"\\").replace('"', "\\\"")
 }
 
+/// `client`'s `[mcp_client]` spec; every [`McpClient`] has one.
+fn client_spec(client: McpClient) -> Option<&'static McpClientSpec> {
+    harnesses::spec::spec(client.harness()).mcp_client.as_ref()
+}
+
 fn settings_path(client: McpClient) -> Option<PathBuf> {
-    if let Some(home) = harness_home_override() {
-        return Some(settings_path_in(client, &home));
-    }
-    settings_path_from(
-        client,
-        &harnesses::inventory::HarnessEnvironment::from_current_process(),
-    )
-}
-
-fn settings_path_from(
-    client: McpClient,
-    environment: &harnesses::inventory::HarnessEnvironment,
-) -> Option<PathBuf> {
-    let folder = |harness| {
-        environment
-            .configuration_root(harness)
-            .map(Path::to_path_buf)
-    };
-    match client {
-        // `.claude.json` sits beside `~/.claude`, or inside `CLAUDE_CONFIG_DIR` when set.
-        McpClient::ClaudeCode => if environment
-            .configuration_root_variable(HarnessId::ClaudeCode)
-            .is_some()
-        {
-            folder(HarnessId::ClaudeCode)
-        } else {
-            environment.home_dir().map(Path::to_path_buf)
-        }
-        .map(|directory| directory.join(".claude.json")),
-        McpClient::Codex => folder(HarnessId::Codex).map(|directory| directory.join("config.toml")),
-        McpClient::Cursor => folder(HarnessId::Cursor).map(|directory| directory.join("mcp.json")),
-        McpClient::OpenCode => {
-            folder(HarnessId::OpenCode).map(|directory| opencode_config_file(&directory))
-        }
-        McpClient::Pi => folder(HarnessId::Pi).map(|directory| directory.join("mcp.json")),
-        McpClient::Gemini => {
-            folder(HarnessId::Gemini).map(|directory| directory.join("settings.json"))
-        }
-        McpClient::Copilot => {
-            folder(HarnessId::Copilot).map(|directory| directory.join("mcp-config.json"))
-        }
-        McpClient::Cline => {
-            folder(HarnessId::Cline).map(|directory| cline_settings_file(&directory))
-        }
-        McpClient::Kiro => folder(HarnessId::Kiro).map(|directory| kiro_settings_file(&directory)),
-        McpClient::Amp => folder(HarnessId::Amp).map(|directory| amp_settings_file(&directory)),
-        McpClient::Antigravity => {
-            folder(HarnessId::Antigravity).map(|directory| directory.join("mcp_config.json"))
-        }
-    }
-}
-
-fn settings_path_in(client: McpClient, home: &Path) -> PathBuf {
-    match client {
-        McpClient::ClaudeCode => home.join(".claude.json"),
-        McpClient::Codex => home.join(".codex").join("config.toml"),
-        McpClient::Cursor => home.join(".cursor").join("mcp.json"),
-        McpClient::OpenCode => opencode_config_file(&home.join(".config").join("opencode")),
-        McpClient::Pi => home.join(".pi").join("agent").join("mcp.json"),
-        McpClient::Gemini => home.join(".gemini").join("settings.json"),
-        McpClient::Copilot => home.join(".copilot").join("mcp-config.json"),
-        McpClient::Cline => cline_settings_file(&home.join(".cline")),
-        McpClient::Kiro => kiro_settings_file(&home.join(".kiro")),
-        McpClient::Amp => amp_settings_file(&home.join(".config").join("amp")),
-        McpClient::Antigravity => home.join(".gemini").join("config").join("mcp_config.json"),
-    }
-}
-
-const OPENCODE_CONFIG_FILES: [&str; 3] = ["opencode.jsonc", "opencode.json", "config.json"];
-
-fn opencode_config_file(directory: &Path) -> PathBuf {
-    OPENCODE_CONFIG_FILES
-        .iter()
-        .map(|name| directory.join(name))
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| directory.join("opencode.json"))
-}
-
-/// Cline's CLI and its editor extensions share one file under `~/.cline`.
-fn cline_settings_file(directory: &Path) -> PathBuf {
-    directory
-        .join("data")
-        .join("settings")
-        .join("cline_mcp_settings.json")
-}
-
-/// Kiro's editor and `kiro-cli` share one file.
-fn kiro_settings_file(directory: &Path) -> PathBuf {
-    directory.join("settings").join("mcp.json")
-}
-
-/// Amp reads `settings.jsonc` or `settings.json`; a new one is `settings.json`.
-fn amp_settings_file(directory: &Path) -> PathBuf {
-    let commented = directory.join("settings.jsonc");
-    if commented.is_file() {
-        commented
-    } else {
-        directory.join("settings.json")
-    }
+    let environment = harness_home_override().map_or_else(
+        harnesses::inventory::HarnessEnvironment::from_current_process,
+        harnesses::inventory::HarnessEnvironment::for_home,
+    );
+    environment.mcp_settings_path(client.harness())
 }
 
 fn connection(client: McpClient) -> McpConnection {
@@ -398,26 +310,23 @@ fn connection(client: McpClient) -> McpConnection {
 }
 
 fn connection_at(client: McpClient, path: &Path) -> McpConnection {
-    if client == McpClient::Pi {
-        match pi_adapter_installed(path) {
+    let Some(spec) = client_spec(client) else {
+        return McpConnection::Unknown;
+    };
+    if let Some(extension) = &spec.extension {
+        match extension_installed(path, &extension.package) {
             Some(true) => {}
             Some(false) => return McpConnection::NeedsExtension,
             None => return McpConnection::Unknown,
         }
     }
     match std::fs::read_to_string(path) {
-        Ok(contents) => match client {
-            McpClient::ClaudeCode => claude_code_connection(&contents),
-            McpClient::Codex => codex_connection(&contents),
-            McpClient::Cursor
-            | McpClient::Pi
-            | McpClient::Gemini
-            | McpClient::Copilot
-            | McpClient::Cline
-            | McpClient::Kiro
-            | McpClient::Antigravity => mcp_servers_connection(&contents),
-            McpClient::OpenCode => opencode_connection(&contents),
-            McpClient::Amp => amp_connection(&contents),
+        Ok(contents) => match spec.settings.format {
+            McpSettingsFormat::ClaudeJson => claude_code_connection(&contents),
+            McpSettingsFormat::CodexToml => codex_connection(&contents),
+            McpSettingsFormat::McpServersJson => mcp_servers_connection(&contents),
+            McpSettingsFormat::OpencodeJson => opencode_connection(&contents),
+            McpSettingsFormat::AmpJsonc => amp_connection(&contents),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => McpConnection::NotConnected,
         Err(_) => McpConnection::Unknown,
@@ -463,21 +372,19 @@ fn codex_connection(contents: &str) -> McpConnection {
     }
 }
 
-const PI_MCP_ADAPTER: &str = "pi-mcp-adapter";
-
-/// Whether Pi's `settings.json`, beside its `mcp.json` at `mcp_json`, lists the
-/// `pi-mcp-adapter` package; `None` when the file cannot be read or parsed. No settings file
-/// means no packages.
-fn pi_adapter_installed(mcp_json: &Path) -> Option<bool> {
-    let settings = mcp_json.with_file_name("settings.json");
+/// Whether the `settings.json` beside the MCP settings file at `mcp_settings` lists the npm
+/// package `package` (Pi's convention); `None` when the file cannot be read or parsed. No
+/// settings file means no packages.
+fn extension_installed(mcp_settings: &Path, package: &str) -> Option<bool> {
+    let settings = mcp_settings.with_file_name("settings.json");
     match std::fs::read_to_string(settings) {
-        Ok(contents) => pi_settings_list_adapter(&contents),
+        Ok(contents) => settings_list_package(&contents, package),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
         Err(_) => None,
     }
 }
 
-fn pi_settings_list_adapter(contents: &str) -> Option<bool> {
+fn settings_list_package(contents: &str, wanted: &str) -> Option<bool> {
     let settings = serde_json::from_str::<serde_json::Value>(contents).ok()?;
     let Some(packages) = settings
         .get("packages")
@@ -491,9 +398,9 @@ fn pi_settings_list_adapter(contents: &str) -> Option<bool> {
             .or_else(|| package.get("source").and_then(serde_json::Value::as_str))
             .and_then(|source| source.strip_prefix("npm:"))
             .is_some_and(|name| {
-                name == PI_MCP_ADAPTER
+                name == wanted
                     || name
-                        .strip_prefix(PI_MCP_ADAPTER)
+                        .strip_prefix(wanted)
                         .is_some_and(|version| version.starts_with('@'))
             })
     }))
@@ -560,17 +467,13 @@ fn opencode_connection(contents: &str) -> McpConnection {
     }
 }
 
-const fn empty_settings(client: McpClient) -> &'static str {
-    match client {
-        McpClient::Codex => "",
-        McpClient::Cursor
-        | McpClient::Pi
-        | McpClient::Gemini
-        | McpClient::Copilot
-        | McpClient::Cline
-        | McpClient::Kiro
-        | McpClient::Antigravity => "{\n  \"mcpServers\": {}\n}\n",
-        McpClient::ClaudeCode | McpClient::OpenCode | McpClient::Amp => "{}\n",
+const fn empty_settings(format: McpSettingsFormat) -> &'static str {
+    match format {
+        McpSettingsFormat::CodexToml => "",
+        McpSettingsFormat::McpServersJson => "{\n  \"mcpServers\": {}\n}\n",
+        McpSettingsFormat::ClaudeJson
+        | McpSettingsFormat::OpencodeJson
+        | McpSettingsFormat::AmpJsonc => "{}\n",
     }
 }
 
@@ -579,123 +482,61 @@ fn settings_file_to_open(client: McpClient, access: Reach) -> std::io::Result<Op
         return Ok(None);
     }
     let path = settings_path(client).ok_or_else(|| std::io::Error::other("no home folder"))?;
-    if !path.exists() {
+    if !path.exists()
+        && let Some(spec) = client_spec(client)
+    {
         if let Some(directory) = path.parent() {
             std::fs::create_dir_all(directory)?;
         }
-        std::fs::write(&path, empty_settings(client))?;
+        std::fs::write(&path, empty_settings(spec.settings.format))?;
     }
     Ok(Some(path))
 }
 
-const CODEX_KITLING_TABLE: &str =
-    "[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\", \"--agent\", \"codex\"]\n";
-
 fn connect(client: McpClient, access: Reach) -> Result<(), McpConnectError> {
-    match client {
-        McpClient::ClaudeCode if !access.permits("running claude mcp add") => {
-            Err(McpConnectError::Sandboxed)
+    let spec = client_spec(client)
+        .ok_or_else(|| McpConnectError::Io(format!("Kitling can't connect {}", client.label())))?;
+    let harness = client.harness().wire_value();
+    if let Some((program, args)) = spec.connect_command(harness) {
+        if !access.permits(&format!("running {program} mcp add")) {
+            return Err(McpConnectError::Sandboxed);
         }
-        McpClient::OpenCode if !access.permits("running opencode mcp add") => {
-            Err(McpConnectError::Sandboxed)
+        // The harness's own command writes whichever config shape the installed version reads
+        // (and keeps the comments of JSONC settings); one already connected needs no run.
+        if connection(client) == McpConnection::Connected {
+            return Ok(());
         }
-        McpClient::Amp if !access.permits("running amp mcp add") => Err(McpConnectError::Sandboxed),
-        McpClient::ClaudeCode => run_mcp_add(
-            "claude",
-            &CLAUDE_HOME_LOCATIONS,
-            &[
-                "mcp",
-                "add",
-                "--scope",
-                "user",
-                MCP_SERVER_NAME,
-                "--",
-                CLI_NAME,
-                "mcp",
-                "--agent",
-                "claude-code",
-            ],
-        ),
-        // OpenCode's and Amp's own commands write whichever config shape the installed version
-        // reads, and keep the comments of Amp's JSONC settings.
-        McpClient::OpenCode | McpClient::Amp if connection(client) == McpConnection::Connected => {
-            Ok(())
-        }
-        McpClient::OpenCode => run_mcp_add(
-            "opencode",
-            &OPENCODE_HOME_LOCATIONS,
-            &[
-                "mcp",
-                "add",
-                MCP_SERVER_NAME,
-                "--global",
-                "--",
-                CLI_NAME,
-                "mcp",
-                "--agent",
-                "opencode",
-            ],
-        ),
-        McpClient::Amp => run_mcp_add(
-            "amp",
-            &AMP_HOME_LOCATIONS,
-            &[
-                "mcp",
-                "add",
-                MCP_SERVER_NAME,
-                "--",
-                CLI_NAME,
-                "mcp",
-                "--agent",
-                "amp",
-            ],
-        ),
-        McpClient::Codex => add_kitling_to_settings_file(&settings_file(client)?, |existing| {
-            Ok(codex_config_with_kitling(existing))
-        }),
-        McpClient::Cursor
-        | McpClient::Gemini
-        | McpClient::Copilot
-        | McpClient::Cline
-        | McpClient::Kiro
-        | McpClient::Antigravity => {
-            add_kitling_to_settings_file(&settings_file(client)?, |existing| {
-                mcp_servers_with_kitling(existing, kitling_server_entry(client))
-            })
-        }
-        McpClient::Pi => {
-            let path = settings_file(client)?;
-            if pi_adapter_installed(&path) != Some(true) {
-                return Err(McpConnectError::NeedsExtension(
-                    "Pi needs the pi-mcp-adapter extension first: run pi install npm:pi-mcp-adapter",
-                ));
-            }
-            add_kitling_to_settings_file(&path, |existing| {
-                mcp_servers_with_kitling(existing, kitling_server_entry(client))
-            })
-        }
+        let home_locations = spec
+            .connect
+            .as_ref()
+            .map_or(&[][..], |connect| &connect.home_locations);
+        return run_mcp_add(program, home_locations, &args);
     }
-}
-
-/// The `kitling` entry a tool's `mcpServers` gets: `kitling mcp --agent <harness>`, plus the
-/// fields the tool requires. Copilot CLI needs `tools`; Cline's documented entry states
-/// `disabled` and `autoApprove`.
-fn kitling_server_entry(client: McpClient) -> serde_json::Value {
-    let args = serde_json::json!(["mcp", "--agent", client.harness().wire_value()]);
-    match client {
-        McpClient::Copilot => serde_json::json!({
-            "type": "local",
-            "command": CLI_NAME,
-            "args": args,
-            "tools": ["*"],
+    let path = settings_file(client)?;
+    if let Some(extension) = &spec.extension
+        && extension_installed(&path, &extension.package) != Some(true)
+    {
+        return Err(McpConnectError::NeedsExtension(format!(
+            "{} needs the {} extension first: run {}",
+            client.label(),
+            extension.package,
+            extension.install
+        )));
+    }
+    match spec.settings.format {
+        McpSettingsFormat::CodexToml => add_kitling_to_settings_file(&path, |existing| {
+            Ok(codex_config_with_kitling(existing, harness))
         }),
-        McpClient::Cline => serde_json::json!({
-            "command": CLI_NAME,
-            "args": args,
-            "disabled": false,
-            "autoApprove": [],
+        McpSettingsFormat::McpServersJson => add_kitling_to_settings_file(&path, |existing| {
+            mcp_servers_with_kitling(existing, spec.server_entry(harness))
         }),
-        _ => serde_json::json!({ "command": CLI_NAME, "args": args }),
+        // Spec validation requires a connect command for the formats Kitling doesn't edit.
+        McpSettingsFormat::ClaudeJson
+        | McpSettingsFormat::OpencodeJson
+        | McpSettingsFormat::AmpJsonc => Err(McpConnectError::Io(format!(
+            "Kitling doesn't edit {}'s settings itself",
+            client.label()
+        ))),
     }
 }
 
@@ -703,18 +544,10 @@ fn settings_file(client: McpClient) -> Result<PathBuf, McpConnectError> {
     settings_path(client).ok_or_else(|| McpConnectError::Io("no home folder".to_owned()))
 }
 
-const CLAUDE_HOME_LOCATIONS: [&str; 2] = [".claude/local/claude", ".local/bin/claude"];
-const OPENCODE_HOME_LOCATIONS: [&str; 3] = [
-    ".opencode/bin/opencode",
-    ".local/bin/opencode",
-    ".bun/bin/opencode",
-];
-const AMP_HOME_LOCATIONS: [&str; 3] = [".amp/bin/amp", ".local/bin/amp", ".bun/bin/amp"];
-
 fn run_mcp_add(
-    program: &'static str,
-    home_locations: &[&str],
-    args: &[&str],
+    program: &str,
+    home_locations: &[String],
+    args: &[String],
 ) -> Result<(), McpConnectError> {
     let home = home_directory();
     let path_variable = std::env::var_os("PATH");
@@ -726,7 +559,7 @@ fn run_mcp_add(
     )
     .into_iter()
     .find(|candidate| candidate.is_file())
-    .ok_or(McpConnectError::CommandNotFound(program))?;
+    .ok_or_else(|| McpConnectError::CommandNotFound(program.to_owned()))?;
     let output = Command::new(&found)
         .args(args)
         .env("PATH", child_path(&found, path_variable.as_deref()))
@@ -750,7 +583,7 @@ fn run_mcp_add(
 
 fn command_candidates(
     program: &str,
-    home_locations: &[&str],
+    home_locations: &[String],
     home: Option<&Path>,
     path_variable: Option<&std::ffi::OsStr>,
 ) -> Vec<PathBuf> {
@@ -813,11 +646,12 @@ fn add_kitling_to_settings_file(
     Ok(())
 }
 
-fn codex_config_with_kitling(existing: &str) -> Option<String> {
+fn codex_config_with_kitling(existing: &str, harness: &str) -> Option<String> {
+    let table = mcp_client::codex_table(harness);
     let registered = codex_connection(existing) == McpConnection::Connected
         || existing
             .lines()
-            .any(|line| line.trim() == "[mcp_servers.kitling]");
+            .any(|line| Some(line.trim()) == table.lines().next());
     if registered {
         return None;
     }
@@ -828,7 +662,7 @@ fn codex_config_with_kitling(existing: &str) -> Option<String> {
     } else {
         "\n\n"
     };
-    Some(format!("{existing}{separator}{CODEX_KITLING_TABLE}"))
+    Some(format!("{existing}{separator}{table}"))
 }
 
 fn mcp_servers_with_kitling(
@@ -879,6 +713,28 @@ fn home_directory() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    fn of(harness: HarnessId) -> McpClient {
+        McpClient::for_harness(harness).unwrap_or_else(|| panic!("its spec has an mcp_client"))
+    }
+
+    fn settings_path_in(client: McpClient, home: &Path) -> PathBuf {
+        harnesses::inventory::HarnessEnvironment::for_home(home)
+            .mcp_settings_path(client.harness())
+            .unwrap_or_else(|| panic!("a home folder"))
+    }
+
+    fn kitling_server_entry(client: McpClient) -> serde_json::Value {
+        client_spec(client)
+            .unwrap_or_else(|| panic!("an MCP client"))
+            .server_entry(client.harness().wire_value())
+    }
+
+    fn home_locations(harness: HarnessId) -> &'static [String] {
+        client_spec(of(harness))
+            .and_then(|spec| spec.connect.as_ref())
+            .map_or(&[], |connect| &connect.home_locations)
+    }
+
     #[test]
     fn a_sandboxed_process_links_no_command_and_runs_no_program() {
         // Refused before the bundled copy or the link is looked at, and before `claude` is
@@ -887,7 +743,11 @@ mod tests {
             install_cli(Reach::Sandbox),
             Err(CliInstallError::Sandboxed)
         ));
-        for client in [McpClient::ClaudeCode, McpClient::OpenCode, McpClient::Amp] {
+        for client in [
+            of(HarnessId::ClaudeCode),
+            of(HarnessId::OpenCode),
+            of(HarnessId::Amp),
+        ] {
             assert!(matches!(
                 connect(client, Reach::Sandbox),
                 Err(McpConnectError::Sandboxed)
@@ -896,7 +756,7 @@ mod tests {
         // Opening the file would start an editor; creating it would write outside the
         // sandbox when the tool's folder variable points elsewhere.
         assert!(matches!(
-            settings_file_to_open(McpClient::Codex, Reach::Sandbox),
+            settings_file_to_open(of(HarnessId::Codex), Reach::Sandbox),
             Ok(None)
         ));
     }
@@ -953,7 +813,7 @@ mod tests {
 
     #[test]
     fn unit_tests_never_resolve_the_real_settings_files() {
-        for client in McpClient::ALL {
+        for client in McpClient::all() {
             assert_eq!(
                 settings_path(client).map(|path| path.starts_with(UNIT_TEST_HARNESS_HOME)),
                 Some(true)
@@ -969,7 +829,7 @@ mod tests {
             home.path().join(".pi/agent/settings.json"),
             r#"{"packages":["npm:pi-mcp-adapter"]}"#,
         )?;
-        for client in McpClient::ALL {
+        for client in McpClient::all() {
             assert_eq!(
                 connection_at(client, &settings_path_in(client, home.path())),
                 McpConnection::NotConnected
@@ -1024,7 +884,7 @@ mod tests {
             home.path().join(".config/amp/settings.json"),
             r#"{"amp.mcpServers":{"kitling":{"command":"kitling","args":["mcp"]}}}"#,
         )?;
-        for client in McpClient::ALL {
+        for client in McpClient::all() {
             assert_eq!(
                 connection_at(client, &settings_path_in(client, home.path())),
                 McpConnection::Connected
@@ -1071,20 +931,22 @@ mod tests {
 
     #[test]
     fn opencode_prefers_an_existing_jsonc_config_then_opencode_json() -> std::io::Result<()> {
-        let directory = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        let directory = home.path().join(".config/opencode");
+        std::fs::create_dir_all(&directory)?;
         assert_eq!(
-            opencode_config_file(directory.path()),
-            directory.path().join("opencode.json")
+            settings_path_in(of(HarnessId::OpenCode), home.path()),
+            directory.join("opencode.json")
         );
-        std::fs::write(directory.path().join("config.json"), "{}")?;
+        std::fs::write(directory.join("config.json"), "{}")?;
         assert_eq!(
-            opencode_config_file(directory.path()),
-            directory.path().join("config.json")
+            settings_path_in(of(HarnessId::OpenCode), home.path()),
+            directory.join("config.json")
         );
-        std::fs::write(directory.path().join("opencode.jsonc"), "{}")?;
+        std::fs::write(directory.join("opencode.jsonc"), "{}")?;
         assert_eq!(
-            opencode_config_file(directory.path()),
-            directory.path().join("opencode.jsonc")
+            settings_path_in(of(HarnessId::OpenCode), home.path()),
+            directory.join("opencode.jsonc")
         );
         Ok(())
     }
@@ -1092,9 +954,10 @@ mod tests {
     #[test]
     fn mcp_servers_with_kitling_keeps_other_servers_and_is_idempotent() {
         let existing = r#"{"mcpServers":{"context7":{"command":"npx"}},"other":1}"#;
-        let updated = mcp_servers_with_kitling(existing, kitling_server_entry(McpClient::Cursor))
-            .ok()
-            .flatten();
+        let updated =
+            mcp_servers_with_kitling(existing, kitling_server_entry(of(HarnessId::Cursor)))
+                .ok()
+                .flatten();
         let parsed = updated
             .as_deref()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
@@ -1111,12 +974,12 @@ mod tests {
         assert!(matches!(
             updated.as_deref().map(|existing| mcp_servers_with_kitling(
                 existing,
-                kitling_server_entry(McpClient::Cursor)
+                kitling_server_entry(of(HarnessId::Cursor))
             )),
             Some(Ok(None))
         ));
         assert_eq!(
-            mcp_servers_with_kitling("", kitling_server_entry(McpClient::Cursor))
+            mcp_servers_with_kitling("", kitling_server_entry(of(HarnessId::Cursor)))
                 .ok()
                 .flatten()
                 .as_deref()
@@ -1142,32 +1005,18 @@ mod tests {
     #[test]
     fn mcp_servers_with_kitling_refuses_a_file_it_cannot_read() -> std::io::Result<()> {
         let add = |existing: &str| {
-            mcp_servers_with_kitling(existing, kitling_server_entry(McpClient::Cursor))
+            mcp_servers_with_kitling(existing, kitling_server_entry(of(HarnessId::Cursor)))
         };
         assert_refused(&add("{broken"), NOT_PLAIN_JSON);
         assert_refused(&add("[]"), NOT_AN_OBJECT);
         assert_refused(&add(r#"{"mcpServers":[]}"#), NOT_AN_OBJECT);
 
         let home = tempfile::tempdir()?;
-        let path = settings_path_in(McpClient::Cursor, home.path());
+        let path = settings_path_in(of(HarnessId::Cursor), home.path());
         std::fs::create_dir_all(home.path().join(".cursor"))?;
         std::fs::write(&path, "{broken")?;
         assert_refused(&add_kitling_to_settings_file(&path, add), NOT_PLAIN_JSON);
         assert_eq!(std::fs::read_to_string(&path)?, "{broken");
-        Ok(())
-    }
-
-    #[test]
-    fn settings_paths_follow_the_harness_environment() -> std::io::Result<()> {
-        let home = tempfile::tempdir()?;
-        let environment = harnesses::inventory::HarnessEnvironment::for_home(home.path());
-        for client in McpClient::ALL {
-            assert_eq!(
-                settings_path_from(client, &environment),
-                Some(settings_path_in(client, home.path())),
-                "{client:?}"
-            );
-        }
         Ok(())
     }
 
@@ -1177,10 +1026,10 @@ mod tests {
     fn adding_kitling_writes_each_tools_entry_into_its_own_file() -> std::io::Result<()> {
         let home = tempfile::tempdir()?;
         for client in [
-            McpClient::Gemini,
-            McpClient::Copilot,
-            McpClient::Cline,
-            McpClient::Kiro,
+            of(HarnessId::Gemini),
+            of(HarnessId::Copilot),
+            of(HarnessId::Cline),
+            of(HarnessId::Kiro),
         ] {
             let path = settings_path_in(client, home.path());
             assert!(
@@ -1193,7 +1042,7 @@ mod tests {
             assert_eq!(connection_at(client, &path), McpConnection::Connected);
         }
         let copilot: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
-            settings_path_in(McpClient::Copilot, home.path()),
+            settings_path_in(of(HarnessId::Copilot), home.path()),
         )?)
         .map_err(std::io::Error::other)?;
         assert_eq!(
@@ -1212,10 +1061,11 @@ mod tests {
     #[test]
     fn adding_kitling_to_gemini_keeps_its_other_settings_in_order() {
         let existing = r#"{"theme":"Dracula","mcpServers":{"context7":{"command":"npx"}},"general":{"vimMode":true}}"#;
-        let updated = mcp_servers_with_kitling(existing, kitling_server_entry(McpClient::Gemini))
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        let updated =
+            mcp_servers_with_kitling(existing, kitling_server_entry(of(HarnessId::Gemini)))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
         let keys: Vec<String> =
             serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&updated)
                 .map_or_default(|settings| settings.keys().cloned().collect());
@@ -1225,7 +1075,7 @@ mod tests {
         assert_refused(
             &mcp_servers_with_kitling(
                 "{\n  // mine\n  \"theme\": \"Dracula\"\n}",
-                kitling_server_entry(McpClient::Gemini),
+                kitling_server_entry(of(HarnessId::Gemini)),
             ),
             NOT_PLAIN_JSON,
         );
@@ -1250,15 +1100,17 @@ mod tests {
 
     #[test]
     fn amp_prefers_an_existing_settings_jsonc() -> std::io::Result<()> {
-        let directory = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        let directory = home.path().join(".config/amp");
+        std::fs::create_dir_all(&directory)?;
         assert_eq!(
-            amp_settings_file(directory.path()),
-            directory.path().join("settings.json")
+            settings_path_in(of(HarnessId::Amp), home.path()),
+            directory.join("settings.json")
         );
-        std::fs::write(directory.path().join("settings.jsonc"), "{}")?;
+        std::fs::write(directory.join("settings.jsonc"), "{}")?;
         assert_eq!(
-            amp_settings_file(directory.path()),
-            directory.path().join("settings.jsonc")
+            settings_path_in(of(HarnessId::Amp), home.path()),
+            directory.join("settings.jsonc")
         );
         Ok(())
     }
@@ -1266,15 +1118,15 @@ mod tests {
     #[test]
     fn adding_kitling_to_cursor_creates_mcp_json() -> std::io::Result<()> {
         let home = tempfile::tempdir()?;
-        let path = settings_path_in(McpClient::Cursor, home.path());
+        let path = settings_path_in(of(HarnessId::Cursor), home.path());
         assert!(
             add_kitling_to_settings_file(&path, |existing| {
-                mcp_servers_with_kitling(existing, kitling_server_entry(McpClient::Cursor))
+                mcp_servers_with_kitling(existing, kitling_server_entry(of(HarnessId::Cursor)))
             })
             .is_ok()
         );
         assert_eq!(
-            connection_at(McpClient::Cursor, &path),
+            connection_at(of(HarnessId::Cursor), &path),
             McpConnection::Connected
         );
         Ok(())
@@ -1285,7 +1137,7 @@ mod tests {
         let path_variable = std::env::join_paths(["/first/bin"]).ok();
         let candidates = command_candidates(
             "opencode",
-            &OPENCODE_HOME_LOCATIONS,
+            home_locations(HarnessId::OpenCode),
             Some(Path::new("/home/me")),
             path_variable.as_deref(),
         );
@@ -1306,35 +1158,44 @@ mod tests {
     #[test]
     fn pi_settings_name_the_adapter_by_source() {
         assert_eq!(
-            pi_settings_list_adapter(r#"{"packages":["npm:pi-mcp-adapter"]}"#),
+            settings_list_package(r#"{"packages":["npm:pi-mcp-adapter"]}"#, "pi-mcp-adapter"),
             Some(true)
         );
         assert_eq!(
-            pi_settings_list_adapter(r#"{"packages":["npm:pi-mcp-adapter@7.0.1"]}"#),
+            settings_list_package(
+                r#"{"packages":["npm:pi-mcp-adapter@7.0.1"]}"#,
+                "pi-mcp-adapter"
+            ),
             Some(true)
         );
         assert_eq!(
-            pi_settings_list_adapter(r#"{"packages":[{"source":"npm:pi-mcp-adapter"}]}"#),
+            settings_list_package(
+                r#"{"packages":[{"source":"npm:pi-mcp-adapter"}]}"#,
+                "pi-mcp-adapter"
+            ),
             Some(true)
         );
         assert_eq!(
-            pi_settings_list_adapter(r#"{"packages":["npm:pi-mcp-adapter-fork"]}"#),
+            settings_list_package(
+                r#"{"packages":["npm:pi-mcp-adapter-fork"]}"#,
+                "pi-mcp-adapter"
+            ),
             Some(false)
         );
         assert_eq!(
-            pi_settings_list_adapter(r#"{"defaultModel":"x"}"#),
+            settings_list_package(r#"{"defaultModel":"x"}"#, "pi-mcp-adapter"),
             Some(false)
         );
-        assert_eq!(pi_settings_list_adapter("{broken"), None);
+        assert_eq!(settings_list_package("{broken", "pi-mcp-adapter"), None);
     }
 
     #[test]
     fn pi_connects_only_once_its_adapter_is_installed() -> std::io::Result<()> {
         let home = tempfile::tempdir()?;
         let agent = home.path().join(".pi/agent");
-        let path = settings_path_in(McpClient::Pi, home.path());
+        let path = settings_path_in(of(HarnessId::Pi), home.path());
         assert_eq!(
-            connection_at(McpClient::Pi, &path),
+            connection_at(of(HarnessId::Pi), &path),
             McpConnection::NeedsExtension
         );
 
@@ -1342,7 +1203,7 @@ mod tests {
         std::fs::write(agent.join("settings.json"), r#"{"packages":[]}"#)?;
         std::fs::write(&path, r#"{"mcpServers":{"context7":{"command":"npx"}}}"#)?;
         assert_eq!(
-            connection_at(McpClient::Pi, &path),
+            connection_at(of(HarnessId::Pi), &path),
             McpConnection::NeedsExtension
         );
 
@@ -1351,18 +1212,18 @@ mod tests {
             r#"{"packages":["npm:pi-mcp-adapter"]}"#,
         )?;
         assert_eq!(
-            connection_at(McpClient::Pi, &path),
+            connection_at(of(HarnessId::Pi), &path),
             McpConnection::NotConnected
         );
         assert!(
             add_kitling_to_settings_file(&path, |existing| mcp_servers_with_kitling(
                 existing,
-                kitling_server_entry(McpClient::Pi)
+                kitling_server_entry(of(HarnessId::Pi))
             ))
             .is_ok()
         );
         assert_eq!(
-            connection_at(McpClient::Pi, &path),
+            connection_at(of(HarnessId::Pi), &path),
             McpConnection::Connected
         );
         let servers = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path)?)
@@ -1470,14 +1331,14 @@ mod tests {
     #[test]
     fn codex_config_with_kitling_appends_to_an_empty_config() {
         assert_eq!(
-            codex_config_with_kitling("").as_deref(),
-            Some(CODEX_KITLING_TABLE)
+            codex_config_with_kitling("", "codex"),
+            Some(mcp_client::codex_table("codex"))
         );
     }
 
     #[test]
     fn codex_config_with_kitling_keeps_existing_content_without_a_trailing_newline() {
-        let updated = codex_config_with_kitling("model = \"o3\"");
+        let updated = codex_config_with_kitling("model = \"o3\"", "codex");
         assert_eq!(
             updated.as_deref(),
             Some(
@@ -1489,7 +1350,7 @@ mod tests {
             Some(McpConnection::Connected)
         );
         assert_eq!(
-            codex_config_with_kitling("model = \"o3\"\n").as_deref(),
+            codex_config_with_kitling("model = \"o3\"\n", "codex").as_deref(),
             Some(
                 "model = \"o3\"\n\n[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\", \"--agent\", \"codex\"]\n"
             )
@@ -1498,10 +1359,14 @@ mod tests {
 
     #[test]
     fn codex_config_with_kitling_is_idempotent() {
-        let once = codex_config_with_kitling("[mcp_servers.other]\ncommand = \"x\"\n");
-        assert_eq!(once.as_deref().map(codex_config_with_kitling), Some(None));
+        let once = codex_config_with_kitling("[mcp_servers.other]\ncommand = \"x\"\n", "codex");
         assert_eq!(
-            codex_config_with_kitling("[mcp_servers.kitling]\ncommand = \"elsewhere\"\n"),
+            once.as_deref()
+                .map(|config| codex_config_with_kitling(config, "codex")),
+            Some(None)
+        );
+        assert_eq!(
+            codex_config_with_kitling("[mcp_servers.kitling]\ncommand = \"elsewhere\"\n", "codex"),
             None
         );
     }
@@ -1510,16 +1375,24 @@ mod tests {
     fn adding_kitling_to_codex_creates_the_config_and_leaves_it_alone_after() -> std::io::Result<()>
     {
         let home = tempfile::tempdir()?;
-        let path = settings_path_in(McpClient::Codex, home.path());
+        let path = settings_path_in(of(HarnessId::Codex), home.path());
         let add = || {
-            add_kitling_to_settings_file(&path, |existing| Ok(codex_config_with_kitling(existing)))
+            add_kitling_to_settings_file(&path, |existing| {
+                Ok(codex_config_with_kitling(existing, "codex"))
+            })
         };
         assert!(add().is_ok());
-        assert_eq!(std::fs::read_to_string(&path)?, CODEX_KITLING_TABLE);
-        assert!(add().is_ok());
-        assert_eq!(std::fs::read_to_string(&path)?, CODEX_KITLING_TABLE);
         assert_eq!(
-            connection_at(McpClient::Codex, &path),
+            std::fs::read_to_string(&path)?,
+            mcp_client::codex_table("codex")
+        );
+        assert!(add().is_ok());
+        assert_eq!(
+            std::fs::read_to_string(&path)?,
+            mcp_client::codex_table("codex")
+        );
+        assert_eq!(
+            connection_at(of(HarnessId::Codex), &path),
             McpConnection::Connected
         );
         Ok(())
@@ -1529,7 +1402,12 @@ mod tests {
     fn claude_is_looked_for_on_the_path_then_in_install_locations() {
         let path_variable = std::env::join_paths(["/first/bin", "/second/bin"]).ok();
         let claude = |home: Option<&Path>, path_variable: Option<&std::ffi::OsStr>| {
-            command_candidates("claude", &CLAUDE_HOME_LOCATIONS, home, path_variable)
+            command_candidates(
+                "claude",
+                home_locations(HarnessId::ClaudeCode),
+                home,
+                path_variable,
+            )
         };
         let candidates = claude(Some(Path::new("/home/me")), path_variable.as_deref());
         let expected: Vec<PathBuf> = [

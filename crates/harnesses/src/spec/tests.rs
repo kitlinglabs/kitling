@@ -1149,3 +1149,80 @@ fn a_link_owner_must_name_another_real_harness() {
     let valid = format!("{MINIMAL}\n[delivery]\nlink_owners = [\"claude-code\"]\n");
     assert!(HarnessSpec::from_toml(&valid, "test").is_ok());
 }
+
+/// An `[mcp_client]` section's mistakes are refused when the spec loads, before Settings ›
+/// Agents could write a settings file Kitling can't read back or run a command it can't fill.
+#[test]
+fn validation_refuses_an_mcp_client_kitling_cannot_set_up() {
+    let with = |section: &str| format!("{MINIMAL}\n[mcp_client]\n{section}\n");
+    let accepted = HarnessSpec::from_toml(
+        &with(r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }"#),
+        "test",
+    );
+    assert!(
+        matches!(&accepted, Ok(spec) if spec.mcp_client.is_some()),
+        "{accepted:?}"
+    );
+    for (section, refusal) in [
+        (
+            r#"settings = { files = [], format = "mcp-servers-json" }"#,
+            "must name at least one file",
+        ),
+        (
+            r#"settings = { files = ["../mcp.json"], format = "mcp-servers-json" }"#,
+            "..",
+        ),
+        (
+            r#"settings = { files = ["config.toml"], format = "codex-toml" }
+entry = { tools = ["*"] }"#,
+            "mcp_client.entry",
+        ),
+        (
+            r#"settings = { files = ["opencode.json"], format = "opencode-json" }"#,
+            "mcp_client.connect is required",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+connect = { program = "example", args = ["mcp", "add", "{name}"] }"#,
+            "unknown placeholder {name}",
+        ),
+        (
+            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+prompt_command = "/kitling""#,
+            "must contain the {prompt}",
+        ),
+    ] {
+        let error = invalid(&with(section));
+        assert!(error.contains(refusal), "{section}: {error}");
+    }
+}
+
+/// The snippet a person pastes carries the same entry Kitling writes, so either way the server
+/// starts as that harness with the fields the harness requires.
+#[test]
+fn an_mcp_setup_snippet_is_the_entry_kitling_writes() {
+    let spec = HarnessSpec::from_toml(
+        &format!(
+            "{MINIMAL}\n[mcp_client]\nsettings = {{ files = [\"mcp.json\"], format = \"mcp-servers-json\" }}\nentry = {{ type = \"local\", tools = [\"*\"] }}\n"
+        ),
+        "test",
+    )
+    .unwrap_or_else(|error| panic!("spec: {error}"));
+    let client = spec
+        .mcp_client
+        .as_ref()
+        .unwrap_or_else(|| panic!("an mcp_client"));
+    let entry = serde_json::json!({
+        "command": "kitling",
+        "args": ["mcp", "--agent", "example"],
+        "type": "local",
+        "tools": ["*"],
+    });
+    assert_eq!(client.server_entry("example"), entry);
+    let pasted: serde_json::Value = serde_json::from_str(&client.setup_snippet("example"))
+        .unwrap_or_else(|error| panic!("snippet JSON: {error}"));
+    assert_eq!(
+        pasted,
+        serde_json::json!({ "mcpServers": { "kitling": entry } })
+    );
+}

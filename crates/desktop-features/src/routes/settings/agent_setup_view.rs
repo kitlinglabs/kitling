@@ -35,7 +35,8 @@ const HIDE_SETUP_COMMAND: &str = "Hide setup command";
 
 pub(crate) struct AgentSetupView {
     actions: AgentActions,
-    client: McpClient,
+    /// The harness whose setup shows; `None` only when no harness offers MCP setup.
+    client: Option<McpClient>,
     page: SettingsPage,
     stale: bool,
     setup_command_open: bool,
@@ -58,7 +59,7 @@ impl AgentSetupView {
         })];
         Self {
             actions: AgentActions::default(),
-            client: McpClient::ClaudeCode,
+            client: McpClient::first(),
             page,
             stale: true,
             setup_command_open: false,
@@ -84,8 +85,8 @@ impl AgentSetupView {
     }
 
     fn select_client(&mut self, client: McpClient, cx: &mut Context<Self>) {
-        if self.client != client {
-            self.client = client;
+        if self.client != Some(client) {
+            self.client = Some(client);
             cx.notify();
         }
     }
@@ -120,14 +121,14 @@ impl AgentSetupView {
             // Every harness that can connect does not fit one row.
             .flex_wrap()
             .gap_1()
-            .children(McpClient::ALL.map(|client| {
+            .children(McpClient::all().into_iter().map(|client| {
                 let select = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.select_client(client, cx);
                 });
                 choice(
-                    ("mcp-client-option", client.index()),
+                    crate::features::agent_facts::client_element_id("mcp-client-option", client),
                     client.label(),
-                    client == self.client,
+                    Some(client) == self.client,
                     false,
                     cx,
                 )
@@ -192,10 +193,10 @@ impl AgentSetupView {
 
     fn render_connect_button(
         &self,
+        client: McpClient,
         connection: Option<McpConnection>,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
-        let client = self.client;
         let cli_ready = self
             .actions
             .cli()
@@ -211,14 +212,13 @@ impl AgentSetupView {
         .map(gpui_component::Sizable::small)
     }
 
-    fn render_mcp_settings(&self, cx: &Context<Self>) -> impl IntoElement {
-        let client = self.client;
+    fn render_mcp_settings(&self, client: McpClient, cx: &Context<Self>) -> impl IntoElement {
         let facts = self.actions.facts();
         let connection = facts.map(|facts| facts.connection(client));
         let status = Self::render_connection_status(client, connection, cx);
         let cli = self.actions.cli();
         let cli_missing = cli.and_then(agents_settings::cli_missing_note);
-        let connect = self.render_connect_button(connection, cx);
+        let connect = self.render_connect_button(client, connection, cx);
         let connect_error = self.actions.connect_error(client);
         let steps = agents_settings::shows_connection_steps(cli);
         // A connected harness needs no setup: the command stays behind a closed disclosure.
@@ -325,7 +325,10 @@ impl Render for AgentSetupView {
             .when(cli_included, |this| {
                 this.child(self.render_cli_settings(cx))
             })
-            .child(self.render_mcp_settings(cx))
+            .children(
+                self.client
+                    .map(|client| self.render_mcp_settings(client, cx)),
+            )
     }
 }
 
