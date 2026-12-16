@@ -276,6 +276,12 @@ impl HarnessSpec {
                 ])
                 .flatten()
                 .chain(&plugins.project_settings)
+                .chain(
+                    plugins
+                        .catalog
+                        .iter()
+                        .flat_map(|catalog| [&catalog.folder, &catalog.file]),
+                )
             {
                 self.safe(path, false)?;
             }
@@ -314,6 +320,9 @@ impl HarnessSpec {
         }
         if let Some(headless) = &self.headless {
             headless.validate(&self.id)?;
+        }
+        if let Some(unread) = &self.unread_plugins {
+            self.safe(&unread.path, false)?;
         }
         if let Some(client) = &self.mcp_client {
             self.mcp_client(client)?;

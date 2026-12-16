@@ -8,6 +8,9 @@ name = "Cline"
 install_url = "https://docs.cline.bot/getting-started/installing-cline"
 skills_only = true
 kinds = ["skill"]
+# `cline plugin install` keeps each plugin in plugins/_installed/<kind>/<slug>-<hash>/, which
+# Kitling only counts (checked 2026-12-07 with Cline 3.0.76).
+unread_plugins = { path = "plugins/_installed", count = "folders-of-folders" }
 skill_command = "/{slug}"
 
 [roots.config]

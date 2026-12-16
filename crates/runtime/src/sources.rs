@@ -67,7 +67,7 @@ use engine::upstream::{
 };
 use harnesses::bundle_entries::SkippedEntry;
 use harnesses::marketplace::CatalogError;
-use harnesses::marketplace::catalog::{CATALOG_FILES, catalog_harness, parse_catalog_for};
+use harnesses::marketplace::catalog::{CatalogFile, catalog_files, parse_catalog_for};
 use harnesses::marketplace::plugin::{
     HARNESS_PLUGIN_MANIFESTS, PluginContents, member_files, plugin_contents,
 };
@@ -248,12 +248,16 @@ pub(crate) fn read_upstream(
 fn is_marketplace(snapshot: &UpstreamSnapshot) -> bool {
     snapshot.files.iter().any(|file| {
         HARNESS_PLUGIN_MANIFESTS.contains(&file.path.as_str())
-            || CATALOG_FILES.iter().any(|(folder, name)| {
-                file.path
-                    .strip_prefix(folder)
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    == Some(name)
-            })
+            || catalog_files().into_iter().any(
+                |CatalogFile {
+                     folder, file: name, ..
+                 }| {
+                    file.path
+                        .strip_prefix(folder)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        == Some(name)
+                },
+            )
     })
 }
 
@@ -418,7 +422,12 @@ fn find_catalog(
     source: &ProposedSource,
     caller: Caller<'_>,
 ) -> Result<Option<(CommitId, Vec<u8>, HarnessId)>, SourceError> {
-    for (name, file) in CATALOG_FILES {
+    for CatalogFile {
+        folder: name,
+        file,
+        harness,
+    } in catalog_files()
+    {
         let folder = ProposedSource {
             path: Some(catalog_folder(source, name)?),
             ..source.clone()
@@ -431,11 +440,7 @@ fn find_catalog(
                     .into_iter()
                     .find(|entry| entry.path == file)
                 {
-                    return Ok(Some((
-                        fetched.snapshot.commit,
-                        found.content,
-                        catalog_harness(name),
-                    )));
+                    return Ok(Some((fetched.snapshot.commit, found.content, harness)));
                 }
             }
             Err(GitError::PathNotFound { .. }) => {}
@@ -473,7 +478,12 @@ pub fn read_followed_marketplace(
     if location.url != catalog.url {
         return Err(SourceError::Unsupported);
     }
-    for (folder, file) in CATALOG_FILES {
+    for CatalogFile {
+        folder,
+        file,
+        harness,
+    } in catalog_files()
+    {
         let path = catalog_folder(catalog, folder)?;
         match git.read_cached(&catalog.url, Some(&path), &pin.commit, caller) {
             Ok(read) => {
@@ -487,11 +497,11 @@ pub fn read_followed_marketplace(
                         catalog: parse_catalog_for(
                             &found.content,
                             &catalog.url.identity(),
-                            catalog_harness(folder),
+                            harness,
                         )?,
                         source: catalog.clone(),
                         commit: pin.commit.clone(),
-                        harness: catalog_harness(folder),
+                        harness,
                         anonymous: caller.anonymous,
                     });
                 }

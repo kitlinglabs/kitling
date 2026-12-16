@@ -6,6 +6,9 @@ id = "pi"
 name = "Pi"
 install_url = "https://pi.dev/docs/latest/quickstart"
 kinds = ["skill", "command", "instruction"]
+# `pi install` lists each package in `packages` of settings.json; a package may add skills,
+# which Kitling only counts (checked 2026-12-07 with Pi 0.78.1).
+unread_plugins = { path = "settings.json", count = "settings-packages" }
 skill_command = "/skill:{slug}"
 
 [roots.config]

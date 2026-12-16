@@ -142,6 +142,9 @@ pub struct HarnessSpec {
     /// `None`: the harness can't be evaluated.
     #[serde(default)]
     pub headless: Option<HeadlessSpec>,
+    /// Plugins Kitling only counts. `None`: every plugin the harness has is read, or it has none.
+    #[serde(default)]
+    pub unread_plugins: Option<UnreadPluginsSpec>,
     /// How Settings › Agents connects the harness to `kitling mcp`.
     /// `None`: Kitling shows no MCP setup for it.
     #[serde(default)]
@@ -732,6 +735,45 @@ pub struct PluginsSpec {
     /// to bring them into the Library.
     #[serde(default)]
     pub bundled_marketplaces: Vec<String>,
+    /// The marketplace catalog a repository publishes in this harness's format. `None`: the
+    /// harness reads no catalog of its own.
+    #[serde(default)]
+    pub catalog: Option<CatalogSpec>,
+}
+
+/// Where a repository keeps a marketplace catalog in one harness's format, relative to the
+/// repository root.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogSpec {
+    pub folder: String,
+    pub file: String,
+    /// A bare plugin name in the catalog is a folder of the repository (under
+    /// `metadata.pluginRoot` when it names one), as Cursor reads it.
+    #[serde(default)]
+    pub bare_names_at_root: bool,
+}
+
+/// Plugins a harness installs whose skills Kitling can't read yet, only counted so Settings ›
+/// Harnesses can say so.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UnreadPluginsSpec {
+    /// Where they are recorded, under the `config` root.
+    pub path: String,
+    pub count: UnreadPluginsCount,
+}
+
+/// How the plugins at an [`UnreadPluginsSpec`]'s path are counted.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnreadPluginsCount {
+    /// Each entry of the `packages` list of a JSON settings file.
+    SettingsPackages,
+    /// Each folder in the folder.
+    Folders,
+    /// Each folder in each folder of the folder (plugins grouped by kind).
+    FoldersOfFolders,
 }
 
 /// Where a harness reads machine-wide managed settings.

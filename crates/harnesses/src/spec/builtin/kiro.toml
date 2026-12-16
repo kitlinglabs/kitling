@@ -6,6 +6,9 @@ name = "Kiro"
 install_url = "https://kiro.dev/downloads/"
 skills_only = true
 kinds = ["skill"]
+# `kiro-cli powers install` keeps each power in powers/installed/<name>/, which Kitling only
+# counts (checked 2026-12-07 with Kiro 3.8.2).
+unread_plugins = { path = "powers/installed", count = "folders" }
 skill_command = "/{slug}"
 
 [roots.config]

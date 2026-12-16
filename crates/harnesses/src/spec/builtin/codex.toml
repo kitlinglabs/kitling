@@ -130,6 +130,7 @@ cache = "plugins/cache"
 kinds = ["skill"]
 user_settings = "config.toml"
 project_settings = [".codex/config.toml"]
+catalog = { folder = ".agents/plugins", file = "marketplace.json" }
 # Codex ships and updates its own bundled/runtime marketplaces as local folders; Kitling still
 # reads their skills so it doesn't duplicate them, but never brings them into the Library.
 bundled_marketplaces = ["openai-bundled", "openai-primary-runtime"]
