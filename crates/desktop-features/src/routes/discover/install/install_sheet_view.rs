@@ -425,15 +425,7 @@ impl InstallSheetView {
         let projects = self
             .controller
             .upgrade()
-            .and_then(|controller| {
-                controller
-                    .read(cx)
-                    .library_route()
-                    .read(cx)
-                    .model()
-                    .library_status_read_model
-                    .clone()
-            })
+            .and_then(|controller| controller.read(cx).library_status(cx))
             .map_or_default(|status| {
                 status
                     .projects

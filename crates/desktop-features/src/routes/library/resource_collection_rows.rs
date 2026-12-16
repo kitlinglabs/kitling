@@ -14,8 +14,8 @@ use crate::routes::library::library_presenters::{
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::project_page_header::ProjectKinds;
 use crate::routes::library::request_presenters::WANTS_MORE_TOOLS;
-use crate::routes::library::share_sheet::{SHARE, SharedSkill};
 use crate::routes::library::tag_presenters::TAG;
+use crate::routes::resources::publish::share_sheet::{SHARE, SharedSkill};
 use crate::routes::resources::resource_presenters::{
     COPY_INVOCATION, OFF, SHOW_IN_FINDER, current_plugin_name, resource_invocation_command,
     resource_row_local_path, turn_off_label,

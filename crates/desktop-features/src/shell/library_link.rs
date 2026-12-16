@@ -2,6 +2,7 @@
 //! window's sheets. A flow holds a [`LibraryLink`] instead of the session, so it
 //! owns its own state and never reaches into the session's.
 
+use crate::routes::library::library_route::LibraryRoute;
 use crate::shell::sheet_dialogs::{Sheet, SheetDialogs};
 use desktop_app::library_queries::{CachedQuery, LibraryQueryKey};
 use desktop_app::library_session::LibrarySession;
@@ -10,7 +11,8 @@ use desktop_app::supervisor::sources::GitService;
 use desktop_app::supervisor::{ApplicationSupervisor, LibraryRequestHandle, LibrarySubscription};
 use engine::contexts::ContextMutation;
 use engine::ids::LibraryId;
-use gpui::{App, Entity};
+use engine::read_models::{LibraryStatusReadModel, ProjectSummary};
+use gpui::{App, Context, Entity, SharedString, Subscription, Window};
 use std::sync::Arc;
 
 /// A flow's view of the window's Library session, read when the flow acts.
@@ -18,17 +20,76 @@ use std::sync::Arc;
 pub(crate) struct LibraryLink {
     session: Entity<LibrarySession>,
     sheet_dialogs: Entity<SheetDialogs>,
+    library_route: Entity<LibraryRoute>,
 }
 
 impl LibraryLink {
     pub(crate) const fn new(
         session: Entity<LibrarySession>,
         sheet_dialogs: Entity<SheetDialogs>,
+        library_route: Entity<LibraryRoute>,
     ) -> Self {
         Self {
             session,
             sheet_dialogs,
+            library_route,
         }
+    }
+
+    /// The Library's status as last read: its Projects and what each holds.
+    pub(crate) fn library_status(&self, cx: &App) -> Option<Arc<LibraryStatusReadModel>> {
+        self.library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .clone()
+    }
+
+    /// Shows the Library's status a finished mutation answered with.
+    pub(crate) fn accept_status(
+        &self,
+        status: impl Into<Arc<LibraryStatusReadModel>>,
+        cx: &mut App,
+    ) {
+        LibraryRoute::mutate(&self.library_route, cx, |route| route.accept_status(status));
+    }
+
+    /// The Project selected in the Library, when one is.
+    pub(crate) fn selected_project_id(&self, cx: &App) -> Option<String> {
+        self.library_route
+            .read(cx)
+            .model()
+            .workspace_selection
+            .project_id()
+            .map(ToOwned::to_owned)
+    }
+
+    /// The selected Project's summary, when one is selected and the status lists it.
+    pub(crate) fn selected_project<'a>(&self, cx: &'a App) -> Option<&'a ProjectSummary> {
+        let model = self.library_route.read(cx).model();
+        crate::shell::project_menu::selected_project_summary(
+            &model.workspace_selection,
+            model.library_status_read_model.as_deref(),
+        )
+    }
+
+    /// Calls `changed` whenever the Library's selection or status may have changed.
+    pub(crate) fn observe_library<T: 'static>(
+        &self,
+        cx: &mut Context<T>,
+        mut changed: impl FnMut(&mut T, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.observe(&self.library_route, move |this, _, cx| changed(this, cx))
+    }
+
+    /// Shows a delivery error, with a way to report it.
+    pub(crate) fn show_delivery_error(
+        &self,
+        message: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        crate::shell::problem_toast::show_delivery_error(message, &self.library_route, window, cx);
     }
 
     /// The open Library; `None` while none is open.

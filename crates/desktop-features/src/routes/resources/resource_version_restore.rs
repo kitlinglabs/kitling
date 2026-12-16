@@ -5,8 +5,9 @@
 //! offers Undo. The details' Resume updates and Use update run here too, and Undo on a change
 //! an agent or a source's update made.
 
+use crate::presenters::CHANGED_SINCE;
 use crate::presenters::submission_error_message;
-use crate::routes::library::library_changes::{CHANGED_SINCE, UndoChange};
+use crate::routes::library::library_changes::UndoChange;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resource_editor::drafts::clear_resource_draft;

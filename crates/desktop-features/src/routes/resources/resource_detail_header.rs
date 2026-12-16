@@ -33,7 +33,7 @@ use gpui_component::{
 /// The status beside a detail that is being read again.
 const UPDATING: &str = "Updating";
 
-use crate::routes::library::share_sheet::SHARE;
+use crate::routes::resources::publish::share_sheet::SHARE;
 /// More actions → the Skill's eval sheet on the Evals page, as its toolbar there names it.
 pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";

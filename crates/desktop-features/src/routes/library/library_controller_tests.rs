@@ -1,7 +1,7 @@
 //! Tests for the Library session controller.
 
 use crate::routes::discover::sources::source_folder::{FolderPhase, SourceTarget};
-use crate::routes::library::share_sheet::{ShareStep, SharedSkill};
+use crate::routes::resources::publish::share_sheet::{ShareStep, SharedSkill};
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
 use engine::insights::activity::ActivityWindow;

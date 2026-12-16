@@ -33,6 +33,7 @@ use crate::support::fs::repo_root;
 pub const ALLOWLIST: &str = "xtask/arch-allowlist.toml";
 
 const DESKTOP_SRC: &str = "apps/desktop/src";
+const FEATURES_SRC: &str = "crates/desktop-features/src";
 
 /// `cargo xtask arch` options.
 #[derive(Debug, Default, clap::Args)]
@@ -99,6 +100,8 @@ enum Gpui {
 
 struct LayerRule {
     name: &'static str,
+    /// The source folder, from the repository root, that `files` are relative to.
+    root: &'static str,
     files: &'static [&'static str],
     /// Files it never covers, such as the composition root.
     exempt: &'static [&'static str],
@@ -108,13 +111,26 @@ struct LayerRule {
     tests: bool,
 }
 
-const LAYER_RULES: &[LayerRule] = &[LayerRule {
-    name: "infrastructure-to-presentation",
-    files: &["infrastructure/"],
-    exempt: &[],
-    forbidden: &["crate::presentation", "desktop_features"],
-    tests: true,
-}];
+const LAYER_RULES: &[LayerRule] = &[
+    LayerRule {
+        name: "infrastructure-to-presentation",
+        root: DESKTOP_SRC,
+        files: &["infrastructure/"],
+        exempt: &[],
+        forbidden: &["crate::presentation", "desktop_features"],
+        tests: true,
+    },
+    // Discover is its own bounded context: it reads the open Library through
+    // `shell::library_link`, never through the Library route's modules.
+    LayerRule {
+        name: "discover-to-library",
+        root: FEATURES_SRC,
+        files: &["routes/discover/"],
+        exempt: &[],
+        forbidden: &["crate::routes::library"],
+        tests: false,
+    },
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Key {
@@ -139,7 +155,7 @@ struct Entry {
 pub fn run(options: &Options) -> Result<()> {
     let root = repo_root()?;
     let mut found = crate_violations(&cargo_metadata(&root)?)?;
-    found.extend(desktop_violations(&root.join(DESKTOP_SRC))?);
+    found.extend(layer_violations(&root)?);
     found.extend(harness_naming(&root)?);
     let allowlist_path = root.join(ALLOWLIST);
     let allowed = load_allowlist(&allowlist_path)?;
@@ -404,35 +420,35 @@ fn named(code: &str, path: &str) -> usize {
         .count()
 }
 
-fn desktop_violations(src: &Path) -> Result<BTreeMap<Key, usize>> {
-    let mut files = Vec::new();
-    collect_rust_files(src, &mut files)?;
-    files.sort();
+/// Every [`LAYER_RULES`] violation under the repository at `repo`.
+fn layer_violations(repo: &Path) -> Result<BTreeMap<Key, usize>> {
     let mut found = BTreeMap::new();
-    for path in files {
-        let relative = path
-            .strip_prefix(src)
-            .context("source file outside the source directory")?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let rules: Vec<&LayerRule> = LAYER_RULES
-            .iter()
-            .filter(|rule| covers(rule, &relative))
-            .collect();
-        if rules.is_empty() {
+    for rule in LAYER_RULES {
+        let src = repo.join(rule.root);
+        if !src.is_dir() {
             continue;
         }
-        let text = fs::read_to_string(&path)
-            .with_context(|| format!("could not read {}", path.display()))?;
-        let code = strip_comments(&text);
-        let test_file = is_test_file(&relative);
-        let production = strip_test_modules(&code);
-        for rule in rules {
-            if test_file && !rule.tests {
+        let mut files = Vec::new();
+        collect_rust_files(&src, &mut files)?;
+        files.sort();
+        for path in files {
+            let relative = path
+                .strip_prefix(&src)
+                .context("source file outside the source directory")?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !covers(rule, &relative) || (is_test_file(&relative) && !rule.tests) {
                 continue;
             }
-            let source = if rule.tests { &code } else { &production };
-            for referenced in paths(source) {
+            let text = fs::read_to_string(&path)
+                .with_context(|| format!("could not read {}", path.display()))?;
+            let code = strip_comments(&text);
+            let source = if rule.tests {
+                code
+            } else {
+                strip_test_modules(&code)
+            };
+            for referenced in paths(&source) {
                 if let Some(target) = rule
                     .forbidden
                     .iter()
@@ -440,7 +456,7 @@ fn desktop_violations(src: &Path) -> Result<BTreeMap<Key, usize>> {
                 {
                     let key = Key {
                         rule: rule.name.to_owned(),
-                        file: format!("{DESKTOP_SRC}/{relative}"),
+                        file: format!("{}/{relative}", rule.root),
                         target: (*target).to_owned(),
                     };
                     *found.entry(key).or_insert(0) += 1;
@@ -699,8 +715,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        HARNESS_NAMING_RULE, HARNESS_NAMING_TARGET, Key, compare, crate_violations,
-        desktop_violations, harness_naming, paths, pruned, strip_comments, strip_test_modules,
+        HARNESS_NAMING_RULE, HARNESS_NAMING_TARGET, Key, compare, crate_violations, harness_naming,
+        layer_violations, paths, pruned, strip_comments, strip_test_modules,
     };
 
     #[test]
@@ -776,13 +792,13 @@ mod tests {
     #[test]
     fn a_planted_presentation_import_in_infrastructure_fails() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
-        let infrastructure = temp.path().join("infrastructure");
+        let infrastructure = temp.path().join("apps/desktop/src/infrastructure");
         std::fs::create_dir_all(&infrastructure)?;
         std::fs::write(
             infrastructure.join("session.rs"),
             "use crate::presentation::shell::navigation::Route;\nuse desktop_app::x;\n",
         )?;
-        let found = desktop_violations(temp.path())?;
+        let found = layer_violations(temp.path())?;
         let key = Key {
             rule: "infrastructure-to-presentation".to_owned(),
             file: "apps/desktop/src/infrastructure/session.rs".to_owned(),
@@ -794,6 +810,34 @@ mod tests {
         let report = compare(&BTreeMap::new(), &BTreeMap::from([(key.clone(), 1)]));
         assert_eq!(report.stale.len(), 1);
         assert!(pruned(&BTreeMap::new(), &BTreeMap::from([(key, 1)])).is_empty());
+        Ok(())
+    }
+
+    /// Discover's production code may not name the Library route's modules; its tests may set
+    /// up a Library session.
+    #[test]
+    fn discover_may_not_import_the_library_route_outside_tests() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let discover = temp
+            .path()
+            .join("crates/desktop-features/src/routes/discover");
+        std::fs::create_dir_all(&discover)?;
+        std::fs::write(
+            discover.join("flow.rs"),
+            "use crate::routes::library::library_route::LibraryRoute;\nuse crate::shell::x;\n\
+             #[cfg(test)]\nmod tests {\n    use crate::routes::library::y;\n}\n",
+        )?;
+        std::fs::write(
+            discover.join("flow_tests.rs"),
+            "use crate::routes::library::library_session_controller::LibrarySessionController;\n",
+        )?;
+        let found = layer_violations(temp.path())?;
+        let key = Key {
+            rule: "discover-to-library".to_owned(),
+            file: "crates/desktop-features/src/routes/discover/flow.rs".to_owned(),
+            target: "crate::routes::library".to_owned(),
+        };
+        assert_eq!(found, BTreeMap::from([(key, 1)]));
         Ok(())
     }
 

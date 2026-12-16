@@ -11,6 +11,8 @@ use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError};
 
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const TRY_AGAIN: &str = "Try again";
+/// An Undo or restore refused because the skill changed after the change it would undo.
+pub(crate) const CHANGED_SINCE: &str = "This skill changed since. Use Version history to go back.";
 
 pub(crate) fn counted(
     count: impl TryInto<u64> + std::fmt::Display + Copy,

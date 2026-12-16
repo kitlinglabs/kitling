@@ -4,14 +4,16 @@
 //! yours (after the changed-there dialog), and Locate. Every outcome shows in the sheet, the
 //! dialog, or under the row, never as a toast.
 
-use crate::routes::library::publications::{
+use crate::routes::resources::publish::publications::{
     PublicationAction, Publications, ReplaceDialog, ReplaceTarget,
 };
-use crate::routes::library::share_sheet::{
+use crate::routes::resources::publish::share_sheet::{
     CHOOSE, ShareRequest, ShareSheet, ShareStep, SharedSkill, changed_title, export_file_name,
     failure_line, with_export_extension,
 };
-use crate::routes::library::share_sheet_view::{ReplaceDialogView, ShareSheetView, SheetPart};
+use crate::routes::resources::publish::share_sheet_view::{
+    ReplaceDialogView, ShareSheetView, SheetPart,
+};
 use crate::shell::library_link::LibraryLink;
 use crate::shell::sheet_dialogs::LazySheet;
 use crate::shell::sheet_dialogs::Sheet;

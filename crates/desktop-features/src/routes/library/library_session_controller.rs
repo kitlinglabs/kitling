@@ -20,8 +20,8 @@ use crate::routes::discover::sources::sources_state::SourcesState;
 use crate::routes::library::library_changes::LibraryChanges;
 use crate::routes::library::library_requests::LibraryRequests;
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::marketplace_publish_controller::PublishFlow;
 use crate::routes::library::project_trust::ProjectTrustSheet;
+use crate::routes::resources::publish::marketplace_publish_controller::PublishFlow;
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::setup::setup_presenters::adoption_progress_label;
 use crate::routes::setup::setup_route::SetupRoute;
@@ -255,14 +255,16 @@ impl LibrarySessionController {
         let gate =
             cx.new(|_| LibraryGateState::new(session.open(), initial_gate, data_root.as_deref()));
         let session = cx.new(|_| session);
-        let link = LibraryLink::new(session.clone(), sheet_dialogs.clone());
+        let link = LibraryLink::new(
+            session.clone(),
+            sheet_dialogs.clone(),
+            library_route.clone(),
+        );
         let publish = cx.new(|cx| PublishFlow::new(link.clone(), cx));
-        let install =
-            cx.new(|cx| InstallFlow::new(link.clone(), library_route.clone(), sources.clone(), cx));
+        let install = cx.new(|cx| InstallFlow::new(link.clone(), sources.clone(), cx));
         let discover = cx.new(|cx| {
             DiscoverFlow::new(
                 link.clone(),
-                library_route.clone(),
                 install.clone(),
                 data_root.clone(),
                 sources.clone(),

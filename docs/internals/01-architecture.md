@@ -74,6 +74,8 @@ flowchart TD
 - `desktop-features` reads `desktop-app` state and `engine`/`runtime` read models; it never imports `storage`, `harnesses`, or infrastructure adapters.
 - `apps/desktop` wires concrete adapters (`main.rs` for production, `verify_app.rs` for the verify sandbox).
 
+Inside `desktop-features`, a route's workflows are their own entities (`InstallFlow`, `DiscoverFlow`, `PublishFlow`). Each owns its sheets and state and reads the window's open Library through `shell::library_link::LibraryLink`, never through the Library session controller. Discover (`routes/discover`) never imports the Library route (`routes/library`); `cargo xtask arch` checks it outside tests.
+
 GPUI and `gpui-component` are vendored under `patches/` with documented local patches ([gpui-pre](../../patches/gpui-pre/README.md), [gpui-component](../../patches/gpui-component/README.md)).
 
 ## Process, scheduler, and IPC model

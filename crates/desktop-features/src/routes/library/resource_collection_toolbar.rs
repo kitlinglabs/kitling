@@ -18,9 +18,7 @@ use crate::routes::library::tag_presenters::{
     tag_filter_label,
 };
 use crate::routes::resources::selection::ManySelection;
-use desktop_ui::primitives::button::{
-    ButtonRole, button as app_button, icon_button, quiet_button, toolbar_button,
-};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button, quiet_button};
 use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
 use desktop_ui::primitives::status::announce;
 use desktop_ui::tokens::{PAGE_GUTTER, WINDOW_TOOLBAR_HEIGHT};
@@ -54,14 +52,6 @@ pub(crate) const CLEAR_ALL: &str = "Clear all";
 /// the search field and Filter keep their room. Beside the details the list pane is always
 /// narrower than this (`RESOURCE_LIST_MAX_WIDTH`), so there the period always goes.
 const TIGHT_TOOLBAR_WIDTH: f32 = 700.;
-
-pub(crate) fn resource_filter_button(
-    id: &'static str,
-    label: impl Into<gpui::SharedString>,
-    cx: &App,
-) -> Button {
-    toolbar_button(id, cx).px_2().label(label)
-}
 
 pub(super) fn harness_filter_label(harness: Option<HarnessId>) -> String {
     harness.map_or_else(
@@ -368,7 +358,7 @@ impl ResourceCollectionView {
         } else {
             crate::presenters::counted(active, "filter", "filters").into()
         };
-        resource_filter_button("resource-filter", label, cx)
+        crate::features::menu::filter_button("resource-filter", label, cx)
             .icon(Icon::empty().path(FILTER_ICON_PATH))
             // A narrowed page says so in the accent, never in the primary fill.
             .when(active > 0, |button| {
@@ -728,7 +718,7 @@ impl ResourceCollectionView {
         } else {
             trigger.clone()
         };
-        resource_filter_button("resource-sort", shown, cx)
+        crate::features::menu::filter_button("resource-sort", shown, cx)
             .icon(IconName::SortAscending)
             .disabled(disabled)
             // Nothing on the page was used in the period: say why the order is by name.

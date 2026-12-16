@@ -54,3 +54,15 @@ where
         )
     })
 }
+
+/// A toolbar button that opens a filter or sort menu, labelled with its current choice.
+pub(crate) fn filter_button(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    cx: &gpui::App,
+) -> gpui_component::button::Button {
+    use gpui::Styled as _;
+    desktop_ui::primitives::button::toolbar_button(id, cx)
+        .px_2()
+        .label(label)
+}

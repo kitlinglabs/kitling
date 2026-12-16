@@ -449,11 +449,7 @@ impl InstallFlow {
     }
 
     fn selected_trusted_project(&self, cx: &gpui::App) -> Option<(String, String, String)> {
-        let route = self.library_route.read(cx).model();
-        let summary = crate::shell::project_menu::selected_project_summary(
-            &route.workspace_selection,
-            route.library_status_read_model.as_deref(),
-        )?;
+        let summary = self.link.selected_project(cx)?;
         summary.trusted.then(|| {
             (
                 summary.id.clone(),
