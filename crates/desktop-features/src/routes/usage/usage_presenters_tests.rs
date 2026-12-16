@@ -403,7 +403,6 @@ pub(crate) fn overview_with_candidates() -> UsageOverview {
 fn row_controls_have_names_that_say_which_row() {
     assert_eq!(select_row_label("review"), "Select review");
     assert_eq!(more_label("review"), "More for review");
-    assert_eq!(decide_label("review"), "Decide about review");
     assert_eq!(edit_label("review"), "Edit review");
     assert_eq!(
         (KEEP, OPEN_IN_LIBRARY, DELETE, EDIT),
@@ -411,8 +410,13 @@ fn row_controls_have_names_that_say_which_row() {
     );
     assert_eq!(UNDO, "Undo");
     assert_eq!(
-        select_group_label("Not picked up (4)"),
-        "Select all Not picked up (4)"
+        select_group_label("Unused (4)", 4, 4),
+        "Select all Unused (4)"
+    );
+    assert_eq!(
+        select_group_label("Unused (122)", 8, 122),
+        "Select the 8 shown in Unused (122)",
+        "select-all names only the rows it selects"
     );
     assert_eq!(show_more_label(1_203), "Show 1,203 more");
 }
@@ -421,11 +425,11 @@ fn row_controls_have_names_that_say_which_row() {
 fn the_selection_bar_totals_what_turning_off_saves() {
     assert_eq!(
         selection_summary(2, 1_500),
-        "2 selected · saves 1,500 tokens per session"
+        "2 selected, saves 1,500 tokens per session"
     );
     assert_eq!(
         selection_summary(1, 1),
-        "1 selected · saves 1 token per session"
+        "1 selected, saves 1 token per session"
     );
     assert_eq!(
         selection_summary(3, 0),
@@ -642,8 +646,8 @@ fn every_harness_draws_a_bar_split_by_what_was_picked_up() {
     );
     assert_eq!(
         claude.label,
-        "Claude Code, 17,220 tokens: Instructions 1,764, Picked up 12,000, Not picked up 2,456, \
-         Can’t tell yet 1,000"
+        "Claude Code, 17,220 tokens: Instructions 1,764, Used 12,000, Unused 2,456, \
+         Not enough data yet 1,000"
     );
     assert!(
         (claude.fraction - 17_220. / 19_200.).abs() < 0.001,
@@ -652,17 +656,13 @@ fn every_harness_draws_a_bar_split_by_what_was_picked_up() {
     );
     assert_eq!(
         summary.bars[0].label,
-        "Cursor and Codex, about 19.2k tokens each: Instructions 2k, Picked up 16.2k, Not picked \
-         up 1k"
+        "Cursor and Codex, about 19.2k tokens each: Instructions 2k, Used 16.2k, Unused 1k"
     );
     assert_eq!(
-        summary.bars[0].segments[1].tip, "Picked up: about 16.2k tokens each",
+        summary.bars[0].segments[1].tip, "Used: about 16.2k tokens each",
         "a shared row's counts are rough"
     );
-    assert_eq!(
-        segment_label(&claude.segments[2]),
-        "Not picked up: 2,456 tokens"
-    );
+    assert_eq!(segment_label(&claude.segments[2]), "Unused: 2,456 tokens");
     let whole = claude
         .segments
         .iter()
@@ -672,12 +672,7 @@ fn every_harness_draws_a_bar_split_by_what_was_picked_up() {
     assert_eq!(summary.legend, BarPart::ALL);
     assert_eq!(
         BarPart::ALL.map(BarPart::label),
-        [
-            "Instructions",
-            "Picked up",
-            "Not picked up",
-            "Can’t tell yet"
-        ]
+        ["Instructions", "Used", "Unused", "Not enough data yet"]
     );
 
     let mut full = five_harnesses();
@@ -781,7 +776,7 @@ fn a_harness_bar_says_its_change_only_with_a_baseline() {
     assert!(
         claude
             .label
-            .ends_with("Can’t tell yet 1,000, 180 fewer tokens than 30 days ago"),
+            .ends_with("Not enough data yet 1,000, 180 fewer tokens than 30 days ago"),
         "{}",
         claude.label
     );
@@ -806,7 +801,7 @@ fn the_headline_says_what_a_session_starts_with() {
         Some(Headline {
             title: "Codex starts every session with 19.2k tokens".to_owned(),
             facts: Some(
-                "1k of it wasn’t picked up in the last 30 days · 3,086 more tokens than 30 days \
+                "1k of it went unused in the last 30 days. 3,086 more tokens than 30 days \
                  ago"
                 .to_owned()
             ),
@@ -817,7 +812,7 @@ fn the_headline_says_what_a_session_starts_with() {
     let page = usage_page(&overview(), &UsageHistory::Read, NOW);
     assert_eq!(
         page.headline.and_then(|headline| headline.facts).as_deref(),
-        Some("All it lists was picked up in the last 30 days")
+        Some("All it lists was used in the last 30 days")
     );
     let page = usage_page(&overview(), &UsageHistory::reading(), NOW);
     assert_eq!(
@@ -835,7 +830,7 @@ fn the_headline_says_what_a_session_starts_with() {
             title: "Gemini CLI starts every session with 4.2k tokens".to_owned(),
             facts: Some(
                 "Gemini CLI doesn’t report which skills it uses, so Kitling shows its cost but \
-                 not what it picks up"
+                 not what goes unused"
                     .to_owned()
             ),
         })
@@ -855,7 +850,7 @@ fn what_the_person_set_aside_is_said_once() {
     overview.held_back.automatic_invocation_off = 4;
     assert_eq!(
         line(&overview).as_deref(),
-        Some("9 resources turned off · 4 run only when you ask")
+        Some("9 resources turned off, 4 run only when you ask")
     );
     overview.held_back.off = 0;
     overview.held_back.automatic_invocation_off = 1;
@@ -926,7 +921,7 @@ fn the_page_model_holds_every_section() {
     assert_eq!(
         page.always_loaded,
         Some(AlwaysLoaded {
-            meta: "Instructions · 2,400 per session".to_owned(),
+            meta: "Instructions, 2,400 per session".to_owned(),
             rows: instruction_rows(&overview().instructions, NOW),
         })
     );
@@ -971,8 +966,8 @@ fn what_wasnt_picked_up_leads_with_what_turning_it_off_saves() {
             .map(|group| (group.title.as_str(), group.meta.as_deref(), group.open))
             .collect::<Vec<_>>(),
         [
-            ("Not picked up (4)", Some("up to −2k per session"), true),
-            ("Earning their place (2)", Some("200 per session"), false),
+            ("Unused (4)", Some("up to −2k per session"), true),
+            ("Used (2)", Some("200 per session"), false),
         ]
     );
     assert_eq!(section.intro, None, "the group's explainer says why");
@@ -989,7 +984,7 @@ fn what_wasnt_picked_up_leads_with_what_turning_it_off_saves() {
         [
             (
                 "seo-hreflang",
-                "0 of 140 Claude Code sessions · never used",
+                "0 of 140 Claude Code sessions, never used",
                 "−1,200",
                 Some(RowAction::TurnOff)
             ),
@@ -1001,23 +996,22 @@ fn what_wasnt_picked_up_leads_with_what_turning_it_off_saves() {
             ),
             (
                 "domain-modeling-2",
-                "0 of 140 Claude Code sessions",
+                "0 of 140 Claude Code sessions, last used 40 days ago",
                 "−300",
                 Some(RowAction::TurnOff)
             ),
             (
                 "review",
-                "0 of 140 Claude Code sessions · same name as the one from Git source, which \
+                "0 of 140 Claude Code sessions, same name as the one from Git source, which \
                  was used",
                 "−90",
                 Some(RowAction::DeleteCopy)
             ),
         ]
     );
-    assert!(rows.iter().all(|row| row.saving));
     assert_eq!(
         rows[0].label,
-        "seo-hreflang, Skill, 0 of 140 Claude Code sessions · never used, turning it off saves \
+        "seo-hreflang, Skill, 0 of 140 Claude Code sessions, never used, turning it off saves \
          1,200 tokens every session"
     );
     assert_eq!(
@@ -1033,51 +1027,18 @@ fn what_wasnt_picked_up_leads_with_what_turning_it_off_saves() {
     );
 }
 
-/// Decide asks one question with an answer for each choice and what it does at session start.
-/// Only when I ask shows only where a harness the row reaches leaves it out of its startup list.
+/// An unused row's menu offers what Turn off doesn't: Only when I ask, only where a harness
+/// the row reaches leaves it out of its startup list, and Keep listed.
 #[test]
-fn decide_offers_each_answer_with_what_it_saves() {
+fn unused_rows_offer_the_other_answers() {
     let section = loads(&overview_with_candidates(), &UsageHistory::Read);
-    let decision = group(&section, GroupKind::NotPickedUp).rows[0]
-        .decision
-        .clone()
-        .unwrap_or_else(|| panic!("a row not picked up asks"));
     assert_eq!(
-        decision.question,
-        "Should the model reach for seo-hreflang on its own?"
-    );
-    assert_eq!(
-        decision
+        group(&section, GroupKind::NotPickedUp).rows[0]
             .choices
             .iter()
-            .map(|choice| (
-                choice.kind,
-                choice.title,
-                choice.effect.as_str(),
-                choice.action
-            ))
+            .map(|choice| choice.label())
             .collect::<Vec<_>>(),
-        [
-            (
-                ChoiceKind::TurnOff,
-                "No, I don’t need it",
-                "−1,200 per session in Claude Code and Gemini CLI",
-                "Turn off"
-            ),
-            (
-                ChoiceKind::TurnOffAutomaticInvocation,
-                "Only when I ask",
-                "−1,200 per session in Claude Code",
-                "Only when I ask"
-            ),
-            (
-                ChoiceKind::Keep,
-                "Yes, keep it listed",
-                "No change at session start",
-                "Keep listed"
-            ),
-        ],
-        "Gemini CLI still lists a skill the model may not invoke"
+        ["Only when I ask", "Keep listed"]
     );
 
     let mut overview = overview_with_candidates();
@@ -1089,14 +1050,7 @@ fn decide_offers_each_answer_with_what_it_saves() {
         !agent.saves_without_automatic_invocation,
         "an agent's automatic invocation can't be turned off"
     );
-    assert_eq!(
-        agent.decision.as_ref().map(|decision| decision
-            .choices
-            .iter()
-            .map(|choice| choice.kind)
-            .collect()),
-        Some(vec![ChoiceKind::TurnOff, ChoiceKind::Keep])
-    );
+    assert_eq!(agent.choices, [ChoiceKind::Keep]);
     assert!(
         group(
             &loads(&overview_with_candidates(), &UsageHistory::Read),
@@ -1104,8 +1058,8 @@ fn decide_offers_each_answer_with_what_it_saves() {
         )
         .rows
         .iter()
-        .all(|row| row.decision.is_none()),
-        "what earns its place asks nothing"
+        .all(|row| row.choices.is_empty()),
+        "what was used offers no choices"
     );
 }
 
@@ -1138,7 +1092,7 @@ fn cant_tell_yet_says_why_once_per_reason() {
     };
     let section = loads(&overview, &UsageHistory::Read);
     let cant_tell = group(&section, GroupKind::CantTell);
-    assert_eq!(cant_tell.title, "Can’t tell yet (3)");
+    assert_eq!(cant_tell.title, "Not enough data yet (3)");
     assert_eq!(
         cant_tell.reasons,
         [
@@ -1173,10 +1127,7 @@ fn cant_tell_yet_says_why_once_per_reason() {
         ]
     );
     let earning = group(&section, GroupKind::Earning);
-    assert_eq!(
-        earning.title, "Earning their place (3)",
-        "kept earns its place"
-    );
+    assert_eq!(earning.title, "Used (3)", "kept earns its place");
     assert!(
         earning
             .rows
@@ -1197,8 +1148,7 @@ fn the_list_says_when_everything_earns_its_place() {
     assert_eq!(
         loads(&overview(), &UsageHistory::Read).intro,
         Some(LoadsIntro::Note {
-            text: "Everything that loads earns its place: each was picked up in the last 30 days."
-                .to_owned(),
+            text: "Everything that loads was used in the last 30 days.".to_owned(),
             all_used: true,
         })
     );
@@ -1220,7 +1170,7 @@ fn thin_history_shows_how_far_along_the_wait_is() {
         Some(LoadsIntro::Watching {
             progress: "6 of 10 sessions".to_owned(),
             fraction: 0.6,
-            text: "After 10 sessions in this period, Kitling shows what wasn’t picked up. Until \
+            text: "After 10 sessions in this period, Kitling shows what went unused. Until \
                    then, here’s what costs the most."
                 .to_owned(),
         })
@@ -1263,7 +1213,7 @@ fn a_capped_group_says_how_many_it_shows() {
     overview.candidate_count = 240;
     let section = loads(&overview, &UsageHistory::Read);
     let not_picked = group(&section, GroupKind::NotPickedUp);
-    assert_eq!(not_picked.title, "Not picked up (240)");
+    assert_eq!(not_picked.title, "Unused (240)");
     assert_eq!(not_picked.capped.as_deref(), Some("Showing 3 of 240"));
     assert_eq!(
         not_picked.meta.as_deref(),

@@ -11,7 +11,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut overview = Scenario::new(ScenarioRoute::Usage, "overview", Seed::fixture())?
         .expect(Expectation::Present(Query::heading("Usage")))
         .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Group)).named("Can’t tell yet (10)"),
+            Query::role(RoleName::Native(gpui::Role::Group)).named("Not enough data yet (10)"),
         ))
         .expect(Expectation::Present(Query::button(
             crate::routes::library::harness_line::SET_UP_HARNESSES,

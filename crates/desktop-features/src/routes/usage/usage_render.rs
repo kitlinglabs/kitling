@@ -1,14 +1,18 @@
 //! Lays out the Usage page: a toolbar with the title, any status, and the period; one line
 //! while nothing can be judged at all; then the page itself. It leads with what a harness
 //! starts every session with (one bar per harness, harnesses that load the same sharing a row),
-//! says once what the person set aside, then lists what wasn't picked up, each with the
-//! question Decide opens, then folds what earns its place, what Kitling can't judge yet, and
-//! the Instructions that are always loaded. All copy comes from [`super::usage_presenters`].
+//! says once what the person set aside, then lists what went unused, each with Turn off and a
+//! menu of its other answers, then folds what was used, what Kitling can't judge yet, and the
+//! Instructions that are always loaded. All copy comes from [`super::usage_presenters`].
 
 use super::usage_presenters::{
-    self as copy, AlwaysLoaded, BarPart, BarSegment, ChangeDirection, Choice, ChoiceKind,
-    ContextChange, ContextSummary, Decision, GroupKind, HarnessBar, Headline, InstructionRow,
-    LoadGroup, LoadRow, LoadsIntro, LoadsSection, PERIODS, RowAction, UsageNotice, UsagePage,
+    self as copy, AlwaysLoaded, BarPart, BarSegment, ChangeDirection, ChoiceKind, ContextChange,
+    ContextSummary, GroupKind, HarnessBar, Headline, InstructionRow, LoadGroup, LoadRow,
+    LoadsIntro, LoadsSection, PERIODS, RowAction, UsageNotice, UsagePage,
+};
+use super::usage_summary::{
+    BACK, FIXES_HEADING, FixCard, REVIEW_EMPTY, REVIEW_INSTRUCTIONS, Review, Summary, USED_SHOWN,
+    UsedRow, UsedSection,
 };
 use super::usage_view::{Fold, UsageView, UsageViewEvent, WindowWidth};
 use crate::features::harness_icons::icon as harness_icon;
@@ -17,7 +21,7 @@ use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
-    ButtonRole, button as app_button, disclosure_button, quiet_open_button,
+    ButtonRole, button as app_button, disclosure_button, quiet_button, quiet_open_button,
 };
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
@@ -43,9 +47,17 @@ use std::collections::BTreeSet;
 
 const LOAD_ROW_HEIGHT: f32 = 40.;
 const LOAD_COST_WIDTH: f32 = 96.;
-/// The actions beside a row: its one action and Decide, or its menu; wide enough for both.
+/// The actions beside a row: its one action and its menu, or its menu alone.
 const ROW_ACTIONS_WIDTH: f32 = 196.;
 const KIND_WIDTH: f32 = 56.;
+/// A fix's words never narrow past this: below it, what it saves and its button wrap under them.
+const FIX_TEXT_MIN_WIDTH: f32 = 280.;
+/// A used row's trend: one bar per slice of the period.
+const TREND_WIDTH: f32 = 96.;
+const TREND_HEIGHT: f32 = 18.;
+const TREND_GAP: f32 = 2.;
+/// A slice with any loads never draws shorter than this share of the tallest.
+const TREND_MIN_SHARE: f32 = 0.15;
 /// The share of a row's words the name column takes.
 const NAME_SHARE: f32 = 0.38;
 /// The name column never gives way past this; the harnesses column narrows first, truncating.
@@ -215,6 +227,7 @@ impl UsageView {
     fn startup(
         headline: &Headline,
         context: &ContextSummary,
+        summary: Option<&Summary>,
         track_width: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -233,18 +246,7 @@ impl UsageView {
                 0.
             };
         let title = SharedString::from(headline.title.clone());
-        let legend = h_flex()
-            .id("usage-context-legend")
-            .gap_4()
-            .flex_wrap()
-            .children(context.legend.iter().map(|part| {
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .text_xs()
-                    .child(swatch(*part, cx).size(px(8.)).rounded_xs())
-                    .child(div().text_color(theme.muted_foreground).child(part.label()))
-            }));
+        let legend = Self::legend(context, summary, cx);
         let bars = v_flex()
             .id("usage-context-bars")
             .test_support()
@@ -282,6 +284,68 @@ impl UsageView {
             .child(bars)
             .child(legend)
             .into_any_element()
+    }
+
+    /// The bars' key. With the summary shown it also opens the lists the summary has no fix
+    /// for, and says what the person set aside, where both are seen without scrolling.
+    fn legend(
+        context: &ContextSummary,
+        summary: Option<&Summary>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let links = summary.map_or(&[][..], |summary| summary.legend.as_slice());
+        h_flex()
+            .id("usage-context-legend")
+            .gap_4()
+            .flex_wrap()
+            .items_center()
+            .children(context.legend.iter().map(|part| {
+                let link = links.iter().find(|link| link.part == *part);
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .text_xs()
+                    .child(swatch(*part, cx).size(px(8.)).rounded_xs())
+                    .child(link.map_or_else(
+                        || {
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .child(part.label())
+                                .into_any_element()
+                        },
+                        |link| {
+                            let review = link.review;
+                            quiet_open_button(
+                                SharedString::from(format!("usage-legend-{}", review.slug())),
+                                link.label.clone(),
+                                cx,
+                            )
+                            .xsmall()
+                            .ml_neg_1()
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.open_review(Some(review), cx);
+                            }))
+                            .into_any_element()
+                        },
+                    ))
+            }))
+            .children(
+                summary
+                    .and_then(|summary| summary.set_aside.as_ref())
+                    .map(|text| {
+                        h_flex().flex_1().justify_end().child(
+                            div()
+                                .id("usage-set-aside")
+                                .test_support()
+                                .role(Role::Note)
+                                .aria_label(SharedString::from(text.clone()))
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(text.clone()),
+                        )
+                    }),
+            )
     }
 
     /// What the person set aside, said once.
@@ -330,7 +394,8 @@ impl UsageView {
             }))
     }
 
-    /// A row's actions, on a line under it while its menu is open.
+    /// A row's actions, on a line under it while its menu is open. An unused row's own button
+    /// already turns it off, so its line offers the other answers instead.
     fn load_row_actions(row: &LoadRow, cx: &Context<Self>) -> AnyElement {
         div()
             .w_full()
@@ -341,12 +406,13 @@ impl UsageView {
                     keyed_id("usage-row-actions", row.resource_id.as_str().to_owned()),
                     &row.name,
                 )
-                .children(Self::row_buttons(row, true, cx)),
+                .children(Self::row_buttons(row, row.action.is_none(), cx)),
             )
             .into_any_element()
     }
 
-    /// Edit, Open in Library, Turn off (or on) when `with_turn_off`, and Delete.
+    /// An unused row's choices (Only when I ask, Keep listed), then Edit, Open in Library, Turn
+    /// off (or on) when `with_turn_off`, and Delete.
     fn row_buttons(row: &LoadRow, with_turn_off: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let resource_id = row.resource_id.clone();
         let name = row.name.clone();
@@ -408,118 +474,28 @@ impl UsageView {
             view.row_actions = None;
             view.delete(&only, cx);
         }));
-        let mut buttons = vec![edit.into_any_element(), open.into_any_element()];
+        let choices = row.choices.iter().map(|&choice| {
+            let ids = BTreeSet::from([row.resource_id.clone()]);
+            app_button(keyed_id(choice.id(), key.clone()), ButtonRole::Neutral)
+                .small()
+                .label(choice.label())
+                .accessibility_label(format!("{} {name}", choice.label()))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.row_actions = None;
+                    match choice {
+                        ChoiceKind::TurnOffAutomaticInvocation => {
+                            view.set_automatic_invocation(&ids, false, window, cx);
+                        }
+                        ChoiceKind::Keep => view.keep(&ids, window, cx),
+                    }
+                }))
+                .into_any_element()
+        });
+        let mut buttons = choices.collect::<Vec<_>>();
+        buttons.extend([edit.into_any_element(), open.into_any_element()]);
         buttons.extend(turn_off.map(IntoElement::into_any_element));
         buttons.push(delete.into_any_element());
         buttons
-    }
-
-    /// What Decide opens under a row that wasn't picked up: the question, an answer for each
-    /// choice with what it does at session start, then the row's evidence and other actions.
-    fn decision(row: &LoadRow, decision: &Decision, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let key = row.resource_id.as_str().to_owned();
-        let question = SharedString::from(decision.question.clone());
-        v_flex()
-            .id(keyed_id("usage-decision", key.clone()))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(question.clone())
-            .w_full()
-            .gap_3()
-            .my_2()
-            .p_4()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.colors.list)
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(question),
-            )
-            .child(
-                h_flex().gap_3().items_stretch().children(
-                    decision
-                        .choices
-                        .iter()
-                        .map(|choice| Self::choice(row, choice, cx)),
-                ),
-            )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(row.evidence.clone()),
-                    )
-                    .child(
-                        actions_toolbar(keyed_id("usage-row-actions", key), &row.name)
-                            .w_auto()
-                            .flex_none()
-                            .children(Self::row_buttons(row, false, cx)),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn choice(row: &LoadRow, choice: &Choice, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let ids = BTreeSet::from([row.resource_id.clone()]);
-        let id = match choice.kind {
-            ChoiceKind::TurnOff => "usage-choice-turn-off",
-            ChoiceKind::TurnOffAutomaticInvocation => "usage-choice-automatic-invocation-off",
-            ChoiceKind::Keep => "usage-choice-keep",
-        };
-        let kind = choice.kind;
-        let button = app_button(
-            keyed_id(id, row.resource_id.as_str().to_owned()),
-            ButtonRole::Neutral,
-        )
-        .small()
-        .label(choice.action)
-        .accessibility_label(format!("{} {}", choice.action, row.name))
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.row_actions = None;
-            match kind {
-                ChoiceKind::TurnOff => view.turn_off(&ids, false, cx),
-                ChoiceKind::TurnOffAutomaticInvocation => {
-                    view.set_automatic_invocation(&ids, false, window, cx);
-                }
-                ChoiceKind::Keep => view.keep(&ids, window, cx),
-            }
-        }));
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .p_3()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(choice.title),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(choice.body.clone()),
-            )
-            .child(div().flex_1())
-            .child(div().pt_2().text_xs().child(choice.effect.clone()))
-            .child(h_flex().pt_2().child(button))
-            .into_any_element()
     }
 
     fn selection_bar(&self, page: Option<&UsagePage>, cx: &Context<Self>) -> AnyElement {
@@ -883,9 +859,12 @@ impl UsageView {
             .gap_6()
             .children(intro)
             .child(
-                v_flex()
-                    .gap_4()
-                    .children(loads.groups.iter().map(|group| self.load_group(group, cx))),
+                v_flex().gap_4().children(
+                    loads
+                        .groups
+                        .iter()
+                        .map(|group| self.load_group(group, true, cx)),
+                ),
             )
             .into_any_element()
     }
@@ -894,11 +873,13 @@ impl UsageView {
         clippy::too_many_lines,
         reason = "one group: its header, explainer, reasons, rows, and how many it shows"
     )]
-    fn load_group(&self, group: &LoadGroup, cx: &Context<Self>) -> AnyElement {
+    fn load_group(&self, group: &LoadGroup, folds: bool, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let kind = group.kind;
         let slug = kind.slug();
-        let open = !kind.folds() || self.is_open(Fold::Group(kind), group.open);
+        // A review shows its list whole: it never folds.
+        let folds = folds && kind.folds();
+        let open = !folds || self.is_open(Fold::Group(kind), group.open);
         let show_all = self.show_all.contains(&kind);
         let shown = if show_all {
             group.rows.len()
@@ -911,12 +892,12 @@ impl UsageView {
             .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(group.title.clone()))
-            .child(self.group_header(group, open, cx))
+            .child(self.group_header(group, open, folds, shown, cx))
             .children(
                 group
                     .explainer
                     .as_ref()
-                    .filter(|_| open || !kind.folds())
+                    .filter(|_| open || !folds)
                     .map(|explainer| {
                         div()
                             .id(SharedString::from(format!("usage-group-explainer-{slug}")))
@@ -956,12 +937,8 @@ impl UsageView {
                 content
                     .children(group.rows.iter().take(shown).flat_map(|row| {
                         let open = self.row_actions.as_ref() == Some(&row.resource_id);
-                        std::iter::once(self.load_row(row, cx)).chain(open.then(|| {
-                            row.decision.as_ref().map_or_else(
-                                || Self::load_row_actions(row, cx),
-                                |decision| Self::decision(row, decision, cx),
-                            )
-                        }))
+                        std::iter::once(self.load_row(row, cx))
+                            .chain(open.then(|| Self::load_row_actions(row, cx)))
                     }))
                     .when(group.rows.len() > copy::ROWS_SHOWN, |content| {
                         content.child(
@@ -1010,13 +987,19 @@ impl UsageView {
             .into_any_element()
     }
 
-    /// A group's heading and count, with what it adds up to. Not picked up has a checkbox that
-    /// selects its rows; the other groups fold.
-    fn group_header(&self, group: &LoadGroup, open: bool, cx: &Context<Self>) -> impl IntoElement {
+    /// A group's heading and count, with what it adds up to. Unused has a checkbox that selects
+    /// the `shown` rows, never ones folded behind "Show more"; the other groups fold.
+    fn group_header(
+        &self,
+        group: &LoadGroup,
+        open: bool,
+        folds: bool,
+        shown: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme();
         let kind = group.kind;
-        let ids = group
-            .rows
+        let ids = group.rows[..shown]
             .iter()
             .map(|row| row.resource_id.clone())
             .collect::<Vec<_>>();
@@ -1026,7 +1009,7 @@ impl UsageView {
             .gap_3()
             .items_center()
             .py_1()
-            .when(kind.folds(), |header| {
+            .when(folds, |header| {
                 header.border_t_1().border_color(theme.border)
             })
             .when(open, |header| {
@@ -1036,7 +1019,11 @@ impl UsageView {
                         kind.slug()
                     )))
                     .small()
-                    .accessibility_label(copy::select_group_label(&group.title))
+                    .accessibility_label(copy::select_group_label(
+                        &group.title,
+                        shown,
+                        group.rows.len(),
+                    ))
                     .checked(all_selected)
                     .on_click(move |checked, _, cx| {
                         let checked = *checked;
@@ -1047,7 +1034,7 @@ impl UsageView {
                     }),
                 )
             })
-            .child(if kind.folds() {
+            .child(if folds {
                 disclosure_button(
                     SharedString::from(format!("usage-fold-{}", kind.slug())),
                     SharedString::from(format!("{} {}", group.heading, group.count)),
@@ -1109,7 +1096,6 @@ impl UsageView {
         let key = row.resource_id.as_str().to_owned();
         let toggle_view = cx.weak_entity();
         let toggle_id = row.resource_id.clone();
-        let open = self.row_actions.as_ref() == Some(&row.resource_id);
         let actions = h_flex()
             .w(px(ROW_ACTIONS_WIDTH))
             .flex_shrink_0()
@@ -1138,20 +1124,12 @@ impl UsageView {
                                 },
                             )),
                         )
-                        .child(
-                            disclosure_button(
-                                keyed_id("usage-row-decide", key.clone()),
-                                copy::DECIDE,
-                                open,
-                                cx,
-                            )
-                            .accessibility_label(copy::decide_label(&row.name))
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    view.open_row(&resource_id, cx);
-                                },
-                            )),
-                        )
+                        .child(self.row_menu(
+                            keyed_id("usage-row-more", key.clone()),
+                            &row.name,
+                            &resource_id,
+                            cx,
+                        ))
                         .into_any_element()
                 }
                 None => actions
@@ -1228,10 +1206,7 @@ impl UsageView {
                             .child(row.detail.clone()),
                     ),
             )
-            .child(
-                number_cell(row.cost.clone(), LOAD_COST_WIDTH)
-                    .when(row.saving, |cost| cost.text_color(theme.chart_1)),
-            )
+            .child(number_cell(row.cost.clone(), LOAD_COST_WIDTH))
             .child(actions)
             .into_any_element()
     }
@@ -1239,7 +1214,20 @@ impl UsageView {
     fn content(&self, page: &UsagePage, track_width: f32, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut content = Vec::new();
         if let (Some(headline), Some(context)) = (&page.headline, &page.context) {
-            content.push(Self::startup(headline, context, track_width, cx));
+            content.push(Self::startup(
+                headline,
+                context,
+                page.summary.as_ref(),
+                track_width,
+                cx,
+            ));
+        }
+        if let Some(summary) = &page.summary {
+            content.push(self.review.map_or_else(
+                || self.summary(page, summary, cx),
+                |review| self.review(page, summary, review, cx),
+            ));
+            return content;
         }
         if let Some(set_aside) = &page.set_aside {
             content.push(Self::set_aside(set_aside, cx));
@@ -1257,6 +1245,385 @@ impl UsageView {
             );
         }
         content
+    }
+
+    /// Below the chart once usage can be judged: what to fix, what was used, and a line to the
+    /// rest.
+    fn summary(&self, page: &UsagePage, summary: &Summary, cx: &Context<Self>) -> AnyElement {
+        let earning = page.loads.as_ref().and_then(|loads| {
+            loads
+                .groups
+                .iter()
+                .find(|group| group.kind == GroupKind::Earning)
+        });
+        let theme = cx.theme();
+        v_flex()
+            .id("usage-summary")
+            .test_support()
+            .gap_10()
+            .when(!summary.fixes.is_empty(), |page| {
+                page.child(
+                    v_flex()
+                        .id("usage-fixes")
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(FIXES_HEADING)
+                        .gap_3()
+                        .child(
+                            heading("usage-fixes-heading", FIXES_HEADING, 2)
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .children(summary.fixes.iter().map(|fix| Self::fix_card(fix, cx))),
+                )
+            })
+            .children(summary.all_clear.as_ref().map(|text| {
+                h_flex()
+                    .id("usage-all-clear")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(SharedString::from(text.clone()))
+                    .gap_2()
+                    .items_center()
+                    .text_color(theme.success)
+                    .child(Icon::new(IconName::Check).size_4())
+                    .child(div().min_w_0().child(text.clone()))
+            }))
+            .children(
+                summary
+                    .used
+                    .as_ref()
+                    .map(|used| self.used_section(used, earning, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// One fix: what's wrong and why, what fixing it saves, and the list that fixes it.
+    fn fix_card(fix: &FixCard, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let slug = fix.review.slug();
+        let review = fix.review;
+        h_flex()
+            .id(SharedString::from(format!("usage-fix-{slug}")))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(fix.title.clone()))
+            .flex_wrap()
+            .gap_x_6()
+            .gap_y_3()
+            .items_center()
+            .p_4()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.colors.list)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(px(FIX_TEXT_MIN_WIDTH))
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(fix.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(fix.body.clone()),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_4()
+                    .items_center()
+                    .children(
+                        fix.saves.as_ref().map(|saves| {
+                            div().font_weight(FontWeight::SEMIBOLD).child(saves.clone())
+                        }),
+                    )
+                    .child(
+                        app_button(
+                            SharedString::from(format!("usage-fix-open-{slug}")),
+                            ButtonRole::Neutral,
+                        )
+                        .small()
+                        .label(fix.action.clone())
+                        .accessibility_label(format!("{}: {}", fix.action, fix.title))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.open_review(Some(review), cx);
+                        })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// What was used in the period, most used first: how often, its trend, and its cost. Its
+    /// first rows show; the rest open in place, in the same rows. A row's menu acts on it as
+    /// the lists' do, with the actions of its row in `earning`.
+    fn used_section(
+        &self,
+        used: &UsedSection,
+        earning: Option<&LoadGroup>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let show_all = self.show_all.contains(&GroupKind::Earning);
+        let shown = if show_all {
+            used.rows.len()
+        } else {
+            USED_SHOWN.min(used.rows.len())
+        };
+        let actions_of = |row: &UsedRow| {
+            earning.and_then(|group| {
+                group
+                    .rows
+                    .iter()
+                    .find(|load| load.resource_id == row.resource_id)
+            })
+        };
+        v_flex()
+            .id("usage-used")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(used.heading.clone()))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_baseline()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        heading("usage-used-heading", used.heading.clone(), 2)
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(used.meta.clone()),
+                    ),
+            )
+            .children(used.rows.iter().take(shown).flat_map(|row| {
+                let load = actions_of(row);
+                let open = self.row_actions.as_ref() == Some(&row.resource_id);
+                std::iter::once(self.used_row(row, load.is_some(), cx)).chain(
+                    load.filter(|_| open)
+                        .map(|load| Self::load_row_actions(load, cx)),
+                )
+            }))
+            .when(used.rows.len() > USED_SHOWN, |section| {
+                section.child(
+                    h_flex().pt_2().child(
+                        disclosure_button(
+                            "usage-used-all",
+                            if show_all {
+                                SharedString::from(copy::SHOW_FEWER)
+                            } else {
+                                SharedString::from(copy::show_more_label(
+                                    used.rows.len() - USED_SHOWN,
+                                ))
+                            },
+                            show_all,
+                            cx,
+                        )
+                        .ml_neg_2p5()
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.show_all_in(GroupKind::Earning, !show_all, cx);
+                        })),
+                    ),
+                )
+            })
+            // Past what the engine sent, said once every row it sent shows.
+            .children(
+                used.capped
+                    .as_ref()
+                    .filter(|_| shown == used.rows.len())
+                    .map(|capped| {
+                        div()
+                            .id("usage-used-capped")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(SharedString::from(capped.clone()))
+                            .pt_2()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(capped.clone())
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn used_row(&self, row: &UsedRow, with_menu: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let key = row.resource_id.as_str().to_owned();
+        let resource_id = &row.resource_id;
+        let regular = self.width == WindowWidth::Regular;
+        h_flex()
+            .id(keyed_id("usage-used-row", key.clone()))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(row.label.clone()))
+            .w_full()
+            .min_h(px(LOAD_ROW_HEIGHT))
+            .gap_3()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .w(relative(NAME_SHARE))
+                            .min_w(px(NAME_MIN_WIDTH))
+                            .justify_start()
+                            .ml_neg_2()
+                            .overflow_hidden()
+                            .child(open_link(
+                                keyed_id("usage-used-name", key),
+                                &row.name,
+                                resource_id,
+                                None,
+                                cx,
+                            )),
+                    )
+                    .when(regular, |row_line| {
+                        row_line.child(
+                            div()
+                                .w(px(KIND_WIDTH))
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(row.kind),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(row.usage.clone()),
+                    ),
+            )
+            .when(regular, |line| {
+                line.child(
+                    h_flex()
+                        .w(px(TREND_WIDTH))
+                        .flex_shrink_0()
+                        .h(px(TREND_HEIGHT))
+                        .gap(px(TREND_GAP))
+                        .items_end()
+                        .children(row.trend.iter().map(|share| {
+                            let drawn = *share > 0.;
+                            div()
+                                .flex_1()
+                                .rounded_xs()
+                                .when(drawn, |bar| {
+                                    bar.h(relative(share.max(TREND_MIN_SHARE)))
+                                        .bg(theme.chart_2)
+                                })
+                                .when(!drawn, |bar| bar.h(px(2.)).bg(theme.border))
+                        })),
+                )
+            })
+            .child(
+                number_cell(row.startup.clone().unwrap_or_default(), LOAD_COST_WIDTH)
+                    .text_color(theme.foreground),
+            )
+            .child(
+                number_cell(row.per_use.clone().unwrap_or_default(), LOAD_COST_WIDTH)
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                h_flex()
+                    .w(px(MENU_WIDTH))
+                    .flex_shrink_0()
+                    .justify_end()
+                    .when(with_menu, |menu| {
+                        menu.child(self.row_menu(
+                            keyed_id("usage-used-more", row.resource_id.as_str().to_owned()),
+                            &row.name,
+                            &row.resource_id,
+                            cx,
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// A list the summary opened in its place, under a way back.
+    fn review(
+        &self,
+        page: &UsagePage,
+        summary: &Summary,
+        review: Review,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let list = match review {
+            Review::Instructions => page.always_loaded.as_ref().map(|always| {
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .items_baseline()
+                            .child(
+                                heading("usage-review-heading", REVIEW_INSTRUCTIONS, 2)
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(always.meta.clone()),
+                            ),
+                    )
+                    .child(self.instructions(&always.rows, cx))
+                    .into_any_element()
+            }),
+            review => page
+                .loads
+                .as_ref()
+                .and_then(|loads| summary.group(loads, review))
+                .map(|group| self.load_group(group, false, cx)),
+        };
+        v_flex()
+            .id(SharedString::from(format!(
+                "usage-review-{}",
+                review.slug()
+            )))
+            .test_support()
+            .gap_4()
+            .child(
+                h_flex().child(
+                    quiet_button("usage-review-back", cx)
+                        .icon(IconName::ArrowLeft)
+                        .label(BACK)
+                        .ml_neg_2p5()
+                        .on_click(cx.listener(|view, _, _, cx| view.open_review(None, cx))),
+                ),
+            )
+            .child(list.unwrap_or_else(|| {
+                div()
+                    .id("usage-review-empty")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(REVIEW_EMPTY)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(REVIEW_EMPTY)
+                    .into_any_element()
+            }))
+            .into_any_element()
     }
 
     fn loading(cx: &Context<Self>) -> Vec<AnyElement> {

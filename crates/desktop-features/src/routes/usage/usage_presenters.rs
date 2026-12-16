@@ -55,7 +55,6 @@ pub(crate) const ROWS_SHOWN: usize = 8;
 pub(crate) const KEEP: &str = "Keep";
 pub(crate) const KEEP_LISTED: &str = "Keep listed";
 pub(crate) const ONLY_WHEN_I_ASK: &str = "Only when I ask";
-pub(crate) const DECIDE: &str = "Decide";
 pub(crate) const DELETE_COPY: &str = "Delete copy";
 pub(crate) const OPEN_IN_LIBRARY: &str = "Open in Library";
 pub(crate) const DELETE: &str = "Delete";
@@ -232,9 +231,9 @@ impl BarPart {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Instructions => "Instructions",
-            Self::PickedUp => "Picked up",
-            Self::NotPickedUp => "Not picked up",
-            Self::CantTell => "Can’t tell yet",
+            Self::PickedUp => "Used",
+            Self::NotPickedUp => "Unused",
+            Self::CantTell => "Not enough data yet",
         }
     }
 }
@@ -482,7 +481,7 @@ pub(crate) fn context_summary(overview: &UsageOverview, reading: bool) -> Option
 pub(crate) struct Headline {
     /// "Claude Code starts every session with 27.1k tokens".
     pub(crate) title: String,
-    /// "8.4k of it wasn’t picked up in the last 30 days · 3.1k more tokens than 30 days ago".
+    /// "8.4k of it went unused in the last 30 days. 3.1k more tokens than 30 days ago".
     pub(crate) facts: Option<String>,
 }
 
@@ -496,18 +495,18 @@ fn headline(overview: &UsageOverview, reading: bool) -> Option<Headline> {
         if !runtime::harness_catalog::supports_usage(lead.harness) {
             facts.push(format!(
                 "{name} doesn’t report which skills it uses, so Kitling shows its cost but not \
-                 what it picks up"
+                 what goes unused"
             ));
         }
     } else if !reading && parts[2] > 0 {
         facts.push(format!(
-            "{} of it wasn’t picked up {}",
+            "{} of it went unused {}",
             short_count(parts[2]),
             period_phrase(overview.window)
         ));
     } else if !reading && parts[1] > 0 && parts[3] == 0 {
         facts.push(format!(
-            "All it lists was picked up {}",
+            "All it lists was used {}",
             period_phrase(overview.window)
         ));
     }
@@ -516,18 +515,14 @@ fn headline(overview: &UsageOverview, reading: bool) -> Option<Headline> {
         lead.idle_tokens_at_window_start,
         overview.window,
     ) {
-        facts.push(if facts.is_empty() {
-            change.description
-        } else {
-            lowercase_first(&change.description)
-        });
+        facts.push(change.description);
     }
     Some(Headline {
         title: format!(
             "{name} starts every session with {} tokens",
             short_count(lead.idle_tokens)
         ),
-        facts: (!facts.is_empty()).then(|| facts.join(" · ")),
+        facts: (!facts.is_empty()).then(|| facts.join(". ")),
     })
 }
 
@@ -552,7 +547,7 @@ fn set_aside_line(overview: &UsageOverview) -> Option<String> {
             resources(manual)
         )),
         (off, manual) => Some(format!(
-            "{} turned off · {} run only when you ask",
+            "{} turned off, {} run only when you ask",
             resources(off),
             grouped(manual as u64)
         )),
@@ -629,7 +624,7 @@ fn always_loaded(overview: &UsageOverview, now_ms: i64) -> Option<AlwaysLoaded> 
         .iter()
         .fold(0_u64, |total, row| total.saturating_add(row.idle_tokens));
     Some(AlwaysLoaded {
-        meta: format!("Instructions · {} per session", token_count(tokens)),
+        meta: format!("Instructions, {} per session", token_count(tokens)),
         rows: instruction_rows(&overview.instructions, now_ms),
     })
 }
@@ -645,7 +640,7 @@ pub(crate) fn lines_label(lines: u64) -> String {
     }
 }
 
-fn usage_text(row: &UsageRow) -> String {
+pub(super) fn usage_text(row: &UsageRow, now_ms: i64) -> String {
     match &row.verdict {
         UsageVerdict::Used { loads, .. } => {
             let sessions = reported_sessions(&row.evidence);
@@ -668,10 +663,10 @@ fn usage_text(row: &UsageRow) -> String {
             }
             text
         }
-        UsageVerdict::Candidate(_) => not_picked_up_text(row),
+        UsageVerdict::Candidate(_) => not_picked_up_text(row, now_ms),
         UsageVerdict::HeldBack(held) => {
             if not_picked_up(row) {
-                return not_picked_up_text(row);
+                return not_picked_up_text(row, now_ms);
             }
             match (held, most_offered(row)) {
                 (HeldBack::Unknown, _) => UNREPORTED.to_owned(),
@@ -689,8 +684,8 @@ fn usage_text(row: &UsageRow) -> String {
 }
 
 /// "0 of 190 Claude Code sessions", the strongest evidence it wasn't picked up, then when it
-/// last was: "0 of 45 sessions · never used", "· last used 105 days ago".
-fn not_picked_up_text(row: &UsageRow) -> String {
+/// last was: "0 of 45 sessions, never used", ", last used 105 days ago".
+fn not_picked_up_text(row: &UsageRow, now_ms: i64) -> String {
     let sessions = strongest_unused_evidence(row).map_or_else(
         || match most_offered(row) {
             Some(offered) if offered > 0 => format!("0 of {}", sessions_label(offered)),
@@ -705,9 +700,13 @@ fn not_picked_up_text(row: &UsageRow) -> String {
         },
     );
     match &row.verdict {
-        UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => format!("{sessions} · never used"),
+        UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => format!("{sessions}, never used"),
+        UsageVerdict::Candidate(DeletionCandidate::LastUsed { at_ms }) => format!(
+            "{sessions}, last used {}",
+            ago(*at_ms, now_ms, AgoStyle::Days)
+        ),
         UsageVerdict::Candidate(DeletionCandidate::CopyOf { used_origin, .. }) => format!(
-            "{sessions} · same name as the one from {}, which was used",
+            "{sessions}, same name as the one from {}, which was used",
             origin_label(*used_origin)
         ),
         _ => sessions,
@@ -729,13 +728,6 @@ fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
-    })
-}
-
-fn lowercase_first(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_lowercase().chain(chars).collect()
     })
 }
 
@@ -995,9 +987,9 @@ impl GroupKind {
 
     pub(crate) const fn heading(self) -> &'static str {
         match self {
-            Self::NotPickedUp => "Not picked up",
-            Self::Earning => "Earning their place",
-            Self::CantTell => "Can’t tell yet",
+            Self::NotPickedUp => "Unused",
+            Self::Earning => "Used",
+            Self::CantTell => "Not enough data yet",
         }
     }
 
@@ -1068,32 +1060,29 @@ impl RowAction {
     }
 }
 
-/// One answer to "Should the model reach for this on its own?".
+/// What an unused row offers besides turning it off, in its actions menu.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ChoiceKind {
-    /// No: turn it off.
-    TurnOff,
-    /// Only when I ask: turn automatic invocation off, leaving it out of the startup list.
+    /// Turn automatic invocation off, leaving it out of the startup list.
     TurnOffAutomaticInvocation,
-    /// Yes: keep it listed, and stop suggesting it.
+    /// Keep it listed, and stop suggesting it.
     Keep,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Choice {
-    pub(crate) kind: ChoiceKind,
-    pub(crate) title: &'static str,
-    pub(crate) body: String,
-    /// What it does at session start: "−410 per session in Claude Code and Codex".
-    pub(crate) effect: String,
-    pub(crate) action: &'static str,
-}
+impl ChoiceKind {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::TurnOffAutomaticInvocation => ONLY_WHEN_I_ASK,
+            Self::Keep => KEEP_LISTED,
+        }
+    }
 
-/// The question a row that wasn't picked up asks, opened by Decide.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Decision {
-    pub(crate) question: String,
-    pub(crate) choices: Vec<Choice>,
+    pub(crate) const fn id(self) -> &'static str {
+        match self {
+            Self::TurnOffAutomaticInvocation => "usage-choice-automatic-invocation-off",
+            Self::Keep => "usage-choice-keep",
+        }
+    }
 }
 
 /// One row of the list, alike in every group.
@@ -1109,15 +1098,16 @@ pub(crate) struct LoadRow {
     /// "−477" for one not picked up (what turning it off saves), "753" otherwise, "1,944 / use"
     /// while no listing size is known.
     pub(crate) cost: String,
-    /// Whether `cost` is what turning it off saves.
-    pub(crate) saving: bool,
+    /// What `cost` counts, so a list made from some of a group's rows can add them up.
+    pub(crate) tokens: u64,
     pub(crate) label: String,
     pub(crate) evidence: String,
     pub(crate) edit: &'static str,
     /// The action beside a row that wasn't picked up; `None` on the other groups' rows.
     pub(crate) action: Option<RowAction>,
-    /// What Decide opens on a row that wasn't picked up.
-    pub(crate) decision: Option<Decision>,
+    /// What an unused row's menu offers besides Turn off: Only when I ask where some harness
+    /// leaves it out of the startup list then, and Keep listed. Empty on other rows.
+    pub(crate) choices: Vec<ChoiceKind>,
     /// The actions' item above Delete: "Turn off", or "Turn on" for a row still loading though
     /// off; `None` for an Instruction, which is never off.
     pub(crate) turn_off: Option<&'static str>,
@@ -1129,10 +1119,10 @@ pub(crate) struct LoadRow {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoadGroup {
     pub(crate) kind: GroupKind,
-    /// "Earning their place", or "Used so far" while session history is read.
+    /// "Used", or "Used so far" while session history is read.
     pub(crate) heading: &'static str,
     pub(crate) count: String,
-    /// "Not picked up (12)".
+    /// "Unused (12)".
     pub(crate) title: String,
     /// "up to −8.4k per session" or "13.2k per session".
     pub(crate) meta: Option<String>,
@@ -1163,7 +1153,7 @@ pub(crate) enum LoadsIntro {
     Note { text: String, all_used: bool },
 }
 
-pub(crate) const WATCHING_HEADING: &str = "Watching what gets picked up";
+pub(crate) const WATCHING_HEADING: &str = "Watching what gets used";
 
 /// The list: what wasn't picked up (or why nothing is shown as such), what earns its place,
 /// and what Kitling can't judge yet.
@@ -1175,7 +1165,7 @@ pub(crate) struct LoadsSection {
     pub(crate) groups: Vec<LoadGroup>,
 }
 
-fn period_phrase(period: ActivityWindow) -> String {
+pub(super) fn period_phrase(period: ActivityWindow) -> String {
     match period {
         ActivityWindow::Lifetime => "so far".to_owned(),
         bounded => format!("in the last {}", period_label(bounded)),
@@ -1196,65 +1186,24 @@ fn hiding_harnesses(row: &UsageRow) -> Vec<&'static str> {
         .collect()
 }
 
-fn decision(row: &UsageRow, tokens: u64) -> Decision {
-    let saves = |names: &str| {
-        if tokens == 0 {
-            format!("Leaves it out of the startup list in {names}")
-        } else if names.is_empty() {
-            format!("−{} per session", token_count(tokens))
-        } else {
-            format!("−{} per session in {names}", token_count(tokens))
-        }
-    };
-    let reached = join_names(
-        &row.evidence
-            .harnesses
-            .iter()
-            .map(|report| display_name(report.harness))
-            .collect::<Vec<_>>(),
-    );
-    let hiding = hiding_harnesses(row);
-    let mut choices = vec![Choice {
-        kind: ChoiceKind::TurnOff,
-        title: "No, I don’t need it",
-        body: "Turn it off everywhere. You can turn it back on from the Library at any time."
-            .to_owned(),
-        effect: saves(&reached),
-        action: turn_off_label(false),
-    }];
-    if !hiding.is_empty() {
-        choices.push(Choice {
-            kind: ChoiceKind::TurnOffAutomaticInvocation,
-            title: ONLY_WHEN_I_ASK,
-            body: "Keep it, but leave it out of the startup list. It still runs when you call it \
-                   by name."
-                .to_owned(),
-            effect: saves(&join_names(&hiding)),
-            action: ONLY_WHEN_I_ASK,
-        });
+fn choices(row: &UsageRow) -> Vec<ChoiceKind> {
+    let mut choices = Vec::with_capacity(2);
+    if !hiding_harnesses(row).is_empty() {
+        choices.push(ChoiceKind::TurnOffAutomaticInvocation);
     }
-    choices.push(Choice {
-        kind: ChoiceKind::Keep,
-        title: "Yes, keep it listed",
-        body: "Usage stops suggesting it until it changes.".to_owned(),
-        effect: "No change at session start".to_owned(),
-        action: KEEP_LISTED,
-    });
-    Decision {
-        question: format!("Should the model reach for {} on its own?", row.name),
-        choices,
-    }
+    choices.push(ChoiceKind::Keep);
+    choices
 }
 
 fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> LoadRow {
     let kind = kind_label(row.kind);
     let detail = match group {
-        GroupKind::NotPickedUp => not_picked_up_text(row),
-        GroupKind::Earning => usage_text(row),
+        GroupKind::NotPickedUp => not_picked_up_text(row, now_ms),
+        GroupKind::Earning => usage_text(row, now_ms),
         GroupKind::CantTell => match &row.verdict {
-            UsageVerdict::HeldBack(HeldBack::Off) => usage_text(row),
+            UsageVerdict::HeldBack(HeldBack::Off) => usage_text(row, now_ms),
             UsageVerdict::HeldBack(held) => held_back_label(*held).to_owned(),
-            _ => usage_text(row),
+            _ => usage_text(row, now_ms),
         },
     };
     let tokens = unit.tokens(row);
@@ -1291,7 +1240,7 @@ fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> Lo
         label: format!("{}, {kind}, {detail}, {spoken}", row.name),
         detail,
         cost,
-        saving,
+        tokens,
         evidence: row_evidence(row, now_ms),
         edit: if row.kind == ResourceKind::Instruction {
             EDIT
@@ -1303,7 +1252,7 @@ fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> Lo
         } else {
             RowAction::TurnOff
         }),
-        decision: not_picked.then(|| decision(row, row.idle_tokens)),
+        choices: if not_picked { choices(row) } else { Vec::new() },
         turn_off: (row.kind != ResourceKind::Instruction).then_some(turn_off_label(off)),
         off,
         saves_without_automatic_invocation: !hiding_harnesses(row).is_empty(),
@@ -1312,6 +1261,12 @@ fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> Lo
 
 /// Why Kitling can't judge what it can't, one line per reason, the largest first.
 fn cant_tell_reasons(overview: &UsageOverview) -> Vec<String> {
+    cant_tell_reasons_with(overview, true)
+}
+
+/// Why Kitling can't judge what it can't, leaving out the turned-off copies a harness keeps
+/// when `with_off` is false: the summary names those as a fix of their own.
+pub(super) fn cant_tell_reasons_with(overview: &UsageOverview, with_off: bool) -> Vec<String> {
     let held = &overview.listed_counts.not_judged;
     let count = |count: usize| grouped(count as u64);
     let were = |count: usize| if count == 1 { "was" } else { "were" };
@@ -1383,7 +1338,7 @@ fn cant_tell_reasons(overview: &UsageOverview) -> Vec<String> {
             ),
         ));
     }
-    if held.off > 0 {
+    if with_off && held.off > 0 {
         reasons.push((
             held.off,
             format!(
@@ -1484,7 +1439,7 @@ pub(crate) fn loads_section(
                             .to_owned(),
                     ),
                     GroupKind::Earning if !reading => Some(format!(
-                        "Picked up at least once {}, or kept",
+                        "Used at least once {}, or kept",
                         period_phrase(overview.window)
                     )),
                     _ => None,
@@ -1522,7 +1477,7 @@ pub(crate) fn loads_section(
             fraction: ratio(sessions, MIN_SESSIONS_FOR_VERDICT),
             text: format!(
                 "After {MIN_SESSIONS_FOR_VERDICT} sessions in this period, Kitling shows what \
-                 wasn’t picked up. Until then, here’s what costs the most."
+                 went unused. Until then, here’s what costs the most."
             ),
         })
     } else if not_picked {
@@ -1538,7 +1493,7 @@ pub(crate) fn loads_section(
     } else {
         Some(LoadsIntro::Note {
             text: format!(
-                "Everything that loads earns its place: each was picked up {}.",
+                "Everything that loads was used {}.",
                 period_phrase(overview.window)
             ),
             all_used: true,
@@ -1581,8 +1536,14 @@ pub(crate) fn select_row_label(name: &str) -> String {
     format!("Select {name}")
 }
 
-pub(crate) fn select_group_label(title: &str) -> String {
-    format!("Select all {title}")
+/// "Select all Unused (4)", or "Select the 8 shown in Unused (122)" while the rest are folded
+/// behind "Show more".
+pub(crate) fn select_group_label(title: &str, shown: usize, total: usize) -> String {
+    if shown < total {
+        format!("Select the {shown} shown in {title}")
+    } else {
+        format!("Select all {title}")
+    }
 }
 
 /// "Show 99 more" under a group showing its first rows.
@@ -1594,10 +1555,6 @@ pub(crate) fn more_label(name: &str) -> String {
     format!("More for {name}")
 }
 
-pub(crate) fn decide_label(name: &str) -> String {
-    format!("Decide about {name}")
-}
-
 pub(crate) fn edit_label(name: &str) -> String {
     format!("Edit {name}")
 }
@@ -1607,7 +1564,7 @@ pub(crate) fn selection_summary(count: usize, idle_tokens: u64) -> String {
         return format!("{count} selected");
     }
     format!(
-        "{count} selected · saves {} per session",
+        "{count} selected, saves {} per session",
         tokens_label(idle_tokens)
     )
 }
@@ -1753,6 +1710,8 @@ pub(crate) struct UsagePage {
     pub(crate) set_aside: Option<String>,
     pub(crate) loads: Option<LoadsSection>,
     pub(crate) always_loaded: Option<AlwaysLoaded>,
+    /// What shows below the chart in place of the lists once usage can be judged.
+    pub(crate) summary: Option<super::usage_summary::Summary>,
 }
 
 pub(crate) fn usage_page(
@@ -1764,13 +1723,29 @@ pub(crate) fn usage_page(
     // "No sessions recorded yet" can't be said while the sessions are still being read.
     let notice =
         notice(overview).filter(|notice| !reading || *notice != UsageNotice::NoSessionsYet);
+    let set_aside = set_aside_line(overview);
+    let loads = loads_section(overview, history, now_ms);
+    let always_loaded = always_loaded(overview, now_ms);
+    let summary = loads
+        .as_ref()
+        .filter(|_| notice.is_none())
+        .and_then(|loads| {
+            super::usage_summary::summary(
+                overview,
+                loads,
+                always_loaded.as_ref(),
+                set_aside.clone(),
+                now_ms,
+            )
+        });
     UsagePage {
         notice,
         headline: headline(overview, reading),
         context: context_summary(overview, reading),
-        set_aside: set_aside_line(overview),
-        loads: loads_section(overview, history, now_ms),
-        always_loaded: always_loaded(overview, now_ms),
+        set_aside,
+        loads,
+        always_loaded,
+        summary,
     }
 }
 

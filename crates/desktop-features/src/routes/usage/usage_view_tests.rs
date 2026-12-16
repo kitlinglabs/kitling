@@ -13,6 +13,12 @@ use gpui::{Role, VisualTestContext};
 use runtime::errors::CommandFailure;
 use std::time::Duration;
 
+/// Opens `review` in place of the summary, as its fix or link does.
+fn review(view: &Entity<UsageView>, review: Review, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| view.open_review(Some(review), cx));
+    settle(cx);
+}
+
 fn usage_view(shell: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Entity<UsageView> {
     shell.read_with(cx, |shell, _| {
         shell
@@ -41,15 +47,10 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
     // Copy the presenter tests already pin is read from the presenter, so a wording change is
     // made once; the view test checks only that it reaches the rendered nodes.
     let page = usage_page(&overview(), &UsageHistory::Read, 0);
-    let earning = page
-        .loads
+    let used = page
+        .summary
         .as_ref()
-        .and_then(|loads| {
-            loads
-                .groups
-                .iter()
-                .find(|group| group.kind == GroupKind::Earning)
-        })
+        .and_then(|summary| summary.used.as_ref())
         .unwrap_or_else(|| panic!("the overview has used rows"));
     let headline = page
         .headline
@@ -69,35 +70,32 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
         );
         assert_eq!(
             rendered_node(window, "usage-context-bar-claude-code").label(),
-            Some("Claude Code, 4,180 tokens: Instructions 2,400, Picked up 1,780")
+            Some("Claude Code, 4,180 tokens: Instructions 2,400, Used 1,780")
         );
         for (id, label) in [
             ("usage-context", "At session start"),
-            ("usage-instructions", "Always loaded"),
+            ("usage-used", "Used in the last 30 days"),
         ] {
             let section = rendered_node(window, id);
             assert_eq!(section.role(), Some(Role::Group), "{id}");
             assert_eq!(section.label(), Some(label), "{id}");
         }
         assert_eq!(
-            rendered_node(window, nth("usage-row", 0, window)).label(),
-            Some(earning.rows[0].label.as_str()),
-            "with nothing else to show, what earns its place shows open"
+            rendered_node(window, nth("usage-used-row", 0, window)).label(),
+            Some(used.rows[0].label.as_str())
         );
         assert_eq!(
-            rendered_node(window, "usage-group-earning").label(),
-            Some(earning.title.as_str())
-        );
-        assert_eq!(
-            rendered_node(window, "usage-loads-note").label(),
-            Some("Everything that loads earns its place: each was picked up in the last 30 days.")
+            rendered_node(window, "usage-all-clear").label(),
+            Some("Everything that loads was used in the last 30 days."),
+            "nothing to fix says so in the fixes' place"
         );
     });
+    assert!(!drawn("usage-fixes", cx), "nothing to fix");
     assert!(
         !drawn(("usage-instructions-row", 0_usize), cx),
-        "Always loaded shows folded"
+        "the Instructions open from the summary's last line"
     );
-    click("usage-fold-always-loaded", cx);
+    click("usage-legend-instructions", cx);
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
@@ -107,6 +105,9 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
                 .map(|always| always.rows[0].label.as_str())
         );
     });
+    click("usage-review-back", cx);
+    settle(cx);
+    assert!(drawn("usage-summary", cx), "Back returns to the summary");
     assert!(!drawn("usage-set-aside", cx), "nothing set aside");
     assert!(
         !drawn("usage-notice", cx),
@@ -118,10 +119,10 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// What wasn't picked up leads, open; what earns its place follows, folded until opened. Every
-/// row selects.
+/// The fixes lead, most saving first, then what was used; no list shows until a fix opens it,
+/// and going back ends the list's selection with it.
 #[gpui::test]
-fn what_wasnt_picked_up_leads_and_the_rest_folds(cx: &mut gpui::TestAppContext) {
+fn fixes_lead_and_open_their_lists(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     show_usage(&shell, cx);
     let view = usage_view(&shell, cx);
@@ -133,48 +134,47 @@ fn what_wasnt_picked_up_leads_and_the_rest_folds(cx: &mut gpui::TestAppContext) 
         redraw(cx);
         cx.update(|window, _| crate::test_harness::keyed_rows("usage-row", window).len())
     };
-    assert_eq!(rows(cx), 3, "only what wasn't picked up shows at first");
-    cx.update(|window, _| {
-        let fold = rendered_node(window, "usage-fold-earning");
-        assert_eq!(fold.label(), Some("Earning their place (2)"));
-        assert_eq!(fold.expanded(), Some(false));
-    });
-    click("usage-fold-earning", cx);
-    settle(cx);
-    assert_eq!(rows(cx), 5, "opened, what earns its place shows too");
-    let groups = cx.update(|window, _| {
-        ["usage-group-not-picked-up", "usage-group-earning"]
+    assert_eq!(rows(cx), 0, "the summary lists no rows");
+    let sections = cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "usage-fix-open-unused").label(),
+            Some("Review 3: 3 resources went unused")
+        );
+        ["usage-fix-unused", "usage-fix-copies", "usage-used"]
             .map(|id| rendered_node(window, id).bounds().top())
     });
+    assert!(sections.is_sorted(), "most saving first: {sections:?}");
+
+    click("usage-fix-open-unused", cx);
+    settle(cx);
+    assert_eq!(rows(cx), 3, "the fix opens its list");
+    assert!(!drawn("usage-summary", cx), "in the summary's place");
+    let first = candidate_ids(&view, cx)[0].clone();
+    view.update(cx, |view, cx| view.set_selected(&first, true, cx));
+    settle(cx);
+    assert!(drawn("usage-selection-bar", cx));
+    click("usage-review-back", cx);
+    settle(cx);
+    assert!(drawn("usage-summary", cx));
     assert!(
-        groups.is_sorted(),
-        "what wasn't picked up first: {groups:?}"
+        !drawn("usage-selection-bar", cx),
+        "the selection ends with its list"
     );
 
-    // A used row selects too, and can't be kept listed: only one not picked up can.
-    let review = desktop_app::test_id::<ResourceId>("resource:review");
-    view.update(cx, |view, cx| view.set_selected(&review, true, cx));
-    settle(cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "usage-selection-bar").label(),
-            Some("1 selected · saves 120 tokens per session")
-        );
-    });
-    assert!(!drawn("usage-selection-keep", cx));
-    assert!(drawn("usage-selection-delete", cx));
-    assert!(drawn("usage-selection-turn-off", cx));
+    // A used row acts through its menu, never a Turn off beside it.
+    let review = "resource:review".to_owned();
+    assert!(drawn(
+        desktop_ui::keyed_id("usage-used-more", review.clone()),
+        cx
+    ));
     assert!(
-        !drawn(
-            desktop_ui::keyed_id("usage-row-decide", review.as_str().to_owned()),
-            cx
-        ),
-        "a used row asks nothing"
+        !drawn(desktop_ui::keyed_id("usage-row-action", review), cx),
+        "a used row has no Turn off beside it"
     );
 }
 
-/// The rows of every group line up: the actions of a row not picked up and the menu of a used
-/// row end at the same edge.
+/// The rows of every list line up: the actions of an unused row and the menu of a used row end
+/// at the same edge, inside the list.
 #[gpui::test]
 fn the_rows_of_every_group_line_up(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -182,31 +182,31 @@ fn the_rows_of_every_group_line_up(cx: &mut gpui::TestAppContext) {
     let view = usage_view(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
-        view.toggle(Fold::Group(GroupKind::Earning), cx);
     });
     settle(cx);
-    redraw(cx);
-    cx.update(|window, _| {
-        let decide = rendered_node(
-            window,
-            desktop_ui::keyed_id("usage-row-decide", "resource:seo-hreflang".to_owned()),
-        )
-        .bounds();
-        let more = rendered_node(
-            window,
-            desktop_ui::keyed_id("usage-row-more", "resource:review".to_owned()),
-        )
-        .bounds();
-        assert_eq!(decide.right(), more.right());
-        let name = rendered_node(window, nth("usage-row", 0, window)).bounds();
-        let section = rendered_node(window, "usage-loads").bounds();
-        assert!(
-            name.right() <= section.right(),
-            "the row ends at {:?}, past the section at {:?}",
-            name.right(),
-            section.right()
-        );
-    });
+    let right_of = |menu: &'static str, id: &str, section: &str, cx: &mut VisualTestContext| {
+        redraw(cx);
+        cx.update(|window, _| {
+            let more = rendered_node(window, desktop_ui::keyed_id(menu, id.to_owned())).bounds();
+            let section = rendered_node(window, section.to_owned()).bounds();
+            assert!(
+                more.right() <= section.right(),
+                "the row ends at {:?}, past the list at {:?}",
+                more.right(),
+                section.right()
+            );
+            more.right()
+        })
+    };
+    let used = right_of("usage-used-more", "resource:review", "usage-used", cx);
+    review(&view, Review::Unused, cx);
+    let unused = right_of(
+        "usage-row-more",
+        "resource:seo-hreflang",
+        "usage-review-unused",
+        cx,
+    );
+    assert_eq!(unused, used);
 }
 
 #[gpui::test]
@@ -225,7 +225,7 @@ fn a_known_skill_list_limit_shows_how_full_it_is(cx: &mut gpui::TestAppContext) 
         assert_eq!(
             rendered_node(window, "usage-context-bar-claude-code").label(),
             Some(
-                "Claude Code, 4,180 tokens: Instructions 2,400, Picked up 1,780, skill list 92% \
+                "Claude Code, 4,180 tokens: Instructions 2,400, Used 1,780, skill list 92% \
                  full"
             )
         );
@@ -248,8 +248,8 @@ fn thin_history_keeps_the_sections_that_have_data(cx: &mut gpui::TestAppContext)
         assert_eq!(
             rendered_node(window, "usage-watching").label(),
             Some(
-                "Watching what gets picked up, 3 of 10 sessions. After 10 sessions in this \
-                 period, Kitling shows what wasn’t picked up. Until then, here’s what costs the \
+                "Watching what gets used, 3 of 10 sessions. After 10 sessions in this \
+                 period, Kitling shows what went unused. Until then, here’s what costs the \
                  most."
             )
         );
@@ -418,6 +418,7 @@ fn usage_over_candidates<'a>(
     seeded.listed_counts.used = 0;
     view.update(cx, |view, cx| view.show_overview_for_test(seeded, 0, cx));
     settle(cx);
+    review(&view, Review::Unused, cx);
     (library, ids, shell, view, cx)
 }
 
@@ -430,6 +431,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
     });
     settle(cx);
+    review(&view, Review::Unused, cx);
 
     let page = usage_page(&overview_with_candidates(), &UsageHistory::Read, 0);
     let rows = page
@@ -439,7 +441,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-group-not-picked-up").label(),
-            Some("Not picked up (3)")
+            Some("Unused (3)")
         );
         // The most a turn-off saves first.
         assert_eq!(
@@ -459,9 +461,9 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
             Some("Delete copy review"),
             "a copy of one used is deleted, not turned off"
         );
-        let decide = rendered_node(window, nth("usage-row-decide", 0, window));
-        assert_eq!(decide.label(), Some("Decide about seo-hreflang"));
-        assert_eq!(decide.expanded(), Some(false));
+        let more = rendered_node(window, nth("usage-row-more", 0, window));
+        assert_eq!(more.label(), Some("More for seo-hreflang"));
+        assert_eq!(more.expanded(), Some(false));
     });
     assert!(!drawn("usage-selection-bar", cx), "nothing selected");
 
@@ -474,7 +476,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("2 selected · saves 1,500 tokens per session")
+            Some("2 selected, saves 1,500 tokens per session")
         );
         for (id, label) in [
             ("usage-selection-keep", "Keep"),
@@ -497,7 +499,7 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("3 selected · saves 1,590 tokens per session")
+            Some("3 selected, saves 1,590 tokens per session")
         );
     });
     click("usage-group-select-not-picked-up", cx);
@@ -505,10 +507,10 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     assert!(!drawn("usage-selection-bar", cx));
 }
 
-/// Decide opens the row's question under it, with an answer per choice; a second click closes
-/// it.
+/// An unused row's menu opens its other answers under it, without a second Turn off beside
+/// the row's own; a second click closes it.
 #[gpui::test]
-fn decide_opens_the_question_under_its_row(cx: &mut gpui::TestAppContext) {
+fn an_unused_rows_menu_offers_its_other_answers(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     show_usage(&shell, cx);
     let view = usage_view(&shell, cx);
@@ -516,16 +518,16 @@ fn decide_opens_the_question_under_its_row(cx: &mut gpui::TestAppContext) {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
     });
     settle(cx);
+    review(&view, Review::Unused, cx);
     let key = "resource:seo-hreflang".to_owned();
-    click(desktop_ui::keyed_id("usage-row-decide", key.clone()), cx);
+    click(desktop_ui::keyed_id("usage-row-more", key.clone()), cx);
     settle(cx);
+    assert!(!drawn(
+        desktop_ui::keyed_id("usage-row-turn-off", key.clone()),
+        cx
+    ));
     cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, desktop_ui::keyed_id("usage-decision", key.clone())).label(),
-            Some("Should the model reach for seo-hreflang on its own?")
-        );
         for (id, label) in [
-            ("usage-choice-turn-off", "Turn off seo-hreflang"),
             (
                 "usage-choice-automatic-invocation-off",
                 "Only when I ask seo-hreflang",
@@ -540,17 +542,13 @@ fn decide_opens_the_question_under_its_row(cx: &mut gpui::TestAppContext) {
             );
         }
         assert_eq!(
-            rendered_node(
-                window,
-                desktop_ui::keyed_id("usage-row-decide", key.clone())
-            )
-            .expanded(),
+            rendered_node(window, desktop_ui::keyed_id("usage-row-more", key.clone())).expanded(),
             Some(true)
         );
     });
-    click(desktop_ui::keyed_id("usage-row-decide", key.clone()), cx);
+    click(desktop_ui::keyed_id("usage-row-more", key.clone()), cx);
     settle(cx);
-    assert!(!drawn(desktop_ui::keyed_id("usage-decision", key), cx));
+    assert!(!drawn(desktop_ui::keyed_id("usage-choice-keep", key), cx));
 }
 
 fn overview_with_many_candidates() -> engine::insights::usage_overview::UsageOverview {
@@ -575,6 +573,7 @@ fn a_group_of_suggestions_shows_eight_rows_until_asked_for_all(cx: &mut gpui::Te
         view.show_overview_for_test(overview_with_many_candidates(), 0, cx);
     });
     settle(cx);
+    review(&view, Review::Unused, cx);
 
     let rows = |cx: &mut VisualTestContext| {
         redraw(cx);
@@ -617,32 +616,33 @@ fn a_capped_group_says_how_many_it_shows(cx: &mut gpui::TestAppContext) {
             ));
     }
     capped.listed_counts.used = 300;
-    view.update(cx, |view, cx| {
-        view.show_overview_for_test(capped, 0, cx);
-        view.toggle(Fold::Group(GroupKind::Earning), cx);
-    });
+    view.update(cx, |view, cx| view.show_overview_for_test(capped, 0, cx));
     settle(cx);
+    let rows = |cx: &mut VisualTestContext| {
+        redraw(cx);
+        cx.update(|window, _| crate::test_harness::keyed_rows("usage-used-row", window).len())
+    };
+    assert_eq!(rows(cx), 5, "the most used show first");
     cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "usage-group-earning").label(),
-            Some("Earning their place (300)")
-        );
-        assert_eq!(
-            rendered_node(window, "usage-group-show-all-earning").label(),
-            Some("Show 4 more")
-        );
+        let more = rendered_node(window, "usage-used-all");
+        assert_eq!(more.label(), Some("Show 7 more"));
+        assert_eq!(more.expanded(), Some(false));
     });
     assert!(
-        !drawn("usage-group-capped-earning", cx),
+        !drawn("usage-used-capped", cx),
         "said once the rows it can show are shown"
     );
-    view.update(cx, |view, cx| {
-        view.show_all_in(GroupKind::Earning, true, cx);
-    });
+    click("usage-used-all", cx);
     settle(cx);
+    assert_eq!(rows(cx), 12, "the rest open in place, in the same rows");
+    assert!(drawn("usage-summary", cx), "the summary stays");
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-group-capped-earning").label(),
+            rendered_node(window, "usage-used-all").label(),
+            Some("Show fewer")
+        );
+        assert_eq!(
+            rendered_node(window, "usage-used-capped").label(),
             Some("Showing 12 of 300")
         );
     });
@@ -657,13 +657,12 @@ fn a_rows_menu_offers_edit_open_turn_off_and_delete(cx: &mut gpui::TestAppContex
     let view = usage_view(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
-        view.toggle(Fold::Group(GroupKind::Earning), cx);
     });
     settle(cx);
     let center = cx.update(|window, _| {
         rendered_node(
             window,
-            desktop_ui::keyed_id("usage-row-more", "resource:review".to_owned()),
+            desktop_ui::keyed_id("usage-used-more", "resource:review".to_owned()),
         )
         .bounds()
         .center()
@@ -738,7 +737,7 @@ fn reading_history_shows_its_status_and_only_used_rows(cx: &mut gpui::TestAppCon
 
     set_read(true, cx);
     assert!(!drawn("usage-reading", cx));
-    assert!(drawn("usage-group-not-picked-up", cx));
+    assert!(drawn("usage-fix-unused", cx), "once read, the fixes lead");
 }
 
 #[gpui::test]
@@ -779,10 +778,11 @@ fn the_groups_count_every_row_and_what_is_not_judged(cx: &mut gpui::TestAppConte
     capped.candidate_count = 250;
     view.update(cx, |view, cx| view.show_overview_for_test(capped, 0, cx));
     settle(cx);
+    review(&view, Review::Unused, cx);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-group-not-picked-up").label(),
-            Some("Not picked up (250)"),
+            Some("Unused (250)"),
             "the count is the engine's, past the rows it sent"
         );
     });
@@ -790,25 +790,32 @@ fn the_groups_count_every_row_and_what_is_not_judged(cx: &mut gpui::TestAppConte
     let mut held = overview();
     held.held_back.new = 150;
     held.listed_counts.not_judged.new = 150;
-    view.update(cx, |view, cx| view.show_overview_for_test(held, 0, cx));
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(held, 0, cx);
+        view.open_review(None, cx);
+    });
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-loads-note").label(),
+            rendered_node(window, "usage-all-clear").label(),
             Some("Nothing to turn off yet. Kitling can’t judge 150 of these yet."),
             "150 not judged: not everything was used"
         );
         assert_eq!(
+            rendered_node(window, "usage-legend-not-enough-data").label(),
+            Some("Not enough data yet (150)")
+        );
+    });
+    click("usage-legend-not-enough-data", cx);
+    settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
             rendered_node(window, "usage-group-cant-tell").label(),
-            Some("Can’t tell yet (150)")
+            Some("Not enough data yet (150)")
         );
         assert_eq!(
             rendered_node(window, "usage-group-reasons-cant-tell").label(),
             Some("Why Kitling can’t tell: 150 were added in the last 30 days")
-        );
-        assert_eq!(
-            rendered_node(window, "usage-group-earning").label(),
-            Some("Earning their place (2)")
         );
     });
 }
@@ -1108,37 +1115,48 @@ fn tab_reaches_every_control_on_the_page(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
 
-    let mut reached = Vec::new();
-    for _ in 0..200 {
-        let focused = cx.update(|window, cx| {
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-            gpui_base::test_support::snapshots(window)
-                .iter()
-                .find(|node| node.focused() == Some(true))
-                .and_then(|node| node.path().last().cloned())
-        });
-        reached.extend(focused);
-    }
-    let stops = cx.update(|window, _| {
-        [
+    let assert_tab_reaches = |stops: Vec<gpui::ElementId>, cx: &mut VisualTestContext| {
+        let mut reached = Vec::new();
+        for _ in 0..200 {
+            let focused = cx.update(|window, cx| {
+                window.focus_next(cx);
+                window.draw(cx).clear(cx);
+                gpui_base::test_support::snapshots(window)
+                    .iter()
+                    .find(|node| node.focused() == Some(true))
+                    .and_then(|node| node.path().last().cloned())
+            });
+            reached.extend(focused);
+        }
+        for stop in stops {
+            assert!(
+                reached.contains(&stop),
+                "{stop:?} is not a Tab stop: {reached:?}"
+            );
+        }
+    };
+    let summary = cx.update(|window, _| {
+        vec![
+            gpui::ElementId::from("usage-fix-open-unused"),
+            nth("usage-used-name", 0, window),
+            gpui::ElementId::from("usage-legend-instructions"),
+        ]
+    });
+    assert_tab_reaches(summary, cx);
+
+    review(&view, Review::Unused, cx);
+    let list = cx.update(|window, _| {
+        vec![
+            gpui::ElementId::from("usage-review-back"),
             nth("usage-row-select", 0, window),
             nth("usage-row-name", 0, window),
             nth("usage-row-action", 0, window),
-            nth("usage-row-decide", 0, window),
+            nth("usage-row-more", 0, window),
+            gpui::ElementId::from("usage-group-select-not-picked-up"),
+            gpui::ElementId::from("usage-group-show-all-not-picked-up"),
         ]
     });
-    for stop in stops.into_iter().chain([
-        gpui::ElementId::from("usage-group-select-not-picked-up"),
-        gpui::ElementId::from("usage-group-show-all-not-picked-up"),
-        gpui::ElementId::from("usage-fold-earning"),
-        gpui::ElementId::from("usage-fold-always-loaded"),
-    ]) {
-        assert!(
-            reached.contains(&stop),
-            "{stop:?} is not a Tab stop: {reached:?}"
-        );
-    }
+    assert_tab_reaches(list, cx);
 }
 
 #[gpui::test]
@@ -1151,7 +1169,7 @@ fn the_page_is_derived_once_per_answer(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
     let first = view.update(cx, |view, cx| view.page(cx));
-    assert!(drawn("usage-loads", cx));
+    assert!(drawn("usage-summary", cx));
     let redrawn = view.update(cx, |view, cx| view.page(cx));
     assert!(
         matches!((&first, &redrawn), (Some(a), Some(b)) if std::rc::Rc::ptr_eq(a, b)),
@@ -1180,7 +1198,7 @@ fn a_failed_refresh_keeps_the_page(cx: &mut gpui::TestAppContext) {
         view.receive_for_test(ticket, Err(failed("the disk went away")), cx);
     });
     settle(cx);
-    assert!(drawn("usage-loads", cx), "the shown page stays");
+    assert!(drawn("usage-summary", cx), "the shown page stays");
     assert!(!drawn("usage-error", cx), "no full-page error over it");
     cx.update(|window, _| {
         let status = rendered_node(window, "usage-refresh-failed");
@@ -1266,7 +1284,7 @@ fn a_busy_refresh_keeps_the_page(cx: &mut gpui::TestAppContext) {
         view.receive_for_test(ticket, Err(busy()), cx);
     });
     settle(cx);
-    assert!(drawn("usage-loads", cx));
+    assert!(drawn("usage-summary", cx));
     assert!(!drawn("usage-error", cx));
     assert!(
         !drawn("usage-refresh-failed", cx),
@@ -1318,7 +1336,7 @@ fn a_failed_read_for_a_new_period_shows_that_periods_error(cx: &mut gpui::TestAp
     });
     settle(cx);
     assert!(
-        !drawn("usage-loads", cx),
+        !drawn("usage-summary", cx),
         "the other period's numbers are not shown under this one"
     );
     assert!(!drawn("usage-refresh-failed", cx), "nothing was refreshed");
@@ -1346,7 +1364,7 @@ fn a_failed_read_for_a_new_period_shows_that_periods_error(cx: &mut gpui::TestAp
     });
     settle(cx);
     assert!(
-        drawn("usage-loads", cx),
+        drawn("usage-summary", cx),
         "the period on hand shows its numbers"
     );
     assert!(!drawn("usage-error", cx));

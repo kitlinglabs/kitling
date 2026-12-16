@@ -18,6 +18,7 @@ use crate::routes::usage::usage_presenters::{
     UNDO, UNDO_FAILED, automatic_invocation_failed, automatic_invocation_off_description,
     automatic_invocation_off_notice, keep_failed, kept_description, kept_notice, not_kept_line,
 };
+use crate::routes::usage::usage_summary::Review;
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
 use desktop_app::pending_changes::Commits;
@@ -214,6 +215,8 @@ pub(crate) struct UsageView {
     pub(super) selected: BTreeSet<ResourceId>,
     /// The row whose question (Decide) or actions are open on a line under it.
     pub(super) row_actions: Option<ResourceId>,
+    /// The list the summary opened in its place, if any.
+    pub(super) review: Option<Review>,
     /// The groups shown whole rather than their first rows.
     pub(super) show_all: BTreeSet<GroupKind>,
     /// The parts of the page folded or opened against how they first show.
@@ -289,6 +292,7 @@ impl UsageView {
             scroll: ScrollHandle::new(),
             selected: BTreeSet::new(),
             row_actions: None,
+            review: None,
             show_all: BTreeSet::new(),
             toggled: BTreeSet::new(),
             window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
@@ -502,6 +506,16 @@ impl UsageView {
         } else {
             Some(resource_id.clone())
         };
+        cx.notify();
+    }
+
+    /// Opens `review` in place of the summary, or goes back to the summary with `None`. The
+    /// selection and an open row belong to the list they were made in, so they end with it.
+    pub(super) fn open_review(&mut self, review: Option<Review>, cx: &mut Context<Self>) {
+        self.review = review;
+        self.selected.clear();
+        self.row_actions = None;
+        self.scroll.set_offset(gpui::Point::default());
         cx.notify();
     }
 
