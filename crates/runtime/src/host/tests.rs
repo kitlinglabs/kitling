@@ -1399,7 +1399,6 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
 /// and an agent without write access are each refused with their own code, and a restore
 /// reaches the harness like any other change.
 #[test]
-#[allow(clippy::too_many_lines)] // One Resource's history, then each refusal and the restore.
 fn an_agent_restores_an_earlier_version_and_it_is_delivered() -> TestResult {
     let (
         TestLibrary {

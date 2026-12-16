@@ -420,3 +420,56 @@ fn a_committed_change_names_the_version_before_it() -> Result<(), Box<dyn Error>
     );
     Ok(())
 }
+
+#[test]
+fn an_agent_cannot_restore_tools_the_user_took_away() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let resource_id = installed_without_tools(&fixture)?;
+    update_as(&fixture, &resource_id, SKILL_ADDING_TOOLS, Actor::app())?;
+    update_as(&fixture, &resource_id, SKILL, Actor::app())?;
+    let history = revisions(&fixture, &resource_id)?;
+    let with_tools = history[1].revision_id().clone();
+    let head = history[0].revision_id().clone();
+
+    let refused = fixture.coordinator.mutate_as(
+        LibraryMutation::RestoreRevision {
+            resource_id: resource_id.clone(),
+            revision_id: with_tools.clone(),
+            expected_head_revision_id: head.clone(),
+        },
+        Actor::agent("claude-code")?,
+    );
+    let Err(CoordinatorError::Backend {
+        source: SqliteLibraryBackendError::Index(LibraryError::Invalid(message)),
+        ..
+    }) = refused
+    else {
+        return Err(format!("the agent's restore was not refused: {refused:?}").into());
+    };
+    assert_eq!(
+        message,
+        "Restoring this version would let it run Bash(git push:*) without asking; only the \
+         person using Kitling can restore it"
+    );
+    assert_eq!(revisions(&fixture, &resource_id)?[0].revision_id(), &head);
+    assert_eq!(
+        detail(&fixture, &resource_id)?.resource.entrypoint_content,
+        SKILL
+    );
+    assert!(waiting(&fixture, &resource_id)?.is_empty());
+
+    fixture.coordinator.mutate_as(
+        LibraryMutation::RestoreRevision {
+            resource_id: resource_id.clone(),
+            revision_id: with_tools,
+            expected_head_revision_id: head,
+        },
+        Actor::app(),
+    )?;
+    assert_eq!(
+        detail(&fixture, &resource_id)?.resource.entrypoint_content,
+        SKILL_ADDING_TOOLS,
+        "the person restores it as it was"
+    );
+    Ok(())
+}
