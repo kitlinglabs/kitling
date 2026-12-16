@@ -1047,7 +1047,7 @@ impl ResourceEditorController {
                     .clone()
                     .update(cx, |flow, cx| flow.open_install_sheet(path, window, cx));
             });
-        } else if crate::routes::library::install_sheet::is_zip(path) {
+        } else if crate::routes::discover::install::install_sheet::is_zip(path) {
             self.library.update(cx, |library, cx| {
                 library
                     .install()

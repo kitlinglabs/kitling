@@ -7,21 +7,21 @@
 //! since the read, say), ends in the queue's one summary; nothing is asked twice. Setup's
 //! chosen plugins of a marketplace go through the same queue.
 
-use super::installs::InstallFlow;
-use super::one_click::{InstallEnd, ReadInstall, Replaced, UndoReplace, UnreadPlugin};
-use super::open_sheet_dialog;
-use super::setup_sources::SetupInstallDone;
+use super::install_controller::InstallFlow;
+use super::one_click_install::{InstallEnd, ReadInstall, Replaced, UndoReplace, UnreadPlugin};
 use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer, team_offers};
-use crate::routes::library::git_sheet_preview::PluginRef;
-use crate::routes::library::harness_plugins::{
+use crate::routes::discover::install::harness_plugins::{
     ADD_PLUGINS_TITLE, HarnessPlugins, PluginPicker, PluginPickerFooter, PluginPickerView,
     QueueAdded, QueueFailure, QueueSummary, QueueSummaryFooter, QueueSummaryView, reading_progress,
 };
-use crate::routes::library::install_questions_presenters::plugins_title;
-use crate::routes::library::install_questions_view::{
+use crate::routes::discover::install::install_questions_presenters::plugins_title;
+use crate::routes::discover::install::install_questions_view::{
     CancelAction, ReviewSheet, ReviewSheetFooter,
 };
+use crate::routes::library::git_sheet_preview::PluginRef;
+use crate::routes::library::library_session_controller::setup_sources::SetupInstallDone;
 use crate::routes::query_observation::observe;
+use crate::shell::sheet_dialogs::open_sheet_dialog;
 use desktop_app::library_queries::{HarnessPluginsRead, LibraryQueryKey};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::GitService;
@@ -302,7 +302,7 @@ impl InstallFlow {
         self.show_harness_plugins(cx);
     }
 
-    pub(super) fn show_harness_plugins(&self, cx: &mut Context<Self>) {
+    pub(crate) fn show_harness_plugins(&self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) = self
             .link
             .query_snapshot::<HarnessPluginsRead>(&LibraryQueryKey::HarnessPlugins, cx)
@@ -478,7 +478,7 @@ impl InstallFlow {
         let titled = picker.clone();
         let _ = open_sheet_dialog(
             self.link.sheet_dialogs(),
-            super::super::sheet_dialogs::Sheet::PluginPicker,
+            crate::shell::sheet_dialogs::Sheet::PluginPicker,
             move |cx| titled.read(cx).title().into(),
             window,
             cx,
@@ -569,7 +569,7 @@ impl InstallFlow {
         let shown = sheet.clone();
         let opened = open_sheet_dialog(
             self.link.sheet_dialogs(),
-            super::super::sheet_dialogs::Sheet::InstallQuestions,
+            crate::shell::sheet_dialogs::Sheet::InstallQuestions,
             move |cx| titled.read(cx).title(),
             window,
             cx,
@@ -599,7 +599,7 @@ impl InstallFlow {
 
     fn cancel_plugin_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.link
-            .close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
+            .close_sheet(crate::shell::sheet_dialogs::Sheet::InstallQuestions, cx);
         if let Some(queue) = self.plugin_queue.take() {
             queue.end();
         }
@@ -688,7 +688,7 @@ impl InstallFlow {
         // No plugin could be read: the review sheet gives way to how the queue went.
         if queue.sheet.take().is_some() {
             self.link
-                .close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
+                .close_sheet(crate::shell::sheet_dialogs::Sheet::InstallQuestions, cx);
         }
         let summary = queue.summary();
         match queue.report {
@@ -739,10 +739,10 @@ impl InstallFlow {
             return;
         };
         let started = self.link.session().read(cx).begin_operation();
-        let read = super::sources::DiscoverFlow::read_marketplace(
+        let read = crate::routes::library::library_session_controller::sources::DiscoverFlow::read_marketplace(
             git,
             source,
-            super::discover::DISCOVERED_FETCH,
+            crate::routes::library::library_session_controller::discover::DISCOVERED_FETCH,
             Arc::clone(&turn.0),
             cx,
         );
@@ -839,7 +839,7 @@ impl InstallFlow {
         let focus = body.read(cx).focus_handle(cx);
         let _ = open_sheet_dialog(
             self.link.sheet_dialogs(),
-            super::super::sheet_dialogs::Sheet::QueueSummary,
+            crate::shell::sheet_dialogs::Sheet::QueueSummary,
             move |_| ADD_PLUGINS_TITLE.into(),
             window,
             cx,
@@ -851,7 +851,7 @@ impl InstallFlow {
                     .on_ok(move |_, cx| {
                         let _ = controller.update(cx, |this, cx| {
                             this.link
-                                .close_sheet(super::super::sheet_dialogs::Sheet::QueueSummary, cx);
+                                .close_sheet(crate::shell::sheet_dialogs::Sheet::QueueSummary, cx);
                         });
                         false
                     });
@@ -864,8 +864,8 @@ impl InstallFlow {
 const COULDNT_READ_MARKETPLACE: &str = "Couldn't read its marketplace";
 const NO_LONGER_LISTED: &str = "Its marketplace no longer lists it";
 
-fn queue_install_ended(turn: QueueTurn) -> super::one_click::Ended {
-    super::one_click::Ended::inline(move |this, end, window, cx| {
+fn queue_install_ended(turn: QueueTurn) -> super::one_click_install::Ended {
+    super::one_click_install::Ended::inline(move |this, end, window, cx| {
         let Some(queue) = this
             .plugin_queue
             .as_mut()
@@ -878,7 +878,7 @@ fn queue_install_ended(turn: QueueTurn) -> super::one_click::Ended {
     })
 }
 
-fn queue_plugin_read(turn: QueueTurn) -> super::one_click::PluginRead {
+fn queue_plugin_read(turn: QueueTurn) -> super::one_click_install::PluginRead {
     Box::new(
         move |this, read: Result<ReadInstall, UnreadPlugin>, window, cx| {
             let Some(queue) = this

@@ -8,7 +8,6 @@
 //! or ⌘Return. A bare Return reaches the dialog's confirm handler, which does nothing; Escape
 //! cancels.
 
-use super::add_from_git_view::on_controller;
 use super::install_sheet::{
     ClashAnswer, InstallAnswer, InstallPhase, InstallPlace, InstallSheet, NameClash, SheetSource,
     SheetSubject,
@@ -26,8 +25,9 @@ use super::install_sheet_presenters::{
     ALREADY_HAVE_IT, CLOSE, KEEP_BOTH, REPLACE_YOURS, archive_line, keep_both_line,
     name_taken_line, replace_unavailable_line,
 };
-use super::library_session_controller::installs::InstallFlow;
 use crate::actions::ConfirmInstall;
+use crate::routes::discover::install::install_controller::InstallFlow;
+use crate::routes::library::add_from_git_view::on_controller;
 use desktop_app::catalog::ReadFailure;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::controls::choice;
@@ -701,7 +701,7 @@ impl Render for InstallSheetView {
                         .when(*failure == ReadFailure::NeedsGit, |this| {
                             this.child(
                                 app_button("install-install-tools", ButtonRole::Neutral)
-                                    .label(super::add_from_git::Recovery::InstallTools.label())
+                                    .label(crate::routes::library::add_from_git::Recovery::InstallTools.label())
                                     .on_click(|_, _, cx| {
                                         crate::routes::library::library_session_controller::sources::DiscoverFlow::install_command_line_tools(cx);
                                     }),
@@ -889,7 +889,7 @@ mod tests {
 
     #[gpui::test]
     fn a_failed_install_is_an_alert_named_by_why(cx: &mut gpui::TestAppContext) {
-        use crate::routes::library::install_sheet::tests::{preview, question};
+        use crate::routes::discover::install::install_sheet::tests::{preview, question};
         use domain::trust::ApprovalKind;
         cx.update(gpui_component::init);
         let sheet = cx.new(|_| InstallSheet::default());

@@ -7,7 +7,7 @@ use crate::features::harness_install::install_link;
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
 use crate::features::settings_layout::SettingsGroup;
-use crate::routes::library::harness_plugins::HarnessPlugins;
+use crate::routes::discover::install::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::paged_query_collection::LOAD_FAILED_DESCRIPTION;
 use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};

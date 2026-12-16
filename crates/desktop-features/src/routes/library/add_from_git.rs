@@ -46,7 +46,7 @@ pub(crate) enum Recovery {
 impl Recovery {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Retry => super::install_sheet_presenters::RETRY,
+            Self::Retry => crate::routes::discover::install::install_sheet_presenters::RETRY,
             Self::InstallTools => "Install tools",
             Self::ChangeUrl => "Change URL",
             Self::ChooseFolder => "Choose a folder",
@@ -173,7 +173,7 @@ pub(crate) fn source_error_line(
         ),
         SourceErrorKind::Timeout => ("Took over a minute".to_owned(), Some(Recovery::Retry)),
         SourceErrorKind::MissingGit => (
-            super::install_sheet_presenters::NEEDS_GIT.to_owned(),
+            crate::routes::discover::install::install_sheet_presenters::NEEDS_GIT.to_owned(),
             Some(Recovery::InstallTools),
         ),
         SourceErrorKind::OldGit => ("Needs a newer git".to_owned(), None),
@@ -217,7 +217,7 @@ pub(crate) fn source_error_line(
             ("Over 1,000 files".to_owned(), Some(Recovery::ChooseFolder))
         }
         SourceErrorKind::Offline => (
-            super::install_sheet_presenters::OFFLINE.to_owned(),
+            crate::routes::discover::install::install_sheet_presenters::OFFLINE.to_owned(),
             Some(Recovery::Retry),
         ),
         SourceErrorKind::Refused => (

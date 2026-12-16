@@ -5,8 +5,8 @@
 //! any install's are.
 
 use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
-use crate::routes::library::library_session_controller::installs::InstallFlow;
-use crate::routes::library::library_session_controller::one_click::{
+use crate::routes::discover::install::install_controller::InstallFlow;
+use crate::routes::discover::install::one_click_install::{
     Replaced, UNDO_REPLACE, UndoReplace, replaced_words, say_undo_refused, undo_words,
 };
 use desktop_app::library_queries::HarnessPluginsRead;
@@ -296,7 +296,7 @@ impl PluginPickerView {
             return;
         }
         let _ = controller.update(cx, |controller, cx| {
-            controller.close_sheet(super::sheet_dialogs::Sheet::PluginPicker, cx);
+            controller.close_sheet(crate::shell::sheet_dialogs::Sheet::PluginPicker, cx);
             controller.start_plugin_queue(chosen, window, cx);
         });
     }
@@ -410,7 +410,8 @@ impl Render for PluginPickerFooter {
                     .label(CANCEL)
                     .on_click(move |_, _, cx| {
                         let _ = cancel.update(cx, |controller, cx| {
-                            controller.close_sheet(super::sheet_dialogs::Sheet::PluginPicker, cx);
+                            controller
+                                .close_sheet(crate::shell::sheet_dialogs::Sheet::PluginPicker, cx);
                         });
                     }),
             )
@@ -584,7 +585,8 @@ impl Render for QueueSummaryFooter {
                     .label(CLOSE)
                     .on_click(move |_, _, cx| {
                         let _ = close.update(cx, |controller, cx| {
-                            controller.close_sheet(super::sheet_dialogs::Sheet::QueueSummary, cx);
+                            controller
+                                .close_sheet(crate::shell::sheet_dialogs::Sheet::QueueSummary, cx);
                         });
                     }),
             )
@@ -600,7 +602,7 @@ impl Render for QueueSummaryFooter {
                                 |window, cx| {
                                     let _ = retry.update(cx, |controller, cx| {
                                         controller.close_sheet(
-                                            super::sheet_dialogs::Sheet::QueueSummary,
+                                            crate::shell::sheet_dialogs::Sheet::QueueSummary,
                                             cx,
                                         );
                                         controller.retry_plugin_queue(&summary, undo, window, cx);

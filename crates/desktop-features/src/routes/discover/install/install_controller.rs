@@ -4,22 +4,22 @@
 //! through the write FIFO as the app, never optimistically. Every other install is one click
 //! (`one_click_install.rs`).
 
-use super::super::add_from_git::FILES_REFUSED;
-use super::super::install_sheet::{
+use super::harness_plugins_controller::PluginQueue;
+use super::install_sheet::{
     InstallPlace, InstallSheet, ReadToken, SheetConfirm, SheetSource, SheetSubject, TrustRequestRef,
 };
-use super::super::install_sheet_presenters::{
+use super::install_sheet_presenters::{
     archive_refusal_line, install_refusal, replaced_line, sheet_title, unread_title,
 };
-use super::super::install_sheet_view::{InstallSheetFooter, InstallSheetView};
-use super::super::sheet_dialogs::Sheet;
-use super::harness_plugins_queue::PluginQueue;
-use super::one_click::Replaced;
-use crate::routes::library::harness_plugins::HarnessPlugins;
+use super::install_sheet_view::{InstallSheetFooter, InstallSheetView};
+use super::one_click_install::Replaced;
+use crate::routes::discover::install::harness_plugins::HarnessPlugins;
+use crate::routes::library::add_from_git::FILES_REFUSED;
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::sheet_dialogs::LazySheet;
 use crate::routes::library::sources_state::SourcesState;
 use crate::shell::library_link::LibraryLink;
+use crate::shell::sheet_dialogs::LazySheet;
+use crate::shell::sheet_dialogs::Sheet;
 use desktop_app::catalog::ReadFailure;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use domain::{
@@ -121,19 +121,19 @@ fn trust_request_opening(id: &str, request: &str) -> Option<(SheetSource, TrustR
 /// another, and a Project's team plugins on offer. It reads the open Library through its
 /// [`LibraryLink`].
 pub(crate) struct InstallFlow {
-    pub(super) link: LibraryLink,
-    pub(super) library_route: Entity<LibraryRoute>,
-    pub(super) sources: Entity<SourcesState>,
-    pub(super) install_sheet: LazySheet<InstallSheet>,
-    pub(super) harness_plugins: Entity<HarnessPlugins>,
-    pub(super) plugin_queue: Option<PluginQueue>,
-    pub(super) later_plugin_queues: std::collections::VecDeque<PluginQueue>,
-    pub(super) team_plugins_for: Option<(String, String)>,
-    pub(super) team_plugins: Vec<engine::marketplace::TeamPlugin>,
-    pub(super) dismissed_team_plugin_projects: std::collections::BTreeSet<String>,
-    pub(super) team_plugins_task: Option<gpui::Task<()>>,
-    pub(super) waiting_archive: Option<Subscription>,
-    pub(super) _subscriptions: Vec<Subscription>,
+    pub(crate) link: LibraryLink,
+    pub(crate) library_route: Entity<LibraryRoute>,
+    pub(crate) sources: Entity<SourcesState>,
+    pub(crate) install_sheet: LazySheet<InstallSheet>,
+    pub(crate) harness_plugins: Entity<HarnessPlugins>,
+    pub(crate) plugin_queue: Option<PluginQueue>,
+    pub(crate) later_plugin_queues: std::collections::VecDeque<PluginQueue>,
+    pub(crate) team_plugins_for: Option<(String, String)>,
+    pub(crate) team_plugins: Vec<engine::marketplace::TeamPlugin>,
+    pub(crate) dismissed_team_plugin_projects: std::collections::BTreeSet<String>,
+    pub(crate) team_plugins_task: Option<gpui::Task<()>>,
+    pub(crate) waiting_archive: Option<Subscription>,
+    pub(crate) _subscriptions: Vec<Subscription>,
 }
 
 impl InstallFlow {
@@ -178,7 +178,7 @@ impl InstallFlow {
 
     pub(crate) fn close_sheet(
         &self,
-        sheet: super::super::sheet_dialogs::Sheet,
+        sheet: crate::shell::sheet_dialogs::Sheet,
         cx: &mut gpui::App,
     ) {
         self.link.close_sheet(sheet, cx);
@@ -244,7 +244,7 @@ impl InstallFlow {
         self.open_sheet(&source, Some(request), window, cx);
     }
 
-    pub(super) fn open_sheet(
+    pub(crate) fn open_sheet(
         &self,
         source: &SheetSource,
         request: Option<TrustRequestRef>,
@@ -453,11 +453,11 @@ impl InstallFlow {
         let footer =
             cx.new(|cx| InstallSheetFooter::new(sheet.clone(), controller.downgrade(), cx));
         let focus = body.read(cx).focus_handle(cx);
-        super::open_sheet_dialog(
+        crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::Install,
             move |cx| {
-                use super::super::install_sheet::InstallPhase;
+                use super::install_sheet::InstallPhase;
                 match sheet.read(cx).phase() {
                     InstallPhase::Ready { subject, .. } | InstallPhase::Busy(subject) => {
                         sheet_title(Some(subject)).into()
@@ -675,7 +675,7 @@ impl InstallFlow {
     }
 }
 
-pub(super) fn plain_refusal(refusal: InstallRefusal) -> InstallRefusal {
+pub(crate) fn plain_refusal(refusal: InstallRefusal) -> InstallRefusal {
     match refusal {
         InstallRefusal::NothingToInstall => InstallRefusal::NothingToInstall,
         InstallRefusal::Refused(detail) => {

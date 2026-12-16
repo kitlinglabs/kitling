@@ -16,24 +16,24 @@
 //! another try can succeed. Setup shows it on the source's own row instead ([`Ended::inline`]),
 //! so nothing there points away from Setup.
 
-use super::super::sheet_dialogs::Sheet;
-use super::installs::InstallFlow;
-use super::installs::plain_refusal;
+use super::install_controller::InstallFlow;
+use super::install_controller::plain_refusal;
 use crate::actions::ShowVersionHistory;
-use crate::routes::library::add_from_git::{Recovery, source_error_line};
-use crate::routes::library::git_sheet_preview::{PluginRef, SourceRequestRef};
-use crate::routes::library::install_questions_presenters::{
+use crate::routes::discover::install::install_questions_presenters::{
     BatchAnswers, BatchQuestions, NOTHING_ADDED, add_subtitle,
 };
-use crate::routes::library::install_questions_view::{
+use crate::routes::discover::install::install_questions_view::{
     BatchInstallQuestionsView, InstallQuestionsFooter, ReviewSheet,
 };
-use crate::routes::library::install_sheet_presenters::{
+use crate::routes::discover::install::install_sheet_presenters::{
     ALREADY_ADDED, INSTALL_FAILED, NEEDS_GIT, OFFLINE, SOURCE_CHANGED, TRY_AGAIN,
     copy_changed_line, install_refusal, refusal_line,
 };
+use crate::routes::library::add_from_git::{Recovery, source_error_line};
+use crate::routes::library::git_sheet_preview::{PluginRef, SourceRequestRef};
 use crate::routes::library::library_changes::CHANGED_SINCE;
 use crate::routes::library::library_route::LibraryRoute;
+use crate::shell::sheet_dialogs::Sheet;
 use desktop_app::catalog::{CatalogService, ReadFailure};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService};
@@ -621,7 +621,7 @@ impl InstallFlow {
         }
         let shown = body.clone();
         let footer = cx.new(|_| InstallQuestionsFooter::new(body.clone()));
-        let opened = super::open_sheet_dialog(
+        let opened = crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::InstallQuestions,
             move |_| title.clone(),

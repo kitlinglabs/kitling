@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::routes::library::share_sheet::SharedSkill;
-use crate::routes::library::sheet_dialogs::Sheet;
 use crate::shell::desktop_shell::KitlingDesktop;
+use crate::shell::sheet_dialogs::Sheet;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 use gpui::{AppContext as _, Entity, VisualTestContext};
 use runtime::marketplace_publish::CandidateStatus;

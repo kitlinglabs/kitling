@@ -750,7 +750,7 @@ pub(super) fn render_request_banner(
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> AnyElement {
-    use crate::routes::library::install_sheet_presenters::{ALLOW, DONT_ALLOW};
+    use crate::routes::discover::install::install_sheet_presenters::{ALLOW, DONT_ALLOW};
     use crate::routes::library::request_presenters::{ANSWER_FAILED, RequestBanner};
     let RequestBanner {
         title,

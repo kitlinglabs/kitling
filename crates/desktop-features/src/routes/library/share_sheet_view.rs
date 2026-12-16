@@ -14,7 +14,7 @@ use super::share_sheet::{
     START_A_NEW_MARKETPLACE, ShareSheet, ShareStep, add_to, added_line, disabled_reason,
     exported_line, files_differ, files_to_add,
 };
-use crate::routes::library::install_sheet_presenters::RETRY;
+use crate::routes::discover::install::install_sheet_presenters::RETRY;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::sheet_footer::sheet_footer;

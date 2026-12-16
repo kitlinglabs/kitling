@@ -5,7 +5,7 @@
 //! Git, or the install review); Dismiss or Don't allow removes it without running anything.
 
 use crate::features::settings_layout::{SettingsGroup, settings_panel};
-use crate::routes::library::install_sheet_presenters::DONT_ALLOW;
+use crate::routes::discover::install::install_sheet_presenters::DONT_ALLOW;
 use crate::routes::library::library_requests::RequestKey;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::request_presenters::{

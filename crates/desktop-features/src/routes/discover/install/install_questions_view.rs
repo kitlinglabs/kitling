@@ -764,7 +764,7 @@ impl Render for ReviewSheetFooter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routes::library::install_questions_presenters::ToolAccess;
+    use crate::routes::discover::install::install_questions_presenters::ToolAccess;
     use crate::test_harness::{click, drawn};
     use desktop_ui::rendered_node;
     use domain::harness::HarnessId;

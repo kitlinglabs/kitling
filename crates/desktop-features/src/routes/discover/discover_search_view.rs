@@ -34,8 +34,8 @@ use super::discover_view::{
     DISCOVER_RESULTS_CONTEXT, DiscoverView, DiscoverViewEvent, RepositoryInstall, RowText,
     SourceAddress, flag_pills, spinner,
 };
+use crate::routes::discover::install::install_sheet_presenters::{KITLING_PICK, RETRY};
 use crate::routes::library::add_from_git::{GETTING_FILES, Recovery};
-use crate::routes::library::install_sheet_presenters::{KITLING_PICK, RETRY};
 use crate::routes::resources::resource_presenters::{resource_markdown, resource_text_style};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;

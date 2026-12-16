@@ -18,8 +18,8 @@ use crate::features::github_connection::{
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::features::settings_layout::settings_group;
+use crate::routes::discover::install::harness_plugins::HarnessPlugins;
 use crate::routes::library::add_from_git::ADD_TITLE;
-use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_projection::kind_index;
 use crate::routes::library::library_route::SourceFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;

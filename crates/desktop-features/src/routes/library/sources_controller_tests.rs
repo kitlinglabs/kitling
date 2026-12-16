@@ -346,10 +346,8 @@ fn without_git_the_folder_list_fails_rather_than_loading(cx: &mut gpui::TestAppC
 }
 
 fn library_with_source() -> (TempLibrary, [ResourceId; 2]) {
-    use crate::routes::library::library_session_controller::one_click::GitInstall;
-    use crate::routes::library::library_session_controller::one_click::tests::{
-        plugin_with, preview_of,
-    };
+    use crate::routes::discover::install::one_click_install::GitInstall;
+    use crate::routes::discover::install::one_click_install::tests::{plugin_with, preview_of};
     use engine::commands::{CommandResult, LibraryCommand};
     use engine::mutations::MutationOutcome;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));

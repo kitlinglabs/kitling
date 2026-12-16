@@ -70,7 +70,7 @@ pub(super) struct DetailActions {
 pub(super) fn delete_resource_label(kind: ResourceKind) -> String {
     format!(
         "Delete {}…",
-        crate::routes::library::install_questions_presenters::kind_words(kind).0
+        crate::routes::discover::install::install_questions_presenters::kind_words(kind).0
     )
 }
 
@@ -87,7 +87,7 @@ pub(super) struct SourceActions {
 pub(super) fn stop_updates_label(kind: ResourceKind) -> String {
     format!(
         "Stop updates to this {}",
-        crate::routes::library::install_questions_presenters::kind_words(kind).0
+        crate::routes::discover::install::install_questions_presenters::kind_words(kind).0
     )
 }
 

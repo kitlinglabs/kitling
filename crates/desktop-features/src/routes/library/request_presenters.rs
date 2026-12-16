@@ -4,7 +4,7 @@
 //! the sanitiser.
 
 use super::library_requests::{LibraryRequests, RequestKey};
-use crate::routes::library::install_sheet_presenters::permission_sentence;
+use crate::routes::discover::install::install_sheet_presenters::permission_sentence;
 use domain::{
     content_proposal::{ContentProposal, ProposedChange},
     identifiers::ResourceId,

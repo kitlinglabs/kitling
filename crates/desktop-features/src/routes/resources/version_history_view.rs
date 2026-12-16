@@ -673,7 +673,7 @@ impl VersionHistory {
                                         ("version-history-allow", index),
                                         ButtonRole::Neutral,
                                     )
-                                    .label(crate::routes::library::install_sheet_presenters::ALLOW)
+                                    .label(crate::routes::discover::install::install_sheet_presenters::ALLOW)
                                     .xsmall()
                                     .on_click(cx.listener(
                                         |_, _, _, cx| {
