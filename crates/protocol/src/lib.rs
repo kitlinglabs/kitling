@@ -82,6 +82,7 @@ pub mod framing;
 pub mod install_preview;
 pub mod install_target;
 pub mod request;
+pub mod request_op;
 pub mod response;
 pub mod sources;
 
