@@ -15,7 +15,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use storage::library_copy::{Rewrite, snapshot_database};
+use storage::library_copy::Rewrite;
 use storage::library_store::LibraryStore;
 
 /// Environment variable naming the sandbox's root in the sandboxed child process.
@@ -209,7 +209,7 @@ fn copy_fixture(library: &Path) -> Result<()> {
             fixture.display()
         );
     }
-    copy_tree(fixture, library, |_| false)?;
+    storage::library_copy::copy_library(fixture, library)?;
     LibraryStore::open(library)
         .and_then(|mut store| store.validate_current_schema())
         .with_context(|| {
@@ -232,8 +232,7 @@ fn copy_library(source: &Path, real_home: &Path, paths: &SandboxPaths) -> Result
     if !database.is_file() {
         bail!("{} holds no Library database", source.display());
     }
-    copy_tree(&source, &paths.library, is_database_or_lock)?;
-    snapshot_database(&database, &LibraryStore::database_path(&paths.library))?;
+    storage::library_copy::copy_library(&source, &paths.library)?;
     seeds::confine_copy(
         &paths.library,
         &paths.home,
@@ -244,40 +243,6 @@ fn copy_library(source: &Path, real_home: &Path, paths: &SandboxPaths) -> Result
             (real_home.to_path_buf(), paths.home.clone()),
         ])?,
     )?;
-    Ok(())
-}
-
-/// A SQLite database, one of its side files, or a lock, by name: never copied as bytes.
-fn is_database_or_lock(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    [".db", ".sqlite", ".lock"]
-        .iter()
-        .any(|extension| lower.ends_with(extension))
-        || lower.contains(".db-")
-        || lower.contains(".sqlite-")
-}
-
-/// Copies the folder `from` to `to`, symlinks as symlinks (never followed), leaving out every
-/// entry whose name `skip` accepts.
-fn copy_tree(from: &Path, to: &Path, skip: fn(&str) -> bool) -> Result<()> {
-    fs::create_dir_all(to).with_context(|| format!("create {}", to.display()))?;
-    for entry in fs::read_dir(from).with_context(|| format!("read {}", from.display()))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if skip(&name.to_string_lossy()) {
-            continue;
-        }
-        let (source, target) = (entry.path(), to.join(&name));
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            std::os::unix::fs::symlink(fs::read_link(&source)?, &target)?;
-        } else if kind.is_dir() {
-            copy_tree(&source, &target, skip)?;
-        } else {
-            fs::copy(&source, &target)
-                .with_context(|| format!("copy {} to {}", source.display(), target.display()))?;
-        }
-    }
     Ok(())
 }
 
