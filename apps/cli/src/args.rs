@@ -337,6 +337,15 @@ pub enum ResourceAction {
         #[command(flatten)]
         precondition: Precondition,
     },
+    /// Make an earlier version (a revision id from `history`) the current one again, as a new
+    /// version the user can undo.
+    Restore {
+        selector: String,
+        /// The version to make current.
+        revision: String,
+        #[command(flatten)]
+        precondition: Precondition,
+    },
     /// List a Resource's versions, newest first.
     History {
         selector: String,

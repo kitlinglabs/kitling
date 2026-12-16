@@ -36,6 +36,8 @@ Kitling, so it reaches every harness as a version the user can undo.
 | Create | `save` without `slug_or_id` | `kitling skill create --name <name> --description <text> --file SKILL.md` |
 | Change | `save` with `slug_or_id` and `if_match` | `kitling skill update <slug> --file SKILL.md --if-match <etag>` |
 | Try a change first | `save` with `publish: false`, then `publish` | `update … --no-publish`, then `kitling skill publish <slug> <revision>` |
+| See its versions | `history` | `kitling skill history <slug>` |
+| Undo a change | `restore` with a `revision_id` from `history` and `if_match` | `kitling skill restore <slug> <revision> --if-match <etag>` |
 | Install into a harness | `install` | `kitling install <slug> --harness <id>` |
 | Remove | `delete` with `dry_run: true`, then without | `kitling skill delete <slug> --dry-run`, then with `--if-match` |
 | Improve against its evals | `eval_run`, `eval_status`, `eval_results` | MCP only |

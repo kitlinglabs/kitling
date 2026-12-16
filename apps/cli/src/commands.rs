@@ -34,6 +34,7 @@ fn refresh_command(request: &Request) -> Option<String> {
     match request {
         Request::ResourceUpdate { kind, selector, .. }
         | Request::ResourcePublish { kind, selector, .. }
+        | Request::ResourceRestore { kind, selector, .. }
         | Request::ResourceDelete { kind, selector, .. }
         | Request::ResourcePropose { kind, selector, .. }
         | Request::ResourceDeliveryPreview { kind, selector, .. }
@@ -353,6 +354,19 @@ fn resource(
         } => {
             let if_match = etag_for_change(session, &precondition, get(&selector))?;
             session.send(Request::ResourcePublish {
+                kind,
+                selector,
+                revision_id: revision,
+                if_match,
+            })
+        }
+        ResourceAction::Restore {
+            selector,
+            revision,
+            precondition,
+        } => {
+            let if_match = etag_for_change(session, &precondition, get(&selector))?;
+            session.send(Request::ResourceRestore {
                 kind,
                 selector,
                 revision_id: revision,

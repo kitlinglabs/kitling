@@ -1,0 +1,8 @@
+{
+  "schema": "kitling.cli/1",
+  "op": "resource_restore",
+  "kind": "skill",
+  "selector": "code-review",
+  "revision_id": "sha256:0001",
+  "if_match": "authored:sha256:0002"
+}

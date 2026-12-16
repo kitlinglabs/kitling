@@ -1395,6 +1395,93 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     Ok(())
 }
 
+/// An agent restores an earlier version over the protocol: a stale etag, the current version,
+/// and an agent without write access are each refused with their own code, and a restore
+/// reaches the harness like any other change.
+#[test]
+#[allow(clippy::too_many_lines)] // One Resource's history, then each refusal and the restore.
+fn an_agent_restores_an_earlier_version_and_it_is_delivered() -> TestResult {
+    let (
+        TestLibrary {
+            folder: _root,
+            home,
+            ..
+        },
+        runtime,
+    ) = test_library(claude_code_only(), &[".claude"])?;
+    crate::test_support::install_test_harness_stub(&home, ".claude")?;
+    let runtime = Arc::new(runtime);
+    let host =
+        Host::new(Arc::clone(&runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
+    let delivered = home.join(".claude/skills/kitling/skills/review/SKILL.md");
+    let created = send(&host, "agent:codex", create("Review"));
+    assert!(created.ok, "{created:?}");
+    let first = send(&host, "agent:codex", get("review"));
+    let first_etag = first.etag.clone().ok_or("no etag")?;
+    let first_revision = field(&first, "head_revision_id")
+        .and_then(Value::as_str)
+        .ok_or("no head_revision_id")?
+        .to_owned();
+    let changed = send(
+        &host,
+        "agent:codex",
+        update("review", &first_etag, "# Notes\n\nWorse.\n"),
+    );
+    assert!(changed.ok, "{changed:?}");
+    let current_etag = changed.etag.ok_or("no etag")?;
+    runtime.run_until_idle();
+    assert!(std::fs::read_to_string(&delivered)?.contains("Worse."));
+    let restore = |revision_id: &str, if_match: &str| Request::ResourceRestore {
+        kind: ResourceKind::Skill,
+        selector: "review".to_owned(),
+        revision_id: revision_id.to_owned(),
+        if_match: if_match.to_owned(),
+    };
+
+    let stale = send(&host, "agent:codex", restore(&first_revision, &first_etag));
+    assert_eq!(code(&stale), Some(ErrorCode::Conflict), "{stale:?}");
+
+    let read_only =
+        Host::new(Arc::clone(&runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::Off);
+    let refused = send(
+        &read_only,
+        "agent:codex",
+        restore(&first_revision, &current_etag),
+    );
+    assert_eq!(
+        code(&refused),
+        Some(ErrorCode::ApprovalDenied),
+        "{refused:?}"
+    );
+
+    let history = send(
+        &host,
+        "agent:codex",
+        Request::ResourceHistory {
+            kind: ResourceKind::Skill,
+            selector: "review".to_owned(),
+            include_unpublished: false,
+            limit: 10,
+        },
+    );
+    let head_revision = field(&history, "revisions")
+        .and_then(|revisions| revisions[0]["revision_id"].as_str())
+        .ok_or("no head revision")?
+        .to_owned();
+    let already = send(&host, "agent:codex", restore(&head_revision, &current_etag));
+    assert_eq!(code(&already), Some(ErrorCode::Usage), "{already:?}");
+
+    let restored = send(
+        &host,
+        "agent:codex",
+        restore(&first_revision, &current_etag),
+    );
+    assert!(restored.ok, "{restored:?}");
+    runtime.run_until_idle();
+    assert!(!std::fs::read_to_string(&delivered)?.contains("Worse."));
+    Ok(())
+}
+
 /// A delivery carrying a preview's fingerprint writes only while the target is as previewed,
 /// and answers with what it changed as well as its outcome.
 #[test]
