@@ -41,63 +41,73 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
     // Copy the presenter tests already pin is read from the presenter, so a wording change is
     // made once; the view test checks only that it reaches the rendered nodes.
     let page = usage_page(&overview(), &UsageHistory::Read, 0);
-    let used = page
+    let earning = page
         .loads
         .as_ref()
         .and_then(|loads| {
             loads
                 .groups
                 .iter()
-                .find(|group| group.kind == GroupKind::Used)
+                .find(|group| group.kind == GroupKind::Earning)
         })
         .unwrap_or_else(|| panic!("the overview has used rows"));
+    let headline = page
+        .headline
+        .as_ref()
+        .unwrap_or_else(|| panic!("the harnesses load something"));
 
     cx.update(|window, _| {
         let title = rendered_node(window, "usage-title");
         assert_eq!(title.role(), Some(Role::Heading));
         assert_eq!(title.label(), Some("Usage"));
-        let context = page
-            .context
-            .as_ref()
-            .unwrap_or_else(|| panic!("the harnesses load something"));
-        assert_eq!(context.bars.len(), 1, "both harnesses load the same");
+        let lead = rendered_node(window, "usage-headline");
+        assert_eq!(lead.role(), Some(Role::Heading));
+        assert_eq!(lead.label(), Some(headline.title.as_str()));
+        assert_eq!(
+            rendered_node(window, "usage-headline-facts").label(),
+            headline.facts.as_deref()
+        );
         assert_eq!(
             rendered_node(window, "usage-context-bar-claude-code").label(),
-            Some(
-                "Claude Code and Cursor, about 4.2k tokens each: Instructions 2.4k, Skill list \
-                 1.7k, Agents 100"
-            )
+            Some("Claude Code, 4,180 tokens: Instructions 2,400, Picked up 1,780")
         );
-        for (id, heading) in [
-            ("usage-context", "Loaded at session start"),
-            ("usage-loads", "Everything that loads"),
-            ("usage-instructions", "Instructions"),
+        for (id, label) in [
+            ("usage-context", "At session start"),
+            ("usage-instructions", "Always loaded"),
         ] {
             let section = rendered_node(window, id);
             assert_eq!(section.role(), Some(Role::Group), "{id}");
-            assert_eq!(section.label(), Some(heading), "{id}");
+            assert_eq!(section.label(), Some(label), "{id}");
         }
         assert_eq!(
             rendered_node(window, nth("usage-row", 0, window)).label(),
-            Some(used.rows[0].label.as_str())
+            Some(earning.rows[0].label.as_str()),
+            "with nothing else to show, what earns its place shows open"
         );
         assert_eq!(
-            rendered_node(window, "usage-group-used").label(),
-            Some(used.title.as_str())
-        );
-        assert_eq!(
-            rendered_node(window, ("usage-instructions-row", 0_usize)).label(),
-            Some(page.instructions[0].label.as_str())
+            rendered_node(window, "usage-group-earning").label(),
+            Some(earning.title.as_str())
         );
         assert_eq!(
             rendered_node(window, "usage-loads-note").label(),
-            Some("Everything that loads was used in the last 30 days.")
+            Some("Everything that loads earns its place: each was picked up in the last 30 days.")
         );
     });
     assert!(
-        !drawn("usage-cleanup-summary", cx),
-        "nothing to suggest, no summary"
+        !drawn(("usage-instructions-row", 0_usize), cx),
+        "Always loaded shows folded"
     );
+    click("usage-fold-always-loaded", cx);
+    settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, ("usage-instructions-row", 0_usize)).label(),
+            page.always_loaded
+                .as_ref()
+                .map(|always| always.rows[0].label.as_str())
+        );
+    });
+    assert!(!drawn("usage-set-aside", cx), "nothing set aside");
     assert!(
         !drawn("usage-notice", cx),
         "Claude Code reports usage: Cursor not reporting is no banner"
@@ -108,10 +118,10 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// Everything that loads shows in one list, every group open: the suggestions, what Kitling
-/// can't judge yet, then what you use, every row selectable.
+/// What wasn't picked up leads, open; what earns its place follows, folded until opened. Every
+/// row selects.
 #[gpui::test]
-fn every_group_lists_in_one_list(cx: &mut gpui::TestAppContext) {
+fn what_wasnt_picked_up_leads_and_the_rest_folds(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     show_usage(&shell, cx);
     let view = usage_view(&shell, cx);
@@ -119,48 +129,52 @@ fn every_group_lists_in_one_list(cx: &mut gpui::TestAppContext) {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
     });
     settle(cx);
+    let rows = |cx: &mut VisualTestContext| {
+        redraw(cx);
+        cx.update(|window, _| crate::test_harness::keyed_rows("usage-row", window).len())
+    };
+    assert_eq!(rows(cx), 3, "only what wasn't picked up shows at first");
+    cx.update(|window, _| {
+        let fold = rendered_node(window, "usage-fold-earning");
+        assert_eq!(fold.label(), Some("Earning their place (2)"));
+        assert_eq!(fold.expanded(), Some(false));
+    });
+    click("usage-fold-earning", cx);
+    settle(cx);
+    assert_eq!(rows(cx), 5, "opened, what earns its place shows too");
     let groups = cx.update(|window, _| {
-        [
-            "usage-group-copies",
-            "usage-group-never-used",
-            "usage-group-not-recently",
-            "usage-group-used",
-        ]
-        .map(|id| rendered_node(window, id).bounds().top())
+        ["usage-group-not-picked-up", "usage-group-earning"]
+            .map(|id| rendered_node(window, id).bounds().top())
     });
     assert!(
         groups.is_sorted(),
-        "suggestions, safest first, then what you use: {groups:?}"
-    );
-    assert_eq!(
-        cx.update(|window, _| crate::test_harness::keyed_rows("usage-row", window).len()),
-        5,
-        "every row shows, none behind a toggle"
+        "what wasn't picked up first: {groups:?}"
     );
 
-    // A used row selects too, and can't be kept: only a suggestion can.
+    // A used row selects too, and can't be kept listed: only one not picked up can.
     let review = desktop_app::test_id::<ResourceId>("resource:review");
     view.update(cx, |view, cx| view.set_selected(&review, true, cx));
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("1 selected, frees 120 tokens a session")
+            Some("1 selected · saves 120 tokens per session")
         );
     });
     assert!(!drawn("usage-selection-keep", cx));
     assert!(drawn("usage-selection-delete", cx));
+    assert!(drawn("usage-selection-turn-off", cx));
     assert!(
         !drawn(
-            desktop_ui::keyed_id("usage-row-keep", review.as_str().to_owned()),
+            desktop_ui::keyed_id("usage-row-decide", review.as_str().to_owned()),
             cx
         ),
-        "a used row has no Keep"
+        "a used row asks nothing"
     );
 }
 
-/// The rows of every group line up: the cost and menu of a suggestion and of a used row share
-/// their columns, Keep or not.
+/// The rows of every group line up: the actions of a row not picked up and the menu of a used
+/// row end at the same edge.
 #[gpui::test]
 fn the_rows_of_every_group_line_up(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -168,21 +182,22 @@ fn the_rows_of_every_group_line_up(cx: &mut gpui::TestAppContext) {
     let view = usage_view(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
+        view.toggle(Fold::Group(GroupKind::Earning), cx);
     });
     settle(cx);
     redraw(cx);
     cx.update(|window, _| {
-        let more = |key: &str| {
-            rendered_node(
-                window,
-                desktop_ui::keyed_id("usage-row-more", key.to_owned()),
-            )
-            .bounds()
-        };
-        let suggestion = more("resource:seo-hreflang");
-        let used = more("resource:review");
-        assert_eq!(suggestion.left(), used.left());
-        assert_eq!(suggestion.right(), used.right());
+        let decide = rendered_node(
+            window,
+            desktop_ui::keyed_id("usage-row-decide", "resource:seo-hreflang".to_owned()),
+        )
+        .bounds();
+        let more = rendered_node(
+            window,
+            desktop_ui::keyed_id("usage-row-more", "resource:review".to_owned()),
+        )
+        .bounds();
+        assert_eq!(decide.right(), more.right());
         let name = rendered_node(window, nth("usage-row", 0, window)).bounds();
         let section = rendered_node(window, "usage-loads").bounds();
         assert!(
@@ -210,8 +225,8 @@ fn a_known_skill_list_limit_shows_how_full_it_is(cx: &mut gpui::TestAppContext) 
         assert_eq!(
             rendered_node(window, "usage-context-bar-claude-code").label(),
             Some(
-                "Claude Code, 4,180 tokens: Instructions 2,400, Skill list 1,700, Agents 80, \
-                 skill list 92% full"
+                "Claude Code, 4,180 tokens: Instructions 2,400, Picked up 1,780, skill list 92% \
+                 full"
             )
         );
     });
@@ -227,16 +242,23 @@ fn thin_history_keeps_the_sections_that_have_data(cx: &mut gpui::TestAppContext)
     view.update(cx, |view, cx| view.show_overview_for_test(thin, 0, cx));
     settle(cx);
 
-    assert!(drawn("usage-notice", cx));
+    assert!(!drawn("usage-notice", cx), "the wait is said in the list");
     assert!(drawn("usage-context", cx));
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "usage-watching").label(),
+            Some(
+                "Watching what gets picked up, 3 of 10 sessions. After 10 sessions in this \
+                 period, Kitling shows what wasn’t picked up. Until then, here’s what costs the \
+                 most."
+            )
+        );
+    });
     assert!(
-        drawn("usage-group-used", cx),
+        drawn("usage-group-earning", cx),
         "what was seen is still listed"
     );
-    assert!(
-        !drawn("usage-loads-note", cx),
-        "the notice says why nothing is suggested"
-    );
+    assert!(!drawn("usage-loads-note", cx));
 }
 
 #[gpui::test]
@@ -409,48 +431,37 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
 
+    let page = usage_page(&overview_with_candidates(), &UsageHistory::Read, 0);
+    let rows = page
+        .loads
+        .as_ref()
+        .map_or_else(Vec::new, |loads| loads.groups[0].rows.clone());
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-loads").label(),
-            Some("Everything that loads")
+            rendered_node(window, "usage-group-not-picked-up").label(),
+            Some("Not picked up (3)")
         );
-        assert_eq!(
-            rendered_node(window, "usage-cleanup-summary").label(),
-            Some(
-                "1.6k tokens of 4.2k loaded before you type come from 3 skills you haven’t \
-                 used in the last 30 days. Before you type: 4.2k, After cleanup: 2.6k (−38%)."
-            )
-        );
-        assert_eq!(
-            rendered_node(window, "usage-cleanup-review").label(),
-            Some("Review 3")
-        );
-        // The safest to delete first: the copy of one you use.
+        // The most a turn-off saves first.
         assert_eq!(
             rendered_node(window, nth("usage-row-select", 0, window)).label(),
-            Some("Select review")
+            Some("Select seo-hreflang")
         );
         assert_eq!(
-            rendered_node(window, nth("usage-row-keep", 1, window)).label(),
-            Some("Keep seo-hreflang")
+            rendered_node(window, nth("usage-row", 0, window)).label(),
+            Some(rows[0].label.as_str())
         );
         assert_eq!(
-            rendered_node(window, nth("usage-row", 2, window)).label(),
-            Some("domain-modeling-2, Skill. Last used today, 300 tokens every session"),
-            "the overview was read at 0, the day it was last used"
+            rendered_node(window, nth("usage-row-action", 0, window)).label(),
+            Some("Turn off seo-hreflang")
         );
-        for (id, title) in [
-            ("usage-group-copies", "Copies of ones you use (1)"),
-            ("usage-group-never-used", "Never used (1)"),
-            ("usage-group-not-recently", "Not used recently (1)"),
-            ("usage-group-used", "Used (2)"),
-        ] {
-            assert_eq!(rendered_node(window, id).label(), Some(title), "{id}");
-        }
         assert_eq!(
-            rendered_node(window, ("usage-instructions-more", 0_usize)).label(),
-            Some("More for CLAUDE.md")
+            rendered_node(window, nth("usage-row-action", 2, window)).label(),
+            Some("Delete copy review"),
+            "a copy of one used is deleted, not turned off"
         );
+        let decide = rendered_node(window, nth("usage-row-decide", 0, window));
+        assert_eq!(decide.label(), Some("Decide about seo-hreflang"));
+        assert_eq!(decide.expanded(), Some(false));
     });
     assert!(!drawn("usage-selection-bar", cx), "nothing selected");
 
@@ -463,50 +474,83 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("2 selected, frees 1,500 tokens a session")
+            Some("2 selected · saves 1,500 tokens per session")
         );
-        assert_eq!(
-            rendered_node(window, "usage-selection-delete").label(),
-            Some("Delete 2")
-        );
-        assert_eq!(
-            rendered_node(window, "usage-selection-keep").label(),
-            Some("Keep")
-        );
+        for (id, label) in [
+            ("usage-selection-keep", "Keep"),
+            (
+                "usage-selection-automatic-invocation-off",
+                "Only when I ask",
+            ),
+            ("usage-selection-delete", "Delete 2"),
+            ("usage-selection-turn-off", "Turn off 2"),
+        ] {
+            assert_eq!(rendered_node(window, id).label(), Some(label), "{id}");
+        }
     });
 
-    assert!(
-        !drawn("usage-cleanup-review", cx),
-        "the selection bar carries the actions once anything is selected"
-    );
-
-    // Review selects them all to look over.
-    view.update(cx, |view, cx| view.select_all(false, cx));
+    // The group's checkbox selects or clears every row it shows.
+    view.update(cx, |view, cx| view.select_rows(ids.clone(), false, cx));
     settle(cx);
-    click("usage-cleanup-review", cx);
-    settle(cx);
-    assert_eq!(view.read_with(cx, |view, _| view.selected.len()), 3);
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "usage-selection-bar").label(),
-            Some("3 selected, frees 1,590 tokens a session")
-        );
-    });
-
-    // A group's checkbox selects or clears that group.
-    view.update(cx, |view, cx| view.select_all(false, cx));
-    settle(cx);
-    click("usage-group-select-never-used", cx);
+    click("usage-group-select-not-picked-up", cx);
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-selection-bar").label(),
-            Some("1 selected, frees 1,200 tokens a session")
+            Some("3 selected · saves 1,590 tokens per session")
         );
     });
-    view.update(cx, |view, cx| view.select_all(false, cx));
+    click("usage-group-select-not-picked-up", cx);
     settle(cx);
     assert!(!drawn("usage-selection-bar", cx));
+}
+
+/// Decide opens the row's question under it, with an answer per choice; a second click closes
+/// it.
+#[gpui::test]
+fn decide_opens_the_question_under_its_row(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    show_usage(&shell, cx);
+    let view = usage_view(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(overview_with_candidates(), 0, cx);
+    });
+    settle(cx);
+    let key = "resource:seo-hreflang".to_owned();
+    click(desktop_ui::keyed_id("usage-row-decide", key.clone()), cx);
+    settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, desktop_ui::keyed_id("usage-decision", key.clone())).label(),
+            Some("Should the model reach for seo-hreflang on its own?")
+        );
+        for (id, label) in [
+            ("usage-choice-turn-off", "Turn off seo-hreflang"),
+            (
+                "usage-choice-automatic-invocation-off",
+                "Only when I ask seo-hreflang",
+            ),
+            ("usage-choice-keep", "Keep listed seo-hreflang"),
+            ("usage-row-delete", "Delete seo-hreflang"),
+        ] {
+            assert_eq!(
+                rendered_node(window, desktop_ui::keyed_id(id, key.clone())).label(),
+                Some(label),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            rendered_node(
+                window,
+                desktop_ui::keyed_id("usage-row-decide", key.clone())
+            )
+            .expanded(),
+            Some(true)
+        );
+    });
+    click(desktop_ui::keyed_id("usage-row-decide", key.clone()), cx);
+    settle(cx);
+    assert!(!drawn(desktop_ui::keyed_id("usage-decision", key), cx));
 }
 
 fn overview_with_many_candidates() -> engine::insights::usage_overview::UsageOverview {
@@ -538,38 +582,19 @@ fn a_group_of_suggestions_shows_eight_rows_until_asked_for_all(cx: &mut gpui::Te
     };
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-group-show-all-never-used").label(),
-            Some("Show 2 more")
+            rendered_node(window, "usage-group-show-all-not-picked-up").label(),
+            Some("Show 4 more")
         );
     });
-    assert_eq!(
-        rows(cx),
-        12,
-        "a copy, eight never used, one not used recently, two used"
-    );
+    assert_eq!(rows(cx), 8, "twelve not picked up, eight shown");
 
-    view.update(cx, |view, cx| {
-        view.show_all_in(GroupKind::NeverUsed, true, cx);
-    });
+    click("usage-group-show-all-not-picked-up", cx);
     settle(cx);
-    assert_eq!(rows(cx), 14);
+    assert_eq!(rows(cx), 12);
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-group-show-all-never-used").label(),
+            rendered_node(window, "usage-group-show-all-not-picked-up").label(),
             Some("Show fewer")
-        );
-    });
-
-    view.update(cx, |view, cx| {
-        view.show_all_in(GroupKind::NeverUsed, false, cx);
-    });
-    view.update(cx, |view, cx| view.select_all(true, cx));
-    settle(cx);
-    assert_eq!(rows(cx), 14, "Review shows everything it selected");
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "usage-selection-bar").label(),
-            Some("12 selected, frees 2,130 tokens a session")
         );
     });
 }
@@ -592,33 +617,39 @@ fn a_capped_group_says_how_many_it_shows(cx: &mut gpui::TestAppContext) {
             ));
     }
     capped.listed_counts.used = 300;
-    view.update(cx, |view, cx| view.show_overview_for_test(capped, 0, cx));
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(capped, 0, cx);
+        view.toggle(Fold::Group(GroupKind::Earning), cx);
+    });
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-group-used").label(),
-            Some("Used (300)")
+            rendered_node(window, "usage-group-earning").label(),
+            Some("Earning their place (300)")
         );
         assert_eq!(
-            rendered_node(window, "usage-group-show-all-used").label(),
+            rendered_node(window, "usage-group-show-all-earning").label(),
             Some("Show 4 more")
         );
     });
     assert!(
-        !drawn("usage-group-capped-used", cx),
+        !drawn("usage-group-capped-earning", cx),
         "said once the rows it can show are shown"
     );
-    view.update(cx, |view, cx| view.show_all_in(GroupKind::Used, true, cx));
+    view.update(cx, |view, cx| {
+        view.show_all_in(GroupKind::Earning, true, cx);
+    });
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-group-capped-used").label(),
+            rendered_node(window, "usage-group-capped-earning").label(),
             Some("Showing 12 of 300")
         );
     });
 }
 
-/// Every row's menu offers what you'd do to it: edit, open, turn off, delete.
+/// A row that earns its place offers, in its menu, what you'd do to it: edit, open, turn off,
+/// delete.
 #[gpui::test]
 fn a_rows_menu_offers_edit_open_turn_off_and_delete(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -626,6 +657,7 @@ fn a_rows_menu_offers_edit_open_turn_off_and_delete(cx: &mut gpui::TestAppContex
     let view = usage_view(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
+        view.toggle(Fold::Group(GroupKind::Earning), cx);
     });
     settle(cx);
     let center = cx.update(|window, _| {
@@ -682,15 +714,14 @@ fn reading_history_shows_its_status_and_only_used_rows(cx: &mut gpui::TestAppCon
             Some(crate::routes::usage::usage_presenters::READING_HISTORY)
         );
         assert_eq!(
-            rendered_node(window, "usage-group-used").label(),
+            rendered_node(window, "usage-group-earning").label(),
             Some("Used so far (2)")
         );
     });
     assert!(
-        !drawn("usage-cleanup-summary", cx),
-        "no use yet may change: nothing is suggested"
+        !drawn("usage-group-not-picked-up", cx),
+        "no use yet may change: nothing is said not picked up"
     );
-    assert!(!drawn("usage-group-never-used", cx));
     assert!(drawn("usage-loads", cx), "its place is kept");
     view.update(cx, |view, cx| {
         view.library.update(cx, |library, cx| {
@@ -707,7 +738,7 @@ fn reading_history_shows_its_status_and_only_used_rows(cx: &mut gpui::TestAppCon
 
     set_read(true, cx);
     assert!(!drawn("usage-reading", cx));
-    assert!(drawn("usage-cleanup-summary", cx));
+    assert!(drawn("usage-group-not-picked-up", cx));
 }
 
 #[gpui::test]
@@ -750,15 +781,9 @@ fn the_groups_count_every_row_and_what_is_not_judged(cx: &mut gpui::TestAppConte
     settle(cx);
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "usage-cleanup-review").label(),
-            Some("Review 250"),
+            rendered_node(window, "usage-group-not-picked-up").label(),
+            Some("Not picked up (250)"),
             "the count is the engine's, past the rows it sent"
-        );
-        assert!(
-            rendered_node(window, "usage-cleanup-summary")
-                .label()
-                .is_some_and(|label| label.starts_with("At least 1.6k tokens")),
-            "what the rows not sent free isn't known"
         );
     });
 
@@ -770,22 +795,22 @@ fn the_groups_count_every_row_and_what_is_not_judged(cx: &mut gpui::TestAppConte
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-loads-note").label(),
-            Some("Nothing to suggest deleting. Kitling can’t judge 150 of these yet."),
+            Some("Nothing to turn off yet. Kitling can’t judge 150 of these yet."),
             "150 not judged: not everything was used"
         );
         assert_eq!(
-            rendered_node(window, "usage-group-not-judged").label(),
-            Some("Not judged yet (150)")
+            rendered_node(window, "usage-group-cant-tell").label(),
+            Some("Can’t tell yet (150)")
         );
         assert_eq!(
-            rendered_node(window, "usage-group-used").label(),
-            Some("Used (2)")
+            rendered_node(window, "usage-group-reasons-cant-tell").label(),
+            Some("Why Kitling can’t tell: 150 were added in the last 30 days")
+        );
+        assert_eq!(
+            rendered_node(window, "usage-group-earning").label(),
+            Some("Earning their place (2)")
         );
     });
-    assert!(
-        !drawn("usage-group-explainer-not-judged", cx),
-        "none of the 150 is held back for a harness that doesn't report"
-    );
 }
 
 #[gpui::test]
@@ -883,7 +908,7 @@ fn a_bulk_delete_follows_the_one_that_changed(cx: &mut gpui::TestAppContext) {
     library
         .update_skill(&ids[1], "Beta", "# Theirs", &head)
         .unwrap_or_else(|error| panic!("{error}"));
-    view.update(cx, |view, cx| view.select_all(true, cx));
+    view.update(cx, |view, cx| view.select_rows(ids.clone(), true, cx));
     view.update(cx, |view, cx| {
         let selected = view.selected.clone();
         view.delete(&selected, cx);
@@ -977,7 +1002,7 @@ fn keep_of_many_rows_keeps_every_one(cx: &mut gpui::TestAppContext) {
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
     let (library, ids, _shell, view, cx) = usage_over_candidates(cx, &names);
-    view.update(cx, |view, cx| view.select_all(true, cx));
+    view.update(cx, |view, cx| view.select_rows(ids.clone(), true, cx));
     view.update_in(cx, |view, window, cx| {
         let selected = view.selected.clone();
         view.keep(&selected, window, cx);
@@ -1001,6 +1026,45 @@ fn keep_of_many_rows_keeps_every_one(cx: &mut gpui::TestAppContext) {
         "Keep reported success: kept rows leave the selection"
     );
     assert_eq!(notice_count(cx), 1, "one notice for the action");
+}
+
+/// Only when I ask changes each Resource's model invocation as its editor would; its undo
+/// changes it back.
+#[gpui::test]
+fn only_when_i_ask_leaves_it_to_be_called_by_name(cx: &mut gpui::TestAppContext) {
+    let (library, ids, _shell, view, cx) = usage_over_candidates(cx, &["Review", "Lint"]);
+    let allowed = |id: &ResourceId| {
+        storage::library_store::LibraryStore::open(library.path())
+            .and_then(|store| store.resource_with_files(id.as_str()))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .map(|(resource, _)| resource.invocation_policy.allow_model_invocation)
+    };
+    let all = std::collections::BTreeSet::from([ids[0].clone(), ids[1].clone()]);
+    view.update_in(cx, |view, window, cx| {
+        view.set_automatic_invocation(&all, true, window, cx);
+    });
+    settle_library(cx);
+    assert_eq!(
+        (allowed(&ids[0]), allowed(&ids[1])),
+        (Some(true), Some(true)),
+        "the undo direction lets the model reach for them"
+    );
+    assert_eq!(notice_count(cx), 0, "an undo that worked says nothing");
+
+    view.update_in(cx, |view, window, cx| {
+        view.select_rows(ids.clone(), true, cx);
+        view.set_automatic_invocation(&all, false, window, cx);
+    });
+    settle_library(cx);
+    assert_eq!(
+        (allowed(&ids[0]), allowed(&ids[1])),
+        (Some(false), Some(false))
+    );
+    assert_eq!(notice_count(cx), 1, "one notice, with Undo");
+    assert!(
+        view.read_with(cx, |view, _| view.selected.is_empty()),
+        "what changed leaves the selection"
+    );
 }
 
 #[gpui::test]
@@ -1060,16 +1124,15 @@ fn tab_reaches_every_control_on_the_page(cx: &mut gpui::TestAppContext) {
         [
             nth("usage-row-select", 0, window),
             nth("usage-row-name", 0, window),
-            nth("usage-row-keep", 0, window),
-            nth("usage-row-more", 0, window),
+            nth("usage-row-action", 0, window),
+            nth("usage-row-decide", 0, window),
         ]
     });
     for stop in stops.into_iter().chain([
-        gpui::ElementId::from("usage-cleanup-review"),
-        gpui::ElementId::from("usage-group-select-never-used"),
-        gpui::ElementId::from("usage-group-show-all-never-used"),
-        gpui::ElementId::from("usage-group-select-used"),
-        gpui::ElementId::from(("usage-instructions-more", 0_usize)),
+        gpui::ElementId::from("usage-group-select-not-picked-up"),
+        gpui::ElementId::from("usage-group-show-all-not-picked-up"),
+        gpui::ElementId::from("usage-fold-earning"),
+        gpui::ElementId::from("usage-fold-always-loaded"),
     ]) {
         assert!(
             reached.contains(&stop),
@@ -1375,7 +1438,9 @@ fn the_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppConte
         );
     });
     let keep = gpui::ElementId::from("usage-selection-keep");
-    let delete = gpui::ElementId::from("usage-selection-delete");
+    let automatic_invocation_off =
+        gpui::ElementId::from("usage-selection-automatic-invocation-off");
+    let turn_off = gpui::ElementId::from("usage-selection-turn-off");
     for _ in 0..120 {
         if focused_id(cx).as_ref() == Some(&keep) {
             break;
@@ -1385,9 +1450,11 @@ fn the_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppConte
     assert_eq!(focused_id(cx), Some(keep.clone()), "Tab reaches Keep");
 
     cx.simulate_keystrokes("right");
-    assert_eq!(focused_id(cx), Some(delete.clone()));
+    assert_eq!(focused_id(cx), Some(automatic_invocation_off));
+    cx.simulate_keystrokes("left");
+    assert_eq!(focused_id(cx), Some(keep.clone()));
+    cx.simulate_keystrokes("left");
+    assert_eq!(focused_id(cx), Some(turn_off), "Left wraps to the last");
     cx.simulate_keystrokes("right");
     assert_eq!(focused_id(cx), Some(keep), "Right wraps to the first");
-    cx.simulate_keystrokes("left");
-    assert_eq!(focused_id(cx), Some(delete), "Left wraps to the last");
 }

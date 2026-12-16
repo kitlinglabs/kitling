@@ -15,7 +15,7 @@ pub const REFERENCE_TOKENIZER: TokenizerProfile = TokenizerProfile {
     version: 1,
 };
 
-pub const RENDERER_CONTRACT_VERSION: u32 = 1;
+pub const RENDERER_CONTRACT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TokenFootprint {

@@ -1,5 +1,10 @@
 //! Every word and number the Usage page shows. The engine classifies and counts; these turn its
 //! overview into copy, so the renderer only lays it out.
+//!
+//! The page tells one story: what a harness starts every session with, how much of it wasn't
+//! picked up, then each thing that wasn't, with the one question only the person can answer
+//! about it (should the model reach for it on its own?). What earns its place and what Kitling
+//! can't judge yet follow, folded.
 
 use crate::features::relative_time::{AgoStyle, ago};
 use crate::features::resource_components::kind_label;
@@ -12,12 +17,12 @@ use engine::insights::activity::{ActivityCoverageStatus, ActivityWindow};
 use engine::insights::usage_overview::{
     DeletionCandidate, HarnessContext, HarnessReport, HeldBack, INSTRUCTION_LINES_GUIDANCE,
     ListingBudget, MIN_SESSIONS_FOR_VERDICT, OfferGrade, OfferedSessions, ResourceOrigin,
-    UsageEvidence, UsageOverview, UsageRow, UsageVerdict, is_fading, likely_unused,
-    reported_sessions, strongest_unused_evidence,
+    UsageEvidence, UsageOverview, UsageRow, UsageVerdict, earns_its_place, is_fading,
+    not_picked_up, reported_sessions, strongest_unused_evidence,
 };
 use engine::mutations::DeletionSkip;
 use engine::usage::UsageSupport;
-use runtime::harness_catalog::display_name;
+use runtime::harness_catalog::{display_name, hides_without_automatic_invocation};
 use std::fmt::Write as _;
 
 pub(crate) const DEFAULT_PERIOD: ActivityWindow = ActivityWindow::Days30;
@@ -33,9 +38,7 @@ pub(crate) const LOADING: &str = "Loading usage";
 pub(crate) const UPDATING: &str = "Updating";
 pub(crate) const REFRESH_FAILED: &str = "Couldn’t refresh";
 pub(crate) const LOAD_FAILED: &str = "Couldn’t load usage";
-pub(crate) const CONTEXT_HEADING: &str = "Loaded at session start";
-/// The heading of the loaded list when there's nothing Kitling could suggest yet.
-pub(crate) const EVERYTHING_HEADING: &str = "Everything that loads";
+pub(crate) const STARTUP_HEADING: &str = "At session start";
 pub(crate) const EVERY_SESSION_COLUMN: &str = "Per session";
 pub(crate) const NAME_COLUMN: &str = "Name";
 pub(crate) const HARNESSES_COLUMN: &str = "Harnesses";
@@ -43,14 +46,17 @@ pub(crate) const ACTIONS_COLUMN: &str = "Actions";
 pub(crate) const LINES_COLUMN: &str = "Lines";
 pub(crate) const UNKNOWN_SIZE: &str = "-";
 pub(crate) const UNREPORTED: &str = "Usage not reported";
-pub(crate) const INSTRUCTIONS: &str = "Instructions";
-pub(crate) const SKILL_LIST: &str = "Skill list";
-pub(crate) const AGENTS: &str = "Agents";
+pub(crate) const ALWAYS_LOADED: &str = "Always loaded";
+pub(crate) const ALWAYS_LOADED_NOTE: &str = "Instructions can’t be turned off, only trimmed";
 pub(crate) const EDIT_DESCRIPTION: &str = "Edit description";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
 /// A group shows this many rows until asked for all of them.
 pub(crate) const ROWS_SHOWN: usize = 8;
 pub(crate) const KEEP: &str = "Keep";
+pub(crate) const KEEP_LISTED: &str = "Keep listed";
+pub(crate) const ONLY_WHEN_I_ASK: &str = "Only when I ask";
+pub(crate) const DECIDE: &str = "Decide";
+pub(crate) const DELETE_COPY: &str = "Delete copy";
 pub(crate) const OPEN_IN_LIBRARY: &str = "Open in Library";
 pub(crate) const DELETE: &str = "Delete";
 pub(crate) const EDIT: &str = "Edit";
@@ -202,15 +208,60 @@ pub(crate) fn listing_meter(budget: ListingBudget) -> ListingMeter {
     }
 }
 
-const fn part_tokens(context: &HarnessContext) -> [u64; 3] {
-    [
-        context.instruction_tokens,
-        context.skill_tokens,
-        context.agent_tokens,
-    ]
+/// What a stretch of a harness's bar counts, in the order the bar draws them.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum BarPart {
+    /// Instructions, loaded whole every session.
+    Instructions,
+    /// Listings of what earns its place: used this period, or kept.
+    PickedUp,
+    /// Listings of what wasn't picked up.
+    NotPickedUp,
+    /// Listings Kitling can't judge yet, or all of them in a harness that doesn't report usage.
+    CantTell,
 }
 
-const PART_LABELS: [&str; 3] = [INSTRUCTIONS, SKILL_LIST, AGENTS];
+impl BarPart {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Instructions,
+        Self::PickedUp,
+        Self::NotPickedUp,
+        Self::CantTell,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Instructions => "Instructions",
+            Self::PickedUp => "Picked up",
+            Self::NotPickedUp => "Not picked up",
+            Self::CantTell => "Can’t tell yet",
+        }
+    }
+}
+
+/// A harness's load in each [`BarPart`]. While session history is read, what wasn't picked up
+/// isn't known yet, so it counts as can't tell; a harness that doesn't report usage can't tell
+/// any of its listings.
+fn bar_parts(context: &HarnessContext, reading: bool) -> [u64; 4] {
+    let listed = context.skill_tokens.saturating_add(context.agent_tokens);
+    let (picked, not_picked) = if context.support == UsageSupport::Supported {
+        let picked = context.picked_up_tokens.min(listed);
+        let not_picked = if reading {
+            0
+        } else {
+            context.not_picked_up_tokens.min(listed - picked)
+        };
+        (picked, not_picked)
+    } else {
+        (0, 0)
+    };
+    [
+        context.instruction_tokens,
+        picked,
+        not_picked,
+        listed - picked - not_picked,
+    ]
+}
 
 fn loading_harnesses(harnesses: &[HarnessContext]) -> Vec<&HarnessContext> {
     harnesses
@@ -219,56 +270,38 @@ fn loading_harnesses(harnesses: &[HarnessContext]) -> Vec<&HarnessContext> {
         .collect()
 }
 
-fn largest_harness<'a>(loading: &[&'a HarnessContext]) -> Option<&'a HarnessContext> {
-    loading.iter().copied().reduce(|largest, context| {
-        if context.idle_tokens > largest.idle_tokens {
-            context
-        } else {
-            largest
-        }
-    })
-}
-
-const fn part_of(kind: ResourceKind) -> usize {
-    match kind {
-        ResourceKind::Instruction => 0,
-        ResourceKind::Skill | ResourceKind::Command => 1,
-        ResourceKind::Agent => 2,
-    }
-}
-
-/// About how much of each part of `context` the suggested deletions are: each candidate that
-/// reaches the harness counts its listing, never more than the part holds. An estimate, since a
-/// row's listing is its largest across harnesses.
-fn suggested_tokens(context: &HarnessContext, candidates: &[UsageRow]) -> [u64; 3] {
-    let mut parts = [0_u64; 3];
-    for row in candidates.iter().filter(|row| {
-        row.evidence
-            .harnesses
+/// The harness the page leads with: the one loading the most among those that report usage,
+/// else the one loading the most.
+fn lead_harness(overview: &UsageOverview) -> Option<&HarnessContext> {
+    let loading = loading_harnesses(&overview.harnesses);
+    let largest = |supported: bool| {
+        loading
             .iter()
-            .any(|report| report.harness == context.harness)
-    }) {
-        parts[part_of(row.kind)] += row.idle_tokens;
-    }
-    let whole = part_tokens(context);
-    [0, 1, 2].map(|index| parts[index].min(whole[index]))
+            .copied()
+            .filter(|context| !supported || context.support == UsageSupport::Supported)
+            .reduce(|largest, context| {
+                if context.idle_tokens > largest.idle_tokens {
+                    context
+                } else {
+                    largest
+                }
+            })
+    };
+    largest(true).or_else(|| largest(false))
 }
-
-pub(crate) const SUGGESTED_PART: &str = "Suggested to delete";
 
 /// One stretch of a harness's bar. Its `label` is the short count the renderer prints inside
 /// it when the stretch is wide enough to hold it; the tooltip and the bar's words always say it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BarSegment {
-    pub(crate) part: usize,
-    pub(crate) suggested: bool,
+    pub(crate) part: BarPart,
     pub(crate) tokens: u64,
     pub(crate) fraction: f32,
     pub(crate) label: String,
     pub(crate) tip: String,
 }
 
-/// One row of Loaded at session start: one harness, or several that load exactly the same.
+/// One row of the chart: one harness, or several that load exactly the same.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HarnessBar {
     pub(crate) harnesses: Vec<HarnessId>,
@@ -283,64 +316,38 @@ pub(crate) struct HarnessBar {
     pub(crate) label: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct LegendEntry {
-    pub(crate) part: usize,
-    pub(crate) suggested: bool,
-    pub(crate) label: &'static str,
-}
-
 /// A harness's bar, and the short words after its name a row of several harnesses says, since
 /// their exact counts differ by a few tokens.
 fn harness_bar(
     context: &HarnessContext,
-    candidates: &[UsageRow],
     largest: u64,
     period: ActivityWindow,
+    reading: bool,
 ) -> (HarnessBar, String) {
-    let whole = part_tokens(context);
-    let suggested = suggested_tokens(context, candidates);
+    let parts = bar_parts(context, reading);
     let meter = context.listing_budget.map(listing_meter);
-    let fraction = ratio(context.idle_tokens, largest);
-    let segments = (0..whole.len())
-        .flat_map(|part| {
-            [
-                (part, false, whole[part] - suggested[part]),
-                (part, true, suggested[part]),
-            ]
-        })
-        .filter(|(_, _, tokens)| *tokens > 0)
-        .map(|(part, suggested, tokens)| {
-            let share = ratio(tokens, context.idle_tokens);
+    let segments = BarPart::ALL
+        .into_iter()
+        .zip(parts)
+        .filter(|(_, tokens)| *tokens > 0)
+        .map(|(part, tokens)| {
             let mut segment = BarSegment {
                 part,
-                suggested,
                 tokens,
-                fraction: share,
+                fraction: ratio(tokens, context.idle_tokens),
                 label: short_count(tokens),
                 tip: String::new(),
             };
             segment.tip = segment_label(&segment);
-            if let Some(meter) = meter.as_ref().filter(|_| part == 1 && !suggested) {
-                let _ = write!(segment.tip, ", {}", meter.label);
-            }
             segment
         })
         .collect();
-    let parts = |count: fn(u64) -> String| {
-        (0..whole.len())
-            .filter(|part| whole[*part] > 0)
-            .map(|part| {
-                let mut text = format!("{} {}", PART_LABELS[part], count(whole[part]));
-                if suggested[part] > 0 {
-                    let _ = write!(
-                        text,
-                        " (about {} suggested to delete)",
-                        count(suggested[part])
-                    );
-                }
-                text
-            })
+    let described = |count: fn(u64) -> String| {
+        BarPart::ALL
+            .into_iter()
+            .zip(parts)
+            .filter(|(_, tokens)| *tokens > 0)
+            .map(|(part, tokens)| format!("{} {}", part.label(), count(tokens)))
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -352,12 +359,12 @@ fn harness_bar(
     let mut facts = format!(
         "{}: {}",
         tokens_label(context.idle_tokens),
-        parts(token_count)
+        described(token_count)
     );
     let mut short_facts = format!(
         "about {} tokens each: {}",
         short_count(context.idle_tokens),
-        parts(rough_count)
+        described(rough_count)
     );
     for text in [&mut facts, &mut short_facts] {
         if let Some(meter) = &meter {
@@ -372,12 +379,12 @@ fn harness_bar(
         harnesses: vec![context.harness],
         name: name.to_owned(),
         total: short_count(context.idle_tokens),
-        fraction,
+        fraction: ratio(context.idle_tokens, largest),
         segments,
         change,
         warning: meter
             .filter(|meter| meter.warning)
-            .map(|meter| format!("{SKILL_LIST} {}", meter.label)),
+            .map(|meter| format!("Skill list {}", meter.label)),
         label: format!("{name}, {facts}"),
     };
     (bar, short_facts)
@@ -410,9 +417,7 @@ fn reads_the_same(left: &HarnessBar, right: &HarnessBar) -> bool {
             .iter()
             .zip(&right.segments)
             .all(|(left, right)| {
-                left.part == right.part
-                    && left.suggested == right.suggested
-                    && left.tokens.abs_diff(right.tokens) <= tolerance
+                left.part == right.part && left.tokens.abs_diff(right.tokens) <= tolerance
             })
         && left.warning == right.warning
         && left.change.as_ref().map(|change| &change.label)
@@ -422,19 +427,18 @@ fn reads_the_same(left: &HarnessBar, right: &HarnessBar) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContextSummary {
     pub(crate) bars: Vec<HarnessBar>,
-    pub(crate) legend: Vec<LegendEntry>,
+    /// The parts some bar draws, in the bars' order.
+    pub(crate) legend: Vec<BarPart>,
 }
 
-pub(crate) fn context_summary(overview: &UsageOverview) -> Option<ContextSummary> {
+pub(crate) fn context_summary(overview: &UsageOverview, reading: bool) -> Option<ContextSummary> {
     let mut loading = loading_harnesses(&overview.harnesses);
-    let largest = largest_harness(&loading)?;
-    let largest_idle = largest.idle_tokens;
+    let largest = loading.iter().map(|context| context.idle_tokens).max()?;
     loading.sort_by_key(|context| std::cmp::Reverse(context.idle_tokens));
     // Harnesses whose rows would read the same share one, so the chart shows only differences.
     let mut merged: Vec<(HarnessBar, String)> = Vec::new();
     for context in &loading {
-        let (bar, short_facts) =
-            harness_bar(context, &overview.candidates, largest_idle, overview.window);
+        let (bar, short_facts) = harness_bar(context, largest, overview.window, reading);
         match merged
             .iter_mut()
             .find(|(shown, _)| reads_the_same(shown, &bar))
@@ -462,29 +466,97 @@ pub(crate) fn context_summary(overview: &UsageOverview) -> Option<ContextSummary
             bar
         })
         .collect::<Vec<HarnessBar>>();
-    let drawn = |part: usize, suggested: bool| {
-        bars.iter().any(|bar| {
-            bar.segments
-                .iter()
-                .any(|segment| segment.part == part && segment.suggested == suggested)
+    let legend = BarPart::ALL
+        .into_iter()
+        .filter(|part| {
+            bars.iter()
+                .any(|bar| bar.segments.iter().any(|segment| segment.part == *part))
         })
-    };
-    let mut legend = (0..PART_LABELS.len())
-        .filter(|part| drawn(*part, false) || drawn(*part, true))
-        .map(|part| LegendEntry {
-            part,
-            suggested: false,
-            label: PART_LABELS[part],
-        })
-        .collect::<Vec<_>>();
-    if let Some(part) = (0..PART_LABELS.len()).find(|part| drawn(*part, true)) {
-        legend.push(LegendEntry {
-            part,
-            suggested: true,
-            label: SUGGESTED_PART,
+        .collect();
+    Some(ContextSummary { bars, legend })
+}
+
+/// What leads the page: what one harness starts every session with, and what of it wasn't
+/// picked up.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Headline {
+    /// "Claude Code starts every session with 27.1k tokens".
+    pub(crate) title: String,
+    /// "8.4k of it wasn’t picked up in the last 30 days · 3.1k more tokens than 30 days ago".
+    pub(crate) facts: Option<String>,
+}
+
+fn headline(overview: &UsageOverview, reading: bool) -> Option<Headline> {
+    let lead = lead_harness(overview)?;
+    let name = display_name(lead.harness);
+    let parts = bar_parts(lead, reading);
+    let mut facts = Vec::new();
+    if lead.support != UsageSupport::Supported {
+        // One that can report but has no session yet is the notice's to say.
+        if !runtime::harness_catalog::supports_usage(lead.harness) {
+            facts.push(format!(
+                "{name} doesn’t report which skills it uses, so Kitling shows its cost but not \
+                 what it picks up"
+            ));
+        }
+    } else if !reading && parts[2] > 0 {
+        facts.push(format!(
+            "{} of it wasn’t picked up {}",
+            short_count(parts[2]),
+            period_phrase(overview.window)
+        ));
+    } else if !reading && parts[1] > 0 && parts[3] == 0 {
+        facts.push(format!(
+            "All it lists was picked up {}",
+            period_phrase(overview.window)
+        ));
+    }
+    if let Some(change) = change_line(
+        lead.idle_tokens,
+        lead.idle_tokens_at_window_start,
+        overview.window,
+    ) {
+        facts.push(if facts.is_empty() {
+            change.description
+        } else {
+            lowercase_first(&change.description)
         });
     }
-    Some(ContextSummary { bars, legend })
+    Some(Headline {
+        title: format!(
+            "{name} starts every session with {} tokens",
+            short_count(lead.idle_tokens)
+        ),
+        facts: (!facts.is_empty()).then(|| facts.join(" · ")),
+    })
+}
+
+/// What the person set aside, said once: what's turned off and what has automatic invocation
+/// off.
+/// `None` when nothing is.
+fn set_aside_line(overview: &UsageOverview) -> Option<String> {
+    let resources = |count: usize| {
+        if count == 1 {
+            "1 resource".to_owned()
+        } else {
+            format!("{} resources", grouped(count as u64))
+        }
+    };
+    let off = overview.held_back.off;
+    let manual = overview.held_back.automatic_invocation_off;
+    match (off, manual) {
+        (0, 0) => None,
+        (off, 0) => Some(format!("{} turned off", resources(off))),
+        (0, manual) => Some(format!(
+            "{} run only when you ask, so they load nothing until called",
+            resources(manual)
+        )),
+        (off, manual) => Some(format!(
+            "{} turned off · {} run only when you ask",
+            resources(off),
+            grouped(manual as u64)
+        )),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -539,6 +611,29 @@ pub(crate) fn instruction_rows(rows: &[UsageRow], now_ms: i64) -> Vec<Instructio
         .collect()
 }
 
+/// The Instructions, folded under Always loaded: they load whole every session, so they can
+/// only be trimmed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AlwaysLoaded {
+    /// "Instructions · 2,400 per session".
+    pub(crate) meta: String,
+    pub(crate) rows: Vec<InstructionRow>,
+}
+
+fn always_loaded(overview: &UsageOverview, now_ms: i64) -> Option<AlwaysLoaded> {
+    if overview.instructions.is_empty() {
+        return None;
+    }
+    let tokens = overview
+        .instructions
+        .iter()
+        .fold(0_u64, |total, row| total.saturating_add(row.idle_tokens));
+    Some(AlwaysLoaded {
+        meta: format!("Instructions · {} per session", token_count(tokens)),
+        rows: instruction_rows(&overview.instructions, now_ms),
+    })
+}
+
 pub(crate) fn lines_label(lines: u64) -> String {
     if lines > INSTRUCTION_LINES_GUIDANCE {
         format!(
@@ -573,37 +668,49 @@ fn usage_text(row: &UsageRow) -> String {
             }
             text
         }
-        UsageVerdict::Candidate(candidate) => match most_offered(row) {
-            Some(offered) if offered > 0 => format!(
-                "{} in {}",
-                if *candidate == DeletionCandidate::NeverUsed {
-                    "Never"
-                } else {
-                    "Not"
-                },
-                sessions_label(offered)
-            ),
-            _ => "Never used".to_owned(),
-        },
+        UsageVerdict::Candidate(_) => not_picked_up_text(row),
         UsageVerdict::HeldBack(held) => {
-            if let Some((harness, sessions)) =
-                strongest_unused_evidence(row).filter(|_| likely_unused(row))
-            {
-                return format!(
-                    "No uses in {} {} sessions",
-                    grouped(sessions),
-                    display_name(harness)
-                );
+            if not_picked_up(row) {
+                return not_picked_up_text(row);
             }
             match (held, most_offered(row)) {
                 (HeldBack::Unknown, _) => UNREPORTED.to_owned(),
                 (HeldBack::ProjectScope, _) => "Not tracked in projects yet".to_owned(),
+                (HeldBack::Kept, _) => "Kept, so it isn’t suggested until it changes".to_owned(),
+                (HeldBack::Off, _) => "Off, but a harness still has your own copy".to_owned(),
+                (HeldBack::AutomaticInvocationOff, _) => held_back_label(*held).to_owned(),
                 (_, Some(offered)) if offered > 0 => {
                     format!("No uses in {}", sessions_label(offered))
                 }
                 _ => "Not offered yet".to_owned(),
             }
         }
+    }
+}
+
+/// "0 of 190 Claude Code sessions", the strongest evidence it wasn't picked up, then when it
+/// last was: "0 of 45 sessions · never used", "· last used 105 days ago".
+fn not_picked_up_text(row: &UsageRow) -> String {
+    let sessions = strongest_unused_evidence(row).map_or_else(
+        || match most_offered(row) {
+            Some(offered) if offered > 0 => format!("0 of {}", sessions_label(offered)),
+            _ => "Never offered yet".to_owned(),
+        },
+        |(harness, sessions)| {
+            format!(
+                "0 of {} {} sessions",
+                grouped(sessions),
+                display_name(harness)
+            )
+        },
+    );
+    match &row.verdict {
+        UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => format!("{sessions} · never used"),
+        UsageVerdict::Candidate(DeletionCandidate::CopyOf { used_origin, .. }) => format!(
+            "{sessions} · same name as the one from {}, which was used",
+            origin_label(*used_origin)
+        ),
+        _ => sessions,
     }
 }
 
@@ -618,20 +725,17 @@ fn most_offered(row: &UsageRow) -> Option<u64> {
         .max()
 }
 
-fn trim_note(row: &UsageRow) -> Option<String> {
-    match &row.verdict {
-        UsageVerdict::Candidate(DeletionCandidate::CopyOf { used_origin, .. }) => Some(format!(
-            "same name as the one from {}",
-            origin_label(*used_origin)
-        )),
-        _ => None,
-    }
-}
-
 fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
+    })
+}
+
+fn lowercase_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
     })
 }
 
@@ -671,6 +775,7 @@ pub(crate) const fn held_back_label(held: HeldBack) -> &'static str {
         HeldBack::ProjectScope => "Only in projects",
         HeldBack::Kept => "Kept",
         HeldBack::Off => "Off",
+        HeldBack::AutomaticInvocationOff => "Only when you ask",
     }
 }
 
@@ -758,14 +863,13 @@ pub(crate) fn join_names(names: &[&str]) -> String {
     }
 }
 
-/// The one line under the toolbar, only while the whole page is limited: nothing can be
-/// suggested yet. Harnesses whose use Kitling can't see while others report it are said on
-/// Not judged yet instead, beside the rows they hold back.
+/// The one line under the toolbar, only while nothing can be judged at all: no harness reports
+/// usage, or none has a session yet. Without any session there is nothing a period could
+/// change, so the period hides while it shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UsageNotice {
     Unavailable,
     NoSessionsYet,
-    NotEnoughHistory,
 }
 
 impl UsageNotice {
@@ -777,21 +881,12 @@ impl UsageNotice {
             Self::NoSessionsYet => {
                 "No sessions recorded yet. Usage appears as you work.".to_owned()
             }
-            Self::NotEnoughHistory => format!(
-                "Fewer than {MIN_SESSIONS_FOR_VERDICT} sessions in this period. Suggestions \
-                 appear as you work."
-            ),
         }
     }
 
     /// Only turning on another harness changes it, so it leads to Settings' Harnesses page.
     pub(crate) const fn offers_setup(self) -> bool {
         matches!(self, Self::Unavailable)
-    }
-
-    /// Without any session there is nothing a period could change.
-    pub(crate) const fn hides_period(self) -> bool {
-        matches!(self, Self::Unavailable | Self::NoSessionsYet)
     }
 }
 
@@ -801,44 +896,50 @@ pub(crate) fn notice(overview: &UsageOverview) -> Option<UsageNotice> {
         .iter()
         .filter(|context| context.support == UsageSupport::Supported)
         .peekable();
-    if reporting.peek().is_none() {
-        let has_supported_harness = overview
-            .harnesses
-            .iter()
-            .any(|context| runtime::harness_catalog::supports_usage(context.harness));
-        return Some(if has_supported_harness {
-            UsageNotice::NoSessionsYet
-        } else {
-            UsageNotice::Unavailable
-        });
-    }
-    reporting
-        .all(|context| context.sessions.unwrap_or(0) < MIN_SESSIONS_FOR_VERDICT)
-        .then_some(UsageNotice::NotEnoughHistory)
-}
-
-/// While other harnesses report usage, the ones that don't, on Not judged yet: "Kitling can't
-/// see whether Cursor, Pi or Gemini CLI use what they load." `None` when every harness reports,
-/// when no row is held back for it, or while the page's notice already says nothing reports.
-fn unreported_harnesses_line(overview: &UsageOverview) -> Option<String> {
-    if notice(overview).is_some() || overview.listed_counts.not_judged.unknown == 0 {
+    if reporting.peek().is_some() {
         return None;
     }
-    let names = overview
+    let has_supported_harness = overview
+        .harnesses
+        .iter()
+        .any(|context| runtime::harness_catalog::supports_usage(context.harness));
+    Some(if has_supported_harness {
+        UsageNotice::NoSessionsYet
+    } else {
+        UsageNotice::Unavailable
+    })
+}
+
+/// The most sessions any harness that reports usage has in the period, while every one of them
+/// has fewer than a verdict needs; `None` once one has enough.
+fn sessions_short_of_a_verdict(overview: &UsageOverview) -> Option<u64> {
+    let sessions = overview
+        .harnesses
+        .iter()
+        .filter(|context| context.support == UsageSupport::Supported)
+        .map(|context| context.sessions.unwrap_or(0))
+        .max()?;
+    (sessions < MIN_SESSIONS_FOR_VERDICT).then_some(sessions)
+}
+
+/// The harnesses that can't report usage at all ("Pi and Gemini CLI"), when every harness that
+/// isn't reporting is one of them. `None` while one that can report has no session yet: what it
+/// reaches may be waiting on it.
+fn unreported_harness_names(overview: &UsageOverview) -> Option<(String, usize)> {
+    let silent = overview
         .harnesses
         .iter()
         .filter(|context| context.support != UsageSupport::Supported)
-        .map(|context| display_name(context.harness))
+        .map(|context| context.harness)
         .collect::<Vec<_>>();
-    match names.split_last()? {
-        (only, []) => Some(format!(
-            "Kitling can’t see whether {only} uses what it loads."
-        )),
-        (last, rest) => Some(format!(
-            "Kitling can’t see whether {} or {last} use what they load.",
-            rest.join(", ")
-        )),
+    if silent
+        .iter()
+        .any(|harness| runtime::harness_catalog::supports_usage(*harness))
+    {
+        return None;
     }
+    let names = silent.into_iter().map(display_name).collect::<Vec<_>>();
+    (!names.is_empty()).then(|| (join_names(&names), names.len()))
 }
 
 pub(crate) const fn origin_label(origin: ResourceOrigin) -> &'static str {
@@ -880,61 +981,47 @@ fn reading_status(still: &[HarnessId]) -> String {
     )
 }
 
-/// A group of Everything that loads, in the order the page lists them: the suggestions, safest
-/// to delete first (a copy of one you use loses nothing, one never used was offered and never
-/// picked, one not used recently was picked once), then what Kitling can't judge yet, then what
-/// you use.
+/// A group of the list, in the order the page shows them: what wasn't picked up, what earns its
+/// place, then what Kitling can't judge yet.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum GroupKind {
-    Copies,
-    NeverUsed,
-    NotRecently,
-    NotJudged,
-    Used,
+    NotPickedUp,
+    Earning,
+    CantTell,
 }
 
 impl GroupKind {
-    pub(crate) const SUGGESTIONS: [Self; 3] = [Self::Copies, Self::NeverUsed, Self::NotRecently];
-    const ALL: [Self; 5] = [
-        Self::Copies,
-        Self::NeverUsed,
-        Self::NotRecently,
-        Self::NotJudged,
-        Self::Used,
-    ];
+    const ALL: [Self; 3] = [Self::NotPickedUp, Self::Earning, Self::CantTell];
 
     pub(crate) const fn heading(self) -> &'static str {
         match self {
-            Self::Copies => "Copies of ones you use",
-            Self::NeverUsed => "Never used",
-            Self::NotRecently => "Not used recently",
-            Self::NotJudged => "Not judged yet",
-            Self::Used => "Used",
+            Self::NotPickedUp => "Not picked up",
+            Self::Earning => "Earning their place",
+            Self::CantTell => "Can’t tell yet",
         }
     }
 
     pub(crate) const fn slug(self) -> &'static str {
         match self {
-            Self::Copies => "copies",
-            Self::NeverUsed => "never-used",
-            Self::NotRecently => "not-recently",
-            Self::NotJudged => "not-judged",
-            Self::Used => "used",
+            Self::NotPickedUp => "not-picked-up",
+            Self::Earning => "earning",
+            Self::CantTell => "cant-tell",
         }
     }
 
-    /// A suggestion can be kept, so Usage stops suggesting it.
-    pub(crate) const fn is_suggestion(self) -> bool {
-        matches!(self, Self::Copies | Self::NeverUsed | Self::NotRecently)
+    /// Whether its rows can be folded away: what wasn't picked up is the page's point, so it
+    /// always shows.
+    pub(crate) const fn folds(self) -> bool {
+        !matches!(self, Self::NotPickedUp)
     }
 
-    const fn of(verdict: &UsageVerdict) -> Self {
-        match verdict {
-            UsageVerdict::Candidate(DeletionCandidate::CopyOf { .. }) => Self::Copies,
-            UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => Self::NeverUsed,
-            UsageVerdict::Candidate(DeletionCandidate::LastUsed { .. }) => Self::NotRecently,
-            UsageVerdict::HeldBack(_) => Self::NotJudged,
-            UsageVerdict::Used { .. } => Self::Used,
+    fn of(row: &UsageRow) -> Self {
+        if not_picked_up(row) {
+            Self::NotPickedUp
+        } else if earns_its_place(row) {
+            Self::Earning
+        } else {
+            Self::CantTell
         }
     }
 }
@@ -964,90 +1051,124 @@ impl CostUnit {
     }
 }
 
-/// One row of Everything that loads, alike in every group.
+/// The action beside a row that wasn't picked up: Turn off, or Delete copy for a copy of one
+/// that was used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RowAction {
+    TurnOff,
+    DeleteCopy,
+}
+
+impl RowAction {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::TurnOff => turn_off_label(false),
+            Self::DeleteCopy => DELETE_COPY,
+        }
+    }
+}
+
+/// One answer to "Should the model reach for this on its own?".
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ChoiceKind {
+    /// No: turn it off.
+    TurnOff,
+    /// Only when I ask: turn automatic invocation off, leaving it out of the startup list.
+    TurnOffAutomaticInvocation,
+    /// Yes: keep it listed, and stop suggesting it.
+    Keep,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Choice {
+    pub(crate) kind: ChoiceKind,
+    pub(crate) title: &'static str,
+    pub(crate) body: String,
+    /// What it does at session start: "−410 per session in Claude Code and Codex".
+    pub(crate) effect: String,
+    pub(crate) action: &'static str,
+}
+
+/// The question a row that wasn't picked up asks, opened by Decide.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Decision {
+    pub(crate) question: String,
+    pub(crate) choices: Vec<Choice>,
+}
+
+/// One row of the list, alike in every group.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoadRow {
     pub(crate) resource_id: ResourceId,
     pub(crate) name: String,
     pub(crate) resource_kind: ResourceKind,
-    /// Its kind, then only what its group doesn't say: "Skill", "Skill. Last used 57 days
-    /// ago", "Agent. Usage not reported", "Skill. 1 in 35 sessions".
+    pub(crate) kind: &'static str,
+    /// Why it's in its group: "0 of 190 Claude Code sessions · never used", "Once in 58
+    /// sessions", "Added recently".
     pub(crate) detail: String,
-    /// "477 / session", or "1,944 / use" while no listing size is known.
+    /// "−477" for one not picked up (what turning it off saves), "753" otherwise, "1,944 / use"
+    /// while no listing size is known.
     pub(crate) cost: String,
-    /// The cost on the scale of the largest row of the list, for its bar.
-    pub(crate) fraction: f32,
+    /// Whether `cost` is what turning it off saves.
+    pub(crate) saving: bool,
     pub(crate) label: String,
     pub(crate) evidence: String,
     pub(crate) edit: &'static str,
-    /// The actions' item above Delete: "Turn off", or "Turn on" for a row held back because it
-    /// is off; `None` for an Instruction, which is never off.
+    /// The action beside a row that wasn't picked up; `None` on the other groups' rows.
+    pub(crate) action: Option<RowAction>,
+    /// What Decide opens on a row that wasn't picked up.
+    pub(crate) decision: Option<Decision>,
+    /// The actions' item above Delete: "Turn off", or "Turn on" for a row still loading though
+    /// off; `None` for an Instruction, which is never off.
     pub(crate) turn_off: Option<&'static str>,
     pub(crate) off: bool,
+    /// Whether turning its automatic invocation off (Only when I ask) saves anything.
+    pub(crate) saves_without_automatic_invocation: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoadGroup {
     pub(crate) kind: GroupKind,
-    /// "Used", or "Used so far" while session history is read.
+    /// "Earning their place", or "Used so far" while session history is read.
     pub(crate) heading: &'static str,
     pub(crate) count: String,
-    /// "Never used (114)".
+    /// "Not picked up (12)".
     pub(crate) title: String,
-    /// What every row of the group shares, said once beside its heading instead of on each row:
-    /// "Last used 57 days ago". Only for a group the engine sent whole.
-    pub(crate) note: Option<String>,
-    /// A line under the heading: on Not judged yet, the harnesses whose use Kitling can't see.
+    /// "up to −8.4k per session" or "13.2k per session".
+    pub(crate) meta: Option<String>,
+    /// A line under the heading.
     pub(crate) explainer: Option<String>,
+    /// On Can't tell yet, why, one line per reason: "14 were added in the last 30 days".
+    pub(crate) reasons: Vec<String>,
     /// Most costly first.
     pub(crate) rows: Vec<LoadRow>,
     /// "Showing 200 of 224" when the engine sent fewer rows than the group holds.
     pub(crate) capped: Option<String>,
+    /// Whether its rows show before it is opened.
+    pub(crate) open: bool,
 }
 
-/// What deleting every suggestion frees, in the harness it frees the most in.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CleanupAmount {
-    /// "6.4k tokens", or "At least 6.4k tokens" past the rows the engine sent.
-    pub(crate) frees: String,
-    /// "of 18.5k loaded before you type come from 111 skills and agents you haven't used in
-    /// the last 30 days".
-    pub(crate) rest: String,
-    pub(crate) before: String,
-    pub(crate) after: String,
-    /// What stays, as a share of what loads now.
-    pub(crate) kept_fraction: f32,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CleanupSummary {
-    /// `None` when no harness's load includes the suggestions: the subject says it alone.
-    pub(crate) amount: Option<CleanupAmount>,
-    /// "111 skills and agents you haven't used in the last 30 days".
-    pub(crate) subject: String,
-    pub(crate) label: String,
-    pub(crate) review: String,
-}
-
-/// What leads the list.
+/// What leads the list in place of what wasn't picked up, when nothing is or can't be yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LoadsIntro {
     /// Session history is still read; what goes unused isn't known yet.
     Reading,
-    /// Nothing to suggest, and why: `all_used` when everything was used.
-    Note {
+    /// Every harness that reports usage has fewer sessions than a verdict needs.
+    Watching {
+        progress: String,
+        fraction: f32,
         text: String,
-        all_used: bool,
     },
-    Suggestions(CleanupSummary),
+    /// Nothing wasn't picked up, and why: `all_used` when everything earns its place.
+    Note { text: String, all_used: bool },
 }
 
-/// Everything that loads, one list: what deleting the suggestions frees, then every row grouped
-/// by what Usage knows of it.
+pub(crate) const WATCHING_HEADING: &str = "Watching what gets picked up";
+
+/// The list: what wasn't picked up (or why nothing is shown as such), what earns its place,
+/// and what Kitling can't judge yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoadsSection {
-    /// `None` while nothing can be suggested yet (no harness reports usage, or too few
-    /// sessions), which the page's notice says.
     pub(crate) intro: Option<LoadsIntro>,
     /// While session history is read: "Reading sessions", shown in the toolbar.
     pub(crate) status: Option<String>,
@@ -1061,113 +1182,94 @@ fn period_phrase(period: ActivityWindow) -> String {
     }
 }
 
-/// "skills", "agents", or "skills and agents": the kinds among `rows`, plural.
-fn kinds_noun(rows: &[UsageRow]) -> String {
-    let mut kinds = [
-        ResourceKind::Skill,
-        ResourceKind::Agent,
-        ResourceKind::Command,
-        ResourceKind::Instruction,
-    ]
-    .into_iter()
-    .filter(|kind| rows.iter().any(|row| row.kind == *kind))
-    .map(|kind| format!("{}s", kind_label(kind).to_lowercase()))
-    .collect::<Vec<_>>();
-    if kinds.is_empty() {
-        kinds.push("resources".to_owned());
+/// Where Only when I ask saves a row's listing: the harnesses it reaches that leave such a
+/// Resource out of the startup list.
+fn hiding_harnesses(row: &UsageRow) -> Vec<&'static str> {
+    if !matches!(row.kind, ResourceKind::Skill | ResourceKind::Command) {
+        return Vec::new();
     }
-    join_names(&kinds.iter().map(String::as_str).collect::<Vec<_>>())
+    row.evidence
+        .harnesses
+        .iter()
+        .filter(|report| hides_without_automatic_invocation(report.harness, row.kind))
+        .map(|report| display_name(report.harness))
+        .collect()
 }
 
-fn cleanup_amount(overview: &UsageOverview, subject: &str) -> Option<CleanupAmount> {
-    let capped = overview.candidate_count > overview.candidates.len();
-    let (context, frees) = loading_harnesses(&overview.harnesses)
-        .into_iter()
-        .map(|context| {
-            let frees: u64 = suggested_tokens(context, &overview.candidates).iter().sum();
-            (context, frees)
-        })
-        .filter(|(_, frees)| *frees > 0)
-        .max_by_key(|(_, frees)| *frees)?;
-    let total = context.idle_tokens;
-    let after = total.saturating_sub(frees);
-    let percent = (frees * 100 + total / 2) / total.max(1);
-    Some(CleanupAmount {
-        frees: format!(
-            "{}{} tokens",
-            if capped { "At least " } else { "" },
-            short_count(frees)
-        ),
-        rest: format!(
-            "of {} loaded before you type come from {subject}",
-            short_count(total)
-        ),
-        before: format!("Before you type: {}", short_count(total)),
-        after: format!("After cleanup: {} (−{percent}%)", short_count(after)),
-        kept_fraction: ratio(after, total),
-    })
-}
-
-fn cleanup_summary(overview: &UsageOverview) -> CleanupSummary {
-    let count = overview.candidate_count.max(overview.candidates.len());
-    let subject = format!(
-        "{} {} you haven’t used {}",
-        grouped(count as u64),
-        kinds_noun(&overview.candidates),
-        period_phrase(overview.window)
-    );
-    let amount = cleanup_amount(overview, &subject);
-    let label = amount.as_ref().map_or_else(
-        || capitalised(&subject),
-        |amount| {
-            format!(
-                "{} {}. {}, {}.",
-                amount.frees, amount.rest, amount.before, amount.after
-            )
-        },
-    );
-    CleanupSummary {
-        amount,
-        subject: capitalised(&subject),
-        label,
-        review: format!("Review {}", grouped(count as u64)),
-    }
-}
-
-/// What the row's group doesn't already say: why a copy or an old one is suggested, how often
-/// a used one is used, or what holds one back.
-fn row_status(row: &UsageRow, now_ms: i64) -> Option<String> {
-    match &row.verdict {
-        UsageVerdict::Candidate(DeletionCandidate::CopyOf { .. }) => {
-            trim_note(row).map(|note| capitalised(&note))
-        }
-        UsageVerdict::Candidate(DeletionCandidate::LastUsed { at_ms }) => {
-            Some(format!("Last used {}", ago(*at_ms, now_ms, AgoStyle::Days)))
-        }
-        UsageVerdict::Candidate(DeletionCandidate::NeverUsed) => None,
-        UsageVerdict::Used { .. } => Some(usage_text(row)),
-        UsageVerdict::HeldBack(held) => Some(if *held != HeldBack::Kept && likely_unused(row) {
-            usage_text(row)
+fn decision(row: &UsageRow, tokens: u64) -> Decision {
+    let saves = |names: &str| {
+        if tokens == 0 {
+            format!("Leaves it out of the startup list in {names}")
+        } else if names.is_empty() {
+            format!("−{} per session", token_count(tokens))
         } else {
-            held_back_label(*held).to_owned()
-        }),
+            format!("−{} per session in {names}", token_count(tokens))
+        }
+    };
+    let reached = join_names(
+        &row.evidence
+            .harnesses
+            .iter()
+            .map(|report| display_name(report.harness))
+            .collect::<Vec<_>>(),
+    );
+    let hiding = hiding_harnesses(row);
+    let mut choices = vec![Choice {
+        kind: ChoiceKind::TurnOff,
+        title: "No, I don’t need it",
+        body: "Turn it off everywhere. You can turn it back on from the Library at any time."
+            .to_owned(),
+        effect: saves(&reached),
+        action: turn_off_label(false),
+    }];
+    if !hiding.is_empty() {
+        choices.push(Choice {
+            kind: ChoiceKind::TurnOffAutomaticInvocation,
+            title: ONLY_WHEN_I_ASK,
+            body: "Keep it, but leave it out of the startup list. It still runs when you call it \
+                   by name."
+                .to_owned(),
+            effect: saves(&join_names(&hiding)),
+            action: ONLY_WHEN_I_ASK,
+        });
+    }
+    choices.push(Choice {
+        kind: ChoiceKind::Keep,
+        title: "Yes, keep it listed",
+        body: "Usage stops suggesting it until it changes.".to_owned(),
+        effect: "No change at session start".to_owned(),
+        action: KEEP_LISTED,
+    });
+    Decision {
+        question: format!("Should the model reach for {} on its own?", row.name),
+        choices,
     }
 }
 
-fn load_row(
-    row: &UsageRow,
-    status: Option<String>,
-    unit: CostUnit,
-    largest: u64,
-    now_ms: i64,
-) -> LoadRow {
+fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> LoadRow {
     let kind = kind_label(row.kind);
-    let detail = status.map_or_else(|| kind.to_owned(), |status| format!("{kind}. {status}"));
+    let detail = match group {
+        GroupKind::NotPickedUp => not_picked_up_text(row),
+        GroupKind::Earning => usage_text(row),
+        GroupKind::CantTell => match &row.verdict {
+            UsageVerdict::HeldBack(HeldBack::Off) => usage_text(row),
+            UsageVerdict::HeldBack(held) => held_back_label(*held).to_owned(),
+            _ => usage_text(row),
+        },
+    };
     let tokens = unit.tokens(row);
+    let saving = group == GroupKind::NotPickedUp && unit == CostUnit::Session;
     let (cost, spoken) = match (unit, tokens) {
         (_, 0) => (UNKNOWN_SIZE.to_owned(), "size not known".to_owned()),
+        (CostUnit::Session, tokens) if saving => (
+            format!("−{}", token_count(tokens)),
+            format!(
+                "turning it off saves {} every session",
+                tokens_label(tokens)
+            ),
+        ),
         (CostUnit::Session, tokens) => (
-            format!("{} / session", token_count(tokens)),
+            token_count(tokens),
             format!("{} every session", tokens_label(tokens)),
         ),
         (CostUnit::Use, tokens) => (
@@ -1176,101 +1278,130 @@ fn load_row(
         ),
     };
     let off = matches!(row.verdict, UsageVerdict::HeldBack(HeldBack::Off));
+    let copy = matches!(
+        row.verdict,
+        UsageVerdict::Candidate(DeletionCandidate::CopyOf { .. })
+    );
+    let not_picked = group == GroupKind::NotPickedUp;
     LoadRow {
         resource_id: row.resource_id.clone(),
         name: row.name.clone(),
         resource_kind: row.kind,
-        label: format!("{}, {detail}, {spoken}", row.name),
+        kind,
+        label: format!("{}, {kind}, {detail}, {spoken}", row.name),
         detail,
         cost,
-        fraction: ratio(tokens, largest),
+        saving,
         evidence: row_evidence(row, now_ms),
         edit: if row.kind == ResourceKind::Instruction {
             EDIT
         } else {
             EDIT_DESCRIPTION
         },
+        action: not_picked.then_some(if copy {
+            RowAction::DeleteCopy
+        } else {
+            RowAction::TurnOff
+        }),
+        decision: not_picked.then(|| decision(row, row.idle_tokens)),
         turn_off: (row.kind != ResourceKind::Instruction).then_some(turn_off_label(off)),
         off,
+        saves_without_automatic_invocation: !hiding_harnesses(row).is_empty(),
     }
 }
 
-/// Nothing to suggest yet, though suggestions are possible: everything was used, or Kitling
-/// can't judge some of what loads.
-fn nothing_to_suggest(overview: &UsageOverview) -> LoadsIntro {
-    let counts = &overview.listed_counts;
-    let not_judged = counts.likely_unused + counts.not_judged.total();
-    let text = if not_judged == 0 {
-        format!(
-            "Everything that loads was used {}.",
-            period_phrase(overview.window)
-        )
-    } else if counts.used == 0 {
-        "Nothing to suggest deleting. Kitling can’t judge these yet.".to_owned()
-    } else {
-        format!(
-            "Nothing to suggest deleting. Kitling can’t judge {} of these yet.",
-            grouped(not_judged as u64)
-        )
-    };
-    LoadsIntro::Note {
-        text,
-        all_used: not_judged == 0,
+/// Why Kitling can't judge what it can't, one line per reason, the largest first.
+fn cant_tell_reasons(overview: &UsageOverview) -> Vec<String> {
+    let held = &overview.listed_counts.not_judged;
+    let count = |count: usize| grouped(count as u64);
+    let were = |count: usize| if count == 1 { "was" } else { "were" };
+    let mut reasons = Vec::new();
+    // While nothing reports at all, the page's notice says why.
+    if held.unknown > 0 && notice(overview).is_none() {
+        reasons.push((
+            held.unknown,
+            unreported_harness_names(overview).map_or_else(
+                || {
+                    format!(
+                        "{} reach no harness with a session recorded yet",
+                        count(held.unknown)
+                    )
+                },
+                |(names, harnesses)| {
+                    format!(
+                        "{} only reach {names}, which {} report usage",
+                        count(held.unknown),
+                        if harnesses == 1 {
+                            "doesn’t"
+                        } else {
+                            "don’t"
+                        }
+                    )
+                },
+            ),
+        ));
     }
+    if held.new > 0 {
+        reasons.push((
+            held.new,
+            format!(
+                "{} {} added {}",
+                count(held.new),
+                were(held.new),
+                match overview.window {
+                    ActivityWindow::Lifetime => "recently".to_owned(),
+                    bounded => period_phrase(bounded),
+                }
+            ),
+        ));
+    }
+    if held.too_few_sessions > 0 {
+        reasons.push((
+            held.too_few_sessions,
+            format!(
+                "{} {} offered in fewer than {MIN_SESSIONS_FOR_VERDICT} sessions",
+                count(held.too_few_sessions),
+                were(held.too_few_sessions)
+            ),
+        ));
+    }
+    if held.short_history > 0 {
+        reasons.push((
+            held.short_history,
+            format!(
+                "{} reach a harness whose history doesn’t cover this period",
+                count(held.short_history)
+            ),
+        ));
+    }
+    if held.project_scope > 0 {
+        reasons.push((
+            held.project_scope,
+            format!(
+                "{} are only in projects, which aren’t tracked yet",
+                count(held.project_scope)
+            ),
+        ));
+    }
+    if held.off > 0 {
+        reasons.push((
+            held.off,
+            format!(
+                "{} are off, but a harness still has your own copy",
+                count(held.off)
+            ),
+        ));
+    }
+    reasons.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+    reasons.into_iter().map(|(_, reason)| reason).collect()
 }
 
-/// One group of `count` rows, of which the engine sent `members`, most costly first. A status
-/// every row of a whole group shares is said once, by the group, rather than on each row; a
-/// shared "Usage not reported" is left to the explainer, which names the harnesses.
-fn load_group(
-    kind: GroupKind,
-    heading: &'static str,
-    members: &[&UsageRow],
-    count: usize,
-    explainer: Option<String>,
-    row: impl Fn(&UsageRow, Option<String>) -> LoadRow,
-    now_ms: i64,
-) -> LoadGroup {
-    let mut statuses = members
-        .iter()
-        .map(|member| row_status(member, now_ms))
-        .collect::<Vec<_>>();
-    let note = match statuses.split_first() {
-        Some((Some(first), rest))
-            if !rest.is_empty()
-                && members.len() == count
-                && rest.iter().all(|status| status.as_ref() == Some(first)) =>
-        {
-            Some(first.clone())
-        }
-        _ => None,
-    };
-    if note.is_some() {
-        statuses.fill(None);
-    }
-    let note = note.filter(|note| !(explainer.is_some() && note == UNREPORTED));
-    let count_text = grouped(count as u64);
-    LoadGroup {
-        kind,
-        heading,
-        title: format!("{heading} ({count_text})"),
-        note,
-        explainer,
-        capped: (members.len() < count)
-            .then(|| format!("Showing {} of {count_text}", grouped(members.len() as u64))),
-        count: count_text,
-        rows: members
-            .iter()
-            .zip(statuses)
-            .map(|(member, status)| row(member, status))
-            .collect(),
-    }
-}
-
-/// Everything that loads as one list: the suggestions (what deleting them all frees, then by
-/// how safe each is to delete), what Kitling can't judge yet, then what you use, each group
-/// most costly first. While session history is read only the used rows show, as used so far.
-/// `None` when nothing loads.
+/// The list's groups and what leads them. While session history is read only the used rows
+/// show, as used so far. `None` when nothing loads.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the list's groups and what leads them, decided together"
+)]
 pub(crate) fn loads_section(
     overview: &UsageOverview,
     history: &UsageHistory,
@@ -1280,76 +1411,150 @@ pub(crate) fn loads_section(
         return None;
     }
     let reading = *history != UsageHistory::Read;
-    let can_suggest = !overview.candidates.is_empty()
-        || !matches!(
-            notice(overview),
-            Some(
-                UsageNotice::Unavailable
-                    | UsageNotice::NoSessionsYet
-                    | UsageNotice::NotEnoughHistory
-            )
-        );
-    let intro = can_suggest.then(|| {
-        if reading {
-            LoadsIntro::Reading
-        } else if overview.candidates.is_empty() {
-            nothing_to_suggest(overview)
-        } else {
-            LoadsIntro::Suggestions(cleanup_summary(overview))
-        }
-    });
     // The suggestions are whole in `candidates`; the rest come from `listed`, which holds the
     // suggestions too.
-    let rows = overview.candidates.iter().chain(
+    let rows = {
+        let mut seen = std::collections::BTreeSet::new();
         overview
-            .listed
+            .candidates
             .iter()
-            .filter(|row| !matches!(row.verdict, UsageVerdict::Candidate(_))),
-    );
-    let unit = CostUnit::for_rows(rows.clone());
-    let shown = |kind: GroupKind| !reading || kind == GroupKind::Used;
-    let largest = rows
-        .clone()
-        .filter(|row| shown(GroupKind::of(&row.verdict)))
-        .map(|row| unit.tokens(row))
-        .max()
-        .unwrap_or(0);
+            .chain(&overview.listed)
+            .filter(|row| seen.insert(&row.resource_id))
+            .collect::<Vec<_>>()
+    };
+    let unit = CostUnit::for_rows(rows.iter().copied());
     let counts = &overview.listed_counts;
-    let unreported = unreported_harnesses_line(overview);
-    let groups = GroupKind::ALL
+    let held = &counts.not_judged;
+    let short_of_verdict = sessions_short_of_a_verdict(overview);
+    let group_count = |kind: GroupKind| match kind {
+        GroupKind::NotPickedUp => {
+            overview.candidate_count.max(overview.candidates.len()) + counts.likely_unused
+        }
+        GroupKind::Earning => counts.used + held.kept,
+        GroupKind::CantTell => held
+            .total()
+            .saturating_sub(held.kept + held.automatic_invocation_off),
+    };
+    let shown = |kind: GroupKind| !reading || kind == GroupKind::Earning;
+    let mut groups = GroupKind::ALL
         .into_iter()
         .filter(|kind| shown(*kind))
         .filter_map(|kind| {
             let mut members = rows
-                .clone()
-                .filter(|row| GroupKind::of(&row.verdict) == kind)
+                .iter()
+                .copied()
+                .filter(|row| GroupKind::of(row) == kind)
                 .collect::<Vec<_>>();
-            let count = match kind {
-                GroupKind::NotJudged => counts.likely_unused + counts.not_judged.total(),
-                GroupKind::Used => counts.used,
-                _ => members.len(),
-            }
-            .max(members.len());
+            let count = group_count(kind).max(members.len());
             if count == 0 {
                 return None;
             }
             members.sort_by_key(|row| std::cmp::Reverse(unit.tokens(row)));
+            let tokens = members
+                .iter()
+                .fold(0_u64, |total, row| total.saturating_add(row.idle_tokens));
+            let capped = members.len() < count;
+            let meta = (tokens > 0).then(|| match kind {
+                GroupKind::NotPickedUp => format!(
+                    "{} −{} per session",
+                    if capped { "at least" } else { "up to" },
+                    short_count(tokens)
+                ),
+                _ => format!(
+                    "{}{} per session",
+                    if capped { "at least " } else { "" },
+                    short_count(tokens)
+                ),
+            });
+            let count_text = grouped(count as u64);
             let heading = if reading {
                 "Used so far"
             } else {
                 kind.heading()
             };
-            Some(load_group(
+            Some(LoadGroup {
                 kind,
                 heading,
-                &members,
-                count,
-                unreported.clone().filter(|_| kind == GroupKind::NotJudged),
-                |row, status| load_row(row, status, unit, largest, now_ms),
-                now_ms,
-            ))
+                title: format!("{heading} ({count_text})"),
+                meta,
+                explainer: match kind {
+                    GroupKind::NotPickedUp => Some(
+                        "The model never reached for these, and you didn’t ask for them. Decide \
+                         whether each still has a purpose."
+                            .to_owned(),
+                    ),
+                    GroupKind::Earning if !reading => Some(format!(
+                        "Picked up at least once {}, or kept",
+                        period_phrase(overview.window)
+                    )),
+                    _ => None,
+                },
+                reasons: if kind == GroupKind::CantTell {
+                    cant_tell_reasons(overview)
+                } else {
+                    Vec::new()
+                },
+                capped: capped
+                    .then(|| format!("Showing {} of {count_text}", grouped(members.len() as u64))),
+                count: count_text,
+                rows: members
+                    .iter()
+                    .map(|row| load_row(row, kind, unit, now_ms))
+                    .collect(),
+                open: !kind.folds() || reading,
+            })
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let not_picked = groups
+        .iter()
+        .any(|group| group.kind == GroupKind::NotPickedUp);
+    let cant_tell = groups.iter().any(|group| group.kind == GroupKind::CantTell);
+    let intro = if reading {
+        Some(LoadsIntro::Reading)
+    } else if notice(overview).is_some() {
+        None
+    } else if let Some(sessions) = short_of_verdict {
+        Some(LoadsIntro::Watching {
+            progress: format!(
+                "{} of {MIN_SESSIONS_FOR_VERDICT} sessions",
+                grouped(sessions)
+            ),
+            fraction: ratio(sessions, MIN_SESSIONS_FOR_VERDICT),
+            text: format!(
+                "After {MIN_SESSIONS_FOR_VERDICT} sessions in this period, Kitling shows what \
+                 wasn’t picked up. Until then, here’s what costs the most."
+            ),
+        })
+    } else if not_picked {
+        None
+    } else if cant_tell {
+        Some(LoadsIntro::Note {
+            text: format!(
+                "Nothing to turn off yet. Kitling can’t judge {} of these yet.",
+                grouped(group_count(GroupKind::CantTell) as u64)
+            ),
+            all_used: false,
+        })
+    } else {
+        Some(LoadsIntro::Note {
+            text: format!(
+                "Everything that loads earns its place: each was picked up {}.",
+                period_phrase(overview.window)
+            ),
+            all_used: true,
+        })
+    };
+    // With nothing to decide, the groups left show what's there without opening them.
+    if !reading && !not_picked {
+        let only_earning = !cant_tell;
+        for group in &mut groups {
+            group.open |= match group.kind {
+                GroupKind::Earning => only_earning,
+                GroupKind::CantTell => short_of_verdict.is_some() || notice(overview).is_some(),
+                GroupKind::NotPickedUp => true,
+            };
+        }
+    }
     Some(LoadsSection {
         intro,
         status: match history {
@@ -1361,25 +1566,15 @@ pub(crate) fn loads_section(
 }
 
 fn rough_segment_label(segment: &BarSegment) -> String {
-    let part = PART_LABELS.get(segment.part).copied().unwrap_or(SKILL_LIST);
-    let about = rough_count(segment.tokens);
-    if segment.suggested {
-        format!("{part}, suggested to delete: about {about} tokens each")
-    } else {
-        format!("{part}: about {about} tokens each")
-    }
+    format!(
+        "{}: about {} tokens each",
+        segment.part.label(),
+        rough_count(segment.tokens)
+    )
 }
 
 pub(crate) fn segment_label(segment: &BarSegment) -> String {
-    let part = PART_LABELS.get(segment.part).copied().unwrap_or(SKILL_LIST);
-    if segment.suggested {
-        format!(
-            "{part}, suggested to delete: about {}",
-            tokens_label(segment.tokens)
-        )
-    } else {
-        format!("{part}: {}", tokens_label(segment.tokens))
-    }
+    format!("{}: {}", segment.part.label(), tokens_label(segment.tokens))
 }
 
 pub(crate) fn select_row_label(name: &str) -> String {
@@ -1390,7 +1585,7 @@ pub(crate) fn select_group_label(title: &str) -> String {
     format!("Select all {title}")
 }
 
-/// "Show 99 more" under a group of suggestions showing its first rows.
+/// "Show 99 more" under a group showing its first rows.
 pub(crate) fn show_more_label(hidden: usize) -> String {
     format!("Show {} more", grouped(hidden as u64))
 }
@@ -1399,19 +1594,30 @@ pub(crate) fn more_label(name: &str) -> String {
     format!("More for {name}")
 }
 
+pub(crate) fn decide_label(name: &str) -> String {
+    format!("Decide about {name}")
+}
+
 pub(crate) fn edit_label(name: &str) -> String {
     format!("Edit {name}")
 }
 
 pub(crate) fn selection_summary(count: usize, idle_tokens: u64) -> String {
+    if idle_tokens == 0 {
+        return format!("{count} selected");
+    }
     format!(
-        "{count} selected, frees {} a session",
+        "{count} selected · saves {} per session",
         tokens_label(idle_tokens)
     )
 }
 
 pub(crate) fn delete_count_label(count: usize) -> String {
     format!("Delete {count}")
+}
+
+pub(crate) fn turn_off_count_label(count: usize) -> String {
+    format!("Turn off {count}")
 }
 
 fn named_or_counted(names: &[&str]) -> String {
@@ -1497,9 +1703,9 @@ pub(crate) const fn keep_failed(count: usize) -> &'static str {
 
 pub(crate) const fn kept_description(count: usize) -> &'static str {
     if count == 1 {
-        "Usage won’t suggest deleting it until it changes."
+        "Usage won’t suggest it until it changes."
     } else {
-        "Usage won’t suggest deleting them until they change."
+        "Usage won’t suggest them until they change."
     }
 }
 
@@ -1512,6 +1718,27 @@ pub(crate) fn not_kept_line(names: &[&str]) -> String {
     format!("Didn’t keep {}: {changed}.", named_or_counted(names))
 }
 
+/// The notice after Only when I ask: "Only when you ask: base-ui-react".
+pub(crate) fn automatic_invocation_off_notice(names: &[&str]) -> String {
+    format!("Only when you ask: {}", named_or_counted(names))
+}
+
+pub(crate) const fn automatic_invocation_off_description(count: usize) -> &'static str {
+    if count == 1 {
+        "It’s left out of the startup list and still runs when you call it by name."
+    } else {
+        "They’re left out of the startup list and still run when you call them by name."
+    }
+}
+
+pub(crate) const fn automatic_invocation_failed(count: usize) -> &'static str {
+    if count == 1 {
+        "Couldn’t change it. Try again."
+    } else {
+        "Couldn’t change them. Try again."
+    }
+}
+
 pub(crate) fn read_failure(error: &str) -> &'static str {
     tracing::warn!(action = "load usage", error, "operation failed");
     LOAD_FAILED
@@ -1520,9 +1747,12 @@ pub(crate) fn read_failure(error: &str) -> &'static str {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UsagePage {
     pub(crate) notice: Option<UsageNotice>,
+    pub(crate) headline: Option<Headline>,
     pub(crate) context: Option<ContextSummary>,
+    /// "9 resources turned off · 4 run only when you ask".
+    pub(crate) set_aside: Option<String>,
     pub(crate) loads: Option<LoadsSection>,
-    pub(crate) instructions: Vec<InstructionRow>,
+    pub(crate) always_loaded: Option<AlwaysLoaded>,
 }
 
 pub(crate) fn usage_page(
@@ -1530,19 +1760,17 @@ pub(crate) fn usage_page(
     history: &UsageHistory,
     now_ms: i64,
 ) -> UsagePage {
-    // "Fewer than 10 sessions so far" can't be said while the sessions are still being read.
-    let notice = notice(overview).filter(|notice| {
-        *history == UsageHistory::Read
-            || !matches!(
-                notice,
-                UsageNotice::NotEnoughHistory | UsageNotice::NoSessionsYet
-            )
-    });
+    let reading = *history != UsageHistory::Read;
+    // "No sessions recorded yet" can't be said while the sessions are still being read.
+    let notice =
+        notice(overview).filter(|notice| !reading || *notice != UsageNotice::NoSessionsYet);
     UsagePage {
         notice,
-        context: context_summary(overview),
+        headline: headline(overview, reading),
+        context: context_summary(overview, reading),
+        set_aside: set_aside_line(overview),
         loads: loads_section(overview, history, now_ms),
-        instructions: instruction_rows(&overview.instructions, now_ms),
+        always_loaded: always_loaded(overview, now_ms),
     }
 }
 

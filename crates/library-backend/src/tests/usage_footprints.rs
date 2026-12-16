@@ -776,6 +776,10 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
         root.path(),
         CreateResourceInput {
             description: "Reviews code.".into(),
+            invocation_policy: domain::resource::InvocationPolicy {
+                allow_model_invocation: true,
+                ..Default::default()
+            },
             ..skill_input("Short review", body)
         },
     )?;
@@ -783,6 +787,10 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
         root.path(),
         CreateResourceInput {
             description: "Reviews code carefully and thoroughly. ".repeat(20),
+            invocation_policy: domain::resource::InvocationPolicy {
+                allow_model_invocation: true,
+                ..Default::default()
+            },
             ..skill_input("Long review", body)
         },
     )?;
@@ -790,6 +798,10 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
         root.path(),
         CreateResourceInput {
             description: "Reviews code.".into(),
+            invocation_policy: domain::resource::InvocationPolicy {
+                allow_model_invocation: true,
+                ..Default::default()
+            },
             ..skill_input(
                 "Other review",
                 &format!("{body}\n\n{}", "Check every line. ".repeat(200)),
@@ -856,6 +868,73 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
     };
     assert_eq!(lines("House rules"), Some(Some(3)));
     assert_eq!(lines("Short review"), Some(None));
+    Ok(())
+}
+
+/// A Skill the model may not invoke on its own is left out of the list a harness gives the model
+/// at session start (Claude Code's `disable-model-invocation`, Codex's
+/// `policy.allow_implicit_invocation`), so it costs nothing there until it is asked for. A harness
+/// that can't be told still lists it.
+#[test]
+fn a_skill_the_model_may_not_invoke_has_no_listing_cost_where_the_harness_hides_it()
+-> Result<(), Box<dyn Error>> {
+    let root = tempdir()?;
+    let home = tempdir()?;
+    for config in [".claude/skills", ".codex", ".gemini"] {
+        fs::create_dir_all(home.path().join(config))?;
+    }
+    let authoring = ResourceAuthoring::default();
+    let automatic_invocation_off = authoring.create_resource(
+        root.path(),
+        CreateResourceInput {
+            description: "Reviews code carefully and thoroughly.".into(),
+            invocation_policy: domain::resource::InvocationPolicy {
+                allow_model_invocation: false,
+                ..domain::resource::InvocationPolicy::default()
+            },
+            ..skill_input("Review", "# Review\n\nFollow the checklist.")
+        },
+    )?;
+    let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
+    backend.refresh_current_token_footprints(None)?;
+    let footprints = LibraryStore::open(root.path())?.current_token_footprints(
+        &automatic_invocation_off.id,
+        &automatic_invocation_off.bundle_digest,
+    )?;
+    let listing = |harness: &str| {
+        footprints
+            .iter()
+            .find(|footprint| footprint.harness == harness && footprint.scope == "user")
+            .map(|footprint| {
+                (
+                    footprint.listing_tokens,
+                    footprint.listing_chars,
+                    footprint.instruction_tokens,
+                )
+            })
+    };
+    for harness in ["claude-code", "codex"] {
+        let Some((tokens, chars, per_use)) = listing(harness) else {
+            return Err(format!("{harness} footprint was not rendered").into());
+        };
+        assert_eq!((tokens, chars), (Some(0), Some(0)), "{harness}");
+        // Asked for by name, it still loads in full.
+        assert!(per_use > 0, "{harness}");
+    }
+    let Some((Some(gemini_tokens), _, _)) = listing("gemini") else {
+        return Err("Gemini CLI footprint has no listing".into());
+    };
+    assert!(gemini_tokens > 0);
+    // Usage knows its automatic invocation is off.
+    let evidence = backend.usage_evidence_set(
+        &engine::insights::usage_overview::UsageOverviewRequest::new(ActivityWindow::Days30, 1),
+    )?;
+    let automatic_invocation_off = evidence
+        .resources
+        .iter()
+        .find(|resource| resource.name == "Review")
+        .map(|resource| resource.automatic_invocation_off);
+    assert_eq!(automatic_invocation_off, Some(true));
     Ok(())
 }
 
@@ -1037,6 +1116,9 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
             scope: Scope::User,
             since_ms: None,
         }];
+        // The fixture's Skill leaves model invocation at its default (off); this is about Keep,
+        // so it is judged as one the model may use.
+        evidence.automatic_invocation_off = false;
         Ok(classify(&evidence, &harnesses, None, &request))
     };
     let never_used = UsageVerdict::Candidate(DeletionCandidate::NeverUsed);

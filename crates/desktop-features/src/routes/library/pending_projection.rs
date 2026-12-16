@@ -150,20 +150,20 @@ pub(crate) fn project_usage<'a>(
     projected
         .instructions
         .retain(|row| expected(&row.resource_id) != Some(Expected::Deleted));
-    projected.listed.retain_mut(|row| {
-        let held_back = match expected(&row.resource_id) {
-            Some(Expected::Deleted) => return false,
-            Some(Expected::Kept(true)) => HeldBack::Kept,
-            Some(Expected::Off(true)) => HeldBack::Off,
-            Some(Expected::Kept(false) | Expected::Off(false) | Expected::Written) | None => {
-                return true;
+    // A Resource being turned off leaves the list, as one off loads nothing; one being kept
+    // earns its place, unless it was used anyway.
+    projected
+        .listed
+        .retain_mut(|row| match expected(&row.resource_id) {
+            Some(Expected::Deleted | Expected::Off(true)) => false,
+            Some(Expected::Kept(true)) => {
+                if !matches!(row.verdict, UsageVerdict::Used { .. }) {
+                    row.verdict = UsageVerdict::HeldBack(HeldBack::Kept);
+                }
+                true
             }
-        };
-        if matches!(row.verdict, UsageVerdict::Candidate(_)) {
-            row.verdict = UsageVerdict::HeldBack(held_back);
-        }
-        true
-    });
+            Some(Expected::Kept(false) | Expected::Off(false) | Expected::Written) | None => true,
+        });
     Cow::Owned(projected)
 }
 

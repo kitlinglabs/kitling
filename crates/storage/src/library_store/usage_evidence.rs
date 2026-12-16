@@ -281,7 +281,11 @@ impl LibraryStore {
                      WHERE first.resource_id = resource.id),
                     keep.bundle_digest,
                     EXISTS(SELECT 1 FROM resource_off AS off
-                           WHERE off.resource_id = resource.id)
+                           WHERE off.resource_id = resource.id),
+                    resource.kind IN ('skill', 'command')
+                        AND COALESCE(json_extract(resource.payload_json,
+                                                  '$.invocationPolicy.allowModelInvocation'),
+                                     0) = 0
              FROM resources AS resource
              JOIN resource_heads AS head ON head.resource_id = resource.id
              JOIN resource_revisions AS revision ON revision.revision_id = head.revision_id
@@ -303,11 +307,24 @@ impl LibraryStore {
                     row.get::<_, Option<i64>>(7)?,
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, bool>(9)?,
+                    row.get::<_, bool>(10)?,
                 ))
             },
         )?;
         let mut resources = BTreeMap::new();
-        for (id, name, kind, head, digest, origin, created_at, first_revision_ms, kept, off) in rows
+        for (
+            id,
+            name,
+            kind,
+            head,
+            digest,
+            origin,
+            created_at,
+            first_revision_ms,
+            kept,
+            off,
+            automatic_invocation_off,
+        ) in rows
         {
             let invalid = |field: &str| {
                 LibraryError::Invalid(format!("indexed Resource {id} has an invalid {field}"))
@@ -344,6 +361,7 @@ impl LibraryStore {
                     .map(|kept| BundleDigest::try_new(kept).map_err(|_| invalid("kept digest")))
                     .transpose()?,
                 off,
+                automatic_invocation_off,
             };
             resources.insert(id, evidence);
         }

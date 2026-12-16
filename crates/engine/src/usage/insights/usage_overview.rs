@@ -108,6 +108,10 @@ pub enum HeldBack {
     ProjectScope,
     Kept,
     Off,
+    /// Automatic invocation is off ([`ResourceEvidence::automatic_invocation_off`]), so every
+    /// harness it reaches leaves it out of the list given at session start: it costs nothing
+    /// until called by name, by the person's choice.
+    AutomaticInvocationOff,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -224,6 +228,9 @@ pub struct ResourceEvidence {
     pub kept_bundle_digest: Option<BundleDigest>,
     /// Whether the user turned it off (Turn off): never suggested for deletion.
     pub off: bool,
+    /// Whether it is a Skill or Command whose automatic invocation is off: the model may not
+    /// invoke it on its own ("only when I ask").
+    pub automatic_invocation_off: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -269,6 +276,12 @@ pub struct HarnessContext {
     pub instruction_tokens: u64,
     pub skill_tokens: u64,
     pub agent_tokens: u64,
+    /// Of `skill_tokens` and `agent_tokens`, the listings of Resources earning their place
+    /// ([`earns_its_place`]).
+    pub picked_up_tokens: u64,
+    /// Of `skill_tokens` and `agent_tokens`, the listings of Resources not picked up
+    /// ([`not_picked_up`]). The rest of the two is what Kitling can't judge yet.
+    pub not_picked_up_tokens: u64,
     /// Idle tokens at the window start, from the day's [`ContextSnapshot`]; `None` hides the
     /// change. A snapshot more than a day after the window start is no baseline for it, so a
     /// window older than the history reads `None`, never a made-up zero change.
@@ -352,6 +365,7 @@ pub struct HeldBackCounts {
     pub project_scope: usize,
     pub kept: usize,
     pub off: usize,
+    pub automatic_invocation_off: usize,
 }
 
 impl HeldBackCounts {
@@ -364,6 +378,7 @@ impl HeldBackCounts {
             + self.project_scope
             + self.kept
             + self.off
+            + self.automatic_invocation_off
     }
 }
 
@@ -382,7 +397,9 @@ pub struct UsageOverview {
     pub instructions: Vec<UsageRow>,
     /// What can be trimmed: every Skill, Agent and Command, whatever its verdict and even when
     /// its listing size is unknown, and every deletion candidate, by idle cost descending, at
-    /// most [`MAX_LISTED`].
+    /// most [`MAX_LISTED`]. A Resource with automatic invocation off, or turned off with no copy left
+    /// in any harness, loads nothing, so it is never listed; [`Self::held_back`] counts it. One
+    /// turned off whose own copy stays in a harness still loads there, and is listed.
     pub listed: Vec<UsageRow>,
     pub listed_counts: ListedCounts,
 }
@@ -391,7 +408,8 @@ pub struct UsageOverview {
 ///
 /// `used_copy` is another Resource with the same kind and name that was loaded in the window;
 /// [`build_overview`] finds it. The checks run in this order, and the first that applies wins:
-/// used in the window, off, kept at this revision, project scope only, no reporting harness, new to
+/// used in the window, off, automatic invocation off where every harness it reaches leaves it out
+/// of the startup list, kept at this revision, project scope only, no reporting harness, new to
 /// a reporting harness, a reporting harness with incomplete coverage or that offered it in only
 /// a few sessions (or none that offered it in enough), an inferred harness whose history starts
 /// inside the window, a used copy, then last used or never used.
@@ -420,6 +438,11 @@ pub fn classify(
     // Turned off: it costs nothing now and is kept on purpose, so it is never suggested.
     if resource.off {
         return UsageVerdict::HeldBack(HeldBack::Off);
+    }
+    // Automatic invocation off: a choice, and free at session start wherever its listing is known to be
+    // empty. A harness still listing it keeps it judged like any other.
+    if resource.automatic_invocation_off && lists_nothing(resource) {
+        return UsageVerdict::HeldBack(HeldBack::AutomaticInvocationOff);
     }
     if resource
         .kept_bundle_digest
@@ -511,6 +534,8 @@ pub fn build_overview(
         })
         .collect::<Vec<_>>();
 
+    let mut contexts = contexts;
+    split_by_verdict(&mut contexts, &evidence.resources, &rows);
     let mut used_count = 0_usize;
     let mut used_often_count = 0_usize;
     let mut held_back = HeldBackCounts::default();
@@ -530,6 +555,7 @@ pub fn build_overview(
                     HeldBack::ProjectScope => &mut held_back.project_scope,
                     HeldBack::Kept => &mut held_back.kept,
                     HeldBack::Off => &mut held_back.off,
+                    HeldBack::AutomaticInvocationOff => &mut held_back.automatic_invocation_off,
                 } += 1;
             }
         }
@@ -554,6 +580,11 @@ pub fn build_overview(
             matches!(row.verdict, UsageVerdict::Candidate(_))
                 || row.kind != ResourceKind::Instruction
         })
+        .filter(|row| match row.verdict {
+            UsageVerdict::HeldBack(HeldBack::AutomaticInvocationOff) => false,
+            UsageVerdict::HeldBack(HeldBack::Off) => row.idle_tokens > 0,
+            _ => true,
+        })
         .collect::<Vec<_>>();
     let mut listed_counts = ListedCounts::default();
     for row in &listed {
@@ -570,6 +601,7 @@ pub fn build_overview(
                 HeldBack::ProjectScope => &mut held.project_scope,
                 HeldBack::Kept => &mut held.kept,
                 HeldBack::Off => &mut held.off,
+                HeldBack::AutomaticInvocationOff => &mut held.automatic_invocation_off,
             },
         } += 1;
     }
@@ -615,16 +647,87 @@ pub fn strongest_unused_evidence(row: &UsageRow) -> Option<(HarnessId, u64)> {
         })
 }
 
+/// Whether a row is not picked up: a deletion candidate, or likely unused.
+///
+/// A held-back row counts when [`likely_unused`]: turning it off is undone in a click, so one
+/// harness's evidence is enough to say so, though Delete waits for every harness to agree.
+#[must_use]
+pub fn not_picked_up(row: &UsageRow) -> bool {
+    matches!(row.verdict, UsageVerdict::Candidate(_)) || likely_unused(row)
+}
+
+/// Whether a row earns its place: used in the window, or kept by the person.
+#[must_use]
+pub const fn earns_its_place(row: &UsageRow) -> bool {
+    matches!(
+        row.verdict,
+        UsageVerdict::Used { .. } | UsageVerdict::HeldBack(HeldBack::Kept)
+    )
+}
+
+/// Adds each Skill, Agent and Command's listing in every harness it reaches to that harness's
+/// picked-up or not-picked-up share. An Instruction is always loaded, so it counts in neither.
+fn split_by_verdict(
+    contexts: &mut [HarnessContext],
+    resources: &[ResourceEvidence],
+    rows: &[UsageRow],
+) {
+    for (resource, row) in resources.iter().zip(rows) {
+        if resource.kind == ResourceKind::Instruction {
+            continue;
+        }
+        let picked_up = earns_its_place(row);
+        if !picked_up && !not_picked_up(row) {
+            continue;
+        }
+        for harness in user_harnesses(resource) {
+            let Some(context) = contexts
+                .iter_mut()
+                .find(|context| context.harness == harness)
+            else {
+                continue;
+            };
+            let tokens = user_listing(resource, harness)
+                .and_then(|listing| listing.listing_tokens)
+                .unwrap_or(0);
+            let share = if picked_up {
+                &mut context.picked_up_tokens
+            } else {
+                &mut context.not_picked_up_tokens
+            };
+            *share = share.saturating_add(tokens);
+        }
+    }
+}
+
+/// Whether every harness `resource` reaches lists none of it at session start: each listing is
+/// known and empty.
+fn lists_nothing(resource: &ResourceEvidence) -> bool {
+    let harnesses = user_harnesses(resource);
+    !harnesses.is_empty()
+        && harnesses.into_iter().all(|harness| {
+            user_listing(resource, harness).is_some_and(|listing| listing.listing_tokens == Some(0))
+        })
+}
+
 /// Whether a held-back row is still likely unused.
 ///
 /// One harness with complete history offered it in enough sessions without a load
 /// ([`strongest_unused_evidence`]), though the verdict, which every harness must agree on because
-/// Delete is Library-wide, can't say so yet. A kept or off row is the person's choice, so it
-/// never is.
+/// Delete is Library-wide, can't say so yet. A kept or off row, or one with automatic invocation
+/// off, is the person's choice, so it never is.
 #[must_use]
 pub fn likely_unused(row: &UsageRow) -> bool {
-    matches!(row.verdict, UsageVerdict::HeldBack(held) if held != HeldBack::Kept && held != HeldBack::Off)
-        && strongest_unused_evidence(row).is_some()
+    matches!(
+        row.verdict,
+        UsageVerdict::HeldBack(
+            HeldBack::Unknown
+                | HeldBack::New
+                | HeldBack::TooFewSessions
+                | HeldBack::ShortHistory
+                | HeldBack::ProjectScope
+        )
+    ) && strongest_unused_evidence(row).is_some()
 }
 
 const fn window_loads_of(row: &UsageRow) -> u64 {
@@ -1003,6 +1106,8 @@ fn harness_contexts(
                 instruction_tokens: idle.instruction_tokens,
                 skill_tokens: idle.skill_tokens,
                 agent_tokens: idle.agent_tokens,
+                picked_up_tokens: 0,
+                not_picked_up_tokens: 0,
                 idle_tokens_at_window_start: idle_at_window_start(evidence, harness, request),
                 listing_budget: reported
                     .and_then(|reported| reported.listing_budget_chars)
@@ -1120,6 +1225,7 @@ mod tests {
             instruction_lines: None,
             kept_bundle_digest: None,
             off: false,
+            automatic_invocation_off: false,
         }
     }
 
@@ -1145,6 +1251,17 @@ mod tests {
         let off = {
             let mut resource = resource("off", "Off");
             resource.off = true;
+            resource
+        };
+        let automatic_invocation_off = {
+            let mut resource = resource("manual", "Manual");
+            resource.automatic_invocation_off = true;
+            resource.footprints = vec![footprint(HarnessId::ClaudeCode, 0, 900)];
+            resource
+        };
+        let manual_still_listed = {
+            let mut resource = resource("manual-listed", "Manual, listed");
+            resource.automatic_invocation_off = true;
             resource
         };
         let kept_older_revision = {
@@ -1208,6 +1325,18 @@ mod tests {
                 off,
                 None,
                 UsageVerdict::HeldBack(HeldBack::Off),
+            ),
+            (
+                "automatic invocation off, listed nowhere",
+                automatic_invocation_off,
+                None,
+                UsageVerdict::HeldBack(HeldBack::AutomaticInvocationOff),
+            ),
+            (
+                "automatic invocation off, though a harness still lists it",
+                manual_still_listed,
+                None,
+                UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
             ),
             (
                 "copy of a used twin",
@@ -1618,9 +1747,77 @@ mod tests {
                 project_scope: 1,
                 kept: 1,
                 off: 0,
+                automatic_invocation_off: 0,
             }
         );
         assert_eq!(overview.held_back.total(), 5);
+    }
+
+    /// What the person set aside and loads nothing is never listed: one turned off with no copy
+    /// left, one with automatic invocation off. One turned off whose own copy stays in a harness still
+    /// loads there and stays listed. What loads splits into picked up and not picked up.
+    #[test]
+    fn set_aside_resources_leave_the_list_and_the_load_splits_by_use() {
+        let off = {
+            let mut resource = resource("off", "Off");
+            resource.off = true;
+            resource.deliveries.clear();
+            resource
+        };
+        let off_with_own_copy = {
+            let mut resource = resource("own", "Own copy");
+            resource.off = true;
+            resource.footprints = vec![footprint(HarnessId::ClaudeCode, 70, 900)];
+            resource
+        };
+        let manual = {
+            let mut resource = resource("manual", "Manual");
+            resource.automatic_invocation_off = true;
+            resource.footprints = vec![footprint(HarnessId::ClaudeCode, 0, 900)];
+            resource
+        };
+        let used = {
+            let mut resource = loaded(resource("used", "Used"), 2, NOW - 5);
+            resource.footprints = vec![footprint(HarnessId::ClaudeCode, 30, 900)];
+            resource
+        };
+        let overview = build_overview(
+            &UsageEvidenceSet {
+                harnesses: reporting(),
+                resources: vec![
+                    off,
+                    off_with_own_copy,
+                    manual,
+                    used,
+                    resource("never", "Never"),
+                ],
+                ..UsageEvidenceSet::default()
+            },
+            &request(),
+        );
+        let listed = overview
+            .listed
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(listed, ["Own copy", "Never", "Used"]);
+        assert_eq!(
+            (
+                overview.held_back.off,
+                overview.held_back.automatic_invocation_off
+            ),
+            (2, 1)
+        );
+        // The own copy loads but is neither picked up nor not: the person turned it off.
+        let claude = &overview.harnesses[0];
+        assert_eq!(
+            (
+                claude.idle_tokens,
+                claude.picked_up_tokens,
+                claude.not_picked_up_tokens
+            ),
+            (150, 30, 50)
+        );
     }
 
     #[test]
@@ -1790,6 +1987,9 @@ mod tests {
                     instruction_tokens: 300,
                     skill_tokens: 50,
                     agent_tokens: 0,
+                    picked_up_tokens: 0,
+                    // The Skill was never used in enough sessions.
+                    not_picked_up_tokens: 50,
                     idle_tokens_at_window_start: None,
                     // Only the Skill's listing counts toward the budget, not the Instruction.
                     listing_budget: Some(ListingBudget {
@@ -1807,6 +2007,8 @@ mod tests {
                     instruction_tokens: 0,
                     skill_tokens: 0,
                     agent_tokens: 0,
+                    picked_up_tokens: 0,
+                    not_picked_up_tokens: 0,
                     idle_tokens_at_window_start: None,
                     listing_budget: None,
                     records_offered_skills: false,
@@ -1820,6 +2022,9 @@ mod tests {
                     instruction_tokens: 0,
                     skill_tokens: 70,
                     agent_tokens: 0,
+                    picked_up_tokens: 0,
+                    // Cursor can't report, so Kitling can't judge its Skill.
+                    not_picked_up_tokens: 0,
                     idle_tokens_at_window_start: None,
                     listing_budget: None,
                     records_offered_skills: false,

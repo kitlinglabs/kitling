@@ -740,6 +740,33 @@ impl HarnessSpec {
             .into_bytes()
     }
 
+    /// Whether this harness's artifacts can tell it a Resource of `kind` is not for the model.
+    ///
+    /// A harness told so leaves the Resource out of the list it gives the model at session start
+    /// (Claude Code `disable-model-invocation`, Codex `policy.allow_implicit_invocation`), so the
+    /// Resource costs no startup context there.
+    #[must_use]
+    pub fn can_deny_model_invocation(&self, kind: ResourceKind) -> bool {
+        let model_denied = self
+            .invocation
+            .model
+            .as_ref()
+            .is_some_and(|model| model.denied.is_some());
+        match kind {
+            ResourceKind::Skill => {
+                model_denied
+                    || self.skill.as_ref().is_some_and(|skill| {
+                        skill
+                            .supplemental
+                            .iter()
+                            .any(|supplemental| supplemental.model_invocation_key.is_some())
+                    })
+            }
+            ResourceKind::Command => model_denied,
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub(crate) fn default_command_model_invocation(&self) -> bool {
         self.invocation

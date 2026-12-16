@@ -1,7 +1,7 @@
 //! The Usage page's entity: the period, the overview read, and the page's own choices (the
-//! groups shown whole, the selection). The overview is an interactive read
-//! beside the query store, so the view asks again on every visit, on a new period, and whenever
-//! the Library's status changes while it shows.
+//! groups opened or shown whole, the selection, the row whose question is open). The overview
+//! is an interactive read beside the query store, so the view asks again on every visit, on a
+//! new period, and whenever the Library's status changes while it shows.
 
 use crate::busy_backoff::BusyRetry;
 use crate::routes::library::library_session_controller::{
@@ -15,7 +15,8 @@ use crate::routes::usage::usage_presenters::{
     DEFAULT_PERIOD, GroupKind, UsageHistory, UsagePage, read_failure, usage_page,
 };
 use crate::routes::usage::usage_presenters::{
-    UNDO, UNDO_FAILED, keep_failed, kept_description, kept_notice, not_kept_line,
+    UNDO, UNDO_FAILED, automatic_invocation_failed, automatic_invocation_off_description,
+    automatic_invocation_off_notice, keep_failed, kept_description, kept_notice, not_kept_line,
 };
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
@@ -24,9 +25,12 @@ use desktop_app::pending_changes::PendingResources;
 use desktop_app::supervisor::LibraryRequestHandle;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
+use domain::inputs::UpdateResourceInput;
+use domain::lineage::Precondition;
+use domain::resource::InvocationPolicy;
 use engine::errors::FailureClass;
 use engine::insights::activity::ActivityWindow;
-use engine::insights::usage_overview::{HarnessReport, UsageRow};
+use engine::insights::usage_overview::{HarnessReport, UsageRow, not_picked_up};
 use engine::insights::usage_overview::{UsageOverview, UsageOverviewRequest};
 use engine::mutations::{KeptResource, LibraryMutation, MutationOutcome};
 use gpui::{Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Task, Window};
@@ -54,6 +58,13 @@ pub(crate) enum UsageViewEvent {
     PeriodChanged(ActivityWindow),
     /// Open Settings' Harnesses page, where another harness that reports usage is turned on.
     ManageHarnesses,
+}
+
+/// A part of the page the person can fold or open: a group of the list, or Always loaded.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Fold {
+    Group(GroupKind),
+    AlwaysLoaded,
 }
 
 /// How wide the window was at the last frame: a narrow one leaves secondary columns out.
@@ -201,9 +212,12 @@ pub(crate) struct UsageView {
     busy: BusyRetry,
     pub(super) scroll: ScrollHandle,
     pub(super) selected: BTreeSet<ResourceId>,
+    /// The row whose question (Decide) or actions are open on a line under it.
     pub(super) row_actions: Option<ResourceId>,
     /// The groups shown whole rather than their first rows.
     pub(super) show_all: BTreeSet<GroupKind>,
+    /// The parts of the page folded or opened against how they first show.
+    pub(super) toggled: BTreeSet<Fold>,
     /// The toolbar drags the window, as the titlebar it replaces would.
     pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
     /// A narrow window leaves out the rows' bars and Instructions' harnesses.
@@ -276,6 +290,7 @@ impl UsageView {
             selected: BTreeSet::new(),
             row_actions: None,
             show_all: BTreeSet::new(),
+            toggled: BTreeSet::new(),
             window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
             width: WindowWidth::Regular,
             page: None,
@@ -421,20 +436,6 @@ impl UsageView {
         Some(page)
     }
 
-    fn candidates(&self) -> &[UsageRow] {
-        self.read
-            .shown()
-            .map_or(&[], |(overview, _)| overview.candidates.as_slice())
-    }
-
-    fn candidates_among(&self, ids: &BTreeSet<ResourceId>) -> Vec<UsageRow> {
-        self.candidates()
-            .iter()
-            .filter(|row| ids.contains(&row.resource_id))
-            .cloned()
-            .collect()
-    }
-
     fn listed_among(&self, ids: &BTreeSet<ResourceId>) -> Vec<UsageRow> {
         let Some((overview, _)) = self.read.shown() else {
             return Vec::new();
@@ -488,20 +489,26 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Selects every suggestion and shows every group of them whole, so each one selected is
-    /// in view to look over before the selection bar deletes them.
-    pub(super) fn select_all(&mut self, selected: bool, cx: &mut Context<Self>) {
-        if selected {
-            self.show_all.extend(GroupKind::SUGGESTIONS);
-        }
-        self.selected = if selected {
-            self.candidates()
-                .iter()
-                .map(|row| row.resource_id.clone())
-                .collect()
+    /// Whether `fold` shows open: how it first shows (`open_at_first`), unless the person
+    /// toggled it.
+    pub(super) fn is_open(&self, fold: Fold, open_at_first: bool) -> bool {
+        open_at_first != self.toggled.contains(&fold)
+    }
+
+    /// Opens a row's question or actions on the line under it, or closes them.
+    pub(super) fn open_row(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
+        self.row_actions = if self.row_actions.as_ref() == Some(resource_id) {
+            None
         } else {
-            BTreeSet::new()
+            Some(resource_id.clone())
         };
+        cx.notify();
+    }
+
+    pub(super) fn toggle(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        if !self.toggled.remove(&fold) {
+            self.toggled.insert(fold);
+        }
         cx.notify();
     }
 
@@ -519,14 +526,20 @@ impl UsageView {
             .sum()
     }
 
-    /// Keep applies only to suggestions: a selection holding anything else offers Delete alone.
-    pub(super) fn selection_is_suggestions(&self) -> bool {
-        let candidates = self
-            .candidates()
-            .iter()
-            .map(|row| &row.resource_id)
-            .collect::<BTreeSet<_>>();
-        self.selected.iter().all(|id| candidates.contains(id))
+    /// Keep applies only to what wasn't picked up: a selection holding anything else doesn't
+    /// offer it.
+    pub(super) fn selection_is_not_picked_up(&self) -> bool {
+        let rows = self.listed_among(&self.selected);
+        rows.len() == self.selected.len() && rows.iter().all(not_picked_up)
+    }
+
+    /// Only when I ask applies to Skills and Commands a harness they reach leaves out of the
+    /// startup list.
+    pub(super) fn selection_can_turn_off_automatic_invocation(
+        &self,
+        saves: impl Fn(&ResourceId) -> bool,
+    ) -> bool {
+        !self.selected.is_empty() && self.selected.iter().all(saves)
     }
 
     pub(super) fn delete(&self, ids: &BTreeSet<ResourceId>, cx: &mut Context<Self>) {
@@ -548,8 +561,13 @@ impl UsageView {
         });
     }
 
-    pub(super) fn turn_off(&self, resource_id: &ResourceId, turn_on: bool, cx: &mut Context<Self>) {
-        let rows = self.listed_among(&BTreeSet::from([resource_id.clone()]));
+    pub(super) fn turn_off(
+        &self,
+        ids: &BTreeSet<ResourceId>,
+        turn_on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.listed_among(ids);
         let targets = rows
             .iter()
             .map(|row| TurnOffTarget {
@@ -569,7 +587,7 @@ impl UsageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows = self.candidates_among(ids);
+        let rows = self.listed_among(ids);
         let resources = rows
             .iter()
             .filter_map(|row| {
@@ -640,6 +658,118 @@ impl UsageView {
                     .on_click(move |_, window, cx| {
                         let _ = view.update(cx, |view, cx| {
                             view.unkeep(kept.as_ref().clone(), window, cx);
+                        });
+                    })
+            });
+        window.push_notification(notification, cx);
+    }
+
+    /// Only when I ask (`allow` false), or its undo (`allow` true): each Resource's model
+    /// invocation, changed as its editor would, from its current details. Each stands on its
+    /// own; the notice says what changed, and offers Undo.
+    pub(super) fn set_automatic_invocation(
+        &self,
+        ids: &BTreeSet<ResourceId>,
+        allow: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        let rows = self.listed_among(ids);
+        let Some(handle) = self.request_handle.clone().filter(|_| !rows.is_empty()) else {
+            return;
+        };
+        let reads = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.name.clone(),
+                    handle.read_resource_detail(row.resource_id.clone(), cx),
+                )
+            })
+            .collect::<Vec<_>>();
+        let count = reads.len();
+        cx.spawn_in(window, async move |view, cx| {
+            let mut changed = Vec::new();
+            for (name, read) in reads {
+                let Ok(detail) = read.await else {
+                    continue;
+                };
+                let resource = &detail.resource;
+                if resource.invocation_policy.allow_model_invocation == allow {
+                    changed.push((resource.id.clone(), name));
+                    continue;
+                }
+                let mutation = LibraryMutation::UpdateResource {
+                    input: UpdateResourceInput {
+                        id: resource.id.clone(),
+                        name: resource.name.clone(),
+                        description: resource.description.clone(),
+                        content: resource.entrypoint_content.clone(),
+                        tags: resource.tags.clone(),
+                        invocation_policy: InvocationPolicy {
+                            allow_model_invocation: allow,
+                            ..resource.invocation_policy
+                        },
+                    },
+                    precondition: Precondition::Head(detail.head_revision_id.clone()),
+                };
+                let Ok(Ok((_, receiver))) = view.update(cx, |view, cx| {
+                    submit_resource_mutation(&view.library, mutation, cx)
+                }) else {
+                    continue;
+                };
+                if let Ok(LibraryMutationUpdate::Completed { .. }) = receiver.recv().await {
+                    changed.push((resource.id.clone(), name));
+                }
+            }
+            let _ = view.update_in(cx, |view, window, cx| {
+                for (id, _) in &changed {
+                    view.selected.remove(id);
+                }
+                if changed.len() < count {
+                    window.push_notification(
+                        Notification::error(if allow {
+                            UNDO_FAILED
+                        } else {
+                            automatic_invocation_failed(count)
+                        }),
+                        cx,
+                    );
+                } else if !allow {
+                    Self::notify_automatic_invocation_off(&changed, window, cx);
+                }
+                view.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn notify_automatic_invocation_off(
+        changed: &[(ResourceId, String)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        let names = changed
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        let ids = Rc::new(
+            changed
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect::<BTreeSet<_>>(),
+        );
+        let notification = Notification::success(automatic_invocation_off_description(names.len()))
+            .title(automatic_invocation_off_notice(&names))
+            .action(move |_, _, _| {
+                let view = view.clone();
+                let ids = Rc::clone(&ids);
+                Button::new("usage-automatic-invocation-undo")
+                    .label(UNDO)
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            view.set_automatic_invocation(&ids, true, window, cx);
                         });
                     })
             });

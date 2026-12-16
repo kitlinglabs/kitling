@@ -217,13 +217,18 @@ fn nothing_pending_shares_the_published_page() {
 }
 
 #[test]
-fn usage_hides_a_deletion_and_drops_kept_rows_from_the_suggestions() {
+fn usage_hides_a_deletion_and_a_turn_off_and_keeps_kept_rows_as_earning() {
     use crate::routes::usage::usage_presenters::tests::overview_with_candidates;
     let overview = overview_with_candidates();
     let never = overview.candidates[0].resource_id.clone();
     let last = overview.candidates[1].resource_id.clone();
+    let copy = overview.candidates[2].resource_id.clone();
     let mut changes = PendingChanges::new(8);
-    for (resource, expected) in [(&never, Expected::Deleted), (&last, Expected::Kept(true))] {
+    for (resource, expected) in [
+        (&never, Expected::Deleted),
+        (&last, Expected::Kept(true)),
+        (&copy, Expected::Off(true)),
+    ] {
         let change = changes
             .request([resource.clone()], expected, 0)
             .unwrap_or_else(|error| panic!("admission: {error}"));
@@ -232,14 +237,15 @@ fn usage_hides_a_deletion_and_drops_kept_rows_from_the_suggestions() {
 
     let projected = project_usage(&overview, None, &changes.snapshot());
 
+    assert!(projected.candidates.is_empty());
+    assert_eq!(projected.candidate_count, overview.candidate_count - 3);
     assert!(
         projected
-            .candidates
+            .listed
             .iter()
-            .all(|row| row.resource_id != never && row.resource_id != last)
+            .all(|row| row.resource_id != never && row.resource_id != copy),
+        "one deleted and one turned off load nothing"
     );
-    assert_eq!(projected.candidate_count, overview.candidate_count - 2);
-    assert!(projected.listed.iter().all(|row| row.resource_id != never));
     let kept = projected
         .listed
         .iter()

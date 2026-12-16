@@ -87,9 +87,19 @@ fn target_identity_key(
 }
 
 fn rendered_listing(
-    kind: domain::resource::ResourceKind,
+    resource: &domain::resource::Resource,
+    harness: HarnessId,
     draft: &engine::target_application::TargetArtifactDraft,
 ) -> Option<engine::insights::token_footprint::ListingFootprint> {
+    let kind = resource.kind;
+    if !resource.invocation_policy.allow_model_invocation
+        && harnesses::spec::spec(harness).can_deny_model_invocation(kind)
+    {
+        return Some(engine::insights::token_footprint::ListingFootprint {
+            listing_tokens: 0,
+            listing_chars: 0,
+        });
+    }
     let primary = draft
         .files
         .iter()
@@ -211,7 +221,7 @@ impl SqliteLibraryBackend {
                 let Ok(footprint) = estimate_target_artifact_tokens(&draft) else {
                     continue;
                 };
-                let listing = rendered_listing(resource.kind, &draft);
+                let listing = rendered_listing(&resource, target.harness, &draft);
                 footprints.push(ResourceTokenFootprint {
                     resource_id: resource.id.to_string(),
                     bundle_digest: resource.bundle_digest.to_string(),

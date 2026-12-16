@@ -126,6 +126,13 @@ pub fn supports_usage(harness: HarnessId) -> bool {
     !harnesses::spec::spec(harness).usage.is_empty()
 }
 
+/// Whether `harness` leaves a Resource of `kind` the model may not invoke on its own out of the
+/// list it gives the model at session start, so "only when I ask" saves its listing there.
+#[must_use]
+pub fn hides_without_automatic_invocation(harness: HarnessId, kind: ResourceKind) -> bool {
+    harnesses::spec::spec(harness).can_deny_model_invocation(kind)
+}
+
 fn rejected(error: &SpecError) -> RejectedHarnessSpec {
     match error {
         SpecError::Io { path, .. } => RejectedHarnessSpec::Unreadable { path: path.clone() },
