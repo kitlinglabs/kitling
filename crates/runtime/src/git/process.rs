@@ -349,6 +349,9 @@ pub(super) fn run<T>(
         excerpt: remote_text(&error.to_string()),
     })?;
     let group = rustix::process::Pid::from_child(&child);
+    let active_group = Mutex::new(Some(harnesses::process::ActiveProcessGroup::register(
+        group,
+    )));
     let stderr = read_in_background(child.stderr.take(), MAX_STDERR_BYTES);
     let reaped = Mutex::new(false);
     let stop = Mutex::new(None);

@@ -22,6 +22,7 @@ pub mod linked_delivery;
 pub mod marketplace;
 pub mod marketplace_publish;
 pub mod plugins;
+pub mod process;
 pub mod project_exclude;
 pub mod project_ownership;
 pub mod runtime;

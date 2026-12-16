@@ -153,7 +153,6 @@ fn send(writer: &mpsc::Sender<Vec<u8>>, lines: &[String]) {
     let _ = writer.send(bytes);
 }
 
-
 fn read_lines(stdout: Option<ChildStdout>, cut_lines: Arc<AtomicUsize>) -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
     if let Some(stdout) = stdout {
