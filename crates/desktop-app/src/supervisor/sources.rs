@@ -633,7 +633,7 @@ impl SupervisorHandle {
         read: fn(&LibraryRuntime) -> Result<CachedQueryValue, runtime::errors::CommandFailure>,
         cx: &App,
     ) {
-        #[cfg(any(test, feature = "test-support", feature = "verify"))]
+        #[cfg(any(test, feature = "test-support"))]
         let fault;
         let (admission, runtime) = {
             let mut state = self.state.borrow_mut();
@@ -643,7 +643,7 @@ impl SupervisorHandle {
             if !registration.queries.phase(&key).starts_read_when_asked() {
                 return;
             }
-            #[cfg(any(test, feature = "test-support", feature = "verify"))]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 fault = crate::verify_faults::VerifyFaults::current(cx)
                     .zip(crate::verify_faults::Read::for_key(&key))
@@ -657,7 +657,7 @@ impl SupervisorHandle {
             )
         };
         let read_task = cx.background_spawn(async move {
-            #[cfg(any(test, feature = "test-support", feature = "verify"))]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(answer) = fault {
                 return Err(answer.failure().await);
             }

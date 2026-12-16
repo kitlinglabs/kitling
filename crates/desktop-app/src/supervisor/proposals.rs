@@ -175,7 +175,7 @@ fn notify_watchers(state: &mut super::registry::LibraryRegistry, library: &Libra
 
 pub(super) struct DirectReads {
     pub(super) runtime: Arc<LibraryRuntime>,
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) faults: Option<crate::verify_faults::VerifyFaults>,
 }
 
@@ -190,7 +190,7 @@ pub(super) async fn execute_direct(
 ) -> Result<CommandResult, CommandFailure> {
     let generation = reads.runtime.coordinator().current_generation()?;
     let command = command(generation);
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(answer) = reads
         .faults
         .as_ref()
@@ -203,11 +203,11 @@ pub(super) async fn execute_direct(
 
 impl SupervisorHandle {
     pub(super) fn direct_reads(&self, library: &LibraryId, cx: &App) -> Option<DirectReads> {
-        #[cfg(not(any(test, feature = "test-support", feature = "verify")))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = cx;
         Some(DirectReads {
             runtime: self.registered_runtime(library)?,
-            #[cfg(any(test, feature = "test-support", feature = "verify"))]
+            #[cfg(any(test, feature = "test-support"))]
             faults: crate::verify_faults::VerifyFaults::current(cx),
         })
     }

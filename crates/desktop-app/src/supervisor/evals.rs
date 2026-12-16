@@ -16,7 +16,7 @@ use async_channel::Receiver;
 use domain::eval_run::EvalRunId;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 use engine::commands::OperationKind;
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::errors::FailureClass;
@@ -69,7 +69,7 @@ impl LibraryRequestHandle {
         };
         cx.background_spawn(async move {
             // The overview is several commands; a verify scenario faults it by its first.
-            #[cfg(any(test, feature = "test-support", feature = "verify"))]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(answer) = reads
                 .faults
                 .as_ref()
@@ -153,7 +153,7 @@ impl LibraryRequestHandle {
     /// Admits a stand-in run, labelled `label`, to the Library's eval lane, as if an agent's run
     /// held it: verify scenarios show an agent's run in progress without running a harness.
     /// The lane is held until the admission drops.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn hold_eval_lane(
         &self,

@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 use domain::harness::HarnessId;
 use futures::FutureExt as _;
 use futures::future::Shared;
@@ -60,7 +60,7 @@ impl EvalHarnesses {
         cx.set_global(Self::new(Rc::new(ProcessProbe)));
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_fixed(installed: Vec<(HarnessId, &'static str)>, cx: &mut App) {
         cx.set_global(Self::new(Rc::new(FixedProbe(installed))));
     }
@@ -165,17 +165,17 @@ impl HarnessProbe for ProcessProbe {
     }
 }
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 struct FixedProbe(Vec<(HarnessId, &'static str)>);
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 impl HarnessProbe for FixedProbe {
     fn probe(&self, _: &App) -> Task<Vec<EvalHarness>> {
         Task::ready(fixed_harnesses(&self.0))
     }
 }
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn fixed_harnesses(installed: &[(HarnessId, &'static str)]) -> Vec<EvalHarness> {
     runtime::evals::headless_harnesses()
@@ -189,7 +189,7 @@ pub fn fixed_harnesses(installed: &[(HarnessId, &'static str)]) -> Vec<EvalHarne
         .collect()
 }
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn fixed_models(harness: HarnessId) -> Vec<runtime::evals::CatalogModel> {
     use domain::eval_suite::EvalEffort;

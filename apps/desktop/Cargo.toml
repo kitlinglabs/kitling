@@ -32,7 +32,6 @@ dev-fps = ["desktop-features/dev-fps"]
 # above `storage`.
 verify = [
     "dep:library-backend",
-    "desktop-app/verify",
     "desktop-features/verify",
     "dep:gpui-verify",
     "gpui-verify/test-support",

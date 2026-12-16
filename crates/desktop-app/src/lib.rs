@@ -38,7 +38,7 @@ pub mod setup;
 pub mod shutdown;
 pub mod supervisor;
 pub mod updater;
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod verify_faults;
 pub mod workspace_selection;
 

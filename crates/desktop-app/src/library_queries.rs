@@ -529,7 +529,7 @@ impl LibraryQueryStore {
             .map_or(0, |status| status.generation.get())
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn holds_rows(&self, key: &LibraryQueryKey) -> bool {
         fn page_rows<P: CollectionPage>(store: &LibraryQueryStore, key: &LibraryQueryKey) -> bool {
             store

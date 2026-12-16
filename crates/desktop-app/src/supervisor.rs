@@ -203,7 +203,7 @@ impl ApplicationSupervisor {
     /// socket is served, automatic source checks are off, and no native watch loop runs, so no
     /// watcher thread can wake the deterministic scheduler. Changes nothing when a supervisor is
     /// already installed.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_sandboxed(cx: &mut App, home: &std::path::Path) {
         // The registry's default watcher watches manually: no native watch loop runs.
         Self::install_registry(cx, |_| LibraryRegistry {
@@ -220,7 +220,7 @@ impl ApplicationSupervisor {
     /// the person's Harnesses and the watcher. Every Harness folder is still looked for under
     /// `home` only, and `watcher` must refuse any root outside the sandbox. Changes nothing when
     /// a supervisor is already installed.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_sandboxed_watching(
         cx: &mut App,
         home: &std::path::Path,
