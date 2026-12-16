@@ -300,7 +300,7 @@ impl ResourceDetailView {
     ) -> Self {
         let sources = library.read(cx).sources().clone();
         let requests = library.read(cx).requests().clone();
-        let publications = library.read(cx).publications().clone();
+        let publications = library.read(cx).publish().read(cx).publications().clone();
         let content_text = inspector.read(cx).content_text().clone();
         let mut subscriptions = vec![
             cx.observe(&sources, |_, _, cx| cx.notify()),
@@ -1247,7 +1247,8 @@ impl super::ResourceRoute {
                     // After the menu closes, so the sheet returns focus to More actions.
                     let library = self.library.clone();
                     window.defer(cx, move |window, cx| {
-                        library.update(cx, |library, cx| library.open_share(skill, window, cx));
+                        let publish = library.read(cx).publish().clone();
+                        publish.update(cx, |publish, cx| publish.open_share(skill, window, cx));
                     });
                 }
             }
@@ -1259,6 +1260,8 @@ impl super::ResourceRoute {
                 let Some(clone) = self
                     .library
                     .read(cx)
+                    .publish()
+                    .read(cx)
                     .publications()
                     .read(cx)
                     .of(&skill.resource_id)
@@ -1267,8 +1270,9 @@ impl super::ResourceRoute {
                 else {
                     return;
                 };
-                self.library.update(cx, |library, cx| {
-                    library.publication_action(skill, clone, action, window, cx);
+                let publish = self.library.read(cx).publish().clone();
+                publish.update(cx, |publish, cx| {
+                    publish.publication_action(skill, clone, action, window, cx);
                 });
             }
             ResourceDetailEvent::RemoveDuplicateTitle => self.remove_duplicate_title(window, cx),

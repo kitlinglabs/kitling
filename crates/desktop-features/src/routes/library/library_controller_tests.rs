@@ -74,8 +74,9 @@ fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContex
         name: "review".into(),
     };
     cx.cx.add_window(|window, cx| {
+        let publish = controller.read(cx).publish().clone();
+        publish.update(cx, |publish, cx| publish.open_share(skill, window, cx));
         controller.update(cx, |library, cx| {
-            library.open_share(skill, window, cx);
             library.open_add_from_git(window, cx);
             library.open_change_source_folder(target, window, cx);
         });
@@ -85,10 +86,7 @@ fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContex
     controller.read_with(cx, |library, cx| {
         assert!(!library.sheet_open(cx), "a sheet is recorded as open");
         assert_eq!(
-            library
-                .share_sheet
-                .existing()
-                .map(|sheet| sheet.read(cx).step().clone()),
+            library.publish().read(cx).share_step(cx),
             Some(ShareStep::Closed),
             "Share"
         );

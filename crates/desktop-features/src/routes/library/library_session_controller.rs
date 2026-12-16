@@ -21,14 +21,16 @@ use crate::routes::library::install_sheet::InstallSheet;
 use crate::routes::library::library_changes::LibraryChanges;
 use crate::routes::library::library_requests::LibraryRequests;
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::marketplace_publish_controller::PublishFlow;
 use crate::routes::library::project_trust::ProjectTrustSheet;
-use crate::routes::library::sheet_dialogs::{Sheet, SheetDialogs};
+use crate::routes::library::sheet_dialogs::{LazySheet, Sheet, SheetDialogs};
 use crate::routes::library::source_folder::SourceFolderSheet;
 use crate::routes::library::sources_state::SourcesState;
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::setup::setup_presenters::adoption_progress_label;
 use crate::routes::setup::setup_route::SetupRoute;
 use crate::shell::desktop_shell::MutationState;
+use crate::shell::library_link::LibraryLink;
 use crate::shell::shell_state::ShellState;
 use crate::{
     presenters::{library_watch_error_message, source_scan_last_checked_label},
@@ -107,8 +109,6 @@ mod harness_plugins_queue;
 mod installs;
 #[path = "marketplace_follow_controller.rs"]
 pub(crate) mod marketplace_follow;
-#[path = "marketplace_publish_controller.rs"]
-mod marketplace_publish;
 #[path = "one_click_install.rs"]
 pub(crate) mod one_click;
 #[path = "library_controller.rs"]
@@ -187,28 +187,6 @@ impl LibraryConnectionTask {
     }
 }
 
-/// A sheet's state: made the first time the sheet opens, then kept for the window's life.
-struct LazySheet<T>(std::cell::OnceCell<Entity<T>>);
-
-impl<T> Default for LazySheet<T> {
-    fn default() -> Self {
-        Self(std::cell::OnceCell::new())
-    }
-}
-
-impl<T: Default + 'static> LazySheet<T> {
-    /// The state, made now when the sheet has never opened.
-    fn entity(&self, cx: &mut App) -> Entity<T> {
-        self.0.get_or_init(|| cx.new(|_| T::default())).clone()
-    }
-
-    /// The state once the sheet has opened. An answer arriving after it updates this, so it
-    /// never makes the state of a sheet that was not opened.
-    fn existing(&self) -> Option<&Entity<T>> {
-        self.0.get()
-    }
-}
-
 pub(crate) struct LibrarySessionController {
     seen_changes: Option<
         std::collections::HashMap<
@@ -242,9 +220,7 @@ pub(crate) struct LibrarySessionController {
     add_from_git_view: Option<Entity<AddFromGitView>>,
     source_folder: LazySheet<SourceFolderSheet>,
     sheet_dialogs: Entity<SheetDialogs>,
-    share_sheet: LazySheet<crate::routes::library::share_sheet::ShareSheet>,
-    publications: Entity<crate::routes::library::publications::Publications>,
-    replace_dialog: LazySheet<crate::routes::library::publications::ReplaceDialog>,
+    publish: Entity<PublishFlow>,
     source_scan_wanted: bool,
     usage_history_read: bool,
     usage_history_reading: Vec<domain::harness::HarnessId>,
@@ -351,6 +327,9 @@ impl LibrarySessionController {
             this.refresh_project_team_plugins(cx);
         });
         let requests = cx.new(|_| LibraryRequests::default());
+        let sheet_dialogs = cx.new(|_| SheetDialogs::default());
+        let link = LibraryLink::new(cx.weak_entity(), sheet_dialogs.clone());
+        let publish = cx.new(|cx| PublishFlow::new(link, cx));
         let mut session = LibrarySession::default();
         if data_root.is_none() {
             *session.open_mut() = LibraryOpen::no_library();
@@ -385,10 +364,8 @@ impl LibrarySessionController {
             add_from_git: LazySheet::default(),
             add_from_git_view: None,
             source_folder: LazySheet::default(),
-            sheet_dialogs: cx.new(|_| SheetDialogs::default()),
-            share_sheet: LazySheet::default(),
-            publications: cx.new(|_| crate::routes::library::publications::Publications::default()),
-            replace_dialog: LazySheet::default(),
+            sheet_dialogs,
+            publish,
             source_scan_wanted: false,
             usage_history_read: false,
             usage_history_reading: Vec::new(),
@@ -637,15 +614,7 @@ impl LibrarySessionController {
         if let Some(sheet) = self.source_folder.existing() {
             sheet.update(cx, SourceFolderSheet::close);
         }
-        if let Some(sheet) = self.share_sheet.existing() {
-            sheet.update(cx, crate::routes::library::share_sheet::ShareSheet::close);
-        }
-        if let Some(dialog) = self.replace_dialog.existing() {
-            dialog.update(
-                cx,
-                crate::routes::library::publications::ReplaceDialog::close,
-            );
-        }
+        self.publish.update(cx, PublishFlow::close_for_switch);
         let ended = [
             Sheet::ProjectTrust,
             Sheet::Install,
@@ -665,6 +634,11 @@ impl LibrarySessionController {
 
     pub(crate) const fn sheet_dialogs(&self) -> &Entity<SheetDialogs> {
         &self.sheet_dialogs
+    }
+
+    /// Share and the Skill's Marketplace rows.
+    pub(crate) const fn publish(&self) -> &Entity<PublishFlow> {
+        &self.publish
     }
 
     pub(crate) fn close_sheet(&self, sheet: Sheet, cx: &mut Context<Self>) {

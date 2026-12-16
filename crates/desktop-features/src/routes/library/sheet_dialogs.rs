@@ -2,7 +2,7 @@
 //! Sheets close by identity (`NativeSheetHandle::close`), so another sheet opened on top stays.
 
 use crate::shell::native_sheet::NativeSheetHandle;
-use gpui::AnyWindowHandle;
+use gpui::{AnyWindowHandle, App, AppContext as _, Entity};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Sheet {
@@ -73,13 +73,33 @@ impl SheetDialogs {
     }
 }
 
+/// A sheet's state: made the first time the sheet opens, then kept for the window's life.
+pub(crate) struct LazySheet<T>(std::cell::OnceCell<Entity<T>>);
+
+impl<T> Default for LazySheet<T> {
+    fn default() -> Self {
+        Self(std::cell::OnceCell::new())
+    }
+}
+
+impl<T: Default + 'static> LazySheet<T> {
+    /// The state, made now when the sheet has never opened.
+    pub(crate) fn entity(&self, cx: &mut App) -> Entity<T> {
+        self.0.get_or_init(|| cx.new(|_| T::default())).clone()
+    }
+
+    /// The state once the sheet has opened. An answer arriving after it updates this, so it
+    /// never makes the state of a sheet that was not opened.
+    pub(crate) fn existing(&self) -> Option<&Entity<T>> {
+        self.0.get()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet};
-    use gpui::{
-        AppContext as _, Context, IntoElement, Render, TestAppContext, Window, div, px, size,
-    };
+    use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px, size};
     use gpui_component::Root;
 
     struct Dummy;

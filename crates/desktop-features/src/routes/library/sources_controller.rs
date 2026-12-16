@@ -1248,6 +1248,108 @@ impl LibrarySessionController {
     }
 }
 
+// New skills in a followed source
+
+impl LibrarySessionController {
+    pub(crate) fn add_new_members(
+        &self,
+        source_id: &domain::identifiers::UpstreamSourceId,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::routes::library::sources_state::SourceActionFailure;
+        let Some(paths) = self.new_members_of(source_id, cx) else {
+            return;
+        };
+        let (Some(library), true) = (
+            self.library_id(),
+            self.sources
+                .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
+        ) else {
+            return;
+        };
+        let add = cx
+            .global::<ApplicationSupervisor>()
+            .handle()
+            .add_new_members(
+                &library,
+                desktop_app::supervisor::sources::SourceAccess::of_app(self.data_root.clone(), cx),
+                source_id.clone(),
+                paths,
+                cx,
+            );
+        let source_id = source_id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = add.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = &result {
+                    tracing::warn!(%error, "could not add a source's new skills");
+                }
+                let failed = result
+                    .is_err()
+                    .then_some(SourceActionFailure::AddNewMembers);
+                this.sources.update(cx, |sources, cx| {
+                    sources.new_members_ended(source_id, failed, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Skip on a source's new skills: they are never offered again on this machine.
+    pub(crate) fn skip_new_members(
+        &self,
+        source_id: &domain::identifiers::UpstreamSourceId,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::routes::library::sources_state::SourceActionFailure;
+        let Some(paths) = self.new_members_of(source_id, cx) else {
+            return;
+        };
+        let (Some(library), true) = (
+            self.library_id(),
+            self.sources
+                .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
+        ) else {
+            return;
+        };
+        let skip = cx
+            .global::<ApplicationSupervisor>()
+            .handle()
+            .record_update_check(
+                &library,
+                source_id.clone(),
+                engine::upstream::UpdateCheckWrite::SkipNewMembers { paths },
+                cx,
+            );
+        let source_id = source_id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = skip.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = &result {
+                    tracing::warn!(%error, "could not skip a source's new skills");
+                }
+                let failed = result
+                    .is_err()
+                    .then_some(SourceActionFailure::SkipNewMembers);
+                this.sources.update(cx, |sources, cx| {
+                    sources.new_members_ended(source_id, failed, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn new_members_of(
+        &self,
+        source_id: &domain::identifiers::UpstreamSourceId,
+        cx: &App,
+    ) -> Option<Vec<Option<domain::upstream::UpstreamPath>>> {
+        let sources = self.sources.read(cx);
+        let paths = sources.status(source_id)?.new_members().to_vec();
+        (!paths.is_empty()).then_some(paths)
+    }
+}
+
 #[cfg(test)]
 #[path = "sources_controller_tests.rs"]
 mod tests;

@@ -680,7 +680,8 @@ impl ResourceRoute {
                 let library = self.library.clone();
                 let skill = skill.clone();
                 window.defer(cx, move |window, cx| {
-                    library.update(cx, |library, cx| library.open_share(skill, window, cx));
+                    let publish = library.read(cx).publish().clone();
+                    publish.update(cx, |publish, cx| publish.open_share(skill, window, cx));
                 });
             }
             ResourceRowAction::ShowInFinder {
@@ -1302,8 +1303,8 @@ impl ResourceRoute {
             .filter(|detail| detail.resource.kind == domain::resource::ResourceKind::Skill)
             .map(|detail| detail.resource.id.clone())
         {
-            self.library
-                .update(cx, |library, cx| library.load_publications(resource_id, cx));
+            let publish = self.library.read(cx).publish().clone();
+            publish.update(cx, |publish, cx| publish.load_publications(resource_id, cx));
         }
         cx.emit(ResourceRouteEvent::DetailLoaded);
         if let Some((pending_id, action)) = self.pending_row_open.take()
