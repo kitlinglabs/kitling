@@ -708,6 +708,17 @@ pub(crate) fn open_library_at<'a>(
     data_root: &Path,
     prepare: impl FnOnce(&desktop_app::supervisor::SupervisorHandle),
 ) -> (Entity<KitlingDesktop>, &'a mut VisualTestContext) {
+    let (view, cx) = open_library_unsettled(cx, data_root, prepare);
+    settle_library(cx);
+    (view, cx)
+}
+
+/// [`open_library_at`] before anything settles: the Library is opening but not attached yet.
+pub(crate) fn open_library_unsettled<'a>(
+    cx: &'a mut TestAppContext,
+    data_root: &Path,
+    prepare: impl FnOnce(&desktop_app::supervisor::SupervisorHandle),
+) -> (Entity<KitlingDesktop>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         init(cx);
         desktop_app::supervisor::ApplicationSupervisor::install_for_test(cx);
@@ -726,7 +737,6 @@ pub(crate) fn open_library_at<'a>(
         view.library
             .update(cx, |library, cx| library.start_library_watcher(window, cx));
     });
-    settle_library(cx);
     (view, cx)
 }
 

@@ -255,7 +255,7 @@ impl LibrarySessionController {
                     git,
                     source.clone(),
                     None,
-                    self.install_project_id(cx),
+                    self.install.read(cx).install_project_id(cx),
                     FetchControls::new(DISCOVERED_FETCH).cancelled_by(fetch.flag()),
                     cx,
                 )
@@ -302,27 +302,29 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn install_discovered_preview(
-        &mut self,
+        &self,
         fetch: &ResultFetch,
         preview: runtime::sources::GitPreview,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let fetch = fetch.clone();
-        self.install_git(
-            &super::one_click::GitInstall {
-                git: preview,
-                request: None,
-                plugin: None,
-            },
-            None,
-            super::one_click::Ended::notify(move |this, _, _, cx| {
-                this.discover_picks
-                    .update(cx, |picks, cx| picks.install_ended(&fetch, cx));
-            }),
-            window,
-            cx,
-        );
+        let picks = self.discover_picks.clone();
+        self.install.update(cx, |install, cx| {
+            install.install_git(
+                &super::one_click::GitInstall {
+                    git: preview,
+                    request: None,
+                    plugin: None,
+                },
+                None,
+                super::one_click::Ended::notify(move |_, _, _, cx| {
+                    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+                }),
+                window,
+                cx,
+            );
+        });
     }
 
     fn open_discovered_marketplace(
@@ -369,11 +371,11 @@ impl LibrarySessionController {
         self.discover_picks.update(cx, |picks, cx| {
             picks.install_failed(fetch, message, recovery, cx);
         });
-        self.collect_git_cache(cx);
+        self.link.collect_git_cache(cx);
     }
 
     pub(crate) fn open_pick_install(
-        &mut self,
+        &self,
         entry: CatalogEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -386,22 +388,27 @@ impl LibrarySessionController {
             return;
         };
         let again = entry.clone();
-        self.install_pick(
-            entry,
-            Some(std::rc::Rc::new(move |this, window, cx| {
-                this.open_pick_install(again.clone(), window, cx);
-            })),
-            super::one_click::Ended::notify(move |this, _, _, cx| {
-                this.discover_picks
-                    .update(cx, |picks, cx| picks.install_ended(&fetch, cx));
-            }),
-            window,
-            cx,
-        );
+        let picks = self.discover_picks.clone();
+        let controller = cx.weak_entity();
+        self.install.update(cx, |install, cx| {
+            install.install_pick(
+                entry,
+                Some(std::rc::Rc::new(move |window, cx| {
+                    let _ = controller.update(cx, |controller, cx| {
+                        controller.open_pick_install(again.clone(), window, cx);
+                    });
+                })),
+                super::one_click::Ended::notify(move |_, _, _, cx| {
+                    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+                }),
+                window,
+                cx,
+            );
+        });
     }
 
     pub(crate) fn open_plugin_install(
-        &mut self,
+        &self,
         plugin: PluginRef,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -415,18 +422,23 @@ impl LibrarySessionController {
             return;
         };
         let again = plugin.clone();
-        self.install_plugin(
-            plugin,
-            Some(std::rc::Rc::new(move |this, window, cx| {
-                this.open_plugin_install(again.clone(), window, cx);
-            })),
-            super::one_click::Ended::notify(move |this, _, _, cx| {
-                this.discover_picks
-                    .update(cx, |picks, cx| picks.install_ended(&fetch, cx));
-            }),
-            window,
-            cx,
-        );
+        let picks = self.discover_picks.clone();
+        let controller = cx.weak_entity();
+        self.install.update(cx, |install, cx| {
+            install.install_plugin(
+                plugin,
+                Some(std::rc::Rc::new(move |window, cx| {
+                    let _ = controller.update(cx, |controller, cx| {
+                        controller.open_plugin_install(again.clone(), window, cx);
+                    });
+                })),
+                super::one_click::Ended::notify(move |_, _, _, cx| {
+                    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+                }),
+                window,
+                cx,
+            );
+        });
     }
 }
 

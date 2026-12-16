@@ -258,9 +258,12 @@ impl LibrarySessionController {
         desktop_app::eval_runs::EvalRuns::for_library(&request_handle, cx);
         cx.emit(LibrarySessionEvent::Attached(request_handle));
         let pending = subscription.pending_changes();
-        let lease = self
-            .session
-            .update(cx, |session, _| session.attach_subscription(subscription));
+        // Flows that wait for a Library observe the session: it notifies once one attaches.
+        let lease = self.session.update(cx, |session, cx| {
+            let lease = session.attach_subscription(subscription);
+            cx.notify();
+            lease
+        });
         self.accept_pending_changes(pending, cx);
         let epoch = lease.epoch();
         let mailbox = lease.mailbox();
@@ -380,7 +383,9 @@ impl LibrarySessionController {
             }
             LibraryQueryKey::Sources => self.show_sources(cx),
             LibraryQueryKey::LibrarySkills => self.show_library_skills(cx),
-            LibraryQueryKey::HarnessPlugins => self.show_harness_plugins(cx),
+            LibraryQueryKey::HarnessPlugins => self
+                .install
+                .update(cx, |flow, cx| flow.show_harness_plugins(cx)),
             LibraryQueryKey::PromptCollection { .. }
             | LibraryQueryKey::ContextCollection { .. } => {
                 if let Some(handle) = self.request_handle(cx) {

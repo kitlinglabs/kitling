@@ -1461,7 +1461,9 @@ impl super::ResourceRoute {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.submit_target_choice(mutation, window, cx);
+            });
         });
     }
 
@@ -1476,7 +1478,9 @@ impl super::ResourceRoute {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.include_target(resource_id, target_id, window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.include_target(resource_id, target_id, window, cx);
+            });
         });
     }
 
@@ -1496,7 +1500,9 @@ impl super::ResourceRoute {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.submit_target_choice(mutation, window, cx);
+            });
         });
     }
 
@@ -1507,7 +1513,9 @@ impl super::ResourceRoute {
             .map_or_default(|detail| taken_copy_keep_mutations(detail, index));
         self.library.update(cx, |library, cx| {
             for mutation in mutations {
-                library.submit_target_choice(mutation, window, cx);
+                library.install().clone().update(cx, |flow, cx| {
+                    flow.submit_target_choice(mutation, window, cx);
+                });
             }
         });
     }

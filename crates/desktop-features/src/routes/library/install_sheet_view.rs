@@ -26,7 +26,7 @@ use super::install_sheet_presenters::{
     ALREADY_HAVE_IT, CLOSE, KEEP_BOTH, REPLACE_YOURS, archive_line, keep_both_line,
     name_taken_line, replace_unavailable_line,
 };
-use super::library_session_controller::LibrarySessionController;
+use super::library_session_controller::installs::InstallFlow;
 use crate::actions::ConfirmInstall;
 use desktop_app::catalog::ReadFailure;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
@@ -57,7 +57,7 @@ fn place_item(
     label: String,
     checked: bool,
     place: InstallPlace,
-    controller: &WeakEntity<LibrarySessionController>,
+    controller: &WeakEntity<InstallFlow>,
 ) -> PopupMenuItem {
     let controller = controller.clone();
     PopupMenuItem::new(label)
@@ -120,7 +120,7 @@ pub(crate) const INSTALL_CONTEXT: &str = "InstallSheet";
 
 pub(crate) struct InstallSheetView {
     sheet: Entity<InstallSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<InstallFlow>,
     focus: FocusHandle,
     _observe: Subscription,
 }
@@ -128,7 +128,7 @@ pub(crate) struct InstallSheetView {
 impl InstallSheetView {
     pub(crate) fn new(
         sheet: Entity<InstallSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<InstallFlow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -588,10 +588,7 @@ impl InstallSheetView {
                 this.child(
                     app_button("install-failed-retry", ButtonRole::Neutral)
                         .label(RETRY)
-                        .on_click(on_controller(
-                            &self.controller,
-                            LibrarySessionController::confirm_sheet,
-                        )),
+                        .on_click(on_controller(&self.controller, InstallFlow::confirm_sheet)),
                 )
             })
             .into_any_element()
@@ -618,7 +615,7 @@ impl InstallSheetView {
                             .disabled(busy)
                             .on_click(on_controller(
                                 &self.controller,
-                                LibrarySessionController::decline_trust_request,
+                                InstallFlow::decline_trust_request,
                             )),
                     )
                     .into_any_element(),
@@ -706,7 +703,7 @@ impl Render for InstallSheetView {
                                 app_button("install-install-tools", ButtonRole::Neutral)
                                     .label(super::add_from_git::Recovery::InstallTools.label())
                                     .on_click(|_, _, cx| {
-                                        LibrarySessionController::install_command_line_tools(cx);
+                                        crate::routes::library::library_session_controller::LibrarySessionController::install_command_line_tools(cx);
                                     }),
                             )
                         })
@@ -719,7 +716,7 @@ impl Render for InstallSheetView {
                                 })
                                 .on_click(on_controller(
                                     &self.controller,
-                                    LibrarySessionController::retry_install,
+                                    InstallFlow::retry_install,
                                 )),
                         )
                         .into_any_element(),
@@ -761,7 +758,7 @@ impl Render for InstallSheetView {
 
 pub(crate) struct InstallSheetFooter {
     sheet: Entity<InstallSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<InstallFlow>,
     primary: FocusHandle,
     _observe: Subscription,
 }
@@ -769,7 +766,7 @@ pub(crate) struct InstallSheetFooter {
 impl InstallSheetFooter {
     pub(crate) fn new(
         sheet: Entity<InstallSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<InstallFlow>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&sheet, |_, _, cx| cx.notify());
@@ -844,7 +841,7 @@ impl Render for InstallSheetFooter {
                     .disabled(busy)
                     .on_click(on_controller(
                         &self.controller,
-                        LibrarySessionController::dismiss_install,
+                        InstallFlow::dismiss_install,
                     )),
             )
             .when(!refused, |this| {
@@ -855,10 +852,7 @@ impl Render for InstallSheetFooter {
                         .loading(busy)
                         .disabled(!enabled)
                         .when(enabled, |button| button.tooltip(CONFIRM_KEY_TIP))
-                        .on_click(on_controller(
-                            &self.controller,
-                            LibrarySessionController::confirm_sheet,
-                        )),
+                        .on_click(on_controller(&self.controller, InstallFlow::confirm_sheet)),
                 )
             })
     }

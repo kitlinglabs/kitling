@@ -403,28 +403,30 @@ impl SetupSourcesView {
         let identity = row.identity();
         let view = cx.weak_entity();
         self.library.update(cx, |library, cx| {
-            library.undo_replace(
-                replaced,
-                Box::new(move |_, result, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        let Some(SourceState::Added { undo, .. }) = this
-                            .index_of(&identity)
-                            .and_then(|index| this.rows.get_mut(index))
-                            .map(|row| &mut row.state)
-                        else {
-                            return;
-                        };
-                        *undo = if result.is_ok() {
-                            UndoReplace::Done
-                        } else {
-                            UndoReplace::Failed
-                        };
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            );
+            library.install().clone().update(cx, |flow, cx| {
+                flow.undo_replace(
+                    replaced,
+                    Box::new(move |_, result, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            let Some(SourceState::Added { undo, .. }) = this
+                                .index_of(&identity)
+                                .and_then(|index| this.rows.get_mut(index))
+                                .map(|row| &mut row.state)
+                            else {
+                                return;
+                            };
+                            *undo = if result.is_ok() {
+                                UndoReplace::Done
+                            } else {
+                                UndoReplace::Failed
+                            };
+                            cx.notify();
+                        });
+                    }),
+                    window,
+                    cx,
+                );
+            });
         });
         cx.notify();
     }

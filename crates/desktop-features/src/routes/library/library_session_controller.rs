@@ -16,8 +16,6 @@ use crate::features::library_unavailable::{LibraryGate, LibraryGateState, Unavai
 use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::library::add_from_git::AddFromGitSheet;
 use crate::routes::library::add_from_git_view::AddFromGitView;
-use crate::routes::library::harness_plugins::HarnessPlugins;
-use crate::routes::library::install_sheet::InstallSheet;
 use crate::routes::library::library_changes::LibraryChanges;
 use crate::routes::library::library_requests::LibraryRequests;
 use crate::routes::library::library_route::LibraryRoute;
@@ -49,6 +47,7 @@ use desktop_app::workspace_selection::WorkspaceSelection;
 use engine::queries::ResourcePageRequest;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
+use installs::InstallFlow;
 use std::path::{Path, PathBuf};
 
 #[path = "discover_controller.rs"]
@@ -104,9 +103,9 @@ pub(crate) fn open_sheet_dialog<T>(
 #[path = "change_watch.rs"]
 mod change_watch;
 #[path = "harness_plugins_controller.rs"]
-mod harness_plugins_queue;
+pub(crate) mod harness_plugins_queue;
 #[path = "install_controller.rs"]
-mod installs;
+pub(crate) mod installs;
 #[path = "marketplace_follow_controller.rs"]
 pub(crate) mod marketplace_follow;
 #[path = "one_click_install.rs"]
@@ -210,17 +209,15 @@ pub(crate) struct LibrarySessionController {
     requests: Entity<LibraryRequests>,
     changes: Entity<LibraryChanges>,
     project_trust: LazySheet<ProjectTrustSheet>,
-    install_sheet: LazySheet<InstallSheet>,
     discover_picks: Entity<DiscoverPicks>,
-    harness_plugins: Entity<HarnessPlugins>,
-    plugin_queue: Option<harness_plugins_queue::PluginQueue>,
-    later_plugin_queues: std::collections::VecDeque<harness_plugins_queue::PluginQueue>,
     sources: Entity<SourcesState>,
     add_from_git: LazySheet<AddFromGitSheet>,
     add_from_git_view: Option<Entity<AddFromGitView>>,
     source_folder: LazySheet<SourceFolderSheet>,
     sheet_dialogs: Entity<SheetDialogs>,
+    link: LibraryLink,
     publish: Entity<PublishFlow>,
+    install: Entity<InstallFlow>,
     source_scan_wanted: bool,
     usage_history_read: bool,
     usage_history_reading: Vec<domain::harness::HarnessId>,
@@ -229,11 +226,6 @@ pub(crate) struct LibrarySessionController {
     auto_adoption: QuietWindow,
     project_suggestions_for: Option<Vec<PathBuf>>,
     project_suggestions_task: Option<gpui::Task<()>>,
-    team_plugins_for: Option<(String, String)>,
-    team_plugins: Vec<engine::marketplace::TeamPlugin>,
-    dismissed_team_plugin_projects: std::collections::BTreeSet<String>,
-    team_plugins_task: Option<gpui::Task<()>>,
-    waiting_archive: Option<Subscription>,
     gate: Entity<LibraryGateState>,
     connection: LibraryConnectionTask,
     change_watch: Option<change_watch::ChangeWatch>,
@@ -323,9 +315,6 @@ impl LibrarySessionController {
             this.read_followed_marketplaces(cx);
             this.read_marketplace_follow(cx);
         });
-        let team_plugins_subscription = cx.observe(&library_route, |this: &mut Self, _, cx| {
-            this.refresh_project_team_plugins(cx);
-        });
         let requests = cx.new(|_| LibraryRequests::default());
         let sheet_dialogs = cx.new(|_| SheetDialogs::default());
         let mut session = LibrarySession::default();
@@ -337,7 +326,9 @@ impl LibrarySessionController {
             cx.new(|_| LibraryGateState::new(session.open(), initial_gate, data_root.as_deref()));
         let session = cx.new(|_| session);
         let link = LibraryLink::new(session.clone(), sheet_dialogs.clone());
-        let publish = cx.new(|cx| PublishFlow::new(link, cx));
+        let publish = cx.new(|cx| PublishFlow::new(link.clone(), cx));
+        let install =
+            cx.new(|cx| InstallFlow::new(link.clone(), library_route.clone(), sources.clone(), cx));
         Self {
             session,
             data_root,
@@ -356,17 +347,15 @@ impl LibrarySessionController {
             adoption_batches: std::cell::Cell::new(0),
             #[cfg(test)]
             auto_trust_reads: std::cell::Cell::new(0),
-            install_sheet: LazySheet::default(),
             discover_picks,
-            harness_plugins: cx.new(|_| HarnessPlugins::default()),
-            plugin_queue: None,
-            later_plugin_queues: std::collections::VecDeque::new(),
             sources,
             add_from_git: LazySheet::default(),
             add_from_git_view: None,
             source_folder: LazySheet::default(),
             sheet_dialogs,
+            link,
             publish,
+            install,
             source_scan_wanted: false,
             usage_history_read: false,
             usage_history_reading: Vec::new(),
@@ -375,19 +364,10 @@ impl LibrarySessionController {
             auto_adoption: QuietWindow::new(AUTO_ADOPTION_QUIET, AUTO_ADOPTION_MAX_WAIT),
             project_suggestions_for: None,
             project_suggestions_task: None,
-            team_plugins_for: None,
-            team_plugins: Vec::new(),
-            dismissed_team_plugin_projects: std::collections::BTreeSet::new(),
-            team_plugins_task: None,
-            waiting_archive: None,
             gate,
             connection: LibraryConnectionTask::Idle,
             change_watch: None,
-            _subscriptions: vec![
-                global_search_subscription,
-                discover_subscription,
-                team_plugins_subscription,
-            ],
+            _subscriptions: vec![global_search_subscription, discover_subscription],
         }
     }
 
@@ -430,10 +410,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn request_handle(&self, cx: &App) -> Option<LibraryRequestHandle> {
-        self.session
-            .read(cx)
-            .subscription()
-            .map(LibrarySubscription::request_handle)
+        self.link.request_handle(cx)
     }
 
     pub(crate) fn data_root(&self) -> Option<&Path> {
@@ -596,7 +573,6 @@ impl LibrarySessionController {
         // Update checks of the old Library are not this Library's; a re-open keeps them.
         self.sources.update(cx, SourcesState::library_switched);
         self.reset_project_suggestions(cx);
-        self.reset_project_team_plugins();
         self.data_root = Some(data_root);
         self.connection = LibraryConnectionTask::Idle;
         self.sync_gate(cx);
@@ -604,13 +580,8 @@ impl LibrarySessionController {
     }
 
     fn close_sheets_for_switch(&mut self, cx: &mut Context<Self>) {
-        // The plugins chosen from the old Library's are not brought into the new one.
-        self.end_plugin_queue();
         if let Some(sheet) = self.project_trust.existing() {
             sheet.update(cx, ProjectTrustSheet::reset);
-        }
-        if let Some(sheet) = self.install_sheet.existing() {
-            sheet.update(cx, InstallSheet::finished);
         }
         if let Some(sheet) = self.add_from_git.existing() {
             sheet.update(cx, AddFromGitSheet::close);
@@ -620,6 +591,7 @@ impl LibrarySessionController {
             sheet.update(cx, SourceFolderSheet::close);
         }
         self.publish.update(cx, PublishFlow::close_for_switch);
+        self.install.update(cx, InstallFlow::close_for_switch);
         let ended = [
             Sheet::ProjectTrust,
             Sheet::Install,
@@ -644,6 +616,11 @@ impl LibrarySessionController {
     /// Share and the Skill's Marketplace rows.
     pub(crate) const fn publish(&self) -> &Entity<PublishFlow> {
         &self.publish
+    }
+
+    /// Installs: the Install sheet, one-click installs, and a harness's plugins.
+    pub(crate) const fn install(&self) -> &Entity<InstallFlow> {
+        &self.install
     }
 
     pub(crate) fn close_sheet(&self, sheet: Sheet, cx: &mut Context<Self>) {

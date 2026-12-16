@@ -25,12 +25,10 @@ use crate::routes::settings::sources_settings::{
     stop_member_title,
 };
 use desktop_app::library_queries::LibraryQueryKey;
-use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService, SourceAccess};
 use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::{ProposedSource, UpstreamSourceKind};
-use engine::contexts::ContextMutation;
 use engine::ids::LibraryId;
 use engine::mutations::LibraryMutation;
 use engine::upstream::{LibrarySkill, UpstreamSourceStatus};
@@ -49,10 +47,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn library_id(&self, cx: &App) -> Option<LibraryId> {
-        self.session
-            .read(cx)
-            .subscription()
-            .map(|subscription| subscription.library_id().clone())
+        self.link.library_id(cx)
     }
 
     pub(super) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
@@ -85,8 +80,9 @@ impl LibrarySessionController {
     }
 
     pub(super) fn show_sources(&mut self, cx: &mut Context<Self>) {
-        let Some((library, snapshot)) =
-            self.query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources, cx)
+        let Some((library, snapshot)) = self
+            .link
+            .query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources, cx)
         else {
             return;
         };
@@ -109,8 +105,9 @@ impl LibrarySessionController {
     }
 
     pub(super) fn show_library_skills(&self, cx: &mut Context<Self>) {
-        let Some((library, snapshot)) =
-            self.query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills, cx)
+        let Some((library, snapshot)) = self
+            .link
+            .query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills, cx)
         else {
             return;
         };
@@ -127,16 +124,6 @@ impl LibrarySessionController {
             self.sources
                 .update(cx, |sources, cx| sources.show_skills(skills, cx));
         }
-    }
-
-    pub(super) fn query_snapshot<T: desktop_app::library_queries::CachedQuery>(
-        &self,
-        key: &LibraryQueryKey,
-        cx: &App,
-    ) -> Option<(LibraryId, QuerySnapshot<Arc<T>>)> {
-        let library = self.library_id(cx)?;
-        let snapshot = self.request_handle(cx)?.snapshot::<T>(key)?;
-        Some((library, snapshot))
     }
 
     pub(crate) fn check_sources(&self, only: Option<UpstreamSourceId>, cx: &mut Context<Self>) {
@@ -185,14 +172,6 @@ impl LibrarySessionController {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn collect_git_cache(&self, cx: &Context<Self>) {
-        if let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) {
-            cx.global::<ApplicationSupervisor>()
-                .handle()
-                .collect_git_cache(&library, git, cx);
-        }
     }
 
     pub(crate) fn confirm_stop_updates(
@@ -898,7 +877,7 @@ impl LibrarySessionController {
         // A request installs where it was filed (user scope); the preview names that scope.
         let project_id = request
             .is_none()
-            .then(|| self.install_project_id(cx))
+            .then(|| self.install.read(cx).install_project_id(cx))
             .flatten();
         let read = cx.global::<ApplicationSupervisor>().handle().preview_git(
             &library,
@@ -939,7 +918,7 @@ impl LibrarySessionController {
                 {
                     // Cancelled while the files came (Escape, or a switch to another Library):
                     // the sheet open now, if any, is getting other files, and this fetch goes.
-                    this.collect_git_cache(cx);
+                    this.link.collect_git_cache(cx);
                     return;
                 }
                 let failed = match result {
@@ -952,6 +931,7 @@ impl LibrarySessionController {
                             this.close_sheet(Sheet::AddFromGit, cx);
                             // Tried again, `owner/repo@skill` reads the folder it resolved to.
                             let retry = super::one_click::git_retry(
+                                this.install.downgrade(),
                                 &preview
                                     .kind
                                     .proposed()
@@ -959,17 +939,19 @@ impl LibrarySessionController {
                                 request.as_ref(),
                                 authority,
                             );
-                            this.install_git(
-                                &super::one_click::GitInstall {
-                                    git: preview,
-                                    request,
-                                    plugin: None,
-                                },
-                                Some(retry),
-                                super::one_click::nothing_after(),
-                                window,
-                                cx,
-                            );
+                            this.install.update(cx, |flow, cx| {
+                                flow.install_git(
+                                    &super::one_click::GitInstall {
+                                        git: preview,
+                                        request,
+                                        plugin: None,
+                                    },
+                                    Some(retry),
+                                    super::one_click::nothing_after(),
+                                    window,
+                                    cx,
+                                );
+                            });
                             return;
                         }
                         Err(refusal) => runtime::sources::SourceError::Library(
@@ -993,7 +975,7 @@ impl LibrarySessionController {
                 if let Some(sheet) = this.add_from_git.existing() {
                     sheet.update(cx, |sheet, cx| sheet.failed(&token, &failed, cx));
                 }
-                this.collect_git_cache(cx);
+                this.link.collect_git_cache(cx);
             });
         });
     }
@@ -1017,7 +999,7 @@ impl LibrarySessionController {
                     .existing()
                     .is_some_and(|sheet| sheet.read(cx).is_current(&token))
                 {
-                    this.collect_git_cache(cx);
+                    this.link.collect_git_cache(cx);
                     return;
                 }
                 match result {
@@ -1034,7 +1016,7 @@ impl LibrarySessionController {
                         if let Some(sheet) = this.add_from_git.existing() {
                             sheet.update(cx, |sheet, cx| sheet.failed(&token, &error, cx));
                         }
-                        this.collect_git_cache(cx);
+                        this.link.collect_git_cache(cx);
                     }
                 }
             });
@@ -1068,23 +1050,7 @@ impl LibrarySessionController {
         sheet.update(cx, AddFromGitSheet::close);
         self.add_from_git_view = None;
         self.close_sheet(Sheet::AddFromGit, cx);
-        self.dismiss_proposal(id, cx);
-    }
-
-    pub(crate) fn dismiss_proposal(&self, id: String, cx: &Context<Self>) {
-        let Some(handle) = self.request_handle(cx) else {
-            return;
-        };
-        let Some(receiver) = handle.mutate_context(ContextMutation::DismissProposal { id }) else {
-            return;
-        };
-        cx.spawn(async move |_, _| {
-            if let Err(error) = receiver.recv().await {
-                tracing::warn!(%error, "could not decline a request");
-            }
-            handle.proposals_changed();
-        })
-        .detach();
+        self.link.dismiss_proposal(id, cx);
     }
 
     // Change source folder

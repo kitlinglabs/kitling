@@ -748,7 +748,11 @@ impl KitlingDesktop {
             ))
             .on_action(Self::on_library::<crate::actions::OpenSharedSkill>(
                 cx,
-                |library, action, window, cx| library.open_archive_sheet(&action.0, window, cx),
+                |library, action, window, cx| {
+                    library.install().clone().update(cx, |flow, cx| {
+                        flow.open_archive_sheet(&action.0, window, cx);
+                    });
+                },
             ))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::start_new_library))
@@ -761,11 +765,21 @@ impl KitlingDesktop {
             ))
             .on_action(Self::on_library::<OfferTeamPlugins>(
                 cx,
-                |library, _, window, cx| library.offer_team_plugins(window, cx),
+                |library, _, window, cx| {
+                    library
+                        .install()
+                        .clone()
+                        .update(cx, |flow, cx| flow.offer_team_plugins(window, cx));
+                },
             ))
             .on_action(Self::on_library::<DismissTeamPlugins>(
                 cx,
-                |library, _, _, cx| library.dismiss_team_plugins(cx),
+                |library, _, _, cx| {
+                    library
+                        .install()
+                        .clone()
+                        .update(cx, super::super::routes::library::library_session_controller::installs::InstallFlow::dismiss_team_plugins);
+                },
             ))
             .on_action(Self::on_library::<RemoveSelectedProject>(
                 cx,

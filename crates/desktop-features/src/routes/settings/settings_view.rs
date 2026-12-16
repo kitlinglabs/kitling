@@ -424,7 +424,12 @@ impl SettingsView {
             HarnessesView::new(
                 &library,
                 settings_route.clone(),
-                library.read(cx).harness_plugins().clone(),
+                library
+                    .read(cx)
+                    .install()
+                    .read(cx)
+                    .harness_plugins()
+                    .clone(),
                 catalog,
                 cx,
             )

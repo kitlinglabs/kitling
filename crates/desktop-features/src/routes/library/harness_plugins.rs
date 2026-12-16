@@ -5,7 +5,7 @@
 //! any install's are.
 
 use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
-use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::library::library_session_controller::installs::InstallFlow;
 use crate::routes::library::library_session_controller::one_click::{
     Replaced, UNDO_REPLACE, UndoReplace, replaced_words, say_undo_refused, undo_words,
 };
@@ -287,7 +287,7 @@ impl PluginPickerView {
 
     pub(crate) fn add(
         picker: &Entity<PluginPicker>,
-        controller: &WeakEntity<LibrarySessionController>,
+        controller: &WeakEntity<InstallFlow>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -378,14 +378,14 @@ impl Render for PluginPickerView {
 
 pub(crate) struct PluginPickerFooter {
     picker: Entity<PluginPicker>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<InstallFlow>,
     _picker_changed: Subscription,
 }
 
 impl PluginPickerFooter {
     pub(crate) fn new(
         picker: Entity<PluginPicker>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<InstallFlow>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -495,15 +495,12 @@ impl Render for QueueSummaryView {
 
 pub(crate) struct QueueSummaryFooter {
     summary: QueueSummary,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<InstallFlow>,
     undo: UndoReplace,
 }
 
 impl QueueSummaryFooter {
-    pub(crate) const fn new(
-        summary: QueueSummary,
-        controller: WeakEntity<LibrarySessionController>,
-    ) -> Self {
+    pub(crate) const fn new(summary: QueueSummary, controller: WeakEntity<InstallFlow>) -> Self {
         Self {
             summary,
             controller,
@@ -513,7 +510,7 @@ impl QueueSummaryFooter {
 
     fn undo_replace(
         footer: &WeakEntity<Self>,
-        controller: &WeakEntity<LibrarySessionController>,
+        controller: &WeakEntity<InstallFlow>,
         window: &mut Window,
         cx: &mut App,
     ) {

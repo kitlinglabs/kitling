@@ -90,13 +90,17 @@ fn ready_install(
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_install_sheet(folder.path(), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
         });
     });
     settle_library(cx);
     assert!(
         view.read_with(cx, |view, cx| view
             .library
+            .read(cx)
+            .install()
             .read(cx)
             .install_sheet
             .existing()
@@ -112,10 +116,18 @@ fn confirm_install(
     cx: &mut gpui::App,
 ) {
     view.library.update(cx, |library, cx| {
-        library.confirm_sheet(window, cx);
+        library
+            .install()
+            .clone()
+            .update(cx, |flow, cx| flow.confirm_sheet(window, cx));
         assert!(
             matches!(
-                library.install_sheet.entity(cx).read(cx).phase(),
+                library
+                    .install()
+                    .clone()
+                    .update(cx, |flow, cx| flow.install_sheet.entity(cx))
+                    .read(cx)
+                    .phase(),
                 super::super::super::install_sheet::InstallPhase::Busy(_)
             ),
             "the decision was not submitted"
@@ -129,6 +141,8 @@ fn sheet_phase_is_busy(
 ) -> bool {
     view.read_with(cx, |view, cx| {
         view.library
+            .read(cx)
+            .install()
             .read(cx)
             .install_sheet
             .existing()
@@ -174,6 +188,8 @@ fn an_install_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestAppCon
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
+            .install()
+            .read(cx)
             .install_sheet
             .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
@@ -209,6 +225,8 @@ fn an_install_refused_after_a_reopen_reads_the_files_again(cx: &mut gpui::TestAp
         view.read_with(cx, |view, cx| view
             .library
             .read(cx)
+            .install()
+            .read(cx)
             .install_sheet
             .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
@@ -234,6 +252,8 @@ fn an_install_answered_after_a_switch_does_not_reach_the_new_library(
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
+            .install()
+            .read(cx)
             .install_sheet
             .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
@@ -252,6 +272,8 @@ fn sheet_shown(
     view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
+            .install()
+            .read(cx)
             .install_sheet
             .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())
@@ -263,8 +285,12 @@ fn press_confirm(
     cx: &mut gpui::VisualTestContext,
 ) {
     view.update_in(cx, |view, window, cx| {
-        view.library
-            .update(cx, |library, cx| library.confirm_sheet(window, cx));
+        view.library.update(cx, |library, cx| {
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.confirm_sheet(window, cx));
+        });
     });
     crate::test_harness::settle_library(cx);
 }
@@ -317,8 +343,15 @@ fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_library(cx, &library);
     let read = view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_install_sheet(folder.path(), window, cx);
-            library.install_sheet.entity(cx).read(cx).read_token()
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.install_sheet.entity(cx))
+                .read(cx)
+                .read_token()
         })
     });
     view.update_in(cx, |view, window, cx| {
@@ -344,12 +377,19 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
     let twin = library.twin().unwrap_or_else(|error| panic!("{error}"));
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_install_sheet(folder.path(), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
         });
         view.switch_to_library(twin.path(), window, cx);
         let source = SheetSource::Folder(folder.path().to_string_lossy().into_owned());
         view.library
-            .update(cx, |library, cx| library.install_sheet.entity(cx))
+            .update(cx, |library, cx| {
+                library
+                    .install()
+                    .clone()
+                    .update(cx, |flow, cx| flow.install_sheet.entity(cx))
+            })
             .update(cx, |sheet, cx| sheet.begin_loading(source, None, cx));
     });
     settle_library(cx);
@@ -357,6 +397,8 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
     assert!(
         view.read_with(cx, |view, cx| view
             .library
+            .read(cx)
+            .install()
             .read(cx)
             .install_sheet
             .existing()
@@ -384,18 +426,30 @@ fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::
     let source = SheetSource::Folder(cache.path().join("missing").display().to_string());
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_sheet(&source, None, window, cx);
-            library.dismiss_install(window, cx);
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.open_sheet(&source, None, window, cx));
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.dismiss_install(window, cx));
             // The sheet open again on the same source, its own read not yet asked.
-            library.install_sheet.entity(cx).update(cx, |sheet, cx| {
-                sheet.begin_loading(source.clone(), None, cx);
-            });
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.install_sheet.entity(cx))
+                .update(cx, |sheet, cx| {
+                    sheet.begin_loading(source.clone(), None, cx);
+                });
         });
     });
     settle_library(cx);
 
     let phase = view.read_with(cx, |view, cx| {
         view.library
+            .read(cx)
+            .install()
             .read(cx)
             .install_sheet
             .existing()
@@ -462,7 +516,9 @@ fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppCo
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_install_sheet(folder.path(), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
             library.open_library(window, cx);
         });
     });
@@ -471,6 +527,8 @@ fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppCo
     assert!(
         view.read_with(cx, |view, cx| view
             .library
+            .read(cx)
+            .install()
             .read(cx)
             .install_sheet
             .existing()
@@ -491,17 +549,23 @@ fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestApp
         confirm_install(view, window, cx);
         view.switch_to_library(other.path(), window, cx);
         view.library.update(cx, |library, cx| {
-            library.install_sheet.entity(cx).update(cx, |sheet, cx| {
-                sheet.show(SheetSubject::Install(Box::new(preview())), cx);
-                sheet.set_answer(
-                    question(ApprovalKind::Permissions),
-                    InstallAnswer::Allow,
-                    cx,
-                );
-                assert!(sheet.begin_confirm(cx).is_some());
-            });
             library
-                .open_install_dialog(window, cx)
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.install_sheet.entity(cx))
+                .update(cx, |sheet, cx| {
+                    sheet.show(SheetSubject::Install(Box::new(preview())), cx);
+                    sheet.set_answer(
+                        question(ApprovalKind::Permissions),
+                        InstallAnswer::Allow,
+                        cx,
+                    );
+                    assert!(sheet.begin_confirm(cx).is_some());
+                });
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.open_install_dialog(window, cx))
                 .unwrap_or_else(|error| panic!("open the install sheet: {error}"));
         });
     });
@@ -525,6 +589,8 @@ fn previewed_project(
     view.read_with(cx, |view, cx| {
         match view
             .library
+            .read(cx)
+            .install()
             .read(cx)
             .install_sheet
             .existing()
@@ -594,7 +660,9 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |view, window, cx| {
         view.show_skills(&crate::actions::ShowSkills, window, cx);
         view.library.update(cx, |library, cx| {
-            library.open_install_sheet(folder.path(), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
         });
     });
     settle_library(cx);
@@ -606,7 +674,9 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
 
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.choose_install_place(InstallPlace::Project(project_id.clone()), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.choose_install_place(InstallPlace::Project(project_id.clone()), window, cx);
+            });
         });
     });
     settle_library(cx);
@@ -614,7 +684,9 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
 
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.choose_install_place(InstallPlace::AllProjects, window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.choose_install_place(InstallPlace::AllProjects, window, cx);
+            });
         });
     });
     settle_library(cx);
@@ -669,16 +741,55 @@ fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppC
     let before = notices(cx);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.submit_target_choice(
-                engine::mutations::LibraryMutation::SyncCopies {
-                    resource_id: desktop_app::test_id("resource-1"),
-                    target_ids: vec!["codex:user:user".into()],
-                },
-                window,
-                cx,
-            );
+            library.install().clone().update(cx, |flow, cx| {
+                flow.submit_target_choice(
+                    engine::mutations::LibraryMutation::SyncCopies {
+                        resource_id: desktop_app::test_id("resource-1"),
+                        target_ids: vec!["codex:user:user".into()],
+                    },
+                    window,
+                    cx,
+                );
+            });
         });
     });
     settle_library(cx);
     assert_eq!(notices(cx), before + 1, "the refusal is shown");
+}
+
+/// A zip that launched the app before its Library attached waits for it, then opens once: the
+/// first zip waiting is the one the Install sheet reads, and nothing is left waiting.
+#[gpui::test]
+fn a_launched_archive_opens_once_the_library_attaches(cx: &mut gpui::TestAppContext) {
+    use super::super::super::install_sheet::SheetSource;
+    use crate::test_harness::{TempLibrary, open_library_unsettled, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library_unsettled(cx, library.path(), |_| {});
+    let controller = view.read_with(cx, |view, _| view.library.clone());
+    let install = controller.read_with(cx, |controller, _| controller.install().clone());
+    let first = library.path().join("First.zip");
+    cx.update(|window, cx| {
+        install.update(cx, |flow, cx| {
+            assert!(
+                flow.link.session().read(cx).subscription().is_none(),
+                "the Library has not attached yet"
+            );
+            flow.open_archive_sheet(&first, window, cx);
+            flow.open_archive_sheet(&library.path().join("Second.zip"), window, cx);
+        });
+    });
+    settle_library(cx);
+    install.read_with(cx, |flow, cx| {
+        assert!(flow.waiting_archive.is_none(), "nothing is left waiting");
+        let sheet = flow
+            .install_sheet
+            .existing()
+            .unwrap_or_else(|| panic!("the Install sheet opened"));
+        assert_eq!(
+            sheet.read(cx).source(),
+            Some(SheetSource::Archive {
+                path: first.to_string_lossy().into_owned(),
+            })
+        );
+    });
 }

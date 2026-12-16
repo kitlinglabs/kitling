@@ -44,9 +44,10 @@ pub(crate) struct AddFromGitView {
     _url_changed: Subscription,
 }
 
-pub(crate) fn on_controller(
-    controller: &WeakEntity<LibrarySessionController>,
-    choice: fn(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>),
+/// A click handler that runs `choice` on `controller`, the flow that owns the sheet.
+pub(crate) fn on_controller<T: 'static>(
+    controller: &WeakEntity<T>,
+    choice: fn(&mut T, &mut Window, &mut Context<T>),
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let controller = controller.clone();
     move |_, window, cx| {
