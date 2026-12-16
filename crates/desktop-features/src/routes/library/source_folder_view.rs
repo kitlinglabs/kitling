@@ -4,7 +4,7 @@
 //! Retry; and Cancel and Use folder (↩). The list takes focus when it
 //! arrives.
 
-use super::library_session_controller::LibrarySessionController;
+use super::library_session_controller::sources::DiscoverFlow;
 use super::source_folder::{
     COULDNT_LIST, FolderPhase, NO_OTHER_FOLDERS, SourceFolderSheet, USE_FOLDER, folder_label,
 };
@@ -29,7 +29,7 @@ pub(crate) struct FolderList {
     folders: Vec<Option<UpstreamPath>>,
     selected: Option<usize>,
     sheet: WeakEntity<SourceFolderSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<DiscoverFlow>,
 }
 
 impl ListDelegate for FolderList {
@@ -89,7 +89,7 @@ impl ListDelegate for FolderList {
 
 pub(crate) struct SourceFolderView {
     sheet: Entity<SourceFolderSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<DiscoverFlow>,
     focus: FocusHandle,
     list: Option<Entity<ListState<FolderList>>>,
     _observe: Subscription,
@@ -98,7 +98,7 @@ pub(crate) struct SourceFolderView {
 impl SourceFolderView {
     pub(crate) fn new(
         sheet: Entity<SourceFolderSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<DiscoverFlow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -212,14 +212,14 @@ impl Render for SourceFolderView {
 
 pub(crate) struct SourceFolderFooter {
     sheet: Entity<SourceFolderSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<DiscoverFlow>,
     _observe: Subscription,
 }
 
 impl SourceFolderFooter {
     pub(crate) fn new(
         sheet: Entity<SourceFolderSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<DiscoverFlow>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&sheet, |_, _, cx| cx.notify());

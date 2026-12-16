@@ -457,7 +457,10 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
             library.dismiss_project_trust(window, cx);
-            library.open_add_from_git(window, cx);
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
         });
     });
     settle_library(cx);
@@ -470,6 +473,8 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
+            .discover()
+            .read(cx)
             .add_from_git
             .existing()
             .is_some_and(|sheet| sheet.read(cx).is_shown())),
@@ -479,6 +484,8 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
         view.read_with(cx, |view, cx| view
             .library
             .read(cx)
+            .discover()
+            .read(cx)
             .add_from_git_view
             .is_none()),
         "Add from Git kept its fields"
@@ -487,16 +494,18 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
 
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_change_source_folder(
-                SourceTarget {
-                    resource_id: desktop_app::test_id("resource"),
-                    source_id: desktop_app::test_id("source"),
-                    folder: None,
-                    name: "notes".into(),
-                },
-                window,
-                cx,
-            );
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.open_change_source_folder(
+                    SourceTarget {
+                        resource_id: desktop_app::test_id("resource"),
+                        source_id: desktop_app::test_id("source"),
+                        folder: None,
+                        name: "notes".into(),
+                    },
+                    window,
+                    cx,
+                );
+            });
         });
     });
     settle_library(cx);
@@ -508,6 +517,8 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
     assert!(
         !view.read_with(cx, |view, cx| view
             .library
+            .read(cx)
+            .discover()
             .read(cx)
             .source_folder
             .existing()

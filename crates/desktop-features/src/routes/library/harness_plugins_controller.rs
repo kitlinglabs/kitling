@@ -739,7 +739,7 @@ impl InstallFlow {
             return;
         };
         let started = self.link.session().read(cx).begin_operation();
-        let read = super::LibrarySessionController::read_marketplace(
+        let read = super::sources::DiscoverFlow::read_marketplace(
             git,
             source,
             super::discover::DISCOVERED_FETCH,

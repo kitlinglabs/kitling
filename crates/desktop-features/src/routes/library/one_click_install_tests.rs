@@ -1069,14 +1069,16 @@ mod asking {
             let ends = std::rc::Rc::clone(&heard);
             view.update_in(cx, |view, window, cx| {
                 view.library.update(cx, |library, cx| {
-                    library.install_setup_repository(
-                        git,
-                        &source,
-                        desktop_app::supervisor::sources::FetchAuthority::User,
-                        Box::new(move |end, _| *ends.borrow_mut() = Some(end)),
-                        window,
-                        cx,
-                    );
+                    library.discover().clone().update(cx, |flow, cx| {
+                        flow.install_setup_repository(
+                            git,
+                            &source,
+                            desktop_app::supervisor::sources::FetchAuthority::User,
+                            Box::new(move |end, _| *ends.borrow_mut() = Some(end)),
+                            window,
+                            cx,
+                        );
+                    });
                 });
             });
             settle_library(cx);
@@ -1144,14 +1146,16 @@ mod asking {
             let ends = std::rc::Rc::clone(&heard);
             view.update_in(cx, |view, window, cx| {
                 view.library.update(cx, |library, cx| {
-                    library.install_setup_repository(
-                        git,
-                        &source,
-                        desktop_app::supervisor::sources::FetchAuthority::User,
-                        Box::new(move |end, _| *ends.borrow_mut() = Some(end)),
-                        window,
-                        cx,
-                    );
+                    library.discover().clone().update(cx, |flow, cx| {
+                        flow.install_setup_repository(
+                            git,
+                            &source,
+                            desktop_app::supervisor::sources::FetchAuthority::User,
+                            Box::new(move |end, _| *ends.borrow_mut() = Some(end)),
+                            window,
+                            cx,
+                        );
+                    });
                 });
             });
             settle_library(cx);

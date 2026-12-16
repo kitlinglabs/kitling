@@ -2,7 +2,7 @@
 //! whether the marketplace shown is followed and which of its plugins are new, records them as
 //! seen, and follows or unfollows it. Nothing is installed.
 
-use super::LibrarySessionController;
+use super::sources::DiscoverFlow;
 use crate::routes::discover::discover_picks::{DiscoverPicks, MarketplaceFollow};
 use desktop_app::supervisor::ApplicationSupervisor;
 use engine::marketplace_follow::{MarketplaceFollowWrite, marketplace_key};
@@ -12,13 +12,13 @@ use std::collections::BTreeSet;
 
 pub(crate) const COULDNT_FOLLOW: &str = "Couldn't change following. Try again.";
 
-impl LibrarySessionController {
+impl DiscoverFlow {
     pub(crate) fn read_marketplace_follow(&self, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return;
         };
         let Some(marketplace) = self
-            .discover_picks()
+            .discover_picks
             .update(cx, |picks, _| picks.begin_follow_read())
         else {
             return;
@@ -28,7 +28,7 @@ impl LibrarySessionController {
         };
         let read = supervisor.handle().followed_marketplaces(&library, cx);
         let kinds: Vec<_> = self
-            .sources()
+            .sources
             .read(cx)
             .statuses()
             .iter()
@@ -37,7 +37,7 @@ impl LibrarySessionController {
         cx.spawn(async move |this, cx| {
             let followed = read.await;
             let _ = this.update(cx, |this, cx| {
-                let picks = this.discover_picks().clone();
+                let picks = this.discover_picks.clone();
                 let Ok(followed) = followed else {
                     picks.update(cx, DiscoverPicks::forget_follow);
                     return;
@@ -82,10 +82,10 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn toggle_marketplace_follow(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return;
         };
-        let picks = self.discover_picks().clone();
+        let picks = self.discover_picks.clone();
         let (Some(marketplace), Some(follow)) = (
             picks.read(cx).marketplace().cloned(),
             picks.read(cx).follow().cloned(),
@@ -148,13 +148,13 @@ impl LibrarySessionController {
         cx: &mut Context<Self>,
     ) {
         self.record_follow(MarketplaceFollowWrite::Unfollow { catalog }, cx);
-        self.discover_picks()
+        self.discover_picks
             .clone()
             .update(cx, |picks, cx| picks.follow_saving(Some(false), cx));
     }
 
     fn record_follow(&self, write: MarketplaceFollowWrite, cx: &Context<Self>) {
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return;
         };
         let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {

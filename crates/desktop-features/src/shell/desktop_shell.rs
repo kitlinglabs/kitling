@@ -799,27 +799,41 @@ impl KitlingDesktop {
                 DiscoverViewEvent::Install(entry) => {
                     let entry = (**entry).clone();
                     this.library.update(cx, |library, cx| {
-                        library.open_pick_install(entry, window, cx);
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.open_pick_install(entry, window, cx));
                     });
                 }
                 DiscoverViewEvent::Refresh => {
-                    this.library
-                        .update(cx, |library, cx| library.refresh_picks(cx));
+                    this.library.update(cx, |library, cx| {
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.refresh_picks(cx));
+                    });
                 }
                 DiscoverViewEvent::ReadInstructions(key, entry) => {
                     this.library.update(cx, |library, cx| {
-                        library.read_instructions(key.clone(), std::sync::Arc::clone(entry), cx);
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.read_instructions(key.clone(), std::sync::Arc::clone(entry), cx);
+                        });
                     });
                 }
                 DiscoverViewEvent::InstallPlugin(plugin) => {
                     let plugin = (**plugin).clone();
                     this.library.update(cx, |library, cx| {
-                        library.open_plugin_install(plugin, window, cx);
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.open_plugin_install(plugin, window, cx));
                     });
                 }
                 DiscoverViewEvent::InstallRepository(install) => {
                     this.library.update(cx, |library, cx| {
-                        library.install_discovered_repository(install, window, cx);
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.install_discovered_repository(install, window, cx);
+                        });
                     });
                 }
                 DiscoverViewEvent::OpenMarketplace(marketplace, flags) => {
@@ -833,23 +847,28 @@ impl KitlingDesktop {
                 }
                 DiscoverViewEvent::ToggleFollow => {
                     this.library.update(cx, |library, cx| {
-                        library.toggle_marketplace_follow(window, cx);
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.toggle_marketplace_follow(window, cx));
                     });
                 }
                 DiscoverViewEvent::RemoveMarketplace(catalog) => {
                     let catalog = (**catalog).clone();
                     let resource_route = this.resource_route.clone();
                     this.library.update(cx, |library, cx| {
-                        library.confirm_remove_marketplace(
-                            catalog,
-                            move |members, window, cx| {
-                                resource_route.update(cx, |route, cx| {
-                                    route.request_source_deletion(members, window, cx);
-                                });
-                            },
-                            window,
-                            cx,
-                        );
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.confirm_remove_marketplace(
+                                catalog,
+                                move |members, window, cx| {
+                                    resource_route.update(cx, |route, cx| {
+                                        route.request_source_deletion(members, window, cx);
+                                    });
+                                },
+                                window,
+                                cx,
+                            );
+                        });
                     });
                 }
                 DiscoverViewEvent::OpenInLibrary(resource_id) => {
@@ -857,7 +876,9 @@ impl KitlingDesktop {
                 }
                 DiscoverViewEvent::AddFromGit(install) => {
                     this.library.update(cx, |library, cx| {
-                        library.open_add_from_git_at(install, window, cx);
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.open_add_from_git_at(install, window, cx);
+                        });
                     });
                 }
             }),

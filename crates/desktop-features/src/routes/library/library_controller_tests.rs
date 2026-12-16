@@ -77,8 +77,13 @@ fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContex
         let publish = controller.read(cx).publish().clone();
         publish.update(cx, |publish, cx| publish.open_share(skill, window, cx));
         controller.update(cx, |library, cx| {
-            library.open_add_from_git(window, cx);
-            library.open_change_source_folder(target, window, cx);
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.open_change_source_folder(target, window, cx);
+            });
         });
         gpui_component::Root::new(cx.new(|_| Blank), window, cx)
     });
@@ -92,6 +97,8 @@ fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContex
         );
         assert_eq!(
             library
+                .discover()
+                .read(cx)
                 .add_from_git
                 .existing()
                 .map(|sheet| sheet.read(cx).is_shown()),
@@ -99,11 +106,13 @@ fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContex
             "Add from git"
         );
         assert!(
-            library.add_from_git_view.is_none(),
+            library.discover().read(cx).add_from_git_view.is_none(),
             "Add from git kept its fields"
         );
         assert_eq!(
             library
+                .discover()
+                .read(cx)
                 .source_folder
                 .existing()
                 .map(|sheet| sheet.read(cx).phase()),

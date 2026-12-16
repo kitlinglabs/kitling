@@ -815,11 +815,11 @@ impl KitlingDesktop {
             }))
             .on_action(Self::on_library::<AddFromGit>(
                 cx,
-                |library, _, window, cx| library.open_add_from_git(window, cx),
+                |library, _, window, cx| library.discover().clone().update(cx, |flow, cx| flow.open_add_from_git(window, cx)),
             ))
             .on_action(Self::on_library::<CheckSourcesForUpdates>(
                 cx,
-                |library, _, _, cx| library.check_sources(None, cx),
+                |library, _, _, cx| library.discover().clone().update(cx, |flow, cx| flow.check_sources(None, cx)),
             ))
             .on_action(cx.listener(|this, _: &ImportResource, window, cx| {
                 this.resource_editor(window, cx).update(cx, |_, cx| {

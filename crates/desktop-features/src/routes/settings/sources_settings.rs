@@ -23,6 +23,7 @@ use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_projection::kind_index;
 use crate::routes::library::library_route::SourceFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::library::library_session_controller::sources::DiscoverFlow;
 use crate::routes::library::source_presenters::{
     CHECK_NOW, OPENING_MARKETPLACE, PAUSE_UPDATES, RESUME_UPDATES, SourceAction, SourceLine,
     checked_ago, list_name, source_line,
@@ -440,13 +441,17 @@ impl SourcesSettingsView {
             let remove_id = source_id.clone();
             let resource_route = resource_route.clone();
             menu.item(view_item(&library, check_now, move |library, _, cx| {
-                library.check_sources(Some(check_id.clone()), cx);
+                library.discover().clone().update(cx, |flow, cx| {
+                    flow.check_sources(Some(check_id.clone()), cx);
+                });
             }))
             .item(view_item(
                 &library,
                 pause_or_resume,
                 move |library, _, cx| {
-                    library.set_source_paused(pause_id.clone(), !paused, cx);
+                    library.discover().clone().update(cx, |flow, cx| {
+                        flow.set_source_paused(pause_id.clone(), !paused, cx);
+                    });
                 },
             ))
             .item(view_item(
@@ -454,16 +459,18 @@ impl SourcesSettingsView {
                 remove_label,
                 move |library, window, cx| {
                     let resource_route = resource_route.clone();
-                    library.confirm_remove_source(
-                        &remove_id,
-                        move |members, window, cx| {
-                            let _ = resource_route.update(cx, |route, cx| {
-                                route.request_source_deletion(members, window, cx);
-                            });
-                        },
-                        window,
-                        cx,
-                    );
+                    library.discover().clone().update(cx, |flow, cx| {
+                        flow.confirm_remove_source(
+                            &remove_id,
+                            move |members, window, cx| {
+                                let _ = resource_route.update(cx, |route, cx| {
+                                    route.request_source_deletion(members, window, cx);
+                                });
+                            },
+                            window,
+                            cx,
+                        );
+                    });
                 },
             ))
         })
@@ -488,9 +495,13 @@ impl SourcesSettingsView {
             .on_click(move |_, window, cx| {
                 library.update(cx, |library, cx| match fix {
                     SourceAction::OpenMarketplace => {
-                        library.open_source_marketplace(&source_id, window, cx);
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.open_source_marketplace(&source_id, window, cx);
+                        });
                     }
-                    _ => library.check_sources(Some(source_id.clone()), cx),
+                    _ => library.discover().clone().update(cx, |flow, cx| {
+                        flow.check_sources(Some(source_id.clone()), cx);
+                    }),
                 });
             })
     }
@@ -513,9 +524,15 @@ impl SourcesSettingsView {
                 .on_click(move |_, _, cx| {
                     library.update(cx, |library, cx| {
                         if action == SourceAction::AddNewMembers {
-                            library.add_new_members(&source_id, cx);
+                            library
+                                .discover()
+                                .clone()
+                                .update(cx, |flow, cx| flow.add_new_members(&source_id, cx));
                         } else {
-                            library.skip_new_members(&source_id, cx);
+                            library
+                                .discover()
+                                .clone()
+                                .update(cx, |flow, cx| flow.skip_new_members(&source_id, cx));
                         }
                     });
                 })
@@ -790,7 +807,11 @@ impl SourcesSettingsView {
             COULDNT_READ,
             "sources-retry",
             move |_, _, cx| {
-                library.update(cx, LibrarySessionController::retry_sources);
+                library
+                    .read(cx)
+                    .discover()
+                    .clone()
+                    .update(cx, DiscoverFlow::retry_sources);
             },
         )
         .into_any_element()
@@ -803,7 +824,11 @@ impl SourcesSettingsView {
             COULDNT_READ,
             "sources-retry",
             move |_, _, cx| {
-                library.update(cx, LibrarySessionController::retry_sources);
+                library
+                    .read(cx)
+                    .discover()
+                    .clone()
+                    .update(cx, DiscoverFlow::retry_sources);
             },
         )
         .into_any_element()
@@ -816,7 +841,12 @@ impl SourcesSettingsView {
             COULDNT_CHECK,
             "sources-check-retry",
             move |_, _, cx| {
-                library.update(cx, |library, cx| library.check_sources(None, cx));
+                library.update(cx, |library, cx| {
+                    library
+                        .discover()
+                        .clone()
+                        .update(cx, |flow, cx| flow.check_sources(None, cx));
+                });
             },
         )
         .into_any_element()

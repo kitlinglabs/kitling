@@ -270,7 +270,9 @@ impl SetupSourcesView {
         let origin = row.origin;
         let identity = row.identity();
         let read = self.library.update(cx, |library, cx| {
-            library.read_setup_source(source.clone(), authority(origin), cx)
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.read_setup_source(source.clone(), authority(origin), cx)
+            })
         });
         cx.notify();
         let task = cx.spawn_in(window, {
@@ -340,7 +342,16 @@ impl SetupSourcesView {
         row.state = SourceState::Installing(Adding::Items(count));
         let done = Self::on_installed(&identity, before, cx);
         self.library.update(cx, |library, cx| {
-            library.install_setup_repository(preview, &source, authority(origin), done, window, cx);
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.install_setup_repository(
+                    preview,
+                    &source,
+                    authority(origin),
+                    done,
+                    window,
+                    cx,
+                );
+            });
         });
         cx.notify();
     }
@@ -478,7 +489,9 @@ impl SetupSourcesView {
         let identity = row.identity();
         let done = Self::on_installed(&identity, before, cx);
         self.library.update(cx, |library, cx| {
-            library.install_setup_plugins(&marketplace, chosen, done, window, cx);
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.install_setup_plugins(&marketplace, chosen, done, window, cx);
+            });
         });
         cx.notify();
     }

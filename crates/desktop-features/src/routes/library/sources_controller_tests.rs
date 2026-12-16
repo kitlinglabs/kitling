@@ -12,12 +12,18 @@ fn add_from_gits_fields_have_the_caret_in_the_sheet(cx: &mut gpui::TestAppContex
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
-        view.library
-            .update(cx, |library, cx| library.open_add_from_git(window, cx));
+        view.library.update(cx, |library, cx| {
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
+        });
     });
     settle_library(cx);
     let fields = view.read_with(cx, |view, cx| {
         view.library
+            .read(cx)
+            .discover()
             .read(cx)
             .add_from_git_view
             .clone()
@@ -66,8 +72,13 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
     });
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_add_from_git(window, cx);
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
             let fields = library
+                .discover()
+                .read(cx)
                 .add_from_git_view
                 .clone()
                 .unwrap_or_else(|| panic!("Add from Git did not open"));
@@ -75,19 +86,34 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
             fields.update(cx, |fields, cx| {
                 fields.set_url("https://kitling.invalid/acme/skills", window, cx);
             });
-            library.continue_add_from_git(window, cx);
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.continue_add_from_git(window, cx));
             assert!(
-                library.add_from_git.entity(cx).read(cx).is_fetching(),
+                library
+                    .discover()
+                    .clone()
+                    .update(cx, |flow, cx| flow.add_from_git.entity(cx))
+                    .read(cx)
+                    .is_fetching(),
                 "no fetch"
             );
         });
         view.switch_to_library(other.path(), window, cx);
         view.library.update(cx, |library, cx| {
-            library.open_add_from_git(window, cx);
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
             // The new Library's own fetch, begun without reaching git.
-            let begun = library.add_from_git.entity(cx).update(cx, |sheet, cx| {
-                sheet.begin("https://github.com/acme/skills", "", "", cx)
-            });
+            let begun = library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.add_from_git.entity(cx))
+                .update(cx, |sheet, cx| {
+                    sheet.begin("https://github.com/acme/skills", "", "", cx)
+                });
             assert!(begun.is_some(), "the reopened sheet did not fetch");
         });
     });
@@ -96,6 +122,8 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
     let (fetching, error) = view.read_with(cx, |view, cx| {
         let sheet = view
             .library
+            .read(cx)
+            .discover()
             .read(cx)
             .add_from_git
             .existing()
@@ -161,8 +189,12 @@ fn a_quick_check_of_every_source_leaves_no_count_in_the_file_menu(cx: &mut gpui:
     use crate::shell::app_menu::source_checks_running;
     let check = |view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext| {
         view.update(cx, |view, cx| {
-            view.library
-                .update(cx, |library, cx| library.check_sources(None, cx));
+            view.library.update(cx, |library, cx| {
+                library
+                    .discover()
+                    .clone()
+                    .update(cx, |flow, cx| flow.check_sources(None, cx));
+            });
         });
     };
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -203,8 +235,12 @@ fn a_switch_closes_a_sheet_under_another_dialog_by_identity(cx: &mut gpui::TestA
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
-        view.library
-            .update(cx, |library, cx| library.open_add_from_git(window, cx));
+        view.library.update(cx, |library, cx| {
+            library
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
+        });
     });
     settle_library(cx);
     cx.update(|window, cx| {
@@ -245,6 +281,8 @@ fn folder_phase(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Folder
     view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
+            .discover()
+            .read(cx)
             .source_folder
             .existing()
             .map_or(FolderPhase::Closed, |sheet| sheet.read(cx).phase())
@@ -266,14 +304,17 @@ fn a_folder_list_answered_after_a_switch_does_not_fill_the_reopened_sheet(
     });
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_change_source_folder(folder_target("old-source"), window, cx);
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.open_change_source_folder(folder_target("old-source"), window, cx);
+            });
         });
         view.switch_to_library(other.path(), window, cx);
         // The new Library's sheet, loading another source, before its own read is asked.
         view.library.update(cx, |library, cx| {
             library
-                .source_folder
-                .entity(cx)
+                .discover()
+                .clone()
+                .update(cx, |flow, cx| flow.source_folder.entity(cx))
                 .update(cx, |sheet, cx| sheet.open(folder_target("new-source"), cx));
         });
     });
@@ -294,7 +335,9 @@ fn without_git_the_folder_list_fails_rather_than_loading(cx: &mut gpui::TestAppC
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_change_source_folder(folder_target("source"), window, cx);
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.open_change_source_folder(folder_target("source"), window, cx);
+            });
         });
     });
     settle_library(cx);

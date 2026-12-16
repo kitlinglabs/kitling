@@ -1,7 +1,8 @@
 use super::*;
 use crate::routes::discover::discover_picks::{PicksRefresh, ResultInstall};
+use crate::routes::library::library_session_controller::LibrarySessionController;
 use domain::catalog::CatalogKeys;
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use runtime::catalog::{CatalogConfig, CatalogTransport, FetchError, FetchLimits};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -63,7 +64,12 @@ fn a_build_with_no_keys_never_says_offline(cx: &mut TestAppContext) {
         },
     );
     let (controller, cx) = controller(cx);
-    controller.update(cx, |controller, cx| controller.show_discover(true, cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.show_discover(true, cx));
+    });
     cx.run_until_parked();
     assert_eq!(transport.0.load(Ordering::SeqCst), 0, "nothing was asked");
     let picks = controller.read_with(cx, |controller, _| controller.discover_picks().clone());
@@ -79,7 +85,12 @@ fn the_first_refresh_follows_automatic_checks(cx: &mut TestAppContext) {
     let fetches = || transport.0.load(Ordering::SeqCst);
     serve(cx, transport.clone());
     let (controller, cx) = controller(cx);
-    controller.update(cx, |controller, cx| controller.show_discover(false, cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.show_discover(false, cx));
+    });
     cx.run_until_parked();
     let picks = controller.read_with(cx, |controller, _| controller.discover_picks().clone());
     assert!(picks.read_with(cx, |picks, _| picks.loaded()));
@@ -89,12 +100,22 @@ fn the_first_refresh_follows_automatic_checks(cx: &mut TestAppContext) {
         "automatic checks off: no fetch on the first visit"
     );
 
-    controller.update(cx, |controller, cx| controller.refresh_picks(cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.refresh_picks(cx));
+    });
     cx.run_until_parked();
     assert_eq!(fetches(), 1, "the refresh control fetches");
 
     let automatic = cx.update(LibrarySessionController::unattached);
-    automatic.update(cx, |controller, cx| controller.show_discover(true, cx));
+    automatic.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.show_discover(true, cx));
+    });
     cx.run_until_parked();
     assert_eq!(fetches(), 2, "automatic checks on: the first visit fetches");
 }
@@ -103,10 +124,20 @@ fn the_first_refresh_follows_automatic_checks(cx: &mut TestAppContext) {
 fn a_pending_refresh_does_not_keep_the_picks_alive(cx: &mut TestAppContext) {
     serve(cx, Arc::new(Counting::default()));
     let (controller, cx) = controller(cx);
-    controller.update(cx, |controller, cx| controller.show_discover(true, cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.show_discover(true, cx));
+    });
     cx.run_until_parked();
     let picks = controller.read_with(cx, |controller, _| controller.discover_picks().downgrade());
-    controller.update(cx, |controller, cx| controller.refresh_picks(cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.refresh_picks(cx));
+    });
     drop(controller);
     cx.run_until_parked();
     assert!(
@@ -149,7 +180,9 @@ fn install_on_a_result_fetches_without_a_sheet_and_fails_inline(cx: &mut TestApp
     let first = install("acme");
     cx.update(|window, cx| {
         controller.update(cx, |controller, cx| {
-            controller.install_discovered_repository(&first, window, cx);
+            controller.discover().clone().update(cx, |flow, cx| {
+                flow.install_discovered_repository(&first, window, cx);
+            });
         });
     });
     assert!(
@@ -161,7 +194,7 @@ fn install_on_a_result_fetches_without_a_sheet_and_fails_inline(cx: &mut TestApp
     );
     let sheet = |cx: &mut VisualTestContext| {
         controller.read_with(cx, |controller, cx| {
-            controller.add_from_git_view.is_some() || controller.sheet_open(cx)
+            controller.discover().read(cx).add_from_git_view.is_some() || controller.sheet_open(cx)
         })
     };
     assert!(!sheet(cx), "no Add from Git sheet opens");
@@ -180,7 +213,9 @@ fn install_before_the_library_opens_says_try_again(cx: &mut TestAppContext) {
     let result = install("acme");
     cx.update(|window, cx| {
         controller.update(cx, |controller, cx| {
-            controller.install_discovered_repository(&result, window, cx);
+            controller.discover().clone().update(cx, |flow, cx| {
+                flow.install_discovered_repository(&result, window, cx);
+            });
         });
     });
     cx.run_until_parked();
@@ -194,7 +229,7 @@ fn install_before_the_library_opens_says_try_again(cx: &mut TestAppContext) {
         "no fetch starts before the Library opens"
     );
     assert!(!controller.read_with(cx, |controller, cx| {
-        controller.add_from_git_view.is_some() || controller.sheet_open(cx)
+        controller.discover().read(cx).add_from_git_view.is_some() || controller.sheet_open(cx)
     }));
 }
 
@@ -215,12 +250,16 @@ fn an_install_the_page_left_does_not_end_the_next_one(cx: &mut TestAppContext) {
     });
     cx.update(|window, cx| {
         controller.update(cx, |controller, cx| {
-            controller.install_discovered_repository(&left, window, cx);
+            controller.discover().clone().update(cx, |flow, cx| {
+                flow.install_discovered_repository(&left, window, cx);
+            });
             controller
                 .discover_picks()
                 .clone()
                 .update(cx, |picks, cx| picks.set_query("globex", cx));
-            controller.install_discovered_repository(&next, window, cx);
+            controller.discover().clone().update(cx, |flow, cx| {
+                flow.install_discovered_repository(&next, window, cx);
+            });
         });
     });
     assert!(matches!(
@@ -281,12 +320,19 @@ fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext)
     }];
     cx.update(|window, cx| {
         controller.update(cx, |controller, cx| {
-            controller.open_add_from_git_at(&result, window, cx);
+            controller.discover().clone().update(cx, |flow, cx| {
+                flow.open_add_from_git_at(&result, window, cx);
+            });
         });
     });
     let sheet = controller
-        .read_with(cx, |controller, _| {
-            controller.add_from_git.existing().cloned()
+        .read_with(cx, |controller, cx| {
+            controller
+                .discover()
+                .read(cx)
+                .add_from_git
+                .existing()
+                .cloned()
         })
         .unwrap_or_else(|| panic!("add from git sheet was never opened"));
     assert_eq!(
@@ -317,7 +363,9 @@ fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext)
     };
     assert_eq!(pill(cx).as_deref(), Some("Owner looks like anthropics"));
     let view = controller
-        .read_with(cx, |controller, _| controller.add_from_git_view.clone())
+        .read_with(cx, |controller, cx| {
+            controller.discover().read(cx).add_from_git_view.clone()
+        })
         .unwrap_or_else(|| panic!("Add from Git is open"));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -341,7 +389,9 @@ fn a_repository_fetch_answered_after_a_reopen_ends(cx: &mut TestAppContext) {
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.install_discovered_repository(&install("acme"), window, cx);
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.install_discovered_repository(&install("acme"), window, cx);
+            });
             library.open_library(window, cx);
         });
     });
@@ -372,7 +422,9 @@ fn a_repository_fetch_answered_after_a_switch_does_not_reach_the_new_library(
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.install_discovered_repository(&install("acme"), window, cx);
+            library.discover().clone().update(cx, |flow, cx| {
+                flow.install_discovered_repository(&install("acme"), window, cx);
+            });
         });
         view.switch_to_library(other.path(), window, cx);
     });
@@ -397,7 +449,12 @@ fn a_repository_fetch_answered_after_a_switch_does_not_reach_the_new_library(
 #[gpui::test]
 fn without_a_catalog_service_the_first_load_fails_with_retry(cx: &mut TestAppContext) {
     let (controller, cx) = controller(cx);
-    controller.update(cx, |controller, cx| controller.show_discover(false, cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.show_discover(false, cx));
+    });
     cx.run_until_parked();
     let picks = controller.read_with(cx, |controller, _| controller.discover_picks().clone());
     picks.read_with(cx, |picks, _| {
@@ -411,7 +468,12 @@ fn without_a_catalog_service_the_first_load_fails_with_retry(cx: &mut TestAppCon
 
     let transport = Arc::new(Counting::default());
     serve(cx, transport);
-    controller.update(cx, |controller, cx| controller.refresh_picks(cx));
+    controller.update(cx, |controller, cx| {
+        controller
+            .discover()
+            .clone()
+            .update(cx, |flow, cx| flow.refresh_picks(cx));
+    });
     cx.run_until_parked();
     picks.read_with(cx, |picks, _| {
         assert!(picks.loaded(), "Retry read the picks");
