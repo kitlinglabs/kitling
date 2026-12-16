@@ -43,6 +43,74 @@ pub fn skill_command(harness: HarnessId, slug: &str, plugin: &str) -> Option<Str
     harnesses::spec::skill_command(harness, slug, plugin)
 }
 
+/// The harnesses Settings › Agents offers to connect to `kitling mcp`, in registry order: those
+/// whose spec has an `mcp_client`.
+#[must_use]
+pub fn mcp_clients() -> Vec<HarnessId> {
+    harnesses()
+        .into_iter()
+        .filter(|harness| harnesses::spec::spec(*harness).mcp_client.is_some())
+        .collect()
+}
+
+/// Whether Kitling connects `harness` by editing its MCP settings file, which the person can also
+/// open and paste into, rather than by running the harness's own command.
+#[must_use]
+pub fn mcp_uses_settings_file(harness: HarnessId) -> bool {
+    harnesses::spec::spec(harness)
+        .mcp_client
+        .as_ref()
+        .is_some_and(|client| client.connect.is_none())
+}
+
+/// What a person types in `harness` to run the Kitling MCP prompt `prompt`; `None` when it has
+/// no one way to run MCP prompts.
+#[must_use]
+pub fn mcp_prompt_command(harness: HarnessId, prompt: &str) -> Option<String> {
+    harnesses::spec::spec(harness)
+        .mcp_client
+        .as_ref()
+        .and_then(|client| client.prompt_command.as_deref())
+        .map(|template| template.replace(harnesses::spec::mcp_client::PROMPT, prompt))
+}
+
+/// What a person runs in Terminal, or pastes into the settings file, to connect `harness` to
+/// `kitling mcp` by hand.
+#[must_use]
+pub fn mcp_setup_snippet(harness: HarnessId) -> Option<String> {
+    harnesses::spec::spec(harness)
+        .mcp_client
+        .as_ref()
+        .map(|client| client.setup_snippet(harness.wire_value()))
+}
+
+/// Where `harness`'s MCP settings file is by default, as a person reads it.
+#[must_use]
+pub fn mcp_default_settings_path(harness: HarnessId) -> Option<String> {
+    harnesses::spec::mcp_client::default_settings_path(harnesses::spec::spec(harness))
+}
+
+/// A package a harness needs before it runs MCP servers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct McpExtension {
+    pub package: &'static str,
+    /// The command that installs it.
+    pub install: &'static str,
+}
+
+#[must_use]
+pub fn mcp_extension(harness: HarnessId) -> Option<McpExtension> {
+    let extension = harnesses::spec::spec(harness)
+        .mcp_client
+        .as_ref()?
+        .extension
+        .as_ref()?;
+    Some(McpExtension {
+        package: &extension.package,
+        install: &extension.install,
+    })
+}
+
 #[must_use]
 pub fn harnesses() -> Vec<HarnessId> {
     harnesses::inventory::supported_harnesses()

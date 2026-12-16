@@ -315,6 +315,9 @@ impl HarnessSpec {
         if let Some(headless) = &self.headless {
             headless.validate(&self.id)?;
         }
+        if let Some(client) = &self.mcp_client {
+            self.mcp_client(client)?;
+        }
         for command in &self.detect.commands {
             if !is_single_name(command) || command.chars().any(char::is_whitespace) {
                 return Err(self.invalid(format!(
@@ -367,6 +370,60 @@ impl HarnessSpec {
         } else {
             Err(self.invalid(format!("unknown codec {id}")))
         }
+    }
+
+    fn mcp_client(&self, client: &super::mcp_client::McpClientSpec) -> Result<(), SpecError> {
+        let settings = &client.settings;
+        if settings.files.is_empty() {
+            return Err(self.invalid("mcp_client.settings.files must name at least one file"));
+        }
+        for file in settings.files.iter().chain(&settings.new_file) {
+            self.safe(file, true)?;
+        }
+        if !client.entry.is_empty()
+            && settings.format != super::mcp_client::McpSettingsFormat::McpServersJson
+        {
+            return Err(self.invalid(
+                "mcp_client.entry adds fields to an mcp-servers-json entry; this format has none",
+            ));
+        }
+        if client.connect.is_none() && !settings.format.kitling_edits() {
+            return Err(self.invalid(format!(
+                "mcp_client.connect is required: Kitling doesn't edit {:?} settings itself",
+                settings.format
+            )));
+        }
+        if let Some(connect) = &client.connect {
+            if !is_single_name(&connect.program) {
+                return Err(self.invalid(format!(
+                    "mcp_client.connect.program {:?} must be a bare executable name",
+                    connect.program
+                )));
+            }
+            for location in &connect.home_locations {
+                self.safe(location, false)?;
+            }
+            for argument in &connect.args {
+                for (name, _) in argument
+                    .split('{')
+                    .skip(1)
+                    .filter_map(|rest| rest.split_once('}'))
+                {
+                    let placeholder = format!("{{{name}}}");
+                    if !super::mcp_client::CONNECT_PLACEHOLDERS.contains(&placeholder.as_str()) {
+                        return Err(self.invalid(format!(
+                            "mcp_client.connect argument {argument:?}: unknown placeholder {placeholder}"
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(command) = &client.prompt_command
+            && !command.contains(super::mcp_client::PROMPT)
+        {
+            return Err(self.invalid("mcp_client.prompt_command must contain the {prompt}"));
+        }
+        Ok(())
     }
 
     fn safe(&self, path: &str, allow_dot: bool) -> Result<(), SpecError> {

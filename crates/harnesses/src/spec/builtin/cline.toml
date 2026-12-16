@@ -40,3 +40,9 @@ description_limit = 1024
 [detect]
 commands = ["cline"]
 extensions = ["saoudrizwan.claude-dev-"]
+
+# Its CLI and editor extensions share one file. The documented entry states `disabled` and
+# `autoApprove`. Its editor and CLI run MCP prompts differently.
+[mcp_client]
+settings = { files = ["data/settings/cline_mcp_settings.json"], format = "mcp-servers-json" }
+entry = { disabled = false, autoApprove = [] }

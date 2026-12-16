@@ -115,3 +115,8 @@ min_version = "0.78.0"
 
 [detect]
 commands = ["pi"]
+
+# Pi runs MCP servers through the pi-mcp-adapter extension, and cannot run MCP prompts.
+[mcp_client]
+settings = { files = ["mcp.json"], format = "mcp-servers-json" }
+extension = { package = "pi-mcp-adapter", install = "pi install npm:pi-mcp-adapter" }

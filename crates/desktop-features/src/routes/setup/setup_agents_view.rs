@@ -33,8 +33,7 @@ pub(crate) const fn agent_access_note(policy: AgentWritePolicy) -> &'static str 
 
 fn client_status(cli: &CliInstall, client: McpClient, connection: McpConnection) -> (String, Tone) {
     if agents_settings::cli_runs_kitling(cli) {
-        let (label, tone) = agents_settings::mcp_connection_status(client, connection);
-        (label.to_owned(), tone)
+        agents_settings::mcp_connection_status(client, connection)
     } else {
         ("Needs the command-line tool".to_owned(), Tone::Neutral)
     }
@@ -118,11 +117,17 @@ impl SetupAgentsView {
             (Some(facts), Some(connection)) => {
                 let (label, tone) = client_status(&facts.cli, client, connection);
                 let icon = tone.icon();
-                status_line(("setup-mcp-status", client.index()), label, tone, icon, cx)
-                    .into_any_element()
+                status_line(
+                    crate::features::agent_facts::client_element_id("setup-mcp-status", client),
+                    label,
+                    tone,
+                    icon,
+                    cx,
+                )
+                .into_any_element()
             }
             _ => status_line(
-                ("setup-mcp-status", client.index()),
+                crate::features::agent_facts::client_element_id("setup-mcp-status", client),
                 "Checking",
                 Tone::Neutral,
                 IconName::LoaderCircle,
@@ -131,7 +136,7 @@ impl SetupAgentsView {
             .into_any_element(),
         };
         let action = connect_client_button(
-            ("setup-connect", client.index()),
+            crate::features::agent_facts::client_element_id("setup-connect", client),
             client,
             cli_ready,
             connection,
@@ -143,7 +148,10 @@ impl SetupAgentsView {
         v_flex()
             .w_full()
             .child(setup_item_row(
-                SharedString::from(format!("setup-client-row-{}", client.index())),
+                SharedString::from(format!(
+                    "setup-client-row-{}",
+                    client.harness().wire_value()
+                )),
                 harness_icon(harness, cx.theme().mode.is_dark()),
                 cx.theme().secondary,
                 div()
@@ -171,7 +179,7 @@ impl SetupAgentsView {
             .pb_3()
             .gap_2()
             .child(status_line(
-                ("setup-connect-error", client.index()),
+                crate::features::agent_facts::client_element_id("setup-connect-error", client),
                 error,
                 Tone::Error,
                 IconName::TriangleAlert,
@@ -184,8 +192,8 @@ impl SetupAgentsView {
                     .child(agents_settings::mcp_instruction(client, settings_path)),
             )
             .child(mcp_snippet_box(
-                ("setup-mcp-snippet", client.index()),
-                ("setup-mcp-snippet-copy", client.index()),
+                crate::features::agent_facts::client_element_id("setup-mcp-snippet", client),
+                crate::features::agent_facts::client_element_id("setup-mcp-snippet-copy", client),
                 client,
                 cx,
             ))
@@ -213,7 +221,7 @@ impl Render for SetupAgentsView {
         }
         let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
         let choices = ToolChoices::current(chosen.as_deref(), cx);
-        let clients = McpClient::ALL
+        let clients = McpClient::all()
             .into_iter()
             .filter(|client| choices.chosen.contains(&client.harness()));
         let mut rows: Vec<AnyElement> = vec![self.render_cli_row(cx).into_any_element()];
@@ -265,28 +273,57 @@ mod tests {
     fn a_harness_needs_the_command_line_tool_even_when_its_settings_name_kitling() {
         let missing = CliInstall::NotInstalled;
         assert_eq!(
-            client_status(&missing, McpClient::Codex, McpConnection::NotConnected),
+            client_status(
+                &missing,
+                McpClient::for_harness(domain::harness::HarnessId::Codex)
+                    .unwrap_or_else(|| panic!("an MCP client")),
+                McpConnection::NotConnected
+            ),
             ("Needs the command-line tool".to_owned(), Tone::Neutral)
         );
         // The server runs through the kitling command, so without it nothing connects.
         assert_eq!(
-            client_status(&missing, McpClient::ClaudeCode, McpConnection::Connected).0,
+            client_status(
+                &missing,
+                McpClient::for_harness(domain::harness::HarnessId::ClaudeCode)
+                    .unwrap_or_else(|| panic!("an MCP client")),
+                McpConnection::Connected
+            )
+            .0,
             "Needs the command-line tool"
         );
         let installed = CliInstall::Installed("/usr/local/bin/kitling".into());
         assert_eq!(
-            client_status(&installed, McpClient::Codex, McpConnection::NotConnected).0,
+            client_status(
+                &installed,
+                McpClient::for_harness(domain::harness::HarnessId::Codex)
+                    .unwrap_or_else(|| panic!("an MCP client")),
+                McpConnection::NotConnected
+            )
+            .0,
             "Not set up"
         );
         let other = CliInstall::OtherCopy("/usr/local/bin/kitling".into());
         assert_eq!(
-            client_status(&other, McpClient::Codex, McpConnection::NotConnected).0,
+            client_status(
+                &other,
+                McpClient::for_harness(domain::harness::HarnessId::Codex)
+                    .unwrap_or_else(|| panic!("an MCP client")),
+                McpConnection::NotConnected
+            )
+            .0,
             "Not set up",
             "another copy of Kitling runs the server too"
         );
         let foreign = CliInstall::Foreign("/usr/local/bin/kitling".into());
         assert_eq!(
-            client_status(&foreign, McpClient::Codex, McpConnection::Connected).0,
+            client_status(
+                &foreign,
+                McpClient::for_harness(domain::harness::HarnessId::Codex)
+                    .unwrap_or_else(|| panic!("an MCP client")),
+                McpConnection::Connected
+            )
+            .0,
             "Needs the command-line tool"
         );
     }

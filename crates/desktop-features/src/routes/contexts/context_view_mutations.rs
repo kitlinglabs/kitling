@@ -510,7 +510,8 @@ impl ContextView {
         let command = self
             .detail
             .as_ref()
-            .and_then(|detail| load_command(self.load_client(), &detail.slug));
+            .zip(self.load_client())
+            .and_then(|(detail, client)| load_command(client, &detail.slug));
         if let Some(command) = command {
             self.copy_text(command, Some(Copied::Command), cx);
         }

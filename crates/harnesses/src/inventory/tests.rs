@@ -710,3 +710,43 @@ fn a_command_only_a_node_version_manager_installed_detects_its_harness() -> Test
     }
     Ok(())
 }
+
+/// Claude Code's `.claude.json` sits in the home folder beside `~/.claude`, and inside
+/// `CLAUDE_CONFIG_DIR` once that names the root.
+#[test]
+fn claudes_mcp_settings_move_into_the_folder_its_variable_names() {
+    let registry = HarnessRegistry::current();
+    let home = PathBuf::from("/home/person");
+    let default = HarnessEnvironment::resolve_with(registry, Some(home.clone()), Some(&|_| None));
+    assert_eq!(
+        default.mcp_settings_path(HarnessId::ClaudeCode),
+        Some(home.join(".claude.json"))
+    );
+    let moved = HarnessEnvironment::resolve_with(
+        registry,
+        Some(home),
+        Some(&|name| (name == "CLAUDE_CONFIG_DIR").then(|| PathBuf::from("/elsewhere/claude"))),
+    );
+    assert_eq!(
+        moved.mcp_settings_path(HarnessId::ClaudeCode),
+        Some(PathBuf::from("/elsewhere/claude/.claude.json"))
+    );
+}
+
+/// A harness that reads several files uses the first that exists, and a new setup creates the
+/// one its spec names.
+#[test]
+fn mcp_settings_are_the_first_existing_candidate_else_the_new_file() -> TestResult {
+    let home = TempDir::new()?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let folder = home.path().join(".config/opencode");
+    let path = || environment.mcp_settings_path(HarnessId::OpenCode);
+    assert_eq!(path(), Some(folder.join("opencode.json")));
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("config.json"), "{}")?;
+    assert_eq!(path(), Some(folder.join("config.json")));
+    fs::write(folder.join("opencode.jsonc"), "{}")?;
+    assert_eq!(path(), Some(folder.join("opencode.jsonc")));
+    assert_eq!(environment.mcp_settings_path(HarnessId::Omp), None);
+    Ok(())
+}

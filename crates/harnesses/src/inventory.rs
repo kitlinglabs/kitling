@@ -279,6 +279,29 @@ impl HarnessEnvironment {
             .and_then(|root| root.from_env.as_deref())
     }
 
+    /// The settings file holding `harness`'s MCP servers ([`crate::spec::McpClientSpec`]): the
+    /// first candidate that exists, else the file a new setup creates. `None` when the harness
+    /// has no MCP setup, or its folder can't be found.
+    #[must_use]
+    pub fn mcp_settings_path(&self, harness: HarnessId) -> Option<PathBuf> {
+        let settings = &spec(harness).mcp_client.as_ref()?.settings;
+        let folder = if settings.beside_default_root
+            && self.configuration_root_variable(harness).is_none()
+        {
+            self.home_dir()?
+        } else {
+            self.configuration_root(harness)?
+        };
+        Some(
+            settings
+                .files
+                .iter()
+                .map(|file| folder.join(file))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| folder.join(settings.new_file())),
+        )
+    }
+
     #[must_use]
     pub fn home_dir(&self) -> Option<&Path> {
         self.home_dir.as_deref()

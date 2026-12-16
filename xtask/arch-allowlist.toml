@@ -18,13 +18,7 @@ count = 2
 rule = "harness-named-in-code"
 file = "apps/desktop/src/infrastructure/agent_connections.rs"
 target = "a built-in HarnessId"
-count = 13
-
-[[violation]]
-rule = "harness-named-in-code"
-file = "crates/desktop-app/src/agent_setup.rs"
-target = "a built-in HarnessId"
-count = 24
+count = 1
 
 [[violation]]
 rule = "harness-named-in-code"

@@ -263,14 +263,31 @@ fn rows_are_built_once_per_change_of_the_open_context(cx: &mut TestAppContext) {
 fn the_load_command_names_the_context_prompt_in_each_harness() {
     use desktop_app::agent_setup::McpClient;
     assert_eq!(
-        load_command(McpClient::ClaudeCode, "prompts-work").as_deref(),
+        load_command(
+            McpClient::for_harness(domain::harness::HarnessId::ClaudeCode)
+                .unwrap_or_else(|| panic!("an MCP client")),
+            "prompts-work"
+        )
+        .as_deref(),
         Some("/mcp__kitling__ctx-prompts-work")
     );
     assert_eq!(
-        load_command(McpClient::OpenCode, "prompts-work").as_deref(),
+        load_command(
+            McpClient::for_harness(domain::harness::HarnessId::OpenCode)
+                .unwrap_or_else(|| panic!("an MCP client")),
+            "prompts-work"
+        )
+        .as_deref(),
         Some("/kitling:ctx-prompts-work")
     );
-    assert_eq!(load_command(McpClient::Codex, "prompts-work"), None);
+    assert_eq!(
+        load_command(
+            McpClient::for_harness(domain::harness::HarnessId::Codex)
+                .unwrap_or_else(|| panic!("an MCP client")),
+            "prompts-work"
+        ),
+        None
+    );
 }
 
 fn open_work_context<'a>(

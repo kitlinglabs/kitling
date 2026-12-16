@@ -70,6 +70,7 @@
 )]
 
 pub mod codec;
+pub mod mcp_client;
 pub(crate) mod policy;
 pub mod registry;
 pub(crate) mod resolve;
@@ -141,6 +142,10 @@ pub struct HarnessSpec {
     /// `None`: the harness can't be evaluated.
     #[serde(default)]
     pub headless: Option<HeadlessSpec>,
+    /// How Settings › Agents connects the harness to `kitling mcp`.
+    /// `None`: Kitling shows no MCP setup for it.
+    #[serde(default)]
+    pub mcp_client: Option<mcp_client::McpClientSpec>,
     /// How Kitling detects whether this harness is actually installed on this Mac (pure `stat`
     /// checks; never runs a binary). Empty for custom specs, which fall back to checking whether
     /// the `config` root directory exists.

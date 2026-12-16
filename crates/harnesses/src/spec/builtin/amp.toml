@@ -71,3 +71,9 @@ user_settings = "settings.json"
 
 [detect]
 commands = ["amp"]
+
+# Amp's own command keeps the comments of its JSONC settings. It documents no way to run
+# MCP prompts.
+[mcp_client]
+settings = { files = ["settings.jsonc", "settings.json"], new_file = "settings.json", format = "amp-jsonc" }
+connect = { program = "amp", home_locations = [".amp/bin/amp", ".local/bin/amp", ".bun/bin/amp"], args = ["mcp", "add", "{server}", "--", "{cli}", "mcp", "--agent", "{harness}"] }

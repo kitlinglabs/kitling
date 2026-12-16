@@ -49,148 +49,86 @@ pub enum McpConnection {
     Unknown,
 }
 
-/// The AI tools Kitling shows MCP setup for: every built-in harness that can run MCP servers.
-///
-/// Pi runs them through the `pi-mcp-adapter` extension. The `DeepSeek` harness documents no MCP
-/// setup; omp reads `mcp.json`, which Kitling leaves alone. [`McpClient::for_harness`] names
-/// every harness, so a new one must decide here whether Agent access lists it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum McpClient {
-    ClaudeCode,
-    Codex,
-    Cursor,
-    OpenCode,
-    Pi,
-    Antigravity,
-    Gemini,
-    Copilot,
-    Cline,
-    Kiro,
-    Amp,
-}
+/// An AI harness Kitling shows MCP setup for: one whose spec says how to connect it to
+/// `kitling mcp` (`[mcp_client]`). Its facts come from the harness catalog.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct McpClient(HarnessId);
 
 impl McpClient {
-    pub const ALL: [Self; 11] = [
-        Self::ClaudeCode,
-        Self::Codex,
-        Self::Cursor,
-        Self::OpenCode,
-        Self::Pi,
-        Self::Antigravity,
-        Self::Gemini,
-        Self::Copilot,
-        Self::Cline,
-        Self::Kiro,
-        Self::Amp,
-    ];
-
+    /// Every harness Kitling shows MCP setup for, in registry order.
     #[must_use]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::ClaudeCode => 0,
-            Self::Codex => 1,
-            Self::Cursor => 2,
-            Self::OpenCode => 3,
-            Self::Pi => 4,
-            Self::Antigravity => 5,
-            Self::Gemini => 6,
-            Self::Copilot => 7,
-            Self::Cline => 8,
-            Self::Kiro => 9,
-            Self::Amp => 10,
-        }
+    pub fn all() -> Vec<Self> {
+        runtime::harness_catalog::mcp_clients()
+            .into_iter()
+            .map(Self)
+            .collect()
+    }
+
+    /// The first client in catalog order, chosen until the person picks another; `None` only
+    /// when no harness offers MCP setup.
+    #[must_use]
+    pub fn first() -> Option<Self> {
+        Self::all().into_iter().next()
+    }
+
+    /// The client for `harness`, when Kitling shows MCP setup for it.
+    #[must_use]
+    pub fn for_harness(harness: HarnessId) -> Option<Self> {
+        runtime::harness_catalog::mcp_clients()
+            .contains(&harness)
+            .then_some(Self(harness))
     }
 
     /// The harness this client is.
     #[must_use]
     pub const fn harness(self) -> HarnessId {
-        match self {
-            Self::ClaudeCode => HarnessId::ClaudeCode,
-            Self::Codex => HarnessId::Codex,
-            Self::Cursor => HarnessId::Cursor,
-            Self::OpenCode => HarnessId::OpenCode,
-            Self::Pi => HarnessId::Pi,
-            Self::Gemini => HarnessId::Gemini,
-            Self::Copilot => HarnessId::Copilot,
-            Self::Cline => HarnessId::Cline,
-            Self::Kiro => HarnessId::Kiro,
-            Self::Amp => HarnessId::Amp,
-            Self::Antigravity => HarnessId::Antigravity,
-        }
-    }
-
-    /// The client for a harness Kitling can connect to its MCP server, if it is one. Every
-    /// harness is named, without a wildcard, so adding one does not compile until it is decided
-    /// here.
-    #[must_use]
-    pub const fn for_harness(harness: HarnessId) -> Option<Self> {
-        match harness {
-            HarnessId::ClaudeCode => Some(Self::ClaudeCode),
-            HarnessId::Codex => Some(Self::Codex),
-            HarnessId::Cursor => Some(Self::Cursor),
-            HarnessId::OpenCode => Some(Self::OpenCode),
-            HarnessId::Pi => Some(Self::Pi),
-            HarnessId::Gemini => Some(Self::Gemini),
-            HarnessId::Copilot => Some(Self::Copilot),
-            HarnessId::Cline => Some(Self::Cline),
-            HarnessId::Kiro => Some(Self::Kiro),
-            HarnessId::Amp => Some(Self::Amp),
-            HarnessId::Antigravity => Some(Self::Antigravity),
-            HarnessId::DeepSeek | HarnessId::Omp | HarnessId::Custom(_) => None,
-        }
+        self.0
     }
 
     #[must_use]
     pub fn label(self) -> &'static str {
-        runtime::harness_catalog::display_name(self.harness())
+        runtime::harness_catalog::display_name(self.0)
     }
 
     /// Whether Kitling connects the tool by editing its settings file, which the person can
     /// also open and paste into, rather than by running the tool's own command.
     #[must_use]
-    pub const fn uses_settings_file(self) -> bool {
-        match self {
-            Self::Codex
-            | Self::Cursor
-            | Self::Pi
-            | Self::Gemini
-            | Self::Copilot
-            | Self::Cline
-            | Self::Kiro
-            | Self::Antigravity => true,
-            Self::ClaudeCode | Self::OpenCode | Self::Amp => false,
-        }
+    pub fn uses_settings_file(self) -> bool {
+        runtime::harness_catalog::mcp_uses_settings_file(self.0)
     }
 
-    /// What a person types in this tool to run the Kitling MCP prompt named `prompt`, for a
-    /// tool that runs MCP prompts the same way wherever it is used. Codex, Pi and Cursor's CLI
-    /// cannot run them; Copilot CLI and Amp document no way to; Kiro and Cline run them
-    /// differently in their editor and their CLI.
+    /// What a person types in this tool to run the Kitling MCP prompt named `prompt`; `None` when
+    /// it has no one way to run MCP prompts.
     #[must_use]
     pub fn prompt_command(self, prompt: &str) -> Option<String> {
-        match self {
-            Self::ClaudeCode => Some(format!("/mcp__kitling__{prompt}")),
-            Self::OpenCode => Some(format!("/kitling:{prompt}")),
-            // Without the server's name, unless another command already has the prompt's.
-            Self::Gemini => Some(format!("/{prompt}")),
-            Self::Codex
-            | Self::Cursor
-            | Self::Pi
-            | Self::Copilot
-            | Self::Cline
-            | Self::Kiro
-            | Self::Amp
-            | Self::Antigravity => None,
-        }
+        runtime::harness_catalog::mcp_prompt_command(self.0, prompt)
+    }
+
+    /// What a person runs in Terminal, or pastes into the settings file, to connect by hand.
+    #[must_use]
+    pub fn setup_snippet(self) -> String {
+        runtime::harness_catalog::mcp_setup_snippet(self.0).unwrap_or_default()
+    }
+
+    /// Where the tool's settings file is by default, as a person reads it.
+    #[must_use]
+    pub fn default_settings_path(self) -> Option<String> {
+        runtime::harness_catalog::mcp_default_settings_path(self.0)
+    }
+
+    /// A package the tool needs before it runs MCP servers.
+    #[must_use]
+    pub fn extension(self) -> Option<runtime::harness_catalog::McpExtension> {
+        runtime::harness_catalog::mcp_extension(self.0)
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum McpConnectError {
     #[error("the {0} command could not be found")]
-    CommandNotFound(&'static str),
+    CommandNotFound(String),
     #[error("{0}")]
-    NeedsExtension(&'static str),
+    NeedsExtension(String),
     #[error("{0}")]
     CommandFailed(String),
     #[error("{0}")]
@@ -284,16 +222,19 @@ impl AgentSetup for InertAgentSetup {
 mod tests {
     use super::*;
 
+    /// Every built-in harness offers MCP setup, in catalog order, except the `DeepSeek` harness,
+    /// which documents none, and omp, whose `mcp.json` Kitling leaves alone.
     #[test]
-    fn every_harness_that_can_connect_is_a_client_in_catalog_order() {
-        let connectable: Vec<_> = HarnessId::BUILT_IN
+    fn every_built_in_but_deepseek_and_omp_offers_mcp_setup() {
+        let offered: Vec<HarnessId> = McpClient::all()
             .into_iter()
-            .filter_map(McpClient::for_harness)
+            .map(McpClient::harness)
             .collect();
-        assert_eq!(connectable, McpClient::ALL);
-        for (index, client) in McpClient::ALL.into_iter().enumerate() {
-            assert_eq!(client.index(), index);
-            assert_eq!(McpClient::for_harness(client.harness()), Some(client));
-        }
+        let expected: Vec<HarnessId> = HarnessId::BUILT_IN
+            .into_iter()
+            .filter(|harness| !matches!(harness, HarnessId::DeepSeek | HarnessId::Omp))
+            .collect();
+        assert_eq!(offered, expected);
+        assert_eq!(McpClient::for_harness(HarnessId::Omp), None);
     }
 }

@@ -519,11 +519,8 @@ impl ContextView {
 
     /// The harness the toolbar's load command is for: the first connected one that runs MCP
     /// prompts, else the first that can.
-    pub(super) fn load_client(&self) -> McpClient {
-        self.prompt_clients
-            .first()
-            .copied()
-            .unwrap_or(McpClient::ClaudeCode)
+    pub(super) fn load_client(&self) -> Option<McpClient> {
+        self.prompt_clients.first().copied()
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
