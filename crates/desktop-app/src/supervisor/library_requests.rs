@@ -187,6 +187,7 @@ fn pending_change(mutation: &LibraryMutation) -> Option<(Vec<ResourceId>, Expect
         | LibraryMutation::TrustProject { .. }
         | LibraryMutation::AdoptNativeResources { .. }
         | LibraryMutation::Install { .. }
+        | LibraryMutation::InstallReviewedPlan { .. }
         | LibraryMutation::InstallLinkedGroup { .. }
         | LibraryMutation::ResolveRecovery { .. }
         | LibraryMutation::ExportPortablePackage { .. }

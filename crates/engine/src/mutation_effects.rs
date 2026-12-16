@@ -221,7 +221,7 @@ impl LibraryMutation {
     #[must_use]
     pub fn planned_folders(&self) -> PlannedFolders<'_> {
         match self {
-            Self::Install { plan } => PlannedFolders::Copies {
+            Self::Install { plan } | Self::InstallReviewedPlan { plan } => PlannedFolders::Copies {
                 resource_id: &plan.resource_id,
                 removal: None,
             },
@@ -295,6 +295,7 @@ impl LibraryMutation {
             | Self::RemoveProject { .. }
             | Self::AdoptNativeResources { .. }
             | Self::Install { .. }
+            | Self::InstallReviewedPlan { .. }
             | Self::InstallLinkedGroup { .. }
             | Self::RemoveAvailability { .. }
             | Self::DeleteResource { .. }

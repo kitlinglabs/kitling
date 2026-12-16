@@ -29,7 +29,7 @@ pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
         LibraryMutation::RemoveProject { .. } => "remove_project",
         LibraryMutation::TrustProject { .. } => "trust_project",
         LibraryMutation::AdoptNativeResources { .. } => "adopt_native_resources",
-        LibraryMutation::Install { .. } => "install",
+        LibraryMutation::Install { .. } | LibraryMutation::InstallReviewedPlan { .. } => "install",
         LibraryMutation::InstallLinkedGroup { .. } => "install_linked_group",
         LibraryMutation::RemoveAvailability { .. } => "remove_availability",
         LibraryMutation::DeleteResource { .. } => "delete_resource",
@@ -153,7 +153,8 @@ pub(crate) fn mutation_ledger_details(
             operation_kinds::ADOPT_NATIVE_RESOURCES,
             serde_json::json!({"mutation": "adopt-native-resources"}),
         ),
-        LibraryMutation::Install { plan } => (
+        // Once checked, a reviewed plan is recorded and recovered as any other install.
+        LibraryMutation::Install { plan } | LibraryMutation::InstallReviewedPlan { plan } => (
             operation_kinds::INSTALL,
             serde_json::json!({"mutation": "install", "plan": plan}),
         ),
@@ -649,8 +650,7 @@ impl SqliteLibraryBackend {
             LibraryMutation::AdoptNativeResources { candidates } => {
                 self.adopt_native_resources(candidates)?
             }
-            LibraryMutation::Install { plan } => {
-                // A reviewed plan applied later is checked again (`install_apply_plan`).
+            LibraryMutation::Install { plan } | LibraryMutation::InstallReviewedPlan { plan } => {
                 self.refuse_plugin_target(&plan.resource_id, plan.target_id.as_str(), None)?;
                 self.install(plan, operation)?
             }
