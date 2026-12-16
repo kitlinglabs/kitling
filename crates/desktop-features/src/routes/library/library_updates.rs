@@ -381,8 +381,12 @@ impl LibrarySessionController {
                 }
                 self.receive_resource_page_query(&key, window, cx);
             }
-            LibraryQueryKey::Sources => self.show_sources(cx),
-            LibraryQueryKey::LibrarySkills => self.show_library_skills(cx),
+            LibraryQueryKey::Sources => self
+                .discover
+                .update(cx, super::sources::DiscoverFlow::show_sources),
+            LibraryQueryKey::LibrarySkills => self
+                .discover
+                .update(cx, |flow, cx| flow.show_library_skills(cx)),
             LibraryQueryKey::HarnessPlugins => self
                 .install
                 .update(cx, |flow, cx| flow.show_harness_plugins(cx)),

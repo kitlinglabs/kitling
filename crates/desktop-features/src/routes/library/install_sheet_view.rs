@@ -703,7 +703,7 @@ impl Render for InstallSheetView {
                                 app_button("install-install-tools", ButtonRole::Neutral)
                                     .label(super::add_from_git::Recovery::InstallTools.label())
                                     .on_click(|_, _, cx| {
-                                        crate::routes::library::library_session_controller::LibrarySessionController::install_command_line_tools(cx);
+                                        crate::routes::library::library_session_controller::sources::DiscoverFlow::install_command_line_tools(cx);
                                     }),
                             )
                         })

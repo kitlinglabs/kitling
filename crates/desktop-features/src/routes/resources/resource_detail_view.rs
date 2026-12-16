@@ -1147,7 +1147,9 @@ impl super::ResourceRoute {
         }) = self.followed_source(cx)
         {
             self.library.update(cx, |library, cx| {
-                library.confirm_stop_updates(&source_id, resource_id, window, cx);
+                library.discover().clone().update(cx, |flow, cx| {
+                    flow.confirm_stop_updates(&source_id, resource_id, window, cx);
+                });
             });
         }
     }
@@ -1221,7 +1223,10 @@ impl super::ResourceRoute {
             ResourceDetailEvent::UpdateSource => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
                     self.library.update(cx, |library, cx| {
-                        library.update_source(&source_id, cx);
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.update_source(&source_id, cx));
                     });
                 }
             }
@@ -1229,17 +1234,27 @@ impl super::ResourceRoute {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
                     self.library.update(cx, |library, cx| {
                         if event == ResourceDetailEvent::AddNewMembers {
-                            library.add_new_members(&source_id, cx);
+                            library
+                                .discover()
+                                .clone()
+                                .update(cx, |flow, cx| flow.add_new_members(&source_id, cx));
                         } else {
-                            library.skip_new_members(&source_id, cx);
+                            library
+                                .discover()
+                                .clone()
+                                .update(cx, |flow, cx| flow.skip_new_members(&source_id, cx));
                         }
                     });
                 }
             }
             ResourceDetailEvent::CheckForUpdates => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    self.library
-                        .update(cx, |library, cx| library.check_sources(Some(source_id), cx));
+                    self.library.update(cx, |library, cx| {
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.check_sources(Some(source_id), cx));
+                    });
                 }
             }
             ResourceDetailEvent::Share => {
@@ -1285,8 +1300,12 @@ impl super::ResourceRoute {
             }
             ResourceDetailEvent::ShowSource => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    self.library
-                        .update(cx, |library, cx| library.show_source(&source_id, cx));
+                    self.library.update(cx, |library, cx| {
+                        library
+                            .discover()
+                            .clone()
+                            .update(cx, |flow, cx| flow.show_source(&source_id, cx));
+                    });
                 }
             }
             ResourceDetailEvent::ShowSourceMembers => {
@@ -1315,14 +1334,18 @@ impl super::ResourceRoute {
             ResourceDetailEvent::OpenMarketplace => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
                     self.library.update(cx, |library, cx| {
-                        library.open_source_marketplace(&source_id, window, cx);
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.open_source_marketplace(&source_id, window, cx);
+                        });
                     });
                 }
             }
             ResourceDetailEvent::ChangeSourceFolder => {
                 if let Some(target) = self.followed_source(cx) {
                     self.library.update(cx, |library, cx| {
-                        library.open_change_source_folder(target, window, cx);
+                        library.discover().clone().update(cx, |flow, cx| {
+                            flow.open_change_source_folder(target, window, cx);
+                        });
                     });
                 }
             }

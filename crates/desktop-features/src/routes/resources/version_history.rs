@@ -1245,6 +1245,8 @@ impl VersionHistory {
                 DiffSubject::WaitingUpdate { head } => self
                     .library
                     .read(cx)
+                    .discover()
+                    .read(cx)
                     .read_waiting_update_changes(&request.resource_id, head.clone(), cx),
             };
         let Some(read) = read else {

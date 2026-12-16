@@ -5,9 +5,9 @@
 //! sheet installs none of them. No install here pushes a notification: how each ended goes back
 //! to the source's row, which says it in place, so nothing points away from Setup.
 
-use super::LibrarySessionController;
 use super::harness_plugins_queue::PluginQueue;
 use super::one_click::{Ended, GitInstall, InstallEnd, git_retry};
+use super::sources::DiscoverFlow;
 use crate::routes::library::add_from_git::{Recovery, library_not_open, source_error_line};
 use crate::routes::library::git_sheet_preview::PluginRef;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -25,7 +25,7 @@ pub(crate) enum SetupSourceRead {
 
 pub(crate) type SetupInstallDone = Box<dyn FnOnce(Vec<InstallEnd>, &mut App)>;
 
-impl LibrarySessionController {
+impl DiscoverFlow {
     pub(crate) fn read_setup_source(
         &self,
         source: ProposedSource,
@@ -45,7 +45,7 @@ impl LibrarySessionController {
                 &SourceError::Git(runtime::git::GitError::Missing),
             ));
         };
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return Task::ready(failed(&source, &library_not_open()));
         };
         let preview = cx.global::<ApplicationSupervisor>().handle().preview_git(

@@ -4,7 +4,8 @@
 //! the Add from Git sheet (with its fetch progress), and Change source folder. Reads and
 //! fetches run off the foreground through the supervisor; nothing runs when a Library opens.
 
-use super::LibrarySessionController;
+use crate::busy_backoff::BusyRetry;
+use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::library::add_from_git::{
     ADD_TITLE, AddFromGitSheet, Begun, FetchToken, ProposedRequest, REQUEST_TITLE, host,
     library_not_open,
@@ -12,7 +13,7 @@ use crate::routes::library::add_from_git::{
 use crate::routes::library::add_from_git_view::{AddFromGitFooter, AddFromGitView};
 use crate::routes::library::git_sheet_preview::{Discovered, SourceRequestRef};
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::sheet_dialogs::Sheet;
+use crate::routes::library::sheet_dialogs::{LazySheet, Sheet};
 use crate::routes::library::source_folder::{SourceFolderSheet, SourceTarget};
 use crate::routes::library::source_folder_view::{SourceFolderFooter, SourceFolderView};
 use crate::routes::library::source_presenters::{CHANGE_SOURCE_FOLDER, STOP_UPDATES, list_name};
@@ -24,6 +25,7 @@ use crate::routes::settings::sources_settings::{
     remove_detail, remove_marketplace_title, remove_members_detail, remove_title,
     stop_member_title,
 };
+use crate::shell::library_link::LibraryLink;
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService, SourceAccess};
@@ -41,19 +43,79 @@ use std::time::Duration;
 pub(crate) const SPINNER_DELAY: Duration = Duration::from_millis(300);
 const PROGRESS_POLL: Duration = Duration::from_millis(250);
 
-impl LibrarySessionController {
-    pub(crate) const fn sources(&self) -> &Entity<SourcesState> {
-        &self.sources
+/// Finding and following sources: Discover's picks and searches, marketplace follows, the
+/// Library's sources and their update checks, Add from git, a source's folder, and Setup's
+/// sources step. Installs go to the [`InstallFlow`](super::installs::InstallFlow); the open
+/// Library is read through its [`LibraryLink`].
+pub(crate) struct DiscoverFlow {
+    pub(super) link: LibraryLink,
+    pub(super) library_route: Entity<LibraryRoute>,
+    pub(super) install: Entity<super::installs::InstallFlow>,
+    /// The window's Library data folder, set again when the window switches Library.
+    pub(super) data_root: Option<std::path::PathBuf>,
+    pub(super) sources: Entity<SourcesState>,
+    pub(super) discover_picks: Entity<DiscoverPicks>,
+    pub(super) add_from_git: LazySheet<AddFromGitSheet>,
+    pub(super) add_from_git_view: Option<Entity<AddFromGitView>>,
+    pub(super) source_folder: LazySheet<SourceFolderSheet>,
+    pub(super) sources_busy_retry: BusyRetry,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl DiscoverFlow {
+    pub(crate) fn new(
+        link: LibraryLink,
+        library_route: Entity<LibraryRoute>,
+        install: Entity<super::installs::InstallFlow>,
+        data_root: Option<std::path::PathBuf>,
+        sources: Entity<SourcesState>,
+        discover_picks: Entity<DiscoverPicks>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // A search reads the Library's own marketplace catalogs from the git cache, once.
+        // A marketplace shown reads whether it is followed and which plugins are new.
+        let picks = cx.observe(&discover_picks, |this: &mut Self, _, cx| {
+            this.read_followed_marketplaces(cx);
+            this.read_marketplace_follow(cx);
+        });
+        Self {
+            link,
+            library_route,
+            install,
+            data_root,
+            sources,
+            discover_picks,
+            add_from_git: LazySheet::default(),
+            add_from_git_view: None,
+            source_folder: LazySheet::default(),
+            sources_busy_retry: BusyRetry::default(),
+            _subscriptions: vec![picks],
+        }
     }
 
-    pub(crate) fn library_id(&self, cx: &App) -> Option<LibraryId> {
-        self.link.library_id(cx)
+    /// Takes the Library data folder the window switched to.
+    pub(crate) fn set_data_root(&mut self, data_root: std::path::PathBuf) {
+        self.data_root = Some(data_root);
     }
 
+    /// Ends Add from git and the source-folder sheet when the window switches Library. It reads
+    /// nothing through the link, so the session may call it while it updates.
+    pub(crate) fn close_for_switch(&mut self, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.add_from_git.existing() {
+            sheet.update(cx, AddFromGitSheet::close);
+        }
+        self.add_from_git_view = None;
+        if let Some(sheet) = self.source_folder.existing() {
+            sheet.update(cx, SourceFolderSheet::close);
+        }
+    }
+}
+
+impl DiscoverFlow {
     pub(super) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources_busy_retry.reset();
         self.sources.update(cx, SourcesState::reset);
-        if let Some(handle) = self.request_handle(cx) {
+        if let Some(handle) = self.link.request_handle(cx) {
             let runs = desktop_app::eval_runs::EvalRuns::for_library(&handle, cx);
             self.sources
                 .update(cx, |sources, cx| sources.follow_eval_runs(runs, cx));
@@ -71,7 +133,7 @@ impl LibrarySessionController {
     }
 
     fn read_sources(&mut self, cx: &mut Context<Self>) {
-        if let Some(library) = self.library_id(cx) {
+        if let Some(library) = self.link.library_id(cx) {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_sources(&library, cx);
@@ -127,7 +189,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn check_sources(&self, only: Option<UpstreamSourceId>, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return;
         };
         let Some(run) = self
@@ -414,7 +476,7 @@ impl LibrarySessionController {
         failure: SourceActionFailure,
         cx: &Context<Self>,
     ) {
-        let receiver = match self.session.read(cx).submit_mutation(mutation) {
+        let receiver = match self.link.session().read(cx).submit_mutation(mutation) {
             Ok(operation) => Some(operation.into_parts().1),
             Err(error) => {
                 tracing::warn!(?error, "could not change a source");
@@ -451,7 +513,7 @@ impl LibrarySessionController {
             >,
         >,
     > {
-        let library = self.library_id(cx)?;
+        let library = self.link.library_id(cx)?;
         let source_id = self
             .sources
             .read(cx)
@@ -474,7 +536,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn update_source(&self, source_id: &UpstreamSourceId, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return;
         };
         if !self
@@ -497,7 +559,7 @@ impl LibrarySessionController {
             let prepared = prepare.await;
             let submitted = this.update(cx, |this, cx| match prepared {
                 Ok(Some(runtime::sources::UpdateApply::Ready { mutation, .. })) => {
-                    match this.session.read(cx).submit_mutation(*mutation) {
+                    match this.link.session().read(cx).submit_mutation(*mutation) {
                         Ok(operation) => Some(operation.into_parts()),
                         Err(error) => {
                             tracing::warn!(?error, "could not submit an update");
@@ -521,7 +583,7 @@ impl LibrarySessionController {
             };
             let result = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.read(cx).same_library(admission) {
+                if !this.link.session().read(cx).same_library(admission) {
                     return;
                 }
                 let failed = match result {
@@ -557,7 +619,7 @@ impl LibrarySessionController {
         paused: bool,
         cx: &Context<Self>,
     ) {
-        let Some(library) = self.library_id(cx) else {
+        let Some(library) = self.link.library_id(cx) else {
             return;
         };
         let write = cx
@@ -634,13 +696,13 @@ impl LibrarySessionController {
             });
             return;
         };
-        let started = self.session.read(cx).begin_operation();
+        let started = self.link.session().read(cx).begin_operation();
         let read = Self::read_marketplace(git, catalog, FetchAuthority::User, Arc::default(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // Read for a Library the window has left: its scope and failure belong nowhere.
-                if this.session.read(cx).same_library(started) {
+                if this.link.session().read(cx).same_library(started) {
                     this.finish_open_marketplace(source_id, result, window, cx);
                 }
             });
@@ -730,10 +792,6 @@ impl LibrarySessionController {
         });
     }
 
-    pub(crate) fn sheet_open(&self, cx: &App) -> bool {
-        self.sheet_dialogs().read(cx).any_open()
-    }
-
     pub(crate) fn open_proposed_source(
         &mut self,
         request: SourceRequestRef,
@@ -767,7 +825,7 @@ impl LibrarySessionController {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.sheet_open(cx) {
+        if self.link.sheet_open(cx) {
             return false;
         }
         let sheet = self.add_from_git.entity(cx);
@@ -775,7 +833,7 @@ impl LibrarySessionController {
         let controller = cx.entity();
         let (titled, closing) = (sheet.clone(), sheet.clone());
         let opened = super::open_sheet_dialog(
-            self.sheet_dialogs(),
+            self.link.sheet_dialogs(),
             Sheet::AddFromGit,
             // A proposed source made editable by a recovery becomes plain Add from git.
             move |cx| {
@@ -848,7 +906,7 @@ impl LibrarySessionController {
         else {
             return;
         };
-        let read = match (self.library_id(cx), GitService::get(cx)) {
+        let read = match (self.link.library_id(cx), GitService::get(cx)) {
             (Some(library), Some(git)) => Ok((library, git)),
             (None, _) => Err(library_not_open()),
             (_, None) => Err(runtime::sources::SourceError::Git(
@@ -928,7 +986,7 @@ impl LibrarySessionController {
                                 sheet.update(cx, |sheet, cx| sheet.finished(&token, cx));
                             }
                             this.add_from_git_view = None;
-                            this.close_sheet(Sheet::AddFromGit, cx);
+                            this.link.close_sheet(Sheet::AddFromGit, cx);
                             // Tried again, `owner/repo@skill` reads the folder it resolved to.
                             let retry = super::one_click::git_retry(
                                 this.install.downgrade(),
@@ -1008,7 +1066,7 @@ impl LibrarySessionController {
                             sheet.update(cx, |sheet, cx| sheet.finished(&token, cx));
                         }
                         this.add_from_git_view = None;
-                        this.close_sheet(Sheet::AddFromGit, cx);
+                        this.link.close_sheet(Sheet::AddFromGit, cx);
                         // Discover takes focus on its first plugin once it shows.
                         this.show_marketplace(marketplace, flags, window, cx);
                     }
@@ -1029,7 +1087,7 @@ impl LibrarySessionController {
             sheet.update(cx, AddFromGitSheet::close);
         }
         self.add_from_git_view = None;
-        self.close_sheet(Sheet::AddFromGit, cx);
+        self.link.close_sheet(Sheet::AddFromGit, cx);
     }
 
     pub(crate) fn decline_add_from_git_request(
@@ -1049,7 +1107,7 @@ impl LibrarySessionController {
         };
         sheet.update(cx, AddFromGitSheet::close);
         self.add_from_git_view = None;
-        self.close_sheet(Sheet::AddFromGit, cx);
+        self.link.close_sheet(Sheet::AddFromGit, cx);
         self.link.dismiss_proposal(id, cx);
     }
 
@@ -1061,7 +1119,7 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sheet_open(cx) {
+        if self.link.sheet_open(cx) {
             return;
         }
         let sheet = self.source_folder.entity(cx);
@@ -1074,7 +1132,7 @@ impl LibrarySessionController {
         let focus = body.read(cx).focus_handle(cx);
         let closing = sheet.clone();
         let opened = super::open_sheet_dialog(
-            self.sheet_dialogs(),
+            self.link.sheet_dialogs(),
             Sheet::SourceFolder,
             |_| CHANGE_SOURCE_FOLDER.into(),
             window,
@@ -1113,7 +1171,7 @@ impl LibrarySessionController {
         else {
             return;
         };
-        let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) else {
+        let (Some(library), Some(git)) = (self.link.library_id(cx), GitService::get(cx)) else {
             sheet.update(cx, |sheet, cx| {
                 sheet.receive(request, Err("the folders cannot be listed".into()), cx);
             });
@@ -1145,7 +1203,7 @@ impl LibrarySessionController {
             return;
         };
         sheet.update(cx, SourceFolderSheet::close);
-        self.close_sheet(Sheet::SourceFolder, cx);
+        self.link.close_sheet(Sheet::SourceFolder, cx);
         let source_id = target.source_id.clone();
         let failed = move |this: &Self, cx: &mut Context<Self>| {
             this.sources.update(cx, |sources, cx| {
@@ -1156,7 +1214,7 @@ impl LibrarySessionController {
                 );
             });
         };
-        let (Some(library), Some(git)) = (self.library_id(cx), GitService::get(cx)) else {
+        let (Some(library), Some(git)) = (self.link.library_id(cx), GitService::get(cx)) else {
             failed(self, cx);
             return;
         };
@@ -1169,7 +1227,8 @@ impl LibrarySessionController {
             let prepared = prepare.await.map_err(|error| error.to_string());
             let submitted = this.update(cx, |this, cx| {
                 let operation = prepared.and_then(|mutation| {
-                    this.session
+                    this.link
+                        .session()
                         .read(cx)
                         .submit_mutation(mutation)
                         .map_err(|error| format!("{error:?}"))
@@ -1188,7 +1247,7 @@ impl LibrarySessionController {
             };
             let result = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.read(cx).same_library(admission) {
+                if !this.link.session().read(cx).same_library(admission) {
                     return;
                 }
                 match result {
@@ -1213,13 +1272,13 @@ impl LibrarySessionController {
         if let Some(sheet) = self.source_folder.existing().cloned() {
             sheet.update(cx, SourceFolderSheet::close);
         }
-        self.close_sheet(Sheet::SourceFolder, cx);
+        self.link.close_sheet(Sheet::SourceFolder, cx);
     }
 }
 
 // New skills in a followed source
 
-impl LibrarySessionController {
+impl DiscoverFlow {
     pub(crate) fn add_new_members(
         &self,
         source_id: &domain::identifiers::UpstreamSourceId,
@@ -1230,7 +1289,7 @@ impl LibrarySessionController {
             return;
         };
         let (Some(library), true) = (
-            self.library_id(cx),
+            self.link.library_id(cx),
             self.sources
                 .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
         ) else {
@@ -1275,7 +1334,7 @@ impl LibrarySessionController {
             return;
         };
         let (Some(library), true) = (
-            self.library_id(cx),
+            self.link.library_id(cx),
             self.sources
                 .update(cx, |sources, cx| sources.begin_update(source_id, cx)),
         ) else {

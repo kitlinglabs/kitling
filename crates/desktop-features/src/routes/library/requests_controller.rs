@@ -148,21 +148,23 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn review_request(
-        &mut self,
+        &self,
         request: &ContentProposal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match &request.change {
-            ProposedChange::Source(source) => self.open_proposed_source(
-                SourceRequestRef {
-                    id: request.id.clone(),
-                    actor: request.actor.clone(),
-                },
-                source.clone(),
-                window,
-                cx,
-            ),
+            ProposedChange::Source(source) => self.discover.update(cx, |flow, cx| {
+                flow.open_proposed_source(
+                    SourceRequestRef {
+                        id: request.id.clone(),
+                        actor: request.actor.clone(),
+                    },
+                    source.clone(),
+                    window,
+                    cx,
+                );
+            }),
             ProposedChange::Trust(_) => self.install.update(cx, |install, cx| {
                 install.open_trust_request(request, window, cx);
             }),

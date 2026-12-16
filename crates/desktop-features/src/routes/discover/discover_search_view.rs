@@ -36,7 +36,6 @@ use super::discover_view::{
 };
 use crate::routes::library::add_from_git::{GETTING_FILES, Recovery};
 use crate::routes::library::install_sheet_presenters::{KITLING_PICK, RETRY};
-use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resources::resource_presenters::{resource_markdown, resource_text_style};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;
@@ -635,7 +634,7 @@ impl DiscoverView {
                         retry.clone(),
                     ))),
                     Recovery::InstallTools => {
-                        LibrarySessionController::install_command_line_tools(cx);
+                        crate::routes::library::library_session_controller::sources::DiscoverFlow::install_command_line_tools(cx);
                     }
                     Recovery::ChangeUrl | Recovery::ChooseFolder | Recovery::ChooseBranch => {
                         cx.emit(DiscoverViewEvent::AddFromGit(Box::new(retry.clone())));

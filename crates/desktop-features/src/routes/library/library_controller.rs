@@ -182,7 +182,8 @@ impl LibrarySessionController {
                     .subscription()
                     .map(|subscription| subscription.library_id().clone());
                 if let Some(library) = library {
-                    this.watch_sources(&library, cx);
+                    this.discover
+                        .update(cx, |flow, cx| flow.watch_sources(&library, cx));
                     this.changes
                         .update(cx, |changes, cx| changes.watch(&library, cx));
                     this.requests

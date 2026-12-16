@@ -10,7 +10,7 @@ use super::add_from_git::{
     ErrorField, FOLDER_LABEL, FieldFocus, GETTING_FILES, NEW_HOST, REVIEW_FILES, Recovery,
     URL_HINT, URL_LABEL,
 };
-use super::library_session_controller::LibrarySessionController;
+use super::library_session_controller::sources::DiscoverFlow;
 use crate::presenters::actor_display;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
@@ -34,7 +34,7 @@ use gpui_component::{
 
 pub(crate) struct AddFromGitView {
     sheet: Entity<AddFromGitSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<DiscoverFlow>,
     url: Entity<InputState>,
     reference: Entity<InputState>,
     path: Entity<InputState>,
@@ -58,7 +58,7 @@ pub(crate) fn on_controller<T: 'static>(
 impl AddFromGitView {
     pub(crate) fn new(
         sheet: Entity<AddFromGitSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<DiscoverFlow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -326,7 +326,7 @@ impl AddFromGitView {
                 let _ = controller.update(cx, |controller, cx| match recovery {
                     Recovery::Retry => controller.continue_add_from_git(window, cx),
                     Recovery::InstallTools => {
-                        LibrarySessionController::install_command_line_tools(cx);
+                        DiscoverFlow::install_command_line_tools(cx);
                     }
                     Recovery::ChangeUrl | Recovery::ChooseFolder | Recovery::ChooseBranch => {}
                 });
@@ -398,14 +398,14 @@ impl Render for AddFromGitView {
 
 pub(crate) struct AddFromGitFooter {
     sheet: Entity<AddFromGitSheet>,
-    controller: WeakEntity<LibrarySessionController>,
+    controller: WeakEntity<DiscoverFlow>,
     _observe: Subscription,
 }
 
 impl AddFromGitFooter {
     pub(crate) fn new(
         sheet: Entity<AddFromGitSheet>,
-        controller: WeakEntity<LibrarySessionController>,
+        controller: WeakEntity<DiscoverFlow>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe = cx.observe(&sheet, |_, _, cx| cx.notify());
@@ -430,9 +430,9 @@ impl Render for AddFromGitFooter {
                     .on_click(on_controller(
                         &self.controller,
                         if proposed {
-                            LibrarySessionController::decline_add_from_git_request
+                            DiscoverFlow::decline_add_from_git_request
                         } else {
-                            LibrarySessionController::cancel_add_from_git
+                            DiscoverFlow::cancel_add_from_git
                         },
                     )),
             )
@@ -449,7 +449,7 @@ impl Render for AddFromGitFooter {
                     .disabled(busy)
                     .on_click(on_controller(
                         &self.controller,
-                        LibrarySessionController::continue_add_from_git,
+                        DiscoverFlow::continue_add_from_git,
                     )),
             )
     }
