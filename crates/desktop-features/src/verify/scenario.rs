@@ -51,6 +51,23 @@ impl ScenarioRoute {
     }
 }
 
+impl std::fmt::Display for ScenarioRoute {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(gpui_verify::scenario::Route::name(self))
+    }
+}
+
+/// Parses a route as scenario files name it, aliases included, so a command line and a
+/// scenario file accept the same names.
+impl std::str::FromStr for ScenarioRoute {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        serde_json::from_value(serde_json::Value::String(name.to_owned()))
+            .map_err(|error| error.to_string())
+    }
+}
+
 impl gpui_verify::scenario::Route for ScenarioRoute {
     fn name(&self) -> &str {
         match self {

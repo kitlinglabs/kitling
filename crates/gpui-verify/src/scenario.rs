@@ -280,7 +280,8 @@ impl fmt::Display for Act {
 }
 
 /// A forced appearance; the system appearance never decides a frame.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Appearance {
     Light,
     Dark,
@@ -301,6 +302,28 @@ impl Appearance {
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|value| value.as_str() == name)
     }
+}
+
+impl fmt::Display for Appearance {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Appearance {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::parse(name).ok_or_else(|| unknown(name, Self::ALL.map(Self::as_str)))
+    }
+}
+
+/// Why `name` is none of `known`, naming them.
+fn unknown<const N: usize>(name: &str, known: [&str; N]) -> String {
+    format!(
+        "unknown value `{name}`; expected one of: {}",
+        known.join(", ")
+    )
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -332,6 +355,20 @@ impl WidthClass {
             Self::Compact => size(px(720.), px(800.)),
             Self::Regular => size(px(1280.), px(800.)),
         }
+    }
+}
+
+impl fmt::Display for WidthClass {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for WidthClass {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::parse(name).ok_or_else(|| unknown(name, Self::ALL.map(Self::as_str)))
     }
 }
 
