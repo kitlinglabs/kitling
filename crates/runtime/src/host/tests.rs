@@ -1375,7 +1375,7 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     let installed = send(
         &host,
         "cli:test",
-        Request::InstallApply {
+        Request::ResourceDeliver {
             kind: ResourceKind::Skill,
             selector: "notes".to_owned(),
             target: protocol::install_target::TargetQuery {
@@ -1384,7 +1384,7 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
                 ..protocol::install_target::TargetQuery::default()
             },
             if_match: None,
-            dry_run: false,
+            expected_target_fingerprint: None,
         },
     );
     assert_eq!(code(&installed), Some(ErrorCode::Conflict), "{installed:?}");
@@ -1392,6 +1392,73 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     assert!(message.contains("provided_by_plugin"), "{message}");
     assert!(message.contains("acme-tools"), "{message}");
     assert!(!home.join(".claude/skills/kitling/skills/notes").exists());
+    Ok(())
+}
+
+/// A delivery carrying a preview's fingerprint writes only while the target is as previewed,
+/// and answers with what it changed as well as its outcome.
+#[test]
+fn a_delivery_writes_only_the_target_its_preview_saw() -> TestResult {
+    use domain::harness::HarnessId;
+    let (
+        TestLibrary {
+            folder: _root,
+            home,
+            ..
+        },
+        runtime,
+    ) = test_library(claude_code_only(), &[])?;
+    let host =
+        Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
+    // Claude Code is not set up yet, so the create delivers nothing.
+    let created = send(&host, "cli:test", create("Notes"));
+    assert!(created.ok, "{created:?}");
+    std::fs::create_dir_all(home.join(".claude"))?;
+    crate::test_support::install_test_harness_stub(&home, ".claude")?;
+    let target = || protocol::install_target::TargetQuery {
+        harness: Some(HarnessId::ClaudeCode),
+        scope: Some(domain::resource::Scope::User),
+        ..protocol::install_target::TargetQuery::default()
+    };
+    let deliver = |expected: &str| Request::ResourceDeliver {
+        kind: ResourceKind::Skill,
+        selector: "notes".to_owned(),
+        target: target(),
+        if_match: None,
+        expected_target_fingerprint: Some(expected.to_owned()),
+    };
+    let delivered_skill = home.join(".claude/skills/kitling/skills/notes/SKILL.md");
+
+    let preview = send(
+        &host,
+        "cli:test",
+        Request::ResourceDeliveryPreview {
+            kind: ResourceKind::Skill,
+            selector: "notes".to_owned(),
+            target: target(),
+            if_match: None,
+        },
+    );
+    assert!(preview.ok, "{preview:?}");
+    let fingerprint = field(&preview, "expected_target_fingerprint")
+        .and_then(Value::as_str)
+        .ok_or("no fingerprint")?
+        .to_owned();
+    assert!(!delivered_skill.exists(), "a preview writes nothing");
+
+    let stale = send(&host, "cli:test", deliver("sha256:another-target"));
+    assert_eq!(code(&stale), Some(ErrorCode::Conflict), "{stale:?}");
+    assert_eq!(
+        stale.error.as_ref().ok_or("no error")?.message,
+        "the target changed since it was previewed; preview the delivery again"
+    );
+    assert!(!delivered_skill.exists());
+
+    let delivered = send(&host, "cli:test", deliver(&fingerprint));
+    assert!(delivered.ok, "{delivered:?}");
+    assert!(field(&delivered, "outcome").is_some(), "{delivered:?}");
+    assert_eq!(field(&delivered, "changes"), field(&preview, "changes"));
+    assert!(delivered_skill.is_file());
     Ok(())
 }
 
@@ -1432,7 +1499,7 @@ fn a_project_instruction_refusal_reads_as_its_own_sentence() -> TestResult {
     let installed = send(
         &host,
         "cli:test",
-        Request::InstallApply {
+        Request::ResourceDeliver {
             kind: ResourceKind::Instruction,
             selector: "Project Conventions".to_owned(),
             target: protocol::install_target::TargetQuery {
@@ -1441,7 +1508,7 @@ fn a_project_instruction_refusal_reads_as_its_own_sentence() -> TestResult {
                 ..protocol::install_target::TargetQuery::default()
             },
             if_match: None,
-            dry_run: false,
+            expected_target_fingerprint: None,
         },
     );
     assert_eq!(code(&installed), Some(ErrorCode::Conflict), "{installed:?}");

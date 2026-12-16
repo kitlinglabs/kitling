@@ -1,10 +1,10 @@
 {
   "schema": "kitling.cli/1",
-  "op": "install_apply",
+  "op": "resource_deliver",
   "kind": "skill",
   "selector": "code-review",
   "harness": "claude-code",
   "scope": "project",
   "project": "app",
-  "dry_run": false
+  "expected_target_fingerprint": "sha256:0001"
 }

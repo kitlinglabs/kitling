@@ -1936,58 +1936,6 @@ fn policy_changes_need_an_interactive_confirmation() -> TestResult {
     Ok(())
 }
 
-/// `--plan-out` is written by the CLI itself, as a new file, and never over an existing one
-/// unless asked.
-#[test]
-fn plan_out_is_written_locally_and_never_overwrites_by_default() -> TestResult {
-    let fixture = Fixture::new()?;
-    std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
-    install_claude_stub(fixture.home.home())?;
-    let body = fixture.file("review.md", "# Review\n")?;
-    let created = fixture.run(&[
-        "skill",
-        "create",
-        "--name",
-        "Review",
-        "--file",
-        &body.to_string_lossy(),
-    ])?;
-    assert_eq!(created.status.code(), Some(0), "{created:?}");
-    let plan = fixture.home.root().join("plan.json");
-    let plan_arg = plan.to_string_lossy().into_owned();
-    let install = |extra: &[&str]| {
-        let mut args = vec![
-            "--json",
-            "install",
-            "review",
-            "--harness",
-            "claude-code",
-            "--scope",
-            "user",
-            "--plan-out",
-            &plan_arg,
-        ];
-        args.extend_from_slice(extra);
-        fixture.run(&args)
-    };
-    let written = install(&[])?;
-    assert_eq!(written.status.code(), Some(0), "{written:?}");
-    let document: Value = serde_json::from_str(&std::fs::read_to_string(&plan)?)?;
-    assert!(document.get("changes").is_some(), "{document}");
-
-    std::fs::write(&plan, "keep me")?;
-    let refused = install(&[])?;
-    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert_eq!(std::fs::read_to_string(&plan)?, "keep me");
-
-    let replaced = install(&["--force-overwrite"])?;
-    assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
-    assert_ne!(std::fs::read_to_string(&plan)?, "keep me");
-    let applied = fixture.run(&["--json", "apply", "--plan", &plan_arg])?;
-    assert_eq!(applied.status.code(), Some(0), "{applied:?}");
-    Ok(())
-}
-
 #[test]
 fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     let fixture = Fixture::new()?;

@@ -654,27 +654,46 @@ pub enum AgentWritesDto {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct InstallPlanDto {
-    pub plan_id: String,
+pub struct DeliveryPreviewDto {
     pub resource_id: String,
     pub target_id: String,
+    /// The Target as people read it, such as "Claude Code (user)".
+    pub target: String,
     pub harness: HarnessId,
-    pub change_count: usize,
     pub compatibility_note: String,
-    pub plan: Value,
+    /// Pass back to `resource_deliver` to write only while the Target is as previewed.
+    pub expected_target_fingerprint: String,
+    pub change_count: usize,
+    pub changes: Vec<DeliveryChangeDto>,
 }
 
-impl InstallPlanDto {
-    pub fn new(plan: &TargetInstallPlan) -> Result<Self, ErrorBody> {
-        Ok(Self {
-            plan_id: plan.plan.id.clone(),
+/// One file a delivery writes, replaces, or removes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DeliveryChangeDto {
+    pub path: String,
+    pub change: domain::installation::ChangeKind,
+}
+
+impl From<&TargetInstallPlan> for DeliveryPreviewDto {
+    fn from(plan: &TargetInstallPlan) -> Self {
+        Self {
             resource_id: plan.resource_id.as_str().to_owned(),
             target_id: plan.plan.target_id.as_str().to_owned(),
+            target: plan.plan.target_label.clone(),
             harness: plan.plan.harness,
-            change_count: plan.plan.changes.len(),
             compatibility_note: plan.plan.compatibility_note.clone(),
-            plan: to_data(&plan.plan)?,
-        })
+            expected_target_fingerprint: plan.expected_target_fingerprint().to_owned(),
+            change_count: plan.plan.changes.len(),
+            changes: plan
+                .plan
+                .changes
+                .iter()
+                .map(|change| DeliveryChangeDto {
+                    path: change.path.clone(),
+                    change: change.kind,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -1090,7 +1109,7 @@ pub fn command_data(result: &CommandResult) -> Result<(Value, Option<String>), E
             Ok((serde_json::json!({ "proposal": stored }), None))
         }
         CommandResult::TargetInstallPlan { plan, .. } => {
-            Ok((to_data(&InstallPlanDto::new(plan)?)?, None))
+            Ok((to_data(&DeliveryPreviewDto::from(plan))?, None))
         }
         CommandResult::ResourceDeletionPlan { plan, .. } => {
             Ok((to_data(&DeletionPlanDto::from(plan))?, None))

@@ -47,9 +47,8 @@ kitling skill delete <selector> --if-match <etag> | --force [--dry-run]
 kitling skill off <selector>   # skills, agents, commands: no harness loads it; Kitling's copies are removed, a changed or your own copy stays
 kitling skill on <selector>    # back on: Kitling puts its copies back
 kitling skill propose <selector> [--name ...] --file <path|-> [--if-match <etag>] [--proposal-id id]   # applies, like update (kept for compatibility)
-kitling install <selector> [--kind skill] --harness <id> [--scope user|project] [--project <name|id>] [--if-match <etag>] [--dry-run | --plan-out plan.json [--force-overwrite]]
-kitling install <selector> [--kind skill] --target <id> [--target-root <dir>] [--if-match <etag>] [--dry-run | --plan-out plan.json [--force-overwrite]]
-kitling apply --plan plan.json
+kitling install <selector> [--kind skill] --harness <id> [--scope user|project] [--project <name|id>] [--if-match <etag>] [--dry-run | --expected-target-fingerprint <fp>]
+kitling install <selector> [--kind skill] --target <id> [--target-root <dir>] [--if-match <etag>] [--dry-run | --expected-target-fingerprint <fp>]
 kitling uninstall <selector> [--kind skill] [--artifact id] [--if-match <etag>] [--dry-run]
 kitling prompt list|get|create|update|delete ...
 kitling context list|get|create|update|delete ...;  kitling context doc list|get|create|update|delete ...
@@ -69,9 +68,9 @@ Omitted fields on `update`/`propose` keep their current values. `--file -` reads
 (available ones that support the kind). When several match, it exits 2 and lists them; narrow
 with `--scope`/`--project` or pass `--target`. `--target-root` overrides the discovered root.
 
-`--plan-out` writes the reviewed plan from the `kitling` process itself (never the app): a new
-file only, written to a temporary sibling and renamed into place. It refuses an existing file
-unless `--force-overwrite` is given.
+`--dry-run` shows the changes and the target's fingerprint. Passing that fingerprint back with
+`--expected-target-fingerprint` installs only while the target is still as previewed. An install
+never replaces files Kitling did not write: replace or keep them in the app.
 
 A create reports its create-time Harness delivery: where the Resource was installed, which
 Harnesses failed, and which were skipped because an unmanaged file is in the way.

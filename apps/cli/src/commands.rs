@@ -6,7 +6,7 @@ use crate::args::{
     ResourceFields, SourceAction, UninstallArgs, Verb,
 };
 use crate::transport::{Target, Transport};
-use domain::{installation::InstallPlan, prompt_context::ContentFormat, resource::ResourceKind};
+use domain::{prompt_context::ContentFormat, resource::ResourceKind};
 use engine::operation::Actor;
 use protocol::{
     request::{Request, RequestEnvelope},
@@ -36,9 +36,9 @@ fn refresh_command(request: &Request) -> Option<String> {
         | Request::ResourcePublish { kind, selector, .. }
         | Request::ResourceDelete { kind, selector, .. }
         | Request::ResourcePropose { kind, selector, .. }
-        | Request::InstallPlan { kind, selector, .. }
-        | Request::InstallApply { kind, selector, .. }
-        | Request::Uninstall { kind, selector, .. } => {
+        | Request::ResourceDeliveryPreview { kind, selector, .. }
+        | Request::ResourceDeliver { kind, selector, .. }
+        | Request::ResourceDeliveryRemove { kind, selector, .. } => {
             Some(format!("kitling {} get {selector}", kind.wire_value()))
         }
         _ => None,
@@ -131,16 +131,7 @@ fn execute(session: &mut Session, command: Verb) -> Outcome<Response> {
         Verb::Agent(args) => resource(session, ResourceKind::Agent, args.action)?,
         Verb::Command(args) => resource(session, ResourceKind::Command, args.action)?,
         Verb::Instruction(args) => resource(session, ResourceKind::Instruction, args.action)?,
-        Verb::Install(args) => install(session, args)?,
-        Verb::Apply { plan } => {
-            let text = std::fs::read_to_string(&plan)
-                .map_err(|error| usage(format!("could not read {}: {error}", plan.display())))?;
-            let plan: InstallPlan = serde_json::from_str(&text)
-                .map_err(|error| usage(format!("{} is not a plan: {error}", plan.display())))?;
-            session.send(Request::InstallApplyPlan {
-                plan: Box::new(plan),
-            })
-        }
+        Verb::Install(args) => session.send(install(args)),
         Verb::Uninstall(args) => session.send(uninstall(args)),
         Verb::Prompt { action } => prompt(session, action)?,
         Verb::Context { action } => context(session, action)?,
@@ -510,7 +501,7 @@ fn import_folder(
     }))
 }
 
-fn install(session: &mut Session, args: InstallArgs) -> Outcome<Response> {
+fn install(args: InstallArgs) -> Request {
     let kind = args.kind.into();
     let target = protocol::install_target::TargetQuery {
         target_id: args.target,
@@ -519,91 +510,26 @@ fn install(session: &mut Session, args: InstallArgs) -> Outcome<Response> {
         scope: args.scope.map(Into::into),
         project: args.project,
     };
-    let Some(plan_out) = args.plan_out else {
-        return Ok(session.send(Request::InstallApply {
+    if args.dry_run {
+        Request::ResourceDeliveryPreview {
             kind,
             selector: args.selector,
             target,
             if_match: args.if_match,
-            dry_run: args.dry_run,
-        }));
-    };
-    let plan_out = absolute(&plan_out)?;
-    if !args.force_overwrite && std::fs::symlink_metadata(&plan_out).is_ok() {
-        return Err(usage(format!(
-            "{} already exists; pass --force-overwrite to replace it",
-            plan_out.display()
-        )));
-    }
-    let response = session.require(Request::InstallPlan {
-        kind,
-        selector: args.selector,
-        target,
-        if_match: args.if_match,
-    })?;
-    let document = response
-        .data
-        .as_ref()
-        .and_then(|data| data.get("plan"))
-        .ok_or_else(|| {
-            Box::new(Response::failure(
-                ErrorBody::new(
-                    ErrorCode::Internal,
-                    "the plan response carries no plan document",
-                ),
-                None,
-            ))
-        })?;
-    write_plan(&plan_out, document, args.force_overwrite)
-        .map_err(|error| usage(format!("could not write {}: {error}", plan_out.display())))?;
-    Ok(response)
-}
-
-/// Writes `document` to a temporary sibling of `path`, then links it into place: a new file
-/// only, unless `overwrite`, which atomically replaces whatever is at `path` (a symlink there is
-/// replaced, not followed).
-fn write_plan(path: &Path, document: &Value, overwrite: bool) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let directory = path.parent().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "the path has no parent")
-    })?;
-    let name = path.file_name().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "the path has no file name",
-        )
-    })?;
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let temporary = directory.join(format!(
-        ".{}.{}-{nonce}.tmp",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    let mut encoded = serde_json::to_vec_pretty(document).map_err(std::io::Error::other)?;
-    encoded.push(b'\n');
-    let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(&encoded)?;
-        file.sync_all()?;
-        drop(file);
-        if overwrite {
-            std::fs::rename(&temporary, path)
-        } else {
-            // Linking fails if anything appeared at `path` since the check: never clobbered.
-            std::fs::hard_link(&temporary, path)
         }
-    })();
-    let _ = std::fs::remove_file(&temporary);
-    written
+    } else {
+        Request::ResourceDeliver {
+            kind,
+            selector: args.selector,
+            target,
+            if_match: args.if_match,
+            expected_target_fingerprint: args.expected_target_fingerprint,
+        }
+    }
 }
 
 fn uninstall(args: UninstallArgs) -> Request {
-    Request::Uninstall {
+    Request::ResourceDeliveryRemove {
         kind: args.kind.into(),
         selector: args.selector,
         artifact_id: args.artifact,

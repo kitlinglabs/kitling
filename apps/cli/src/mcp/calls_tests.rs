@@ -397,7 +397,7 @@ fn each_tool_sends_only_library_requests() {
         (
             "install",
             with(json!({ "harness": "codex", "dry_run": true })),
-            &["install_apply"],
+            &["resource_delivery_preview"],
         ),
         (
             "project_add",
@@ -462,7 +462,7 @@ fn each_tool_sends_only_library_requests() {
 }
 
 /// Answers each request with the data the tool needs to carry on to its next request: a context
-/// with one note, and an install plan to apply.
+/// with one note.
 struct Answering {
     sent: BTreeSet<RequestOp>,
 }
@@ -476,20 +476,6 @@ impl Library for Answering {
                 "slug": "keeper",
                 "tokens": 1,
                 "documents": [{ "id": "note-1", "relative_path": "notes/a.md" }],
-            }),
-            RequestOp::InstallApply => json!({
-                "change_count": 0,
-                "plan": {
-                    "id": "plan-1",
-                    "resourceId": "resource-1",
-                    "targetId": "codex:user:home",
-                    "targetLabel": "Codex",
-                    "harness": "codex",
-                    "compatibility": "exact",
-                    "compatibilityNote": "",
-                    "expectedTargetFingerprint": "fingerprint",
-                    "changes": [],
-                },
             }),
             _ => json!({ "resource_id": "resource-1", "slug": "keeper" }),
         };
@@ -550,6 +536,7 @@ fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
             json!({ "kind": "context", "slug_or_id": "keeper", "if_match": "etag-1" }),
         ),
         ("install", skill(json!({}))),
+        ("install", skill(json!({ "dry_run": true }))),
         ("project_add", json!({ "name": "P", "path": "/p" })),
         ("eval_run", json!({ "slug_or_id": "keeper" })),
         (
@@ -635,7 +622,7 @@ fn install_asks_for_the_whole_target_it_was_given() {
     );
     assert_eq!(
         requests,
-        [Request::InstallApply {
+        [Request::ResourceDeliveryPreview {
             kind: ResourceKind::Skill,
             selector: "keeper".to_owned(),
             target: TargetQuery {
@@ -645,7 +632,6 @@ fn install_asks_for_the_whole_target_it_was_given() {
                 ..TargetQuery::default()
             },
             if_match: None,
-            dry_run: true,
         }]
     );
 }

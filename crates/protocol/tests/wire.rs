@@ -109,8 +109,8 @@ fn golden_resource_update_request() -> TestResult {
 }
 
 #[test]
-fn golden_install_apply_request() -> TestResult {
-    let mut envelope = RequestEnvelope::new(Request::InstallApply {
+fn golden_resource_delivery_requests() -> TestResult {
+    let mut envelope = RequestEnvelope::new(Request::ResourceDeliveryPreview {
         kind: ResourceKind::Skill,
         selector: "code-review".to_owned(),
         target: protocol::install_target::TargetQuery {
@@ -119,12 +119,11 @@ fn golden_install_apply_request() -> TestResult {
             ..protocol::install_target::TargetQuery::default()
         },
         if_match: None,
-        dry_run: true,
     });
-    assert_golden("request_install_apply.json", &envelope)?;
+    assert_golden("request_resource_delivery_preview.json", &envelope)?;
     assert_golden(
-        "request_install_discover.json",
-        &RequestEnvelope::new(Request::InstallApply {
+        "request_resource_deliver.json",
+        &RequestEnvelope::new(Request::ResourceDeliver {
             kind: ResourceKind::Skill,
             selector: "code-review".to_owned(),
             target: protocol::install_target::TargetQuery {
@@ -134,7 +133,7 @@ fn golden_install_apply_request() -> TestResult {
                 ..protocol::install_target::TargetQuery::default()
             },
             if_match: None,
-            dry_run: false,
+            expected_target_fingerprint: Some("sha256:0001".to_owned()),
         }),
     )?;
     envelope.actor = Some("robot:x".to_owned());
@@ -606,12 +605,12 @@ fn socket_actors_cannot_escalate_to_the_app_or_across_classes() -> TestResult {
     Ok(())
 }
 
-/// The host never writes files for a client: a frame still carrying the removed `plan_out`
-/// field is refused instead of silently planning without saving.
+/// The host never writes files for a client: a frame carrying a `plan_out` field is refused
+/// instead of silently previewing without saving.
 #[test]
-fn a_frame_with_the_removed_plan_out_field_is_a_usage_error() -> TestResult {
+fn a_frame_with_a_plan_out_field_is_a_usage_error() -> TestResult {
     let frame = serde_json::json!({
-        "schema": SCHEMA, "op": "install_plan", "kind": "skill", "selector": "review",
+        "schema": SCHEMA, "op": "resource_delivery_preview", "kind": "skill", "selector": "review",
         "target": "claude-code:user", "target_root": "/tmp/x", "plan_out": "/etc/passwd"
     });
     let refused = RequestEnvelope::from_frame(frame.clone()).map_err(|error| error.code);
@@ -628,8 +627,8 @@ fn a_frame_with_the_removed_plan_out_field_is_a_usage_error() -> TestResult {
 fn unknown_wire_harness_ids_are_refused_without_interning() {
     let frame = |harness: &str| {
         serde_json::json!({
-            "schema": SCHEMA, "op": "install_apply", "kind": "skill", "selector": "review",
-            "harness": harness, "dry_run": true
+            "schema": SCHEMA, "op": "resource_delivery_preview", "kind": "skill", "selector": "review",
+            "harness": harness
         })
     };
     let unknown = "wire-only-harness-0001";

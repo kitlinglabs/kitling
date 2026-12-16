@@ -1,9 +1,8 @@
 {
   "schema": "kitling.cli/1",
-  "op": "install_apply",
+  "op": "resource_delivery_preview",
   "kind": "skill",
   "selector": "code-review",
   "target": "claude-code:user",
-  "target_root": "/Users/me/.claude",
-  "dry_run": true
+  "target_root": "/Users/me/.claude"
 }
