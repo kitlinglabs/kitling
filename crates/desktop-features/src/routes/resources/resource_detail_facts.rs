@@ -336,7 +336,7 @@ fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -
 /// One Marketplace row as the details show it.
 #[derive(Clone, Debug)]
 pub(super) struct PublicationRow {
-    pub(super) line: crate::routes::library::publications::PublicationLine,
+    pub(super) line: crate::routes::resources::publish::publications::PublicationLine,
     /// Its action runs.
     pub(super) busy: bool,
     /// Its last action changed nothing, in words.

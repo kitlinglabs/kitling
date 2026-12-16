@@ -19,6 +19,7 @@
 use super::install_controller::InstallFlow;
 use super::install_controller::plain_refusal;
 use crate::actions::ShowVersionHistory;
+use crate::presenters::CHANGED_SINCE;
 use crate::routes::discover::install::install_questions_presenters::{
     BatchAnswers, BatchQuestions, NOTHING_ADDED, add_subtitle,
 };
@@ -31,8 +32,6 @@ use crate::routes::discover::install::install_sheet_presenters::{
 };
 use crate::routes::discover::sources::add_from_git::{Recovery, source_error_line};
 use crate::routes::discover::sources::git_sheet_preview::{PluginRef, SourceRequestRef};
-use crate::routes::library::library_changes::CHANGED_SINCE;
-use crate::routes::library::library_route::LibraryRoute;
 use crate::shell::sheet_dialogs::Sheet;
 use desktop_app::catalog::{CatalogService, ReadFailure};
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -791,9 +790,7 @@ impl InstallFlow {
                         outcome,
                         ..
                     }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
+                        this.link.accept_status(read_model, cx);
                         if kind.answers_request
                             && let Some(handle) = &handle
                         {
@@ -963,9 +960,7 @@ impl InstallFlow {
                 }
                 match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
+                        this.link.accept_status(read_model, cx);
                         this.submit_restores(restores, done, window, cx);
                     }
                     other => {

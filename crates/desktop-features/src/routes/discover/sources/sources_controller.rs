@@ -18,7 +18,6 @@ use crate::routes::discover::sources::source_presenters::{
     CHANGE_SOURCE_FOLDER, STOP_UPDATES, list_name,
 };
 use crate::routes::discover::sources::sources_state::{SourceActionFailure, SourcesState};
-use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resources::resource_route::delete::SourceMemberTarget;
 use crate::routes::settings::sources_settings::{
@@ -51,7 +50,6 @@ const PROGRESS_POLL: Duration = Duration::from_millis(250);
 /// Library is read through its [`LibraryLink`].
 pub(crate) struct DiscoverFlow {
     pub(crate) link: LibraryLink,
-    pub(crate) library_route: Entity<LibraryRoute>,
     pub(crate) install: Entity<crate::routes::discover::install::install_controller::InstallFlow>,
     /// The window's Library data folder, set again when the window switches Library.
     pub(crate) data_root: Option<std::path::PathBuf>,
@@ -67,7 +65,6 @@ pub(crate) struct DiscoverFlow {
 impl DiscoverFlow {
     pub(crate) fn new(
         link: LibraryLink,
-        library_route: Entity<LibraryRoute>,
         install: Entity<crate::routes::discover::install::install_controller::InstallFlow>,
         data_root: Option<std::path::PathBuf>,
         sources: Entity<SourcesState>,
@@ -82,7 +79,6 @@ impl DiscoverFlow {
         });
         Self {
             link,
-            library_route,
             install,
             data_root,
             sources,
@@ -590,9 +586,7 @@ impl DiscoverFlow {
                 }
                 let failed = match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
+                        this.link.accept_status(read_model, cx);
                         false
                     }
                     Ok(LibraryMutationUpdate::Error(error)) => {
@@ -1254,9 +1248,7 @@ impl DiscoverFlow {
                 }
                 match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
+                        this.link.accept_status(read_model, cx);
                     }
                     other => {
                         if let Ok(LibraryMutationUpdate::Error(error)) = &other {

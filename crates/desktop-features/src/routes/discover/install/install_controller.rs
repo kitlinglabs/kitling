@@ -16,7 +16,6 @@ use super::one_click_install::Replaced;
 use crate::routes::discover::install::harness_plugins::HarnessPlugins;
 use crate::routes::discover::sources::add_from_git::FILES_REFUSED;
 use crate::routes::discover::sources::sources_state::SourcesState;
-use crate::routes::library::library_route::LibraryRoute;
 use crate::shell::library_link::LibraryLink;
 use crate::shell::sheet_dialogs::LazySheet;
 use crate::shell::sheet_dialogs::Sheet;
@@ -122,7 +121,6 @@ fn trust_request_opening(id: &str, request: &str) -> Option<(SheetSource, TrustR
 /// [`LibraryLink`].
 pub(crate) struct InstallFlow {
     pub(crate) link: LibraryLink,
-    pub(crate) library_route: Entity<LibraryRoute>,
     pub(crate) sources: Entity<SourcesState>,
     pub(crate) install_sheet: LazySheet<InstallSheet>,
     pub(crate) harness_plugins: Entity<HarnessPlugins>,
@@ -139,17 +137,15 @@ pub(crate) struct InstallFlow {
 impl InstallFlow {
     pub(crate) fn new(
         link: LibraryLink,
-        library_route: Entity<LibraryRoute>,
         sources: Entity<SourcesState>,
         cx: &mut Context<Self>,
     ) -> Self {
         // The selected Project's team plugins follow the Library route's selection.
-        let team_plugins = cx.observe(&library_route, |this: &mut Self, _, cx| {
+        let team_plugins = link.observe_library(cx, |this: &mut Self, cx| {
             this.refresh_project_team_plugins(cx);
         });
         Self {
             link,
-            library_route,
             sources,
             install_sheet: LazySheet::default(),
             harness_plugins: cx.new(|_| HarnessPlugins::default()),
@@ -184,8 +180,12 @@ impl InstallFlow {
         self.link.close_sheet(sheet, cx);
     }
 
-    pub(crate) const fn library_route(&self) -> &Entity<LibraryRoute> {
-        &self.library_route
+    /// The Library's status as last read.
+    pub(crate) fn library_status(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<std::sync::Arc<engine::read_models::LibraryStatusReadModel>> {
+        self.link.library_status(cx)
     }
 
     pub(crate) fn open_install_sheet(
@@ -313,12 +313,7 @@ impl InstallFlow {
                 return place.project_id().map(ToOwned::to_owned);
             }
         }
-        self.library_route
-            .read(cx)
-            .model()
-            .workspace_selection
-            .project_id()
-            .map(ToOwned::to_owned)
+        self.link.selected_project_id(cx)
     }
 
     fn read_sheet(
@@ -562,9 +557,7 @@ impl InstallFlow {
                         outcome,
                         ..
                     }) if installed(&outcome) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
+                        this.link.accept_status(read_model, cx);
                         if let Some(sheet) = this.install_sheet.existing() {
                             sheet.update(cx, InstallSheet::finished);
                         }
@@ -659,7 +652,7 @@ impl InstallFlow {
             }
         };
         let (_, receiver) = operation.into_parts();
-        let route = self.library_route.clone();
+        let link = self.link.clone();
         cx.spawn_in(window, async move |_, cx| {
             if let Ok(LibraryMutationUpdate::Error(error)) = receiver.recv().await {
                 tracing::warn!(%error, "a delivery choice changed nothing");
@@ -667,7 +660,7 @@ impl InstallFlow {
                     &mutation, &error,
                 );
                 let _ = cx.update(|window, cx| {
-                    crate::shell::problem_toast::show_delivery_error(message, &route, window, cx);
+                    link.show_delivery_error(message, window, cx);
                 });
             }
         })

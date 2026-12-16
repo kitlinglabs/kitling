@@ -110,7 +110,7 @@ pub(crate) enum ResourceDetailEvent {
     /// position among the Skill's.
     Publication(
         usize,
-        crate::routes::library::publications::PublicationAction,
+        crate::routes::resources::publish::publications::PublicationAction,
     ),
     /// More actions → Add eval or Edit eval: the Skill's eval sheet on the Evals page.
     OpenEvalSheet,
@@ -186,7 +186,7 @@ pub(crate) struct ResourceDetailView {
     /// What waits for the user's yes, for the request banner.
     requests: Entity<crate::routes::library::library_requests::LibraryRequests>,
     /// The shown Skill's publications, for its Marketplace rows.
-    publications: Entity<crate::routes::library::publications::Publications>,
+    publications: Entity<crate::routes::resources::publish::publications::Publications>,
     /// The Library route, for pending mutations and the Library's tag list.
     library_route: Entity<LibraryRoute>,
     /// The route that owns this pane; held weakly so the pane does not keep its owner alive.
@@ -799,7 +799,7 @@ impl ResourceDetailView {
             .of(resource_id)
             .iter()
             .map(|status| facts::PublicationRow {
-                line: crate::routes::library::publications::publication_line(
+                line: crate::routes::resources::publish::publications::publication_line(
                     status.state,
                     &status.publication.marketplace_name(),
                 ),
@@ -1564,8 +1564,10 @@ pub(crate) fn allow_declined_mutation(
 }
 
 /// The Skill `detail` shows, as the Share sheet and its Marketplace rows name it.
-fn shared_skill(detail: &ResourceDetail) -> crate::routes::library::share_sheet::SharedSkill {
-    crate::routes::library::share_sheet::SharedSkill {
+fn shared_skill(
+    detail: &ResourceDetail,
+) -> crate::routes::resources::publish::share_sheet::SharedSkill {
+    crate::routes::resources::publish::share_sheet::SharedSkill {
         resource_id: detail.resource.id.clone(),
         name: detail.resource.name.clone(),
         slug: detail.resource.slug.as_str().to_owned(),

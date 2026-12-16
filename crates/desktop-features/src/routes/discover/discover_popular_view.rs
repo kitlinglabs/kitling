@@ -16,8 +16,8 @@ use super::discover_view::{
     flag_pills,
 };
 use crate::features::menu::checked_items;
+use crate::features::menu::filter_button;
 use crate::routes::discover::sources::add_from_git::GETTING_FILES;
-use crate::routes::library::library_collection_view::toolbar::resource_filter_button;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
@@ -42,7 +42,7 @@ impl DiscoverView {
     pub(super) fn sort_menu(&self, cx: &Context<Self>) -> AnyElement {
         let selected = self.picks.read(cx).sort();
         let state = self.picks.downgrade();
-        resource_filter_button("discover-sort", sort_label(selected), cx)
+        filter_button("discover-sort", sort_label(selected), cx)
             .icon(IconName::ChevronsUpDown)
             .tooltip(SORT_TIP)
             .accessibility_label(format!("{SORT}: {}", sort_label(selected)))

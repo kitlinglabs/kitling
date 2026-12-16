@@ -34,8 +34,6 @@ pub(crate) struct UndoChange {
     pub(crate) revision_id: RevisionId,
 }
 
-pub(crate) const CHANGED_SINCE: &str = "This skill changed since. Use Version history to go back.";
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChangeArrived(pub(crate) ChangeNotice);
 

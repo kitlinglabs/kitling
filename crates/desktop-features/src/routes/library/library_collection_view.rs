@@ -88,7 +88,7 @@ pub(crate) enum ResourceRowAction {
         resource_id: ResourceId,
         name: String,
     },
-    Share(crate::routes::library::share_sheet::SharedSkill),
+    Share(crate::routes::resources::publish::share_sheet::SharedSkill),
     VersionHistory {
         resource_id: ResourceId,
     },
