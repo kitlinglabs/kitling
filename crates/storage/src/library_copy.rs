@@ -189,6 +189,145 @@ pub struct NamedPaths {
     pub folders: BTreeSet<PathBuf>,
 }
 
+/// Maps an I/O error at `path` into a [`LibraryCopyError`].
+fn io_at(path: &Path) -> impl FnOnce(std::io::Error) -> LibraryCopyError {
+    let path = path.to_path_buf();
+    move |source| LibraryCopyError::Io { path, source }
+}
+
+/// Whether the file `name` is a SQLite database or one of its side files.
+///
+/// Side files are `-wal`, `-shm` and `-journal`. A copy never takes one as bytes: a database
+/// being written is not consistent, and it names paths a copy must rewrite.
+#[must_use]
+pub fn is_database_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".db", ".sqlite"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+        || lower.contains(".db-")
+        || lower.contains(".sqlite-")
+}
+
+/// Whether the file `name` is a lock another process holds: a copy never takes one.
+#[cfg(feature = "test-support")]
+fn is_lock_file(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".lock")
+}
+
+/// Copies the Library folder `source` into `destination`.
+///
+/// Every file is copied except databases and locks, at any depth (clones where the volume makes
+/// them, see [`clone_path`]); then the database comes through [`snapshot_database`].
+#[cfg(feature = "test-support")]
+pub fn copy_library(source: &Path, destination: &Path) -> Result<(), LibraryCopyError> {
+    std::fs::create_dir_all(destination).map_err(io_at(destination))?;
+    for entry in std::fs::read_dir(source).map_err(io_at(source))? {
+        let entry = entry.map_err(io_at(source))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if is_database_file(&name) || is_lock_file(&name) {
+            continue;
+        }
+        clone_path(&entry.path(), &destination.join(&*name))?;
+    }
+    // A folder cloned whole brings its own databases and locks: they go too.
+    remove_matching(destination, &|name| {
+        is_database_file(name) || is_lock_file(name)
+    })?;
+    snapshot_database(
+        &crate::library_store::LibraryStore::database_path(source),
+        &crate::library_store::LibraryStore::database_path(destination),
+    )
+}
+
+/// Copies `from` (a file, folder, or symlink, never followed) to `to`, whose parent is made.
+///
+/// It is an APFS clone (`cp -c`) where the volume makes one, a byte copy otherwise. Refuses to
+/// write over something at `to`, or through a symlink on the way to it.
+#[cfg(feature = "test-support")]
+pub fn clone_path(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
+    if let Some(link) = to.ancestors().skip(1).find(|ancestor| {
+        std::fs::symlink_metadata(ancestor).is_ok_and(|metadata| metadata.is_symlink())
+    }) {
+        return Err(LibraryCopyError::Invalid(format!(
+            "refusing to copy into {}: {} is a link",
+            to.display(),
+            link.display()
+        )));
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(LibraryCopyError::Invalid(format!(
+            "refusing to copy over {}",
+            to.display()
+        )));
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(io_at(parent))?;
+    }
+    let cloned = std::process::Command::new("/bin/cp")
+        .args(["-c", "-R", "-P"])
+        .arg(from)
+        .arg(to)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if cloned {
+        return Ok(());
+    }
+    // No clones on this volume (or no `cp -c`): drop what the clone left, copy the bytes.
+    if std::fs::symlink_metadata(to).is_ok_and(|metadata| metadata.is_dir()) {
+        std::fs::remove_dir_all(to).map_err(io_at(to))?;
+    } else if std::fs::symlink_metadata(to).is_ok() {
+        std::fs::remove_file(to).map_err(io_at(to))?;
+    }
+    copy_bytes(from, to)
+}
+
+/// Copies `from` to `to` byte for byte, symlinks as symlinks (never followed).
+#[cfg(feature = "test-support")]
+fn copy_bytes(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
+    let kind = std::fs::symlink_metadata(from)
+        .map_err(io_at(from))?
+        .file_type();
+    if kind.is_symlink() {
+        let target = std::fs::read_link(from).map_err(io_at(from))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, to).map_err(io_at(to))?;
+        #[cfg(not(unix))]
+        return Err(LibraryCopyError::Invalid(format!(
+            "cannot copy the link {} to {}",
+            from.display(),
+            target.display()
+        )));
+    } else if kind.is_dir() {
+        std::fs::create_dir_all(to).map_err(io_at(to))?;
+        for entry in std::fs::read_dir(from).map_err(io_at(from))? {
+            let entry = entry.map_err(io_at(from))?;
+            copy_bytes(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else {
+        std::fs::copy(from, to).map_err(io_at(from))?;
+    }
+    Ok(())
+}
+
+/// Removes every file below `root` whose name `matches`; symlinks are never followed.
+#[cfg(feature = "test-support")]
+fn remove_matching(root: &Path, matches: &dyn Fn(&str) -> bool) -> Result<(), LibraryCopyError> {
+    for entry in std::fs::read_dir(root).map_err(io_at(root))? {
+        let entry = entry.map_err(io_at(root))?;
+        let kind = entry.file_type().map_err(io_at(root))?;
+        let path = entry.path();
+        if kind.is_dir() {
+            remove_matching(&path, matches)?;
+        } else if matches(&entry.file_name().to_string_lossy()) {
+            std::fs::remove_file(&path).map_err(io_at(&path))?;
+        }
+    }
+    Ok(())
+}
+
 /// Snapshots the database at `source` into a new file at `destination` with SQLite's online
 /// backup, consistent while another process writes. `source` is opened read-only.
 pub fn snapshot_database(source: &Path, destination: &Path) -> Result<(), LibraryCopyError> {
@@ -336,8 +475,11 @@ pub fn rewrite_symlinks(root: &Path, rewrite: &Rewrite) -> Result<usize, Library
     Ok(changed)
 }
 
-/// Every place the database at `database` (all tables, every text and blob value) and every
-/// symlink under `folders` names outside `fence`. Empty when the copy is safe to open.
+/// Every place a copy names outside `fence`; empty when the copy is safe to open.
+///
+/// It reads the database at `database` (all tables, every text and blob value) and every
+/// symlink under `folders`, and lists every other database file under `folders`, which it
+/// cannot read.
 pub fn scan(
     database: &Path,
     folders: &[&Path],
@@ -381,8 +523,53 @@ pub fn scan(
                 });
             }
         }
+        for other in other_databases(folder, database)? {
+            escapes.push(Escape {
+                place: other.display().to_string(),
+                path: "a database this scan does not read".to_owned(),
+            });
+        }
     }
     Ok(escapes)
+}
+
+/// The database files under `root` (links not followed) other than `scanned` and its side
+/// files (`-wal`, `-shm`, `-journal`).
+fn other_databases(root: &Path, scanned: &Path) -> Result<Vec<PathBuf>, LibraryCopyError> {
+    let own_side_file = |path: &Path| {
+        path.parent() == scanned.parent()
+            && path
+                .file_name()
+                .zip(scanned.file_name())
+                .is_some_and(|(name, scanned)| {
+                    name.to_string_lossy()
+                        .strip_prefix(&*scanned.to_string_lossy())
+                        .is_some_and(|rest| rest.starts_with('-'))
+                })
+    };
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry.map_err(io_at(&folder))?;
+            let kind = entry.file_type().map_err(io_at(&folder))?;
+            let path = entry.path();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file()
+                && is_database_file(&entry.file_name().to_string_lossy())
+                && path != scanned
+                && !own_side_file(&path)
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 struct Table {
@@ -511,23 +698,19 @@ fn quoted(identifier: &str) -> String {
 
 /// Every symlink under `root` (not followed), `root` included when it is one.
 fn symlinks(root: &Path) -> Result<Vec<PathBuf>, LibraryCopyError> {
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| LibraryCopyError::Io { path, source }
-    };
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(path) = pending.pop() {
         let kind = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata.file_type(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && path == root => continue,
-            Err(error) => return Err(io(&path)(error)),
+            Err(error) => return Err(io_at(&path)(error)),
         };
         if kind.is_symlink() {
             found.push(path);
         } else if kind.is_dir() {
-            for entry in std::fs::read_dir(&path).map_err(io(&path))? {
-                pending.push(entry.map_err(io(&path))?.path());
+            for entry in std::fs::read_dir(&path).map_err(io_at(&path))? {
+                pending.push(entry.map_err(io_at(&path))?.path());
             }
         }
     }

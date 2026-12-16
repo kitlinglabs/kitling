@@ -372,3 +372,161 @@ fn a_fence_refuses_a_sandbox_holding_the_real_home() {
         "{fenced:?}"
     );
 }
+
+/// A Library folder with its database, files and a link, plus a database and a lock at the top
+/// and deeper down, as a person's Library can hold after an upgrade's backup.
+#[cfg(feature = "test-support")]
+fn library_folder(root: &Path) -> PathBuf {
+    let library = root.join("library");
+    std::fs::create_dir_all(&library).unwrap_or_else(|error| panic!("{error}"));
+    let store = LibraryStore::open(&library).unwrap_or_else(|error| panic!("open: {error}"));
+    drop(store);
+    let write = |path: &Path, text: &str| {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{error}"));
+        }
+        std::fs::write(path, text).unwrap_or_else(|error| panic!("{error}"));
+    };
+    write(&library.join("notes/review.md"), "# Review\n");
+    write(&library.join("backup-before-upgrade.db"), "old");
+    write(&library.join(".kitling-library.lock"), "");
+    write(&library.join("cache/evals.sqlite"), "cache");
+    write(&library.join("cache/evals.sqlite-wal"), "wal");
+    write(&library.join("cache/held.lock"), "");
+    std::os::unix::fs::symlink("notes", library.join("shortcut"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    library
+}
+
+/// A copy takes the Library's files and links, but no database or lock at any depth: those
+/// are consistent only through the backup, and name paths the copy has to rewrite.
+#[cfg(feature = "test-support")]
+#[test]
+fn a_library_copy_takes_files_and_links_but_no_database_or_lock() {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    // Canonical: on macOS the temporary folder is under `/var`, itself a link.
+    let root = root
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let library = library_folder(&root);
+    let copy = root.join("copy");
+    copy_library(&library, &copy).unwrap_or_else(|error| panic!("copy: {error}"));
+
+    assert_eq!(
+        std::fs::read_to_string(copy.join("notes/review.md"))
+            .ok()
+            .as_deref(),
+        Some("# Review\n")
+    );
+    assert_eq!(
+        std::fs::read_link(copy.join("shortcut")).ok(),
+        Some(PathBuf::from("notes")),
+        "the link stays a link to the same place"
+    );
+    for left_out in [
+        "backup-before-upgrade.db",
+        ".kitling-library.lock",
+        "cache/evals.sqlite",
+        "cache/evals.sqlite-wal",
+        "cache/held.lock",
+    ] {
+        assert!(
+            matches!(
+                std::fs::symlink_metadata(copy.join(left_out)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            ),
+            "{left_out} was copied"
+        );
+    }
+    LibraryStore::open(&copy)
+        .and_then(|mut store| store.validate_current_schema())
+        .unwrap_or_else(|error| panic!("the copied database opens: {error}"));
+}
+
+/// A copy never lands on something already there, or through a link someone placed on the way.
+#[cfg(feature = "test-support")]
+#[test]
+fn a_clone_refuses_to_write_over_a_path_or_through_a_link() {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    // Canonical: on macOS the temporary folder is under `/var`, itself a link.
+    let root = root
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let from = root.join("from.txt");
+    std::fs::write(&from, "text").unwrap_or_else(|error| panic!("{error}"));
+    let taken = root.join("taken.txt");
+    std::fs::write(&taken, "mine").unwrap_or_else(|error| panic!("{error}"));
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap_or_else(|error| panic!("{error}"));
+    std::os::unix::fs::symlink(&elsewhere, root.join("link"))
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    assert!(matches!(
+        clone_path(&from, &taken),
+        Err(LibraryCopyError::Invalid(message)) if message.contains("over")
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&taken).ok().as_deref(),
+        Some("mine")
+    );
+    assert!(matches!(
+        clone_path(&from, &root.join("link/inside.txt")),
+        Err(LibraryCopyError::Invalid(message)) if message.contains("is a link")
+    ));
+    assert!(std::fs::read_dir(&elsewhere).is_ok_and(|mut entries| entries.next().is_none()));
+}
+
+/// Where the volume makes no clones, the byte copy keeps links as links, never following one.
+#[cfg(feature = "test-support")]
+#[test]
+fn the_byte_copy_keeps_links_as_links() {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    // Canonical: on macOS the temporary folder is under `/var`, itself a link.
+    let root = root
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let library = library_folder(&root);
+    let copy = root.join("bytes");
+    copy_bytes(&library, &copy).unwrap_or_else(|error| panic!("copy: {error}"));
+    assert!(
+        std::fs::symlink_metadata(copy.join("shortcut"))
+            .is_ok_and(|metadata| metadata.is_symlink())
+    );
+    assert_eq!(
+        std::fs::read_to_string(copy.join("notes/review.md"))
+            .ok()
+            .as_deref(),
+        Some("# Review\n")
+    );
+}
+
+/// The scan reads one database; any other in the copy (an upgrade's backup, a cache) could name
+/// the real home unread, so it refuses the copy. The scanned database's own side files pass.
+#[test]
+fn the_scan_refuses_a_database_it_does_not_read() {
+    let library = synthetic();
+    rewrite_database(&library.database, &library.rewrite())
+        .unwrap_or_else(|error| panic!("rewrite: {error}"));
+    let side_file = library.database.with_file_name("workspace.db-wal");
+    std::fs::write(&side_file, b"").unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        library.scan(),
+        Vec::new(),
+        "the database's own side file passes"
+    );
+
+    let backup = library.library.join("backups/before-upgrade.db");
+    std::fs::create_dir_all(backup.parent().unwrap_or(&library.library))
+        .unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(&backup, b"").unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        library.scan(),
+        vec![Escape {
+            place: backup.display().to_string(),
+            path: "a database this scan does not read".to_owned(),
+        }]
+    );
+}

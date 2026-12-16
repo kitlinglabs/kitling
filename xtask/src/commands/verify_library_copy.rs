@@ -12,7 +12,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
 
 use anyhow::{Context, Result};
 use clap::Args;
@@ -22,7 +21,7 @@ use gpui_verify_xtask::{
 };
 use serde::{Deserialize, Serialize};
 use storage::library_copy::{
-    Fence, Rewrite, named_paths, rewrite_database, rewrite_symlinks, scan, snapshot_database,
+    Fence, Rewrite, clone_path, copy_library, named_paths, rewrite_database, rewrite_symlinks, scan,
 };
 
 use super::verify::CONFIG;
@@ -178,19 +177,9 @@ fn take_snapshot(library: &Path, real_home: &Path, snapshot: &Path) -> Result<()
             .with_context(|| format!("could not remove {}", snapshot.display()))?;
     }
     let library_copy = snapshot.join("library");
-    fs::create_dir_all(&library_copy)?;
-    for entry in fs::read_dir(library)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // The database comes through the backup below; locks and other databases (an
-        // upgrade's backup, which names the same paths) stay behind.
-        if is_database(&name) || has_extension(&name, "lock") {
-            continue;
-        }
-        clone(&entry.path(), &library_copy.join(&name))?;
-    }
+    // Locks and other databases (an upgrade's backup, which names the same paths) stay behind.
+    copy_library(library, &library_copy)?;
     let database = library_copy.join("workspace.db");
-    snapshot_database(&library.join("workspace.db"), &database)?;
 
     let named = named_paths(&database, real_home)?;
     let home_copy = snapshot.join("home");
@@ -284,8 +273,8 @@ fn prepare_sandbox(
     fs::create_dir_all(sandbox.join("out"))?;
     let sandbox = sandbox.canonicalize()?;
     let (data, home) = (sandbox.join("data"), sandbox.join("home"));
-    clone(&snapshot.join("library"), &data)?;
-    clone(&snapshot.join("home"), &home)?;
+    clone_path(&snapshot.join("library"), &data)?;
+    clone_path(&snapshot.join("home"), &home)?;
     let rewrite = Rewrite::new([
         (library.to_path_buf(), data.clone()),
         (real_home.to_path_buf(), home.clone()),
@@ -293,35 +282,21 @@ fn prepare_sandbox(
     let database = data.join("workspace.db");
     let values = rewrite_database(&database, &rewrite)?;
     let links = rewrite_symlinks(&home, &rewrite)? + rewrite_symlinks(&data, &rewrite)?;
-    let other_databases: Vec<PathBuf> = walk(&data)?
-        .into_iter()
-        .filter(|path| {
-            path != &database
-                && path
-                    .file_name()
-                    .is_some_and(|name| is_database(&name.to_string_lossy()))
-        })
-        .collect();
     let escapes = scan(
         &database,
         &[&home, &data],
         &Fence::new(real_home, &sandbox, &home)?,
     )?;
-    if !other_databases.is_empty() || !escapes.is_empty() {
-        for path in &other_databases {
-            eprintln!("verify: unscanned database {}", path.display());
-        }
+    if !escapes.is_empty() {
         for escape in escapes.iter().take(20) {
             eprintln!("verify: {escape}");
         }
         return Err(failure(
             EXIT_USAGE,
             format!(
-                "refusing the copy in {}: {} places name somewhere outside the sandbox and {} \
-                 databases were not scanned",
+                "refusing the copy in {}: {} places name somewhere outside the sandbox",
                 sandbox.display(),
                 escapes.len(),
-                other_databases.len()
             ),
         ));
     }
@@ -338,21 +313,6 @@ fn prepare_sandbox(
         },
     )?;
     Ok(sandbox)
-}
-
-/// A SQLite database or one of its side files, by name.
-fn is_database(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    has_extension(name, "db")
-        || has_extension(name, "sqlite")
-        || lower.contains(".db-")
-        || lower.contains(".sqlite-")
-}
-
-fn has_extension(name: &str, extension: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .is_some_and(|found| found.eq_ignore_ascii_case(extension))
 }
 
 fn ensure_snapshot(fresh: bool, library: &Path, real_home: &Path, snapshot: &Path) -> Result<()> {
@@ -390,36 +350,6 @@ fn remove_copy(sandbox: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Clones `from` (a file, folder, or link, never followed) to `to`, whose parent is made.
-fn clone(from: &Path, to: &Path) -> Result<()> {
-    if let Some(link) = link_on_the_way(to) {
-        anyhow::bail!(
-            "refusing to clone into {}: {} is a link",
-            to.display(),
-            link.display()
-        );
-    }
-    if fs::symlink_metadata(to).is_ok() {
-        anyhow::bail!("refusing to clone over {}", to.display());
-    }
-    if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let status = ProcessCommand::new("/bin/cp")
-        .args(["-c", "-R", "-P"])
-        .arg(from)
-        .arg(to)
-        .status()
-        .context("could not run cp")?;
-    anyhow::ensure!(
-        status.success(),
-        "could not clone {} to {}",
-        from.display(),
-        to.display()
-    );
-    Ok(())
-}
-
 fn clone_or_skip(from: &Path, to: &Path) -> Result<bool> {
     if let Some(link) = link_on_the_way(to) {
         eprintln!(
@@ -432,7 +362,8 @@ fn clone_or_skip(from: &Path, to: &Path) -> Result<bool> {
     if fs::symlink_metadata(to).is_ok() {
         return Ok(false);
     }
-    clone(from, to).map(|()| true)
+    clone_path(from, to)?;
+    Ok(true)
 }
 
 /// The first of `path`'s ancestors that is a symlink.

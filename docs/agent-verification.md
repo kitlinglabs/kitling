@@ -503,9 +503,11 @@ rules:
 
 1. **Only read the real Library and home.** The database is snapshotted with SQLite's online
    backup from a read-only connection (consistent while the app writes), the rest of the
-   Library folder is cloned (`cp -c`, APFS clones), once, into
-   `target/verify/library-snapshot/` (git-ignored). Other databases in the folder (an
-   upgrade's backup) and lock files stay behind. `--fresh-snapshot` takes it again.
+   Library folder is cloned (`cp -c`, APFS clones; byte copies where the volume makes no
+   clones), once, into `target/verify/library-snapshot/` (git-ignored). Other databases in the
+   folder (an upgrade's backup) and lock files stay behind, at any depth. `kitling-bombadil`
+   copies a Library the same way (`storage::library_copy::copy_library`).
+   `--fresh-snapshot` takes it again.
 2. **Clone only the harness folders the Library names**: each Installation receipt's
    artifact root and each Native source, the symlinks beside them, and the folders those
    links point into (a link-only source into `~/.claude/plugins/...`), followed until none is
