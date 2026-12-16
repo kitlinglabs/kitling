@@ -615,7 +615,7 @@ impl ResourceEditorController {
             Self::defer_editor_sheet(window, cx);
         }
         if offer_draft {
-            let handle = self.library.read(cx).request_handle();
+            let handle = self.library.read(cx).request_handle(cx);
             self.state.update(cx, |state, cx| {
                 state.request_draft_restore(&typed_resource_id, handle, window, cx);
             });
@@ -662,7 +662,7 @@ impl ResourceEditorController {
             return;
         };
         let Some(cleared) = clear_resource_draft(
-            self.library.read(cx).request_handle(),
+            self.library.read(cx).request_handle(cx),
             resource_id,
             draft_id,
         ) else {
@@ -674,14 +674,20 @@ impl ResourceEditorController {
         };
         self.discard.clearing();
         let ticket = self.begin_mutation(cx);
-        let library = self.library.read(cx).session().begin_operation();
+        let library = self.library.read(cx).session().read(cx).begin_operation();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
             let result = cleared.await;
             let _ = view.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
                 // A switch already dropped this editor and its discard; any editor open now is
                 // the new Library's.
-                if !this.library.read(cx).session().same_library(library) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(library)
+                {
                     return;
                 }
                 this.discard.end();
@@ -1053,15 +1059,13 @@ impl ResourceEditorController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let operation =
-            self.library
-                .read(cx)
-                .session()
-                .submit_mutation(LibraryMutation::ImportResource {
-                    input: ImportResourceInput {
-                        path: path.to_string_lossy().into_owned(),
-                    },
-                });
+        let operation = self.library.read(cx).session().read(cx).submit_mutation(
+            LibraryMutation::ImportResource {
+                input: ImportResourceInput {
+                    path: path.to_string_lossy().into_owned(),
+                },
+            },
+        );
         let operation = match operation {
             Ok(operation) => operation,
             Err(error) => {
@@ -1081,7 +1085,13 @@ impl ResourceEditorController {
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
             let _ = view.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
-                if !this.library.read(cx).session().same_library(admission) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 match result {

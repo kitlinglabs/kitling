@@ -222,7 +222,7 @@ impl UsageView {
     ) -> Self {
         let (request_handle, has_library) = {
             let library = library.read(cx);
-            (library.request_handle(), library.data_root().is_some())
+            (library.request_handle(cx), library.data_root().is_some())
         };
         let subscription = cx.subscribe(library, |view, _, event, cx| match event {
             LibrarySessionEvent::Detached => {
@@ -680,7 +680,13 @@ impl UsageView {
                 Err(_) => None,
             };
             let _ = view.update_in(cx, |view, window, cx| {
-                if !view.library.read(cx).session().same_library(admission) {
+                if !view
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 then(view, outcome, window, cx);

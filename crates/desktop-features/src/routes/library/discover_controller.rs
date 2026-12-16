@@ -178,7 +178,7 @@ impl LibrarySessionController {
             .filter(|status| is_marketplace(status))
             .map(|status| (status.source.kind.clone(), status.source.pin.clone()))
             .collect();
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         let read = cx.background_spawn(async move {
             let cancel = std::sync::atomic::AtomicBool::new(false);
             let mut marketplaces: Vec<Arc<runtime::sources::Marketplace>> = Vec::new();
@@ -207,7 +207,7 @@ impl LibrarySessionController {
         cx.spawn(async move |this, cx| {
             let marketplaces = read.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session.same_library(started) {
+                if this.session.read(cx).same_library(started) {
                     this.discover_picks
                         .update(cx, |picks, cx| picks.receive_followed(marketplaces, cx));
                 }
@@ -231,7 +231,7 @@ impl LibrarySessionController {
         };
         // Nothing can be installed until the Library has opened: say so, rather than a fetch
         // error.
-        if self.library_id().is_none() {
+        if self.library_id(cx).is_none() {
             self.discover_picks.update(cx, |picks, cx| {
                 picks.install_failed(
                     &fetch,
@@ -246,9 +246,9 @@ impl LibrarySessionController {
         let discovered = Discovered {
             flags: install.flags.clone(),
         };
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         let git = GitService::get(cx);
-        let read = match (self.library_id(), git.clone()) {
+        let read = match (self.library_id(cx), git.clone()) {
             (Some(library), Some(git)) => {
                 cx.global::<ApplicationSupervisor>().handle().preview_git(
                     &library,
@@ -268,7 +268,7 @@ impl LibrarySessionController {
             let _ = this.update_in(cx, |this, window, cx| {
                 // Only the fetch Install waits on answers: the page left this result (a search,
                 // another marketplace, a switch) or a newer fetch replaced it.
-                if !this.session.same_library(started)
+                if !this.session.read(cx).same_library(started)
                     || !this.discover_picks.read(cx).is_installing(&fetch)
                 {
                     return;
@@ -334,12 +334,12 @@ impl LibrarySessionController {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         let read = Self::read_marketplace(git, source.clone(), DISCOVERED_FETCH, fetch.flag(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started)
+                if !this.session.read(cx).same_library(started)
                     || !this.discover_picks.read(cx).is_installing(&fetch)
                 {
                     return;

@@ -452,7 +452,10 @@ impl ResourceCollectionView {
         let library = self.library.read(cx);
         // Items already shown stay through a failed refresh; before the first page there are
         // none to keep.
-        let items_shown = library.session().has_received_initial_resource_page();
+        let items_shown = library
+            .session()
+            .read(cx)
+            .has_received_initial_resource_page();
         let startup_in_progress = library.startup_in_progress(cx);
         let data_error = self.data_error_banner.view();
         // An unusable Library takes the place of its items, which can no longer be opened.

@@ -520,8 +520,12 @@ fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     // A refresh failed after the first page loaded, so the status sits above the items.
     let library = view.read_with(cx, |view, _| view.library.clone());
     library.update(cx, |library, cx| {
-        library.session_mut().open_mut().attached();
-        library.session_mut().finish_initial_resource_page();
+        library
+            .session()
+            .update(cx, |session, _| session.open_mut().attached());
+        library
+            .session()
+            .update(cx, |session, _| session.finish_initial_resource_page());
         library.set_status(
             desktop_app::library_session::LibraryWatchStatus::Error(
                 desktop_app::library_session::LibraryWatchStatusError::RefreshFailed,

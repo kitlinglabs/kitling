@@ -320,7 +320,7 @@ impl ContextView {
             let library = library.read(cx);
             (
                 library.data_root().map(Path::to_path_buf),
-                library.request_handle(),
+                library.request_handle(cx),
             )
         };
         let library_subscription =

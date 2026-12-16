@@ -45,7 +45,7 @@ impl LibrarySessionController {
                 &SourceError::Git(runtime::git::GitError::Missing),
             ));
         };
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return Task::ready(failed(&source, &library_not_open()));
         };
         let preview = cx.global::<ApplicationSupervisor>().handle().preview_git(

@@ -139,7 +139,7 @@ impl ResourceRoute {
         if edit_status == ResourceEditStatus::Clean {
             self.workflow.edit.draft_write.cancel();
             if let Some(draft_id) = self.workflow.edit.draft_id.clone() {
-                let handle = self.library.read(cx).request_handle();
+                let handle = self.library.read(cx).request_handle(cx);
                 self.clear_resource_edit_draft(resource_id, draft_id, handle, cx);
             }
         } else {
@@ -557,7 +557,7 @@ impl ResourceRoute {
             edit_generation,
         )
         .map(|draft| draft.with_invocation_policy(snapshot.invocation_policy()));
-        let handle = self.library.read(cx).request_handle();
+        let handle = self.library.read(cx).request_handle(cx);
         persist_host_draft(self, edit, draft, handle, cx);
     }
 
@@ -571,7 +571,7 @@ impl ResourceRoute {
         else {
             return;
         };
-        let handle = self.library.read(cx).request_handle();
+        let handle = self.library.read(cx).request_handle(cx);
         let Some(response) = handle
             .as_ref()
             .and_then(|handle| handle.request_resource_draft(request.resource_id().clone()))
@@ -632,7 +632,7 @@ impl ResourceRoute {
             };
         // A re-open may leave the window detached when the answer arrives; this handle still
         // reaches the save's Library, and cannot reach another.
-        let draft_handle = self.library.read(cx).request_handle();
+        let draft_handle = self.library.read(cx).request_handle(cx);
         // What a refused name is called: a Skill named "Review" clashes only with Skills.
         let kind = self
             .selected_detail()
@@ -644,7 +644,13 @@ impl ResourceRoute {
                 .await
                 .map_err(|_| LibraryMutationError::rejected("This save was cancelled"));
             let _ = view.update(cx, |this, cx| {
-                if !this.library.read(cx).session().same_library(admission) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 let outcome = inspector_save_outcome(&result, kind, request.snapshot().name());

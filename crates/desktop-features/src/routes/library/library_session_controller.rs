@@ -200,7 +200,7 @@ pub(crate) struct LibrarySessionController {
     adoption_batches: std::cell::Cell<usize>,
     #[cfg(test)]
     auto_trust_reads: std::cell::Cell<usize>,
-    session: LibrarySession,
+    session: Entity<LibrarySession>,
     data_root: Option<PathBuf>,
     library_route: Entity<LibraryRoute>,
     global_search_route: Entity<GlobalSearchRoute>,
@@ -328,8 +328,6 @@ impl LibrarySessionController {
         });
         let requests = cx.new(|_| LibraryRequests::default());
         let sheet_dialogs = cx.new(|_| SheetDialogs::default());
-        let link = LibraryLink::new(cx.weak_entity(), sheet_dialogs.clone());
-        let publish = cx.new(|cx| PublishFlow::new(link, cx));
         let mut session = LibrarySession::default();
         if data_root.is_none() {
             *session.open_mut() = LibraryOpen::no_library();
@@ -337,6 +335,9 @@ impl LibrarySessionController {
         let initial_gate = LibraryGate::of(session.open(), false, None);
         let gate =
             cx.new(|_| LibraryGateState::new(session.open(), initial_gate, data_root.as_deref()));
+        let session = cx.new(|_| session);
+        let link = LibraryLink::new(session.clone(), sheet_dialogs.clone());
+        let publish = cx.new(|cx| PublishFlow::new(link, cx));
         Self {
             session,
             data_root,
@@ -406,7 +407,7 @@ impl LibrarySessionController {
         });
         let mutation_state = cx.new(|_| MutationState::default());
         cx.new(|cx| {
-            let mut controller = Self::new(
+            let controller = Self::new(
                 None,
                 library_route,
                 global_search_route,
@@ -416,22 +417,21 @@ impl LibrarySessionController {
                 cx,
             );
             // Shown as an empty Library, not the missing-folder error page.
-            controller.session.open_mut().close();
+            controller
+                .session
+                .update(cx, |session, _| session.open_mut().close());
             controller.sync_gate(cx);
             controller
         })
     }
 
-    pub(crate) const fn session(&self) -> &LibrarySession {
+    pub(crate) const fn session(&self) -> &Entity<LibrarySession> {
         &self.session
     }
 
-    pub(crate) const fn session_mut(&mut self) -> &mut LibrarySession {
-        &mut self.session
-    }
-
-    pub(crate) fn request_handle(&self) -> Option<LibraryRequestHandle> {
+    pub(crate) fn request_handle(&self, cx: &App) -> Option<LibraryRequestHandle> {
         self.session
+            .read(cx)
             .subscription()
             .map(LibrarySubscription::request_handle)
     }
@@ -492,8 +492,8 @@ impl LibrarySessionController {
         desktop_app::library_session::LibraryMutationSubmissionError,
     > {
         self.watch_change(&mutation);
-        let admitted = self.session.submit_mutation(mutation)?;
-        if let Some(subscription) = self.session.subscription() {
+        let admitted = self.session.read(cx).submit_mutation(mutation)?;
+        if let Some(subscription) = self.session.read(cx).subscription() {
             self.accept_pending_changes(subscription.pending_changes(), cx);
         }
         self.check_change_watch(cx);
@@ -516,37 +516,41 @@ impl LibrarySessionController {
         &self.changes
     }
 
-    fn source_check_active(&self) -> bool {
-        self.session.subscription().is_some_and(|subscription| {
-            let progress = subscription.source_check_progress();
-            progress.running || progress.pending
-        })
+    fn source_check_active(&self, cx: &App) -> bool {
+        self.session
+            .read(cx)
+            .subscription()
+            .is_some_and(|subscription| {
+                let progress = subscription.source_check_progress();
+                progress.running || progress.pending
+            })
     }
 
-    pub(crate) const fn library_open_failed(&self) -> bool {
-        self.session.open().error_page().is_some()
+    pub(crate) fn library_open_failed(&self, cx: &App) -> bool {
+        self.session.read(cx).open().error_page().is_some()
     }
 
     pub(crate) const fn gate(&self) -> &Entity<LibraryGateState> {
         &self.gate
     }
 
-    pub(crate) const fn library_gate(&self) -> LibraryGate {
+    pub(crate) fn library_gate(&self, cx: &App) -> LibraryGate {
         LibraryGate::of(
-            self.session.open(),
+            self.session.read(cx).open(),
             self.connection.slow_open(),
             self.connection.retrying_screen(),
         )
     }
 
-    pub(crate) const fn unavailable_screen(&self) -> Option<UnavailableScreen> {
-        self.library_gate().unavailable_screen()
+    pub(crate) fn unavailable_screen(&self, cx: &App) -> Option<UnavailableScreen> {
+        self.library_gate(cx).unavailable_screen()
     }
 
     pub(crate) fn sync_gate(&self, cx: &mut App) {
-        let gate = self.library_gate();
+        let gate = self.library_gate(cx);
+        let open = self.session.read(cx).open().clone();
         self.gate.update(cx, |state, cx| {
-            state.sync(self.session.open(), gate, self.data_root.as_deref(), cx);
+            state.sync(&open, gate, self.data_root.as_deref(), cx);
         });
     }
 
@@ -554,9 +558,9 @@ impl LibrarySessionController {
         let route = self.library_route.read(cx);
         library_data_error_kind(
             route.resource_page_failure().is_some(),
-            self.session.open(),
+            self.session.read(cx).open(),
             self.setup_session(cx, |session| session.source_scan_error().is_some()),
-            self.session.status(),
+            self.session.read(cx).status(),
         )
     }
 
@@ -575,13 +579,14 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn library_data_refresh_in_flight(&self, cx: &App) -> bool {
-        matches!(self.session.status(), LibraryWatchStatus::Pending)
+        matches!(self.session.read(cx).status(), LibraryWatchStatus::Pending)
             || self.source_scan_busy(cx)
             || self.library_route.read(cx).resource_page_pending()
     }
 
     pub(crate) fn switch_library(&mut self, data_root: PathBuf, cx: &mut Context<Self>) {
-        self.session.switch_library();
+        self.session
+            .update(cx, |session, _| session.switch_library());
         self.source_scan_wanted = false;
         self.update_setup_session(cx, SetupSession::switch_library);
         // Marketplaces, a result, or an install from the old Library are not this Library's.
@@ -654,8 +659,9 @@ impl LibrarySessionController {
         read(self.setup_route.read(cx).session())
     }
 
-    pub(crate) fn set_status(&mut self, status: LibraryWatchStatus, cx: &mut Context<Self>) {
-        self.session.set_status(status);
+    pub(crate) fn set_status(&self, status: LibraryWatchStatus, cx: &mut Context<Self>) {
+        self.session
+            .update(cx, |session, _| session.set_status(status));
         cx.notify();
     }
 
@@ -666,7 +672,8 @@ impl LibrarySessionController {
     pub(crate) fn request_library_resource_page(&mut self, cx: &mut Context<Self>) {
         self.begin_resource_page_read();
         let request = self.current_resource_page_request(cx);
-        self.session.bind_resource_query(&request);
+        self.session
+            .update(cx, |session, _| session.bind_resource_query(&request));
         let request = LibraryRoute::mutate(&self.library_route, cx, |route| {
             route.start_initial_resource_page_request(request)
         });
@@ -706,7 +713,7 @@ impl LibrarySessionController {
             });
             return;
         }
-        let Some(subscription) = self.session.subscription() else {
+        let Some(subscription) = self.session.read(cx).subscription() else {
             LibraryRoute::mutate(&self.library_route, cx, |route| {
                 route.finish_resource_page_request(request)
             });
@@ -749,14 +756,18 @@ impl LibrarySessionController {
             }
             route.page_request(cx)
         };
-        let Some(subscription) = self.session.subscription() else {
+        let Some(handle) = self.request_handle(cx) else {
             return;
         };
-        let handle = subscription.request_handle();
         self.global_search_route.update(cx, |route, _| {
             route.prepare_resource_query(&handle, &request);
         });
-        if !subscription.request_page(&request) {
+        let asked = self
+            .session
+            .read(cx)
+            .subscription()
+            .is_some_and(|subscription| subscription.request_page(&request));
+        if !asked {
             self.global_search_route
                 .update(cx, GlobalSearchRoute::resource_ask_refused);
         }
@@ -780,7 +791,7 @@ impl LibrarySessionController {
 
     pub(crate) fn startup_in_progress(&self, cx: &App) -> bool {
         self.data_root.is_some()
-            && (self.session.open().is_opening()
+            && (self.session.read(cx).open().is_opening()
                 || self.setup_session(cx, SetupSession::source_scan_requested)
                 || self.startup_adoption_progress(cx).is_some())
     }
@@ -799,7 +810,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn source_scan_busy(&self, cx: &App) -> bool {
-        self.setup_session(cx, SetupSession::source_scan_requested) && self.source_check_active()
+        self.setup_session(cx, SetupSession::source_scan_requested) && self.source_check_active(cx)
     }
 
     pub(crate) fn source_scan_status_label(&self, cx: &App) -> String {
@@ -823,7 +834,7 @@ impl LibrarySessionController {
     pub(crate) fn sync_status_label(&self, cx: &App) -> String {
         let source_scan_error =
             self.setup_session(cx, |session| session.source_scan_error().is_some());
-        if self.session.open().is_unusable() {
+        if self.session.read(cx).open().is_unusable() {
             library_watch_error_message(LibraryWatchStatusError::Unusable).to_owned()
         } else if self.startup_in_progress(cx) {
             self.startup_status_label(cx)
@@ -832,7 +843,7 @@ impl LibrarySessionController {
         } else if source_scan_error {
             "Couldn’t refresh right now. Your existing Library is still available.".to_owned()
         } else {
-            match self.session.status() {
+            match self.session.read(cx).status() {
                 LibraryWatchStatus::Pending => "Refreshing library".to_owned(),
                 LibraryWatchStatus::Starting => "Opening your Library".to_owned(),
                 LibraryWatchStatus::Error(error) => library_watch_error_message(*error).to_owned(),
@@ -844,7 +855,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn report_refresh_failure(
-        &mut self,
+        &self,
         error: &dyn std::fmt::Display,
         cx: &mut Context<Self>,
     ) {
@@ -858,7 +869,7 @@ impl LibrarySessionController {
         );
     }
 
-    pub(crate) fn receive_watch_message(&mut self, message: WatchMessage, cx: &mut Context<Self>) {
+    pub(crate) fn receive_watch_message(&self, message: WatchMessage, cx: &mut Context<Self>) {
         match message {
             WatchMessage::Event(trigger) => {
                 if trigger.root_changed() {
@@ -892,16 +903,21 @@ impl LibrarySessionController {
         {
             return;
         }
-        let source_check_in_flight = self.session.subscription().is_some_and(|subscription| {
-            let progress = subscription.source_check_progress();
-            progress.pending || progress.running
-        });
+        let source_check_in_flight =
+            self.session
+                .read(cx)
+                .subscription()
+                .is_some_and(|subscription| {
+                    let progress = subscription.source_check_progress();
+                    progress.pending || progress.running
+                });
         self.update_setup_session(cx, |session| session.begin_source_scan(true));
         if source_check_in_flight {
             return;
         }
         let queued = self
             .session
+            .read(cx)
             .subscription()
             .is_some_and(LibrarySubscription::request_source_refresh);
         if !queued {
@@ -924,7 +940,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn queue_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.data_root.is_none() || self.session.open().is_unusable() {
+        if self.data_root.is_none() || self.session.read(cx).open().is_unusable() {
             return;
         }
         tracing::debug!("queueing indexed library refresh");
@@ -932,15 +948,17 @@ impl LibrarySessionController {
         // Library's indexed data anyway but scans no sources by itself, so its attach asks for
         // the scan still wanted here.
         self.source_scan_wanted = true;
-        if self.session.subscription().is_none() {
+        if self.session.read(cx).subscription().is_none() {
             return;
         }
-        let generation = self.session.request_refresh();
-        let epoch = self.session.current_epoch();
+        let generation = self
+            .session
+            .update(cx, |session, _| session.request_refresh());
+        let epoch = self.session.read(cx).current_epoch();
         let refresh_task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE_DELAY).await;
             if !this
-                .read_with(cx, |this, _| this.session.is_current_epoch(epoch))
+                .read_with(cx, |this, cx| this.session.read(cx).is_current_epoch(epoch))
                 .unwrap_or(false)
             {
                 return;
@@ -948,7 +966,7 @@ impl LibrarySessionController {
             loop {
                 let Ok(gate) = this.update(cx, |this, cx| {
                     let gate = refresh_gate(
-                        this.session.generation(),
+                        this.session.read(cx).generation(),
                         generation,
                         this.library_route.read(cx).resource_changes_writing(),
                     );
@@ -968,9 +986,10 @@ impl LibrarySessionController {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                let sent = this.session.accept_refresh(generation)
+                let sent = this.session.read(cx).accept_refresh(generation)
                     && this
                         .session
+                        .read(cx)
                         .subscription()
                         .is_some_and(LibrarySubscription::request_source_refresh);
                 if sent {
@@ -992,7 +1011,7 @@ impl LibrarySessionController {
         if self.data_root.is_none() {
             return;
         }
-        match self.session.open().reload_action() {
+        match self.session.read(cx).open().reload_action() {
             ReloadAction::Nothing => return,
             ReloadAction::Register => {
                 self.open_library(window, cx);
@@ -1010,6 +1029,7 @@ impl LibrarySessionController {
     pub(crate) fn refresh_usage_summaries(&self, window: &mut Window, cx: &mut App) {
         let queued = self
             .session
+            .read(cx)
             .subscription()
             .is_some_and(LibrarySubscription::request_activity_scan);
         if queued {

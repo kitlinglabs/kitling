@@ -351,7 +351,7 @@ impl KitlingDesktop {
         {
             drafts.push((resource_id.clone(), draft_id.clone()));
         }
-        let Some(handle) = self.library.read(cx).request_handle() else {
+        let Some(handle) = self.library.read(cx).request_handle(cx) else {
             return Task::ready(drafts.is_empty());
         };
         let cleared = drafts
@@ -381,7 +381,7 @@ impl KitlingDesktop {
     ) {
         let library = self.library.read(cx);
         let Some(root) = library
-            .library_open_failed()
+            .library_open_failed(cx)
             .then(|| library.data_root().map(Path::to_path_buf))
             .flatten()
         else {

@@ -61,12 +61,15 @@ impl LibrarySessionController {
             .and_then(|value| value.to_str())
             .unwrap_or(&project_path)
             .to_owned();
-        let operation = self.session.submit_mutation(LibraryMutation::AddProject {
-            input: AddProjectInput {
-                name: project_name,
-                path: project_path,
-            },
-        });
+        let operation = self
+            .session
+            .read(cx)
+            .submit_mutation(LibraryMutation::AddProject {
+                input: AddProjectInput {
+                    name: project_name,
+                    path: project_path,
+                },
+            });
         let operation = match operation {
             Ok(operation) => operation,
             Err(error) => {
@@ -87,7 +90,7 @@ impl LibrarySessionController {
                 .map_err(|_| "This action was cancelled".to_owned());
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 match result {
@@ -175,6 +178,7 @@ impl LibrarySessionController {
                 };
                 let library = this
                     .session
+                    .read(cx)
                     .subscription()
                     .map(|subscription| subscription.library_id().clone());
                 if let Some(library) = library {
@@ -202,7 +206,7 @@ impl LibrarySessionController {
     /// the Library, opens it again once a backoff passes: 1 s, doubling to at most 30 s. The
     /// screen keeps saying it waits; nothing needs pressing.
     fn retry_when_released(&mut self, attempts: u32, window: &Window, cx: &Context<Self>) {
-        if self.unavailable_screen() != Some(UnavailableScreen::InUse) {
+        if self.unavailable_screen(cx) != Some(UnavailableScreen::InUse) {
             return;
         }
         let delay = IN_USE_RETRY_FIRST
@@ -211,7 +215,7 @@ impl LibrarySessionController {
         let retry_task = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.unavailable_screen() == Some(UnavailableScreen::InUse) {
+                if this.unavailable_screen(cx) == Some(UnavailableScreen::InUse) {
                     this.open_library(window, cx);
                 }
             });
@@ -282,19 +286,20 @@ impl LibrarySessionController {
         let candidate_count = candidates.len();
         #[cfg(test)]
         self.adoption_batches.set(self.adoption_batches.get() + 1);
-        let library = self.session.begin_operation();
+        let library = self.session.read(cx).begin_operation();
         cx.spawn(async move |this, cx| {
             // Keep one pending batch while a busy supervisor drains or a re-open attaches. Source
             // observations cannot submit duplicate work, and a Library switch already dropped the
             // batch, so it invalidates this retry immediately.
             let mut attempts = 0;
             let operation = loop {
-                let submission = this.update(cx, |this, _| {
-                    this.session.same_library(library).then(|| {
-                        this.session
-                            .submit_mutation(LibraryMutation::AdoptNativeResources {
+                let submission = this.update(cx, |this, cx| {
+                    this.session.read(cx).same_library(library).then(|| {
+                        this.session.read(cx).submit_mutation(
+                            LibraryMutation::AdoptNativeResources {
                                 candidates: candidates.clone().into_boxed_slice(),
-                            })
+                            },
+                        )
                     })
                 });
                 match submission {
@@ -305,7 +310,7 @@ impl LibrarySessionController {
                     }
                     Ok(Some(Err(_))) => {
                         let _ = this.update(cx, |this, cx| {
-                            if this.session.same_library(library) {
+                            if this.session.read(cx).same_library(library) {
                                 this.update_setup_session(cx, |session| {
                                     if session.cancel_auto_adoption(batch) {
                                         session.fail_scan();
@@ -321,7 +326,7 @@ impl LibrarySessionController {
             let (admission, receiver) = operation.into_parts();
             let result = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 let outcome = match result {

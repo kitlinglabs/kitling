@@ -80,7 +80,7 @@ impl LibrarySessionController {
 
     fn submit_answer(&self, key: RequestKey, mutation: LibraryMutation, cx: &mut Context<Self>) {
         let requests = self.requests.clone();
-        let operation = match self.session.submit_mutation(mutation) {
+        let operation = match self.session.read(cx).submit_mutation(mutation) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit an answer");
@@ -94,7 +94,7 @@ impl LibrarySessionController {
             let result = receiver.recv().await;
             let _ = this.update(cx, |this, cx| {
                 // A switch watches the new Library; this answer is not its.
-                if !this.session.same_library(admission) {
+                if !this.session.read(cx).same_library(admission) {
                     return;
                 }
                 let failed = match result {
@@ -122,7 +122,7 @@ impl LibrarySessionController {
     fn dismiss_request(&self, key: RequestKey, id: String, cx: &mut Context<Self>) {
         let requests = self.requests.clone();
         let Some(receiver) = self
-            .request_handle()
+            .request_handle(cx)
             .and_then(|handle| handle.mutate_context(ContextMutation::DismissProposal { id }))
         else {
             requests.update(cx, |requests, cx| requests.finish_answer(key, true, cx));

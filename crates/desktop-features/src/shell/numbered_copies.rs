@@ -67,7 +67,7 @@ impl KitlingDesktop {
         if self.route(cx) == Route::Setup {
             return;
         }
-        let Some(library) = self.library.read(cx).library_id() else {
+        let Some(library) = self.library.read(cx).library_id(cx) else {
             return;
         };
         if self.numbered_copies_read.as_ref() == Some(&library) {

@@ -263,7 +263,7 @@ impl PrimarySidebarView {
             _subscriptions: subscriptions,
         };
         this.read_library_facts(library_route.read(cx));
-        if let Some(handle) = library.read(cx).request_handle() {
+        if let Some(handle) = library.read(cx).request_handle(cx) {
             this.follow_eval_runs(&handle, cx);
         }
         this

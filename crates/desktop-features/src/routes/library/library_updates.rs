@@ -94,6 +94,7 @@ impl LibrarySessionController {
         let request = self.current_resource_page_request(cx);
         let held = self
             .session
+            .read(cx)
             .resource_collection_snapshot(&request)
             .is_some_and(|snapshot| snapshot.is_ready() || snapshot.is_loading());
         if !held {
@@ -101,11 +102,12 @@ impl LibrarySessionController {
         }
     }
 
-    fn mark_library_unusable(&mut self, cx: &mut Context<Self>) {
-        if !self.session.open().is_unusable() {
+    fn mark_library_unusable(&self, cx: &mut Context<Self>) {
+        if !self.session.read(cx).open().is_unusable() {
             tracing::error!("the Library stopped serving after an internal error");
         }
-        self.session.library_unusable();
+        self.session
+            .update(cx, |session, _| session.library_unusable());
         cx.notify();
     }
 
@@ -117,6 +119,7 @@ impl LibrarySessionController {
         let requested = self.setup_session(cx, SetupSession::source_scan_requested);
         let pending = self
             .session
+            .read(cx)
             .subscription()
             .is_some_and(|subscription| subscription.source_check_progress().pending);
         match update {
@@ -146,7 +149,8 @@ impl LibrarySessionController {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(PathBuf, Task<Result<LibrarySubscription, SupervisorError>>)> {
-        self.session.detach_window();
+        self.session
+            .update(cx, |session, _| session.detach_window());
         self.global_search_route.update(cx, |route, cx| {
             if route.is_active() {
                 route.open(cx);
@@ -165,7 +169,9 @@ impl LibrarySessionController {
             LibraryRoute::reset_subscription_state,
         );
         let Some(data_root) = self.data_root.clone() else {
-            *self.session.open_mut() = desktop_app::library_session::LibraryOpen::no_library();
+            self.session.update(cx, |session, _| {
+                *session.open_mut() = desktop_app::library_session::LibraryOpen::no_library();
+            });
             self.connection = super::LibraryConnectionTask::Idle;
             self.sync_gate(cx);
             self.set_status(
@@ -176,18 +182,19 @@ impl LibrarySessionController {
         };
         // A retry keeps the screen it retries until it answers; a first open holds the bare
         // window canvas quietly until `SLOW_OPEN` elapses.
-        let retrying = self.unavailable_screen();
+        let retrying = self.unavailable_screen(cx);
         let in_use_attempts =
             if retrying == Some(crate::features::library_unavailable::UnavailableScreen::InUse) {
                 self.connection.in_use_attempts()
             } else {
                 0
             };
-        self.session.open_mut().begin_registration();
+        self.session
+            .update(cx, |session, _| session.open_mut().begin_registration());
         let slow_open_task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SLOW_OPEN).await;
             let _ = this.update(cx, |this, cx| {
-                if this.session.open().is_registering()
+                if this.session.read(cx).open().is_registering()
                     && let super::LibraryConnectionTask::Registering { slow_open, .. } =
                         &mut this.connection
                 {
@@ -236,7 +243,9 @@ impl LibrarySessionController {
                 // A Library registration cannot open, own, or watch shows the Library error
                 // page; any other failure shows the refresh banner. Either way Refresh
                 // registers again.
-                self.session.open_mut().registration_failed(error);
+                self.session.update(cx, |session, _| {
+                    session.open_mut().registration_failed(error);
+                });
                 self.connection = super::LibraryConnectionTask::Idle;
                 self.sync_gate(cx);
                 cx.notify();
@@ -249,7 +258,9 @@ impl LibrarySessionController {
         desktop_app::eval_runs::EvalRuns::for_library(&request_handle, cx);
         cx.emit(LibrarySessionEvent::Attached(request_handle));
         let pending = subscription.pending_changes();
-        let lease = self.session.attach_subscription(subscription);
+        let lease = self
+            .session
+            .update(cx, |session, _| session.attach_subscription(subscription));
         self.accept_pending_changes(pending, cx);
         let epoch = lease.epoch();
         let mailbox = lease.mailbox();
@@ -297,7 +308,7 @@ impl LibrarySessionController {
                 // Also times what the delivery's events and notifications run once it returns.
                 let _interval = diagnostics::interval(Milestone::LibraryDelivery);
                 let result = this.update_in(cx, |this, window, cx| {
-                    if this.session.is_current_epoch(epoch) {
+                    if this.session.read(cx).is_current_epoch(epoch) {
                         this.receive_library_delivery(delivery, window, cx);
                     }
                 });
@@ -360,7 +371,7 @@ impl LibrarySessionController {
     ) {
         match &key {
             LibraryQueryKey::ResourceCollection(_) => {
-                if let Some(handle) = self.request_handle() {
+                if let Some(handle) = self.request_handle(cx) {
                     self.global_search_route.update(cx, |route, cx| {
                         route.receive_resource_query_update(&key, &handle, cx);
                     });
@@ -372,7 +383,7 @@ impl LibrarySessionController {
             LibraryQueryKey::HarnessPlugins => self.show_harness_plugins(cx),
             LibraryQueryKey::PromptCollection { .. }
             | LibraryQueryKey::ContextCollection { .. } => {
-                if let Some(handle) = self.request_handle() {
+                if let Some(handle) = self.request_handle(cx) {
                     self.global_search_route.update(cx, |route, cx| {
                         route.receive_query_update(&key, &handle, cx);
                     });
@@ -401,7 +412,7 @@ impl LibrarySessionController {
 
     /// Ends the Resource page request the Library failed to answer.
     fn fail_resource_page(
-        &mut self,
+        &self,
         key: &LibraryQueryKey,
         offset: usize,
         error: &SupervisorError,
@@ -424,7 +435,7 @@ impl LibrarySessionController {
         }
         // The refresh that asked for the page ends with it, so the list shows the failure and its
         // retry rather than a refresh still running.
-        if matches!(self.session.status(), LibraryWatchStatus::Pending) {
+        if matches!(self.session.read(cx).status(), LibraryWatchStatus::Pending) {
             self.set_status(LibraryWatchStatus::Watching, cx);
         }
     }
@@ -439,7 +450,7 @@ impl LibrarySessionController {
         if LibraryQueryStore::resource_key(&request) != *key {
             return;
         }
-        let Some(snapshot) = self.session.resource_collection_snapshot(&request) else {
+        let Some(snapshot) = self.session.read(cx).resource_collection_snapshot(&request) else {
             return;
         };
         let page = match observe(snapshot) {
@@ -489,12 +500,13 @@ impl LibrarySessionController {
                 });
             }
             // Later first pages (a refresh, a filter, a sort) start no background work.
-            let first_page = !self.session.has_received_initial_resource_page();
-            self.session.finish_initial_resource_page();
-            if first_page && let Some(subscription) = self.session.subscription() {
+            let first_page = !self.session.read(cx).has_received_initial_resource_page();
+            self.session
+                .update(cx, |session, _| session.finish_initial_resource_page());
+            if first_page && let Some(subscription) = self.session.read(cx).subscription() {
                 let _ = subscription.request_initial_background_work();
             }
-            if !matches!(self.session.status(), LibraryWatchStatus::Error(_)) {
+            if !matches!(self.session.read(cx).status(), LibraryWatchStatus::Error(_)) {
                 self.set_status(LibraryWatchStatus::Watching, cx);
             }
         }
@@ -523,11 +535,17 @@ mod tests {
             view.library.update(cx, |library, cx| {
                 let library_id = library
                     .session
+                    .read(cx)
                     .subscription()
                     .unwrap_or_else(|| panic!("no subscription"))
                     .library_id()
                     .clone();
-                assert!(library.session.has_received_initial_resource_page());
+                assert!(
+                    library
+                        .session
+                        .read(cx)
+                        .has_received_initial_resource_page()
+                );
                 // Drains the queued work; whether it held a reconciliation is not this test's point.
                 let _ = handle.take_harness_reconciliation_for_test(&library_id);
 
@@ -599,9 +617,10 @@ mod tests {
                 }
             })
         });
-        let (library_id, read_model) = controller.read_with(cx, |library, _| {
+        let (library_id, read_model) = controller.read_with(cx, |library, cx| {
             let subscription = library
                 .session
+                .read(cx)
                 .subscription()
                 .unwrap_or_else(|| panic!("no subscription"));
             let read_model = subscription

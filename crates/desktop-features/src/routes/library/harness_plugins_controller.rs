@@ -292,9 +292,10 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn settings_opened(&self, cx: &mut Context<Self>) {
-        let (Some(library), Some(supervisor)) =
-            (self.library_id(), cx.try_global::<ApplicationSupervisor>())
-        else {
+        let (Some(library), Some(supervisor)) = (
+            self.library_id(cx),
+            cx.try_global::<ApplicationSupervisor>(),
+        ) else {
             return;
         };
         supervisor.handle().read_harness_plugins_again(&library, cx);
@@ -303,7 +304,7 @@ impl LibrarySessionController {
 
     pub(super) fn show_harness_plugins(&self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) =
-            self.query_snapshot::<HarnessPluginsRead>(&LibraryQueryKey::HarnessPlugins)
+            self.query_snapshot::<HarnessPluginsRead>(&LibraryQueryKey::HarnessPlugins, cx)
         else {
             return;
         };
@@ -734,7 +735,7 @@ impl LibrarySessionController {
             self.plugin_failed(PLUGIN_UNAVAILABLE, window, cx);
             return;
         };
-        let started = self.session.begin_operation();
+        let started = self.session.read(cx).begin_operation();
         let read = Self::read_marketplace(
             git,
             source,
@@ -747,7 +748,7 @@ impl LibrarySessionController {
             let _ = this.update_in(cx, |this, window, cx| {
                 // Only the read the queue waits on answers: a switch ended its queue, and a
                 // queue started since is another.
-                if !this.session.same_library(started) {
+                if !this.session.read(cx).same_library(started) {
                     return;
                 }
                 let Some(queue) = this

@@ -175,7 +175,7 @@ impl EvalsView {
     ) -> Self {
         let (request_handle, has_library) = {
             let library = library.read(cx);
-            (library.request_handle(), library.data_root().is_some())
+            (library.request_handle(cx), library.data_root().is_some())
         };
         let session = cx.subscribe(library, |view, _, event, cx| match event {
             LibrarySessionEvent::Detached => {
@@ -1123,7 +1123,13 @@ impl EvalsView {
             let answer = receiver.recv().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = this.update(cx, |view, cx| {
-                if !view.library.read(cx).session().same_library(admission) {
+                if !view
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     return;
                 }
                 match answer {

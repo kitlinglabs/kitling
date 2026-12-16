@@ -281,7 +281,7 @@ impl PromptView {
             let library = library.read(cx);
             (
                 library.data_root().map(Path::to_path_buf),
-                library.request_handle(),
+                library.request_handle(cx),
             )
         };
         // Follows the Library session: its request handle while one is attached, and the

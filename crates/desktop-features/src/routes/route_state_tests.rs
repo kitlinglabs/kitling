@@ -88,10 +88,16 @@ impl ListStates {
         assert!((self.rows_drawn)(cx));
         fault_in(&[(self.page_fault)(FaultAnswer::Fail)], cx);
         let library = shell.read_with(cx, |shell, cx| {
-            shell.library.read(cx).session().subscription().map_or_else(
-                || panic!("the Library is attached"),
-                |subscription| subscription.library_id().clone(),
-            )
+            shell
+                .library
+                .read(cx)
+                .session()
+                .read(cx)
+                .subscription()
+                .map_or_else(
+                    || panic!("the Library is attached"),
+                    |subscription| subscription.library_id().clone(),
+                )
         });
         cx.update(|_, cx| {
             (self.invalidate)(&cx.global::<ApplicationSupervisor>().handle(), &library);

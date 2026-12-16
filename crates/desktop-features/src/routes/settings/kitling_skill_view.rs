@@ -63,7 +63,7 @@ impl KitlingSkillView {
         if self.requested.is_some() {
             return;
         }
-        let Some(handle) = self.library.read(cx).request_handle() else {
+        let Some(handle) = self.library.read(cx).request_handle(cx) else {
             return;
         };
         let read = handle.read_kitling_skill(cx);
@@ -80,7 +80,7 @@ impl KitlingSkillView {
     }
 
     fn set(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some(handle) = self.library.read(cx).request_handle() else {
+        let Some(handle) = self.library.read(cx).request_handle(cx) else {
             return;
         };
         self.requested = Some(on);

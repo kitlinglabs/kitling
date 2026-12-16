@@ -14,7 +14,7 @@ pub(crate) const COULDNT_FOLLOW: &str = "Couldn't change following. Try again.";
 
 impl LibrarySessionController {
     pub(crate) fn read_marketplace_follow(&self, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return;
         };
         let Some(marketplace) = self
@@ -82,7 +82,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn toggle_marketplace_follow(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return;
         };
         let picks = self.discover_picks().clone();
@@ -154,7 +154,7 @@ impl LibrarySessionController {
     }
 
     fn record_follow(&self, write: MarketplaceFollowWrite, cx: &Context<Self>) {
-        let Some(library) = self.library_id() else {
+        let Some(library) = self.library_id(cx) else {
             return;
         };
         let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {

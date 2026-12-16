@@ -80,7 +80,7 @@ fn stored_draft(
     cx: &mut VisualTestContext,
 ) -> Result<Option<domain::draft::ResourceDraft>, Box<dyn std::error::Error>> {
     let response = view
-        .read_with(cx, |view, cx| view.library.read(cx).request_handle())
+        .read_with(cx, |view, cx| view.library.read(cx).request_handle(cx))
         .and_then(|handle| handle.request_resource_draft(resource_id.clone()))
         .ok_or("the Library admits no draft read")?;
     settle_library(cx);
@@ -196,6 +196,7 @@ fn deliver_canonical_change(
             view.library
                 .read(cx)
                 .session()
+                .read(cx)
                 .subscription()
                 .map(|subscription| subscription.library_id().clone())
         })
@@ -2154,6 +2155,7 @@ fn library_error(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Optio
         view.library
             .read(cx)
             .session()
+            .read(cx)
             .open()
             .error_page()
             .map(|cause| match cause {
@@ -2238,7 +2240,7 @@ fn refresh_status_and_retry_setup_reach_the_open_library(cx: &mut gpui::TestAppC
         cx.update(|window, cx| view.focus_handle(cx).focus(window, cx));
         let session = |cx: &mut gpui::VisualTestContext| {
             view.read_with(cx, |view, cx| {
-                let session = view.library.read(cx).session();
+                let session = view.library.read(cx).session().read(cx);
                 (session.generation(), session.current_epoch())
             })
         };
@@ -2414,7 +2416,7 @@ fn an_unusable_library_shows_its_notice_and_does_not_refresh(cx: &mut gpui::Test
                 .update(cx, |library, cx| library.reload(window, cx));
         });
         let status = view.read_with(cx, |view, cx| {
-            view.library.read(cx).session().status().clone()
+            view.library.read(cx).session().read(cx).status().clone()
         });
         assert!(
             !matches!(
@@ -2439,6 +2441,7 @@ fn an_unusable_page_read_shows_the_unusable_notice(cx: &mut gpui::TestAppContext
             let library = view.library.read(cx);
             let library_id = library
                 .session()
+                .read(cx)
                 .subscription()
                 .map(|subscription| subscription.library_id().clone());
             let key = desktop_app::library_queries::LibraryQueryStore::resource_key(
@@ -2852,6 +2855,7 @@ fn a_detail_read_retired_while_it_runs_is_asked_again(cx: &mut gpui::TestAppCont
                 view.library
                     .read(cx)
                     .session()
+                    .read(cx)
                     .subscription()
                     .map(|subscription| subscription.library_id().clone())
             })
@@ -2926,7 +2930,7 @@ fn a_status_that_failed_before_the_window_attached_is_still_shown(cx: &mut gpui:
         });
         let (view, cx) = open_library(cx, &library);
         let status = view.read_with(cx, |view, cx| {
-            view.library.read(cx).session().status().clone()
+            view.library.read(cx).session().read(cx).status().clone()
         });
         assert_eq!(
             status,

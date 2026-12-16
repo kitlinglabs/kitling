@@ -57,7 +57,9 @@ pub(crate) fn test_shell(
         if without_library {
             // An empty loaded Library, not the missing-folder error page.
             shell.library.update(cx, |library, cx| {
-                library.session_mut().open_mut().close();
+                library
+                    .session()
+                    .update(cx, |session, _| session.open_mut().close());
                 library.sync_gate(cx);
                 cx.notify();
             });
@@ -367,7 +369,8 @@ pub fn set_route(shell: &Entity<KitlingDesktop>, route: Route, window: &mut Wind
 /// the same Library (the next scenario's) is refused while the original is registered.
 pub fn release_library(shell: &Entity<KitlingDesktop>, cx: &mut App) {
     let library = shell.read(cx).library.clone();
-    library.update(cx, |library, _| library.session_mut().switch_library());
+    let session = library.read(cx).session().clone();
+    session.update(cx, |session, _| session.switch_library());
 }
 
 /// What the verify sandbox shows in place of the CLI socket's path in Settings › Agent access.

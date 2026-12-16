@@ -197,11 +197,11 @@ impl LibraryFileView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mutation_state = library.read(cx).mutation_state().clone();
-        let mut has_subscription = library.read(cx).session().subscription().is_some();
+        let mut has_subscription = library.read(cx).session().read(cx).subscription().is_some();
         let subscriptions = [
             cx.observe(&mutation_state, |_, _, cx| cx.notify()),
             cx.observe(&library, move |_, library, cx| {
-                let current = library.read(cx).session().subscription().is_some();
+                let current = library.read(cx).session().read(cx).subscription().is_some();
                 if current != has_subscription {
                     has_subscription = current;
                     cx.notify();
@@ -219,7 +219,12 @@ impl LibraryFileView {
     }
 
     fn available(&self, cx: &App) -> bool {
-        self.library.read(cx).session().subscription().is_some()
+        self.library
+            .read(cx)
+            .session()
+            .read(cx)
+            .subscription()
+            .is_some()
             && !self.mutation_state.read(cx).is_busy()
             && !matches!(self.status, TransferStatus::Working(_))
     }
@@ -275,7 +280,13 @@ impl LibraryFileView {
             },
             Transfer::Import => LibraryMutation::ImportPortablePackage { file: path },
         };
-        let Ok(operation) = self.library.read(cx).session().submit_mutation(mutation) else {
+        let Ok(operation) = self
+            .library
+            .read(cx)
+            .session()
+            .read(cx)
+            .submit_mutation(mutation)
+        else {
             self.status =
                 TransferStatus::Failed("Your Library is busy. Try again in a moment.".to_owned());
             cx.notify();
@@ -293,7 +304,13 @@ impl LibraryFileView {
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = view.update_in(cx, |this, _, cx| {
-                if !this.library.read(cx).session().same_library(admission) {
+                if !this
+                    .library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .same_library(admission)
+                {
                     this.status = TransferStatus::Idle;
                     cx.notify();
                     return;

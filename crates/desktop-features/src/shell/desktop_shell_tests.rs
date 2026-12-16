@@ -994,7 +994,12 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
         assert_eq!(route(cx), route_before, "{name} moved the window");
         view.read_with(cx, |view, cx| {
             assert!(
-                view.library.read(cx).session().subscription().is_none(),
+                view.library
+                    .read(cx)
+                    .session()
+                    .read(cx)
+                    .subscription()
+                    .is_none(),
                 "{name} opened a Library"
             );
         });
@@ -1828,7 +1833,7 @@ fn start_a_new_library_sets_the_old_one_aside_and_opens_setup(cx: &mut gpui::Tes
         .unwrap_or_else(|error| panic!("damaged database: {error}"));
     let (view, cx) = open_library_at(cx, &root, |_| {});
     let screen = |cx: &mut gpui::VisualTestContext| {
-        view.read_with(cx, |view, cx| view.library.read(cx).unavailable_screen())
+        view.read_with(cx, |view, cx| view.library.read(cx).unavailable_screen(cx))
     };
     assert_eq!(screen(cx), Some(UnavailableScreen::CouldNotOpen));
 
@@ -1856,7 +1861,7 @@ fn start_a_new_library_sets_the_old_one_aside_and_opens_setup(cx: &mut gpui::Tes
     );
     assert_eq!(screen(cx), None, "the new Library opened");
     assert!(view.read_with(cx, |view, cx| {
-        view.library.read(cx).request_handle().is_some()
+        view.library.read(cx).request_handle(cx).is_some()
     }));
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Setup);
 }
@@ -1870,11 +1875,13 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
     view.update(cx, |view, cx| {
         view.library.update(cx, |library, cx| {
             library.switch_library("/nonexistent/Kitling/Library".into(), cx);
-            let open = library.session_mut().open_mut();
-            open.begin_registration();
-            open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
-                "database disk image is malformed".into(),
-            ));
+            library.session().clone().update(cx, |session, _| {
+                let open = session.open_mut();
+                open.begin_registration();
+                open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
+                    "database disk image is malformed".into(),
+                ));
+            });
             library.sync_gate(cx);
             cx.notify();
         });
@@ -1930,11 +1937,13 @@ fn the_unavailable_details_follow_the_current_error(cx: &mut gpui::TestAppContex
     let fail = |reason: &str, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
             view.library.update(cx, |library, cx| {
-                let open = library.session_mut().open_mut();
-                open.begin_registration();
-                open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
-                    reason.into(),
-                ));
+                library.session().clone().update(cx, |session, _| {
+                    let open = session.open_mut();
+                    open.begin_registration();
+                    open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
+                        reason.into(),
+                    ));
+                });
                 library.sync_gate(cx);
                 cx.notify();
             });
@@ -1988,7 +1997,7 @@ fn an_opening_library_holds_bare_canvas_until_slow_open_then_reveals_workspace(
         release = Some(supervisor.hold_open_for_test());
     });
     let gate = |cx: &mut gpui::VisualTestContext| {
-        view.read_with(cx, |view, cx| view.library.read(cx).library_gate())
+        view.read_with(cx, |view, cx| view.library.read(cx).library_gate(cx))
     };
     assert_eq!(gate(cx), LibraryGate::OpeningQuiet);
     assert!(drawn("library-opening-quiet", cx));
@@ -2447,8 +2456,12 @@ fn switching_library_leaves_the_marketplace_and_drops_its_read(cx: &mut gpui::Te
         );
     });
     assert!(picks.read_with(cx, |picks, _| picks.marketplace().is_some()));
-    let started = library.read_with(cx, |library, _| library.session().begin_operation());
-    assert!(library.read_with(cx, |library, _| library.session().same_library(started)));
+    let started = library.read_with(cx, |library, cx| {
+        library.session().read(cx).begin_operation()
+    });
+    assert!(library.read_with(cx, |library, cx| {
+        library.session().read(cx).same_library(started)
+    }));
     let scratch = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
     library.update(cx, |library, cx| {
         library.switch_library(scratch.path().to_path_buf(), cx);
@@ -2458,7 +2471,10 @@ fn switching_library_leaves_the_marketplace_and_drops_its_read(cx: &mut gpui::Te
         "the old Library's marketplace scope is gone"
     );
     assert!(
-        !library.read_with(cx, |library, _| library.session().same_library(started)),
+        !library.read_with(cx, |library, cx| library
+            .session()
+            .read(cx)
+            .same_library(started)),
         "a read for the old Library is dropped"
     );
 }
