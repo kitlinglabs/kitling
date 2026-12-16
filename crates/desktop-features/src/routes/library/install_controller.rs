@@ -13,9 +13,13 @@ use super::super::install_sheet_presenters::{
 };
 use super::super::install_sheet_view::{InstallSheetFooter, InstallSheetView};
 use super::super::sheet_dialogs::Sheet;
-use super::LibrarySessionController;
+use super::harness_plugins_queue::PluginQueue;
 use super::one_click::Replaced;
+use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::sheet_dialogs::LazySheet;
+use crate::routes::library::sources_state::SourcesState;
+use crate::shell::library_link::LibraryLink;
 use desktop_app::catalog::ReadFailure;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use domain::{
@@ -25,6 +29,7 @@ use domain::{
 use engine::install_preview::InstallRefusal;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{AppContext as _, Context, Focusable as _, Window};
+use gpui::{Entity, Subscription};
 use gpui_component::{WindowExt as _, notification::Notification};
 use protocol::request::Request;
 use runtime::outcomes::{LibraryMutationFailureKind, LibraryMutationUpdate};
@@ -111,7 +116,78 @@ fn trust_request_opening(id: &str, request: &str) -> Option<(SheetSource, TrustR
     }
 }
 
-impl LibrarySessionController {
+/// Bringing things into the Library: the Install sheet (a folder, an archive, a command-line
+/// trust request), one-click installs from git, a harness's plugins brought in one after
+/// another, and a Project's team plugins on offer. It reads the open Library through its
+/// [`LibraryLink`].
+pub(crate) struct InstallFlow {
+    pub(super) link: LibraryLink,
+    pub(super) library_route: Entity<LibraryRoute>,
+    pub(super) sources: Entity<SourcesState>,
+    pub(super) install_sheet: LazySheet<InstallSheet>,
+    pub(super) harness_plugins: Entity<HarnessPlugins>,
+    pub(super) plugin_queue: Option<PluginQueue>,
+    pub(super) later_plugin_queues: std::collections::VecDeque<PluginQueue>,
+    pub(super) team_plugins_for: Option<(String, String)>,
+    pub(super) team_plugins: Vec<engine::marketplace::TeamPlugin>,
+    pub(super) dismissed_team_plugin_projects: std::collections::BTreeSet<String>,
+    pub(super) team_plugins_task: Option<gpui::Task<()>>,
+    pub(super) waiting_archive: Option<Subscription>,
+    pub(super) _subscriptions: Vec<Subscription>,
+}
+
+impl InstallFlow {
+    pub(crate) fn new(
+        link: LibraryLink,
+        library_route: Entity<LibraryRoute>,
+        sources: Entity<SourcesState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // The selected Project's team plugins follow the Library route's selection.
+        let team_plugins = cx.observe(&library_route, |this: &mut Self, _, cx| {
+            this.refresh_project_team_plugins(cx);
+        });
+        Self {
+            link,
+            library_route,
+            sources,
+            install_sheet: LazySheet::default(),
+            harness_plugins: cx.new(|_| HarnessPlugins::default()),
+            plugin_queue: None,
+            later_plugin_queues: std::collections::VecDeque::new(),
+            team_plugins_for: None,
+            team_plugins: Vec::new(),
+            dismissed_team_plugin_projects: std::collections::BTreeSet::new(),
+            team_plugins_task: None,
+            waiting_archive: None,
+            _subscriptions: vec![team_plugins],
+        }
+    }
+
+    /// Ends what the old Library started when the window switches Library: the plugin queue,
+    /// the Install sheet, and the team plugins on offer. It reads nothing through the link, so
+    /// the session may call it while it updates.
+    pub(crate) fn close_for_switch(&mut self, cx: &mut Context<Self>) {
+        // The plugins chosen from the old Library's are not brought into the new one.
+        self.end_plugin_queue();
+        if let Some(sheet) = self.install_sheet.existing() {
+            sheet.update(cx, InstallSheet::finished);
+        }
+        self.reset_project_team_plugins();
+    }
+
+    pub(crate) fn close_sheet(
+        &self,
+        sheet: super::super::sheet_dialogs::Sheet,
+        cx: &mut gpui::App,
+    ) {
+        self.link.close_sheet(sheet, cx);
+    }
+
+    pub(crate) const fn library_route(&self) -> &Entity<LibraryRoute> {
+        &self.library_route
+    }
+
     pub(crate) fn open_install_sheet(
         &self,
         path: &Path,
@@ -130,19 +206,19 @@ impl LibrarySessionController {
     ) {
         // A zip that launched the app arrives before its Library is open: it waits for it. The
         // first one waiting opens; the sheet shows one source at a time.
-        if self.session.read(cx).subscription().is_none() {
+        if self.link.session().read(cx).subscription().is_none() {
             if self.waiting_archive.is_none() {
                 let path = path.to_path_buf();
-                self.waiting_archive = Some(cx.subscribe_in(
-                    &cx.entity(),
-                    window,
-                    move |this, _, event, window, cx| {
-                        if matches!(event, super::LibrarySessionEvent::Attached(_)) {
-                            this.waiting_archive = None;
-                            this.open_archive_sheet(&path, window, cx);
-                        }
-                    },
-                ));
+                let session = self.link.session().clone();
+                self.waiting_archive =
+                    Some(
+                        cx.observe_in(&session, window, move |this, session, window, cx| {
+                            if session.read(cx).subscription().is_some() {
+                                this.waiting_archive = None;
+                                this.open_archive_sheet(&path, window, cx);
+                            }
+                        }),
+                    );
             }
             return;
         }
@@ -254,7 +330,8 @@ impl LibrarySessionController {
     ) {
         let token = token.clone();
         let Some(library) = self
-            .session
+            .link
+            .session()
             .read(cx)
             .subscription()
             .map(|subscription| subscription.library_id().clone())
@@ -291,7 +368,7 @@ impl LibrarySessionController {
                 })
             }
         };
-        let started = self.session.read(cx).begin_operation();
+        let started = self.link.session().read(cx).begin_operation();
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             if let Err(error) = &result {
@@ -299,7 +376,7 @@ impl LibrarySessionController {
             }
             let _ = this.update(cx, |this, cx| {
                 // Another Library's sheet can be reading the same source.
-                if !this.session.read(cx).same_library(started) {
+                if !this.link.session().read(cx).same_library(started) {
                     return;
                 }
                 if let Some(sheet) = this.install_sheet.existing() {
@@ -320,11 +397,11 @@ impl LibrarySessionController {
             runtime::opened_archives::open_archive(&directory, &archive)
         });
         let token = token.clone();
-        let started = self.session.read(cx).begin_operation();
+        let started = self.link.session().read(cx).begin_operation();
         cx.spawn_in(window, async move |this, cx| {
             let opened = unpack.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.read(cx).same_library(started) {
+                if !this.link.session().read(cx).same_library(started) {
                     return;
                 }
                 match opened {
@@ -377,7 +454,7 @@ impl LibrarySessionController {
             cx.new(|cx| InstallSheetFooter::new(sheet.clone(), controller.downgrade(), cx));
         let focus = body.read(cx).focus_handle(cx);
         super::open_sheet_dialog(
-            self.sheet_dialogs(),
+            self.link.sheet_dialogs(),
             Sheet::Install,
             move |cx| {
                 use super::super::install_sheet::InstallPhase;
@@ -427,7 +504,7 @@ impl LibrarySessionController {
 
     pub(crate) fn dismiss_install(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_install(cx) {
-            self.close_sheet(Sheet::Install, cx);
+            self.link.close_sheet(Sheet::Install, cx);
         }
     }
 
@@ -439,8 +516,8 @@ impl LibrarySessionController {
             return;
         };
         sheet.update(cx, InstallSheet::finished);
-        self.close_sheet(Sheet::Install, cx);
-        self.dismiss_proposal(id, cx);
+        self.link.close_sheet(Sheet::Install, cx);
+        self.link.dismiss_proposal(id, cx);
     }
 
     pub(crate) fn confirm_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -462,7 +539,7 @@ impl LibrarySessionController {
             _ => None,
         };
         let mutation = confirm_mutation(confirm);
-        let operation = match self.session.read(cx).submit_mutation(mutation) {
+        let operation = match self.link.session().read(cx).submit_mutation(mutation) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a trust decision");
@@ -470,13 +547,13 @@ impl LibrarySessionController {
                 return;
             }
         };
-        let handle = self.request_handle(cx);
+        let handle = self.link.request_handle(cx);
         let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = receiver.recv().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // The switch closed this decision's sheet. A sheet open now is the new Library's.
-                if !this.session.read(cx).same_library(admission) {
+                if !this.link.session().read(cx).same_library(admission) {
                     return;
                 }
                 match result {
@@ -491,7 +568,7 @@ impl LibrarySessionController {
                         if let Some(sheet) = this.install_sheet.existing() {
                             sheet.update(cx, InstallSheet::finished);
                         }
-                        this.close_sheet(Sheet::Install, cx);
+                        this.link.close_sheet(Sheet::Install, cx);
                         if let Some(replaced) = replaced_by(&outcome, replacing.as_deref()) {
                             Self::notify_replaced(replaced, window, cx);
                         }
@@ -565,7 +642,12 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let operation = match self.session.read(cx).submit_mutation(mutation.clone()) {
+        let operation = match self
+            .link
+            .session()
+            .read(cx)
+            .submit_mutation(mutation.clone())
+        {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a delivery choice");

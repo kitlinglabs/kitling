@@ -1266,7 +1266,14 @@ mod tests {
                 let shell = shell.read(cx);
                 (shell.library.clone(), shell.settings_route.clone())
             };
-            let plugins = shell.read(cx).library.read(cx).harness_plugins().clone();
+            let plugins = shell
+                .read(cx)
+                .library
+                .read(cx)
+                .install()
+                .read(cx)
+                .harness_plugins()
+                .clone();
             let catalog = std::sync::Arc::new(runtime::harness_catalog::current());
             let harnesses =
                 cx.new(|cx| HarnessesView::new(&library, settings_route, plugins, catalog, cx));
@@ -1720,6 +1727,8 @@ mod tests {
             }));
             shell
                 .library
+                .read(cx)
+                .install()
                 .read(cx)
                 .harness_plugins()
                 .clone()

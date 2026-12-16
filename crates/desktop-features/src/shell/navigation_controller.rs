@@ -82,7 +82,10 @@ impl KitlingDesktop {
         if route == Route::Settings && current != Route::Settings {
             let return_location = self.navigation_location(cx);
             self.library.update(cx, |library, cx| {
-                library.settings_opened(cx);
+                library
+                    .install()
+                    .clone()
+                    .update(cx, |flow, cx| flow.settings_opened(cx));
             });
             self.settings_route.update(cx, |settings, cx| {
                 settings.set_return_location(return_location, cx);

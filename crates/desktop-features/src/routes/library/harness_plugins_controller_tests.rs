@@ -127,7 +127,10 @@ fn a_marketplace_read_once_serves_each_of_its_plugins(cx: &mut gpui::TestAppCont
                     2,
                 )),
             );
-            library.begin_plugin_queue(queue, window, cx);
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.begin_plugin_queue(queue, window, cx));
         });
     });
     settle_library(cx);
@@ -159,7 +162,9 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
     });
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.start_plugin_queue(vec![offer("one"), offer("two")], window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.start_plugin_queue(vec![offer("one"), offer("two")], window, cx);
+            });
         });
     });
     // Before the read answers: the sheet is open, reading the first plugin.
@@ -171,6 +176,8 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
     let sheet = view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
+            .install()
+            .read(cx)
             .plugin_queue
             .as_ref()
             .and_then(|queue| queue.sheet.clone())
@@ -181,7 +188,13 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
     assert_eq!(dialog_layers(cx), 0, "Cancel closed the sheet");
     assert_eq!(notice_count(cx), 0, "a cancelled queue says nothing");
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue stopped"
     );
 }
@@ -211,7 +224,13 @@ fn the_reading_sheet_asks_in_place(cx: &mut gpui::TestAppContext) {
     settle_library(cx);
     assert_eq!(dialog_layers(cx), 0, "Return added and closed the sheet");
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue ended"
     );
 }
@@ -229,8 +248,13 @@ fn a_switch_ends_the_plugin_queue(cx: &mut gpui::TestAppContext) {
     });
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.start_plugin_queue(vec![offer("one"), offer("two")], window, cx);
-            assert!(library.plugin_queue.is_some(), "the queue did not start");
+            library.install().clone().update(cx, |flow, cx| {
+                flow.start_plugin_queue(vec![offer("one"), offer("two")], window, cx);
+            });
+            assert!(
+                library.install().read(cx).plugin_queue.is_some(),
+                "the queue did not start"
+            );
         });
     });
     settle_library(cx);
@@ -241,6 +265,8 @@ fn a_switch_ends_the_plugin_queue(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         view.read_with(cx, |view, cx| view
             .library
+            .read(cx)
+            .install()
             .read(cx)
             .plugin_queue
             .as_ref()
@@ -268,7 +294,9 @@ fn a_switch_ends_the_plugin_picker(cx: &mut gpui::TestAppContext) {
     });
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.show_plugin_picker(vec![offer("one")], Some("ember".into()), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.show_plugin_picker(vec![offer("one")], Some("ember".into()), window, cx);
+            });
         });
     });
     settle_library(cx);
@@ -289,7 +317,13 @@ fn a_switch_ends_the_plugin_picker(cx: &mut gpui::TestAppContext) {
         );
     });
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the old Library's picker started bringing its plugins into the new Library"
     );
     settle_library(cx);
@@ -335,7 +369,10 @@ fn queue_from(
                 .read_install();
                 queue.read_done(install);
             }
-            library.begin_plugin_queue(queue, window, cx);
+            library
+                .install()
+                .clone()
+                .update(cx, |flow, cx| flow.begin_plugin_queue(queue, window, cx));
         });
     });
     settle_library(cx);
@@ -350,7 +387,13 @@ fn the_queue_asks_once_then_says_how_it_went(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_library(cx, &library);
     queue_with_release_tools(&view, &library, vec![offer("release-tools")], cx);
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_some()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_some()),
         "the queue waits for the answer"
     );
     assert!(
@@ -364,7 +407,13 @@ fn the_queue_asks_once_then_says_how_it_went(cx: &mut gpui::TestAppContext) {
         "Return adds and closes the dialog"
     );
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue ended"
     );
     let waiting = view.read_with(cx, |view, cx| {
@@ -401,7 +450,13 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
     cx.simulate_keystrokes("enter");
     settle_library(cx);
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue ended"
     );
     assert_eq!(notice_count(cx), 0, "no notification per plugin");
@@ -479,7 +534,13 @@ fn queue_replacing_mine<'a>(
     click("install-questions-add", cx);
     settle_library(cx);
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue ended"
     );
     (mine, view, cx)
@@ -570,7 +631,13 @@ fn a_queue_asks_every_plugins_questions_in_one_sheet(cx: &mut gpui::TestAppConte
     assert!(!asking(&view, cx), "Add closes the sheet");
     assert_eq!(dialog_layers(cx), 0, "nothing else asks");
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue ended"
     );
     for name in ["review", "notes"] {
@@ -653,7 +720,13 @@ fn cancel_in_the_batch_sheet_installs_nothing(cx: &mut gpui::TestAppContext) {
     settle_library(cx);
     assert!(!asking(&view, cx), "Cancel closes the sheet");
     assert!(
-        view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+        view.read_with(cx, |view, cx| view
+            .library
+            .read(cx)
+            .install()
+            .read(cx)
+            .plugin_queue
+            .is_none()),
         "the queue ended"
     );
     for name in ["review", "notes"] {

@@ -435,7 +435,9 @@ fn a_switch_closes_every_sheet_it_ends(cx: &mut gpui::TestAppContext) {
     let (_library, _root, view, cx) = ready_trust(cx);
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
-            library.open_install_sheet(folder.path(), window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
         });
     });
     settle_library(cx);

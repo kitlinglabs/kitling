@@ -7,7 +7,7 @@
 //! since the read, say), ends in the queue's one summary; nothing is asked twice. Setup's
 //! chosen plugins of a marketplace go through the same queue.
 
-use super::LibrarySessionController;
+use super::installs::InstallFlow;
 use super::one_click::{InstallEnd, ReadInstall, Replaced, UndoReplace, UnreadPlugin};
 use super::open_sheet_dialog;
 use super::setup_sources::SetupInstallDone;
@@ -286,14 +286,14 @@ impl PluginQueue {
     }
 }
 
-impl LibrarySessionController {
+impl InstallFlow {
     pub(crate) const fn harness_plugins(&self) -> &Entity<HarnessPlugins> {
         &self.harness_plugins
     }
 
     pub(crate) fn settings_opened(&self, cx: &mut Context<Self>) {
         let (Some(library), Some(supervisor)) = (
-            self.library_id(cx),
+            self.link.library_id(cx),
             cx.try_global::<ApplicationSupervisor>(),
         ) else {
             return;
@@ -303,8 +303,9 @@ impl LibrarySessionController {
     }
 
     pub(super) fn show_harness_plugins(&self, cx: &mut Context<Self>) {
-        let Some((library, snapshot)) =
-            self.query_snapshot::<HarnessPluginsRead>(&LibraryQueryKey::HarnessPlugins, cx)
+        let Some((library, snapshot)) = self
+            .link
+            .query_snapshot::<HarnessPluginsRead>(&LibraryQueryKey::HarnessPlugins, cx)
         else {
             return;
         };
@@ -417,7 +418,7 @@ impl LibrarySessionController {
             let followed = self.sources.read(cx).statuses();
             let offers = team_offers(&self.team_plugins, &active, followed);
             if !offers.is_empty()
-                && !self.sheet_open(cx)
+                && !self.link.sheet_open(cx)
                 && !window.has_active_dialog(cx)
                 && window.attached_sheet(cx).is_none()
             {
@@ -436,7 +437,7 @@ impl LibrarySessionController {
                 if offers.is_empty() {
                     return;
                 }
-                if !this.sheet_open(cx)
+                if !this.link.sheet_open(cx)
                     && !window.has_active_dialog(cx)
                     && window.attached_sheet(cx).is_none()
                 {
@@ -476,7 +477,7 @@ impl LibrarySessionController {
         let focus = body.read(cx).focus_handle(cx);
         let titled = picker.clone();
         let _ = open_sheet_dialog(
-            self.sheet_dialogs(),
+            self.link.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::PluginPicker,
             move |cx| titled.read(cx).title().into(),
             window,
@@ -549,7 +550,7 @@ impl LibrarySessionController {
         let Some(queue) = self.plugin_queue.as_ref().filter(|queue| queue.opens_sheet) else {
             return;
         };
-        if self.sheet_open(cx)
+        if self.link.sheet_open(cx)
             || window.has_active_dialog(cx)
             || window.attached_sheet(cx).is_some()
         {
@@ -567,7 +568,7 @@ impl LibrarySessionController {
         // A queue whose sheet cannot open still runs; it just shows nowhere.
         let shown = sheet.clone();
         let opened = open_sheet_dialog(
-            self.sheet_dialogs(),
+            self.link.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::InstallQuestions,
             move |cx| titled.read(cx).title(),
             window,
@@ -597,11 +598,12 @@ impl LibrarySessionController {
     }
 
     fn cancel_plugin_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
+        self.link
+            .close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
         if let Some(queue) = self.plugin_queue.take() {
             queue.end();
         }
-        self.collect_git_cache(cx);
+        self.link.collect_git_cache(cx);
         if let Some(next) = self.later_plugin_queues.pop_front() {
             self.begin_plugin_queue(next, window, cx);
         }
@@ -637,7 +639,7 @@ impl LibrarySessionController {
                         return;
                     }
                     if answered.is_none() {
-                        this.collect_git_cache(cx);
+                        this.link.collect_git_cache(cx);
                     }
                     if let Some(queue) = this.plugin_queue.as_mut() {
                         queue.reviewed(plugins, answered);
@@ -685,7 +687,8 @@ impl LibrarySessionController {
         };
         // No plugin could be read: the review sheet gives way to how the queue went.
         if queue.sheet.take().is_some() {
-            self.close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
+            self.link
+                .close_sheet(super::super::sheet_dialogs::Sheet::InstallQuestions, cx);
         }
         let summary = queue.summary();
         match queue.report {
@@ -735,8 +738,8 @@ impl LibrarySessionController {
             self.plugin_failed(PLUGIN_UNAVAILABLE, window, cx);
             return;
         };
-        let started = self.session.read(cx).begin_operation();
-        let read = Self::read_marketplace(
+        let started = self.link.session().read(cx).begin_operation();
+        let read = super::LibrarySessionController::read_marketplace(
             git,
             source,
             super::discover::DISCOVERED_FETCH,
@@ -748,7 +751,7 @@ impl LibrarySessionController {
             let _ = this.update_in(cx, |this, window, cx| {
                 // Only the read the queue waits on answers: a switch ended its queue, and a
                 // queue started since is another.
-                if !this.session.read(cx).same_library(started) {
+                if !this.link.session().read(cx).same_library(started) {
                     return;
                 }
                 let Some(queue) = this
@@ -780,7 +783,7 @@ impl LibrarySessionController {
         cx: &mut Context<Self>,
     ) {
         let Some(marketplace) = read else {
-            self.collect_git_cache(cx);
+            self.link.collect_git_cache(cx);
             self.plugin_failed(COULDNT_READ_MARKETPLACE, window, cx);
             return;
         };
@@ -789,7 +792,7 @@ impl LibrarySessionController {
             .plugin(&plugin)
             .map(|entry| entry.flags.clone())
         else {
-            self.collect_git_cache(cx);
+            self.link.collect_git_cache(cx);
             self.plugin_failed(NO_LONGER_LISTED, window, cx);
             return;
         };
@@ -835,7 +838,7 @@ impl LibrarySessionController {
         let footer = cx.new(|_| QueueSummaryFooter::new(summary, controller.clone()));
         let focus = body.read(cx).focus_handle(cx);
         let _ = open_sheet_dialog(
-            self.sheet_dialogs(),
+            self.link.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::QueueSummary,
             move |_| ADD_PLUGINS_TITLE.into(),
             window,
@@ -847,7 +850,8 @@ impl LibrarySessionController {
                     .initial_focus(move |_, _| Some(focus.clone()))
                     .on_ok(move |_, cx| {
                         let _ = controller.update(cx, |this, cx| {
-                            this.close_sheet(super::super::sheet_dialogs::Sheet::QueueSummary, cx);
+                            this.link
+                                .close_sheet(super::super::sheet_dialogs::Sheet::QueueSummary, cx);
                         });
                         false
                     });

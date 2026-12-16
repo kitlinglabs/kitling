@@ -420,6 +420,8 @@ impl ResourceCollectionView {
             let team_plugins = self
                 .library
                 .read(cx)
+                .install()
+                .read(cx)
                 .project_team_plugin_offers(&project.id, cx);
             // While the Project auto-trusts, its page offers no review.
             if project.needs_trust && route.is_auto_trusting_project(&project.id) {

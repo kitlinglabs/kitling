@@ -438,17 +438,19 @@ mod asking {
     ) {
         view.update_in(cx, |view, window, cx| {
             view.library.update(cx, |library, cx| {
-                library.install_git(
-                    &GitInstall {
-                        git,
-                        request: None,
-                        plugin: None,
-                    },
-                    None,
-                    ended,
-                    window,
-                    cx,
-                );
+                library.install().clone().update(cx, |flow, cx| {
+                    flow.install_git(
+                        &GitInstall {
+                            git,
+                            request: None,
+                            plugin: None,
+                        },
+                        None,
+                        ended,
+                        window,
+                        cx,
+                    );
+                });
             });
         });
         settle_library(cx);
@@ -841,12 +843,14 @@ mod asking {
         let result = std::rc::Rc::clone(&undone);
         view.update_in(cx, |view, window, cx| {
             view.library.update(cx, |library, cx| {
-                library.undo_replace(
-                    replaced,
-                    Box::new(move |_, done, _, _| *result.borrow_mut() = Some(done)),
-                    window,
-                    cx,
-                );
+                library.install().clone().update(cx, |flow, cx| {
+                    flow.undo_replace(
+                        replaced,
+                        Box::new(move |_, done, _, _| *result.borrow_mut() = Some(done)),
+                        window,
+                        cx,
+                    );
+                });
             });
         });
         settle_library(cx);
@@ -1100,12 +1104,14 @@ mod asking {
             let result = std::rc::Rc::clone(&undone);
             view.update_in(cx, |view, window, cx| {
                 view.library.update(cx, |library, cx| {
-                    library.undo_replace(
-                        replaced,
-                        Box::new(move |_, done, _, _| *result.borrow_mut() = Some(done)),
-                        window,
-                        cx,
-                    );
+                    library.install().clone().update(cx, |flow, cx| {
+                        flow.undo_replace(
+                            replaced,
+                            Box::new(move |_, done, _, _| *result.borrow_mut() = Some(done)),
+                            window,
+                            cx,
+                        );
+                    });
                 });
             });
             settle_library(cx);
@@ -1173,14 +1179,16 @@ mod asking {
                         plugin: None,
                     }
                     .read_install();
-                    library.install_with_choices(
-                        install,
-                        &engine::one_click::InstallChoices::default(),
-                        None,
-                        nothing_after(),
-                        window,
-                        cx,
-                    );
+                    library.install().clone().update(cx, |flow, cx| {
+                        flow.install_with_choices(
+                            install,
+                            &engine::one_click::InstallChoices::default(),
+                            None,
+                            nothing_after(),
+                            window,
+                            cx,
+                        );
+                    });
                 });
             });
             settle_library(cx);

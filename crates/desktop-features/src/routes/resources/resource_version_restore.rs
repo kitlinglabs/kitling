@@ -176,7 +176,9 @@ impl ResourceRoute {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, window, cx);
+            library.install().clone().update(cx, |flow, cx| {
+                flow.submit_target_choice(mutation, window, cx);
+            });
         });
         self.version_history.update(cx, |history, cx| {
             history.set_not_allowed(Vec::new());

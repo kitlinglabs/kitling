@@ -163,7 +163,9 @@ impl LibrarySessionController {
                 window,
                 cx,
             ),
-            ProposedChange::Trust(_) => self.open_trust_request(request, window, cx),
+            ProposedChange::Trust(_) => self.install.update(cx, |install, cx| {
+                install.open_trust_request(request, window, cx);
+            }),
             ProposedChange::Permissions(_) => {}
         }
     }

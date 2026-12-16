@@ -339,7 +339,12 @@ impl SourcesSettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let sources = library.read(cx).sources().clone();
-        let plugins = library.read(cx).harness_plugins().clone();
+        let plugins = library
+            .read(cx)
+            .install()
+            .read(cx)
+            .harness_plugins()
+            .clone();
         let requests = library.read(cx).requests().clone();
         let github = GitHubSession::shared(cx);
         let library_route = library.read(cx).library_route().clone();

@@ -333,7 +333,10 @@ pub fn open_url(shell: &Entity<KitlingDesktop>, url: String, window: &mut Window
             let library = shell.read(cx).library.clone();
             window.defer(cx, move |window, cx| {
                 library.update(cx, |library, cx| {
-                    library.open_archive_sheet(&path, window, cx);
+                    library
+                        .install()
+                        .clone()
+                        .update(cx, |flow, cx| flow.open_archive_sheet(&path, window, cx));
                 });
             });
             continue;

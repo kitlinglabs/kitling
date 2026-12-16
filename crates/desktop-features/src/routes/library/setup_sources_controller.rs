@@ -79,7 +79,7 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn install_setup_repository(
-        &mut self,
+        &self,
         preview: GitPreview,
         source: &ProposedSource,
         authority: FetchAuthority,
@@ -87,21 +87,23 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.install_git(
-            &GitInstall {
-                git: preview,
-                request: None,
-                plugin: None,
-            },
-            Some(git_retry(source, None, authority)),
-            Ended::inline(move |_, end, _, cx| done(vec![end.clone()], cx)),
-            window,
-            cx,
-        );
+        self.install.update(cx, |install, cx| {
+            install.install_git(
+                &GitInstall {
+                    git: preview,
+                    request: None,
+                    plugin: None,
+                },
+                Some(git_retry(source, None, authority)),
+                Ended::inline(move |_, end, _, cx| done(vec![end.clone()], cx)),
+                window,
+                cx,
+            );
+        });
     }
 
     pub(crate) fn install_setup_plugins(
-        &mut self,
+        &self,
         marketplace: &Arc<Marketplace>,
         plugins: Vec<UpstreamName>,
         done: SetupInstallDone,
@@ -119,6 +121,8 @@ impl LibrarySessionController {
                 plugin,
             })
             .collect();
-        self.begin_plugin_queue(PluginQueue::setup(plugins, done), window, cx);
+        self.install.update(cx, |install, cx| {
+            install.begin_plugin_queue(PluginQueue::setup(plugins, done), window, cx);
+        });
     }
 }
