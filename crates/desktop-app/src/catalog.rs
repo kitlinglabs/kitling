@@ -49,7 +49,7 @@ pub struct CatalogService {
     config: CatalogConfig,
     catalogs: Arc<Mutex<HashMap<Option<PathBuf>, Arc<KitlingCatalog>>>>,
     transport: Arc<dyn CatalogTransport>,
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     faults: Option<crate::verify_faults::VerifyFaults>,
 }
 
@@ -67,7 +67,7 @@ impl CatalogService {
     /// tests): the production keys and bundled catalog, read as the app reads them, over a
     /// transport that is always offline, so Discover shows its real offline state and nothing
     /// reaches the network.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_offline(cx: &mut App) {
         cx.set_global(Self::new(
             CatalogConfig::production(None),
@@ -78,7 +78,7 @@ impl CatalogService {
     /// [`Self::install_offline`], with a catalog that lists the sandbox's picks
     /// ([`SANDBOX_PICKS`]) so a scenario can show them: signed here by a key only test and
     /// verify builds hold, which no production key accepts.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_offline_with_picks(
         cx: &mut App,
     ) -> Result<(), domain::catalog::CatalogSignError> {
@@ -99,14 +99,14 @@ impl CatalogService {
             config,
             catalogs: Arc::new(Mutex::new(HashMap::new())),
             transport,
-            #[cfg(any(test, feature = "test-support", feature = "verify"))]
+            #[cfg(any(test, feature = "test-support"))]
             faults: None,
         }
     }
 
     pub fn get(cx: &App) -> Option<Self> {
         let service = cx.try_global::<Self>().cloned()?;
-        #[cfg(any(test, feature = "test-support", feature = "verify"))]
+        #[cfg(any(test, feature = "test-support"))]
         let service = Self {
             faults: crate::verify_faults::VerifyFaults::current(cx),
             ..service
@@ -146,7 +146,7 @@ impl CatalogService {
     pub fn refresh(&self, data_root: Option<&Path>) -> Result<Arc<Catalog>, RefreshFailure> {
         // A faulted refresh fails as a host answering with an error does, before the transport,
         // which a build without the catalog keys never asks.
-        #[cfg(any(test, feature = "test-support", feature = "verify"))]
+        #[cfg(any(test, feature = "test-support"))]
         if self.faults.as_ref().is_some_and(|faults| {
             faults
                 .answer(crate::verify_faults::Read::CatalogRefresh)
@@ -171,10 +171,10 @@ impl CatalogService {
     }
 }
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 const SANDBOX_PICKS_SEED: [u8; 32] = [0x5a; 32];
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 const SANDBOX_PICKS: &str = r#"{"sequence":1,"published":"2026-10-31","entries":[
 {"id":"release-notes","name":"Release notes","summary":"Writes release notes from merged changes.","category":"writing","source":"https://github.com/acme/skills","path":"skills/release-notes","commit":"1111111111111111111111111111111111111111","upstreamDigest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","licence":"MIT","reviewed":"2026-10-30"},
 {"id":"meeting-notes","name":"Meeting notes","summary":"Turns a transcript into decisions and actions.","category":"writing","source":"https://github.com/acme/skills","path":"skills/meeting-notes","commit":"1111111111111111111111111111111111111111","upstreamDigest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","licence":"MIT","reviewed":"2026-10-30"},
@@ -183,10 +183,10 @@ const SANDBOX_PICKS: &str = r#"{"sequence":1,"published":"2026-10-31","entries":
 {"id":"code-review","name":"Code review","summary":"Reviews a diff for bugs before it is merged.","category":"coding","source":"https://github.com/acme/skills","path":"skills/code-review","commit":"1111111111111111111111111111111111111111","upstreamDigest":"sha256:3333333333333333333333333333333333333333333333333333333333333333","licence":"MIT","reviewed":"2026-10-30"}
 ]}"#;
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 struct OfflineTransport;
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 impl CatalogTransport for OfflineTransport {
     fn open(
         &self,

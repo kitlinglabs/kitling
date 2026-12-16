@@ -77,7 +77,7 @@ impl EvalDrafts {
     /// Installs the drafter a sandboxed process uses (`kitling-desktop verify`, the scenario
     /// tests): it answers [`sandbox_cases`] without running anything, or the frame's
     /// `draft_eval` fault.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_sandbox(cx: &mut App) {
         cx.set_global(Self::new(Rc::new(SandboxDrafter)));
     }
@@ -148,10 +148,10 @@ impl EvalDrafter for HarnessDrafter {
     }
 }
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 struct SandboxDrafter;
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 impl EvalDrafter for SandboxDrafter {
     fn draft(
         &self,
@@ -173,7 +173,7 @@ impl EvalDrafter for SandboxDrafter {
 ///
 /// Five that should load it, five near misses and three tasks, each task with the files it
 /// starts from and a check on the files it leaves.
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn sandbox_cases(name: &str) -> Vec<DraftCase> {
     use domain::eval_suite::{CaseFixture, WorkspacePath};

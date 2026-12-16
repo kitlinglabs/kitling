@@ -22,7 +22,7 @@ dev-fps = ["dep:gpui-fps", "dep:core-graphics"]
 # The scenario registry and mounting the `kitling-desktop verify` runner uses. It includes the
 # test hooks, so the runner and every test build share one compiled `desktop-features`
 # instead of rebuilding it per feature set after each edit.
-verify = ["test-support", "desktop-app/verify"]
+verify = ["test-support"]
 
 [dependencies]
 anyhow.workspace = true

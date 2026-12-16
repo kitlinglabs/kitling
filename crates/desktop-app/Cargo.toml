@@ -11,8 +11,6 @@ publish.workspace = true
 # The test helpers and test-only hooks other crates' tests use. Like `cfg(test)` here, it
 # keeps every test off the real machine (no CLI socket, no real Harness home).
 test-support = ["gpui/test-support"]
-# `kitling-desktop verify`: the sandboxed supervisor and offline catalog.
-verify = []
 
 [dependencies]
 async-channel.workspace = true

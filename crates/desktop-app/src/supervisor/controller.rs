@@ -49,7 +49,7 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                     QueryAdmission::Proceed(query) => query,
                     QueryAdmission::Stop => return,
                 };
-                #[cfg(any(test, feature = "test-support", feature = "verify"))]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(admission) = &query
                     && let Some(settlement) = lane.fault_query(admission, cx)
                 {
@@ -58,7 +58,7 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                         QuerySettlement::Publish | QuerySettlement::Settled => continue,
                     }
                 }
-                #[cfg(any(test, feature = "test-support", feature = "verify"))]
+                #[cfg(any(test, feature = "test-support"))]
                 let Some(work) = lane.fault_work(work, cx) else {
                     continue;
                 };
@@ -211,7 +211,7 @@ impl ControllerLane {
     /// publishes nothing), and the change is refused as a write that failed is (a held one
     /// stays submitted, so its expected result keeps showing). `None` when the fault answered;
     /// otherwise the work, to run as usual.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     fn fault_work(
         &self,
         work: ScheduledLibraryWork,
@@ -358,7 +358,7 @@ const fn work_milestone(work: &ScheduledLibraryWork) -> Milestone {
     }
 }
 
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
+#[cfg(any(test, feature = "test-support"))]
 fn answer_faulted<T: Clone + Send + 'static>(
     responders: engine::responder::Responders<T>,
     error: Option<engine::errors::RequestError>,

@@ -44,7 +44,7 @@ impl ControllerLane {
     /// faults (`crate::verify_faults`) instead of running it: busy and failed reads settle with
     /// that error, and a held read never settles. `None` when the read is not faulted and runs as
     /// usual.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn fault_query(
         &self,
         admission: &QueryReadAdmission,

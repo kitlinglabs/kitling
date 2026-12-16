@@ -872,7 +872,7 @@ impl EvalRuns {
     /// Shows `run`, started by `trigger`, as the run in flight, without starting anything:
     /// verify scenarios and tests show a run with trials already landed. Hold the eval lane
     /// alongside it so nothing else starts.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn show_run(
         &mut self,
         resource_id: ResourceId,
@@ -901,7 +901,7 @@ impl EvalRuns {
         cx.notify();
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn show_check_stopped(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
         self.stopped_check(resource_id);
         cx.emit(EvalRunsEvent::Changed);
@@ -911,14 +911,14 @@ impl EvalRuns {
     /// Shows the run in flight paused for `pause` since `at_ms` (or going on again at `at_ms`),
     /// as its thread would say: verify scenarios show a paused run without a harness meeting a
     /// limit.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn show_paused(&mut self, pause: Option<RunPause>, at_ms: i64, cx: &mut Context<Self>) {
         if let Some(key) = self.run.as_ref().map(|run| run.key) {
             self.on_paused(key, pause, at_ms, cx);
         }
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn show_queued(
         &mut self,
         resource_id: ResourceId,
