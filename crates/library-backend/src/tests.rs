@@ -305,6 +305,20 @@ fn install_harness_stub(home: &Path, command: &str) {
     }
 }
 
+/// A `SKILL.md` with `name` and `description` in its front matter and `title` as its heading.
+fn skill_md(name: &str, description: &str, title: &str) -> String {
+    format!("---\nname: {name}\ndescription: {description}\n---\n\n# {title}\n")
+}
+
+/// Writes `content` as the `SKILL.md` of the skill folder `folder` under `skills`, making the
+/// folders on the way.
+fn write_skill(skills: &Path, folder: &str, content: &str) -> Result<(), Box<dyn Error>> {
+    let skill = skills.join(folder);
+    fs::create_dir_all(&skill)?;
+    fs::write(skill.join("SKILL.md"), content)?;
+    Ok(())
+}
+
 /// Builds a hermetic [`HarnessEnvironment`] for `home` after installing stub executables for every
 /// built-in harness whose primary config folder already exists under `home`.
 fn installed_home_environment(home: impl AsRef<Path>) -> HarnessEnvironment {

@@ -10,7 +10,7 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     let home = tempdir()?;
     let native_skill = home.path().join(".cursor/skills/review");
     fs::create_dir_all(&native_skill)?;
-    let native_content = "---\nname: review\ndescription: Review code\n---\n\n# Review\n";
+    let native_content = &skill_md("review", "Review code", "Review");
     fs::write(native_skill.join("SKILL.md"), native_content)?;
     let before = fs::read(native_skill.join("SKILL.md"))?;
     let environment = installed_home_environment(home.path());

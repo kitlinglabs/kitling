@@ -456,9 +456,9 @@ fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box
 #[test]
 fn a_user_copy_is_kept_and_the_same_bytes_are_linked() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
-    let theirs = "---\nname: release-notes\ndescription: Mine\n---\n\n# My notes\n";
+    let theirs = &skill_md("release-notes", "Mine", "My notes");
     let edited = fixture.import_skill("release-notes", theirs)?;
-    let same = "---\nname: changelog\ndescription: Keep a changelog\n---\n\n# Changelog\n";
+    let same = &skill_md("changelog", "Keep a changelog", "Changelog");
     let linked = fixture.import_skill("changelog", same)?;
     let before = load_test_snapshot(fixture.library.path())?;
     fixture.install(&[(

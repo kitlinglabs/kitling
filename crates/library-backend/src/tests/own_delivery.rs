@@ -435,7 +435,7 @@ fn linked_into_marketplace(home: &Path) -> Result<(PathBuf, PathBuf), Box<dyn Er
     fs::create_dir_all(&target)?;
     fs::write(
         target.join("SKILL.md"),
-        "---\nname: socratic-reasoning\ndescription: Ask before answering\n---\n\n# Ask\n",
+        skill_md("socratic-reasoning", "Ask before answering", "Ask"),
     )?;
     let link = home.join(".agents/skills/socratic-reasoning");
     fs::create_dir_all(link.parent().ok_or("no parent")?)?;

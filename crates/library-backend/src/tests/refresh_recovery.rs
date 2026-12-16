@@ -334,7 +334,7 @@ fn a_resource_missing_its_files_does_not_fail_the_resource_page() -> Result<(), 
     fs::create_dir_all(plugin.join("skills/release-notes"))?;
     fs::write(
         plugin.join("skills/release-notes/SKILL.md"),
-        "---\nname: release-notes\ndescription: Notes\n---\n\n# Notes\n",
+        skill_md("release-notes", "Notes", "Notes"),
     )?;
     fs::write(
         home.path().join(".claude/plugins/installed_plugins.json"),

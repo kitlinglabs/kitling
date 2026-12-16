@@ -1657,12 +1657,12 @@ fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), B
     }
 
     // 4th rewrite within the same hour trips the fight guard: left alone with residual reason.
-    let fourth = "---\nname: code-review\ndescription: Library review\n---\n\n# External edit 4\n";
+    let fourth = &skill_md("code-review", "Library review", "External edit 4");
     fixture.edit_copy(HarnessId::Cursor, fourth)?;
     fixture.observe_after_quiet()?;
     assert_eq!(
         fixture.copy_text(HarnessId::Cursor)?,
-        fourth,
+        *fourth,
         "4th overwrite is blocked by the fight guard"
     );
     assert_eq!(

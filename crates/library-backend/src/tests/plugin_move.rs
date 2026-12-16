@@ -140,23 +140,23 @@ fn a_users_own_copy_never_moves_on_its_own() -> Result<(), Box<dyn Error>> {
 fn a_copy_edited_after_adoption_stays_where_it_is() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted()?;
     fixture.install_into_plugin()?;
-    let edited = "---\nname: pr-review\ndescription: Review a diff\n---\n\n# Mine\n";
+    let edited = &skill_md("pr-review", "Review a diff", "Mine");
     fs::write(fixture.own_copy(), edited)?;
 
     fixture.refresh()?;
 
-    assert_eq!(fs::read_to_string(fixture.own_copy())?, edited);
+    assert_eq!(fs::read_to_string(fixture.own_copy())?, *edited);
     Ok(())
 }
 
 #[test]
 fn an_edited_copy_wins_over_the_plugin_copy() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted()?;
-    let edited = "---\nname: pr-review\ndescription: Review a diff\n---\n\n# Mine\n";
+    let edited = &skill_md("pr-review", "Review a diff", "Mine");
     fs::write(fixture.own_copy(), edited)?;
 
     assert_eq!(fixture.own_copy_targets()?, [fixture.claude_target()?]);
-    assert_eq!(fs::read_to_string(fixture.own_copy())?, edited);
+    assert_eq!(fs::read_to_string(fixture.own_copy())?, *edited);
     Ok(())
 }
 
