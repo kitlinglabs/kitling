@@ -753,17 +753,16 @@ fn updates_resolve_first_and_carry_the_if_match_precondition() -> TestResult {
 }
 
 #[test]
-fn dry_runs_only_plan_and_proposals_apply_as_updates() -> TestResult {
-    let delete = Request::ResourceDelete {
+fn previews_only_plan_and_proposals_apply_as_updates() -> TestResult {
+    let delete = Request::ResourceDeletePreview {
         kind: ResourceKind::Skill,
         selector: "code-review".to_owned(),
         if_match: "rev-0001".to_owned(),
-        dry_run: true,
     };
     let EngineRequest::Resolve { then, .. } =
         delete.into_engine(&context()).map_err(|e| e.message)?
     else {
-        return Err("delete must resolve first".into());
+        return Err("a delete preview must resolve first".into());
     };
     let (command, follow_up) = then
         .into_command(&resolved()?, Generation::default())

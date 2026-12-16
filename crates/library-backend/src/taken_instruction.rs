@@ -66,7 +66,7 @@ impl SqliteLibraryBackend {
                         &detail.precondition(),
                     )
                     .ok()?;
-                let path = plan.instruction_file_taken(&detail.resource)?;
+                let path = plan.instruction_file_taken(detail.resource.kind)?;
                 let file_name = Path::new(path).file_name()?.to_string_lossy().into_owned();
                 Some(TakenInstructionFile {
                     target_id: target.id.to_string(),
@@ -236,7 +236,7 @@ impl SqliteLibraryBackend {
             .plan
             .changes
             .iter()
-            .find(|change| Some(change.path.as_str()) == plan.instruction_file_taken(&resource))
+            .find(|change| Some(change.path.as_str()) == plan.instruction_file_taken(resource.kind))
             .ok_or_else(|| {
                 SqliteLibraryBackendError::conflict("the instruction file is no longer taken")
             })?;

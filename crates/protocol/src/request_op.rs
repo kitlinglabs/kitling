@@ -52,6 +52,7 @@ request_ops! {
     ResourcePublish,
     ResourceRestore,
     ResourceHistory,
+    ResourceDeletePreview,
     ResourceDelete,
     ResourceTurnOff,
     ResourceTurnOn,
@@ -59,6 +60,7 @@ request_ops! {
     ProposalList,
     ResourceDeliveryPreview,
     ResourceDeliver,
+    ResourceDeliveryRemovePreview,
     ResourceDeliveryRemove,
     PromptList,
     PromptGet,
@@ -114,6 +116,7 @@ impl RequestOp {
             | Self::ResourcePublish
             | Self::ResourceRestore
             | Self::ResourceHistory
+            | Self::ResourceDeletePreview
             | Self::ResourceDelete
             | Self::ResourceTurnOff
             | Self::ResourceTurnOn
@@ -143,6 +146,7 @@ impl RequestOp {
             | Self::EvalCasesDraft => Exposure::Mcp,
             Self::ResourcePropose
             | Self::ProposalList
+            | Self::ResourceDeliveryRemovePreview
             | Self::ResourceDeliveryRemove
             | Self::ContextCreate
             | Self::ContextUpdate

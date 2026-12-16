@@ -224,11 +224,11 @@ fn deliver_created_target(
     };
     if plan.replaces_unverified_files()
         || plan
-            .instruction_file_taken(&current_detail.resource)
+            .instruction_file_taken(current_detail.resource.kind)
             .is_some()
     {
         if plan.held_by_other_resource || plan.sync_blocked_by_guard {
-            if let Some(path) = plan.instruction_file_taken(&current_detail.resource) {
+            if let Some(path) = plan.instruction_file_taken(current_detail.resource.kind) {
                 super::harness_reconciliation::log_instruction_file_taken(
                     path,
                     resource_id,

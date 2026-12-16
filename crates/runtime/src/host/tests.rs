@@ -99,11 +99,10 @@ fn the_policy_matrix_restricts_only_agents() -> TestResult {
         (attempt("review", "etag", "x"), Access::Write),
         (publish("review", "rev", "etag"), Access::Write),
         (
-            Request::ResourceDelete {
+            Request::ResourceDeletePreview {
                 kind: ResourceKind::Skill,
                 selector: "x".into(),
                 if_match: "rev".into(),
-                dry_run: true,
             },
             Access::Read,
         ),
@@ -361,19 +360,28 @@ fn dry_run_delete_reports_the_plan_and_changes_nothing() -> TestResult {
     let host = &fixture.host;
     assert!(send(host, "cli:test", create("Review")).ok);
     let etag = send(host, "cli:test", get("review")).etag.ok_or("etag")?;
-    let delete = |dry_run| Request::ResourceDelete {
-        kind: ResourceKind::Skill,
-        selector: "review".to_owned(),
-        if_match: etag.clone(),
-        dry_run,
-    };
-
-    let plan = send(host, "cli:test", delete(true));
+    let plan = send(
+        host,
+        "cli:test",
+        Request::ResourceDeletePreview {
+            kind: ResourceKind::Skill,
+            selector: "review".to_owned(),
+            if_match: etag.clone(),
+        },
+    );
     assert!(plan.ok, "{plan:?}");
     assert!(field(&plan, "artifacts").is_some());
     assert!(send(host, "cli:test", get("review")).ok);
 
-    let deleted = send(host, "cli:test", delete(false));
+    let deleted = send(
+        host,
+        "cli:test",
+        Request::ResourceDelete {
+            kind: ResourceKind::Skill,
+            selector: "review".to_owned(),
+            if_match: etag,
+        },
+    );
     assert!(deleted.ok, "{deleted:?}");
     assert_eq!(
         code(&send(host, "cli:test", get("review"))),
@@ -1478,6 +1486,59 @@ fn an_agent_restores_an_earlier_version_and_it_is_delivered() -> TestResult {
     assert!(restored.ok, "{restored:?}");
     runtime.run_until_idle();
     assert!(!std::fs::read_to_string(&delivered)?.contains("Worse."));
+    Ok(())
+}
+
+/// A file the user made at the Target is never replaced by a delivery: the user replaces or
+/// keeps it in the app, as for automatic delivery.
+#[test]
+fn a_delivery_never_replaces_a_file_kitling_did_not_write() -> TestResult {
+    use domain::harness::HarnessId;
+    const MINE: &str = "---\nname: notes\ndescription: my own\n---\n# Mine\n";
+    let (
+        TestLibrary {
+            folder: _root,
+            home,
+            ..
+        },
+        runtime,
+    ) = test_library(claude_code_only(), &[])?;
+    let host =
+        Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
+    // Claude Code is not set up yet, so the create delivers nothing.
+    let created = send(&host, "cli:test", create("Notes"));
+    assert!(created.ok, "{created:?}");
+    std::fs::create_dir_all(home.join(".claude"))?;
+    crate::test_support::install_test_harness_stub(&home, ".claude")?;
+    let mine = home.join(".claude/skills/kitling/skills/notes/SKILL.md");
+    std::fs::create_dir_all(mine.parent().ok_or("no parent")?)?;
+    std::fs::write(&mine, MINE)?;
+
+    let delivered = send(
+        &host,
+        "cli:test",
+        Request::ResourceDeliver {
+            kind: ResourceKind::Skill,
+            selector: "notes".to_owned(),
+            target: protocol::install_target::TargetQuery {
+                harness: Some(HarnessId::ClaudeCode),
+                scope: Some(domain::resource::Scope::User),
+                ..protocol::install_target::TargetQuery::default()
+            },
+            if_match: None,
+            expected_target_fingerprint: None,
+        },
+    );
+
+    assert_eq!(code(&delivered), Some(ErrorCode::Conflict), "{delivered:?}");
+    assert!(
+        delivered
+            .error
+            .as_ref()
+            .is_some_and(|error| error.message.contains("holds files not written by Kitling")),
+        "{delivered:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&mine)?, MINE);
     Ok(())
 }
 

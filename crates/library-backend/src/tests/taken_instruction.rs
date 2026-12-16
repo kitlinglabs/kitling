@@ -114,7 +114,7 @@ fn a_taken_global_instruction_file_is_named_in_the_detail_and_left_alone()
         return Err("Claude Code plan missing".into());
     };
     assert_eq!(
-        plan.instruction_file_taken(&taken.conventions),
+        plan.instruction_file_taken(taken.conventions.kind),
         Some(taken.claude_md().to_string_lossy().as_ref()),
     );
     assert!(!plan.needs_automatic_delivery(&taken.conventions));

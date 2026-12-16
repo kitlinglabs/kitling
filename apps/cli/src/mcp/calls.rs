@@ -860,11 +860,19 @@ fn delete(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<
     let if_match = required(arguments, "if_match")?;
     let dry_run = flag(arguments, "dry_run")?;
     let mut result = if let Some(kind) = ResourceKind::from_wire(kind) {
-        let request = Request::ResourceDelete {
-            kind,
-            selector: target.to_owned(),
-            if_match: if_match.to_owned(),
-            dry_run,
+        let (selector, if_match) = (target.to_owned(), if_match.to_owned());
+        let request = if dry_run {
+            Request::ResourceDeletePreview {
+                kind,
+                selector,
+                if_match,
+            }
+        } else {
+            Request::ResourceDelete {
+                kind,
+                selector,
+                if_match,
+            }
         };
         object(library.send(request)?.into_result())
     } else if dry_run {

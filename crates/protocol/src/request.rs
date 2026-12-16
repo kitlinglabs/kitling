@@ -209,12 +209,16 @@ pub enum Request {
         #[serde(default = "default_history_limit")]
         limit: usize,
     },
+    /// What deleting a Resource would remove from each harness. Removes nothing.
+    ResourceDeletePreview {
+        kind: ResourceKind,
+        selector: String,
+        if_match: String,
+    },
     ResourceDelete {
         kind: ResourceKind,
         selector: String,
         if_match: String,
-        #[serde(default)]
-        dry_run: bool,
     },
     ResourceTurnOff {
         kind: ResourceKind,
@@ -271,6 +275,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_target_fingerprint: Option<String>,
     },
+    /// What removing Kitling's delivered copies of a Resource would remove. Removes nothing.
+    ResourceDeliveryRemovePreview {
+        kind: ResourceKind,
+        selector: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        if_match: Option<String>,
+    },
     /// Removes Kitling's delivered copy of a Resource from one Target.
     ResourceDeliveryRemove {
         kind: ResourceKind,
@@ -279,8 +290,6 @@ pub enum Request {
         artifact_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
-        #[serde(default)]
-        dry_run: bool,
     },
     PromptList {
         #[serde(default)]
@@ -734,7 +743,10 @@ pub enum ResolvedAction {
 pub enum FollowUp {
     Report,
     /// Applies the plan just made, while the Target still has this fingerprint when one is given.
+    /// A plan that would replace files Kitling did not write is refused: the user decides those
+    /// in the app.
     Deliver {
+        kind: ResourceKind,
         expected_target_fingerprint: Option<String>,
     },
     DeleteResource,
@@ -977,21 +989,28 @@ impl Request {
                         .min(engine::library_runtime::MAX_RESOURCE_REVISION_PAGE_SIZE),
                 },
             )?,
-            Self::ResourceDelete {
+            Self::ResourceDeletePreview {
                 kind,
                 selector,
                 if_match,
-                dry_run,
             } => resolve(
                 kind,
                 selector,
                 ResolvedAction::PlanDeletion {
                     precondition: Some(parse_resource_etag(&if_match)?),
-                    then: if dry_run {
-                        FollowUp::Report
-                    } else {
-                        FollowUp::DeleteResource
-                    },
+                    then: FollowUp::Report,
+                },
+            )?,
+            Self::ResourceDelete {
+                kind,
+                selector,
+                if_match,
+            } => resolve(
+                kind,
+                selector,
+                ResolvedAction::PlanDeletion {
+                    precondition: Some(parse_resource_etag(&if_match)?),
+                    then: FollowUp::DeleteResource,
                 },
             )?,
             Self::ResourceTurnOff { kind, selector } => {
@@ -1074,27 +1093,35 @@ impl Request {
                         target,
                         precondition: optional_precondition(if_match.as_deref())?,
                         then: FollowUp::Deliver {
+                            kind,
                             expected_target_fingerprint,
                         },
                     },
                 )?
             }
-            Self::ResourceDeliveryRemove {
+            Self::ResourceDeliveryRemovePreview {
                 kind,
                 selector,
-                artifact_id,
                 if_match,
-                dry_run,
             } => resolve(
                 kind,
                 selector,
                 ResolvedAction::PlanDeletion {
                     precondition: optional_precondition(if_match.as_deref())?,
-                    then: if dry_run {
-                        FollowUp::Report
-                    } else {
-                        FollowUp::RemoveAvailability { artifact_id }
-                    },
+                    then: FollowUp::Report,
+                },
+            )?,
+            Self::ResourceDeliveryRemove {
+                kind,
+                selector,
+                artifact_id,
+                if_match,
+            } => resolve(
+                kind,
+                selector,
+                ResolvedAction::PlanDeletion {
+                    precondition: optional_precondition(if_match.as_deref())?,
+                    then: FollowUp::RemoveAvailability { artifact_id },
                 },
             )?,
             Self::PromptList {
@@ -1625,6 +1652,7 @@ impl FollowUp {
             (Self::Report, _) => return Ok(None),
             (
                 Self::Deliver {
+                    kind,
                     expected_target_fingerprint,
                 },
                 CommandResult::TargetInstallPlan { plan, .. },
@@ -1638,7 +1666,19 @@ impl FollowUp {
                         "the target changed since it was previewed; preview the delivery again",
                     ));
                 }
-                LibraryMutation::InstallReviewedPlan {
+                // The plan was made just now; applying it checks the Target's fingerprint again,
+                // so a file that appears in between is refused there.
+                if plan.replaces_unverified_files() || plan.instruction_file_taken(kind).is_some() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::Conflict,
+                        format!(
+                            "{} holds files not written by Kitling, so they are not replaced; \
+                             open the Resource in Kitling to replace or keep them",
+                            plan.target.label
+                        ),
+                    ));
+                }
+                LibraryMutation::Install {
                     plan: Box::new(plan.plan.clone()),
                 }
             }
