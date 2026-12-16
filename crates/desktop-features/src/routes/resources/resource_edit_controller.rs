@@ -660,10 +660,13 @@ impl ResourceRoute {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }),
                 ) = (&outcome, result)
                 {
-                    this.library_route.update(cx, |route, cx| {
-                        route.accept_status(read_model);
-                        cx.notify();
-                    });
+                    crate::routes::library::library_route::LibraryRoute::mutate(
+                        &this.library_route,
+                        cx,
+                        |route| {
+                            route.accept_status(read_model);
+                        },
+                    );
                 }
                 this.complete_resource_edit_save(
                     request,

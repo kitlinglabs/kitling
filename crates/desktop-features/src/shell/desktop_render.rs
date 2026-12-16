@@ -746,10 +746,9 @@ impl KitlingDesktop {
                     this.open_discover_link(action.0.clone(), window, cx);
                 },
             ))
-            .on_action(Self::on_library::<crate::actions::OpenSharedSkill>(
-                cx,
-                |library, action, window, cx| {
-                    library.install().clone().update(cx, |flow, cx| {
+            .on_action(cx.listener(
+                |this, action: &crate::actions::OpenSharedSkill, window, cx| {
+                    this.services.install.update(cx, |flow, cx| {
                         flow.open_archive_sheet(&action.0, window, cx);
                     });
                 },
@@ -763,24 +762,17 @@ impl KitlingDesktop {
                 cx,
                 |library, _, window, cx| library.review_project_trust(window, cx),
             ))
-            .on_action(Self::on_library::<OfferTeamPlugins>(
-                cx,
-                |library, _, window, cx| {
-                    library
-                        .install()
-                        .clone()
-                        .update(cx, |flow, cx| flow.offer_team_plugins(window, cx));
-                },
-            ))
-            .on_action(Self::on_library::<DismissTeamPlugins>(
-                cx,
-                |library, _, _, cx| {
-                    library
-                        .install()
-                        .clone()
-                        .update(cx, crate::routes::discover::install::install_controller::InstallFlow::dismiss_team_plugins);
-                },
-            ))
+            .on_action(cx.listener(|this, _: &OfferTeamPlugins, window, cx| {
+                this.services
+                    .install
+                    .update(cx, |flow, cx| flow.offer_team_plugins(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &DismissTeamPlugins, _, cx| {
+                this.services.install.update(
+                    cx,
+                    crate::routes::discover::install::install_controller::InstallFlow::dismiss_team_plugins,
+                );
+            }))
             .on_action(Self::on_library::<RemoveSelectedProject>(
                 cx,
                 |library, _, window, cx| library.remove_selected_project(window, cx),
@@ -813,14 +805,16 @@ impl KitlingDesktop {
             .on_action(cx.listener(|this, _: &OpenGlobalSearch, window, cx| {
                 this.open_global_search(window, cx);
             }))
-            .on_action(Self::on_library::<AddFromGit>(
-                cx,
-                |library, _, window, cx| library.discover().clone().update(cx, |flow, cx| flow.open_add_from_git(window, cx)),
-            ))
-            .on_action(Self::on_library::<CheckSourcesForUpdates>(
-                cx,
-                |library, _, _, cx| library.discover().clone().update(cx, |flow, cx| flow.check_sources(None, cx)),
-            ))
+            .on_action(cx.listener(|this, _: &AddFromGit, window, cx| {
+                this.services
+                    .discover
+                    .update(cx, |flow, cx| flow.open_add_from_git(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &CheckSourcesForUpdates, _, cx| {
+                this.services
+                    .discover
+                    .update(cx, |flow, cx| flow.check_sources(None, cx));
+            }))
             .on_action(cx.listener(|this, _: &ImportResource, window, cx| {
                 this.resource_editor(window, cx).update(cx, |_, cx| {
                     ResourceEditorController::import_resource(window, cx);

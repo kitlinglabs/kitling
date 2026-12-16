@@ -178,10 +178,9 @@ impl ResourceRoute {
         ) else {
             return;
         };
-        self.library.update(cx, |library, cx| {
-            library.install().clone().update(cx, |flow, cx| {
-                flow.submit_target_choice(mutation, window, cx);
-            });
+        let install = self.library.read(cx).services().install;
+        install.update(cx, |flow, cx| {
+            flow.submit_target_choice(mutation, window, cx);
         });
         self.version_history.update(cx, |history, cx| {
             history.set_not_allowed(Vec::new());

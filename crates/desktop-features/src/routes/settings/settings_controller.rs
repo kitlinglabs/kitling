@@ -100,10 +100,13 @@ impl SettingsView {
                         outcome: MutationOutcome::ActivityHistoryCleared { .. },
                         ..
                     }) => {
-                        this.library_route.update(cx, |route, cx| {
-                            route.accept_status(read_model);
-                            cx.notify();
-                        });
+                        crate::routes::library::library_route::LibraryRoute::mutate(
+                            &this.library_route,
+                            cx,
+                            |route| {
+                                route.accept_status(read_model);
+                            },
+                        );
                         this.library
                             .update(cx, LibrarySessionController::request_library_resource_page);
                         this.resource_route.update(cx, |route, cx| {

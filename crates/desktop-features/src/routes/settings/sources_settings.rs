@@ -58,7 +58,6 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use std::sync::Arc;
 
 pub(crate) const UPDATE_AUTOMATICALLY: &str = "Update automatically";
 pub(crate) const UPDATE_AUTOMATICALLY_DETAIL: &str =
@@ -321,13 +320,13 @@ pub(crate) enum SourcesEvent {
 
 pub(crate) struct SourcesSettingsView {
     library: Entity<LibrarySessionController>,
+    discover: Entity<DiscoverFlow>,
     resource_route: WeakEntity<ResourceRoute>,
     sources: Entity<SourcesState>,
     plugins: Entity<HarnessPlugins>,
     github: Entity<GitHubSession>,
     kept_open: Vec<domain::identifiers::UpstreamSourceId>,
     watching: bool,
-    pending_seen: Arc<desktop_app::pending_changes::PendingResources>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -339,16 +338,18 @@ impl SourcesSettingsView {
         resource_route: WeakEntity<ResourceRoute>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sources = library.read(cx).sources().clone();
-        let plugins = library
-            .read(cx)
-            .install()
-            .read(cx)
-            .harness_plugins()
-            .clone();
+        let services = library.read(cx).services();
+        let sources = services.sources;
+        let discover = services.discover;
+        let plugins = services.install.read(cx).harness_plugins().clone();
         let requests = library.read(cx).requests().clone();
         let github = GitHubSession::shared(cx);
-        let library_route = library.read(cx).library_route().clone();
+        let pending_state = library
+            .read(cx)
+            .library_route()
+            .read(cx)
+            .pending_state()
+            .clone();
         let observe = vec![
             cx.observe(&sources, |_, _, cx| cx.notify()),
             cx.observe(&plugins, |_, _, cx| cx.notify()),
@@ -356,23 +357,17 @@ impl SourcesSettingsView {
             cx.observe(&requests, |_, _, cx| cx.notify()),
             cx.observe(&github, |_, _, cx| cx.notify()),
             // A Delete in flight leaves its members' sources from the click.
-            cx.observe(&library_route, |view, route, cx| {
-                let pending = route.read(cx).pending_changes();
-                if !Arc::ptr_eq(&view.pending_seen, pending) {
-                    view.pending_seen = Arc::clone(pending);
-                    cx.notify();
-                }
-            }),
+            cx.observe(&pending_state, |_, _, cx| cx.notify()),
         ];
         Self {
             library,
+            discover,
             resource_route,
             sources,
             plugins,
             github,
             kept_open: Vec::new(),
             watching: false,
-            pending_seen: Arc::default(),
             subscriptions: observe,
         }
     }
@@ -427,7 +422,7 @@ impl SourcesSettingsView {
         let paused = status.paused();
         let [check_now, pause_or_resume, remove_label] = source_menu_items(paused);
         let source_id = status.source.id.clone();
-        let library = self.library.downgrade();
+        let discover = self.discover.downgrade();
         let resource_route = self.resource_route.clone();
         more_actions_button(
             ("source-menu", index),
@@ -440,37 +435,27 @@ impl SourcesSettingsView {
             let pause_id = source_id.clone();
             let remove_id = source_id.clone();
             let resource_route = resource_route.clone();
-            menu.item(view_item(&library, check_now, move |library, _, cx| {
-                library.discover().clone().update(cx, |flow, cx| {
-                    flow.check_sources(Some(check_id.clone()), cx);
-                });
+            menu.item(view_item(&discover, check_now, move |flow, _, cx| {
+                flow.check_sources(Some(check_id.clone()), cx);
+            }))
+            .item(view_item(&discover, pause_or_resume, move |flow, _, cx| {
+                flow.set_source_paused(pause_id.clone(), !paused, cx);
             }))
             .item(view_item(
-                &library,
-                pause_or_resume,
-                move |library, _, cx| {
-                    library.discover().clone().update(cx, |flow, cx| {
-                        flow.set_source_paused(pause_id.clone(), !paused, cx);
-                    });
-                },
-            ))
-            .item(view_item(
-                &library,
+                &discover,
                 remove_label,
-                move |library, window, cx| {
+                move |flow, window, cx| {
                     let resource_route = resource_route.clone();
-                    library.discover().clone().update(cx, |flow, cx| {
-                        flow.confirm_remove_source(
-                            &remove_id,
-                            move |members, window, cx| {
-                                let _ = resource_route.update(cx, |route, cx| {
-                                    route.request_source_deletion(members, window, cx);
-                                });
-                            },
-                            window,
-                            cx,
-                        );
-                    });
+                    flow.confirm_remove_source(
+                        &remove_id,
+                        move |members, window, cx| {
+                            let _ = resource_route.update(cx, |route, cx| {
+                                route.request_source_deletion(members, window, cx);
+                            });
+                        },
+                        window,
+                        cx,
+                    );
                 },
             ))
         })
@@ -484,7 +469,7 @@ impl SourcesSettingsView {
         busy: bool,
     ) -> impl IntoElement {
         let source_id = status.source.id.clone();
-        let library = self.library.clone();
+        let discover = self.discover.clone();
         let name = list_name(&status.source.kind);
         app_button(("source-row-fix", index), ButtonRole::Neutral)
             .label(fix.label())
@@ -493,15 +478,11 @@ impl SourcesSettingsView {
             .loading(busy && fix == SourceAction::OpenMarketplace)
             .disabled(busy)
             .on_click(move |_, window, cx| {
-                library.update(cx, |library, cx| match fix {
+                discover.update(cx, |flow, cx| match fix {
                     SourceAction::OpenMarketplace => {
-                        library.discover().clone().update(cx, |flow, cx| {
-                            flow.open_source_marketplace(&source_id, window, cx);
-                        });
+                        flow.open_source_marketplace(&source_id, window, cx);
                     }
-                    _ => library.discover().clone().update(cx, |flow, cx| {
-                        flow.check_sources(Some(source_id.clone()), cx);
-                    }),
+                    _ => flow.check_sources(Some(source_id.clone()), cx),
                 });
             })
     }
@@ -516,23 +497,17 @@ impl SourcesSettingsView {
         use crate::routes::discover::sources::source_presenters::new_members_action_label;
         let button = |action: SourceAction, role: ButtonRole, position: usize| {
             let source_id = status.source.id.clone();
-            let library = self.library.clone();
+            let discover = self.discover.clone();
             app_button(("source-row-new", index * 2 + position), role)
                 .label(action.label())
                 .accessibility_label(new_members_action_label(action, line_status))
                 .disabled(busy)
                 .on_click(move |_, _, cx| {
-                    library.update(cx, |library, cx| {
+                    discover.update(cx, |flow, cx| {
                         if action == SourceAction::AddNewMembers {
-                            library
-                                .discover()
-                                .clone()
-                                .update(cx, |flow, cx| flow.add_new_members(&source_id, cx));
+                            flow.add_new_members(&source_id, cx);
                         } else {
-                            library
-                                .discover()
-                                .clone()
-                                .update(cx, |flow, cx| flow.skip_new_members(&source_id, cx));
+                            flow.skip_new_members(&source_id, cx);
                         }
                     });
                 })
@@ -818,35 +793,26 @@ impl SourcesSettingsView {
     }
 
     fn read_failed(&self) -> gpui::AnyElement {
-        let library = self.library.clone();
+        let discover = self.discover.clone();
         refresh_failed(
             "sources-failed",
             COULDNT_READ,
             "sources-retry",
             move |_, _, cx| {
-                library
-                    .read(cx)
-                    .discover()
-                    .clone()
-                    .update(cx, DiscoverFlow::retry_sources);
+                discover.update(cx, DiscoverFlow::retry_sources);
             },
         )
         .into_any_element()
     }
 
     fn check_failed(&self) -> gpui::AnyElement {
-        let library = self.library.clone();
+        let discover = self.discover.clone();
         refresh_failed(
             "sources-check-failed",
             COULDNT_CHECK,
             "sources-check-retry",
             move |_, _, cx| {
-                library.update(cx, |library, cx| {
-                    library
-                        .discover()
-                        .clone()
-                        .update(cx, |flow, cx| flow.check_sources(None, cx));
-                });
+                discover.update(cx, |flow, cx| flow.check_sources(None, cx));
             },
         )
         .into_any_element()

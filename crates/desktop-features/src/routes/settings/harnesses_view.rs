@@ -112,15 +112,12 @@ impl HarnessesView {
         catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let library_route = library.read(cx).library_route().clone();
+        let library_status = library.read(cx).library_route().read(cx).status().clone();
         let harness_availability = cx
             .try_global::<ApplicationSupervisor>()
             .map(|supervisor| supervisor.harness_availability().clone());
         let mut subscriptions = vec![
-            // The Library route and session notify on every query, page, and sync change; the
-            // page renders only whether its status has loaded, and the instructions files it
-            // names.
-            cx.observe(&library_route, |this, _, cx| this.observe_status(cx)),
+            cx.observe(&library_status, |this, _, cx| this.observe_status(cx)),
             cx.observe(library, |this, _, cx| this.observe_status(cx)),
             cx.observe(&settings_route, |_, _, cx| cx.notify()),
         ];
@@ -1253,7 +1250,8 @@ mod tests {
 
     impl Page {
         fn new(shell: &Entity<KitlingDesktop>, cx: &mut Context<Self>) -> Self {
-            shell.read(cx).library_route.clone().update(cx, |route, _| {
+            let route = shell.read(cx).library_route.clone();
+            crate::routes::library::library_route::LibraryRoute::mutate(&route, cx, |route| {
                 route.accept_status(engine::read_models::LibraryStatusReadModel::empty(
                     engine::ids::LibraryId::from_u128(1),
                 ));

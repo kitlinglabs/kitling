@@ -1041,19 +1041,11 @@ impl ResourceEditorController {
         cx: &mut Context<Self>,
     ) {
         if path.is_dir() {
-            self.library.update(cx, |library, cx| {
-                library
-                    .install()
-                    .clone()
-                    .update(cx, |flow, cx| flow.open_install_sheet(path, window, cx));
-            });
+            let install = self.library.read(cx).services().install;
+            install.update(cx, |flow, cx| flow.open_install_sheet(path, window, cx));
         } else if crate::routes::discover::install::install_sheet::is_zip(path) {
-            self.library.update(cx, |library, cx| {
-                library
-                    .install()
-                    .clone()
-                    .update(cx, |flow, cx| flow.open_archive_sheet(path, window, cx));
-            });
+            let install = self.library.read(cx).services().install;
+            install.update(cx, |flow, cx| flow.open_archive_sheet(path, window, cx));
         } else {
             self.import_resource_from_path(path, window, cx);
         }

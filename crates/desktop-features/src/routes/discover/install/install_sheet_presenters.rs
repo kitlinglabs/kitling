@@ -170,10 +170,8 @@ pub(crate) fn archive_line(name: &str) -> String {
     format!("From {}", visible_text(name))
 }
 
-pub(crate) fn archive_refusal_line(
-    refusal: &harnesses::skill_archive::SkillArchiveRefusal,
-) -> String {
-    use harnesses::skill_archive::SkillArchiveRefusal as Refusal;
+pub(crate) fn archive_refusal_line(refusal: &runtime::opened_archives::ArchiveRefusal) -> String {
+    use runtime::opened_archives::ArchiveRefusal as Refusal;
     let quoted = |path: &str| visible_text(path);
     match refusal {
         Refusal::NotAZip => "This file isn't a zip. Open a .zip that holds one skill.".to_owned(),

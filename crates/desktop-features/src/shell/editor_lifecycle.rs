@@ -468,10 +468,11 @@ impl KitlingDesktop {
                 view.set_data_root(Some(path.to_path_buf()), cx);
             });
         }
-        self.library_route.update(cx, |route, cx| {
-            route.reset_for_library_switch();
-            cx.notify();
-        });
+        crate::routes::library::library_route::LibraryRoute::mutate(
+            &self.library_route,
+            cx,
+            crate::routes::library::library_route::LibraryRoute::reset_for_library_switch,
+        );
         self.resource_route
             .update(cx, |route, cx| route.select(None, cx));
         self.set_route(Route::Skills, window, cx);

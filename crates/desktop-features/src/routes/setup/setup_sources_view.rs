@@ -269,10 +269,9 @@ impl SetupSourcesView {
         let source = row.source.clone();
         let origin = row.origin;
         let identity = row.identity();
-        let read = self.library.update(cx, |library, cx| {
-            library.discover().clone().update(cx, |flow, cx| {
-                flow.read_setup_source(source.clone(), authority(origin), cx)
-            })
+        let discover = self.library.read(cx).services().discover;
+        let read = discover.update(cx, |flow, cx| {
+            flow.read_setup_source(source.clone(), authority(origin), cx)
         });
         cx.notify();
         let task = cx.spawn_in(window, {
@@ -341,17 +340,9 @@ impl SetupSourcesView {
         let (source, origin, identity) = (row.source.clone(), row.origin, row.identity());
         row.state = SourceState::Installing(Adding::Items(count));
         let done = Self::on_installed(&identity, before, cx);
-        self.library.update(cx, |library, cx| {
-            library.discover().clone().update(cx, |flow, cx| {
-                flow.install_setup_repository(
-                    preview,
-                    &source,
-                    authority(origin),
-                    done,
-                    window,
-                    cx,
-                );
-            });
+        let discover = self.library.read(cx).services().discover;
+        discover.update(cx, |flow, cx| {
+            flow.install_setup_repository(preview, &source, authority(origin), done, window, cx);
         });
         cx.notify();
     }
@@ -413,31 +404,30 @@ impl SetupSourcesView {
         *undo = UndoReplace::Undoing;
         let identity = row.identity();
         let view = cx.weak_entity();
-        self.library.update(cx, |library, cx| {
-            library.install().clone().update(cx, |flow, cx| {
-                flow.undo_replace(
-                    replaced,
-                    Box::new(move |_, result, _, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            let Some(SourceState::Added { undo, .. }) = this
-                                .index_of(&identity)
-                                .and_then(|index| this.rows.get_mut(index))
-                                .map(|row| &mut row.state)
-                            else {
-                                return;
-                            };
-                            *undo = if result.is_ok() {
-                                UndoReplace::Done
-                            } else {
-                                UndoReplace::Failed
-                            };
-                            cx.notify();
-                        });
-                    }),
-                    window,
-                    cx,
-                );
-            });
+        let install = self.library.read(cx).services().install;
+        install.update(cx, |flow, cx| {
+            flow.undo_replace(
+                replaced,
+                Box::new(move |_, result, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        let Some(SourceState::Added { undo, .. }) = this
+                            .index_of(&identity)
+                            .and_then(|index| this.rows.get_mut(index))
+                            .map(|row| &mut row.state)
+                        else {
+                            return;
+                        };
+                        *undo = if result.is_ok() {
+                            UndoReplace::Done
+                        } else {
+                            UndoReplace::Failed
+                        };
+                        cx.notify();
+                    });
+                }),
+                window,
+                cx,
+            );
         });
         cx.notify();
     }
@@ -488,10 +478,9 @@ impl SetupSourcesView {
         row.state = SourceState::Installing(Adding::Plugins(chosen.len()));
         let identity = row.identity();
         let done = Self::on_installed(&identity, before, cx);
-        self.library.update(cx, |library, cx| {
-            library.discover().clone().update(cx, |flow, cx| {
-                flow.install_setup_plugins(&marketplace, chosen, done, window, cx);
-            });
+        let discover = self.library.read(cx).services().discover;
+        discover.update(cx, |flow, cx| {
+            flow.install_setup_plugins(&marketplace, chosen, done, window, cx);
         });
         cx.notify();
     }

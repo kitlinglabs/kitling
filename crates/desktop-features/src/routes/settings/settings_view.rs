@@ -458,11 +458,7 @@ impl SettingsView {
         let sidebar =
             cx.new(|cx| SettingsSidebarView::new(settings_route.clone(), parent, surface_mode, cx));
         let requests = library.read(cx).requests().clone();
-        let mut shown_status = library_route
-            .read(cx)
-            .model()
-            .library_status_read_model
-            .clone();
+        let library_status = library_route.read(cx).status().clone();
         let subscriptions = vec![
             // The route forwards the updater's notifications, so observing it covers update
             // status.
@@ -485,20 +481,7 @@ impl SettingsView {
                 }
             }),
             cx.observe(&setup_route, |view, _, cx| view.refresh_facts(cx)),
-            // The route notifies on every query and page change; this view shows only its
-            // status read model.
-            cx.observe(&library_route, move |_, route, cx| {
-                let status = &route.read(cx).model().library_status_read_model;
-                let same = match (status, &shown_status) {
-                    (Some(status), Some(shown)) => Arc::ptr_eq(status, shown),
-                    (None, None) => true,
-                    _ => false,
-                };
-                if !same {
-                    shown_status.clone_from(status);
-                    cx.notify();
-                }
-            }),
+            cx.observe(&library_status, |_, _, cx| cx.notify()),
             cx.observe(&mutation_state, |view, _, cx| view.refresh_facts(cx)),
             cx.observe(&resource_route, |view, _, cx| view.refresh_facts(cx)),
             cx.subscribe(&harnesses, |_, _, event, cx| match *event {

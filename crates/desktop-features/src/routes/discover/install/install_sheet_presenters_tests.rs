@@ -285,7 +285,7 @@ fn an_opened_zip_is_named_by_its_file() {
 
 #[test]
 fn a_refused_zip_says_why() {
-    use harnesses::skill_archive::SkillArchiveRefusal as Refusal;
+    use runtime::opened_archives::ArchiveRefusal as Refusal;
     for (refusal, line) in [
         (
             Refusal::SeveralFolders { count: 2 },

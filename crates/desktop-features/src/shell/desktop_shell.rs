@@ -156,6 +156,7 @@ pub struct KitlingDesktop {
     pub(crate) fps_monitor: Option<Entity<gpui_fps::FpsMonitor>>,
     pub(crate) resource_route: Entity<ResourceRoute>,
     pub(crate) library: Entity<LibrarySessionController>,
+    pub(crate) services: crate::shell::library_link::LibraryServices,
     pub(crate) library_route: Entity<LibraryRoute>,
     pub(crate) global_search_route: Entity<GlobalSearchRoute>,
     pub(crate) prompt_view: Option<Entity<PromptView>>,
@@ -317,6 +318,7 @@ impl KitlingDesktop {
         });
         let titlebar_controls = cx.new(|cx| TitlebarControlsView::new(shell_state.clone(), cx));
         let gate = library.read(cx).gate().clone();
+        let services = library.read(cx).services();
         let library_unavailable =
             cx.new(|cx| LibraryUnavailableView::new(gate, focus_handle.clone(), cx));
         let mut this = Self {
@@ -343,6 +345,7 @@ impl KitlingDesktop {
             fps_monitor: None,
             resource_route,
             library,
+            services,
             library_route,
             global_search_route,
             focus_handle,
@@ -798,87 +801,65 @@ impl KitlingDesktop {
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 DiscoverViewEvent::Install(entry) => {
                     let entry = (**entry).clone();
-                    this.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.open_pick_install(entry, window, cx));
-                    });
+                    this.services
+                        .discover
+                        .update(cx, |flow, cx| flow.open_pick_install(entry, window, cx));
                 }
                 DiscoverViewEvent::Refresh => {
-                    this.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.refresh_picks(cx));
-                    });
+                    this.services
+                        .discover
+                        .update(cx, |flow, cx| flow.refresh_picks(cx));
                 }
                 DiscoverViewEvent::ReadInstructions(key, entry) => {
-                    this.library.update(cx, |library, cx| {
-                        library.discover().clone().update(cx, |flow, cx| {
-                            flow.read_instructions(key.clone(), std::sync::Arc::clone(entry), cx);
-                        });
+                    this.services.discover.update(cx, |flow, cx| {
+                        flow.read_instructions(key.clone(), std::sync::Arc::clone(entry), cx);
                     });
                 }
                 DiscoverViewEvent::InstallPlugin(plugin) => {
                     let plugin = (**plugin).clone();
-                    this.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.open_plugin_install(plugin, window, cx));
-                    });
+                    this.services
+                        .discover
+                        .update(cx, |flow, cx| flow.open_plugin_install(plugin, window, cx));
                 }
                 DiscoverViewEvent::InstallRepository(install) => {
-                    this.library.update(cx, |library, cx| {
-                        library.discover().clone().update(cx, |flow, cx| {
-                            flow.install_discovered_repository(install, window, cx);
-                        });
+                    this.services.discover.update(cx, |flow, cx| {
+                        flow.install_discovered_repository(install, window, cx);
                     });
                 }
                 DiscoverViewEvent::OpenMarketplace(marketplace, flags) => {
                     let marketplace = std::sync::Arc::clone(marketplace);
                     let flags = flags.clone();
-                    this.library.update(cx, |library, cx| {
-                        library.discover_picks().update(cx, |picks, cx| {
-                            picks.show_marketplace(marketplace, flags, cx);
-                        });
+                    this.services.discover_picks.update(cx, |picks, cx| {
+                        picks.show_marketplace(marketplace, flags, cx);
                     });
                 }
                 DiscoverViewEvent::ToggleFollow => {
-                    this.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.toggle_marketplace_follow(window, cx));
-                    });
+                    this.services
+                        .discover
+                        .update(cx, |flow, cx| flow.toggle_marketplace_follow(window, cx));
                 }
                 DiscoverViewEvent::RemoveMarketplace(catalog) => {
                     let catalog = (**catalog).clone();
                     let resource_route = this.resource_route.clone();
-                    this.library.update(cx, |library, cx| {
-                        library.discover().clone().update(cx, |flow, cx| {
-                            flow.confirm_remove_marketplace(
-                                catalog,
-                                move |members, window, cx| {
-                                    resource_route.update(cx, |route, cx| {
-                                        route.request_source_deletion(members, window, cx);
-                                    });
-                                },
-                                window,
-                                cx,
-                            );
-                        });
+                    this.services.discover.update(cx, |flow, cx| {
+                        flow.confirm_remove_marketplace(
+                            catalog,
+                            move |members, window, cx| {
+                                resource_route.update(cx, |route, cx| {
+                                    route.request_source_deletion(members, window, cx);
+                                });
+                            },
+                            window,
+                            cx,
+                        );
                     });
                 }
                 DiscoverViewEvent::OpenInLibrary(resource_id) => {
                     this.open_resource(resource_id.clone(), window, cx);
                 }
                 DiscoverViewEvent::AddFromGit(install) => {
-                    this.library.update(cx, |library, cx| {
-                        library.discover().clone().update(cx, |flow, cx| {
-                            flow.open_add_from_git_at(install, window, cx);
-                        });
+                    this.services.discover.update(cx, |flow, cx| {
+                        flow.open_add_from_git_at(install, window, cx);
                     });
                 }
             }),

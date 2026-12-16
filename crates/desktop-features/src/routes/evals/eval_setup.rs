@@ -232,10 +232,7 @@ pub(crate) struct SetupForm {
 
 #[must_use]
 pub(crate) fn supports_helper(harness: HarnessId) -> bool {
-    harnesses::spec::spec(harness)
-        .headless
-        .as_ref()
-        .is_some_and(harnesses::spec::HeadlessSpec::supports_helper)
+    runtime::harness_host::supports_eval_helper(harness)
 }
 
 fn default_drafting_model(row: &HarnessRow) -> ModelPick {

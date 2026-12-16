@@ -161,18 +161,21 @@ impl KitlingDesktop {
             } => {
                 let previous = self.navigation_location(cx);
                 let route = self.route_showing_saved(*created, cx);
-                self.library_route.update(cx, |route_state, cx| {
-                    route_state.accept_status(read_model.clone());
-                    // A Project's tab that would hide the new Resource gives way to All.
-                    if route == Route::Project
-                        && created.is_some_and(|kind| {
-                            route_state.model().kind_filter.resource_kind() != Some(kind)
-                        })
-                    {
-                        route_state.set_kind_filter(KindFilter::All);
-                    }
-                    cx.notify();
-                });
+                crate::routes::library::library_route::LibraryRoute::mutate(
+                    &self.library_route,
+                    cx,
+                    |route_state| {
+                        route_state.accept_status(read_model.clone());
+                        // A Project's tab that would hide the new Resource gives way to All.
+                        if route == Route::Project
+                            && created.is_some_and(|kind| {
+                                route_state.model().kind_filter.resource_kind() != Some(kind)
+                            })
+                        {
+                            route_state.set_kind_filter(KindFilter::All);
+                        }
+                    },
+                );
                 let search = self.library_route.read(cx).model().search.clone();
                 search.update(cx, |state, cx| {
                     state.set_value("", window, cx);
@@ -191,10 +194,13 @@ impl KitlingDesktop {
                 resource_id,
                 read_model,
             } => {
-                self.library_route.update(cx, |route, cx| {
-                    route.accept_status(read_model.clone());
-                    cx.notify();
-                });
+                crate::routes::library::library_route::LibraryRoute::mutate(
+                    &self.library_route,
+                    cx,
+                    |route| {
+                        route.accept_status(read_model.clone());
+                    },
+                );
                 self.library
                     .update(cx, LibrarySessionController::request_library_resource_page);
                 let held = HeldNavigation::Imported(resource_id.clone());

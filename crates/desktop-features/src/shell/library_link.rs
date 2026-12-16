@@ -4,10 +4,16 @@
 //! Project, change notices and delivery-error toast. A flow holds a [`LibraryLink`] instead of
 //! the session, so it owns its own state and never reaches into the session's.
 
+use crate::routes::discover::discover_picks::DiscoverPicks;
+use crate::routes::discover::install::install_controller::InstallFlow;
+use crate::routes::discover::sources::sources_controller::DiscoverFlow;
+use crate::routes::discover::sources::sources_state::SourcesState;
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::resources::publish::marketplace_publish_controller::PublishFlow;
 use crate::shell::sheet_dialogs::{Sheet, SheetDialogs};
 use desktop_app::library_queries::{CachedQuery, LibraryQueryKey};
 use desktop_app::library_session::LibrarySession;
+use desktop_app::pending_changes::PendingResources;
 use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::sources::GitService;
 use desktop_app::supervisor::{ApplicationSupervisor, LibraryRequestHandle, LibrarySubscription};
@@ -16,6 +22,68 @@ use engine::ids::LibraryId;
 use engine::read_models::{LibraryStatusReadModel, ProjectSummary};
 use gpui::{App, Context, Entity, SharedString, Subscription, Window};
 use std::sync::Arc;
+
+/// Library-wide status read model as its own GPUI entity so views that render only Library
+/// status (Settings, Setup, Harnesses) observe status transitions without waking on Library
+/// search keystrokes, filter changes, or resource-page updates.
+#[derive(Default)]
+pub(crate) struct LibraryStatusState {
+    model: Option<Arc<LibraryStatusReadModel>>,
+}
+
+impl LibraryStatusState {
+    pub(crate) fn set(
+        &mut self,
+        next: Option<Arc<LibraryStatusReadModel>>,
+        cx: &mut Context<Self>,
+    ) {
+        let same = match (&self.model, &next) {
+            (Some(current), Some(next)) => Arc::ptr_eq(current, next),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.model = next;
+        cx.notify();
+    }
+}
+
+/// In-flight pending resource mutations as their own GPUI entity so views outside the Library
+/// collection (Sources settings, Usage) observe pending-change transitions without waking on
+/// Library search or page updates.
+#[derive(Default)]
+pub(crate) struct PendingChangesState {
+    pending: Arc<PendingResources>,
+}
+
+impl PendingChangesState {
+    pub(crate) const fn pending(&self) -> &Arc<PendingResources> {
+        &self.pending
+    }
+
+    pub(crate) fn set(&mut self, next: Arc<PendingResources>, cx: &mut Context<Self>) {
+        if Arc::ptr_eq(&self.pending, &next) {
+            return;
+        }
+        self.pending = next;
+        cx.notify();
+    }
+}
+
+/// Direct handles to the window's shared workflow entities (`DiscoverFlow`, `InstallFlow`,
+/// `PublishFlow`, `SourcesState`, `DiscoverPicks`), cloned independently of
+/// [`crate::routes::library::library_session_controller::LibrarySessionController`] so callers
+/// drive flows with a single entity lease instead of nesting inside a controller `update`.
+#[derive(Clone)]
+pub(crate) struct LibraryServices {
+    pub(crate) discover: Entity<DiscoverFlow>,
+    pub(crate) install: Entity<InstallFlow>,
+    pub(crate) publish: Entity<PublishFlow>,
+    pub(crate) sources: Entity<SourcesState>,
+    pub(crate) discover_picks: Entity<DiscoverPicks>,
+}
 
 /// A flow's view of the window's Library session, read when the flow acts.
 #[derive(Clone)]

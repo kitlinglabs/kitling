@@ -397,16 +397,34 @@ impl LibrarySessionController {
         &self.library_route
     }
 
+    /// Direct handles to the shared workflow entities so callers never hold an exclusive lease
+    /// on this controller while driving a flow.
+    pub(crate) fn services(&self) -> crate::shell::library_link::LibraryServices {
+        crate::shell::library_link::LibraryServices {
+            discover: self.discover.clone(),
+            install: self.install.clone(),
+            publish: self.publish.clone(),
+            sources: self.sources.clone(),
+            discover_picks: self.discover_picks.clone(),
+        }
+    }
+
     pub(crate) fn accept_pending_changes(
         &self,
         pending: std::sync::Arc<desktop_app::pending_changes::PendingResources>,
         cx: &mut App,
     ) {
-        self.library_route.update(cx, |route, cx| {
-            if route.accept_pending_changes(pending) {
+        let changed = self.library_route.update(cx, |route, cx| {
+            if route.accept_pending_changes(std::sync::Arc::clone(&pending)) {
                 cx.notify();
+                Some(route.pending_state().clone())
+            } else {
+                None
             }
         });
+        if let Some(pending_state) = changed {
+            pending_state.update(cx, |state, cx| state.set(pending, cx));
+        }
     }
 
     pub(crate) fn submit_resource_change(

@@ -89,6 +89,21 @@ const CRATE_RULES: &[(&str, &[&str], Gpui)] = &[
         &["domain", "engine", "runtime"],
         Gpui::Allowed,
     ),
+    // The desktop's presentation: routes, shell, feature views, and verify scenarios. Never
+    // imports `storage`, `harnesses`, `library-backend`, or `eval-runner` directly.
+    (
+        "desktop-features",
+        &[
+            "domain",
+            "engine",
+            "protocol",
+            "runtime",
+            "desktop-app",
+            "desktop-ui",
+            "gpui-verify",
+        ],
+        Gpui::Allowed,
+    ),
 ];
 
 /// Whether a crate may depend on GPUI (any `gpui*` package).

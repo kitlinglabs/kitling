@@ -42,8 +42,6 @@ gpui-verify = { workspace = true, optional = true }
 indexmap.workspace = true
 protocol.workspace = true
 runtime.workspace = true
-# Why a shared skill (`.zip`) was not opened, worded in the Install sheet.
-harnesses.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -69,6 +67,7 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 gpui-component = { workspace = true, features = ["test-support"] }
 gpui-verify = { workspace = true, features = ["test-support"] }
 library-backend.workspace = true
+harnesses.workspace = true
 proptest.workspace = true
 storage = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

@@ -1151,10 +1151,9 @@ impl super::ResourceRoute {
             ..
         }) = self.followed_source(cx)
         {
-            self.library.update(cx, |library, cx| {
-                library.discover().clone().update(cx, |flow, cx| {
-                    flow.confirm_stop_updates(&source_id, resource_id, window, cx);
-                });
+            let discover = self.library.read(cx).services().discover;
+            discover.update(cx, |flow, cx| {
+                flow.confirm_stop_updates(&source_id, resource_id, window, cx);
             });
         }
     }
@@ -1227,47 +1226,33 @@ impl super::ResourceRoute {
             ResourceDetailEvent::StopUpdates => self.stop_source_updates(window, cx),
             ResourceDetailEvent::UpdateSource => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    self.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.update_source(&source_id, cx));
-                    });
+                    let discover = self.library.read(cx).services().discover;
+                    discover.update(cx, |flow, cx| flow.update_source(&source_id, cx));
                 }
             }
             ResourceDetailEvent::AddNewMembers | ResourceDetailEvent::SkipNewMembers => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    self.library.update(cx, |library, cx| {
+                    let discover = self.library.read(cx).services().discover;
+                    discover.update(cx, |flow, cx| {
                         if event == ResourceDetailEvent::AddNewMembers {
-                            library
-                                .discover()
-                                .clone()
-                                .update(cx, |flow, cx| flow.add_new_members(&source_id, cx));
+                            flow.add_new_members(&source_id, cx);
                         } else {
-                            library
-                                .discover()
-                                .clone()
-                                .update(cx, |flow, cx| flow.skip_new_members(&source_id, cx));
+                            flow.skip_new_members(&source_id, cx);
                         }
                     });
                 }
             }
             ResourceDetailEvent::CheckForUpdates => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    self.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.check_sources(Some(source_id), cx));
-                    });
+                    let discover = self.library.read(cx).services().discover;
+                    discover.update(cx, |flow, cx| flow.check_sources(Some(source_id), cx));
                 }
             }
             ResourceDetailEvent::Share => {
                 if let Some(skill) = self.selected_detail().map(shared_skill) {
                     // After the menu closes, so the sheet returns focus to More actions.
-                    let library = self.library.clone();
+                    let publish = self.library.read(cx).services().publish;
                     window.defer(cx, move |window, cx| {
-                        let publish = library.read(cx).publish().clone();
                         publish.update(cx, |publish, cx| publish.open_share(skill, window, cx));
                     });
                 }
@@ -1290,7 +1275,7 @@ impl super::ResourceRoute {
                 else {
                     return;
                 };
-                let publish = self.library.read(cx).publish().clone();
+                let publish = self.library.read(cx).services().publish;
                 publish.update(cx, |publish, cx| {
                     publish.publication_action(skill, clone, action, window, cx);
                 });
@@ -1305,12 +1290,8 @@ impl super::ResourceRoute {
             }
             ResourceDetailEvent::ShowSource => {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
-                    self.library.update(cx, |library, cx| {
-                        library
-                            .discover()
-                            .clone()
-                            .update(cx, |flow, cx| flow.show_source(&source_id, cx));
-                    });
+                    let discover = self.library.read(cx).services().discover;
+                    discover.update(cx, |flow, cx| flow.show_source(&source_id, cx));
                 }
             }
             ResourceDetailEvent::ShowSourceMembers => {
@@ -1488,10 +1469,9 @@ impl super::ResourceRoute {
         let Some(mutation) = self.selected_detail().and_then(allow_declined_mutation) else {
             return;
         };
-        self.library.update(cx, |library, cx| {
-            library.install().clone().update(cx, |flow, cx| {
-                flow.submit_target_choice(mutation, window, cx);
-            });
+        let install = self.library.read(cx).services().install;
+        install.update(cx, |flow, cx| {
+            flow.submit_target_choice(mutation, window, cx);
         });
     }
 
@@ -1505,10 +1485,9 @@ impl super::ResourceRoute {
         }) else {
             return;
         };
-        self.library.update(cx, |library, cx| {
-            library.install().clone().update(cx, |flow, cx| {
-                flow.include_target(resource_id, target_id, window, cx);
-            });
+        let install = self.library.read(cx).services().install;
+        install.update(cx, |flow, cx| {
+            flow.include_target(resource_id, target_id, window, cx);
         });
     }
 
@@ -1527,10 +1506,9 @@ impl super::ResourceRoute {
         else {
             return;
         };
-        self.library.update(cx, |library, cx| {
-            library.install().clone().update(cx, |flow, cx| {
-                flow.submit_target_choice(mutation, window, cx);
-            });
+        let install = self.library.read(cx).services().install;
+        install.update(cx, |flow, cx| {
+            flow.submit_target_choice(mutation, window, cx);
         });
     }
 
@@ -1539,13 +1517,12 @@ impl super::ResourceRoute {
         let mutations = self
             .selected_detail()
             .map_or_default(|detail| taken_copy_keep_mutations(detail, index));
-        self.library.update(cx, |library, cx| {
-            for mutation in mutations {
-                library.install().clone().update(cx, |flow, cx| {
-                    flow.submit_target_choice(mutation, window, cx);
-                });
-            }
-        });
+        let install = self.library.read(cx).services().install;
+        for mutation in mutations {
+            install.update(cx, |flow, cx| {
+                flow.submit_target_choice(mutation, window, cx);
+            });
+        }
     }
 }
 

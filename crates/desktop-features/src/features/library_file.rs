@@ -331,10 +331,11 @@ impl LibraryFileView {
                         ..
                     }) => {
                         let library_route = this.library.read(cx).library_route().clone();
-                        library_route.update(cx, |route, cx| {
-                            route.accept_status(read_model);
-                            cx.notify();
-                        });
+                        crate::routes::library::library_route::LibraryRoute::mutate(
+                            &library_route,
+                            cx,
+                            |route| route.accept_status(read_model),
+                        );
                         this.library
                             .update(cx, LibrarySessionController::request_library_resource_page);
                         TransferStatus::Imported { resources, sources }

@@ -135,11 +135,12 @@ fn settings_rerenders_only_when_the_library_status_it_shows_changes(cx: &mut gpu
     library_route.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     assert_eq!(notified.get(), 0, "nothing Settings shows changed");
-    library_route.update(cx, |route, cx| {
-        route.accept_status(engine::read_models::LibraryStatusReadModel::empty(
-            engine::ids::LibraryId::from_u128(1),
-        ));
-        cx.notify();
+    cx.update(|_, cx| {
+        crate::routes::library::library_route::LibraryRoute::mutate(&library_route, cx, |route| {
+            route.accept_status(engine::read_models::LibraryStatusReadModel::empty(
+                engine::ids::LibraryId::from_u128(1),
+            ));
+        });
     });
     cx.run_until_parked();
     assert_eq!(notified.get(), 1, "the status changed");
@@ -2640,8 +2641,11 @@ fn a_change_to_commit_is_announced_once(cx: &mut gpui::TestAppContext) {
     };
     let take = |changes: Vec<ProjectChange>, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
-            view.library_route
-                .update(cx, |route, _| route.accept_status(status(changes)));
+            crate::routes::library::library_route::LibraryRoute::mutate(
+                &view.library_route,
+                cx,
+                |route| route.accept_status(status(changes)),
+            );
             view.library
                 .update(cx, |library, cx| library.take_new_changes(cx))
         })

@@ -18,6 +18,15 @@ use harnesses::inventory::HarnessEnvironment;
 use crate::errors::SupervisorError;
 use crate::library::LibraryRuntime;
 
+/// Whether `harness`'s headless spec supports the eval helper (drafting / grading).
+#[must_use]
+pub fn supports_eval_helper(harness: HarnessId) -> bool {
+    harnesses::spec::spec(harness)
+        .headless
+        .as_ref()
+        .is_some_and(harnesses::spec::HeadlessSpec::supports_helper)
+}
+
 #[derive(Clone, Debug)]
 pub struct HarnessHost {
     configuration: HarnessConfiguration,

@@ -129,24 +129,8 @@ impl SetupView {
                 cx.notify();
             }));
         }
-        let library_route = library.read(cx).library_route().clone();
-        let mut shown_status = library_route
-            .read(cx)
-            .model()
-            .library_status_read_model
-            .clone();
-        subscriptions.push(cx.observe(&library_route, move |_, route, cx| {
-            let status = &route.read(cx).model().library_status_read_model;
-            let same = match (status, &shown_status) {
-                (Some(status), Some(shown)) => std::sync::Arc::ptr_eq(status, shown),
-                (None, None) => true,
-                _ => false,
-            };
-            if !same {
-                shown_status.clone_from(status);
-                cx.notify();
-            }
-        }));
+        let library_status = library.read(cx).library_route().read(cx).status().clone();
+        subscriptions.push(cx.observe(&library_status, |_, _, cx| cx.notify()));
         let mut shown = shell_state.read(cx).route() == Route::Setup;
         subscriptions.push(cx.observe(shell_state, move |view, shell_state, cx| {
             let now_shown = shell_state.read(cx).route() == Route::Setup;

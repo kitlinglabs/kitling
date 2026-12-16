@@ -115,6 +115,8 @@ struct ProjectedPageCache {
 /// with the entity.
 pub struct LibraryRoute {
     pub(crate) panel_sizes: Entity<gpui_component::resizable::ResizableState>,
+    status: Entity<crate::shell::library_link::LibraryStatusState>,
+    pending_state: Entity<crate::shell::library_link::PendingChangesState>,
     model: LibraryViewState,
     navigation_scroll: HashMap<usize, navigation::ResourceScrollOffsets>,
     page_request: page_transitions::PageRequest,
@@ -169,16 +171,57 @@ impl LibraryRoute {
         &self.model
     }
 
+    /// Dedicated GPUI entity that notifies only when `library_status_read_model` changes.
+    pub(crate) const fn status(&self) -> &Entity<crate::shell::library_link::LibraryStatusState> {
+        &self.status
+    }
+
+    /// Dedicated GPUI entity that notifies only when `pending_changes` changes.
+    pub(crate) const fn pending_state(
+        &self,
+    ) -> &Entity<crate::shell::library_link::PendingChangesState> {
+        &self.pending_state
+    }
+
     pub(crate) fn mutate<R>(
         route: &gpui::Entity<Self>,
         cx: &mut gpui::App,
         update: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        route.update(cx, |route, cx| {
+        let (result, status_update, pending_update) = route.update(cx, |route, cx| {
+            let prev_status = route.model.library_status_read_model.clone();
+            let prev_pending = Arc::clone(&route.pending_changes);
             let result = update(route);
+            let status_changed = match (&prev_status, &route.model.library_status_read_model) {
+                (Some(before), Some(after)) => !Arc::ptr_eq(before, after),
+                (None, None) => false,
+                _ => true,
+            };
+            let pending_changed = !Arc::ptr_eq(&prev_pending, &route.pending_changes);
             cx.notify();
-            result
-        })
+            (
+                result,
+                status_changed.then(|| {
+                    (
+                        route.status.clone(),
+                        route.model.library_status_read_model.clone(),
+                    )
+                }),
+                pending_changed.then(|| {
+                    (
+                        route.pending_state.clone(),
+                        Arc::clone(&route.pending_changes),
+                    )
+                }),
+            )
+        });
+        if let Some((status_entity, next_status)) = status_update {
+            status_entity.update(cx, |state, cx| state.set(next_status, cx));
+        }
+        if let Some((pending_entity, next_pending)) = pending_update {
+            pending_entity.update(cx, |state, cx| state.set(next_pending, cx));
+        }
+        result
     }
 
     pub(crate) fn accept_status(&mut self, status: impl Into<Arc<LibraryStatusReadModel>>) {
@@ -303,6 +346,8 @@ impl LibraryRoute {
             });
         Self {
             panel_sizes: cx.new(|_| gpui_component::resizable::ResizableState::default()),
+            status: cx.new(|_| crate::shell::library_link::LibraryStatusState::default()),
+            pending_state: cx.new(|_| crate::shell::library_link::PendingChangesState::default()),
             navigation_scroll: HashMap::new(),
             model: LibraryViewState {
                 projects: Vec::new(),

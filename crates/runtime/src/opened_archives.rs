@@ -50,10 +50,57 @@ impl Drop for OpenedArchive {
     }
 }
 
+/// Why a shared skill archive (`.zip`) was refused before unpacking, exposed as a `runtime`
+/// contract so presentation crates never import `harnesses`.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ArchiveRefusal {
+    #[error("the file is not a zip")]
+    NotAZip,
+    #[error("the zip is damaged")]
+    Damaged,
+    #[error("the zip is larger than {limit_bytes} bytes")]
+    TooLarge { limit_bytes: u64 },
+    #[error("the zip holds more than {limit} files")]
+    TooManyFiles { limit: usize },
+    #[error("{path} is larger than {limit_bytes} bytes")]
+    FileTooLarge { path: String, limit_bytes: u64 },
+    #[error("{path} is outside the zip's folder")]
+    OutsideFolder { path: String },
+    #[error("{path} is a link")]
+    Link { path: String },
+    #[error("{path} is not a plain file name")]
+    UnsafeName { path: String },
+    #[error("{first} and {second} would be one file on this disk")]
+    NamesCollide { first: String, second: String },
+    #[error("the zip holds {count} folders")]
+    SeveralFolders { count: usize },
+}
+
+impl From<SkillArchiveRefusal> for ArchiveRefusal {
+    fn from(refusal: SkillArchiveRefusal) -> Self {
+        match refusal {
+            SkillArchiveRefusal::NotAZip => Self::NotAZip,
+            SkillArchiveRefusal::Damaged => Self::Damaged,
+            SkillArchiveRefusal::TooLarge { limit_bytes } => Self::TooLarge { limit_bytes },
+            SkillArchiveRefusal::TooManyFiles { limit } => Self::TooManyFiles { limit },
+            SkillArchiveRefusal::FileTooLarge { path, limit_bytes } => {
+                Self::FileTooLarge { path, limit_bytes }
+            }
+            SkillArchiveRefusal::OutsideFolder { path } => Self::OutsideFolder { path },
+            SkillArchiveRefusal::Link { path } => Self::Link { path },
+            SkillArchiveRefusal::UnsafeName { path } => Self::UnsafeName { path },
+            SkillArchiveRefusal::NamesCollide { first, second } => {
+                Self::NamesCollide { first, second }
+            }
+            SkillArchiveRefusal::SeveralFolders { count } => Self::SeveralFolders { count },
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum OpenArchiveError {
     #[error(transparent)]
-    Refused(SkillArchiveRefusal),
+    Refused(ArchiveRefusal),
     #[error("{0}")]
     Failed(String),
 }
@@ -74,7 +121,7 @@ pub fn open_archive(directory: &Path, archive: &Path) -> Result<OpenedArchive, O
             opened.folder = folder;
             Ok(opened)
         }
-        Err(SkillArchiveError::Refused(refusal)) => Err(OpenArchiveError::Refused(refusal)),
+        Err(SkillArchiveError::Refused(refusal)) => Err(OpenArchiveError::Refused(refusal.into())),
         Err(SkillArchiveError::Harness(error)) => Err(OpenArchiveError::Failed(error.to_string())),
     }
 }
@@ -136,9 +183,9 @@ mod tests {
         assert!(
             matches!(
                 refused,
-                Err(OpenArchiveError::Refused(
-                    SkillArchiveRefusal::SeveralFolders { count: 2 }
-                ))
+                Err(OpenArchiveError::Refused(ArchiveRefusal::SeveralFolders {
+                    count: 2
+                }))
             ),
             "{refused:?}"
         );

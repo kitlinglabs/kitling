@@ -243,9 +243,14 @@ impl UsageView {
         });
         // The changes in flight show on the rows, and a selected row's busy; a row being
         // deleted leaves the page, and with it the selection.
-        let library_route = library.read(cx).library_route().clone();
-        let pending = cx.observe(&library_route, |view, route, cx| {
-            let pending = route.read(cx).pending_changes();
+        let pending_state = library
+            .read(cx)
+            .library_route()
+            .read(cx)
+            .pending_state()
+            .clone();
+        let pending = cx.observe(&pending_state, |view, state, cx| {
+            let pending = state.read(cx).pending();
             if view
                 .page
                 .as_ref()

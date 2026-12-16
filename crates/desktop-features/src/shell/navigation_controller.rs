@@ -51,12 +51,9 @@ impl KitlingDesktop {
                 // Update automatically (Settings → Sources) gates the first refresh; ⟳ always
                 // fetches.
                 let automatic = desktop_app::preference_writer::update_automatically(cx);
-                self.library.update(cx, |library, cx| {
-                    library
-                        .discover()
-                        .clone()
-                        .update(cx, |flow, cx| flow.show_discover(automatic, cx));
-                });
+                self.services
+                    .discover
+                    .update(cx, |flow, cx| flow.show_discover(automatic, cx));
             }
             Route::Usage => {
                 // The overview is not in the query store: a visit reads it again once it is a
@@ -85,12 +82,9 @@ impl KitlingDesktop {
             route != current && route.is_library() != current.is_library();
         if route == Route::Settings && current != Route::Settings {
             let return_location = self.navigation_location(cx);
-            self.library.update(cx, |library, cx| {
-                library
-                    .install()
-                    .clone()
-                    .update(cx, |flow, cx| flow.settings_opened(cx));
-            });
+            self.services
+                .install
+                .update(cx, |flow, cx| flow.settings_opened(cx));
             self.settings_route.update(cx, |settings, cx| {
                 settings.set_return_location(return_location, cx);
             });
