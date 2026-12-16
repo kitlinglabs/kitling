@@ -112,7 +112,7 @@ impl<A: BombadilApp> Session<A> {
         let (outcome, settled) = match action {
             Action::AdvanceClock { ms } => (
                 ActionOutcome::Applied,
-                settle::advance_clock(
+                gpui_verify::driver::advance_within(
                     &mut self.backend,
                     Duration::from_millis(ms),
                     MAX_SETTLE_ROUNDS,

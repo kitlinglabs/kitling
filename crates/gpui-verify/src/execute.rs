@@ -5,14 +5,11 @@
 
 use crate::driver::WindowGone;
 use crate::frame::{Focus, FrameNode};
+use crate::input;
 use crate::query::{Query, with_nearest};
 use crate::report::Failure;
 use crate::scenario::{Act, Expectation};
-use gpui::{
-    App, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window, point,
-    px,
-};
+use gpui::{App, Keystroke, Modifiers, MouseButton, Window, point, px};
 use std::fmt;
 
 const MAX_TABS: usize = 64;
@@ -176,16 +173,7 @@ fn scroll_to(
                     nearest: query.nearest(&nodes),
                 });
             };
-            window.dispatch_event(
-                PlatformInput::Scroll(ScrollEvent {
-                    position: area.center(),
-                    delta: ScrollDelta::Pixels(point(px(0.), px(-SCROLL_STEP))),
-                    modifiers: Modifiers::default(),
-                    touch_phase: TouchPhase::Moved,
-                    source: ScrollSource::Pointer,
-                }),
-                cx,
-            );
+            input::scroll(area.center(), point(px(0.), px(-SCROLL_STEP)), window, cx);
             Ok(())
         })?;
         if reached {
@@ -202,34 +190,7 @@ fn scroll_to(
 
 fn click(query: &Query, window: &mut Window, cx: &mut App) -> Result<(), ActError> {
     let position = one(query, &frame_nodes(window))?.center();
-    let modifiers = Modifiers::default();
-    window.dispatch_event(
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: None,
-            modifiers,
-        }),
-        cx,
-    );
-    window.dispatch_event(
-        PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
-            position,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        }),
-        cx,
-    );
-    window.dispatch_event(
-        PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position,
-            modifiers,
-            click_count: 1,
-        }),
-        cx,
-    );
+    input::click(position, MouseButton::Left, 1, window, cx);
     Ok(())
 }
 
@@ -240,12 +201,11 @@ fn press(window: &mut Window, cx: &mut App, keystroke: &str) {
     }
 }
 
-/// Presses `keystroke` and releases it, as a person does: a focused button clicks on the
-/// release of Return or Space, so a press alone never activates it.
+/// Presses `keystroke` and releases it ([`input::press_and_release`]); `keystroke` is always a
+/// valid literal here.
 fn press_and_release(window: &mut Window, cx: &mut App, keystroke: &str) {
     if let Ok(keystroke) = Keystroke::parse_with_os(keystroke, cx.platform_info().os) {
-        window.dispatch_keystroke(keystroke.clone(), cx);
-        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        input::press_and_release(keystroke, window, cx);
     }
 }
 

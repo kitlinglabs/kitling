@@ -25,6 +25,7 @@ pub mod cli;
 pub mod driver;
 pub mod execute;
 pub mod frame;
+pub mod input;
 pub mod logs;
 pub mod outline;
 pub mod platform;

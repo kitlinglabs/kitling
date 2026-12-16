@@ -162,6 +162,45 @@ pub fn settle(driver: &mut impl Driver) -> Result<usize, WindowGone> {
     settle_watching(driver, &mut NeverWatch::new(&[]), Moment::BeforeActs)
 }
 
+/// Runs ready work and draws until nothing is queued, at most `max_rounds` times; with no
+/// rounds it only draws. Whether nothing is left queued.
+pub fn settle_within(driver: &mut impl Driver, max_rounds: usize) -> Result<bool, WindowGone> {
+    if max_rounds == 0 {
+        driver.draw_all()?;
+        return Ok(queued_tasks(&driver.executor()) == 0);
+    }
+    for _ in 0..max_rounds {
+        driver.run_until_parked();
+        driver.draw_all()?;
+        if queued_tasks(&driver.executor()) == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Advances the simulated clock by `duration` in [`QUIET_PERIOD`] slices, settling
+/// ([`settle_within`]) after each, so chained timers fire in order. Whether the last settle
+/// left nothing queued.
+pub fn advance_within(
+    driver: &mut impl Driver,
+    duration: Duration,
+    max_rounds: usize,
+) -> Result<bool, WindowGone> {
+    if duration.is_zero() {
+        return settle_within(driver, max_rounds);
+    }
+    let mut left = duration;
+    let mut settled = true;
+    while !left.is_zero() {
+        let slice = left.min(QUIET_PERIOD);
+        driver.advance_clock(slice);
+        settled = settle_within(driver, max_rounds)?;
+        left -= slice;
+    }
+    Ok(settled)
+}
+
 /// [`settle`], showing `watch` every frame drawn as `moment`.
 ///
 /// GPUI's test mode redraws a dirty window whenever an update's effects flush, so with
@@ -173,20 +212,19 @@ fn settle_watching(
     watch: &mut NeverWatch<'_>,
     moment: Moment,
 ) -> Result<usize, WindowGone> {
+    if watch.is_empty() {
+        settle_within(driver, MAX_SETTLE_ROUNDS)?;
+        return Ok(queued_tasks(&driver.executor()));
+    }
     let mut queued = 0;
     for round in 1..=MAX_SETTLE_ROUNDS {
-        if watch.is_empty() {
-            driver.run_until_parked();
-            driver.draw_all()?;
-        } else {
-            observe(driver, watch, moment, round)?;
-            let executor = driver.executor();
-            while executor.tick() {
-                observe(driver, watch, moment, round)?;
-            }
-            driver.draw_all()?;
+        observe(driver, watch, moment, round)?;
+        let executor = driver.executor();
+        while executor.tick() {
             observe(driver, watch, moment, round)?;
         }
+        driver.draw_all()?;
+        observe(driver, watch, moment, round)?;
         queued = queued_tasks(&driver.executor());
         if queued == 0 {
             break;
