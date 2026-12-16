@@ -275,7 +275,10 @@ fn removal_bundle_digest(
 }
 
 pub(super) fn is_removal(kind: &str) -> bool {
-    matches!(kind, "remove-availability" | "delete-resource")
+    matches!(
+        kind,
+        super::operation_kinds::REMOVE_AVAILABILITY | super::operation_kinds::DELETE_RESOURCE
+    )
 }
 
 pub(super) fn operation_details(

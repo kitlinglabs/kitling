@@ -15,405 +15,547 @@ use super::{
     operation_kinds,
 };
 
-pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
+#[derive(Clone, Copy)]
+enum MutationLedgerSpec {
+    Recorded {
+        kind: &'static str,
+        evidence: &'static str,
+    },
+    Removal,
+    Composite(&'static str),
+}
+
+/// Single declaration of each [`LibraryMutation`]'s tracing name, ledger `kind`, and `"mutation"`
+/// evidence tag. Every recorded variant names its strings through [`operation_kinds`], so kind
+/// and evidence cannot drift apart.
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive single-source table of all LibraryMutation variants"
+)]
+const fn mutation_meta(mutation: &LibraryMutation) -> (&'static str, MutationLedgerSpec) {
+    use MutationLedgerSpec::{Composite, Recorded, Removal};
+    use operation_kinds as ok;
     match mutation {
-        LibraryMutation::CreateHarnessInstruction { .. } => "create_harness_instruction",
-        LibraryMutation::CreateResource { .. } => "create_resource",
-        LibraryMutation::UpdateResource { .. } => "update_resource",
-        LibraryMutation::RestoreRevision { .. } => "restore_revision",
-        LibraryMutation::SaveAttempt { .. } => "save_attempt",
-        LibraryMutation::PublishAttempt { .. } => "publish_attempt",
-        LibraryMutation::SaveEvalSuite { .. } => "save_eval_suite",
-        LibraryMutation::ImportResource { .. } => "import_resource",
-        LibraryMutation::AddProject { .. } => "add_project",
-        LibraryMutation::RemoveProject { .. } => "remove_project",
-        LibraryMutation::TrustProject { .. } => "trust_project",
-        LibraryMutation::AdoptNativeResources { .. } => "adopt_native_resources",
-        LibraryMutation::Install { .. } => "install",
-        LibraryMutation::InstallLinkedGroup { .. } => "install_linked_group",
-        LibraryMutation::RemoveAvailability { .. } => "remove_availability",
-        LibraryMutation::DeleteResource { .. } => "delete_resource",
-        LibraryMutation::DeleteResources { .. } => "delete_resources",
-        LibraryMutation::ResolveRecovery { .. } => "resolve_recovery",
-        LibraryMutation::ExportPortablePackage { .. } => "export_portable_package",
-        LibraryMutation::ImportPortablePackage { .. } => "import_portable_package",
-        LibraryMutation::ClearActivityHistory { .. } => "clear_activity_history",
-        LibraryMutation::KeepResources { .. } => "keep_resources",
-        LibraryMutation::UnkeepResources { .. } => "unkeep_resources",
-        LibraryMutation::TurnOff { .. } => "turn_off",
-        LibraryMutation::TurnOn { .. } => "turn_on",
-        LibraryMutation::ImportFolder { .. } => "import_folder",
-        LibraryMutation::ReplaceWithFolder { .. } => "replace_with_folder",
-        LibraryMutation::ApproveFiles { .. } => "approve_files",
-        LibraryMutation::DeclineFiles { .. } => "decline_files",
-        LibraryMutation::IncludeTarget { .. } => "include_target",
-        LibraryMutation::ExcludeTarget { .. } => "exclude_target",
-        LibraryMutation::ReplaceInstructionFile { .. } => "replace_instruction_file",
-        LibraryMutation::SyncCopies { .. } => "sync_copies",
-        LibraryMutation::InstallFromUpstream { .. } => "install_from_upstream",
-        LibraryMutation::ResolveUpstream { .. } => "resolve_upstream",
-        LibraryMutation::AddUpstreamMembers { .. } => "add_upstream_members",
-        LibraryMutation::StopUpstreamUpdates { .. } => "stop_upstream_updates",
-        LibraryMutation::SetUpstreamUpdates { .. } => "set_upstream_updates",
-        LibraryMutation::UseSourceVersion { .. } => "use_source_version",
-        LibraryMutation::RemoveUpstreamSource { .. } => "remove_upstream_source",
-        LibraryMutation::AllowRequestedPermissions { .. } => "allow_requested_permissions",
-        LibraryMutation::ChangeTags { .. } => "change_tags",
+        LibraryMutation::CreateHarnessInstruction { .. } => (
+            "create_harness_instruction",
+            Recorded {
+                kind: ok::CREATE_RESOURCE,
+                evidence: ok::CREATE_HARNESS_INSTRUCTION,
+            },
+        ),
+        LibraryMutation::CreateResource { .. } => (
+            "create_resource",
+            Recorded {
+                kind: ok::CREATE_RESOURCE,
+                evidence: ok::CREATE_RESOURCE,
+            },
+        ),
+        LibraryMutation::UpdateResource { .. } => (
+            "update_resource",
+            Recorded {
+                kind: ok::UPDATE_RESOURCE,
+                evidence: ok::UPDATE_RESOURCE,
+            },
+        ),
+        LibraryMutation::RestoreRevision { .. } => (
+            "restore_revision",
+            Recorded {
+                kind: ok::RESTORE_REVISION,
+                evidence: ok::RESTORE_REVISION,
+            },
+        ),
+        LibraryMutation::SaveAttempt { .. } => (
+            "save_attempt",
+            Recorded {
+                kind: ok::SAVE_ATTEMPT,
+                evidence: ok::SAVE_ATTEMPT,
+            },
+        ),
+        LibraryMutation::PublishAttempt { .. } => (
+            "publish_attempt",
+            Recorded {
+                kind: ok::PUBLISH_ATTEMPT,
+                evidence: ok::PUBLISH_ATTEMPT,
+            },
+        ),
+        LibraryMutation::SaveEvalSuite { .. } => (
+            "save_eval_suite",
+            Recorded {
+                kind: ok::UPDATE_RESOURCE,
+                evidence: ok::SAVE_EVAL_SUITE,
+            },
+        ),
+        LibraryMutation::ImportResource { .. } => (
+            "import_resource",
+            Recorded {
+                kind: ok::IMPORT_RESOURCE,
+                evidence: ok::IMPORT_RESOURCE,
+            },
+        ),
+        LibraryMutation::AddProject { .. } => (
+            "add_project",
+            Recorded {
+                kind: ok::ADD_PROJECT,
+                evidence: ok::ADD_PROJECT,
+            },
+        ),
+        LibraryMutation::RemoveProject { .. } => (
+            "remove_project",
+            Recorded {
+                kind: ok::REMOVE_PROJECT,
+                evidence: ok::REMOVE_PROJECT,
+            },
+        ),
+        LibraryMutation::TrustProject { .. } => (
+            "trust_project",
+            Recorded {
+                kind: ok::TRUST_PROJECT,
+                evidence: ok::TRUST_PROJECT,
+            },
+        ),
+        LibraryMutation::AdoptNativeResources { .. } => (
+            "adopt_native_resources",
+            Recorded {
+                kind: ok::ADOPT_NATIVE_RESOURCES,
+                evidence: ok::ADOPT_NATIVE_RESOURCES,
+            },
+        ),
+        LibraryMutation::Install { .. } => (
+            "install",
+            Recorded {
+                kind: ok::INSTALL,
+                evidence: ok::INSTALL,
+            },
+        ),
+        LibraryMutation::InstallLinkedGroup { .. } => (
+            "install_linked_group",
+            Recorded {
+                kind: ok::INSTALL_LINKED_GROUP,
+                evidence: ok::INSTALL_LINKED_GROUP,
+            },
+        ),
+        LibraryMutation::RemoveAvailability { .. } => ("remove_availability", Removal),
+        LibraryMutation::DeleteResource { .. } => ("delete_resource", Removal),
+        LibraryMutation::DeleteResources { .. } => (
+            "delete_resources",
+            Composite("a deletion run is recorded as each Resource's deletion"),
+        ),
+        LibraryMutation::ResolveRecovery { .. } => (
+            "resolve_recovery",
+            Recorded {
+                kind: ok::RESOLVE_RECOVERY,
+                evidence: ok::RESOLVE_RECOVERY,
+            },
+        ),
+        LibraryMutation::ExportPortablePackage { .. } => (
+            "export_portable_package",
+            Recorded {
+                kind: ok::EXPORT_PORTABLE_PACKAGE,
+                evidence: ok::EXPORT_PORTABLE_PACKAGE,
+            },
+        ),
+        LibraryMutation::ImportPortablePackage { .. } => (
+            "import_portable_package",
+            Recorded {
+                kind: ok::IMPORT_PORTABLE_PACKAGE,
+                evidence: ok::IMPORT_PORTABLE_PACKAGE,
+            },
+        ),
+        LibraryMutation::ClearActivityHistory { .. } => (
+            "clear_activity_history",
+            Recorded {
+                kind: ok::CLEAR_ACTIVITY_HISTORY,
+                evidence: ok::CLEAR_ACTIVITY_HISTORY,
+            },
+        ),
+        LibraryMutation::KeepResources { .. } => (
+            "keep_resources",
+            Recorded {
+                kind: ok::INCLUDE_TARGET,
+                evidence: ok::KEEP_RESOURCE,
+            },
+        ),
+        LibraryMutation::UnkeepResources { .. } => (
+            "unkeep_resources",
+            Recorded {
+                kind: ok::INCLUDE_TARGET,
+                evidence: ok::UNKEEP_RESOURCE,
+            },
+        ),
+        LibraryMutation::TurnOff { .. } => (
+            "turn_off",
+            Recorded {
+                kind: ok::TURN_OFF,
+                evidence: ok::TURN_OFF,
+            },
+        ),
+        LibraryMutation::TurnOn { .. } => (
+            "turn_on",
+            Recorded {
+                kind: ok::TURN_ON,
+                evidence: ok::TURN_ON,
+            },
+        ),
+        LibraryMutation::ImportFolder { .. } => (
+            "import_folder",
+            Recorded {
+                kind: ok::IMPORT_FOLDER,
+                evidence: ok::IMPORT_FOLDER,
+            },
+        ),
+        LibraryMutation::ReplaceWithFolder { .. } => (
+            "replace_with_folder",
+            Recorded {
+                kind: ok::IMPORT_FOLDER,
+                evidence: ok::REPLACE_WITH_FOLDER,
+            },
+        ),
+        LibraryMutation::ApproveFiles { .. } => (
+            "approve_files",
+            Recorded {
+                kind: ok::APPROVE_FILES,
+                evidence: ok::APPROVE_FILES,
+            },
+        ),
+        // Don't allow answers the same questions as Allow, recorded under the same kind.
+        LibraryMutation::DeclineFiles { .. } => (
+            "decline_files",
+            Recorded {
+                kind: ok::APPROVE_FILES,
+                evidence: ok::DECLINE_FILES,
+            },
+        ),
+        LibraryMutation::IncludeTarget { .. } => (
+            "include_target",
+            Recorded {
+                kind: ok::INCLUDE_TARGET,
+                evidence: ok::INCLUDE_TARGET,
+            },
+        ),
+        // Keep is the other half of a delivery choice, recorded under the same kind.
+        LibraryMutation::ExcludeTarget { .. } => (
+            "exclude_target",
+            Recorded {
+                kind: ok::INCLUDE_TARGET,
+                evidence: ok::EXCLUDE_TARGET,
+            },
+        ),
+        LibraryMutation::ReplaceInstructionFile { .. } => (
+            "replace_instruction_file",
+            Composite("a replaced instruction file is recorded as its install"),
+        ),
+        LibraryMutation::SyncCopies { .. } => (
+            "sync_copies",
+            Composite("a synced copy is recorded as its installs"),
+        ),
+        LibraryMutation::InstallFromUpstream { .. } => (
+            "install_from_upstream",
+            Recorded {
+                kind: ok::INSTALL_FROM_UPSTREAM,
+                evidence: ok::INSTALL_FROM_UPSTREAM,
+            },
+        ),
+        LibraryMutation::ResolveUpstream { .. } => (
+            "resolve_upstream",
+            Recorded {
+                kind: ok::RESOLVE_UPSTREAM,
+                evidence: ok::RESOLVE_UPSTREAM,
+            },
+        ),
+        LibraryMutation::AddUpstreamMembers { .. } => (
+            "add_upstream_members",
+            Recorded {
+                kind: ok::RESOLVE_UPSTREAM,
+                evidence: ok::ADD_UPSTREAM_MEMBERS,
+            },
+        ),
+        LibraryMutation::StopUpstreamUpdates { .. } => (
+            "stop_upstream_updates",
+            Recorded {
+                kind: ok::STOP_UPSTREAM_UPDATES,
+                evidence: ok::STOP_UPSTREAM_UPDATES,
+            },
+        ),
+        LibraryMutation::SetUpstreamUpdates { .. } => (
+            "set_upstream_updates",
+            Recorded {
+                kind: ok::STOP_UPSTREAM_UPDATES,
+                evidence: ok::SET_UPSTREAM_UPDATES,
+            },
+        ),
+        LibraryMutation::UseSourceVersion { .. } => (
+            "use_source_version",
+            Recorded {
+                kind: ok::RESOLVE_UPSTREAM,
+                evidence: ok::USE_SOURCE_VERSION,
+            },
+        ),
+        LibraryMutation::RemoveUpstreamSource { .. } => (
+            "remove_upstream_source",
+            Recorded {
+                kind: ok::REMOVE_UPSTREAM_SOURCE,
+                evidence: ok::REMOVE_UPSTREAM_SOURCE,
+            },
+        ),
+        LibraryMutation::AllowRequestedPermissions { .. } => (
+            "allow_requested_permissions",
+            Recorded {
+                kind: ok::APPROVE_FILES,
+                evidence: ok::ALLOW_REQUESTED_PERMISSIONS,
+            },
+        ),
+        LibraryMutation::ChangeTags { change } => (
+            "change_tags",
+            Recorded {
+                kind: ok::TAG_RESOURCES,
+                evidence: match change {
+                    TagChange::Add { .. } => ok::TAG_RESOURCES,
+                    TagChange::Remove { .. } => ok::UNTAG_RESOURCES,
+                    TagChange::Rename { .. } => ok::RENAME_TAG,
+                    TagChange::Delete { .. } => ok::REMOVE_TAG,
+                },
+            },
+        ),
     }
+}
+
+pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
+    mutation_meta(mutation).0
 }
 
 #[allow(clippy::too_many_lines)]
 pub(crate) fn mutation_ledger_details(
     mutation: &LibraryMutation,
 ) -> Result<(&'static str, String), SqliteLibraryBackendError> {
-    let (kind, value) = match mutation {
-        LibraryMutation::CreateHarnessInstruction { harness, .. } => (
-            operation_kinds::CREATE_RESOURCE,
-            serde_json::json!({
-                "mutation": operation_kinds::CREATE_HARNESS_INSTRUCTION,
-                "harness": harness
-            }),
-        ),
-        LibraryMutation::CreateResource { project_id, .. } => (
-            operation_kinds::CREATE_RESOURCE,
-            serde_json::json!({
-                "mutation": "create-resource",
-                "projectId": project_id,
-            }),
-        ),
-        LibraryMutation::UpdateResource { .. } => (
-            operation_kinds::UPDATE_RESOURCE,
-            serde_json::json!({"mutation": "update-resource"}),
-        ),
-        LibraryMutation::RestoreRevision {
-            resource_id,
-            revision_id,
-            expected_head_revision_id,
-        } => (
-            operation_kinds::RESTORE_REVISION,
-            serde_json::json!({
-                "mutation": "restore-revision",
-                "resourceId": resource_id.as_str(),
-                "revisionId": revision_id.as_str(),
-                "expectedHeadRevisionId": expected_head_revision_id.as_str(),
-            }),
-        ),
-        LibraryMutation::SaveAttempt { input, .. } => (
-            operation_kinds::SAVE_ATTEMPT,
-            serde_json::json!({"mutation": "save-attempt", "resourceId": input.id.as_str()}),
-        ),
-        LibraryMutation::PublishAttempt {
-            resource_id,
-            revision_id,
-            ..
-        } => (
-            operation_kinds::PUBLISH_ATTEMPT,
-            serde_json::json!({
-                "mutation": "publish-attempt",
-                "resourceId": resource_id.as_str(),
-                "revisionId": revision_id.as_str(),
-            }),
-        ),
-        LibraryMutation::SaveEvalSuite {
-            resource_id, files, ..
-        } => (
-            operation_kinds::UPDATE_RESOURCE,
-            serde_json::json!({
-                "mutation": "save-eval-suite",
-                "resourceId": resource_id.as_str(),
-                "files": files.len(),
-            }),
-        ),
-        LibraryMutation::ImportResource { .. } => (
-            operation_kinds::IMPORT_RESOURCE,
-            serde_json::json!({"mutation": "import-resource"}),
-        ),
-        LibraryMutation::AddProject { .. } => (
-            operation_kinds::ADD_PROJECT,
-            serde_json::json!({"mutation": "add-project"}),
-        ),
-        LibraryMutation::RemoveProject { project_id } => (
-            operation_kinds::REMOVE_PROJECT,
-            serde_json::json!({"mutation": "remove-project", "projectId": project_id}),
-        ),
-        LibraryMutation::TrustProject {
-            project_id,
-            resources,
-            scripts,
-        } => (
-            operation_kinds::TRUST_PROJECT,
-            serde_json::json!({
-                "mutation": "trust-project",
-                "projectId": project_id,
-                "resourceCount": resources.len(),
-                "scriptCount": scripts.len(),
-            }),
-        ),
-        LibraryMutation::AdoptNativeResources { .. } => (
-            operation_kinds::ADOPT_NATIVE_RESOURCES,
-            serde_json::json!({"mutation": "adopt-native-resources"}),
-        ),
-        LibraryMutation::Install { plan } => (
-            operation_kinds::INSTALL,
-            serde_json::json!({"mutation": "install", "plan": plan}),
-        ),
-        LibraryMutation::InstallLinkedGroup { plan } => (
-            operation_kinds::INSTALL_LINKED_GROUP,
-            serde_json::json!({"mutation": "install-linked-group", "plan": plan}),
-        ),
-        LibraryMutation::RemoveAvailability { .. } | LibraryMutation::DeleteResource { .. } => {
+    let (kind, evidence) = match mutation_meta(mutation).1 {
+        MutationLedgerSpec::Recorded { kind, evidence } => (kind, evidence),
+        MutationLedgerSpec::Removal => {
             return super::recovery::removal_ledger_details(mutation)?.ok_or_else(|| {
                 super::recovery::invalid_recovery_details("removal evidence is missing")
             });
         }
-        LibraryMutation::ResolveRecovery { .. } => (
-            operation_kinds::RESOLVE_RECOVERY,
-            serde_json::json!({"mutation": "resolve-recovery"}),
-        ),
-        LibraryMutation::ExportPortablePackage { .. } => (
-            operation_kinds::EXPORT_PORTABLE_PACKAGE,
-            serde_json::json!({"mutation": "export-portable-package"}),
-        ),
-        LibraryMutation::ImportPortablePackage { .. } => (
-            operation_kinds::IMPORT_PORTABLE_PACKAGE,
-            serde_json::json!({"mutation": "import-portable-package"}),
-        ),
-        LibraryMutation::ClearActivityHistory { effective_at_ms } => (
-            operation_kinds::CLEAR_ACTIVITY_HISTORY,
-            serde_json::json!({
-                "mutation": "clear-activity-history",
-                "effectiveAtMs": effective_at_ms,
-            }),
-        ),
-        LibraryMutation::KeepResources { resources } => (
-            operation_kinds::INCLUDE_TARGET,
-            serde_json::json!({
-                "mutation": operation_kinds::KEEP_RESOURCE,
-                "resources": resources
-                    .iter()
-                    .map(|kept| serde_json::json!({
-                        "resourceId": kept.resource_id.as_str(),
-                        "bundleDigest": kept.bundle_digest.as_str(),
-                    }))
-                    .collect::<Vec<_>>(),
-            }),
-        ),
-        LibraryMutation::UnkeepResources { resource_ids } => (
-            operation_kinds::INCLUDE_TARGET,
-            serde_json::json!({
-                "mutation": operation_kinds::UNKEEP_RESOURCE,
-                "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
-            }),
-        ),
-        LibraryMutation::TurnOff { resource_ids } => (
-            operation_kinds::TURN_OFF,
-            serde_json::json!({
-                "mutation": "turn-off",
-                "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
-            }),
-        ),
-        LibraryMutation::TurnOn { resource_ids } => (
-            operation_kinds::TURN_ON,
-            serde_json::json!({
-                "mutation": "turn-on",
-                "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
-            }),
-        ),
-        LibraryMutation::ImportFolder { reviewed, .. } => (
-            operation_kinds::IMPORT_FOLDER,
-            serde_json::json!({
-                "mutation": "import-folder",
-                "allowedCount": reviewed.allowed.len(),
-                "declinedCount": reviewed.declined.len(),
-            }),
-        ),
+        MutationLedgerSpec::Composite(reason) => {
+            return Err(SqliteLibraryBackendError::invalid(reason));
+        }
+    };
+    let value = match mutation {
+        LibraryMutation::CreateHarnessInstruction { harness, .. } => serde_json::json!({
+            "mutation": evidence,
+            "harness": harness,
+        }),
+        LibraryMutation::CreateResource { project_id, .. } => serde_json::json!({
+            "mutation": evidence,
+            "projectId": project_id,
+        }),
+        LibraryMutation::UpdateResource { .. }
+        | LibraryMutation::ImportResource { .. }
+        | LibraryMutation::AddProject { .. }
+        | LibraryMutation::AdoptNativeResources { .. }
+        | LibraryMutation::ResolveRecovery { .. }
+        | LibraryMutation::ExportPortablePackage { .. }
+        | LibraryMutation::ImportPortablePackage { .. } => {
+            serde_json::json!({ "mutation": evidence })
+        }
+        LibraryMutation::RestoreRevision {
+            resource_id,
+            revision_id,
+            expected_head_revision_id,
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "revisionId": revision_id.as_str(),
+            "expectedHeadRevisionId": expected_head_revision_id.as_str(),
+        }),
+        LibraryMutation::SaveAttempt { input, .. } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": input.id.as_str(),
+        }),
+        LibraryMutation::PublishAttempt {
+            resource_id,
+            revision_id,
+            ..
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "revisionId": revision_id.as_str(),
+        }),
+        LibraryMutation::SaveEvalSuite {
+            resource_id, files, ..
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "files": files.len(),
+        }),
+        LibraryMutation::RemoveProject { project_id } => serde_json::json!({
+            "mutation": evidence,
+            "projectId": project_id,
+        }),
+        LibraryMutation::TrustProject {
+            project_id,
+            resources,
+            scripts,
+        } => serde_json::json!({
+            "mutation": evidence,
+            "projectId": project_id,
+            "resourceCount": resources.len(),
+            "scriptCount": scripts.len(),
+        }),
+        LibraryMutation::Install { plan } => serde_json::json!({
+            "mutation": evidence,
+            "plan": plan,
+        }),
+        LibraryMutation::InstallLinkedGroup { plan } => serde_json::json!({
+            "mutation": evidence,
+            "plan": plan,
+        }),
+        LibraryMutation::ClearActivityHistory { effective_at_ms } => serde_json::json!({
+            "mutation": evidence,
+            "effectiveAtMs": effective_at_ms,
+        }),
+        LibraryMutation::KeepResources { resources } => serde_json::json!({
+            "mutation": evidence,
+            "resources": resources
+                .iter()
+                .map(|kept| serde_json::json!({
+                    "resourceId": kept.resource_id.as_str(),
+                    "bundleDigest": kept.bundle_digest.as_str(),
+                }))
+                .collect::<Vec<_>>(),
+        }),
+        LibraryMutation::UnkeepResources { resource_ids }
+        | LibraryMutation::TurnOff { resource_ids }
+        | LibraryMutation::TurnOn { resource_ids } => serde_json::json!({
+            "mutation": evidence,
+            "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
+        }),
+        LibraryMutation::ImportFolder { reviewed, .. } => serde_json::json!({
+            "mutation": evidence,
+            "allowedCount": reviewed.allowed.len(),
+            "declinedCount": reviewed.declined.len(),
+        }),
         LibraryMutation::ReplaceWithFolder {
             resource_id,
             reviewed,
             ..
-        } => (
-            operation_kinds::IMPORT_FOLDER,
-            serde_json::json!({
-                "mutation": "replace-with-folder",
-                "resourceId": resource_id.as_str(),
-                "allowedCount": reviewed.allowed.len(),
-                "declinedCount": reviewed.declined.len(),
-            }),
-        ),
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "allowedCount": reviewed.allowed.len(),
+            "declinedCount": reviewed.declined.len(),
+        }),
         LibraryMutation::ApproveFiles {
             resource_id,
             approvals,
             ..
-        } => (
-            operation_kinds::APPROVE_FILES,
-            serde_json::json!({
-                "mutation": "approve-files",
-                "resourceId": resource_id.as_str(),
-                "fileCount": approvals.len(),
-            }),
-        ),
-        // Don't allow answers the same questions as Allow, recorded under the same kind.
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "fileCount": approvals.len(),
+        }),
         LibraryMutation::DeclineFiles {
             resource_id,
             declines,
-        } => (
-            operation_kinds::APPROVE_FILES,
-            serde_json::json!({
-                "mutation": operation_kinds::DECLINE_FILES,
-                "resourceId": resource_id.as_str(),
-                "fileCount": declines.len(),
-            }),
-        ),
-        LibraryMutation::IncludeTarget { resource_id, .. } => (
-            operation_kinds::INCLUDE_TARGET,
-            serde_json::json!({"mutation": "include-target", "resourceId": resource_id.as_str()}),
-        ),
-        // Keep is the other half of a delivery choice, recorded under the same kind.
-        LibraryMutation::ExcludeTarget { resource_id, .. } => (
-            operation_kinds::INCLUDE_TARGET,
-            serde_json::json!({
-                "mutation": operation_kinds::EXCLUDE_TARGET,
-                "resourceId": resource_id.as_str()
-            }),
-        ),
-        // `execute_mutation` applies Replace as the `Install` it plans, never under its own kind.
-        LibraryMutation::ReplaceInstructionFile { .. } => {
-            return Err(SqliteLibraryBackendError::invalid(
-                "a replaced instruction file is recorded as its install",
-            ));
-        }
-        // SyncCopies is recorded as the saved copy and installs it applies.
-        LibraryMutation::SyncCopies { .. } => {
-            return Err(SqliteLibraryBackendError::invalid(
-                "a synced copy is recorded as its installs",
-            ));
-        }
-        // A deletion run records each of its Resources as its own deletion.
-        LibraryMutation::DeleteResources { .. } => {
-            return Err(SqliteLibraryBackendError::invalid(
-                "a deletion run is recorded as each Resource's deletion",
-            ));
-        }
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "fileCount": declines.len(),
+        }),
+        LibraryMutation::IncludeTarget { resource_id, .. }
+        | LibraryMutation::ExcludeTarget { resource_id, .. }
+        | LibraryMutation::StopUpstreamUpdates { resource_id }
+        | LibraryMutation::UseSourceVersion { resource_id } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+        }),
         // Ledger details name the source by its identity (host and owner/repository) and the
         // reviewed commit, never fetched text.
         LibraryMutation::InstallFromUpstream {
             kind,
             snapshot,
             reviewed,
-        } => (
-            operation_kinds::INSTALL_FROM_UPSTREAM,
-            serde_json::json!({
-                "mutation": "install-from-upstream",
-                "source": kind.identity(),
-                "commit": snapshot.commit.as_str(),
-                "upstreamDigest": snapshot.upstream_digest.as_str(),
-                "memberCount": reviewed.members.len(),
-                "allowedCount": reviewed
-                    .members
-                    .iter()
-                    .map(|member| member.review.allowed.len())
-                    .sum::<usize>(),
-            }),
-        ),
+        } => serde_json::json!({
+            "mutation": evidence,
+            "source": kind.identity(),
+            "commit": snapshot.commit.as_str(),
+            "upstreamDigest": snapshot.upstream_digest.as_str(),
+            "memberCount": reviewed.members.len(),
+            "allowedCount": reviewed
+                .members
+                .iter()
+                .map(|member| member.review.allowed.len())
+                .sum::<usize>(),
+        }),
         LibraryMutation::ResolveUpstream {
             source_id,
             snapshot,
             members,
             ..
-        } => (
-            operation_kinds::RESOLVE_UPSTREAM,
-            serde_json::json!({
-                "mutation": "resolve-upstream",
-                "sourceId": source_id.as_str(),
-                "commit": snapshot.commit.as_str(),
-                "upstreamDigest": snapshot.upstream_digest.as_str(),
-                "memberCount": members.len(),
-            }),
-        ),
+        } => serde_json::json!({
+            "mutation": evidence,
+            "sourceId": source_id.as_str(),
+            "commit": snapshot.commit.as_str(),
+            "upstreamDigest": snapshot.upstream_digest.as_str(),
+            "memberCount": members.len(),
+        }),
         LibraryMutation::AddUpstreamMembers {
             source_id,
             snapshot,
             reviewed,
-        } => (
-            operation_kinds::RESOLVE_UPSTREAM,
-            serde_json::json!({
-                "mutation": operation_kinds::ADD_UPSTREAM_MEMBERS,
-                "sourceId": source_id.as_str(),
-                "commit": snapshot.commit.as_str(),
-                "upstreamDigest": snapshot.upstream_digest.as_str(),
-                "memberCount": reviewed.members.len(),
-            }),
-        ),
-        LibraryMutation::StopUpstreamUpdates { resource_id } => (
-            operation_kinds::STOP_UPSTREAM_UPDATES,
-            serde_json::json!({
-                "mutation": "stop-upstream-updates",
-                "resourceId": resource_id.as_str(),
-            }),
-        ),
+        } => serde_json::json!({
+            "mutation": evidence,
+            "sourceId": source_id.as_str(),
+            "commit": snapshot.commit.as_str(),
+            "upstreamDigest": snapshot.upstream_digest.as_str(),
+            "memberCount": reviewed.members.len(),
+        }),
         LibraryMutation::SetUpstreamUpdates {
             resource_id,
             updates,
-        } => (
-            operation_kinds::STOP_UPSTREAM_UPDATES,
-            serde_json::json!({
-                "mutation": operation_kinds::SET_UPSTREAM_UPDATES,
-                "resourceId": resource_id.as_str(),
-                "updates": match updates {
-                    engine::upstream::FollowUpdates::Following => "following",
-                    engine::upstream::FollowUpdates::Paused => "paused",
-                    engine::upstream::FollowUpdates::HeldForCheck => "held-for-check",
-                    engine::upstream::FollowUpdates::Regressed => "regressed",
-                    engine::upstream::FollowUpdates::Unfinished => "unfinished",
-                    engine::upstream::FollowUpdates::TooClose => "too-close",
-                },
-            }),
-        ),
-        LibraryMutation::UseSourceVersion { resource_id } => (
-            operation_kinds::RESOLVE_UPSTREAM,
-            serde_json::json!({
-                "mutation": operation_kinds::USE_SOURCE_VERSION,
-                "resourceId": resource_id.as_str(),
-            }),
-        ),
-        LibraryMutation::RemoveUpstreamSource { source_id } => (
-            operation_kinds::REMOVE_UPSTREAM_SOURCE,
-            serde_json::json!({
-                "mutation": "remove-upstream-source",
-                "sourceId": source_id.as_str(),
-            }),
-        ),
-        LibraryMutation::AllowRequestedPermissions { request_id } => (
-            operation_kinds::APPROVE_FILES,
-            serde_json::json!({
-                "mutation": operation_kinds::ALLOW_REQUESTED_PERMISSIONS,
-                "requestId": request_id,
-            }),
-        ),
-        LibraryMutation::ChangeTags { change } => (
-            operation_kinds::TAG_RESOURCES,
-            match change {
-                TagChange::Add { tag, resource_ids } => serde_json::json!({
-                    "mutation": operation_kinds::TAG_RESOURCES,
-                    "tag": tag,
-                    "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
-                }),
-                TagChange::Remove { tag, resource_ids } => serde_json::json!({
-                    "mutation": operation_kinds::UNTAG_RESOURCES,
-                    "tag": tag,
-                    "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
-                }),
-                TagChange::Rename { tag, to } => serde_json::json!({
-                    "mutation": operation_kinds::RENAME_TAG,
-                    "tag": tag,
-                    "to": to,
-                }),
-                TagChange::Delete { tag } => serde_json::json!({
-                    "mutation": operation_kinds::REMOVE_TAG,
-                    "tag": tag,
-                }),
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "updates": match updates {
+                engine::upstream::FollowUpdates::Following => "following",
+                engine::upstream::FollowUpdates::Paused => "paused",
+                engine::upstream::FollowUpdates::HeldForCheck => "held-for-check",
+                engine::upstream::FollowUpdates::Regressed => "regressed",
+                engine::upstream::FollowUpdates::Unfinished => "unfinished",
+                engine::upstream::FollowUpdates::TooClose => "too-close",
             },
-        ),
+        }),
+        LibraryMutation::RemoveUpstreamSource { source_id } => serde_json::json!({
+            "mutation": evidence,
+            "sourceId": source_id.as_str(),
+        }),
+        LibraryMutation::AllowRequestedPermissions { request_id } => serde_json::json!({
+            "mutation": evidence,
+            "requestId": request_id,
+        }),
+        LibraryMutation::ChangeTags { change } => match change {
+            TagChange::Add { tag, resource_ids } | TagChange::Remove { tag, resource_ids } => {
+                serde_json::json!({
+                    "mutation": evidence,
+                    "tag": tag,
+                    "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
+                })
+            }
+            TagChange::Rename { tag, to } => serde_json::json!({
+                "mutation": evidence,
+                "tag": tag,
+                "to": to,
+            }),
+            TagChange::Delete { tag } => serde_json::json!({
+                "mutation": evidence,
+                "tag": tag,
+            }),
+        },
+        LibraryMutation::RemoveAvailability { .. }
+        | LibraryMutation::DeleteResource { .. }
+        | LibraryMutation::DeleteResources { .. }
+        | LibraryMutation::ReplaceInstructionFile { .. }
+        | LibraryMutation::SyncCopies { .. } => {
+            unreachable!("handled by MutationLedgerSpec above")
+        }
     };
     serde_json::to_string(&value)
         .map(|details| (kind, details))

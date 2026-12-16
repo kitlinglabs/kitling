@@ -453,6 +453,9 @@ fn execute_application<B: LibraryBackend>(
     operation: &OperationContext,
 ) -> Result<ExecutionResult, ExecutionError<B::Error>> {
     check_actor(&command, operation)?;
+    if operation.is_cancelled() {
+        return Ok(ExecutionResult::Cancelled);
+    }
     match command {
         LibraryCommand::Refresh { .. } => {
             completed(backend.refresh(library, operation), |read_model| {
@@ -584,15 +587,15 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::ReadResourceDraft { resource_id, .. } => completed(
-            backend.read_resource_draft(library, &resource_id, operation),
+            backend.read_resource_draft(&resource_id, operation),
             |draft| ExecutionResult::ResourceDraft { draft },
         ),
         LibraryCommand::PersistResourceDraft { draft, .. } => completed(
-            backend.persist_resource_draft(library, &draft, operation),
+            backend.persist_resource_draft(&draft, operation),
             |outcome| ExecutionResult::ResourceDraftPersisted { outcome },
         ),
         LibraryCommand::ClearResourceDraft { draft_id, .. } => completed(
-            backend.clear_resource_draft(library, &draft_id, operation),
+            backend.clear_resource_draft(&draft_id, operation),
             |outcome| ExecutionResult::ResourceDraftCleared {
                 draft_id: outcome.draft_id,
                 removed: outcome.removed,
@@ -656,7 +659,7 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::ReadResourceActivity { request, .. } => {
             request.validate().map_err(invalid)?;
             checked(
-                backend.read_resource_activity(library, &request, operation),
+                backend.read_resource_activity(&request, operation),
                 |activity| {
                     if activity.validate_for(&request).is_err() {
                         return Err(ExecutionError::Unexpected);
@@ -668,7 +671,7 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::ReadUsageOverview { request, .. } => {
             request.validate().map_err(invalid)?;
             completed(
-                backend.read_usage_evidence(library, &request, operation),
+                backend.read_usage_evidence(&request, operation),
                 |evidence| ExecutionResult::UsageOverview {
                     overview: Box::new(build_overview(&evidence, &request)),
                 },
@@ -684,7 +687,6 @@ fn execute_application<B: LibraryBackend>(
             ..
         } => completed(
             backend.read_target_artifact_preview(
-                library,
                 &TargetArtifactPreviewInput {
                     resource_id,
                     target_id,
@@ -706,7 +708,6 @@ fn execute_application<B: LibraryBackend>(
             ..
         } => completed(
             backend.prepare_install_plan(
-                library,
                 &TargetInstallPlanInput {
                     resource_id,
                     target_id,
@@ -726,7 +727,6 @@ fn execute_application<B: LibraryBackend>(
             ..
         } => completed(
             backend.prepare_linked_install_plan(
-                library,
                 &LinkedInstallPlanInput {
                     resource_id,
                     owner_target_id,
@@ -747,7 +747,7 @@ fn execute_application<B: LibraryBackend>(
                 precondition,
             };
             checked(
-                backend.prepare_resource_deletion(library, &request, operation),
+                backend.prepare_resource_deletion(&request, operation),
                 |plan| {
                     // The plan pins the reviewed head and bundle: exactly the request's, or,
                     // for an authored precondition, the head it was checked against.
@@ -769,7 +769,7 @@ fn execute_application<B: LibraryBackend>(
             |read_model| ExecutionResult::Completed { read_model },
         ),
         LibraryCommand::InspectRecovery { operation_id, .. } => completed(
-            backend.inspect_recovery(library, &operation_id, operation),
+            backend.inspect_recovery(&operation_id, operation),
             |inspection| ExecutionResult::RecoveryInspection { inspection },
         ),
         LibraryCommand::ReadProjectTrust { project_id, .. } => completed(
@@ -785,7 +785,7 @@ fn execute_application<B: LibraryBackend>(
             },
         ),
         LibraryCommand::ReadApprovalReview { resource_id, .. } => checked(
-            backend.read_approval_review(library, &resource_id, operation),
+            backend.read_approval_review(&resource_id, operation),
             |review| {
                 if review.resource_id != resource_id {
                     return Err(ExecutionError::Unexpected);
@@ -795,14 +795,15 @@ fn execute_application<B: LibraryBackend>(
                 })
             },
         ),
-        LibraryCommand::ReadWaitingApprovals { .. } => completed(
-            backend.read_waiting_approvals(library, operation),
-            |approvals| ExecutionResult::WaitingApprovals {
-                approvals: Box::new(approvals),
-            },
-        ),
+        LibraryCommand::ReadWaitingApprovals { .. } => {
+            completed(backend.read_waiting_approvals(operation), |approvals| {
+                ExecutionResult::WaitingApprovals {
+                    approvals: Box::new(approvals),
+                }
+            })
+        }
         LibraryCommand::ReadNumberedCopies { .. } => {
-            completed(backend.read_numbered_copies(library, operation), |copies| {
+            completed(backend.read_numbered_copies(operation), |copies| {
                 ExecutionResult::NumberedCopies { copies }
             })
         }
@@ -820,34 +821,30 @@ fn execute_application<B: LibraryBackend>(
                 }
                 query => query,
             };
-            checked(
-                backend.read_upstream(library, &query, operation),
-                |answer| {
-                    if !answer.answers(&query) {
-                        return Err(ExecutionError::Unexpected);
-                    }
-                    Ok(ExecutionResult::Upstream {
-                        answer: Box::new(answer),
-                    })
-                },
-            )
+            checked(backend.read_upstream(&query, operation), |answer| {
+                if !answer.answers(&query) {
+                    return Err(ExecutionError::Unexpected);
+                }
+                Ok(ExecutionResult::Upstream {
+                    answer: Box::new(answer),
+                })
+            })
         }
         LibraryCommand::RecordUpdateCheck {
             source_id, write, ..
         } => completed(
-            backend.record_update_check(library, &source_id, &write, operation),
+            backend.record_update_check(&source_id, &write, operation),
             move |()| ExecutionResult::UpdateCheckRecorded { source_id },
         ),
         LibraryCommand::RecordMarketplaceFollow { write, .. } => completed(
-            backend.record_marketplace_follow(library, &write, operation),
+            backend.record_marketplace_follow(&write, operation),
             move |()| ExecutionResult::MarketplaceFollowRecorded {},
         ),
         LibraryCommand::RecordPublication { publication, .. } => {
             let write = crate::publication::PublicationWrite::Record(publication);
-            completed(
-                backend.record_publication(library, &write, operation),
-                move |()| ExecutionResult::PublicationRecorded {},
-            )
+            completed(backend.record_publication(&write, operation), move |()| {
+                ExecutionResult::PublicationRecorded {}
+            })
         }
         LibraryCommand::ForgetPublication {
             resource_id,
@@ -858,10 +855,9 @@ fn execute_application<B: LibraryBackend>(
                 resource_id,
                 clone_path,
             };
-            completed(
-                backend.record_publication(library, &write, operation),
-                move |()| ExecutionResult::PublicationRecorded {},
-            )
+            completed(backend.record_publication(&write, operation), move |()| {
+                ExecutionResult::PublicationRecorded {}
+            })
         }
         LibraryCommand::ReadEvalRuns {
             resource_id, limit, ..
@@ -873,20 +869,21 @@ fn execute_application<B: LibraryBackend>(
                 )));
             }
             completed(
-                backend.read_eval_runs(library, resource_id.as_ref(), limit, operation),
+                backend.read_eval_runs(resource_id.as_ref(), limit, operation),
                 |runs| ExecutionResult::EvalRuns { runs },
             )
         }
-        LibraryCommand::ReadEvalLatestResults { .. } => completed(
-            backend.read_eval_latest_results(library, operation),
-            |results| ExecutionResult::EvalLatestResults { results },
-        ),
+        LibraryCommand::ReadEvalLatestResults { .. } => {
+            completed(backend.read_eval_latest_results(operation), |results| {
+                ExecutionResult::EvalLatestResults { results }
+            })
+        }
         LibraryCommand::ReadEvalStoredResults { resource_id, .. } => completed(
-            backend.read_eval_stored_results(library, &resource_id, operation),
+            backend.read_eval_stored_results(&resource_id, operation),
             |arms| ExecutionResult::EvalStoredResults { arms },
         ),
         LibraryCommand::ReadEvalSkills { .. } => {
-            completed(backend.read_eval_skills(library, operation), |skills| {
+            completed(backend.read_eval_skills(operation), |skills| {
                 ExecutionResult::EvalSkills { skills }
             })
         }
@@ -895,13 +892,13 @@ fn execute_application<B: LibraryBackend>(
             revision_id,
             ..
         } => completed(
-            backend.read_eval_revision(library, &resource_id, &revision_id, operation),
+            backend.read_eval_revision(&resource_id, &revision_id, operation),
             |revision| ExecutionResult::EvalRevision {
                 revision: Box::new(revision),
             },
         ),
         LibraryCommand::ReadEvalIncoming { resource_id, .. } => completed(
-            backend.read_eval_incoming(library, &resource_id, operation),
+            backend.read_eval_incoming(&resource_id, operation),
             |incoming| ExecutionResult::EvalIncoming {
                 incoming: incoming.map(Box::new),
             },
@@ -911,63 +908,64 @@ fn execute_application<B: LibraryBackend>(
             checks,
             ..
         } => completed(
-            backend.set_eval_checks(library, &resource_id, &checks, operation),
+            backend.set_eval_checks(&resource_id, &checks, operation),
             |()| ExecutionResult::EvalChecksRecorded {},
         ),
         // Runs, trials and ends are validated here, once; storage checks each against its run.
         LibraryCommand::BeginEvalRun { begin, .. } => {
             begin.validate().map_err(invalid)?;
             let run_id = begin.run_id.clone();
-            completed(
-                backend.begin_eval_run(library, &begin, operation),
-                move |()| ExecutionResult::EvalRunBegun { run_id },
-            )
+            completed(backend.begin_eval_run(&begin, operation), move |()| {
+                ExecutionResult::EvalRunBegun { run_id }
+            })
         }
         LibraryCommand::RecordEvalTrial { trial, .. } => {
             trial.validate().map_err(invalid)?;
-            completed(
-                backend.record_eval_trial(library, &trial, operation),
-                |()| ExecutionResult::EvalTrialRecorded {},
-            )
+            completed(backend.record_eval_trial(&trial, operation), |()| {
+                ExecutionResult::EvalTrialRecorded {}
+            })
         }
         LibraryCommand::FinishEvalRun { end, .. } => {
             end.validate().map_err(invalid)?;
-            completed(backend.finish_eval_run(library, &end, operation), |()| {
+            completed(backend.finish_eval_run(&end, operation), |()| {
                 ExecutionResult::EvalRunEnded {}
             })
         }
         LibraryCommand::InterruptEvalRuns { runs, .. } => completed(
-            backend.interrupt_eval_runs(library, &runs, operation),
+            backend.interrupt_eval_runs(&runs, operation),
             |interrupted| ExecutionResult::EvalRunsInterrupted { interrupted },
         ),
         LibraryCommand::ClearEvalResults { .. } => {
-            completed(backend.clear_eval_results(library, operation), |removed| {
+            completed(backend.clear_eval_results(operation), |removed| {
                 ExecutionResult::EvalResultsCleared { removed }
             })
         }
-        LibraryCommand::ReadAgentEvalSpend { day, .. } => completed(
-            backend.read_agent_eval_spend(library, &day, operation),
-            |spent| ExecutionResult::AgentEvalSpend { spent },
-        ),
-        LibraryCommand::RecordAgentEvalSpend { entry, .. } => completed(
-            backend.record_agent_eval_spend(library, &entry, operation),
-            |()| ExecutionResult::AgentEvalSpendRecorded {},
-        ),
+        LibraryCommand::ReadAgentEvalSpend { day, .. } => {
+            completed(backend.read_agent_eval_spend(&day, operation), |spent| {
+                ExecutionResult::AgentEvalSpend { spent }
+            })
+        }
+        LibraryCommand::RecordAgentEvalSpend { entry, .. } => {
+            completed(backend.record_agent_eval_spend(&entry, operation), |()| {
+                ExecutionResult::AgentEvalSpendRecorded {}
+            })
+        }
         LibraryCommand::ReadEvalTrialStats { .. } => {
-            completed(backend.read_eval_trial_stats(library, operation), |stats| {
+            completed(backend.read_eval_trial_stats(operation), |stats| {
                 ExecutionResult::EvalTrialStats { stats }
             })
         }
-        LibraryCommand::ReadRecentLoads { now_ms, .. } => completed(
-            backend.read_recent_loads(library, now_ms, operation),
-            |loads| ExecutionResult::RecentLoads { loads },
-        ),
+        LibraryCommand::ReadRecentLoads { now_ms, .. } => {
+            completed(backend.read_recent_loads(now_ms, operation), |loads| {
+                ExecutionResult::RecentLoads { loads }
+            })
+        }
         LibraryCommand::ReadMostUsedHarness { since_ms, .. } => completed(
-            backend.read_most_used_harness(library, since_ms, operation),
+            backend.read_most_used_harness(since_ms, operation),
             |harness| ExecutionResult::MostUsedHarness { harness },
         ),
         LibraryCommand::ReadEvalTranscript { trial, .. } => completed(
-            backend.read_eval_transcript(library, &trial, operation),
+            backend.read_eval_transcript(&trial, operation),
             |transcript| ExecutionResult::EvalTranscript { transcript },
         ),
         LibraryCommand::Mutate { mutation, .. } => {

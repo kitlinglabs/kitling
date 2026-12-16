@@ -764,7 +764,7 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
         let OperationResult::Completed(detail) =
-            engine::applications::LibraryBackend::read_resource(
+            engine::applications::LibraryResourcePort::read_resource(
                 self,
                 library,
                 resource_id,

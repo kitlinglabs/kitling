@@ -42,6 +42,7 @@ use storage::{
 mod agent_changes;
 pub mod awaited_delivery;
 mod backend;
+mod backend_evals;
 mod content;
 mod deletion;
 mod delivery;
@@ -1393,6 +1394,89 @@ mod schema_tests {
                 .operation(&operation_id)?
                 .ok_or_else(|| format!("kind {kind} was not recorded"))?;
             assert_eq!(record.kind, *kind, "kind {kind} reads back changed");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_recovery_for_all_evidence_pairs_and_corrupt_details_can_be_resolved()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{SqliteLibraryBackend, SqliteLibraryBackendError, operation_kinds};
+        use engine::recovery::{RecoveryRecommendation, RecoveryResolution};
+        use harnesses::inventory::HarnessEnvironment;
+        use storage::LibraryError;
+        use storage::library_store::{LibraryStore, OperationLedgerState};
+
+        let root = tempdir()?;
+        let home = tempdir()?;
+        let backend =
+            SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
+        let store = LibraryStore::open(root.path())?;
+
+        // All three previously mismatched pairs must inspect cleanly and resolve as Failed or
+        // Cancelled without locking the row.
+        let valid_pairs = [
+            (
+                "op-save-eval",
+                operation_kinds::UPDATE_RESOURCE,
+                operation_kinds::SAVE_EVAL_SUITE,
+                RecoveryResolution::Failed,
+            ),
+            (
+                "op-replace-folder",
+                operation_kinds::IMPORT_FOLDER,
+                operation_kinds::REPLACE_WITH_FOLDER,
+                RecoveryResolution::Cancelled,
+            ),
+            (
+                "op-allow-perms",
+                operation_kinds::APPROVE_FILES,
+                operation_kinds::ALLOW_REQUESTED_PERMISSIONS,
+                RecoveryResolution::Failed,
+            ),
+        ];
+        for (op_id, kind, evidence, resolution) in valid_pairs {
+            let details = serde_json::json!({ "mutation": evidence }).to_string();
+            store.begin_operation(op_id, kind, 1, &details)?;
+            store.update_operation(op_id, OperationLedgerState::Applying, None)?;
+            store.update_operation(
+                op_id,
+                OperationLedgerState::RecoveryRequired,
+                Some("interrupted"),
+            )?;
+            let record = store.operation(op_id)?.ok_or("missing op")?;
+            let inspection = backend.inspect_operation(&record)?;
+            assert_eq!(inspection.recommendation, RecoveryRecommendation::Review);
+            backend.resolve_recovery(op_id, resolution, "reviewed")?;
+            let resolved = store.operation(op_id)?.ok_or("missing resolved op")?;
+            assert_eq!(resolved.state, OperationLedgerState::Failed);
+        }
+
+        // Corrupt or kind-mismatched evidence must still allow Failed/Cancelled as the way out,
+        // while refusing Complete.
+        for (op_id, details) in [
+            ("op-corrupt-json", "{not-json"),
+            (
+                "op-mismatched-evidence",
+                r#"{"mutation":"unrelated-evidence"}"#,
+            ),
+        ] {
+            store.begin_operation(op_id, operation_kinds::UPDATE_RESOURCE, 1, details)?;
+            store.update_operation(op_id, OperationLedgerState::Applying, None)?;
+            store.update_operation(
+                op_id,
+                OperationLedgerState::RecoveryRequired,
+                Some("interrupted"),
+            )?;
+            let complete =
+                backend.resolve_recovery(op_id, RecoveryResolution::Complete, "cannot prove");
+            assert!(matches!(
+                complete,
+                Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(_)))
+            ));
+            backend.resolve_recovery(op_id, RecoveryResolution::Failed, "escape hatch")?;
+            let resolved = store.operation(op_id)?.ok_or("missing resolved op")?;
+            assert_eq!(resolved.state, OperationLedgerState::Failed);
         }
         Ok(())
     }

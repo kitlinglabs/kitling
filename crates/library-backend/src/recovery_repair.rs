@@ -30,13 +30,16 @@ impl SqliteLibraryBackend {
         let mut repaired = false;
         for record in records
             .into_iter()
-            .filter(|record| record.kind == "install" || record.kind == "install-linked-group")
+            .filter(|record| {
+                record.kind == super::operation_kinds::INSTALL
+                    || record.kind == super::operation_kinds::INSTALL_LINKED_GROUP
+            })
             .take(32)
         {
             let Ok(details) = recovery::operation_details(&record) else {
                 continue;
             };
-            if record.kind == "install"
+            if record.kind == super::operation_kinds::INSTALL
                 && details
                     .get("plan")
                     .and_then(|plan| plan.get("linkedAlias"))
@@ -93,9 +96,10 @@ impl SqliteLibraryBackend {
                     "recovery operation {operation_id} was not found"
                 ))
             })?;
-        let details = recovery::operation_details(&recovery_record)?;
         // Every resolution that records the operation failed must first see an inspection that
-        // does not recommend Complete: a durable change is never recorded as failed.
+        // does not recommend Complete: a durable change is never recorded as failed. Evidence is
+        // validated inside each resolution that depends on it rather than up front so invalid or
+        // unreadable evidence cannot lock out Failed/Cancelled as the way out.
         if matches!(
             resolution,
             RecoveryResolution::Failed
@@ -117,8 +121,9 @@ impl SqliteLibraryBackend {
                 Err(error) => return Err(error),
             }
         }
-        if recovery::is_removal(&recovery_record.kind) && resolution == RecoveryResolution::Complete
-        {
+        let kind = recovery_record.kind.as_str();
+        if recovery::is_removal(kind) && resolution == RecoveryResolution::Complete {
+            let details = recovery::operation_details(&recovery_record)?;
             let inspection = recovery::removal_inspection(self, &recovery_record, &details)?;
             if inspection.recommendation != RecoveryRecommendation::Complete {
                 return Err(recovery::invalid_recovery_details(
@@ -127,11 +132,15 @@ impl SqliteLibraryBackend {
             }
         }
         match resolution {
-            RecoveryResolution::Complete if recovery_record.kind == "install" => {
+            RecoveryResolution::Complete if kind == super::operation_kinds::INSTALL => {
+                let _ = recovery::operation_details(&recovery_record)?;
                 self.ensure_install_journal_clear(&recovery_record.details_json)?;
                 self.repair_install_receipt(&recovery_record.details_json)?;
             }
-            RecoveryResolution::Complete if recovery_record.kind == "install-linked-group" => {
+            RecoveryResolution::Complete
+                if kind == super::operation_kinds::INSTALL_LINKED_GROUP =>
+            {
+                let details = recovery::operation_details(&recovery_record)?;
                 if self.inspect_operation(&recovery_record)?.recommendation
                     != RecoveryRecommendation::Complete
                 {
@@ -141,13 +150,10 @@ impl SqliteLibraryBackend {
                 }
                 self.repair_linked_group(&details)?;
             }
-            RecoveryResolution::Complete if recovery_record.kind == "clear-activity-history" => {
-                let details: serde_json::Value =
-                    serde_json::from_str(&recovery_record.details_json).map_err(|source| {
-                        recovery::invalid_recovery_details(&format!(
-                            "activity history recovery details are invalid: {source}"
-                        ))
-                    })?;
+            RecoveryResolution::Complete
+                if kind == super::operation_kinds::CLEAR_ACTIVITY_HISTORY =>
+            {
+                let details = recovery::operation_details(&recovery_record)?;
                 let effective_at_ms = details
                     .get("effectiveAtMs")
                     .and_then(serde_json::Value::as_i64)
@@ -164,33 +170,39 @@ impl SqliteLibraryBackend {
                     })?;
                 }
             }
+            RecoveryResolution::Complete => {
+                let _ = recovery::operation_details(&recovery_record)?;
+            }
             RecoveryResolution::RestorePrevious => {
-                if recovery_record.kind != "install" {
+                if kind != super::operation_kinds::INSTALL {
                     return Err(SqliteLibraryBackendError::invalid(
                         "restore-previous recovery is only valid for install operations",
                     ));
                 }
+                let _ = recovery::operation_details(&recovery_record)?;
                 self.resolve_install_journal(
                     &recovery_record.details_json,
                     JournalRecoveryPlan::RestorePrevious,
                 )?;
             }
             RecoveryResolution::CleanupStaged => {
-                if recovery_record.kind != "install" {
+                if kind != super::operation_kinds::INSTALL {
                     return Err(SqliteLibraryBackendError::invalid(
                         "cleanup-staged recovery is only valid for install operations",
                     ));
                 }
+                let _ = recovery::operation_details(&recovery_record)?;
                 self.resolve_install_journal(
                     &recovery_record.details_json,
                     JournalRecoveryPlan::CleanupStaged,
                 )?;
             }
             RecoveryResolution::FinalizeCommitted
-                if recovery_record.kind == "install-linked-group" =>
+                if kind == super::operation_kinds::INSTALL_LINKED_GROUP =>
             {
                 // The owner's swap committed; finalise its journal, then complete the group as
                 // a `Complete` resolution would.
+                let details = recovery::operation_details(&recovery_record)?;
                 let (plan, resource, bundle, _) = self.linked_group_recovery_context(&details)?;
                 self.harness_target_gateway
                     .resolve_install_recovery(
@@ -211,11 +223,12 @@ impl SqliteLibraryBackend {
                 self.repair_linked_group(&details)?;
             }
             RecoveryResolution::FinalizeCommitted => {
-                if recovery_record.kind != "install" {
+                if kind != super::operation_kinds::INSTALL {
                     return Err(SqliteLibraryBackendError::invalid(
                         "finalize-committed recovery is only valid for install operations",
                     ));
                 }
+                let _ = recovery::operation_details(&recovery_record)?;
                 self.resolve_install_journal(
                     &recovery_record.details_json,
                     JournalRecoveryPlan::FinalizeCommitted,
@@ -223,13 +236,15 @@ impl SqliteLibraryBackend {
                 self.repair_install_receipt(&recovery_record.details_json)?;
             }
             RecoveryResolution::Failed | RecoveryResolution::Cancelled
-                if recovery_record.kind == "install" =>
+                if kind == super::operation_kinds::INSTALL =>
             {
-                self.restore_interrupted_replacement(&details)?;
+                match recovery::operation_details(&recovery_record) {
+                    Ok(details) => self.restore_interrupted_replacement(&details)?,
+                    Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(_))) => {}
+                    Err(error) => return Err(error),
+                }
             }
-            RecoveryResolution::Failed
-            | RecoveryResolution::Cancelled
-            | RecoveryResolution::Complete => {}
+            RecoveryResolution::Failed | RecoveryResolution::Cancelled => {}
         }
         let ledger_state = match resolution {
             RecoveryResolution::Complete | RecoveryResolution::FinalizeCommitted => {

@@ -13,9 +13,11 @@ use engine::project_trust::ProjectTrustSummary;
 use engine::usage::UsageEvidenceGateway as _;
 use engine::{
     applications::{
-        ActivityObservationOutcome, DraftClearOutcome, LibraryBackend, LinkedInstallPlanInput,
-        MutationExecution, OperationResult, ResourceDeletionInput, SourceRefreshOutcome,
-        TargetArtifactPreviewInput, TargetInstallPlanInput,
+        ActivityObservationOutcome, DraftClearOutcome, LibraryBackendError,
+        LibraryDeliveryPlanPort, LibraryDraftPort, LibraryObservationPort, LibraryResourcePort,
+        LibraryUpstreamPort, LinkedInstallPlanInput, MutationExecution, OperationResult,
+        ResourceDeletionInput, SourceRefreshOutcome, TargetArtifactPreviewInput,
+        TargetInstallPlanInput,
     },
     ids::LibraryId,
     insights::{
@@ -499,37 +501,103 @@ impl SqliteLibraryBackend {
     }
 }
 
-impl LibraryBackend for SqliteLibraryBackend {
+impl LibraryBackendError for SqliteLibraryBackend {
     type Error = SqliteLibraryBackendError;
+}
 
-    fn refresh(
+impl LibraryUpstreamPort for SqliteLibraryBackend {
+    fn read_upstream(
         &mut self,
-        library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
-        self.move_copies_into_plugins(library, operation);
-        self.remove_copies_another_plugin_gives(library, operation);
-        self.remove_stale_placeholders();
-        self.compact_read_model(library, operation, RecoveryRepair::ProvenLinkedInstalls)
+        query: &engine::upstream::UpstreamQuery,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<engine::upstream::UpstreamAnswer>, Self::Error> {
+        Ok(OperationResult::Completed(self.upstream_answer(query)?))
     }
 
-    fn read_status(
+    fn record_update_check(
         &mut self,
-        library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
-        self.compact_read_model(library, operation, RecoveryRepair::None)
+        source_id: &domain::identifiers::UpstreamSourceId,
+        write: &engine::upstream::UpdateCheckWrite,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        self.with_index_store(|store| store.record_update_check(source_id.as_str(), write))?;
+        Ok(OperationResult::Completed(()))
     }
 
+    fn record_marketplace_follow(
+        &mut self,
+        write: &engine::marketplace_follow::MarketplaceFollowWrite,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        self.with_index_store(|store| store.record_marketplace_follow(write))?;
+        Ok(OperationResult::Completed(()))
+    }
+
+    fn record_publication(
+        &mut self,
+        write: &engine::publication::PublicationWrite,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        self.with_index_store(|store| store.record_publication(write))?;
+        Ok(OperationResult::Completed(()))
+    }
+}
+
+impl LibraryDraftPort for SqliteLibraryBackend {
+    fn read_resource_drafts(
+        &mut self,
+        resource_id: Option<&ResourceId>,
+        limit: usize,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<domain::draft::ResourceDraft>>, Self::Error> {
+        let drafts = self.with_index_store(|store| store.resource_drafts(resource_id, limit))?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(drafts))
+    }
+
+    fn read_resource_draft(
+        &mut self,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<domain::draft::ResourceDraft>>, Self::Error> {
+        let draft = Self::read_resource_draft(self, resource_id)?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(draft))
+    }
+
+    fn persist_resource_draft(
+        &mut self,
+        draft: &domain::draft::ResourceDraft,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<domain::draft::ResourceDraftWriteOutcome>, Self::Error> {
+        let outcome = Self::persist_resource_draft(self, draft)?;
+        Ok(OperationResult::Completed(outcome))
+    }
+
+    fn clear_resource_draft(
+        &mut self,
+        draft_id: &domain::identifiers::DraftId,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<DraftClearOutcome>, Self::Error> {
+        let removed = Self::clear_resource_draft(self, draft_id)?;
+        Ok(OperationResult::Completed(DraftClearOutcome {
+            draft_id: draft_id.clone(),
+            removed,
+        }))
+    }
+}
+
+impl LibraryResourcePort for SqliteLibraryBackend {
     fn read_resource_ids(
         &mut self,
         after: Option<&ResourceId>,
         limit: usize,
-        operation: &OperationContext,
+        _operation: &OperationContext,
     ) -> Result<OperationResult<Vec<ResourceId>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         #[cfg(feature = "test-hooks")]
         super::test_hooks::run_read_hook();
         let ids = self.with_projection_index_store(|store| {
@@ -572,67 +640,157 @@ impl LibraryBackend for SqliteLibraryBackend {
         self.read_resource_detail(library, resource_id, false, Some(targets), operation)
     }
 
-    fn preview_install(
+    fn read_revision_files(
         &mut self,
         library: &LibraryId,
-        source: &engine::install_preview::InstallSource,
-        project_id: Option<&str>,
+        resource_id: &ResourceId,
+        revision_id: &domain::identifiers::RevisionId,
         operation: &OperationContext,
-    ) -> Result<
-        OperationResult<
-            Result<
-                engine::install_preview::InstallPreview,
-                engine::install_preview::InstallRefusal,
-            >,
-        >,
-        Self::Error,
-    > {
+    ) -> Result<OperationResult<engine::read_models::RevisionFiles>, Self::Error> {
         let _span = tracing::debug_span!(
-            "library.preview_install",
+            "library.read_revision_files",
             library_id = %library,
+            resource_id = %resource_id,
+            revision_id = %revision_id,
             generation = operation.generation().get(),
         )
         .entered();
+        let files =
+            self.with_index_store(|store| store.revision_files(resource_id, revision_id))?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        let project = self.install_project(project_id, None)?;
-        let preview = self
-            .install_preview(source, project.as_ref())?
-            .map(|(preview, _)| preview);
-        Ok(OperationResult::Completed(preview))
+        Ok(OperationResult::Completed(files))
     }
 
-    fn read_approval_review(
+    fn read_revision_changes(
         &mut self,
-        _library: &LibraryId,
+        library: &LibraryId,
         resource_id: &ResourceId,
+        revision_id: &domain::identifiers::RevisionId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<engine::install_preview::ApprovalReview>, Self::Error> {
+    ) -> Result<OperationResult<engine::revision_changes::RevisionChanges>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_revision_changes",
+            library_id = %library,
+            resource_id = %resource_id,
+            revision_id = %revision_id,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        let changes =
+            self.with_index_store(|store| store.revision_changes(resource_id, revision_id))?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        Ok(OperationResult::Completed(
-            self.approval_review(resource_id)?,
-        ))
+        Ok(OperationResult::Completed(changes))
     }
 
-    fn read_waiting_approvals(
+    fn read_resource_revisions(
         &mut self,
-        _library: &LibraryId,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        limit: usize,
+        include_unpublished: bool,
         operation: &OperationContext,
-    ) -> Result<OperationResult<engine::install_preview::WaitingApprovals>, Self::Error> {
+    ) -> Result<OperationResult<Vec<domain::revision::ResourceRevision>>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_resource_revisions",
+            library_id = %library,
+            resource_id = %resource_id,
+            generation = operation.generation().get(),
+            limit,
+        )
+        .entered();
+        let revisions = self.with_index_store(|store| {
+            if include_unpublished {
+                store.resource_revision_history(resource_id.as_str(), limit)
+            } else {
+                store.resource_revisions(resource_id.as_str(), limit)
+            }
+        })?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        Ok(OperationResult::Completed(
-            self.with_projection_index_store(|store| store.waiting_approvals(&crate::RULES))?,
-        ))
+        Ok(OperationResult::Completed(revisions))
+    }
+
+    fn resolve_resource(
+        &mut self,
+        selector: &ResourceSelector,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceResolution>, Self::Error> {
+        let rows = self.with_projection_index_store(|store| {
+            store.resolve_resources(selector.kind, &selector.value, MAX_RESOLUTION_CANDIDATES)
+        })?;
+        let mut resolved = rows
+            .into_iter()
+            .map(|row| resolved_resource(selector.kind, row))
+            .collect::<Result<Vec<_>, _>>()?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let resolution = match resolved.len() {
+            0 => ResourceResolution::NotFound,
+            1 => ResourceResolution::Resolved(Box::new(resolved.remove(0))),
+            _ => ResourceResolution::Ambiguous(resolved),
+        };
+        Ok(OperationResult::Completed(resolution))
+    }
+
+    fn mutate(
+        &mut self,
+        library: &LibraryId,
+        mutation: &LibraryMutation,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, Self::Error> {
+        #[cfg(feature = "test-hooks")]
+        super::test_hooks::panic_if_armed();
+        // Replace and SyncCopies are applied as the `Install`s they plan (`taken_instruction`).
+        match mutation {
+            LibraryMutation::ReplaceInstructionFile {
+                resource_id,
+                target_id,
+            } => return self.replace_instruction_file(library, resource_id, target_id, operation),
+            LibraryMutation::SyncCopies {
+                resource_id,
+                target_ids,
+            } => return self.sync_copies(library, resource_id, target_ids, operation),
+            // Each Resource is its own durable operation; the run has no ledger row of its own.
+            LibraryMutation::DeleteResources { plans } => {
+                let written = self
+                    .harness_folders_written_by(mutation)
+                    .unwrap_or_default();
+                return self.delete_resources(library, plans, written, operation);
+            }
+            _ => {}
+        }
+        self.execute_mutation(library, mutation, operation)
+    }
+}
+
+impl LibraryObservationPort for SqliteLibraryBackend {
+    fn refresh(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
+        self.move_copies_into_plugins(library, operation);
+        self.remove_copies_another_plugin_gives(library, operation);
+        self.remove_stale_placeholders();
+        self.compact_read_model(library, operation, RecoveryRepair::ProvenLinkedInstalls)
+    }
+
+    fn read_status(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
+        self.compact_read_model(library, operation, RecoveryRepair::None)
     }
 
     fn read_numbered_copies(
         &mut self,
-        _library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<Vec<engine::read_models::NumberedCopy>>, Self::Error> {
         self.numbered_copy_review(operation)
@@ -647,58 +805,6 @@ impl LibraryBackend for SqliteLibraryBackend {
         self.resolve_numbered_copy_review(library, remove, operation)
     }
 
-    fn read_upstream(
-        &mut self,
-        _library: &LibraryId,
-        query: &engine::upstream::UpstreamQuery,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::upstream::UpstreamAnswer>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(self.upstream_answer(query)?))
-    }
-
-    fn record_update_check(
-        &mut self,
-        _library: &LibraryId,
-        source_id: &domain::identifiers::UpstreamSourceId,
-        write: &engine::upstream::UpdateCheckWrite,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.record_update_check(source_id.as_str(), write))?;
-        Ok(OperationResult::Completed(()))
-    }
-
-    fn record_marketplace_follow(
-        &mut self,
-        _library: &LibraryId,
-        write: &engine::marketplace_follow::MarketplaceFollowWrite,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.record_marketplace_follow(write))?;
-        Ok(OperationResult::Completed(()))
-    }
-
-    fn record_publication(
-        &mut self,
-        _library: &LibraryId,
-        write: &engine::publication::PublicationWrite,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.record_publication(write))?;
-        Ok(OperationResult::Completed(()))
-    }
-
     fn read_project_trust(
         &mut self,
         library: &LibraryId,
@@ -711,9 +817,6 @@ impl LibraryBackend for SqliteLibraryBackend {
             generation = operation.generation().get(),
         )
         .entered();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         let (project, projects, trust, reviews, delivery_states) = self
             .with_projection_index_store(|store| {
                 let projects = store.projects()?;
@@ -770,429 +873,6 @@ impl LibraryBackend for SqliteLibraryBackend {
             );
         }
         Ok(OperationResult::Completed(summary))
-    }
-
-    fn read_revision_files(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        revision_id: &domain::identifiers::RevisionId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::read_models::RevisionFiles>, Self::Error> {
-        let _span = tracing::debug_span!(
-            "library.read_revision_files",
-            library_id = %library,
-            resource_id = %resource_id,
-            revision_id = %revision_id,
-            generation = operation.generation().get(),
-        )
-        .entered();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let files =
-            self.with_index_store(|store| store.revision_files(resource_id, revision_id))?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(files))
-    }
-
-    fn read_revision_changes(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        revision_id: &domain::identifiers::RevisionId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::revision_changes::RevisionChanges>, Self::Error> {
-        let _span = tracing::debug_span!(
-            "library.read_revision_changes",
-            library_id = %library,
-            resource_id = %resource_id,
-            revision_id = %revision_id,
-            generation = operation.generation().get(),
-        )
-        .entered();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let changes =
-            self.with_index_store(|store| store.revision_changes(resource_id, revision_id))?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(changes))
-    }
-
-    fn read_resource_revisions(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        limit: usize,
-        include_unpublished: bool,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<domain::revision::ResourceRevision>>, Self::Error> {
-        let _span = tracing::debug_span!(
-            "library.read_resource_revisions",
-            library_id = %library,
-            resource_id = %resource_id,
-            generation = operation.generation().get(),
-            limit,
-        )
-        .entered();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let revisions = self.with_index_store(|store| {
-            if include_unpublished {
-                store.resource_revision_history(resource_id.as_str(), limit)
-            } else {
-                store.resource_revisions(resource_id.as_str(), limit)
-            }
-        })?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(revisions))
-    }
-
-    fn read_resource_draft(
-        &mut self,
-        _library: &LibraryId,
-        resource_id: &ResourceId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Option<domain::draft::ResourceDraft>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let draft = Self::read_resource_draft(self, resource_id)?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(draft))
-    }
-
-    fn persist_resource_draft(
-        &mut self,
-        _library: &LibraryId,
-        draft: &domain::draft::ResourceDraft,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<domain::draft::ResourceDraftWriteOutcome>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let outcome = Self::persist_resource_draft(self, draft)?;
-        Ok(OperationResult::Completed(outcome))
-    }
-
-    fn read_eval_runs(
-        &mut self,
-        _library: &LibraryId,
-        resource_id: Option<&domain::identifiers::ResourceId>,
-        limit: usize,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<engine::eval_records::EvalRunRecord>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.eval_runs(resource_id, limit))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_latest_results(
-        &mut self,
-        _library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::eval_records::LatestEvalResults>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.eval_latest_results())
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_stored_results(
-        &mut self,
-        _library: &LibraryId,
-        resource_id: &ResourceId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<engine::eval_records::LatestEvalArm>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.eval_stored_results(resource_id))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_skills(
-        &mut self,
-        _library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<engine::eval_records::EvalSkill>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        // Every skill: the Evals page lists those with an eval or runs, and offers the rest
-        // an eval.
-        self.with_index_store(|store| store.eval_skills_including_untested())
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_revision(
-        &mut self,
-        _library: &LibraryId,
-        resource_id: &domain::identifiers::ResourceId,
-        revision_id: &domain::identifiers::RevisionId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::eval_records::EvalRevision>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.eval_revision(resource_id, revision_id))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_incoming(
-        &mut self,
-        _library: &LibraryId,
-        resource_id: &domain::identifiers::ResourceId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Option<engine::eval_records::EvalIncoming>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        storage::authoring::upstream::eval_incoming(&self.data_root, resource_id)
-            .map(OperationResult::Completed)
-            .map_err(Into::into)
-    }
-
-    fn set_eval_checks(
-        &mut self,
-        _library: &LibraryId,
-        resource_id: &domain::identifiers::ResourceId,
-        checks: &engine::eval_records::EvalChecks,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.set_eval_checks(resource_id, checks))
-            .map(OperationResult::Completed)
-    }
-
-    fn begin_eval_run(
-        &mut self,
-        _library: &LibraryId,
-        begin: &engine::eval_records::EvalRunBegin,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.begin_eval_run(begin))
-            .map(OperationResult::Completed)
-    }
-
-    fn record_eval_trial(
-        &mut self,
-        _library: &LibraryId,
-        trial: &engine::eval_records::EvalTrialWrite,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.record_eval_trial(trial))
-            .map(OperationResult::Completed)
-    }
-
-    fn finish_eval_run(
-        &mut self,
-        _library: &LibraryId,
-        end: &engine::eval_records::EvalRunEnd,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.finish_eval_run(end))
-            .map(OperationResult::Completed)
-    }
-
-    fn interrupt_eval_runs(
-        &mut self,
-        _library: &LibraryId,
-        runs: &[domain::eval_run::EvalRunId],
-        operation: &OperationContext,
-    ) -> Result<OperationResult<usize>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.interrupt_eval_runs(runs))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_agent_eval_spend(
-        &mut self,
-        _library: &LibraryId,
-        day: &str,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::eval_records::AgentEvalSpend>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.agent_eval_spend(day))
-            .map(OperationResult::Completed)
-    }
-
-    fn record_agent_eval_spend(
-        &mut self,
-        _library: &LibraryId,
-        entry: &engine::eval_records::AgentEvalSpendEntry,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<()>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.record_agent_eval_spend(entry))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_trial_stats(
-        &mut self,
-        _library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::eval_estimate::TrialStats>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.eval_trial_stats())
-            .map(OperationResult::Completed)
-    }
-
-    fn read_recent_loads(
-        &mut self,
-        _library: &LibraryId,
-        now_ms: i64,
-        operation: &OperationContext,
-    ) -> Result<
-        OperationResult<
-            std::collections::BTreeMap<
-                domain::identifiers::ResourceId,
-                engine::eval_overview::RecentLoads,
-            >,
-        >,
-        Self::Error,
-    > {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.recent_loads(now_ms))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_most_used_harness(
-        &mut self,
-        _library: &LibraryId,
-        since_ms: i64,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Option<HarnessId>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| store.most_used_harness(since_ms))
-            .map(OperationResult::Completed)
-    }
-
-    fn read_eval_transcript(
-        &mut self,
-        _library: &LibraryId,
-        trial: &engine::eval_records::TrialAddress,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Option<Vec<u8>>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(|store| {
-            store.eval_transcript(
-                &trial.run_id,
-                &trial.arm,
-                trial.harness,
-                &trial.case_id,
-                trial.trial_no,
-            )
-        })
-        .map(OperationResult::Completed)
-    }
-
-    fn clear_eval_results(
-        &mut self,
-        _library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<usize>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        self.with_index_store(LibraryStore::clear_eval_results)
-            .map(OperationResult::Completed)
-    }
-
-    fn clear_resource_draft(
-        &mut self,
-        _library: &LibraryId,
-        draft_id: &domain::identifiers::DraftId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<DraftClearOutcome>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let removed = Self::clear_resource_draft(self, draft_id)?;
-        Ok(OperationResult::Completed(DraftClearOutcome {
-            draft_id: draft_id.clone(),
-            removed,
-        }))
-    }
-
-    fn resolve_resource(
-        &mut self,
-        selector: &ResourceSelector,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<ResourceResolution>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let rows = self.with_projection_index_store(|store| {
-            store.resolve_resources(selector.kind, &selector.value, MAX_RESOLUTION_CANDIDATES)
-        })?;
-        let mut resolved = rows
-            .into_iter()
-            .map(|row| resolved_resource(selector.kind, row))
-            .collect::<Result<Vec<_>, _>>()?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let resolution = match resolved.len() {
-            0 => ResourceResolution::NotFound,
-            1 => ResourceResolution::Resolved(Box::new(resolved.remove(0))),
-            _ => ResourceResolution::Ambiguous(resolved),
-        };
-        Ok(OperationResult::Completed(resolution))
-    }
-
-    fn read_resource_drafts(
-        &mut self,
-        resource_id: Option<&ResourceId>,
-        limit: usize,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<domain::draft::ResourceDraft>>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let drafts = self.with_index_store(|store| store.resource_drafts(resource_id, limit))?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(drafts))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1451,13 +1131,9 @@ impl LibraryBackend for SqliteLibraryBackend {
 
     fn read_resource_activity(
         &mut self,
-        _library: &LibraryId,
         request: &ResourceActivityRequest,
-        operation: &OperationContext,
+        _operation: &OperationContext,
     ) -> Result<OperationResult<ResourceActivityReadModel>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         let storage_window = request.window;
         let harness = request.harness.map(HarnessId::wire_value);
         let (mut summary, stored_days, observer_statuses) = self.with_index_store(|store| {
@@ -1515,26 +1191,18 @@ impl LibraryBackend for SqliteLibraryBackend {
 
     fn read_usage_evidence(
         &mut self,
-        _library: &LibraryId,
         request: &UsageOverviewRequest,
-        operation: &OperationContext,
+        _operation: &OperationContext,
     ) -> Result<OperationResult<UsageEvidenceSet>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         self.usage_evidence_set(request)
             .map(OperationResult::Completed)
     }
 
     fn inspect_recovery(
         &mut self,
-        _library: &LibraryId,
         operation_id: &str,
         operation: &OperationContext,
     ) -> Result<OperationResult<RecoveryInspection>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         let record = self
             .with_index_store(|store| store.operation(operation_id))?
             .ok_or_else(|| {
@@ -1549,16 +1217,112 @@ impl LibraryBackend for SqliteLibraryBackend {
         Ok(OperationResult::Completed(inspection))
     }
 
+    fn probe_harness_runtime(
+        &mut self,
+        library: &LibraryId,
+        harness: HarnessId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::read_models::LibraryStatusReadModel>, Self::Error> {
+        let _span = tracing::info_span!(
+            "library.probe_harness_runtime",
+            library_id = %library,
+            harness = ?harness,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if !self
+            .harness_configuration
+            .is_active(harness, &self.harness_environment)
+        {
+            return Err(SqliteLibraryBackendError::Library(LibraryError::Invalid(
+                "runtime metadata is available only for an enabled, detected Harness".to_owned(),
+            )));
+        }
+        let observed = observe_runtime_catalog(
+            harness,
+            &self.harness_environment,
+            RuntimeProbeLimits::default(),
+        );
+        if let Some((_, evidence)) = self
+            .runtime_evidence
+            .iter_mut()
+            .find(|(known_harness, _)| *known_harness == harness)
+        {
+            *evidence = observed;
+        } else {
+            self.runtime_evidence.push((harness, observed));
+        }
+        self.ensure_catalog_runtime_evidence();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let indexed_model = self.indexed_read_model()?;
+        let read_model = resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        );
+        Ok(OperationResult::Completed(read_model))
+    }
+}
+
+impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
+    fn preview_install(
+        &mut self,
+        library: &LibraryId,
+        source: &engine::install_preview::InstallSource,
+        project_id: Option<&str>,
+        operation: &OperationContext,
+    ) -> Result<
+        OperationResult<
+            Result<
+                engine::install_preview::InstallPreview,
+                engine::install_preview::InstallRefusal,
+            >,
+        >,
+        Self::Error,
+    > {
+        let _span = tracing::debug_span!(
+            "library.preview_install",
+            library_id = %library,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        let project = self.install_project(project_id, None)?;
+        let preview = self
+            .install_preview(source, project.as_ref())?
+            .map(|(preview, _)| preview);
+        Ok(OperationResult::Completed(preview))
+    }
+
+    fn read_approval_review(
+        &mut self,
+        resource_id: &ResourceId,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<engine::install_preview::ApprovalReview>, Self::Error> {
+        Ok(OperationResult::Completed(
+            self.approval_review(resource_id)?,
+        ))
+    }
+
+    fn read_waiting_approvals(
+        &mut self,
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<engine::install_preview::WaitingApprovals>, Self::Error> {
+        Ok(OperationResult::Completed(
+            self.with_projection_index_store(|store| store.waiting_approvals(&crate::RULES))?,
+        ))
+    }
+
     fn read_target_artifact_preview(
         &mut self,
-        _library: &LibraryId,
         request: &TargetArtifactPreviewInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<engine::target_application::TargetArtifactPreview>, Self::Error>
     {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         let preview = TargetApplication::new(
             super::repository::TargetRepository::new(self, None),
             self.harness_target_gateway.clone(),
@@ -1581,13 +1345,9 @@ impl LibraryBackend for SqliteLibraryBackend {
     #[allow(clippy::too_many_lines)]
     fn prepare_install_plan(
         &mut self,
-        _library: &LibraryId,
         request: &TargetInstallPlanInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<engine::target_application::TargetInstallPlan>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         #[cfg(feature = "test-hooks")]
         {
             super::test_hooks::run_read_hook();
@@ -1764,13 +1524,9 @@ impl LibraryBackend for SqliteLibraryBackend {
     #[allow(clippy::too_many_lines)]
     fn prepare_linked_install_plan(
         &mut self,
-        _library: &LibraryId,
         request: &LinkedInstallPlanInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<domain::installation::LinkedInstallGroupPlan>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         let engine::target_application::DeliveryBundle {
             resource,
             bundle,
@@ -1886,13 +1642,9 @@ impl LibraryBackend for SqliteLibraryBackend {
     #[allow(clippy::too_many_lines)]
     fn prepare_resource_deletion(
         &mut self,
-        _library: &LibraryId,
         request: &ResourceDeletionInput,
-        operation: &OperationContext,
+        _operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDeletionPlan>, Self::Error> {
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
         let (resource, projects, targets, installations) =
             self.load_resource_deletion_metadata(&request.resource_id)?;
         // A precondition read before the Resource changed (a Usage row, an open sheet) is stale:
@@ -1920,90 +1672,6 @@ impl LibraryBackend for SqliteLibraryBackend {
             .pop()
             .unwrap_or_default();
         Ok(OperationResult::Completed(plan))
-    }
-
-    fn probe_harness_runtime(
-        &mut self,
-        library: &LibraryId,
-        harness: HarnessId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::read_models::LibraryStatusReadModel>, Self::Error> {
-        let _span = tracing::info_span!(
-            "library.probe_harness_runtime",
-            library_id = %library,
-            harness = ?harness,
-            generation = operation.generation().get(),
-        )
-        .entered();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        if !self
-            .harness_configuration
-            .is_active(harness, &self.harness_environment)
-        {
-            return Err(SqliteLibraryBackendError::Library(LibraryError::Invalid(
-                "runtime metadata is available only for an enabled, detected Harness".to_owned(),
-            )));
-        }
-        let observed = observe_runtime_catalog(
-            harness,
-            &self.harness_environment,
-            RuntimeProbeLimits::default(),
-        );
-        if let Some((_, evidence)) = self
-            .runtime_evidence
-            .iter_mut()
-            .find(|(known_harness, _)| *known_harness == harness)
-        {
-            *evidence = observed;
-        } else {
-            self.runtime_evidence.push((harness, observed));
-        }
-        self.ensure_catalog_runtime_evidence();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let indexed_model = self.indexed_read_model()?;
-        let read_model = resource_queries::compact_read_model(
-            library,
-            operation.generation(),
-            indexed_model,
-            &self.harness_environment,
-            &self.harness_configuration,
-            &self.runtime_evidence,
-        );
-        Ok(OperationResult::Completed(read_model))
-    }
-
-    fn mutate(
-        &mut self,
-        library: &LibraryId,
-        mutation: &LibraryMutation,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<MutationExecution>, Self::Error> {
-        #[cfg(feature = "test-hooks")]
-        super::test_hooks::panic_if_armed();
-        // Replace and SyncCopies are applied as the `Install`s they plan (`taken_instruction`).
-        match mutation {
-            LibraryMutation::ReplaceInstructionFile {
-                resource_id,
-                target_id,
-            } => return self.replace_instruction_file(library, resource_id, target_id, operation),
-            LibraryMutation::SyncCopies {
-                resource_id,
-                target_ids,
-            } => return self.sync_copies(library, resource_id, target_ids, operation),
-            // Each Resource is its own durable operation; the run has no ledger row of its own.
-            LibraryMutation::DeleteResources { plans } => {
-                let written = self
-                    .harness_folders_written_by(mutation)
-                    .unwrap_or_default();
-                return self.delete_resources(library, plans, written, operation);
-            }
-            _ => {}
-        }
-        self.execute_mutation(library, mutation, operation)
     }
 }
 

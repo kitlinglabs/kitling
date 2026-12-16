@@ -122,9 +122,13 @@ impl SqliteLibraryBackend {
         }
         let mutation = record.kind.as_str();
         let (target, receipt, journal, recommendation, explanation) = match mutation {
-            "install" => self.inspect_install_recovery(&details)?,
-            "install-linked-group" => self.inspect_linked_group_recovery(&details)?,
-            "clear-activity-history" => self.inspect_activity_history_recovery(&details)?,
+            super::operation_kinds::INSTALL => self.inspect_install_recovery(&details)?,
+            super::operation_kinds::INSTALL_LINKED_GROUP => {
+                self.inspect_linked_group_recovery(&details)?
+            }
+            super::operation_kinds::CLEAR_ACTIVITY_HISTORY => {
+                self.inspect_activity_history_recovery(&details)?
+            }
             _ => (
                 RecoveryTargetObservation::NotApplicable,
                 RecoveryReceiptObservation::NotApplicable,

@@ -83,9 +83,14 @@ pub struct LinkedInstallPlanInput {
     pub precondition: Precondition,
 }
 
-pub trait LibraryBackend: Send {
+/// Common error type shared by all capability ports on one local Library adapter.
+pub trait LibraryBackendError: Send {
     type Error: std::error::Error + Send + Sync + 'static;
+}
 
+/// Status, source/plugin/activity observation, runtime probes, recovery inspection, and
+/// project trust.
+pub trait LibraryObservationPort: LibraryBackendError {
     fn refresh(
         &mut self,
         library: &LibraryId,
@@ -130,21 +135,54 @@ pub trait LibraryBackend: Send {
 
     fn read_resource_activity(
         &mut self,
-        library: &LibraryId,
         request: &crate::insights::activity::ResourceActivityRequest,
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceActivityReadModel>, Self::Error>;
 
     fn read_usage_evidence(
         &mut self,
-        library: &LibraryId,
         request: &crate::insights::usage_overview::UsageOverviewRequest,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::insights::usage_overview::UsageEvidenceSet>, Self::Error>;
 
-    fn read_eval_runs(
+    fn probe_harness_runtime(
         &mut self,
         library: &LibraryId,
+        harness: HarnessId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error>;
+
+    /// Inspects one durable operation and its target/receipt evidence.
+    fn inspect_recovery(
+        &mut self,
+        operation_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<RecoveryInspection>, Self::Error>;
+
+    fn read_project_trust(
+        &mut self,
+        library: &LibraryId,
+        project_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::project_trust::ProjectTrustSummary>, Self::Error>;
+
+    fn read_numbered_copies(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<crate::read_models::NumberedCopy>>, Self::Error>;
+
+    fn resolve_numbered_copies(
+        &mut self,
+        library: &LibraryId,
+        remove: bool,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<usize>, Self::Error>;
+}
+
+/// Eval runs, trial records, spend ledgers, and eval-adjacent usage summaries.
+pub trait LibraryEvalPort: LibraryBackendError {
+    fn read_eval_runs(
+        &mut self,
         resource_id: Option<&ResourceId>,
         limit: usize,
         operation: &OperationContext,
@@ -152,26 +190,22 @@ pub trait LibraryBackend: Send {
 
     fn read_eval_latest_results(
         &mut self,
-        library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::eval_records::LatestEvalResults>, Self::Error>;
 
     fn read_eval_stored_results(
         &mut self,
-        library: &LibraryId,
         resource_id: &ResourceId,
         operation: &OperationContext,
     ) -> Result<OperationResult<Vec<crate::eval_records::LatestEvalArm>>, Self::Error>;
 
     fn read_eval_skills(
         &mut self,
-        library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<Vec<crate::eval_records::EvalSkill>>, Self::Error>;
 
     fn read_eval_revision(
         &mut self,
-        library: &LibraryId,
         resource_id: &ResourceId,
         revision_id: &domain::identifiers::RevisionId,
         operation: &OperationContext,
@@ -179,14 +213,12 @@ pub trait LibraryBackend: Send {
 
     fn read_eval_incoming(
         &mut self,
-        library: &LibraryId,
         resource_id: &ResourceId,
         operation: &OperationContext,
     ) -> Result<OperationResult<Option<crate::eval_records::EvalIncoming>>, Self::Error>;
 
     fn set_eval_checks(
         &mut self,
-        library: &LibraryId,
         resource_id: &ResourceId,
         checks: &crate::eval_records::EvalChecks,
         operation: &OperationContext,
@@ -194,55 +226,47 @@ pub trait LibraryBackend: Send {
 
     fn begin_eval_run(
         &mut self,
-        library: &LibraryId,
         begin: &crate::eval_records::EvalRunBegin,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
     fn record_eval_trial(
         &mut self,
-        library: &LibraryId,
         trial: &crate::eval_records::EvalTrialWrite,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
     fn finish_eval_run(
         &mut self,
-        library: &LibraryId,
         end: &crate::eval_records::EvalRunEnd,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
     fn interrupt_eval_runs(
         &mut self,
-        library: &LibraryId,
         runs: &[domain::eval_run::EvalRunId],
         operation: &OperationContext,
     ) -> Result<OperationResult<usize>, Self::Error>;
 
     fn read_agent_eval_spend(
         &mut self,
-        library: &LibraryId,
         day: &str,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::eval_records::AgentEvalSpend>, Self::Error>;
 
     fn record_agent_eval_spend(
         &mut self,
-        library: &LibraryId,
         entry: &crate::eval_records::AgentEvalSpendEntry,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
     fn read_eval_trial_stats(
         &mut self,
-        library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::eval_estimate::TrialStats>, Self::Error>;
 
     fn read_recent_loads(
         &mut self,
-        library: &LibraryId,
         now_ms: i64,
         operation: &OperationContext,
     ) -> Result<
@@ -257,24 +281,24 @@ pub trait LibraryBackend: Send {
 
     fn read_most_used_harness(
         &mut self,
-        library: &LibraryId,
         since_ms: i64,
         operation: &OperationContext,
     ) -> Result<OperationResult<Option<domain::harness::HarnessId>>, Self::Error>;
 
     fn read_eval_transcript(
         &mut self,
-        library: &LibraryId,
         trial: &crate::eval_records::TrialAddress,
         operation: &OperationContext,
     ) -> Result<OperationResult<Option<Vec<u8>>>, Self::Error>;
 
     fn clear_eval_results(
         &mut self,
-        library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<usize>, Self::Error>;
+}
 
+/// Resource reads, revision inspection, selector resolution, and durable mutations.
+pub trait LibraryResourcePort: LibraryBackendError {
     fn read_resource_ids(
         &mut self,
         after: Option<&ResourceId>,
@@ -340,6 +364,16 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::read_models::ResourceResolution>, Self::Error>;
 
+    fn mutate(
+        &mut self,
+        library: &LibraryId,
+        mutation: &crate::mutations::LibraryMutation,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, Self::Error>;
+}
+
+/// Uncommitted Resource drafts.
+pub trait LibraryDraftPort: LibraryBackendError {
     fn read_resource_drafts(
         &mut self,
         resource_id: Option<&ResourceId>,
@@ -349,74 +383,48 @@ pub trait LibraryBackend: Send {
 
     fn read_resource_draft(
         &mut self,
-        library: &LibraryId,
         resource_id: &ResourceId,
         operation: &OperationContext,
     ) -> Result<OperationResult<Option<ResourceDraft>>, Self::Error>;
 
     fn persist_resource_draft(
         &mut self,
-        library: &LibraryId,
         draft: &ResourceDraft,
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDraftWriteOutcome>, Self::Error>;
 
     fn clear_resource_draft(
         &mut self,
-        library: &LibraryId,
         draft_id: &DraftId,
         operation: &OperationContext,
     ) -> Result<OperationResult<DraftClearOutcome>, Self::Error>;
+}
 
+/// Delivery previews, install/linked/deletion plans, and file-approval reviews.
+pub trait LibraryDeliveryPlanPort: LibraryBackendError {
     fn read_target_artifact_preview(
         &mut self,
-        library: &LibraryId,
         request: &TargetArtifactPreviewInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<TargetArtifactPreview>, Self::Error>;
 
     fn prepare_install_plan(
         &mut self,
-        library: &LibraryId,
         request: &TargetInstallPlanInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<TargetInstallPlan>, Self::Error>;
 
     fn prepare_linked_install_plan(
         &mut self,
-        library: &LibraryId,
         request: &LinkedInstallPlanInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<domain::installation::LinkedInstallGroupPlan>, Self::Error>;
 
     fn prepare_resource_deletion(
         &mut self,
-        library: &LibraryId,
         request: &ResourceDeletionInput,
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDeletionPlan>, Self::Error>;
-
-    fn probe_harness_runtime(
-        &mut self,
-        library: &LibraryId,
-        harness: HarnessId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error>;
-
-    /// Inspects one durable operation and its target/receipt evidence.
-    fn inspect_recovery(
-        &mut self,
-        library: &LibraryId,
-        operation_id: &str,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<RecoveryInspection>, Self::Error>;
-
-    fn read_project_trust(
-        &mut self,
-        library: &LibraryId,
-        project_id: &str,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<crate::project_trust::ProjectTrustSummary>, Self::Error>;
 
     fn preview_install(
         &mut self,
@@ -433,33 +441,20 @@ pub trait LibraryBackend: Send {
 
     fn read_approval_review(
         &mut self,
-        library: &LibraryId,
         resource_id: &ResourceId,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::install_preview::ApprovalReview>, Self::Error>;
 
     fn read_waiting_approvals(
         &mut self,
-        library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::install_preview::WaitingApprovals>, Self::Error>;
+}
 
-    fn read_numbered_copies(
-        &mut self,
-        library: &LibraryId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<crate::read_models::NumberedCopy>>, Self::Error>;
-
-    fn resolve_numbered_copies(
-        &mut self,
-        library: &LibraryId,
-        remove: bool,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<usize>, Self::Error>;
-
+/// Machine-local upstream source reads, update checks, marketplace follows, and publications.
+pub trait LibraryUpstreamPort: LibraryBackendError {
     fn read_upstream(
         &mut self,
-        library: &LibraryId,
         query: &crate::upstream::UpstreamQuery,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::upstream::UpstreamAnswer>, Self::Error>;
@@ -467,7 +462,6 @@ pub trait LibraryBackend: Send {
     /// Records one machine-local update check row (never authority).
     fn record_update_check(
         &mut self,
-        library: &LibraryId,
         source_id: &domain::identifiers::UpstreamSourceId,
         write: &crate::upstream::UpdateCheckWrite,
         operation: &OperationContext,
@@ -476,7 +470,6 @@ pub trait LibraryBackend: Send {
     /// Records one machine-local marketplace follow row (never authority).
     fn record_marketplace_follow(
         &mut self,
-        library: &LibraryId,
         write: &crate::marketplace_follow::MarketplaceFollowWrite,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
@@ -484,15 +477,28 @@ pub trait LibraryBackend: Send {
     /// Records or forgets one machine-local publication row (never authority).
     fn record_publication(
         &mut self,
-        library: &LibraryId,
         write: &crate::publication::PublicationWrite,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
+}
 
-    fn mutate(
-        &mut self,
-        library: &LibraryId,
-        mutation: &crate::mutations::LibraryMutation,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<MutationExecution>, Self::Error>;
+/// Full local-Library adapter composed from the focused capability ports above.
+pub trait LibraryBackend:
+    LibraryObservationPort
+    + LibraryEvalPort
+    + LibraryResourcePort
+    + LibraryDraftPort
+    + LibraryDeliveryPlanPort
+    + LibraryUpstreamPort
+{
+}
+
+impl<T> LibraryBackend for T where
+    T: LibraryObservationPort
+        + LibraryEvalPort
+        + LibraryResourcePort
+        + LibraryDraftPort
+        + LibraryDeliveryPlanPort
+        + LibraryUpstreamPort
+{
 }
