@@ -127,12 +127,12 @@ fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppCont
     );
     type_budget(&view, "2M", cx);
 
-    // Codex ticked without a model saves nothing; choosing one saves both harnesses.
+    // Ticking Codex auto-selects its default model and saves both harnesses immediately.
     form.update(cx, |form, cx| form.toggle(HarnessId::Codex, true, cx));
     cx.run_until_parked();
     assert_eq!(
         saved(cx).map(|setup| setup.harnesses().collect::<Vec<_>>()),
-        Some(vec![HarnessId::ClaudeCode])
+        Some(vec![HarnessId::ClaudeCode, HarnessId::Codex])
     );
     // Codex on a model and effort: the effort is saved with it at once, and opens again.
     let high = || {
@@ -194,7 +194,7 @@ fn a_page_shown_again_starts_from_the_saved_setup(cx: &mut gpui::TestAppContext)
     let (view, cx) = open(cx);
     let form = view.read_with(cx, |view, _| view.setup.clone());
     type_budget(&view, "lots", cx);
-    form.update(cx, |form, cx| form.toggle(HarnessId::Codex, true, cx));
+    form.update(cx, |form, cx| form.toggle(HarnessId::ClaudeCode, false, cx));
     cx.run_until_parked();
 
     view.update(cx, |view, cx| view.reload_saved(None, cx));

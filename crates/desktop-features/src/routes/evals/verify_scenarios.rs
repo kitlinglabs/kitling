@@ -7,25 +7,23 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // Overview lists Needs you and Scored groups with the first row selected.
+        // Overview shows filter pills and the unified list of skills with evals.
         Scenario::new(ScenarioRoute::Evals, "overview", Seed::fixture())?
             .expect(Expectation::Present(Query::heading("Evals")))
+            .expect(Expectation::Present(Query::button("All (4)")))
             .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Group)).named("Needs you"),
+                Query::role(RoleName::Native(gpui::Role::List)).named("Evals"),
             ))
             .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Group)).named("Scored"),
-            ))
-            .expect(Expectation::Present(Query::heading("SQL Review")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Group)).named("Why it couldn't finish"),
+                Query::role(RoleName::Link).named("Code Review, 100 Great, First run"),
             )),
-        // Selecting a tested skill shows its score, stat bar, and All cases tab.
+        // Opening a tested skill drills into its 2-column detail page with score, stat bar,
+        // SKILL.md lint rail, and All cases selected by default when 0 failed.
         Scenario::new(ScenarioRoute::Evals, "tested-skill", Seed::fixture())?
             .act(Act::Click(
-                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Code Review, 100 Great, First run"),
+                Query::role(RoleName::Link).named("Code Review, 100 Great, First run"),
             ))
+            .expect(Expectation::Present(Query::button("Back to Evals")))
             .expect(Expectation::Present(Query::heading("Code Review")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Triggers 3 of 3"),
@@ -40,10 +38,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Security Clean"),
             ))
             .expect(Expectation::Present(Query::button("8/10, See checks")))
-            .act(Act::Click(Query::role(RoleName::Tab).named("All (3)")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group))
-                    .named("reviews a diff, 3 of 3, 44–100%, passed every time"),
+                    .named("reviews a diff, 3/3 trials, 44–100%, passed every time"),
             )),
         // First-time Evals setup shows detected harnesses; drafting enables once a harness is
         // checked.

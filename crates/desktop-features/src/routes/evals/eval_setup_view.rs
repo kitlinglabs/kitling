@@ -351,17 +351,19 @@ impl EvalSetupView {
             .when_some(problem_for(None), |this, message| {
                 this.child(problem_line("eval-setup-problem-harnesses", message, cx))
             });
-        let drafting = self.render_drafting_panel(
-            form,
-            problem_for(Some(ModelSlot::Drafting)),
-            &typed,
-            &view,
-            cx,
-        );
+        let drafting = form.has_ticked_harness().then(|| {
+            self.render_drafting_panel(
+                form,
+                problem_for(Some(ModelSlot::Drafting)),
+                &typed,
+                &view,
+                cx,
+            )
+        });
         v_flex()
             .gap_6()
             .child(harnesses)
-            .child(drafting)
+            .children(drafting)
             .when(self.mode == SetupMode::Gate, |this| {
                 this.child(
                     h_flex().justify_end().child(
@@ -649,32 +651,33 @@ impl Render for EvalSetupView {
             .size_full()
             .overflow_y_scroll()
             .child(
-                v_flex()
-                    .id("eval-setup")
-                    .test_support()
-                    .role(Role::Region)
-                    .aria_label(copy::TITLE)
-                    .w_full()
-                    .max_w(px(SETUP_WIDTH))
-                    .mx_auto()
-                    .px(px(desktop_ui::tokens::PAGE_GUTTER))
-                    .py(px(64.))
-                    .gap_6()
-                    .child(
-                        v_flex()
-                            .gap_2()
-                            .child(
-                                heading("eval-setup-title", copy::TITLE, 1)
-                                    .text_2xl()
-                                    .font_weight(FontWeight::SEMIBOLD),
-                            )
-                            .child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(copy::DESCRIPTION),
-                            ),
-                    )
-                    .child(self.render_body(cx)),
+                v_flex().w_full().items_center().child(
+                    v_flex()
+                        .id("eval-setup")
+                        .test_support()
+                        .role(Role::Region)
+                        .aria_label(copy::TITLE)
+                        .w_full()
+                        .max_w(px(SETUP_WIDTH))
+                        .px(px(desktop_ui::tokens::PAGE_GUTTER))
+                        .py(px(64.))
+                        .gap_6()
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .child(
+                                    heading("eval-setup-title", copy::TITLE, 2)
+                                        .text_2xl()
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(copy::DESCRIPTION),
+                                ),
+                        )
+                        .child(self.render_body(cx)),
+                ),
             )
             .into_any_element()
     }

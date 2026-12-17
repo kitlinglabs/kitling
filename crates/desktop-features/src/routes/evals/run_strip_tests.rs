@@ -214,8 +214,8 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
     assert_eq!(
         strip,
         RunningStrip {
-            announcement: "Standard of frontend-design started.".into(),
-            line: "Standard: 3 of 6 trials".into(),
+            announcement: "Full eval of frontend-design started.".into(),
+            line: "Full eval: 3 of 6 trials".into(),
             paused: false,
             pause_note: None,
             time: Some("about 4 min left".into()),
@@ -257,7 +257,7 @@ fn several_harnesses_count_each_and_name_the_harness_of_each_failure(
             strip.failed.as_deref()
         ),
         (
-            "Standard: 5 of 12 trials",
+            "Full eval: 5 of 12 trials",
             Some("Claude Code 3 of 6, Codex 2 of 6"),
             Some("2 failed")
         )

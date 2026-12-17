@@ -8,13 +8,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::eval_sheet::{
-    AfterSave, CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen, READING,
+    CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen, READING,
     SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN, draft_failed,
     drafting_line, drafting_note, files_line, passes_when_label, prompt_label, read_failed,
-    remove_label, save_failed, save_label, saving_makes, title,
+    remove_label, save_failed, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
-use super::evals_presenters::tests::{case_id, model, resource, revision};
+use super::evals_presenters::tests::{case_id, resource, revision};
 use super::evals_view::EvalsView;
 use crate::actions::ShowEvals;
 use crate::shell::desktop_shell::KitlingDesktop;
@@ -24,7 +24,6 @@ use desktop_ui::rendered_node;
 use domain::eval_drafting::{DraftSource, SkillInvocation};
 use domain::eval_suite::{CaseFixture, EvalSuite, WorkspacePath};
 use domain::eval_suite_reader::{DraftCase, DraftKind, SuiteFile, read_suite, suite_files};
-use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_overview::{EvalOverview, UntestedSkill};
 use gpui::{App, AppContext as _, Entity, Task, VisualTestContext};
 
@@ -110,10 +109,22 @@ fn prompts(sheet: &SheetModel, section: CaseSection) -> Vec<String> {
 #[test]
 fn the_sheet_s_words() {
     assert_eq!(title("frontend-design"), "Eval for frontend-design");
-    assert_eq!(save_label(13), "Save 13 cases");
-    assert_eq!(save_label(1), "Save 1 case");
-    assert_eq!(save_label(0), "Save");
-    assert_eq!(saving_makes(3), "Saving creates v3");
+    assert_eq!(saving_makes(3), "Creates v3");
+    assert_eq!(
+        CaseSection::ALL.map(|section| section.tab_label(2)),
+        ["Should load (2)", "Shouldn't load (2)", "Tasks (2)"]
+    );
+    let auth = SheetProblem::Draft(
+        "Codex failed (exit code 1): 2026-12-17T08:37:00Z ERROR codex_login::auth::manager: Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again.\nHTTP error: 401 Unauthorized"
+            .to_owned(),
+    );
+    assert!(auth.is_auth_failure());
+    let (summary, details) = auth.summary_and_details();
+    assert_eq!(
+        summary,
+        "Codex needs you to sign in again before it can draft cases."
+    );
+    assert!(details.is_some());
     assert_eq!(
         CaseSection::ALL.map(|section| remove_label(section, 1)),
         [
@@ -353,13 +364,7 @@ fn save_is_disabled_at_zero_cases_and_while_saving() {
         .cases
         .set_prompt(CaseSection::Should, 0, "Review this");
     assert!(sheet.can_save());
-    assert_eq!(
-        sheet.primary_save(),
-        AfterSave::RunQuickCheck,
-        "a first eval's sheet leads with Save and run quick check"
-    );
-    sheet.saving(AfterSave::RunQuickCheck);
-    assert_eq!(sheet.after_save, AfterSave::RunQuickCheck);
+    sheet.saving();
     assert!(!sheet.can_save());
     sheet.save_failed(save_failed("the head moved"));
     assert_eq!(
@@ -666,34 +671,20 @@ fn source() -> SheetSource {
 }
 
 #[gpui::test]
-fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
+fn the_sheet_drafts_from_skill_md_into_tabbed_sections(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
     let asked = install_drafter(Some(Ok(drafted())), cx);
     let (_, sheet) = open_sheet(&shell, source(), cx);
     assert_eq!(*asked.borrow(), [draft_source()]);
     assert_eq!(sheet.read_with(cx, |sheet, _| sheet.model.save_count()), 4);
     assert_eq!(
-        CaseSection::ALL.map(|section| sheet_node(
-            cx,
-            format!("eval-sheet-section-{}", section.index())
-        )
-        .label()
-        .map(str::to_owned)),
-        [
-            Some("Should load the skill, 2".to_owned()),
-            Some("Shouldn't load it, 1".to_owned()),
-            Some("Tasks, 1".to_owned()),
-        ],
-        "every section shows at once"
+        sheet_node(cx, "eval-sheet-section-0").label(),
+        Some("Should load the skill, 2"),
+        "starts on the first non-empty section"
     );
     assert_eq!(
         sheet_node(cx, "eval-sheet-remove-0-1").label(),
         Some(remove_label(CaseSection::Should, 1).as_str())
-    );
-    assert_eq!(
-        sheet_node(cx, "eval-sheet-files-0").label(),
-        Some("notes.md"),
-        "a task shows the files it starts from"
     );
     crate::test_harness::click("eval-sheet-remove-0-0", cx);
     settle(cx);
@@ -702,6 +693,19 @@ fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
             .model
             .section_label(CaseSection::Should)),
         "Should load the skill, 1"
+    );
+    sheet.update(cx, |sheet, cx| {
+        sheet.set_active_section(CaseSection::Tasks, cx);
+    });
+    settle(cx);
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-section-2").label(),
+        Some("Tasks, 1")
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-files-0").label(),
+        Some("notes.md"),
+        "a task shows the files it starts from"
     );
 }
 
@@ -815,7 +819,7 @@ fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
         cx,
     );
     let (view, sheet) = open_sheet(&shell, source(), cx);
-    sheet.update(cx, |sheet, cx| sheet.save(AfterSave::Close, cx));
+    sheet.update(cx, super::eval_sheet_view::EvalSheet::save);
     settle(cx);
     assert_eq!(
         sheet_node(cx, "eval-sheet-passes-when-empty-0").label(),
@@ -834,7 +838,7 @@ fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppC
     let (shell, cx) = root_shell_window(cx);
     install_drafter(Some(Ok(drafted())), cx);
     let (view, sheet) = open_sheet(&shell, source(), cx);
-    sheet.update(cx, |sheet, cx| sheet.save(AfterSave::Close, cx));
+    sheet.update(cx, super::eval_sheet_view::EvalSheet::save);
     settle(cx);
     let (problem, count) = sheet.read_with(cx, |sheet, _| {
         (
@@ -853,206 +857,4 @@ fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppC
         view.read_with(cx, |view, _| view.sheet().is_some()),
         "still open"
     );
-}
-
-fn eval_setup(
-    models: &[(domain::harness::HarnessId, &str)],
-) -> runtime::preferences::eval_setup::EvalSetup {
-    use runtime::preferences::eval_setup::EvalSetup;
-    EvalSetup::new(
-        models
-            .iter()
-            .map(|(harness, name)| (*harness, model(name)))
-            .collect(),
-        model("haiku"),
-    )
-    .unwrap_or_else(|error| panic!("{error}"))
-}
-
-struct HoldingRecorder(Rc<RefCell<Vec<engine::eval_checks::EvalRunStart>>>);
-
-impl desktop_app::eval_runs::EvalLibrary for HoldingRecorder {
-    fn read_overview(
-        &self,
-        _: &App,
-    ) -> Task<Result<EvalOverview, desktop_app::supervisor::SupervisorRequestError>> {
-        Task::ready(Err(
-            desktop_app::supervisor::SupervisorRequestError::Failed("no overview".to_owned()),
-        ))
-    }
-
-    fn start_run(
-        &self,
-        start: engine::eval_checks::EvalRunStart,
-        _: runtime::preferences::eval_setup::EvalSetup,
-        _: runtime::evals::waits::RunBudget,
-        cx: &App,
-    ) -> Task<Result<desktop_app::supervisor::evals::StartedEvalRun, runtime::evals::EvalRunFailure>>
-    {
-        self.0.borrow_mut().push(start);
-        cx.background_executor().spawn(std::future::pending())
-    }
-
-    fn cancel_run(&self, _: &domain::eval_run::EvalRunId) -> bool {
-        false
-    }
-
-    fn submit(
-        &self,
-        _: engine::mutations::LibraryMutation,
-    ) -> Option<async_channel::Receiver<runtime::outcomes::LibraryMutationUpdate>> {
-        None
-    }
-
-    fn watch_changes(&self) -> Option<async_channel::Receiver<()>> {
-        None
-    }
-
-    fn running_run(&self) -> Option<runtime::scheduling::eval_lane::RunningRun> {
-        None
-    }
-
-    fn watch_lane(&self) -> Option<async_channel::Receiver<()>> {
-        None
-    }
-}
-
-type QuickCheckSaved = (
-    ResourceId,
-    Entity<desktop_app::eval_runs::EvalRuns>,
-    Vec<engine::eval_checks::EvalRunStart>,
-    Option<(RevisionId, u32)>,
-);
-
-fn save_and_run_quick_check(
-    another: Option<&str>,
-    cx: &mut gpui::TestAppContext,
-) -> QuickCheckSaved {
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
-    use domain::harness::HarnessId;
-    use gpui::AppContext as _;
-
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    let skill = library
-        .create_described_skill(
-            "code-review",
-            "Reviews a diff for bugs before it is merged.",
-            "# Code review\n",
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-    let (shell, cx) = open_library(cx, &library);
-    install_drafter(Some(Ok(drafted())), cx);
-    cx.update(|_, cx| {
-        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
-            vec![(HarnessId::ClaudeCode, "2.1.330")],
-            cx,
-        );
-        drop(desktop_app::preference_writer::set_eval_setup_with(
-            eval_setup(&[(HarnessId::ClaudeCode, "sonnet")]),
-            cx,
-            |_| Ok(()),
-        ));
-    });
-    shell.update_in(cx, |shell, window, cx| {
-        shell.show_evals(&ShowEvals, window, cx);
-    });
-    settle_library(cx);
-    let view = shell.read_with(cx, |shell, _| {
-        shell
-            .evals_view
-            .clone()
-            .unwrap_or_else(|| panic!("visiting Evals builds its view"))
-    });
-    let started = Rc::new(RefCell::new(Vec::new()));
-    let recorder: Rc<dyn desktop_app::eval_runs::EvalLibrary> =
-        Rc::new(HoldingRecorder(Rc::clone(&started)));
-    let runs = view.update(cx, |view, cx| {
-        let runs = cx.new(|cx| desktop_app::eval_runs::EvalRuns::new(recorder, cx));
-        if let Some(another) = another {
-            runs.update(cx, |runs, cx| {
-                runs.show_run(
-                    resource(another),
-                    domain::eval_run::EvalRunId::try_new("run-1")
-                        .unwrap_or_else(|error| panic!("{error:?}")),
-                    desktop_app::eval_runs::LiveRun::new(
-                        engine::eval_run::RunDepth::QuickCheck,
-                        engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
-                        engine::eval_estimate::TrialStats::default(),
-                    ),
-                    domain::eval_run::EvalTrigger::Manual,
-                    cx,
-                );
-            });
-        }
-        view.follow_runs(runs.clone(), cx);
-        view.refresh(cx);
-        runs
-    });
-    settle_library(cx);
-    view.update_in(cx, |view, window, cx| view.open_sheet(&skill, window, cx));
-    settle_library(cx);
-    let sheet = view.read_with(cx, |view, _| {
-        view.sheet()
-            .cloned()
-            .unwrap_or_else(|| panic!("the sheet opened"))
-    });
-    assert!(
-        sheet.read_with(cx, |sheet, _| sheet.model.can_save()),
-        "the drafted cases can be saved"
-    );
-    sheet.update(cx, |sheet, cx| sheet.save(AfterSave::RunQuickCheck, cx));
-    settle_library(cx);
-    assert!(
-        view.read_with(cx, |view, _| view.sheet().is_none()),
-        "the save landed and the sheet closed"
-    );
-    let head = view.read_with(cx, |view, _| {
-        view.card(&skill).and_then(|card| card.head.clone())
-    });
-    let started = started.borrow().clone();
-    (skill, runs, started, head)
-}
-
-#[gpui::test]
-fn save_and_run_quick_check_starts_the_saved_version(cx: &mut gpui::TestAppContext) {
-    let (skill, runs, started, head) = save_and_run_quick_check(None, cx);
-    let (revision, version) = head.unwrap_or_else(|| panic!("the page shows the saved eval"));
-    assert_eq!(version, 2, "the eval saved as the skill's v2");
-    assert_eq!(started.len(), 1, "one run starts: {started:?}");
-    assert_eq!(
-        (
-            &started[0].resource_id,
-            &started[0].head,
-            started[0].depth,
-            started[0].baseline.as_ref()
-        ),
-        (
-            &skill,
-            &revision,
-            engine::eval_run::RunDepth::QuickCheck,
-            None
-        )
-    );
-    assert_eq!(
-        cx.update(|cx| runs.read(cx).current().map(|run| run.resource_id.clone())),
-        Some(skill)
-    );
-}
-
-#[gpui::test]
-fn save_and_run_quick_check_queues_while_another_run_goes(cx: &mut gpui::TestAppContext) {
-    let (skill, runs, started, _) = save_and_run_quick_check(Some("api-design"), cx);
-    assert_eq!(started.len(), 1, "its start was asked for: {started:?}");
-    assert_eq!(started[0].resource_id, skill);
-    let (current, queued) = cx.update(|cx| {
-        let runs = runs.read(cx);
-        (
-            runs.current().map(|run| run.resource_id.clone()),
-            runs.queued()
-                .map(|run| run.resource_id.clone())
-                .collect::<Vec<_>>(),
-        )
-    });
-    assert_eq!(current, Some(resource("api-design")));
-    assert_eq!(queued, [skill]);
 }

@@ -15,18 +15,22 @@ use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use domain::harness::HarnessId;
 use runtime::harness_catalog::display_name;
 
-pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
+pub(super) const DRAFTED: &str = "Drafted from SKILL.md.";
 /// Why the sheet opens on an empty case rather than drafting: nothing can draft here.
 pub(super) const NO_DRAFTER: &str =
     "None of your enabled harnesses can draft cases yet. Write your own below.";
 pub(super) const READING: &str = "Reading the skill";
 pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
+pub(super) const DRAFT_KEEPS_RUNNING: &str = "Drafted cases will still be added when ready.";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
 pub(super) use crate::presenters::{CANCEL, TRY_AGAIN};
+pub(super) const SAVE: &str = "Save";
 pub(super) const SAVING: &str = "Saving";
-pub(super) const SAVE_AND_RUN_QUICK_CHECK: &str = "Save and run quick check";
+pub(super) const SHOW_DETAILS: &str = "Show details";
+pub(super) const HIDE_DETAILS: &str = "Hide details";
 pub(super) const ADD_CASE: &str = "Add a case";
 pub(super) const ADD_TASK: &str = "Add a task";
+pub(super) const PROMPT: &str = "Prompt";
 pub(super) const PASSES_WHEN: &str = "Passes when";
 pub(super) const FILES: &str = "Files";
 pub(super) const PASSES_WHEN_EMPTY: &str = "Say what a good result does.";
@@ -91,15 +95,11 @@ fn sentence(reason: &str) -> &str {
 }
 
 pub(super) fn saving_makes(next_version: u32) -> String {
-    format!("Saving creates v{next_version}")
+    format!("Creates v{next_version}")
 }
 
-pub(super) fn save_label(count: usize) -> String {
-    match count {
-        0 => "Save".to_owned(),
-        1 => "Save 1 case".to_owned(),
-        count => format!("Save {count} cases"),
-    }
+pub(super) fn task_heading(position: usize) -> String {
+    format!("Task {}", position + 1)
 }
 
 pub(super) fn remove_label(section: CaseSection, position: usize) -> String {
@@ -173,6 +173,14 @@ impl CaseSection {
 
     pub(super) fn label(self, count: usize) -> String {
         format!("{}, {count}", self.name())
+    }
+
+    pub(super) fn tab_label(self, count: usize) -> String {
+        match self {
+            Self::Should => format!("Should load ({count})"),
+            Self::ShouldNot => format!("Shouldn't load ({count})"),
+            Self::Tasks => format!("Tasks ({count})"),
+        }
     }
 
     pub(super) const fn add_label(self) -> &'static str {
@@ -415,13 +423,6 @@ pub(super) enum SheetPhase {
     Saving,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum AfterSave {
-    #[default]
-    Close,
-    RunQuickCheck,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SheetProblem {
     Read(String),
@@ -436,6 +437,48 @@ impl SheetProblem {
             Self::Draft(reason) => draft_failed(reason),
             Self::Save(message) => message.clone(),
         }
+    }
+
+    pub(super) fn is_auth_failure(&self) -> bool {
+        let lower = self.message().to_ascii_lowercase();
+        lower.contains("401 unauthorized")
+            || lower.contains("failed to refresh token")
+            || lower.contains("log out and sign in again")
+            || lower.contains("sign in again")
+            || lower.contains("not authenticated")
+    }
+
+    /// Returns a concise, human-readable summary plus optional raw details when the error
+    /// carries multi-line or verbose CLI output.
+    pub(super) fn summary_and_details(&self) -> (String, Option<String>) {
+        let full = self.message();
+        if matches!(self, Self::Draft(_)) && self.is_auth_failure() {
+            let lower = full.to_ascii_lowercase();
+            let harness = if lower.contains("codex") {
+                "Codex"
+            } else if lower.contains("claude") {
+                "Claude Code"
+            } else {
+                "Your drafter"
+            };
+            let summary =
+                format!("{harness} needs you to sign in again before it can draft cases.");
+            return (summary, Some(full));
+        }
+        if full.contains('\n') || full.len() > 160 {
+            let first_line = full.lines().next().unwrap_or(&full).trim();
+            let summary = if first_line.len() > 160 {
+                let mut end = 157;
+                while !first_line.is_char_boundary(end) {
+                    end -= 1;
+                }
+                format!("{}…", first_line[..end].trim_end())
+            } else {
+                first_line.to_owned()
+            };
+            return (summary, Some(full));
+        }
+        (full, None)
     }
 
     pub(super) const fn retries(&self) -> bool {
@@ -462,7 +505,6 @@ pub(super) struct SheetModel {
     saved: Option<SheetCases>,
     pub(super) draft_state: DraftState,
     pub(super) passes_when_checked: bool,
-    pub(super) after_save: AfterSave,
 }
 
 impl SheetModel {
@@ -476,7 +518,6 @@ impl SheetModel {
             saved: None,
             draft_state: DraftState::Idle,
             passes_when_checked: false,
-            after_save: AfterSave::default(),
         }
     }
 
@@ -552,18 +593,9 @@ impl SheetModel {
         self.passes_when_checked && case.lacks_passes_when()
     }
 
-    pub(super) fn saving(&mut self, after: AfterSave) {
+    pub(super) fn saving(&mut self) {
         self.problem = None;
         self.phase = SheetPhase::Saving;
-        self.after_save = after;
-    }
-
-    pub(super) const fn primary_save(&self) -> AfterSave {
-        if self.saved.is_none() {
-            AfterSave::RunQuickCheck
-        } else {
-            AfterSave::Close
-        }
     }
 
     pub(super) fn save_failed(&mut self, message: String) {

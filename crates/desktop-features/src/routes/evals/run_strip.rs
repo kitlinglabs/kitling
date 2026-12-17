@@ -346,8 +346,8 @@ pub(crate) fn sidebar_run(run: &EvalRun, now_ms: i64, zone: chrono::FixedOffset)
 
 const fn depth_label(depth: RunDepth) -> &'static str {
     match depth {
-        RunDepth::QuickCheck => "Quick check",
-        RunDepth::Standard => "Standard",
+        RunDepth::QuickCheck => "Quick run",
+        RunDepth::Standard => "Full eval",
         // Finish run runs exactly the trials a stopped run is missing.
         RunDepth::Trials(_) => "Finishing the run",
     }

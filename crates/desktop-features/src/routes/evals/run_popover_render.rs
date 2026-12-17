@@ -82,7 +82,7 @@ impl EvalsView {
             .gap_2()
             .items_center()
             .flex_wrap()
-            .child(text_line("evals-stale-line", stale.0.clone()))
+            .child(muted_line("evals-stale-line", stale.0.clone(), cx))
             .child(
                 app_button("evals-stale-run-again", ButtonRole::Neutral)
                     .label(stale.1.clone())

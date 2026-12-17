@@ -95,8 +95,8 @@ impl Depth {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::QuickCheck => "Quick check (1 per case)",
-            Self::Standard => "Standard (2 to 3 per case)",
+            Self::QuickCheck => "Quick run (1 per case)",
+            Self::Standard => "Full eval (2 to 3 per case)",
         }
     }
 }
@@ -165,14 +165,6 @@ impl RunChoices {
     pub(super) fn standard(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
         Self {
             depth: Depth::Standard,
-            ..Self::opening(card, offered)
-        }
-    }
-
-    #[must_use]
-    pub(super) fn quick_check(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
-        Self {
-            depth: Depth::QuickCheck,
             ..Self::opening(card, offered)
         }
     }
@@ -765,78 +757,48 @@ pub(super) fn stale(
     setup: &RunSetup,
     stats: &TrialStats,
 ) -> Option<(SharedString, SharedString)> {
-    if card.stale.is_empty() {
+    // Only surface stale notices when the model changed on a scored run, where baseline
+    // comparisons and trial reuse are affected.
+    card.summary.scored?;
+    let model_changes: Vec<_> = card
+        .stale
+        .iter()
+        .filter(|stale| stale.ran.model != stale.now.model)
+        .collect();
+    if model_changes.is_empty() {
         return None;
     }
-    let line = card
-        .stale
+    let multi = model_changes.len() > 1;
+    let line = model_changes
         .iter()
         .map(|stale| {
             let name = display_name(stale.harness);
-            let (ran, now) = (&stale.ran, &stale.now);
-            let model = |model: Option<&str>| {
-                model.map_or_else(
-                    || "its own model".to_owned(),
-                    |model| setup.catalogs.name(stale.harness, model).to_owned(),
-                )
-            };
-            let effort = |effort: Option<&EvalEffort>| {
-                effort.map_or_else(
-                    || "the default effort".to_owned(),
-                    |effort| format!("{} effort", effort.label()),
-                )
-            };
-            if ran.harness_version != now.harness_version {
-                format!(
-                    "Ran on {name} {}, now {}.",
-                    ran.harness_version, now.harness_version
-                )
-            } else if ran.model != now.model {
-                format!(
-                    "Ran on {name} with {}, now {}.",
-                    with_effort(&model(ran.model.as_deref()), ran.effort.as_ref()),
-                    with_effort(&model(now.model.as_deref()), now.effort.as_ref())
-                )
+            let now = &stale.now;
+            let model = now.model.as_deref().map_or_else(
+                || "default model".to_owned(),
+                |model| setup.catalogs.name(stale.harness, model).to_owned(),
+            );
+            let target = with_effort(&model, now.effort.as_ref());
+            if multi {
+                format!("{name} model changed to {target}.")
             } else {
-                format!(
-                    "Ran on {name} with {} at {}, now at {}.",
-                    model(ran.model.as_deref()),
-                    effort(ran.effort.as_ref()),
-                    effort(now.effort.as_ref())
-                )
+                format!("Model changed to {target}.")
             }
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let start = RunChoices::opening(card, offered).start(card)?;
-    let planned = plan(card, start, setup, stats);
-    let action = format!(
-        "Run again ({})",
-        about_duration(
-            planned.estimate.duration.low,
-            planned.estimate.duration.high
-        )
-    );
-    Some((line.into(), action.into()))
+    let _ = RunChoices::opening(card, offered).start(card)?;
+    let _ = (setup, stats);
+    Some((line.into(), "Run again".into()))
 }
 
 #[must_use]
 pub(super) fn run_standard(
     card: &EvalSkillCard,
     offered: &[HarnessId],
-    setup: &RunSetup,
-    stats: &TrialStats,
+    _setup: &RunSetup,
+    _stats: &TrialStats,
 ) -> Option<SharedString> {
-    let start = RunChoices::standard(card, offered).start(card)?;
-    let planned = plan(card, start, setup, stats);
-    Some(
-        format!(
-            "Run standard ({})",
-            about_duration(
-                planned.estimate.duration.low,
-                planned.estimate.duration.high
-            )
-        )
-        .into(),
-    )
+    let _ = RunChoices::standard(card, offered).start(card)?;
+    Some("Run full eval".into())
 }

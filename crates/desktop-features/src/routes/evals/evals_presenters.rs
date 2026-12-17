@@ -32,7 +32,7 @@ use engine::eval_summary::{Comparison, Rating, SummaryStatus};
 use gpui::SharedString;
 use runtime::evals::{EvalRunFailure, EvalRunFailureKind, EvalRunFinished, SkippedHarness};
 
-use super::model_picker::{ModelCatalogs, with_effort};
+use super::model_picker::ModelCatalogs;
 use super::run_popover::{self, RunSetup, model_refused};
 use super::run_strip::{self, RunningStrip};
 use runtime::harness_catalog::display_name;
@@ -43,6 +43,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub(super) const PAGE_TITLE: &str = "Evals";
+pub(super) const BACK_TO_EVALS: &str = "Back to Evals";
 pub(super) const EMPTY_TITLE: &str = "No skills have evals yet";
 pub(super) const EMPTY_DESCRIPTION: &str =
     "Add a skill to your Library, then Kitling drafts an eval for it here.";
@@ -82,8 +83,8 @@ pub(super) const NO_BASELINE_TRY: &str = "No trial this far.";
 pub(super) const NO_STEPS: &str = "No steps were recorded for this trial.";
 pub(super) const HOW_SCORE_WORKS_TITLE: &str = "How the score works";
 pub(super) const DETAILS: &str = "Details";
-pub(super) const LIST_LABEL: &str = "Skills with evals";
 pub(super) const RUNNING: &str = "Running";
+
 pub(super) const STARTING: &str = "Starting";
 pub(super) const STOPPING: &str = "Stopping the run";
 pub(super) const BY_HARNESS: &str = "By harness";
@@ -91,16 +92,23 @@ pub(super) const COMPARE_WITH: &str = "Compare with";
 pub(super) const MORE: &str = "More";
 pub(super) const LESS: &str = "Less";
 pub(super) const NO_CASE_FAILED: &str = "Every case passed.";
+pub(super) const NO_FAILURES_SO_FAR: &str = "No failures so far.";
 pub(super) const CASES: &str = "Cases";
+
+pub(super) fn passed_tab(count: usize) -> String {
+    format!("Passed ({count})")
+}
 
 pub(super) fn failed_tab(count: usize) -> String {
     format!("Failed ({count})")
 }
-
-pub(super) fn all_tab(count: usize) -> String {
-    format!("All ({count})")
-}
 pub(super) const QUALITY_CHECKS_TO_FIX: &str = "Quality checks to fix";
+pub(super) const STATIC_CHECKS: &str = "SKILL.md lint";
+pub(super) const OVERVIEW_COL_SKILL: &str = "Skill";
+pub(super) const OVERVIEW_COL_STATUS: &str = "Status";
+pub(super) const OVERVIEW_COL_RESULT: &str = "Result";
+pub(super) const OVERVIEW_COL_LAST_RUN: &str = "Last run";
+pub(super) const FILTER_EMPTY: &str = "No skills match this filter.";
 pub(super) const QUALITY: &str = "Quality";
 pub(super) const TRIGGERS: &str = "Triggers";
 pub(super) const TASK: &str = "Task";
@@ -320,22 +328,10 @@ impl EvalGroup {
             Self::Running => "Running",
             Self::NeedsYou => "Needs you",
             Self::Stopped => "Stopped",
-            Self::QuickChecks => "Quick checks",
+            Self::QuickChecks => "Quick runs",
             Self::Tested => "Scored",
             Self::NotScored => "Not scored",
             Self::NotTested => "Not run yet",
-        }
-    }
-
-    pub(super) const fn id(self) -> &'static str {
-        match self {
-            Self::Running => "evals-group-running",
-            Self::NeedsYou => "evals-group-needs-you",
-            Self::Stopped => "evals-group-stopped",
-            Self::QuickChecks => "evals-group-quick-checks",
-            Self::Tested => "evals-group-tested",
-            Self::NotScored => "evals-group-not-scored",
-            Self::NotTested => "evals-group-not-tested",
         }
     }
 }
@@ -417,20 +413,26 @@ fn quick_check_counts(card: &EvalSkillCard) -> String {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct QuickCheck {
     pub(super) label: SharedString,
-    /// "One trial per case, so this can change."
-    pub(super) note: SharedString,
     pub(super) run_standard: Option<SharedString>,
 }
 
-pub(super) const QUICK_CHECK_NOTE: &str = "One trial per case, so this can change.";
+fn quick_check_headline(card: &EvalSkillCard) -> String {
+    let (passes, tries) = kind_counts(card)
+        .into_iter()
+        .flatten()
+        .fold((0u32, 0u32), |acc, (p, t)| (acc.0 + p, acc.1 + t));
+    if tries == 0 {
+        return "Quick run finished.".to_owned();
+    }
+    format!("{passes} of {tries} passed.")
+}
 
 fn quick_check(card: &EvalSkillCard, setup: &RunSetup, stats: &TrialStats) -> Option<QuickCheck> {
     if !is_quick_check(card) {
         return None;
     }
     Some(QuickCheck {
-        label: "Quick check".into(),
-        note: QUICK_CHECK_NOTE.into(),
+        label: "Quick run".into(),
         run_standard: run_popover::run_standard(card, &setup.harnesses(), setup, stats),
     })
 }
@@ -481,6 +483,7 @@ pub(super) fn status(card: &EvalSkillCard) -> String {
 }
 
 /// A row's status line: the band word first, so a tile's color never says it alone.
+#[cfg(test)]
 pub(super) fn row_status(card: &EvalSkillCard) -> String {
     // No band while a stopped run has no score yet.
     let rating = card
@@ -586,7 +589,7 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
         return "Kitling can't read this skill's eval.".to_owned();
     }
     if is_quick_check(card) {
-        return format!("{}.", quick_check_counts(card));
+        return quick_check_headline(card);
     }
     // The run strip below says how far it got and offers to finish it.
     if stopped_run(card).is_some() {
@@ -700,51 +703,53 @@ fn verdict_in_headline(card: &EvalSkillCard) -> bool {
         && !card.summary.uplift.is_some_and(Uplift::makes_worse)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunEnvItem {
+    pub(super) harness: HarnessId,
+    pub(super) model: SharedString,
+    pub(super) effort: Option<SharedString>,
+    pub(super) label: SharedString,
+}
+
+pub(super) fn run_env(card: &EvalSkillCard, catalogs: &ModelCatalogs) -> Vec<RunEnvItem> {
+    if (card.summary.scored.is_none() && !is_quick_check(card)) || stopped_run(card).is_some() {
+        return Vec::new();
+    }
+    card.ran_on
+        .iter()
+        .map(|ran| {
+            let name = catalogs.name(ran.harness, &ran.model);
+            let effort = ran.effort.as_ref().map(|effort| effort.label().to_owned());
+            let label = effort.as_deref().map_or_else(
+                || format!("{}, {name}", display_name(ran.harness)),
+                |effort| format!("{}, {name}, {effort}", display_name(ran.harness)),
+            );
+            RunEnvItem {
+                harness: ran.harness,
+                model: name.to_owned().into(),
+                effort: effort.map(Into::into),
+                label: label.into(),
+            }
+        })
+        .collect()
+}
+
 pub(super) fn result_label(card: &EvalSkillCard, catalogs: &ModelCatalogs) -> Option<String> {
     if (card.summary.scored.is_none() && !is_quick_check(card)) || stopped_run(card).is_some() {
         return None;
     }
-    let model = |ran: &engine::eval_overview::EvalRanOn| {
-        with_effort(catalogs.name(ran.harness, &ran.model), ran.effort.as_ref())
-    };
-    let version = card.head.as_ref().map(|(_, number)| format!("v{number}"));
     if card.summary.comparison == Comparison::NotComparable(NotComparable::OtherModel)
-        && let Some((ran, before)) = card.ran_on.iter().find_map(|ran| {
+        && let Some((_ran, before)) = card.ran_on.iter().find_map(|ran| {
             card.previous_ran_on
                 .iter()
                 .find(|before| before.harness == ran.harness && before.model != ran.model)
                 .map(|before| (ran, before))
         })
     {
-        let mut label = format!("On {}", model(ran));
-        if let Some(version) = &version {
-            let _ = write!(label, " in {version}");
-        }
-        let _ = write!(
-            label,
-            ", not compared with {} runs",
-            catalogs.name(before.harness, &before.model)
-        );
-        return Some(label);
+        let before_name = catalogs.name(before.harness, &before.model);
+        return Some(format!("Not compared with {before_name} runs"));
     }
-    let harnesses = card
-        .ran_on
-        .iter()
-        .map(|ran| {
-            let name = catalogs.name(ran.harness, &ran.model);
-            ran.effort.as_ref().map_or_else(
-                || format!("{} ({name})", display_name(ran.harness)),
-                |effort| format!("{} ({name}, {})", display_name(ran.harness), effort.label()),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    match (version, harnesses.is_empty()) {
-        (Some(version), false) => Some(format!("{version} on {harnesses}")),
-        (Some(version), true) => Some(version),
-        (None, false) => Some(harnesses),
-        (None, true) => None,
-    }
+    None
 }
 
 pub(super) fn score_from(card: &EvalSkillCard) -> Option<&'static str> {
@@ -924,15 +929,42 @@ pub(super) fn test_rows(card: &EvalSkillCard) -> Vec<TestRow> {
             if let Some(undecided) = judge_undecided(case.indicators.judge_undecided) {
                 let _ = write!(detail, ", {undecided}");
             }
-            let mut summary = change
-                .as_ref()
-                .map_or_else(|| result.clone(), |change| format!("{result} ({change})"));
-            // Shown beside the task, never deciding it.
-            if let Some(loaded) = task.then(|| loaded_in(case.indicators)).flatten() {
-                let _ = write!(summary, ", {loaded}");
+            let single_trial = case.counts.tries() == 1;
+            let mut summary = if single_trial && change.is_none() {
+                String::new()
+            } else {
+                change
+                    .as_ref()
+                    .map_or_else(|| result.clone(), |change| format!("{result} ({change})"))
+            };
+            // Shown beside the task, never deciding it. On a single trial, omit "loaded in 1 of 1"
+            // when it loaded normally and only flag when the skill wasn't loaded.
+            if task {
+                if single_trial {
+                    if case.indicators.graded > 0 && case.indicators.loaded == 0 {
+                        if !summary.is_empty() {
+                            summary.push_str(", ");
+                        }
+                        summary.push_str("not loaded");
+                    }
+                } else if let Some(loaded) = loaded_in(case.indicators) {
+                    if !summary.is_empty() {
+                        summary.push_str(", ");
+                    }
+                    summary.push_str(&loaded);
+                }
             }
+            let spoken_summary = if summary.is_empty() {
+                if case.counts.passed_every_time() {
+                    "passed".to_owned()
+                } else {
+                    "failed".to_owned()
+                }
+            } else {
+                summary.clone()
+            };
             TestRow {
-                label: format!("{name}, {summary}, {detail}"),
+                label: format!("{name}, {spoken_summary}, {detail}"),
                 tag: case_tag(card, &case.case_id),
                 try_index: card.tries.iter().position(|tries| {
                     tries.case_id == case.case_id
@@ -954,8 +986,10 @@ pub(super) fn test_rows(card: &EvalSkillCard) -> Vec<TestRow> {
 fn result_words(counts: CaseCounts) -> String {
     if counts.tries() == 0 {
         "didn't finish".to_owned()
-    } else {
+    } else if counts.tries() == 1 {
         format!("{} of {}", counts.passes(), counts.tries())
+    } else {
+        format!("{}/{} trials", counts.passes(), counts.tries())
     }
 }
 
@@ -968,32 +1002,6 @@ const fn change_word(change: CaseChange) -> Option<&'static str> {
         CaseChange::NotEnoughData => Some("not enough data"),
         CaseChange::NoBaseline => None,
     }
-}
-
-pub(super) fn ran_on(
-    card: &EvalSkillCard,
-    now_ms: i64,
-    catalogs: &ModelCatalogs,
-) -> Option<String> {
-    let ran_at = card.ran_at_ms?;
-    let age = ago(ran_at, now_ms, AgoStyle::Words);
-    if result_label(card, catalogs).is_some() {
-        return Some(format!("Ran {age}."));
-    }
-    let harnesses = card
-        .ran_on
-        .iter()
-        .map(|ran| {
-            format!(
-                "{} {} with {}",
-                display_name(ran.harness),
-                ran.version,
-                with_effort(catalogs.name(ran.harness, &ran.model), ran.effort.as_ref())
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(format!("Ran on {harnesses}, {age}."))
 }
 
 /// One line of the inspector's footer, read as one label (`text`) and drawn as `parts` that wrap
@@ -1583,7 +1591,7 @@ pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
         });
         return (
             format!("{}: {counts}", card.name),
-            format!("Quick check{on}.{took}"),
+            format!("Quick run{on}.{took}"),
         );
     }
     let title = match score_tile(card) {
@@ -1698,10 +1706,6 @@ pub(super) fn change_failed(error: LibraryMutationSubmissionError) -> String {
         "Kitling couldn't make that change. {}",
         crate::presenters::submission_error_message(error)
     )
-}
-
-pub(super) fn saved_notice(version: u32) -> String {
-    format!("Saved v{version}.")
 }
 
 pub(super) fn check_failed(error: &str) -> String {
@@ -1950,11 +1954,68 @@ fn score_tile_model(card: &EvalSkillCard) -> Option<ScoreTile> {
     })
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum OverviewFilter {
+    #[default]
+    All,
+    NeedsAttention,
+    Passed,
+    NotRun,
+}
+
+impl OverviewFilter {
+    pub(super) const ALL: [Self; 4] = [Self::All, Self::NeedsAttention, Self::Passed, Self::NotRun];
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::NeedsAttention => "Needs attention",
+            Self::Passed => "Passed",
+            Self::NotRun => "Not run",
+        }
+    }
+
+    pub(super) const fn id(self) -> &'static str {
+        match self {
+            Self::All => "evals-filter-all",
+            Self::NeedsAttention => "evals-filter-needs-attention",
+            Self::Passed => "evals-filter-passed",
+            Self::NotRun => "evals-filter-not-run",
+        }
+    }
+
+    pub(super) const fn matches(self, row: &EvalRow) -> bool {
+        match self {
+            Self::All => true,
+            Self::NeedsAttention => {
+                matches!(
+                    row.group,
+                    EvalGroup::NeedsYou | EvalGroup::Stopped | EvalGroup::NotScored
+                ) || matches!(
+                    row.kind,
+                    StatusKind::Worse | StatusKind::Problem | StatusKind::Danger
+                )
+            }
+            Self::Passed => {
+                matches!(row.group, EvalGroup::Tested | EvalGroup::QuickChecks)
+                    && !matches!(
+                        row.kind,
+                        StatusKind::Worse | StatusKind::Problem | StatusKind::Danger
+                    )
+            }
+            Self::NotRun => matches!(row.group, EvalGroup::NotTested),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct EvalRow {
     pub(super) resource_id: ResourceId,
     pub(super) name: SharedString,
+    pub(super) group: EvalGroup,
     pub(super) status: SharedString,
+    pub(super) result: SharedString,
+    pub(super) last_run: SharedString,
     pub(super) kind: StatusKind,
     pub(super) label: SharedString,
     pub(super) tile: Option<ScoreTile>,
@@ -2193,6 +2254,10 @@ pub(super) struct Inspector {
     pub(super) checks: Checks,
     pub(super) auto: Option<&'static str>,
     pub(super) took: Option<SharedString>,
+    pub(super) version: Option<SharedString>,
+    pub(super) ran_at: Option<SharedString>,
+    pub(super) duration: Option<SharedString>,
+    pub(super) tokens: Option<SharedString>,
     pub(super) stale: Option<(SharedString, SharedString)>,
     pub(super) stopped: Option<StoppedStrip>,
     /// The run strip while the person's run of it goes; `None` otherwise (an agent's run shows
@@ -2201,6 +2266,7 @@ pub(super) struct Inspector {
     pub(super) last_result: Option<SharedString>,
     pub(super) queued: Option<QueuedLine>,
     pub(super) quick: Option<QuickCheck>,
+    pub(super) run_env: Vec<RunEnvItem>,
     pub(super) result_label: Option<SharedString>,
     pub(super) score_from: Option<SharedString>,
     pub(super) unfinished: Option<SharedString>,
@@ -2496,11 +2562,70 @@ impl EvalsPage {
     }
 }
 
-fn row(card: &EvalSkillCard, running: Option<(RowRunMark, String)>) -> EvalRow {
+fn row_result_text(card: &EvalSkillCard) -> String {
+    if let Some(run) = stopped_run(card) {
+        return format!("{} of {} trials", run.finished, run.planned);
+    }
+    if is_quick_check(card) {
+        let (passes, tries) = kind_counts(card)
+            .into_iter()
+            .flatten()
+            .fold((0u32, 0u32), |acc, (p, t)| (acc.0 + p, acc.1 + t));
+        return if tries > 0 {
+            format!("{passes}/{tries} passed")
+        } else {
+            "—".to_owned()
+        };
+    }
+    if card.summary.scored.is_some() {
+        return card
+            .summary
+            .rating()
+            .map_or_else(|| "—".to_owned(), |rating| rating_word(rating).to_owned());
+    }
+    if not_run(card) {
+        return match card.cases.len() {
+            0 => "No cases".to_owned(),
+            1 => "1 case".to_owned(),
+            count => format!("{count} cases"),
+        };
+    }
+    "—".to_owned()
+}
+
+fn row_concise_status(card: &EvalSkillCard) -> String {
+    if card.suite_error.is_some() {
+        return "Eval can't be read".to_owned();
+    }
+    if stopped_run(card).is_some() {
+        return "Stopped".to_owned();
+    }
+    if is_quick_check(card) {
+        return "Quick run".to_owned();
+    }
+    if not_run(card) {
+        return "Not run".to_owned();
+    }
+    status(card)
+}
+
+fn row(
+    card: &EvalSkillCard,
+    group: EvalGroup,
+    now_ms: i64,
+    running: Option<(RowRunMark, String)>,
+) -> EvalRow {
+    let last_run = card.ran_at_ms.map_or_else(
+        || "—".to_owned(),
+        |ran_at| ago(ran_at, now_ms, AgoStyle::Words),
+    );
     EvalRow {
         resource_id: card.resource_id.clone(),
         name: card.name.clone().into(),
-        status: row_status(card).into(),
+        group,
+        status: row_concise_status(card).into(),
+        result: row_result_text(card).into(),
+        last_run: last_run.into(),
         kind: status_kind(card),
         label: running.as_ref().map_or_else(
             || row_label(card).into(),
@@ -2521,7 +2646,7 @@ fn checked_version(card: &EvalSkillCard, run: &EvalRun) -> Option<u32> {
 }
 
 fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<RowGroup> {
-    let row_of = |card: &EvalSkillCard| {
+    let row_of = |card: &EvalSkillCard, group: EvalGroup| {
         let status = runs
             .current
             .filter(|run| run.resource_id == card.resource_id)
@@ -2539,7 +2664,7 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
                 runs.starts_in(&card.resource_id)
                     .map(|wait| (RowRunMark::Queued, run_strip::queued_row(wait)))
             });
-        let mut row = row(card, status);
+        let mut row = row(card, group, now_ms, status);
         // Nothing checks the update: the row says so in "Checking an update"'s place.
         if runs.check_stopped(card) {
             let checking = self::status(card);
@@ -2576,11 +2701,11 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
     let mut groups: Vec<RowGroup> = Vec::new();
     for (group, _, card) in cards {
         match groups.last_mut() {
-            Some(last) if last.group == group => last.rows.push(row_of(card)),
+            Some(last) if last.group == group => last.rows.push(row_of(card, group)),
             _ => groups.push(RowGroup {
                 group,
                 title: SharedString::default(),
-                rows: vec![row_of(card)],
+                rows: vec![row_of(card, group)],
             }),
         }
     }
@@ -2590,11 +2715,8 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
     groups
 }
 
-fn footer(card: &EvalSkillCard, now_ms: i64, setup: &RunSetup) -> Vec<FooterLine> {
+fn footer(card: &EvalSkillCard, _now_ms: i64, _setup: &RunSetup) -> Vec<FooterLine> {
     let mut lines = Vec::new();
-    if let Some(ran) = ran_on(card, now_ms, &setup.catalogs) {
-        lines.push(FooterLine::whole(format!("{ran} {TRANSCRIPTS_NOTE}")));
-    }
     if let Some((actor, tokens)) = &card.started_by_agent {
         lines.push(FooterLine::whole(started_by_line(actor, *tokens)));
     }
@@ -2712,17 +2834,59 @@ fn callout_and_status(
     (callout, status)
 }
 
-fn result_and_took(
-    card: &EvalSkillCard,
-    catalogs: &ModelCatalogs,
-) -> (Option<SharedString>, Option<SharedString>) {
-    let took = card.took.filter(|_| stopped_run(card).is_none()).map(took);
-    let label = result_label(card, catalogs).map(|label| {
-        took.as_ref()
-            .map_or_else(|| label.clone(), |took| format!("{label}. {took}"))
-            .into()
-    });
-    (label, took.map(Into::into))
+struct RunMeta {
+    has_result: bool,
+    label: Option<SharedString>,
+    took: Option<SharedString>,
+    version: Option<SharedString>,
+    ran_at: Option<SharedString>,
+    duration: Option<SharedString>,
+    tokens: Option<SharedString>,
+}
+
+fn result_and_took(card: &EvalSkillCard, now_ms: i64, catalogs: &ModelCatalogs) -> RunMeta {
+    let took_raw = card.took.filter(|_| stopped_run(card).is_none());
+    let took_text = took_raw.map(took).map(Into::into);
+    let duration = took_raw.map(|run| took_time(run).into());
+    let tokens =
+        took_raw.map(|run| crate::routes::usage::usage_presenters::short_count(run.tokens).into());
+    let has_result =
+        (card.summary.scored.is_some() || is_quick_check(card)) && stopped_run(card).is_none();
+    let version = has_result
+        .then(|| {
+            card.head
+                .as_ref()
+                .map(|(_, number)| format!("v{number}").into())
+        })
+        .flatten();
+    let ran_at = has_result
+        .then(|| {
+            card.ran_at_ms
+                .map(|ms| ago(ms, now_ms, AgoStyle::Words).into())
+        })
+        .flatten();
+    let label = result_label(card, catalogs).map(Into::into);
+    RunMeta {
+        has_result,
+        label,
+        took: took_text,
+        version,
+        ran_at,
+        duration,
+        tokens,
+    }
+}
+
+fn inspector_failures(card: &EvalSkillCard) -> Option<(&'static str, Vec<ReasonGroup>)> {
+    let failures = reason_groups(card);
+    (!failures.is_empty()).then(|| {
+        let heading = if card.summary.scored.is_some() || is_quick_check(card) {
+            WHAT_FAILED
+        } else {
+            "Why it couldn't finish"
+        };
+        (heading, failures)
+    })
 }
 
 pub(super) fn inspector(
@@ -2757,15 +2921,7 @@ pub(super) fn inspector(
         cancel: run_strip::CANCEL_QUEUED.into(),
         cancel_label: format!("Cancel the queued run of {}", card.name).into(),
     });
-    let failures = reason_groups(card);
-    let failures = (!failures.is_empty()).then(|| {
-        let heading = if card.summary.scored.is_some() || is_quick_check(card) {
-            WHAT_FAILED
-        } else {
-            "Why it couldn't finish"
-        };
-        (heading, failures)
-    });
+    let failures = inspector_failures(card);
     let rows = test_rows(card);
     let tests = (!rows.is_empty()).then(|| Tests {
         rows,
@@ -2774,7 +2930,7 @@ pub(super) fn inspector(
     });
     let (callout, inspector_line) = callout_and_status(card, runs);
     let status_elsewhere = status_elsewhere(card);
-    let (result_label, took) = result_and_took(card, &setup.catalogs);
+    let meta = result_and_took(card, now_ms, &setup.catalogs);
     let kind = status_kind(card);
     let checks = Checks {
         on_save: card.checks.on_save.is_on(),
@@ -2791,10 +2947,11 @@ pub(super) fn inspector(
         tile: score_tile_model(card),
         status: inspector_line,
         quick: quick_check(card, setup, stats),
-        headline_mark: (status_elsewhere && result_label.is_some())
+        run_env: run_env(card, &setup.catalogs),
+        headline_mark: (status_elsewhere && meta.has_result)
             .then_some(kind)
             .filter(|kind| *kind != StatusKind::Neutral),
-        result_label,
+        result_label: meta.label,
         score_from: score_from(card).map(Into::into),
         unfinished: unfinished_line(card).map(Into::into),
         kind,
@@ -2811,7 +2968,11 @@ pub(super) fn inspector(
         security_flags: card.security_flags.clone(),
         auto: auto_pill(checks),
         checks,
-        took,
+        took: meta.took,
+        version: meta.version,
+        ran_at: meta.ran_at,
+        duration: meta.duration,
+        tokens: meta.tokens,
         stopped: stopped_strip(card),
         running,
         last_result: run
@@ -2841,21 +3002,14 @@ pub(super) fn evals_page(
     runs: &PageRuns<'_>,
 ) -> EvalsPage {
     let groups = row_groups(overview, runs, now_ms);
-    let card = selected
-        .and_then(|selected| {
-            overview
-                .skills
-                .iter()
-                .find(|card| &card.resource_id == selected)
-        })
-        .or_else(|| {
-            let first = groups.first()?.rows.first()?;
-            overview
-                .skills
-                .iter()
-                .find(|card| card.resource_id == first.resource_id)
-        });
+    let card = selected.and_then(|selected| {
+        overview
+            .skills
+            .iter()
+            .find(|card| &card.resource_id == selected)
+    });
     let picker = picker_of(overview, setup);
+
     EvalsPage {
         inspector: card.map(|card| inspector(card, now_ms, setup, &overview.trial_stats, runs)),
         groups,

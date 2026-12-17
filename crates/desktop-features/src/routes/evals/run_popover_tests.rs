@@ -154,8 +154,8 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
             .map(|option| (option.label.as_ref(), option.selected))
             .collect::<Vec<_>>(),
         [
-            ("Quick check (1 per case)", false),
-            ("Standard (2 to 3 per case)", true)
+            ("Quick run (1 per case)", false),
+            ("Full eval (2 to 3 per case)", true)
         ]
     );
     assert_eq!(
@@ -496,6 +496,7 @@ fn a_stale_result_says_what_changed() {
         harness_version: version.to_owned(),
         model: Some(model.to_owned()),
     };
+    // Harness version or effort-only drift stays quiet; model changes on scored runs surface.
     tested.stale = vec![engine::eval_overview::StaleResult {
         harness: HarnessId::ClaudeCode,
         ran: ran("2.1.329", "sonnet"),
@@ -508,10 +509,7 @@ fn a_stale_result_says_what_changed() {
             &models,
             &TrialStats::default()
         ),
-        Some((
-            "Ran on Claude Code 2.1.329, now 2.1.331.".into(),
-            "Run again (about 15–25 min)".into()
-        ))
+        None
     );
     tested.stale[0].now = ran("2.1.329", "opus");
     assert_eq!(
@@ -520,9 +518,19 @@ fn a_stale_result_says_what_changed() {
             &[HarnessId::ClaudeCode],
             &models,
             &TrialStats::default()
-        )
-        .map(|(line, _)| line),
-        Some("Ran on Claude Code with sonnet, now opus.".into())
+        ),
+        Some(("Model changed to opus.".into(), "Run again".into()))
+    );
+    let mut unscored = tested.clone();
+    unscored.summary.scored = None;
+    assert_eq!(
+        stale(
+            &unscored,
+            &[HarnessId::ClaudeCode],
+            &models,
+            &TrialStats::default()
+        ),
+        None
     );
     tested.stale.clear();
     assert_eq!(

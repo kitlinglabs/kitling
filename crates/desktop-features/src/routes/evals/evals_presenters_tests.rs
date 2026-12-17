@@ -57,10 +57,6 @@ pub(in crate::routes::evals) fn setup(harnesses: &[(HarnessId, &str)]) -> RunSet
     }
 }
 
-fn texts(lines: &[FooterLine]) -> Vec<&str> {
-    lines.iter().map(|line| line.text.as_ref()).collect()
-}
-
 pub(in crate::routes::evals) fn tasks(count: usize) -> Vec<engine::eval_estimate::CaseShape> {
     (0..count)
         .map(|index| engine::eval_estimate::CaseShape {
@@ -330,13 +326,13 @@ fn a_quick_check_shows_its_counts_and_no_score() {
         tokens: 130_000,
     });
     assert_eq!(group_of(&card), EvalGroup::QuickChecks);
-    assert_eq!(EvalGroup::QuickChecks.label(), "Quick checks");
+    assert_eq!(EvalGroup::QuickChecks.label(), "Quick runs");
     assert_eq!(row_status(&card), "Triggers 1 of 2, task 1 of 1");
     assert_eq!(
         row_label(&card),
         "frontend-design, Triggers 1 of 2, task 1 of 1"
     );
-    assert_eq!(headline(&card), "Triggers 1 of 2, task 1 of 1.");
+    assert_eq!(headline(&card), "2 of 3 passed.");
     let shown = inspector(
         &card,
         0,
@@ -346,25 +342,15 @@ fn a_quick_check_shows_its_counts_and_no_score() {
     );
     let quick = shown
         .quick
-        .unwrap_or_else(|| panic!("a quick check shows as one"));
-    assert_eq!(
-        (quick.label.as_ref(), quick.note.as_ref()),
-        ("Quick check", "One trial per case, so this can change.")
-    );
-    assert!(
-        quick
-            .run_standard
-            .as_deref()
-            .is_some_and(|label| label.starts_with("Run standard (about ")),
-        "{:?}",
-        quick.run_standard
-    );
+        .unwrap_or_else(|| panic!("a quick run shows as one"));
+    assert_eq!(quick.label.as_ref(), "Quick run");
+    assert_eq!(quick.run_standard.as_deref(), Some("Run full eval"));
     assert_eq!((shown.tile, shown.status), (None, None));
     assert_eq!(shown.took.as_deref(), Some("Took 9 min, 130k tokens"));
 
     let mut triggers_only = card;
     triggers_only.summary.cases.pop();
-    assert_eq!(headline(&triggers_only), "Triggers 1 of 2.");
+    assert_eq!(headline(&triggers_only), "1 of 2 passed.");
 }
 
 pub(in crate::routes::evals) fn unreadable_suite() -> engine::eval_overview::SuiteError {
@@ -604,7 +590,7 @@ fn a_worse_version_reads_as_a_number_and_needs_you() {
     assert_eq!(status(&held), "Update would be worse");
     let rows = test_rows(&worse);
     assert_eq!(rows[0].name, "asks");
-    assert_eq!(rows[0].change.as_deref(), Some("was 3 of 3, worse"));
+    assert_eq!(rows[0].change.as_deref(), Some("was 3/3 trials, worse"));
     assert_eq!(rows[0].detail, "0–56%, failed 3 of 3");
     assert_eq!(
         versions_value(&worse).as_deref(),
@@ -686,10 +672,7 @@ fn a_result_reads_its_measures_under_one_verdict() {
     use engine::eval_scoring::PassRate;
     let rate = |passes, tries| PassRate::of(passes, tries).unwrap_or_else(|| panic!("graded"));
     let same = same_as_before();
-    assert_eq!(
-        result_label(&same, &ModelCatalogs::default()).as_deref(),
-        Some("v6 on Claude Code (haiku)")
-    );
+    assert_eq!(result_label(&same, &ModelCatalogs::default()), None);
     assert_eq!(headline(&same), "Same as v5.");
     assert_eq!(triggers_value(&same).as_deref(), Some("27/30"));
     assert_eq!(task_value(&same).as_deref(), Some("8/9"));
@@ -709,9 +692,16 @@ fn a_result_reads_its_measures_under_one_verdict() {
     assert_eq!(shown.status, None, "the headline says the verdict once");
     assert!(shown.breakdown.see_checks);
     assert_eq!(
-        shown.result_label.as_deref(),
-        Some("v6 on Claude Code (haiku)")
+        shown
+            .run_env
+            .iter()
+            .map(|item| item.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Claude Code, haiku"]
     );
+    assert_eq!(shown.version.as_deref(), Some("v6"));
+    assert_eq!(shown.ran_at.as_deref(), Some("just now"));
+    assert_eq!(shown.result_label, None);
 
     // Worse: the measure that decided it, with Go back and Keep.
     let mut worse = same.clone();
@@ -770,7 +760,7 @@ fn a_result_reads_its_measures_under_one_verdict() {
     }];
     assert_eq!(
         result_label(&other, &ModelCatalogs::default()).as_deref(),
-        Some("On opus in v6, not compared with sonnet runs")
+        Some("Not compared with sonnet runs")
     );
     let shown = inspector(
         &other,
@@ -812,8 +802,8 @@ fn a_task_reads_where_the_skill_loaded_and_the_judge_undecided_count() {
         })
         .collect();
     let rows = test_rows(&card);
-    assert_eq!(rows[0].summary, "3 of 3");
-    assert_eq!(rows[1].summary, "1 of 3, loaded in 2 of 3");
+    assert_eq!(rows[0].summary, "3/3 trials");
+    assert_eq!(rows[1].summary, "1/3 trials, loaded in 2 of 3");
     assert!(
         rows[1]
             .detail
@@ -854,7 +844,6 @@ fn untested_skills_say_their_next_step() {
         "the Run popover owns the next run's estimate"
     );
     assert_eq!(sheet_action(&untested), Some(SheetAction::Edit));
-    assert_eq!(saved_notice(7), "Saved v7.");
     untested.cases.clear();
     assert_eq!(status(&untested), "Add an eval for a score");
     assert_eq!(headline(&untested), "Add an eval for a score.");
@@ -885,22 +874,14 @@ fn a_run_reads_its_age_and_progress() {
         ),
         false,
     );
-    // The result's label names the harness and model, so the footer says only the age.
     assert_eq!(
-        result_label(&first, &ModelCatalogs::default()).as_deref(),
-        Some("v6 on Claude Code (haiku)")
+        run_env(&first, &ModelCatalogs::default())
+            .iter()
+            .map(|item| item.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Claude Code, haiku"]
     );
-    assert_eq!(
-        ran_on(&first, 3 * 60_000, &ModelCatalogs::default()).as_deref(),
-        Some("Ran 3 minutes ago.")
-    );
-    let mut unscored = first.clone();
-    unscored.summary.scored = None;
-    assert_eq!(
-        ran_on(&unscored, 3 * 60_000, &ModelCatalogs::default()).as_deref(),
-        Some("Ran on Claude Code 2.1.330 with haiku, 3 minutes ago."),
-        "with no label to name them, the footer does"
-    );
+    assert_eq!(result_label(&first, &ModelCatalogs::default()), None);
     assert_eq!(headline(&first), "1 of 1 case passed every time.");
     assert_eq!(versions_value(&first).as_deref(), Some("v5 97 → v6 86"));
     assert_eq!(
@@ -940,8 +921,8 @@ fn compare_grid_repository_and_notification_read_as_words() {
             harnesses: vec![HarnessId::ClaudeCode, HarnessId::Codex],
             rows: vec![GridRow {
                 name: "asks".to_owned(),
-                cells: vec!["0 of 3".to_owned(), "3 of 3".to_owned()],
-                label: "asks: Claude Code 0 of 3, Codex 3 of 3".to_owned(),
+                cells: vec!["0/3 trials".to_owned(), "3/3 trials".to_owned()],
+                label: "asks: Claude Code 0/3 trials, Codex 3/3 trials".to_owned(),
             }],
             disagree: true,
         }
@@ -1205,15 +1186,21 @@ fn harnesses_disagree_by_their_counts() {
     };
     assert_eq!(
         grid(both(counts(2, 3))),
-        Some((false, vec!["2 of 3".to_owned(), "2 of 3".to_owned()]))
+        Some((
+            false,
+            vec!["2/3 trials".to_owned(), "2/3 trials".to_owned()]
+        ))
     );
     assert_eq!(
         grid(both(counts(2, 4))),
-        Some((true, vec!["2 of 3".to_owned(), "2 of 4".to_owned()]))
+        Some((true, vec!["2/3 trials".to_owned(), "2/4 trials".to_owned()]))
     );
     assert_eq!(
         grid(both(counts(0, 0))),
-        Some((true, vec!["2 of 3".to_owned(), "didn't finish".to_owned()]))
+        Some((
+            true,
+            vec!["2/3 trials".to_owned(), "didn't finish".to_owned()]
+        ))
     );
     assert_eq!(
         grid(vec![
@@ -1223,7 +1210,7 @@ fn harnesses_disagree_by_their_counts() {
                 case("other", 0, None, CaseChange::NoBaseline)
             ),
         ]),
-        Some((false, vec!["2 of 3".to_owned(), String::new()]))
+        Some((false, vec!["2/3 trials".to_owned(), String::new()]))
     );
     assert_eq!(
         grid(vec![case("asks", 2, None, CaseChange::NoBaseline)]),
@@ -1486,7 +1473,16 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
     assert_eq!(headings, ["Needs you (1)", "Scored (2)", "Not run yet (1)"]);
     let order: Vec<&str> = page.rows().map(|row| row.name.as_ref()).collect();
     assert_eq!(order, ["gamma", "Alpha", "beta", "zeta"]);
-    assert_eq!(page.selected().map(ResourceId::as_str), Some("gamma"));
+    assert_eq!(page.selected(), None, "overview starts with no detail open");
+    let detail = evals_page(
+        &overview,
+        Some(&resource("gamma")),
+        0,
+        &claude,
+        &PageRuns::idle(),
+    );
+    assert_eq!(detail.selected().map(ResourceId::as_str), Some("gamma"));
+
     assert_eq!(page.picker.suggested, [], "no skill was used this month");
     let picker: Vec<&str> = page
         .picker
@@ -1505,7 +1501,7 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
     assert_eq!(page.selected(), Some(&beta));
     let gone = resource("gone");
     let page = evals_page(&overview, Some(&gone), 0, &claude, &PageRuns::idle());
-    assert_eq!(page.selected().map(ResourceId::as_str), Some("gamma"));
+    assert_eq!(page.selected(), None);
     assert_eq!(
         evals_page(
             &EvalOverview::default(),
@@ -1781,14 +1777,22 @@ fn the_inspector_reads_its_footer_and_try_columns() {
         Some(SharedString::from("Took 9 min, 130k tokens"))
     );
     assert_eq!(
-        inspector.result_label.as_deref(),
-        Some("v6 on Claude Code (haiku). Took 9 min, 130k tokens"),
-        "what it ran and took, said once"
+        inspector
+            .run_env
+            .iter()
+            .map(|item| item.label.as_ref())
+            .collect::<Vec<_>>(),
+        ["Claude Code, haiku"],
+        "harness and model sit in the top-right metadata"
     );
-    assert_eq!(
-        texts(&inspector.footer),
-        ["Ran 3 minutes ago. Transcripts stay on this Mac."],
-        "the Run popover owns the next run's estimate"
+    assert_eq!(inspector.result_label, None);
+    assert_eq!(inspector.version.as_deref(), Some("v6"));
+    assert_eq!(inspector.ran_at.as_deref(), Some("3 minutes ago"));
+    assert_eq!(inspector.duration.as_deref(), Some("9 min"));
+    assert_eq!(inspector.tokens.as_deref(), Some("130k"));
+    assert!(
+        inspector.footer.is_empty(),
+        "no orphaned footer when not started by an agent"
     );
     assert_eq!(inspector.region_label.as_ref(), "frontend-design evals");
     assert_eq!(inspector.this_version.as_ref(), "This version (v6)");
@@ -1998,7 +2002,7 @@ fn a_run_an_agent_started_names_the_agent_and_its_spend() {
     card.started_by_agent = Some(("agent:claude-code".to_owned(), 1_250_000));
     let lines = footer(&card, 60_000, &claude);
     assert_eq!(lines.len(), own.len() + 1);
-    assert_eq!(lines[1].text.as_ref(), "Started by Claude, 1.3M tokens.");
+    assert_eq!(lines[0].text.as_ref(), "Started by Claude, 1.3M tokens.");
 }
 
 #[test]

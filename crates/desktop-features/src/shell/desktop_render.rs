@@ -625,8 +625,8 @@ impl KitlingDesktop {
         // Settings' sidebar does not collapse; it ignores the primary sidebar's toggle.
         let sidebar_visible = route == Route::Settings || !sidebar_collapsed;
         // The collection routes' toolbars (search, sort, and their actions) take the titlebar's
-        // place, as the Library's filter bar does, and so does Usage's title and period; Settings
-        // keeps a titled column.
+        // place, as the Library's filter bar does, and so do Usage's and Evals's toolbars;
+        // Settings keeps a titled column.
         let content_draws_titlebar = route.is_library()
             || matches!(
                 route,
@@ -635,7 +635,9 @@ impl KitlingDesktop {
                     | Route::Contexts
                     | Route::Discover
                     | Route::Usage
+                    | Route::Evals
             );
+
         desktop_shell(
             DesktopShellOptions {
                 sidebar: self.render_sidebar(route, sidebar_collapsed, window, cx),

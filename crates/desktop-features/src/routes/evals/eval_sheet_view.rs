@@ -7,8 +7,7 @@
 //! app's (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
 
 use super::eval_sheet::{
-    self as copy, AfterSave, CaseSection, PassesWhen, SheetCase, SheetModel, SheetPhase,
-    SheetProblem,
+    self as copy, CaseSection, PassesWhen, SheetCase, SheetModel, SheetPhase, SheetProblem,
 };
 use super::evals_presenters::change_failed;
 use super::model_picker::ModelCatalogs;
@@ -16,7 +15,9 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use desktop_app::eval_drafts::{DraftCancel, DraftResult, DraftTarget, EvalDrafts};
 use desktop_app::supervisor::{LibraryRequestHandle, SupervisorRequestError};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, disclosure_button, icon_button,
+};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::{Tone, muted_line, status_line, ticking_busy_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
@@ -33,12 +34,14 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     alert::Alert,
     button::ButtonVariants as _,
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    spinner::Spinner,
+    tab::{Tab, TabBar},
     v_flex,
 };
 use runtime::harness_catalog::display_name;
@@ -114,7 +117,6 @@ pub(super) enum EvalSheetEvent {
         resource_id: ResourceId,
         version: u32,
         cases: usize,
-        then: AfterSave,
     },
 }
 
@@ -139,6 +141,8 @@ pub(crate) struct EvalSheet {
     focus: FocusHandle,
     catalogs: ModelCatalogs,
     probed_ok: Vec<HarnessId>,
+    active_section: CaseSection,
+    problem_details_open: bool,
 }
 
 /// Where the sheet offers drafting with another harness: after a draft failed, as the way on;
@@ -180,6 +184,8 @@ impl EvalSheet {
             focus: cx.focus_handle(),
             catalogs: ModelCatalogs::of(probed),
             probed_ok: probed_ok.clone(),
+            active_section: CaseSection::Should,
+            problem_details_open: false,
         };
         let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
         let has_enabled_drafter = setup.as_ref().map_or_else(
@@ -239,6 +245,9 @@ impl EvalSheet {
         };
         self.source = source.ok();
         self.rebuild_fields(window, cx);
+        if !draft {
+            self.active_section = self.first_non_empty_section();
+        }
         if draft && self.model.draft_state == super::eval_sheet::DraftState::NoDrafter {
             // Drafting would only fail: the person writes the cases, starting now.
             self.write_own(window, cx);
@@ -269,6 +278,7 @@ impl EvalSheet {
         cx: &mut Context<Self>,
     ) {
         self.draft_target.clone_from(&target);
+        self.problem_details_open = false;
         self.model.draft_again();
         let Some(source) = self.source.as_ref().map(|source| source.draft.clone()) else {
             self.receive_draft(Err("the skill wasn't read".to_owned()), window, cx);
@@ -352,11 +362,28 @@ impl EvalSheet {
         self.draft_started = None;
         self.model.drafted(drafted);
         self.add_missing_fields(window, cx);
+        if self.model.shows_cases() && self.model.cases.cases(self.active_section).is_empty() {
+            self.active_section = self.first_non_empty_section();
+        }
+        cx.notify();
+    }
+
+    fn first_non_empty_section(&self) -> CaseSection {
+        CaseSection::ALL
+            .into_iter()
+            .find(|section| !self.model.cases.cases(*section).is_empty())
+            .unwrap_or(CaseSection::Should)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_active_section(&mut self, section: CaseSection, cx: &mut Context<Self>) {
+        self.active_section = section;
         cx.notify();
     }
 
     pub(super) fn write_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let added = self.model.write_own();
+        self.problem_details_open = false;
         self.add_missing_fields(window, cx);
         let first = added.or_else(|| {
             CaseSection::ALL
@@ -364,6 +391,9 @@ impl EvalSheet {
                 .find(|section| !self.fields[section.index()].is_empty())
                 .map(|section| (section, 0))
         });
+        if let Some((section, _)) = first {
+            self.active_section = section;
+        }
         if let Some(fields) =
             first.and_then(|(section, position)| self.fields[section.index()].get(position))
         {
@@ -373,6 +403,7 @@ impl EvalSheet {
     }
 
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem_details_open = false;
         match self.model.problem {
             Some(SheetProblem::Read(_)) => {
                 self.model = SheetModel::new(&self.target.name, self.target.head.1);
@@ -517,11 +548,12 @@ impl EvalSheet {
         )
     }
 
-    pub(super) fn save(&mut self, after: AfterSave, cx: &mut Context<Self>) {
+    pub(super) fn save(&mut self, cx: &mut Context<Self>) {
         if !self.model.can_save() {
             return;
         }
         if !self.model.check_passes_when() {
+            self.active_section = CaseSection::Tasks;
             cx.notify();
             return;
         }
@@ -548,7 +580,7 @@ impl EvalSheet {
                 return;
             }
         };
-        self.model.saving(after);
+        self.model.saving();
         let (version, cases) = (self.model.next_version, self.model.save_count());
         self.task = Some(cx.spawn(async move |this, cx| {
             let answer = receiver.recv().await;
@@ -557,7 +589,6 @@ impl EvalSheet {
                     resource_id,
                     version,
                     cases,
-                    then: after,
                 }),
                 Ok(LibraryMutationUpdate::Error(error)) => {
                     sheet
@@ -582,34 +613,7 @@ impl EvalSheet {
         let model = &sheet.read(cx).model;
         let saving = model.phase == SheetPhase::Saving;
         let shows_cases = model.shows_cases();
-        let primary = model.primary_save();
-        let save_button = |after: AfterSave| {
-            let (id, label) = match after {
-                AfterSave::Close => ("eval-sheet-save", copy::save_label(model.save_count())),
-                AfterSave::RunQuickCheck => (
-                    "eval-sheet-save-and-run",
-                    copy::SAVE_AND_RUN_QUICK_CHECK.to_owned(),
-                ),
-            };
-            let in_flight = saving && model.after_save == after;
-            let save = sheet.clone();
-            app_button(
-                id,
-                if after == primary {
-                    ButtonRole::Primary
-                } else {
-                    ButtonRole::Neutral
-                },
-            )
-            .label(if in_flight {
-                copy::SAVING.to_owned()
-            } else {
-                label
-            })
-            .loading(in_flight)
-            .disabled(!model.can_save())
-            .on_click(move |_, _, cx| save.update(cx, |sheet, cx| sheet.save(after, cx)))
-        };
+        let save = sheet.clone();
         let buttons = sheet_footer()
             .child(div().flex_1().min_w_0().when(shows_cases, |this| {
                 this.child(muted_line(
@@ -627,13 +631,17 @@ impl EvalSheet {
                     }),
             )
             .when(shows_cases, |this| {
-                this.child(save_button(AfterSave::Close))
-                    .child(save_button(AfterSave::RunQuickCheck))
+                this.child(
+                    app_button("eval-sheet-save", ButtonRole::Primary)
+                        .label(if saving { copy::SAVING } else { copy::SAVE })
+                        .loading(saving)
+                        .disabled(!model.can_save())
+                        .on_click(move |_, _, cx| save.update(cx, Self::save)),
+                )
             });
         v_flex()
             .id("eval-sheet-footer")
             .w_full()
-            .gap_3()
             .child(buttons)
             .into_any_element()
     }
@@ -704,24 +712,71 @@ impl EvalSheet {
     }
 
     fn render_problem(&self, problem: &SheetProblem, cx: &Context<Self>) -> AnyElement {
-        let message = problem.message();
+        let (summary, details) = problem.summary_and_details();
         let is_draft = matches!(problem, SheetProblem::Draft(_));
         let write_own = is_draft && self.model.offers_write_own();
         let switch_button = is_draft
             .then(|| self.switch_harness_button(SwitchDrafter::AfterFailure, cx))
             .flatten();
-        let retry_role = if switch_button.is_none() {
+        let auth_write_primary = switch_button.is_none() && write_own && problem.is_auth_failure();
+        let retry_role = if switch_button.is_none() && !auth_write_primary {
             ButtonRole::Primary
         } else {
             ButtonRole::Neutral
         };
+        let write_role = if auth_write_primary {
+            ButtonRole::Primary
+        } else {
+            ButtonRole::Neutral
+        };
+        let details_open = self.problem_details_open;
+        let theme = cx.theme();
         v_flex()
             .id("eval-sheet-problem")
             .test_support()
             .role(Role::Alert)
-            .aria_label(message.clone())
-            .gap_2()
-            .child(Alert::error("eval-sheet-alert", message))
+            .aria_label(summary.clone())
+            .gap_3()
+            .child(Alert::error("eval-sheet-alert", summary))
+            .when_some(details, |this, raw| {
+                this.child(
+                    v_flex()
+                        .gap_2()
+                        .items_start()
+                        .child(
+                            disclosure_button(
+                                "eval-sheet-problem-details",
+                                if details_open {
+                                    copy::HIDE_DETAILS
+                                } else {
+                                    copy::SHOW_DETAILS
+                                },
+                                details_open,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                |sheet, _, _, cx| {
+                                    sheet.problem_details_open = !sheet.problem_details_open;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .when(details_open, |this| {
+                            this.child(
+                                div()
+                                    .id("eval-sheet-problem-raw")
+                                    .w_full()
+                                    .p_3()
+                                    .rounded(theme.radius)
+                                    .bg(theme.secondary)
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(raw),
+                            )
+                        }),
+                )
+            })
             .when(
                 problem.retries() || write_own || switch_button.is_some(),
                 |this| {
@@ -730,6 +785,9 @@ impl EvalSheet {
                             .gap_2()
                             .flex_wrap()
                             .children(switch_button)
+                            .when(auth_write_primary, |this| {
+                                this.child(Self::write_own_button(write_role, cx))
+                            })
                             .when(problem.retries(), |this| {
                                 this.child(
                                     app_button("eval-sheet-retry", retry_role)
@@ -739,20 +797,27 @@ impl EvalSheet {
                                         })),
                                 )
                             })
-                            .when(write_own, |this| this.child(Self::write_own_button(cx))),
+                            .when(write_own && !auth_write_primary, |this| {
+                                this.child(Self::write_own_button(write_role, cx))
+                            }),
                     )
                 },
             )
             .into_any_element()
     }
 
-    fn write_own_button(cx: &Context<Self>) -> impl IntoElement {
-        app_button("eval-sheet-write-own", ButtonRole::Neutral)
+    fn write_own_button(role: ButtonRole, cx: &Context<Self>) -> impl IntoElement {
+        app_button("eval-sheet-write-own", role)
             .label(copy::WRITE_YOUR_OWN)
             .on_click(cx.listener(|sheet, _, window, cx| sheet.write_own(window, cx)))
     }
 
-    fn render_drafting(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn render_loading_state(
+        &self,
+        label: &'static str,
+        shown: String,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let elapsed = self.draft_elapsed(cx);
         let target = self.drafting_target(cx);
         let harness = target.as_ref().map(|target| target.harness);
@@ -761,29 +826,66 @@ impl EvalSheet {
                 .name(target.harness, target.model.as_str())
                 .to_owned()
         });
-        let note = self
-            .model
-            .drafting_note(elapsed, harness, model.as_deref())?;
-        let switch_button = self.switch_harness_button(SwitchDrafter::WhileDrafting, cx);
-        Some(
-            v_flex()
-                .gap_3()
-                .items_start()
-                .child(muted_line("eval-sheet-drafting-note", note, cx))
+        let note = self.model.drafting_note(elapsed, harness, model.as_deref());
+        let switch_button = note
+            .is_some()
+            .then(|| self.switch_harness_button(SwitchDrafter::WhileDrafting, cx))
+            .flatten();
+        let theme = cx.theme();
+        v_flex()
+            .w_full()
+            .py_12()
+            .gap_3()
+            .items_center()
+            .child(
+                h_flex()
+                    .id("eval-sheet-busy")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(label)
+                    .gap_2()
+                    .items_center()
+                    .child(Spinner::new().small())
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
+                            .child(shown),
+                    ),
+            )
+            .when_some(note, |this, note| {
+                this.child(
+                    div()
+                        .id("eval-sheet-drafting-note")
+                        .test_support()
+                        .aria_label(note.clone())
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(note),
+                )
                 .child(
                     h_flex()
+                        .pt_2()
                         .gap_2()
-                        .child(Self::write_own_button(cx))
+                        .items_center()
+                        .child(Self::write_own_button(ButtonRole::Neutral, cx))
                         .children(switch_button),
                 )
-                .into_any_element(),
-        )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(copy::DRAFT_KEEPS_RUNNING),
+                )
+            })
+            .into_any_element()
     }
     fn remove_button(section: CaseSection, position: usize, cx: &Context<Self>) -> AnyElement {
         icon_button(
             SharedString::from(format!("eval-sheet-remove-{}-{position}", section.index())),
             copy::remove_label(section, position),
-            IconName::Minus,
+            IconName::Close,
             cx,
         )
         .on_click(cx.listener(move |sheet, _, _, cx| sheet.remove_case(section, position, cx)))
@@ -810,23 +912,34 @@ impl EvalSheet {
             return div().into_any_element();
         };
         let busy = self.model.phase == SheetPhase::Saving;
-        let prompt = h_flex()
-            .w_full()
-            .gap_2()
-            .items_start()
-            .child(
-                div().flex_1().min_w_0().child(
-                    Textarea::new(&fields.prompt)
-                        .aria_label(copy::prompt_label(section, position))
-                        .appearance(true)
-                        .disabled(busy)
-                        .w_full(),
-                ),
-            )
-            .child(Self::remove_button(section, position, cx));
         if section != CaseSection::Tasks {
-            return prompt.into_any_element();
+            return h_flex()
+                .w_full()
+                .gap_2()
+                .items_start()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Textarea::new(&fields.prompt)
+                            .aria_label(copy::prompt_label(section, position))
+                            .appearance(true)
+                            .disabled(busy)
+                            .w_full(),
+                    ),
+                )
+                .child(Self::remove_button(section, position, cx))
+                .into_any_element();
         }
+        self.render_task_case(fields, case, position, busy, cx)
+    }
+
+    fn render_task_case(
+        &self,
+        fields: &CaseFields,
+        case: &SheetCase,
+        position: usize,
+        busy: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let passes_when = match (&fields.passes_when, &case.passes_when) {
             (Some(field), _) => Textarea::new(field)
                 .aria_label(copy::passes_when_label(position))
@@ -849,15 +962,44 @@ impl EvalSheet {
             .id(SharedString::from(format!("eval-sheet-task-{position}")))
             .test_support()
             .role(Role::Group)
-            .aria_label(copy::prompt_label(section, position))
+            .aria_label(copy::prompt_label(CaseSection::Tasks, position))
             .gap_2()
             .p_3()
             .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(prompt)
+            .bg(cx.theme().secondary)
             .child(
                 h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(copy::task_heading(position)),
+                    )
+                    .child(Self::remove_button(CaseSection::Tasks, position, cx)),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_start()
+                    .child(Self::field_label(copy::PROMPT, cx))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Textarea::new(&fields.prompt)
+                                .aria_label(copy::prompt_label(CaseSection::Tasks, position))
+                                .appearance(true)
+                                .disabled(busy)
+                                .w_full(),
+                        ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
                     .gap_2()
                     .items_start()
                     .child(Self::field_label(copy::PASSES_WHEN, cx))
@@ -879,6 +1021,7 @@ impl EvalSheet {
             .when_some(files, |this, files| {
                 this.child(
                     h_flex()
+                        .w_full()
                         .gap_2()
                         .items_start()
                         .child(Self::field_label(copy::FILES, cx))
@@ -892,6 +1035,26 @@ impl EvalSheet {
             .into_any_element()
     }
 
+    fn render_section_tabs(&self, cx: &Context<Self>) -> AnyElement {
+        let tabs = CaseSection::ALL.into_iter().fold(
+            TabBar::new("eval-sheet-sections")
+                .segmented()
+                .small()
+                .selected_index(self.active_section.index()),
+            |bar, section| {
+                let count = self.model.cases.filled(section);
+                bar.child(Tab::new().label(section.tab_label(count)))
+            },
+        );
+        tabs.on_click(cx.listener(|sheet, index: &usize, _, cx| {
+            if let Some(&section) = CaseSection::ALL.get(*index) {
+                sheet.active_section = section;
+                cx.notify();
+            }
+        }))
+        .into_any_element()
+    }
+
     fn render_section(&self, section: CaseSection, cx: &Context<Self>) -> AnyElement {
         let count = self.model.cases.cases(section).len();
         v_flex()
@@ -903,23 +1066,6 @@ impl EvalSheet {
             .role(Role::Group)
             .aria_label(self.model.section_label(section))
             .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_baseline()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(section.name()),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.model.cases.filled(section).to_string()),
-                    ),
-            )
             .children((0..count).map(|position| self.render_case(section, position, cx)))
             .child(
                 // Pulled out by the ghost button's padding, so its icon lines up with the fields.
@@ -953,12 +1099,17 @@ impl Render for EvalSheet {
         let model = &self.model;
         // Announced once by its steady name; only the shown time ticks.
         let busy = model.busy_label().zip(model.busy(self.draft_elapsed(cx)));
-        // Write your own cases sits in the failure's alert when a draft failed.
-        let drafting = model
-            .problem
-            .is_none()
-            .then(|| self.render_drafting(cx))
-            .flatten();
+        let centered_loading = (!model.shows_cases() && model.problem.is_none())
+            .then_some(busy.as_ref())
+            .flatten()
+            .map(|(label, shown)| self.render_loading_state(label, shown.clone(), cx));
+        let inline_busy = model
+            .shows_cases()
+            .then_some(busy)
+            .flatten()
+            .map(|(label, shown)| {
+                ticking_busy_line("eval-sheet-busy", label, shown, cx).into_any_element()
+            });
         v_flex()
             .id("eval-sheet")
             .test_support()
@@ -975,10 +1126,8 @@ impl Render for EvalSheet {
                     .subtitle()
                     .map(|subtitle| muted_line("eval-sheet-subtitle", subtitle, cx)),
             )
-            .children(busy.map(|(label, shown)| {
-                ticking_busy_line("eval-sheet-busy", label, shown, cx).into_any_element()
-            }))
-            .children(drafting)
+            .children(centered_loading)
+            .children(inline_busy)
             .children(
                 model
                     .problem
@@ -986,7 +1135,8 @@ impl Render for EvalSheet {
                     .map(|problem| self.render_problem(problem, cx)),
             )
             .when(model.shows_cases(), |this| {
-                this.children(CaseSection::ALL.map(|section| self.render_section(section, cx)))
+                this.child(self.render_section_tabs(cx))
+                    .child(self.render_section(self.active_section, cx))
             })
     }
 }

@@ -6,6 +6,7 @@
 //! progress, and reads the overview again when one ends. A run updates the row and the inspector
 //! in place and never blocks the window.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -35,25 +36,23 @@ use engine::eval_run::ModelRefusal;
 use engine::mutations::LibraryMutation;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    IntoElement as _, ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription,
-    Task, Window, px,
+    ScrollHandle, SharedString, Subscription, Task, Window, px,
 };
 use runtime::evals::{EvalHarness, EvalRunFailure, EvalRunFailureKind, EvalRunFinished};
 use runtime::outcomes::LibraryMutationUpdate;
 
 use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
-use super::eval_sheet::{AfterSave, title as sheet_title};
+use super::eval_sheet::title as sheet_title;
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
-    AutomaticRunAsk, CheckKind, EvalsPage, PageRuns, RunNotice, automatic_run_ask, change_failed,
-    check_failed, evals_page, finish_notice, finish_notification, follow_up_failed, saved_notice,
+    AutomaticRunAsk, CheckKind, EvalsPage, OverviewFilter, PageRuns, RunNotice, automatic_run_ask,
+    change_failed, check_failed, evals_page, finish_notice, finish_notification, follow_up_failed,
 };
 use super::model_picker::ModelValue;
 use super::run_popover::{
     PopoverAction, QueueAhead, RunChoices, RunPopover, RunSetup, run_popover,
 };
 use desktop_app::preference_writer;
-use gpui_component::VirtualListScrollHandle;
 use gpui_component::command::CommandState;
 
 pub(crate) const TRY_VIEWER_CONTEXT: &str = "EvalsTryViewer";
@@ -89,8 +88,8 @@ pub(crate) enum EvalsViewEvent {
 )]
 pub(super) struct Disclosures {
     pub(super) versions: bool,
-    /// All, rather than Failed, beside What failed.
-    pub(super) tests: bool,
+    /// User override for All vs Failed tab (`None` = All when 0 failed, Failed otherwise).
+    pub(super) tests: Option<bool>,
     pub(super) details: bool,
     pub(super) checks: bool,
     pub(super) security: bool,
@@ -127,10 +126,10 @@ pub(crate) struct EvalsView {
     selected: Option<ResourceId>,
     pub(super) notice: Option<RunNotice>,
     pub(super) focus: FocusHandle,
-    pub(super) list_scroll: VirtualListScrollHandle,
-    /// The list's entries (group headings and rows) and their heights, for its virtual list:
-    /// laid out when the page is derived, never on a frame.
-    pub(super) list: super::evals_render::ListLayout,
+    pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
+    pub(super) overview_scroll: ScrollHandle,
+    pub(super) overview_filter: OverviewFilter,
+    pub(super) columns: Cell<u16>,
     pub(super) inspector_scroll: ScrollHandle,
     baselines: BTreeMap<ResourceId, RevisionId>,
     notify_finished: Option<ResourceId>,
@@ -157,7 +156,6 @@ pub(crate) struct EvalsView {
     pub(super) asking: Option<AutomaticRunAsk>,
     pub(super) ask_focus: FocusHandle,
     pub(super) refused: Option<(ResourceId, ModelRefusal)>,
-    quick_check_after_save: Option<(ResourceId, u32)>,
     /// The Library's version history, shared: while this page shows, it lists the selected
     /// skill's unpublished attempts, and Use this version publishes one through the Library.
     pub(super) attempts: Entity<VersionHistory>,
@@ -184,7 +182,6 @@ impl EvalsView {
                 view.request_handle = None;
                 view.overview = None;
                 view.page = None;
-                view.list = super::evals_render::ListLayout::default();
                 view.read_failed = false;
                 view.selected = None;
                 cx.notify();
@@ -224,9 +221,12 @@ impl EvalsView {
             selected: None,
             notice: None,
             focus: cx.focus_handle(),
-            list_scroll: VirtualListScrollHandle::new(),
-            list: super::evals_render::ListLayout::default(),
+            window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
+            overview_scroll: ScrollHandle::new(),
+            overview_filter: OverviewFilter::All,
+            columns: Cell::new(desktop_ui::tokens::RESOURCE_GRID_COLUMNS_U16),
             inspector_scroll: ScrollHandle::new(),
+
             open: Disclosures::default(),
             more: BTreeSet::new(),
             viewer: None,
@@ -250,7 +250,6 @@ impl EvalsView {
             asking: None,
             ask_focus: cx.focus_handle(),
             refused: None,
-            quick_check_after_save: None,
             _subscriptions: vec![session, cx.observe(&attempts, |_, _, cx| cx.notify())],
             attempts,
         };
@@ -417,7 +416,6 @@ impl EvalsView {
                     self.selected = Some(resource_id.clone());
                 }
                 self.derive_page(cx);
-                self.start_quick_check_after_save(cx);
                 // Not set up yet: the sheet waits for Set up evals' Save and continue.
                 if preference_writer::evals_set_up(cx)
                     && let Some((resource_id, window)) = self.sheet_when_read.take()
@@ -456,7 +454,6 @@ impl EvalsView {
         self.runs_moved = false;
         let Some(overview) = &self.overview else {
             self.page = None;
-            self.list = super::evals_render::ListLayout::default();
             self.run_popover = None;
             return;
         };
@@ -480,7 +477,6 @@ impl EvalsView {
             &runs,
         );
         self.selected = page.selected().cloned();
-        self.list = super::evals_render::ListLayout::of(&page);
         self.page = Some(Rc::new(page));
         if let Some(open) = self.run_popover.take() {
             self.run_popover = self
@@ -559,12 +555,24 @@ impl EvalsView {
         if self.selected.as_ref() != Some(&resource_id) {
             self.viewer = None;
             self.asking = None;
+            self.run_popover = None;
             self.selected = Some(resource_id);
             self.derive_page(cx);
         }
         self.inspector_scroll
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         cx.notify();
+    }
+
+    pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_some() {
+            self.viewer = None;
+            self.asking = None;
+            self.run_popover = None;
+            self.selected = None;
+            self.derive_page(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn select_by(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -583,10 +591,6 @@ impl EvalsView {
         let Some(row) = page.rows().nth(index) else {
             return;
         };
-        if let Some(entry) = self.list.entry_of(&page, &row.resource_id) {
-            self.list_scroll
-                .scroll_to_item(entry, gpui::ScrollStrategy::Nearest);
-        }
         self.select(row.resource_id.clone(), cx);
     }
 
@@ -860,7 +864,7 @@ impl EvalsView {
 
     pub(crate) fn see_cases(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
         self.select(resource_id, cx);
-        self.open.tests = true;
+        self.open.tests = Some(true);
     }
 
     pub(crate) fn open_sheet(
@@ -901,18 +905,10 @@ impl EvalsView {
                     cx.new(|cx| EvalSheet::new(target, library, handle, &probed, sheet_window, cx));
                 let body = sheet.clone();
                 let footer_body = sheet.clone();
-                let footer_view = view.clone();
                 let cancel_view = view.clone();
                 let spec = spec
                     .body_view(body)
-                    .footer(move |_, cx| {
-                        gpui_component::v_flex()
-                            .w_full()
-                            .gap_3()
-                            .children(super::evals_render::automatic_runs(&footer_view, cx))
-                            .child(EvalSheet::footer(&footer_body, cx))
-                            .into_any_element()
-                    })
+                    .footer(move |_, cx| EvalSheet::footer(&footer_body, cx))
                     .on_cancel(move |_, cx| {
                         cancel_view
                             .update(cx, Self::sheet_cancelled)
@@ -938,8 +934,7 @@ impl EvalsView {
                     resource_id,
                     version,
                     cases,
-                    then,
-                } => view.sheet_saved(resource_id.clone(), (*version, *cases), *then, window, cx),
+                } => view.sheet_saved(resource_id.clone(), (*version, *cases), window, cx),
             });
         self.picker_open = false;
         self.select(resource_id.clone(), cx);
@@ -988,8 +983,7 @@ impl EvalsView {
     fn sheet_saved(
         &mut self,
         resource_id: ResourceId,
-        (version, _): (u32, usize),
-        then: AfterSave,
+        _: (u32, usize),
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -999,45 +993,9 @@ impl EvalsView {
         self.sheet = None;
         self.sheet_from_library = false;
         self.viewer = None;
-        self.selected = Some(resource_id.clone());
-        self.notice = Some(saved_notice(version).into());
-        self.quick_check_after_save =
-            (then == AfterSave::RunQuickCheck).then_some((resource_id, version));
+        self.selected = Some(resource_id);
+        self.notice = None;
         self.refresh(cx);
-    }
-
-    fn start_quick_check_after_save(&mut self, cx: &mut Context<Self>) {
-        let Some((resource_id, version)) = self.quick_check_after_save.clone() else {
-            return;
-        };
-        let Some(card) = self.card(&resource_id) else {
-            return;
-        };
-        if card.head.as_ref().map(|(_, number)| *number) != Some(version) {
-            return;
-        }
-        self.quick_check_after_save = None;
-        if !self.can_run(cx) || self.selected.as_ref() != Some(&resource_id) {
-            return;
-        }
-        let Some(card) = self.card(&resource_id) else {
-            return;
-        };
-        let (Some(start), Some((runs, _))) = (
-            RunChoices::quick_check(card, &Self::harnesses(cx)).start(card),
-            &self.runs,
-        ) else {
-            return;
-        };
-        let runs = runs.clone();
-        let stats = self
-            .overview
-            .as_ref()
-            .map_or_default(|overview| overview.trial_stats.clone());
-        if runs.update(cx, |runs, cx| runs.start(start, stats, cx)) {
-            self.notice = None;
-            self.refused = None;
-        }
     }
 
     pub(super) fn picker_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {

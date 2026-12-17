@@ -129,6 +129,7 @@ fn see_a_try_opens_the_failing_harness_s_tries(cx: &mut gpui::TestAppContext) {
     let view = show_evals(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_of(vec![two_harness_skill()]), 0, cx);
+        view.select(resource("frontend-design"), cx);
     });
     settle(cx);
     let see = cx.update(|window, _| rendered_node(window, ("evals-see-try", 0_usize)));
@@ -150,17 +151,13 @@ fn see_a_try_opens_the_failing_harness_s_tries(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn a_read_keeps_the_selection_or_moves_it_to_the_first_row(cx: &mut gpui::TestAppContext) {
+fn a_read_keeps_the_selection_or_returns_to_overview(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     let view = show_evals(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(three_skills(), 0, cx);
     });
-    assert_eq!(
-        selected(&view, cx).as_deref(),
-        Some("alpha"),
-        "the first row"
-    );
+    assert_eq!(selected(&view, cx), None, "starts on overview");
     view.update(cx, |view, cx| view.select(resource("gamma"), cx));
     view.update(cx, |view, cx| {
         view.show_overview_for_test(three_skills(), 0, cx);
@@ -175,15 +172,8 @@ fn a_read_keeps_the_selection_or_moves_it_to_the_first_row(cx: &mut gpui::TestAp
     view.update(cx, |view, cx| {
         view.show_overview_for_test(without_gamma, 0, cx);
     });
-    assert_eq!(
-        selected(&view, cx).as_deref(),
-        Some("alpha"),
-        "gone: the first row"
-    );
-    assert_eq!(
-        page(&view, cx).selected().map(ResourceId::as_str),
-        Some("alpha")
-    );
+    assert_eq!(selected(&view, cx), None, "gone: returns to overview");
+    assert_eq!(page(&view, cx).selected(), None);
 }
 
 #[gpui::test]
@@ -193,7 +183,7 @@ fn opening_a_sheet_selects_its_skill(cx: &mut gpui::TestAppContext) {
     view.update(cx, |view, cx| {
         view.show_overview_for_test(three_skills(), 0, cx);
     });
-    assert_eq!(selected(&view, cx).as_deref(), Some("alpha"));
+    assert_eq!(selected(&view, cx), None);
     view.update_in(cx, |view, window, cx| {
         view.open_sheet(&resource("gamma"), window, cx);
     });
@@ -349,6 +339,7 @@ fn a_check_switched_on_before_setup_waits_for_it(cx: &mut gpui::TestAppContext) 
     let view = show_evals(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(three_skills(), 0, cx);
+        view.select(resource("alpha"), cx);
         view.set_check(CheckKind::OnSave, CheckSwitch::On, cx);
     });
     settle(cx);
@@ -426,6 +417,7 @@ fn move_try_stays_inside_the_test_s_tries(cx: &mut gpui::TestAppContext) {
     let view = show_evals(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_of(vec![two_harness_skill()]), 0, cx);
+        view.select(resource("frontend-design"), cx);
     });
     cx.update(|window, cx| view.update(cx, |view, cx| view.open_try(1, window, cx)));
     for (step, expected) in [(-1, 0), (1, 1), (1, 1), (-3, 0)] {
@@ -477,15 +469,16 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
         Rc::ptr_eq(&read, &page(&view, cx)),
         "a frame derives nothing"
     );
-    view.update(cx, |view, cx| view.select(resource("alpha"), cx));
-    assert!(
-        Rc::ptr_eq(&read, &page(&view, cx)),
-        "the same selection derives nothing"
-    );
     view.update(cx, |view, cx| view.select(resource("beta"), cx));
     let selected = page(&view, cx);
     assert!(!Rc::ptr_eq(&read, &selected));
     assert_eq!(selected.selected().map(ResourceId::as_str), Some("beta"));
+    view.update(cx, |view, cx| view.select(resource("beta"), cx));
+    assert!(
+        Rc::ptr_eq(&selected, &page(&view, cx)),
+        "the same selection derives nothing"
+    );
+    settle(cx);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "evals-inspector").label(),
@@ -493,10 +486,6 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
                 .inspector
                 .as_ref()
                 .map(|inspector| inspector.region_label.as_ref())
-        );
-        assert_eq!(
-            rendered_node(window, desktop_ui::keyed_id("evals-row", "beta")).selected(),
-            Some(true)
         );
     });
 }
@@ -565,10 +554,14 @@ fn recording_view(
     let started = Rc::new(std::cell::RefCell::new(Vec::new()));
     let library: Rc<dyn desktop_app::eval_runs::EvalLibrary> =
         Rc::new(StartRecorder(started.clone()));
+    let first = overview.skills.first().map(|card| card.resource_id.clone());
     view.update(cx, |view, cx| {
         let runs = cx.new(|cx| EvalRuns::new(library, cx));
         view.follow_runs(runs, cx);
         view.show_overview_for_test(overview, 0, cx);
+        if let Some(first) = first {
+            view.select(first, cx);
+        }
     });
     settle(cx);
     (view, started, cx)
@@ -759,9 +752,11 @@ fn see_a_trial_opens_a_failure_while_the_run_goes(cx: &mut gpui::TestAppContext)
     let (shell, cx) = shell_window(cx);
     set_up(cx);
     let view = show_evals(&shell, cx);
+    let skill_id = skill.resource_id.clone();
     view.update(cx, |view, cx| {
         view.follow_runs(runs, cx);
         view.show_overview_for_test(overview_of(vec![skill]), 0, cx);
+        view.select(skill_id, cx);
     });
     settle(cx);
     let see = cx.update(|window, _| {
@@ -970,48 +965,21 @@ fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_list_builds_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+fn overview_cards_open_detail_and_back_returns_to_overview(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     set_up(cx);
     let view = show_evals(&shell, cx);
-    let tested = || {
-        card(
-            summary(
-                Some(92),
-                None,
-                vec![case("asks", 3, None, CaseChange::NoBaseline)],
-            ),
-            false,
-        )
-    };
-    let names = (0..200)
-        .map(|index| format!("skill-{index:03}"))
-        .collect::<Vec<_>>();
     view.update(cx, |view, cx| {
-        let cards = names.iter().map(|name| named(name, tested())).collect();
-        view.show_overview_for_test(overview_of(cards), 0, cx);
+        view.show_overview_for_test(three_skills(), 0, cx);
     });
     settle(cx);
-    let drawn = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            crate::test_harness::keyed_rows("evals-row", window)
-        })
-    };
-    let first = drawn(cx);
-    assert!(
-        !first.is_empty() && first.len() < 50,
-        "{} of 200 rows built",
-        first.len()
-    );
-
-    view.update(cx, |view, cx| view.select_by(150, cx));
+    assert_eq!(selected(&view, cx), None, "starts on overview");
+    click(desktop_ui::keyed_id("evals-row", "beta"), cx);
     settle(cx);
-    assert_eq!(selected(&view, cx).as_deref(), Some("skill-150"));
-    assert!(
-        drawn(cx).contains(&desktop_ui::keyed_id("evals-row", "skill-150")),
-        "the selected row scrolled into view"
-    );
+    assert_eq!(selected(&view, cx).as_deref(), Some("beta"));
+    click("evals-back", cx);
+    settle(cx);
+    assert_eq!(selected(&view, cx), None, "back returns to overview");
 }
 
 /// A busy Library is asked again quietly: the page goes on loading, then shows what it read.

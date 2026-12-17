@@ -1,6 +1,6 @@
 use super::evals_presenters::{
-    self as copy, CheckKind, EvalsPage, Picker, PickerRow, RowRunMark, ScoreTile, SheetAction,
-    Stat, StatusKind, StepLine, StepStyle,
+    self as copy, CheckKind, EvalGroup, EvalRow, Picker, PickerRow, RowRunMark, ScoreTile,
+    SheetAction, Stat, StatusKind, StepLine, StepStyle,
 };
 use super::evals_view::EvalsView;
 use crate::features::harness_icons::icon_with_size;
@@ -11,7 +11,7 @@ use engine::eval_records::CheckSwitch;
 use engine::eval_scoring::ScoreBand;
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, IntoElement, Pixels, Role, SharedString,
-    Size, WeakEntity, Window, div, prelude::*, px, size,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::Sizable as _;
@@ -25,73 +25,17 @@ use gpui_component::{
     v_flex,
 };
 use runtime::harness_catalog::display_name;
-use std::rc::Rc;
 
 const STAT_MIN_WIDTH: f32 = 96.;
-const ROW_HEIGHT: f32 = 52.;
-pub(super) const GROUP_HEADING_HEIGHT: f32 = 35.5;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ListEntry {
-    Heading(usize),
-    Row(usize, usize),
-}
-
-#[derive(Default)]
-pub(super) struct ListLayout {
-    pub(super) entries: Vec<ListEntry>,
-    pub(super) sizes: Rc<Vec<Size<Pixels>>>,
-}
-
-impl ListLayout {
-    pub(super) fn of(page: &EvalsPage) -> Self {
-        let entries = page
-            .groups
-            .iter()
-            .enumerate()
-            .flat_map(|(group, rows)| {
-                std::iter::once(ListEntry::Heading(group))
-                    .chain((0..rows.rows.len()).map(move |row| ListEntry::Row(group, row)))
-            })
-            .collect::<Vec<_>>();
-        let sizes = entries
-            .iter()
-            .map(|entry| {
-                let height = match entry {
-                    ListEntry::Heading(_) => GROUP_HEADING_HEIGHT,
-                    ListEntry::Row(..) => ROW_HEIGHT,
-                };
-                size(px(0.), px(height))
-            })
-            .collect();
-        Self {
-            entries,
-            sizes: Rc::new(sizes),
-        }
-    }
-
-    pub(super) fn entry_of(
-        &self,
-        page: &EvalsPage,
-        resource_id: &domain::identifiers::ResourceId,
-    ) -> Option<usize> {
-        self.entries.iter().position(|entry| {
-            matches!(*entry, ListEntry::Row(group, row)
-                if page.groups[group].rows[row].resource_id == *resource_id)
-        })
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TileSize {
-    Row,
     Inspector,
 }
 
 impl TileSize {
     const fn side(self) -> f32 {
         match self {
-            Self::Row => 40.,
             Self::Inspector => 84.,
         }
     }
@@ -218,6 +162,68 @@ pub(super) fn strip_line(
         .into_any_element()
 }
 
+/// Compact inline score pill for overview list rows: score number in a tinted badge beside the
+/// band word, so color never carries the meaning alone.
+pub(super) fn score_pill(id: impl Into<gpui::ElementId>, tile: &ScoreTile, cx: &App) -> AnyElement {
+    let color = band_color(tile.band, cx);
+    h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Image)
+        .aria_label(tile.label.clone())
+        .gap_2()
+        .items_center()
+        .child(
+            div()
+                .px_1p5()
+                .py(px(1.))
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(color.opacity(0.45))
+                .bg(cx.theme().colors.list.blend(color.opacity(0.1)))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(tile.score.clone()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(tile.word),
+        )
+        .into_any_element()
+}
+
+/// Consistent status icon + label for overview list rows.
+pub(super) fn overview_row_status(
+    id: impl Into<gpui::ElementId>,
+    row: &EvalRow,
+    cx: &App,
+) -> AnyElement {
+    if let Some((mark, running)) = &row.running {
+        return row_run_status(id, *mark, running.clone(), cx);
+    }
+    if row.group == EvalGroup::Stopped {
+        return row_run_line(id, row.status.clone(), pause_mark(cx), cx);
+    }
+    if row.kind != StatusKind::Neutral {
+        return kind_status_line(id, row.status.clone(), row.kind, cx);
+    }
+    if matches!(row.group, EvalGroup::Tested | EvalGroup::QuickChecks) {
+        return status_line(
+            id,
+            row.status.clone(),
+            Tone::Success,
+            IconName::CircleCheck,
+            cx,
+        )
+        .into_any_element();
+    }
+    plain_status_line(id, row.status.clone(), Tone::Neutral, cx).into_any_element()
+}
+
 pub(super) fn score_tile(
     id: impl Into<gpui::ElementId>,
     tile: &ScoreTile,
@@ -335,7 +341,7 @@ pub(super) fn section(
         .aria_label(heading_text.clone())
         .gap_2()
         .child(
-            heading(SharedString::from(format!("{id}-heading")), heading_text, 3)
+            heading(SharedString::from(format!("{id}-heading")), heading_text, 2)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(cx.theme().foreground),
         )
@@ -505,60 +511,54 @@ pub(super) fn render_step(id: &str, index: usize, step: &StepLine, cx: &App) -> 
     }
 }
 
-pub(super) fn automatic_runs(view: &WeakEntity<EvalsView>, cx: &App) -> Option<AnyElement> {
-    let entity = view.upgrade()?;
-    let this = entity.read(cx);
-    let inspector = this.page.as_ref()?.inspector.as_ref()?;
+pub(super) fn automatic_runs(
+    this: &EvalsView,
+    inspector: &super::evals_presenters::Inspector,
+    view: &WeakEntity<EvalsView>,
+    cx: &App,
+) -> Option<AnyElement> {
     if inspector.sheet_action != Some(SheetAction::Edit) {
         return None;
     }
     let checks = inspector.checks;
     let enabled = checks.blocked.is_none();
     Some(
-        h_flex()
+        v_flex()
             .id("evals-checks")
             .test_support()
             .role(Role::Group)
             .aria_label(copy::RUN_AUTOMATICALLY)
             .w_full()
-            .items_start()
-            .gap_4()
+            .gap_2()
             .child(
                 div()
                     .text_sm()
-                    .text_color(cx.theme().muted_foreground)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
                     .child(copy::RUN_AUTOMATICALLY),
             )
-            // A narrow sheet wraps the second check under the first, not under the label.
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_x_4()
-                            .gap_y_1()
-                            .child(check_box(
-                                "evals-check-on-save",
-                                copy::CHECK_ON_SAVE,
-                                checks.on_save,
-                                enabled,
-                                CheckKind::OnSave,
-                                this,
-                                view.clone(),
-                            ))
-                            .child(check_box(
-                                "evals-check-before-update",
-                                copy::CHECK_BEFORE_UPDATE,
-                                checks.before_update,
-                                enabled,
-                                CheckKind::BeforeUpdate,
-                                this,
-                                view.clone(),
-                            )),
-                    )
+                    .w_full()
+                    .gap_1p5()
+                    .child(check_box(
+                        "evals-check-on-save",
+                        copy::CHECK_ON_SAVE,
+                        checks.on_save,
+                        enabled,
+                        CheckKind::OnSave,
+                        this,
+                        view.clone(),
+                    ))
+                    .child(check_box(
+                        "evals-check-before-update",
+                        copy::CHECK_BEFORE_UPDATE,
+                        checks.before_update,
+                        enabled,
+                        CheckKind::BeforeUpdate,
+                        this,
+                        view.clone(),
+                    ))
                     .when_some(checks.blocked, |this, reason| {
                         this.child(muted_line("evals-checks-blocked", reason, cx))
                     }),

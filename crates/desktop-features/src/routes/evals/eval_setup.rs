@@ -302,6 +302,12 @@ impl SetupForm {
     pub(crate) fn toggle(&mut self, harness: HarnessId, ticked: bool) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
             row.ticked = ticked;
+            if ticked
+                && row.model == ModelPick::Unchosen
+                && let Some(first) = row.catalog.models.first()
+            {
+                row.model = ModelPick::Chosen(first.id.clone());
+            }
         }
         self.sync_drafting();
     }
