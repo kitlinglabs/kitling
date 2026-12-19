@@ -1,8 +1,5 @@
-//! Harness plugins Kitling brought into the Library on its own (auto-adoption): machine-local
-//! rows outside authority, like `upstream_checks`. Never exported or synced.
-//!
-//! A row whose source is gone (`source_id` NULL, set by the foreign key when the source is
-//! removed) is a plugin the user declined: it is never brought in again.
+//! Harness plugins Kitling brought into the Library on its own: machine-local rows outside
+//! authority. A row whose source is gone is a plugin the user declined for good.
 
 use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use domain::harness::HarnessId;

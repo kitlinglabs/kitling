@@ -593,7 +593,6 @@ fn observe_database(
     }
 }
 
-/// Reads `OpenCode`'s `opencode.db`.
 fn observe_opencode(
     scan: &UsageSourceScan,
     fallback_root: Option<PathBuf>,
@@ -886,9 +885,6 @@ mod tests {
         }
     }
 
-    /// One entry that breaks the usage contract costs only itself: the rest of the source's
-    /// evidence still forms a batch the engine accepts, instead of the whole scan failing on
-    /// every pass.
     #[test]
     fn evidence_that_breaks_the_contract_is_dropped_alone() -> TestResult {
         use crate::activity::{
@@ -1000,9 +996,6 @@ mod tests {
         Ok(())
     }
 
-    /// `OpenCode`'s database: a completed `skill` tool call is a confirmed load at its own time
-    /// and a top-level session is one session. A missing database is `SourceMissing`; one
-    /// without the session tables is `SourceUnreadable`, never an error that stops the scan.
     #[test]
     fn opencode_database_reports_skill_calls_and_sessions() -> TestResult {
         let (_home, gateway, source, root) = usage_source(HarnessId::OpenCode)?;
@@ -1110,7 +1103,6 @@ mod tests {
         Ok(())
     }
 
-    /// A transcript source's loads carry its harness, detection method and confidence.
     #[test]
     fn transcript_sources_report_loads_as_their_harness() -> TestResult {
         use engine::insights::activity::ActivityConfidence;

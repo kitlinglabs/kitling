@@ -1,11 +1,8 @@
-//! The Add from Git sheet's state and copy (design spec S3, and S6a for a proposed source).
+//! The Add from Git sheet's state and copy.
 //!
 //! It only fetches: Continue validates the URL, branch, and folder, gets the files, and hands
-//! them to a one-click install, which grants nothing. Errors sit under the field in at most
-//! eight words with one recovery action, the input is kept, and git's own text appears only
-//! under Show details, sanitised. A proposed source shows what was proposed read-only,
-//! who asked, and "⚑ New host" when no source already uses its host. The view observes this
-//! entity; the session controller drives it.
+//! them to a one-click install, which grants nothing. Git's own text appears only under Show
+//! details, sanitised.
 
 use super::git_sheet_preview::{Discovered, SourceRequestRef};
 use domain::errors::ValidationError;

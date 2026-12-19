@@ -1,5 +1,3 @@
-//! NDJSON framing and the session handshake.
-
 use std::io::{BufRead, Write};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

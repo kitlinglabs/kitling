@@ -1,5 +1,3 @@
-//! Empty-state presentation for routes without collection content.
-
 use gpui::{
     AnyElement, App, Div, ElementId, IntoElement, RenderOnce, Role, SharedString, Stateful,
     StyleRefinement, Styled, Window, div, prelude::*,

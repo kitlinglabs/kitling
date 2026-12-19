@@ -1,9 +1,10 @@
 //! Portable package and authoritative `SQLite` persistence for a `Kitling` library.
 
 #![warn(unreachable_pub)]
-// `unreachable_pub` requires `pub(crate)` for crate-internal items in private modules, which
-// is exactly what this nursery lint rejects; the two are documented as conflicting.
-#![allow(clippy::redundant_pub_crate)]
+#![allow(
+    clippy::redundant_pub_crate,
+    reason = "`unreachable_pub` requires the `pub(crate)` this nursery lint rejects"
+)]
 
 pub mod authoring;
 mod durability;
@@ -37,11 +38,8 @@ pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_BUNDLE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_BUNDLE_FILES: usize = 1_000;
 
-/// Formats every timestamp storage hands out as fixed-width RFC 3339 UTC with milliseconds.
-///
-/// Domain types, portable packages and draft rows compare these strings lexically, so every
-/// writer shares one exact representation. `SQLite` `*_ms` columns hold the same instant as
-/// milliseconds (`library_store::timestamps`).
+/// Fixed-width RFC 3339 UTC with milliseconds: domain types, portable packages and draft rows
+/// compare these strings lexically, so every writer shares one exact representation.
 #[must_use]
 pub fn utc_timestamp(now: chrono::DateTime<chrono::Utc>) -> String {
     now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -75,8 +73,6 @@ pub enum LibraryError {
         "invalid library: library index schema version {version} was created by a newer version of Kitling; update Kitling to open this library"
     )]
     NewerVersion { version: u32 },
-    /// An optimistic precondition failed because durable state changed after it was read.
-    ///
     /// Callers should refresh and retry. It displays exactly like [`LibraryError::Invalid`] so
     /// existing user-facing messages are unchanged.
     #[error("invalid library: {0}")]
@@ -149,11 +145,7 @@ pub(crate) struct LibraryRevisionSummary {
     pub(crate) created_at: String,
 }
 
-/// Loads and hydrates a current-format portable package without writing to it.
-///
-/// Persisted resources omit `entrypointContent`; this loader reconstructs it from
-/// `resources/<resource-id>/canonical/<entrypoint-path>` and verifies every
-/// canonical file against the persisted SHA-256 manifest before returning.
+/// Never writes to the package; every canonical file is verified against its manifest.
 pub fn load_portable_snapshot(data_root: &Path) -> Result<LibrarySnapshot, LibraryError> {
     let _span = tracing::info_span!("storage.load_portable_snapshot").entered();
     let state_path = data_root.join(STATE_FILE);
@@ -273,7 +265,6 @@ pub(crate) fn verify_resource_files_cached(
             resource.id
         )));
     }
-    // `canonical_resource_root` returns the root already resolved.
     let canonical_root = canonical_resource_root_in(resources_root, &resource.id)?;
     if resource.files.is_empty() {
         return Ok(());

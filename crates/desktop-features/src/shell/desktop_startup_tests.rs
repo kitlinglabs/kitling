@@ -3,8 +3,6 @@
 use super::{LibraryFreshness, Route, fresh_library, initial_route_for_startup};
 use runtime::preferences::SetupPreferences;
 
-/// Quitting or closing the window mid-Setup must not leave an unconfigured, empty Library: the
-/// next launch returns to Setup. So does a fresh Library, even when this Mac finished Setup.
 #[test]
 fn startup_opens_setup_until_it_is_finished_for_this_library() {
     let after = |mark: fn(&mut SetupPreferences)| {

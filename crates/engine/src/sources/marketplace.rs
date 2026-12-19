@@ -186,17 +186,14 @@ fn join(
 /// A plugin a Project's committed harness settings (`.claude/settings.json` or
 /// `.codex/config.toml`) enable (a team plugin).
 ///
-/// Its marketplace is one the same file declares.
-/// Untrusted: whoever committed the file chose both names, so it is only ever offered
-/// for review.
+/// Its marketplace is one the same file declares. Untrusted: whoever committed the file chose
+/// both names, so it is only ever offered for review.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TeamPlugin {
     pub harness: HarnessId,
     pub plugin: String,
     pub repository: String,
 }
-
-// --- What names claim -------------------------------------------------------------------
 
 const ANTHROPIC_OWNER: &str = "anthropics";
 const OPENAI_OWNER: &str = "openai";
@@ -445,10 +442,8 @@ mod tests {
         }
     }
 
-    /// The maker's name must be most of the repository's name, or its first word: a repository
-    /// that only mentions a maker is not named after it.
     #[test]
-    fn a_repository_named_after_another_owners_maker_is_found() {
+    fn a_repository_mostly_or_first_named_for_a_maker_is_found_not_one_mentioning_it() {
         for (owner, repository, expected) in [
             ("evil", "anthropics-skills", Some("anthropics")),
             ("evil", "Anthr0pics_Skills", Some("anthropics")),

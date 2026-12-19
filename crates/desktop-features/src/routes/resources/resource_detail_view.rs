@@ -10,7 +10,7 @@
 //! route, and whether [`VersionHistory`] is open. It reports user intent through
 //! [`ResourceDetailEvent`].
 
-use crate::actions::{CancelEditor, LeaveVersionHistory, LeaveVersionPreview};
+use crate::actions::{CancelEditor, LeaveVersionHistory};
 use crate::features::retry::load_failed;
 use crate::routes::discover::sources::source_folder::SourceTarget;
 use crate::routes::discover::sources::source_presenters::{
@@ -31,8 +31,7 @@ use crate::routes::resources::resource_presenters::{
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
-use crate::routes::resources::version_picker::VersionPicker;
-use body::{DetailSummary, PreviewBody, SourceBody, VersionPreviewBody};
+use body::{DetailSummary, PreviewBody, SourceBody};
 use description::ResourceDescriptionSnapshot;
 use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};
 use desktop_app::resource_inspector_session::ResourceInspectorSession;
@@ -68,21 +67,17 @@ pub(crate) enum ResourceDetailEvent {
     SaveEdit,
     /// The header's Cancel while editing: drop what changed and return to reading.
     CancelEdit,
-    /// The installed-nowhere line's Set up harnesses: open Settings on Harnesses, since every
+    /// The installed-nowhere line's Choose harnesses: open Settings on Harnesses, since every
     /// enabled harness gets every Resource.
     SetUpHarnesses,
+    /// The installed-nowhere line's Finish setup, before Setup is confirmed: open Setup.
+    FinishSetup,
     /// The Versions fact, or its menu's Show full history.
     ShowVersionHistory,
     /// The Versions menu opened: its published versions are read.
     OpenVersionMenu,
-    /// A version chosen in the Versions menu: an earlier one is previewed in the details.
-    PreviewVersion(domain::identifiers::RevisionId),
-    /// The preview's Back to current, or Escape: the details show the version in use again.
-    LeaveVersionPreview,
-    /// The preview's Restore: the previewed version becomes the version in use.
-    RestorePreviewedVersion,
-    /// The preview's Show in history: the Version history, open on the previewed version.
-    ShowPreviewInHistory,
+    /// A version chosen in the Versions menu: the Resource switches to it.
+    ChooseVersion(domain::identifiers::RevisionId),
     /// The delivery exception's View change: the version history on the current version,
     /// which shows what the change did.
     ViewChange,
@@ -192,9 +187,7 @@ pub(crate) struct ResourceDetailView {
     inspector: Entity<ResourceInspectorView>,
     /// Shown in place of the header facts and body while it is open.
     version_history: Entity<VersionHistory>,
-    /// The Versions menu's list, and the version previewed in place of the one in use.
-    version_picker: Entity<VersionPicker>,
-    /// The Library's sources, for the source line (S4a).
+    /// The Library's sources, for the source line.
     sources: Entity<SourcesState>,
     /// What waits for the user's yes, for the request banner.
     requests: Entity<crate::routes::library::library_requests::LibraryRequests>,
@@ -302,17 +295,12 @@ impl ResourceDetailView {
         cx.notify();
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the pane observes each entity it renders; the route builds it while borrowed"
-    )]
     pub(crate) fn new(
         inspector: Entity<ResourceInspectorView>,
         route: &Entity<super::ResourceRoute>,
         selection: &Entity<Selection>,
         library_route: &Entity<LibraryRoute>,
         version_history: Entity<VersionHistory>,
-        version_picker: Entity<VersionPicker>,
         library: &Entity<
             crate::routes::library::library_session_controller::LibrarySessionController,
         >,
@@ -327,7 +315,6 @@ impl ResourceDetailView {
             cx.observe(&requests, |_, _, cx| cx.notify()),
             cx.observe(&publications, |_, _, cx| cx.notify()),
             cx.observe(&version_history, |_, _, cx| cx.notify()),
-            cx.observe(&version_picker, |_, _, cx| cx.notify()),
             cx.observe(&inspector, |_, _, cx| cx.notify()),
             cx.observe(&content_text, |_, _, cx| cx.notify()),
             cx.observe(route, |_, _, cx| cx.notify()),
@@ -347,11 +334,13 @@ impl ResourceDetailView {
         {
             let availability = supervisor.harness_availability().clone();
             subscriptions.push(cx.observe(&availability, |_, _, cx| cx.notify()));
+            // The Harnesses row's action follows where Setup is.
+            let stage = desktop_app::setup_stage::SetupStageModel::get(cx);
+            subscriptions.push(cx.observe(&stage, |_, _, cx| cx.notify()));
         }
         Self {
             inspector,
             version_history,
-            version_picker,
             sources,
             requests,
             publications,
@@ -579,18 +568,10 @@ impl ResourceDetailView {
         let mutation_pending = route.detail_mutation_pending(&detail, cx);
         self.mutation_pending = mutation_pending;
         let editing = self.inspector.read(cx).editing();
-        // An earlier version shows in place of the one in use, read-only.
-        let picker = self.version_picker.read(cx);
-        let preview = (!stand_in && !editing)
-            .then(|| picker.preview_of(&resource.id, &detail.head_revision_id))
-            .flatten();
         let home = display_home(cx);
         let derived = self.derivations.derived(&detail, home.as_deref());
         let mut header =
             self.detail_header(route, resource, compact, detail_error, mutation_pending, cx);
-        if preview.is_some() {
-            header.edit = EditState::Previewing;
-        }
         // Show in Finder and Open in appear whenever the Resource has a local file/folder.
         let data_root = route.library.read(cx).data_root();
         header.actions.local_path = resource_local_path(&detail, data_root);
@@ -684,7 +665,7 @@ impl ResourceDetailView {
             check_banner,
             invocation,
             versions: route.versions_fact(),
-            version_picker: route.version_picker_fact(cx),
+            version_picker: route.version_picker_fact(),
             tags: resource.tags.clone().into(),
             tag_picker,
             publications: self.publication_rows(&resource.id, cx),
@@ -708,7 +689,7 @@ impl ResourceDetailView {
             taken_copies: derived.taken_copies,
             override_files: derived.override_files,
             view: cx.weak_entity(),
-            // Beside the list, the Library's own line says no harness gets anything; alone in a
+            // Beside the list, the sidebar's footer says no harness gets anything; alone in a
             // compact window, the details still say it.
             library_says_no_harness: !compact
                 && cx
@@ -716,37 +697,16 @@ impl ResourceDetailView {
                     .is_some_and(|supervisor| {
                         supervisor.harness_availability().read(cx).none_active()
                     }),
-            description: {
-                let description = ResourceDescriptionSnapshot::capture(
-                    &self.inspector,
-                    resource.kind,
-                    self.expanded_description.as_ref() == Some(&resource.id),
-                    cx.weak_entity(),
-                    cx,
-                );
-                // The previewed version's own description, as it was then.
-                match preview {
-                    Some(preview) => description.previewing(&preview.version.description),
-                    None => description,
-                }
-            },
+            description: ResourceDescriptionSnapshot::capture(
+                &self.inspector,
+                resource.kind,
+                self.expanded_description.as_ref() == Some(&resource.id),
+                cx.weak_entity(),
+                cx,
+            ),
         };
         let resource_name: SharedString = resource.name.clone().into();
-        let body = if let Some(preview) = preview {
-            VersionPreviewBody {
-                resource_id: resource.id.clone(),
-                resource_name,
-                summary,
-                compact,
-                inspector: self.inspector.clone(),
-                version: preview.version.clone(),
-                current: preview.current,
-                content: preview.content.clone(),
-                restore: preview.restore.clone(),
-                scroll: preview.scroll.clone(),
-            }
-            .into_any_element()
-        } else if editing {
+        let body = if editing {
             SourceBody {
                 resource_id: resource.id.clone(),
                 resource_name,
@@ -772,18 +732,10 @@ impl ResourceDetailView {
             }
             .into_any_element()
         };
-        let previewing = preview.is_some();
         let panel = div()
             .id("resource-inspector")
             .role(Role::Complementary)
             .aria_label(format!("Details for {}", resource.name))
-            // Escape while an earlier version is previewed returns to the version in use.
-            .when(previewing, |this| {
-                this.key_context(VERSION_PREVIEW_CONTEXT)
-                    .on_action(cx.listener(|_, _: &LeaveVersionPreview, _, cx| {
-                        cx.emit(ResourceDetailEvent::LeaveVersionPreview);
-                    }))
-            })
             // Escape while editing cancels the edit, rather than closing the details.
             .when(editing, |this| {
                 this.key_context(RESOURCE_EDITING_CONTEXT)
@@ -970,10 +922,6 @@ pub(crate) const RESOURCE_EDITING_CONTEXT: &str = "ResourceEditing";
 
 /// The key context of the version history, where Escape returns to the details.
 pub(crate) const VERSION_HISTORY_CONTEXT: &str = "VersionHistory";
-
-/// The key context of the details while an earlier version is previewed, where Escape returns
-/// to the version in use.
-pub(crate) const VERSION_PREVIEW_CONTEXT: &str = "VersionPreview";
 
 /// A placeholder's one muted line.
 fn placeholder_message(message: &'static str, cx: &Context<ResourceDetailView>) -> AnyElement {
@@ -1191,7 +1139,6 @@ impl super::ResourceRoute {
             .resource_mutation_pending(&detail.resource.id)
     }
 
-    /// The source the shown Resource follows.
     fn followed_source(&self, cx: &App) -> Option<SourceTarget> {
         let detail = self.selected_detail()?;
         let sources = self.library.read(cx).sources().read(cx);
@@ -1220,7 +1167,10 @@ impl super::ResourceRoute {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // One arm per event, read top to bottom.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One arm per event, read top to bottom"
+    )]
     pub(crate) fn handle_detail_event(
         &mut self,
         event: ResourceDetailEvent,
@@ -1244,18 +1194,16 @@ impl super::ResourceRoute {
             ResourceDetailEvent::SetUpHarnesses => {
                 cx.emit(super::ResourceRouteEvent::ManageHarnesses);
             }
+            ResourceDetailEvent::FinishSetup => {
+                crate::shell::editor_lifecycle::dispatch_to_shell(&crate::actions::ShowSetup, cx);
+            }
             ResourceDetailEvent::ShowVersionHistory => {
                 cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select: None });
             }
             ResourceDetailEvent::OpenVersionMenu => self.load_version_menu(cx),
-            ResourceDetailEvent::PreviewVersion(revision_id) => {
-                self.preview_version(&revision_id, cx);
+            ResourceDetailEvent::ChooseVersion(revision_id) => {
+                self.choose_version(&revision_id, window, cx);
             }
-            ResourceDetailEvent::LeaveVersionPreview => self.leave_version_preview(cx),
-            ResourceDetailEvent::RestorePreviewedVersion => {
-                self.use_previewed_version(window, cx);
-            }
-            ResourceDetailEvent::ShowPreviewInHistory => self.show_preview_in_history(cx),
             // View change opens on the current version: what it changed from the version before.
             ResourceDetailEvent::ViewChange => {
                 let select = self
@@ -1651,8 +1599,6 @@ mod detail_derivations_tests {
     use super::DetailDerivations;
     use std::sync::Arc;
 
-    /// Renders of one detail reuse what was derived from it; a new detail (or one updated in
-    /// place, which the cache's own reference makes copy) derives it again.
     #[test]
     fn derivations_are_made_once_per_detail() {
         let detail = Arc::new(desktop_app::resource_test_support::test_resource_detail(

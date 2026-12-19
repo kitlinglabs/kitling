@@ -1,8 +1,7 @@
-//! The plugins the harnesses load at user scope, as the Library sees them (Kitling brings them
-//! in on its own: `library_backend`'s `plugin_adoption`), and a Project's team plugins, which
-//! the picker offers to the user's other harnesses. A team plugin is chosen in the picker, then
-//! each installs in one click in turn, its permissions asked once in the sheet adding opens, as
-//! any install's are.
+//! The harnesses' user-scope plugins as the Library sees them, and a Project's team plugins.
+//!
+//! Kitling brings the harnesses' plugins in on its own (`library_backend`'s `plugin_adoption`);
+//! the picker offers team plugins to the user's other harnesses.
 
 use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
 use crate::routes::discover::install::install_controller::InstallFlow;
@@ -107,7 +106,7 @@ pub(crate) struct QueueFailure {
 /// works, otherwise only in part.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct QueueAdded {
-    /// Its name. Untrusted text.
+    /// Untrusted text.
     pub(crate) plugin: String,
     pub(crate) whole: bool,
 }

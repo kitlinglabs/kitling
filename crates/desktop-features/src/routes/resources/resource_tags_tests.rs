@@ -186,7 +186,6 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
     let prompt = drawn(&trigger, cx).unwrap_or_else(|| panic!("the Tags row offers Add tag…"));
     assert_eq!(prompt.role(), Some(gpui::Role::Button));
     assert_eq!(prompt.label(), Some("Add tag"));
-    // Open the inline tag picker directly from the detail pane.
     click(&trigger, cx);
     let add_btn = ["resource-detail-add-tag".into()];
     assert!(

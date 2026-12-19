@@ -1,5 +1,4 @@
-//! Copy for the sheet that reviews and syncs a Project's files to the user's other AI harnesses
-//! (design spec S1, a trust grant underneath), opened from the Project page's banner.
+//! Copy for the sheet that reviews and syncs a Project's files to the user's other harnesses.
 
 use crate::routes::discover::discover_presenters::harness_names;
 use crate::routes::discover::install::install_sheet_presenters::permission_sentence;

@@ -38,7 +38,6 @@ pub struct GitCache {
 
 pub(super) struct LockedRepository {
     pub(super) repository: PathBuf,
-    // Closing the file releases the lock.
     _lock: File,
 }
 

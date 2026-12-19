@@ -1,6 +1,4 @@
-//! The parts every Discover page is built from: the toolbar (the page's title, or its crumbs on a
-//! page inside it), a section's heading with its caption, the trust note, the refresh banner, a
-//! list row, and a skill's or plugin's page with its side panel.
+//! The parts every Discover page is built from.
 
 use super::discover_presenters::{CardNumber, DISCOVER, Stat, crumb_label, monogram};
 use super::discover_view::{DETAIL_WIDTH, DiscoverView, SourceAddress};
@@ -182,7 +180,6 @@ impl DiscoverView {
         }
     }
 
-    /// "Discover", the route's level 1 heading, on its first page.
     pub(super) fn page_title() -> AnyElement {
         heading("discover-page-heading", DISCOVER, 1)
             .flex_shrink_0()

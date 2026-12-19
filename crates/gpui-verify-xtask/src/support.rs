@@ -1,5 +1,3 @@
-//! File helpers: removal and JSON writes that never leave a half-written file.
-
 use anyhow::{Context, Result, bail};
 use std::{fs, io::Write as _, path::Path};
 use tempfile::NamedTempFile;

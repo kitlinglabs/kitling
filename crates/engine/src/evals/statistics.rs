@@ -67,11 +67,10 @@ pub fn wilson(passes: u32, tries: u32) -> Option<Interval> {
     let centre = (p + z2 / (2.0 * n)) / denominator;
     let half = Z_95 * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt() / denominator;
     let permille = |value: f64| {
-        // Clamped to 0..=1000 before the cast, so it always fits.
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "clamped"
+            reason = "clamped to 0..=1000 before the cast"
         )]
         let value = (value.clamp(0.0, 1.0) * 1000.0).round() as u16;
         value
@@ -124,14 +123,13 @@ pub fn classify_case(old: CaseCounts, new: CaseCounts, initial_trials: u32) -> C
     ) else {
         return CaseChange::NotEnoughData;
     };
-    // Compare rates exactly: passes/tries as cross products.
-    let old_rate = u64::from(old.passes()) * u64::from(new.tries());
-    let new_rate = u64::from(new.passes()) * u64::from(old.tries());
-    if old_rate == new_rate {
+    let old_rate_cross_product = u64::from(old.passes()) * u64::from(new.tries());
+    let new_rate_cross_product = u64::from(new.passes()) * u64::from(old.tries());
+    if old_rate_cross_product == new_rate_cross_product {
         return CaseChange::Same;
     }
     if !old_interval.overlaps(new_interval) {
-        return if new_rate < old_rate {
+        return if new_rate_cross_product < old_rate_cross_product {
             CaseChange::Regressed
         } else {
             CaseChange::Improved
@@ -368,10 +366,9 @@ pub fn can_still_flip(pairs: &[PairedCase], initial_trials: u32) -> bool {
     if open.is_empty() {
         return false;
     }
-    // Every (down, up) split the open cases can reach.
-    let mut splits = BTreeSet::from([(fixed_down, fixed_up)]);
+    let mut reachable_down_up_splits = BTreeSet::from([(fixed_down, fixed_up)]);
     for [can_down, can_tie, can_up] in open {
-        splits = splits
+        reachable_down_up_splits = reachable_down_up_splits
             .into_iter()
             .flat_map(|(down, up)| {
                 [
@@ -383,7 +380,7 @@ pub fn can_still_flip(pairs: &[PairedCase], initial_trials: u32) -> bool {
             .flatten()
             .collect();
     }
-    splits
+    reachable_down_up_splits
         .into_iter()
         .any(|(down, up)| significant(down, up) != now)
 }
@@ -610,7 +607,6 @@ mod tests {
             (&[Same, Same], None, ChangeVerdict::Same),
             (&[], None, ChangeVerdict::Same),
             (&[Worse, Same], None, ChangeVerdict::Worse),
-            // Worse in one measure outweighs better in the other.
             (&[Worse, Better], None, ChangeVerdict::Worse),
             (&[Better, TooClose], None, ChangeVerdict::Better),
             (&[Same, TooClose], None, ChangeVerdict::TooClose),
@@ -642,8 +638,10 @@ mod tests {
                 "{down} down {up} up: {p}, want {want}"
             );
         }
-        // Hundreds of cases neither underflow nor overflow.
-        assert!(sign_test(600, 400) < 1e-9);
+        assert!(
+            sign_test(600, 400) < 1e-9,
+            "hundreds of cases neither underflow nor overflow"
+        );
         assert!((sign_test(500, 500) - 1.0).abs() < 1e-9);
     }
 

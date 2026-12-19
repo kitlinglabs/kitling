@@ -209,9 +209,8 @@ fn recovers_partial_multi_member_capsules_idempotently() -> Result<(), Box<dyn s
     Ok(())
 }
 
-/// Commits a create and an update, then rebuilds the crash window between the `SQLite` authority
-/// commit and the journal recording `AuthorityCommitted`: the previous bundle is still backed up
-/// and the journal still names the committed operation.
+/// The crash window between the `SQLite` authority commit and the journal recording
+/// `AuthorityCommitted`.
 fn authority_committed_crash_window()
 -> Result<(tempfile::TempDir, Resource, PathBuf), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -280,8 +279,10 @@ fn a_committed_authority_without_its_canonical_bundle_requires_recovery()
         recover_authoring(root.path()),
         Err(AuthoringError::RecoveryRequired(_))
     ));
-    // Nothing is guessed: the backup and the journal stay for explicit recovery.
-    assert!(resource_root.join(CANONICAL_BACKUP_DIR).exists());
+    assert!(
+        resource_root.join(CANONICAL_BACKUP_DIR).exists(),
+        "the backup stays for explicit recovery"
+    );
     assert!(root.path().join(JOURNAL_FILE).exists());
     Ok(())
 }
@@ -361,8 +362,6 @@ fn discards_a_journal_written_before_any_bundle_changed() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// A write whose authority committed is a success even when the I/O after the commit fails:
-/// recovery finalises it, so the caller must not hear a failure for a durable change.
 #[test]
 fn a_failure_after_the_authority_commit_reports_the_committed_write()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -393,8 +392,6 @@ fn a_failure_after_the_authority_commit_reports_the_committed_write()
     Ok(())
 }
 
-/// A crash mid-rollback (the uncommitted bundle moved aside, the backup not yet restored) leaves
-/// `.canonical-<id>.rollback`; the next recovery restores the backup and sweeps that directory.
 #[test]
 fn recovery_sweeps_a_rollback_left_by_a_crash_mid_rollback()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -470,8 +467,7 @@ fn a_committed_write_whose_cleanup_keeps_failing_still_succeeds()
     Ok(())
 }
 
-/// A journal written now still reads as the pre-Phase 3 journal, which requires `phase`, so a
-/// downgraded build can recover it instead of failing every write on `JournalDecode`.
+/// Older builds require `phase`, so a downgraded build can recover a journal written now.
 #[test]
 fn a_journal_written_now_reads_as_the_previous_build_journal()
 -> Result<(), Box<dyn std::error::Error>> {

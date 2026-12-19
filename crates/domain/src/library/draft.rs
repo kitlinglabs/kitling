@@ -1,5 +1,3 @@
-//! Autosaved Resource drafts.
-
 use crate::errors::ValidationError;
 use crate::identifiers::{BundleDigest, DraftGeneration, DraftId, ResourceId, RevisionId, TagSet};
 use crate::resource::{InvocationPolicy, ResourceKind};
@@ -54,8 +52,6 @@ impl ResourceDraft {
     pub const MAX_CONTENT_BYTES: usize = 10 * 1024 * 1024;
     pub const MAX_TIMESTAMP_BYTES: usize = 128;
 
-    /// Builds a validated, recoverable Resource draft.
-    ///
     /// Empty name and content values are accepted because they are valid transient editor states.
     /// The explicit commit boundary remains responsible for complete Resource validation.
     #[allow(

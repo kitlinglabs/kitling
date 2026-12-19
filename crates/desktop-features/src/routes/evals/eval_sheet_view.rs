@@ -1,10 +1,7 @@
-//! The Add eval sheet: a dialog over the Evals page that
-//! reads the skill's head, drafts cases from its `SKILL.md` (or opens the cases it has), lets the
-//! person edit them in one scrolling list, and saves them as a new version of the skill.
+//! The Add eval sheet: drafts or opens a skill's cases, and saves them as a new version.
 //!
-//! Its state and words are [`super::eval_sheet`]; this entity keeps one growing text field per
-//! case, reports each edit there, and runs the read, the draft and the save. Drafting is the
-//! app's (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
+//! Its state and words are [`super::eval_sheet`]. Drafting is the app's
+//! (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
 
 use super::eval_sheet::{
     self as copy, CaseSection, PassesWhen, SheetCase, SheetModel, SheetPhase, SheetProblem,

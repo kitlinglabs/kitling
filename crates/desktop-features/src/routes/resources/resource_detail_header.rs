@@ -42,7 +42,6 @@ pub(super) const EDIT_EVAL: &str = "Edit eval";
 /// source it follows. Version history sits on the Versions row; a marketplace's Update it there
 /// on its own row.
 #[derive(Clone)]
-#[allow(clippy::struct_excessive_bools)] // Menu visibility flags projected once per render.
 pub(super) struct DetailActions {
     /// The Resource's kind, which Delete names ("Delete skill…").
     pub(super) kind: ResourceKind,
@@ -107,11 +106,7 @@ pub(super) enum FollowedSource {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EditState {
     Reading,
-    Editing {
-        save: SaveState,
-    },
-    /// An earlier version is previewed, read-only: there is nothing to edit.
-    Previewing,
+    Editing { save: SaveState },
 }
 
 /// Whether Save can make a version of the edit and, when it cannot, whether the edit lacks
@@ -486,7 +481,6 @@ fn edit_actions(
 ) -> Vec<AnyElement> {
     let save = match edit {
         EditState::Editing { save } => save,
-        EditState::Previewing => return Vec::new(),
         EditState::Reading => {
             let view = view.clone();
             return vec![
@@ -534,7 +528,7 @@ fn edit_actions(
     ]
 }
 
-#[allow(clippy::too_many_lines)] // One flat list, read top to bottom.
+#[expect(clippy::too_many_lines, reason = "One flat list, read top to bottom")]
 fn actions_menu(
     actions: DetailActions,
     view: &WeakEntity<ResourceDetailView>,

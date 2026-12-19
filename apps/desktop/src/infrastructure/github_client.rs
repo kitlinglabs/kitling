@@ -1,11 +1,9 @@
-//! Blocking HTTP adapter for GitHub: the GitHub App device-flow sign-in, token refresh, and
-//! the read-only API calls that find plugin repositories: those holding any marketplace
-//! catalog or skills folder Kitling can add, on their default branch.
+//! Blocking HTTP adapter for GitHub: device-flow sign-in, token refresh, and finding plugin
+//! repositories.
 //!
-//! Only the app's public client ID is needed: the device flow and its refreshes take no client
-//! secret. The client ID and app slug come from `KITLING_GITHUB_CLIENT_ID` and
-//! `KITLING_GITHUB_APP_SLUG`, read at run time first (for development) and otherwise baked in
-//! at build time. Without both, the build offers nothing about GitHub.
+//! The device flow takes no client secret. `KITLING_GITHUB_CLIENT_ID` and
+//! `KITLING_GITHUB_APP_SLUG` are read at run time first, otherwise baked in at build time; without
+//! both, the build offers nothing about GitHub.
 
 use desktop_app::account::{SecretString, unix_now};
 use desktop_app::github_connection::{
@@ -31,19 +29,15 @@ const API_VERSION: &str = "2022-11-28";
 const USER_AGENT: &str = "Kitling Desktop";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// Repositories per GraphQL page, and how many pages one organization may take: large
-/// organizations are cut off rather than scanned without end.
+/// Large organizations are cut off rather than scanned without end.
 const PAGE_SIZE: u32 = 100;
 const MAX_PAGES: usize = 5;
 
 const CATALOG_ALIAS: &str = "catalog";
 const MANIFEST_ALIAS: &str = "manifest";
 
-/// The repository query Kitling sends, one page at a time. It asks which files make a
-/// repository worth suggesting, on its default branch: every marketplace catalog
-/// (`catalog_files`), every harness's plugin manifest (`HARNESS_PLUGIN_MANIFESTS`) and a
-/// `skills` folder. Manifests are fetched only to leave a repository out: Kitling installs
-/// plugins through a marketplace, and a plugin manifest without one can't be added.
+/// Asks which files make a repository worth suggesting. Plugin manifests are fetched only to
+/// leave a repository out: a plugin manifest without a marketplace can't be added.
 fn repositories_query() -> String {
     use harnesses::marketplace::{
         catalog::{CatalogFile, catalog_files},
@@ -367,9 +361,7 @@ impl GraphRepository {
             .any(|(key, object)| key.starts_with(alias) && object.is_some())
     }
 
-    /// The repository, when it holds any harness's marketplace catalog, or a skills folder
-    /// without any harness's plugin manifest. A plugin manifest without a marketplace can't be
-    /// added, so it isn't suggested.
+    /// A plugin manifest without a marketplace can't be added, so it isn't suggested.
     fn into_found(self) -> Option<OrganizationRepository> {
         let layout = if self.holds(CATALOG_ALIAS) {
             PluginLayout::Marketplace
@@ -532,15 +524,15 @@ mod tests {
 
     #[test]
     fn a_repository_is_suggested_only_for_what_it_holds() {
-        // Each flag is whether the file behind that alias exists: Claude Code's catalog, the
-        // `.agents` catalog, Claude Code's manifest, Codex's manifest, then the skills folder.
         let present = |yes: bool| yes.then(|| serde_json::json!({ "__typename": "Blob" }));
-        let repository = |catalogs: [bool; 2], manifests: [bool; 2], skills: bool| {
-            let catalogs = catalogs
+        let repository = |claude_and_agents_catalogs: [bool; 2],
+                          claude_and_codex_manifests: [bool; 2],
+                          skills: bool| {
+            let catalogs = claude_and_agents_catalogs
                 .into_iter()
                 .enumerate()
                 .map(|(index, yes)| (format!("{CATALOG_ALIAS}{index}"), present(yes)));
-            let manifests = manifests
+            let manifests = claude_and_codex_manifests
                 .into_iter()
                 .enumerate()
                 .map(|(index, yes)| (format!("{MANIFEST_ALIAS}{index}"), present(yes)));
@@ -564,9 +556,6 @@ mod tests {
                 .map(|found| found.layout),
             Some(PluginLayout::Marketplace)
         );
-        // Reproduces the report: a lone plugin (plugin.json, no marketplace.json) was
-        // suggested, but Kitling installs plugins only through a marketplace, so its row
-        // failed with "A plugin without a marketplace" and Try again could never succeed.
         assert!(
             node(false, true, false).into_found().is_none(),
             "a lone plugin can't be added, so it isn't suggested"
@@ -582,7 +571,6 @@ mod tests {
             Some(PluginLayout::Skills)
         );
         assert!(node(false, false, false).into_found().is_none());
-        // Moracle: `.codex-plugin/plugin.json` and `skills/` is a plugin, not loose skills.
         assert!(
             repository([false, false], [false, true], true)
                 .into_found()

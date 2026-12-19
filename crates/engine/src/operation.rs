@@ -190,13 +190,13 @@ mod tests {
                 })
             );
         }
-        // The refusal quotes only the first 64 characters of what it refused.
         let long = "x".repeat(Actor::MAX_BYTES);
         assert_eq!(
             Actor::agent(&long),
             Err(ActorError {
                 value: format!("agent:{long}")[..64].to_owned()
-            })
+            }),
+            "the refusal quotes only the first 64 characters of what it refused"
         );
     }
 

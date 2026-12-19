@@ -1,16 +1,8 @@
 //! Publishing a Skill into the user's local clone of a marketplace repository, and the
 //! publications that remember it.
 //!
-//! - [`candidates`]: the clones the Add to a marketplace sheet offers, most recent first, read
-//!   from what the Library already knows (publications, Projects added or suggested, followed
-//!   marketplaces), never from a disk scan.
-//! - [`publish`]: writes the Skill's head into a clone in the layout it has
-//!   (`harnesses::marketplace_publish`), then records the publication. A folder changed outside
-//!   Kitling is replaced only when the user asks.
-//! - [`create`]: Make it a marketplace (or Start a new marketplace), then [`publish`].
-//! - [`state`]: each publication's state, read on demand; git is never polled.
-//!
-//! Kitling never runs a git command that writes: commit, push and pull request stay with the
+//! A publication's [`state`] is read on demand; git is never polled. Kitling never runs a git
+//! command that writes: commit, push and pull request stay with the
 //! user. Publication rows are machine-local.
 
 use std::path::{Path, PathBuf};

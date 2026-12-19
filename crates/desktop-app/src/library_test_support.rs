@@ -3,7 +3,6 @@
 use serde_json::json;
 use std::path::Path;
 
-/// Writes an empty current-schema Library into `root`.
 pub fn write_current_schema_library(root: &Path) {
     std::fs::write(
         root.join("state.json"),

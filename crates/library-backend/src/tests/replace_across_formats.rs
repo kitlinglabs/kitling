@@ -1,9 +1,5 @@
-//! Replace across formats: a plugin's Claude Code command or agent may replace the Library's
-//! command or agent of the same name that was adopted from another harness (a Codex prompt, a
-//! Cursor or `OpenCode` command) or made in Kitling, since Replace takes the incoming files
-//! whole and delivery renders them for every harness. When the Library's one already holds the
-//! same content everywhere (its files, and each harness copy as it is or as Kitling renders it
-//! there), adding the plugin takes it over without asking.
+//! Replace across formats: Replace takes the incoming files whole and delivery renders them for
+//! every harness, so a plugin's command or agent may replace one adopted from another harness.
 
 use super::upstream::{
     Fixture, committed, defaults, fixture, install_plugin, latest_origin, plan, plugin_kind,
@@ -225,8 +221,10 @@ fn identical_commands_adopted_from_other_harnesses_are_taken_over_without_asking
         );
         deliver(&fixture, &id_of(&after)?)?;
     }
-    // Codex custom prompts are deprecated: Replace removes the old source and never delivers back.
-    assert!(listing(&fixture, ".codex/prompts")?.is_empty());
+    assert!(
+        listing(&fixture, ".codex/prompts")?.is_empty(),
+        "Codex custom prompts are deprecated: Replace never delivers one back"
+    );
     assert_eq!(
         listing(&fixture, ".cursor/commands")?,
         ["refs.md", "search.md"]
@@ -320,7 +318,6 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
         "deprecated ~/.codex/prompts is not delivered to"
     );
 
-    // The next update applies against the new files.
     let newer = SEARCH.replace("Search for", "Search everywhere for");
     let update = grepika(&[("commands/search.md", &newer)], 'b')?;
     let planned = plan(&fixture, &source_id, &update)?;
@@ -334,7 +331,6 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
     )?)?;
     assert_eq!(resource(&fixture, &search)?.entrypoint_content, newer);
 
-    // Going back to the version before Replace works and keeps the new format.
     let [replaced] = replaced.as_ref() else {
         return Err(format!("one replaced: {replaced:?}").into());
     };
@@ -424,8 +420,6 @@ fn replace_takes_an_agent_whose_entrypoint_sits_elsewhere() -> Result<(), Box<dy
     Ok(())
 }
 
-/// An agent whose `OpenCode` copy was edited there cannot be replaced (that copy would be
-/// lost), and the preview says why, naming the harness.
 #[test]
 fn an_agent_edited_in_a_harness_keeps_yours_and_says_where() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

@@ -121,10 +121,8 @@ fn a_card_installs_from_the_keyboard(cx: &mut TestAppContext) {
     );
 }
 
-/// Offline keeps the picks with one muted line; a failed refresh offers Retry; an empty
-/// category says so; an installed pick shows "Added" instead of Install.
 #[gpui::test]
-fn states_replace_one_line(cx: &mut TestAppContext) {
+fn offline_failed_empty_and_added_states_each_take_one_line(cx: &mut TestAppContext) {
     let (view, picks, sources, events, cx) = view(cx, |picks, cx| {
         picks.receive_catalog(
             catalog(&[("notes", "Release notes", CatalogCategory::Writing)]),
@@ -166,9 +164,6 @@ fn states_replace_one_line(cx: &mut TestAppContext) {
     assert_eq!(events.borrow().as_slice(), [DiscoverViewEvent::Refresh]);
 }
 
-/// The results are computed again only when something they are computed from changes: a
-/// detail opening keeps them; a sort, a search, a new catalog, or a new directory replaces
-/// them.
 #[gpui::test]
 fn results_are_kept_until_what_they_come_from_changes(cx: &mut TestAppContext) {
     use crate::routes::discover::discover_search::tests::repository;
@@ -238,8 +233,6 @@ fn results_are_kept_until_what_they_come_from_changes(cx: &mut TestAppContext) {
     assert!(!Rc::ptr_eq(&relisted, &results(cx)), "the sources");
 }
 
-/// Opening a pick moves focus to the detail's first control; Escape closes it and returns
-/// focus to the card that opened it. On the detail, Install is the primary action.
 #[gpui::test]
 fn a_detail_takes_focus_and_escape_returns_it_to_its_card(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -565,11 +558,8 @@ fn a_marketplace_from_a_flagged_result_keeps_its_flags(cx: &mut TestAppContext) 
     );
 }
 
-/// Add from Git hands a marketplace to Discover: focus lands on its first plugin card.
-/// "Kitling picks" goes back with focus on the first pick card, and Escape with no detail
-/// open leaves the marketplace too.
 #[gpui::test]
-fn focus_follows_the_marketplace_scope(cx: &mut TestAppContext) {
+fn focus_enters_a_marketplace_and_returns_to_the_picks_on_leaving(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
         picks.receive_catalog(
@@ -757,8 +747,6 @@ fn remote_plugin_marketplace() -> Arc<Marketplace> {
     })
 }
 
-/// Picks that could not be read at all (no catalog service, or its read failed) never show
-/// skeleton cards forever: one line says they couldn't load, with Retry, and Retry asks again.
 #[gpui::test]
 fn picks_that_could_not_load_offer_retry_instead_of_a_skeleton(cx: &mut TestAppContext) {
     let (view, _, _, events, cx) = view(cx, |picks, cx| {
@@ -892,9 +880,6 @@ fn plugin_status(catalog: &str, plugin: &str) -> engine::upstream::UpstreamSourc
     status
 }
 
-/// Remove… shows beside Follow only while the Library holds a plugin source from the
-/// marketplace shown (another marketplace's plugin does not count), and it asks to remove that
-/// marketplace.
 #[gpui::test]
 fn remove_shows_while_the_library_holds_a_plugin_from_the_marketplace(cx: &mut TestAppContext) {
     let (view, _, sources, events, cx) = view(cx, |picks, cx| {

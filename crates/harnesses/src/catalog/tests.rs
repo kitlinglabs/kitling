@@ -610,17 +610,15 @@ fn discovered_claude_command(config: &std::path::Path) -> TestResult<Resource> {
     Ok(Resource::try_from_fields(fields)?)
 }
 
-/// The command file a Command was discovered from is its Claude Code copy: delivery to Claude
-/// Code plans that file and never a second `skills/<slug>` representation of the same command.
 #[test]
 fn a_command_discovered_in_claude_code_is_delivered_in_place_not_as_a_second_skill() -> TestResult {
     let home = tempdir()?;
     let config = home.path().join(".claude");
-    // A file with no frontmatter allows the model, as discovery reads it.
+    let no_frontmatter_allows_the_model_as_discovery_reads_it = ALLOW_MODEL;
     let (command, claude) = in_place_command(
         &config,
         "Summarise yesterday's commits as a standup note.\n",
-        ALLOW_MODEL,
+        no_frontmatter_allows_the_model_as_discovery_reads_it,
     )?;
 
     let rendered = render(&command, &entrypoint_bundle(&command)?, &claude)?;
@@ -641,12 +639,11 @@ fn a_command_discovered_in_claude_code_is_delivered_in_place_not_as_a_second_ski
         "{:#?}",
         plan.changes
     );
-    // The existing file already holds the Kitling version, so nothing is created or rewritten.
     assert!(
         plan.changes
             .iter()
             .all(|change| change.before_digest == change.after_digest),
-        "{:#?}",
+        "the existing file already holds the Kitling version: {:#?}",
         plan.changes
     );
     Ok(())
@@ -751,12 +748,9 @@ fn an_unchanged_command_kept_in_place_renders_as_its_file_byte_for_byte() -> Tes
 }
 
 #[test]
-fn changing_the_policy_of_a_command_kept_in_place_sets_only_the_policy_field() -> TestResult {
+fn allowing_the_user_updates_a_delivered_command_by_adding_only_that_field() -> TestResult {
     let home = tempdir()?;
     let config = home.path().join(".claude");
-
-    // Delivered unchanged, the file keeps its bytes and gets a receipt; allowing the user then
-    // plans an Update that adds only that field before the closing line.
     let expected = "---\r\nallowed-tools: Bash(git log:*)\r\n\r\n# kept comment\r\n\
                     argument-hint: [since]\r\ndescription:   Standup notes\r\n\
                     user-invocable: true\r\n---\r\n\r\n\
@@ -796,17 +790,21 @@ fn changing_the_policy_of_a_command_kept_in_place_sets_only_the_policy_field() -
         fs::read_to_string(config.join("commands/standup.md"))?,
         expected
     );
-    // Delivering again plans nothing.
     let plan = crate::workflow::plan_install(&command, &bundle, &claude, Some(&receipt))?;
     assert!(
         plan.changes
             .iter()
             .all(|change| change.before_digest == change.after_digest),
-        "{:#?}",
+        "delivering again plans nothing: {:#?}",
         plan.changes
     );
+    Ok(())
+}
 
-    // Allowing the model removes only the line that denied it.
+#[test]
+fn allowing_the_model_removes_only_the_line_that_denied_it() -> TestResult {
+    let home = tempdir()?;
+    let config = home.path().join(".claude");
     let denied = "---\ndescription: Standup notes\ndisable-model-invocation: true\n\n\
                   argument-hint: [since]\n---\nSummarise yesterday's commits.\n\n";
     let (command, claude) = in_place_command(&config, denied, ALLOW_MODEL)?;
@@ -815,8 +813,13 @@ fn changing_the_policy_of_a_command_kept_in_place_sets_only_the_policy_field() -
         "---\ndescription: Standup notes\n\nargument-hint: [since]\n---\n\
          Summarise yesterday's commits.\n\n"
     );
+    Ok(())
+}
 
-    // A different value is replaced on its own line, in place.
+#[test]
+fn a_different_policy_value_is_replaced_on_its_own_line() -> TestResult {
+    let home = tempdir()?;
+    let config = home.path().join(".claude");
     let (command, claude) = in_place_command(
         &config,
         "---\nfoo: 1\nuser-invocable: false\nbar: 2\n---\nBody\n",
@@ -826,9 +829,13 @@ fn changing_the_policy_of_a_command_kept_in_place_sets_only_the_policy_field() -
         rendered_in_place(&command, &claude)?,
         "---\nfoo: 1\nuser-invocable: true\nbar: 2\n---\nBody\n"
     );
+    Ok(())
+}
 
-    // A file with no frontmatter gains a header holding only the changed field; the body is
-    // kept as it is.
+#[test]
+fn a_command_without_frontmatter_gains_a_header_of_only_the_changed_field() -> TestResult {
+    let home = tempdir()?;
+    let config = home.path().join(".claude");
     let (command, claude) =
         in_place_command(&config, "Summarise yesterday's commits.\n\n", ALLOW_USER)?;
     assert_eq!(
@@ -864,9 +871,7 @@ fn a_command_kept_in_place_with_leading_comments_edits_the_header_after_them() -
             "  <!-- one --><!-- two -->\r\n\r\n---\r\nuser-invocable: true\r\n---\r\nBody",
         ),
         (
-            // Discovery stops at an unterminated comment and reads no header, so the header
-            // after it is not the Command's; a new one goes at the top.
-            "unterminated comment",
+            "unterminated comment: discovery reads no header after it, so one goes at the top",
             "<!-- open\n---\ndescription: x\n---\nBody",
             "---\nuser-invocable: true\n---\n\n<!-- open\n---\ndescription: x\n---\nBody",
         ),
@@ -876,9 +881,12 @@ fn a_command_kept_in_place_with_leading_comments_edits_the_header_after_them() -
         let config = home.path().join(".claude");
         let (command, claude) = in_place_command(&config, content, ALLOW_USER)?;
         assert_eq!(rendered_in_place(&command, &claude)?, expected, "{name}");
-        // Unchanged, the file renders as itself.
         let (command, claude) = in_place_command(&config, expected, ALLOW_USER)?;
-        assert_eq!(rendered_in_place(&command, &claude)?, expected, "{name}");
+        assert_eq!(
+            rendered_in_place(&command, &claude)?,
+            expected,
+            "{name}: unchanged, the file renders as itself"
+        );
     }
     Ok(())
 }

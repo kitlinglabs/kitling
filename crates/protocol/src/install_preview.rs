@@ -241,8 +241,6 @@ mod tests {
     };
     use engine::install_preview::{Permission, PreviewFile};
 
-    /// Every string that came from the source reaches the wire with bidirectional, zero-width,
-    /// and tag characters shown, never passed through.
     #[test]
     fn remote_text_is_sanitised_on_the_wire() -> Result<(), Box<dyn std::error::Error>> {
         let hostile = "a\u{202E}b\u{200B}c\u{E0041}";

@@ -56,9 +56,6 @@ fn hostile_fields_are_refused_before_fetching(cx: &mut TestAppContext) {
     });
 }
 
-/// Only the sheet's own fetch answers: a fetch cancelled by Escape, whose sheet was opened
-/// again and fetches anew, changes nothing when it fails or finishes, and its progress
-/// stops.
 #[gpui::test]
 fn only_the_current_fetch_answers(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| AddFromGitSheet::default());
@@ -201,8 +198,6 @@ fn errors_sit_under_their_field_and_take_focus(cx: &mut TestAppContext) {
     });
 }
 
-/// A proposed source that can't be reached names its host; a recovery that needs editing
-/// opens the editable sheet filled in with what was proposed.
 #[gpui::test]
 fn a_proposed_source_names_its_host_and_opens_filled_in(cx: &mut TestAppContext) {
     let source = ProposedSource::parse("https://gitlab.acme.dev/team/skills", Some("main"), None)
@@ -220,7 +215,6 @@ fn a_proposed_source_names_its_host_and_opens_filled_in(cx: &mut TestAppContext)
             }),
             cx,
         );
-        // Fetches what was proposed.
         let token = fetch(sheet, "", "", "", cx);
         sheet.failed(
             &token,
@@ -272,8 +266,6 @@ fn a_large_fetch_shows_its_bytes_so_far(cx: &mut TestAppContext) {
     });
 }
 
-/// Over ssh, Show details never carries git's excerpt (text an ssh server can steer), only
-/// the kind's summary; over https the sanitised excerpt stays.
 #[test]
 fn an_ssh_failure_shows_no_server_excerpt() -> Result<(), Box<dyn std::error::Error>> {
     let error = SourceError::Git(GitError::AuthenticationFailed {
@@ -320,8 +312,6 @@ fn a_moved_plugin_says_where_and_copy_says_couldnt() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// A closed Library or a source Kitling can't read is not git missing: neither tells the person
-/// that Git sources aren't available.
 #[test]
 fn a_closed_library_or_unreadable_source_does_not_blame_git()
 -> Result<(), Box<dyn std::error::Error>> {

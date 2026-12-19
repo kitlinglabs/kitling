@@ -93,7 +93,7 @@ impl SettingsPage {
     pub(crate) const fn description(self) -> Option<&'static str> {
         match self {
             Self::General | Self::Appearance | Self::Account | Self::About => None,
-            Self::Harnesses => Some("Choose which AI harnesses Kitling keeps in sync."),
+            Self::Harnesses => Some("Choose which AI harnesses Kitling delivers your Library to."),
             Self::Sources => Some("Git repositories and plugins Kitling checks for updates."),
             Self::Agents => Some("Control how AI harnesses connect to and change your Library."),
             Self::Evals => Some("Default harnesses, models, and run limits for skill evals."),
@@ -181,13 +181,13 @@ mod tests {
                 "About",
             ]
         );
-        // Harnesses are not the Agent resource type, so they do not share its icon.
         assert_ne!(
             SettingsPage::Harnesses.icon_path(),
             crate::features::resource_components::resource_kind_icon(
                 domain::resource::ResourceKind::Agent
             )
-            .path()
+            .path(),
+            "Harnesses are not the Agent resource type, so they do not share its icon"
         );
         assert_eq!(route_label(Route::Skills), "Skills");
         assert_eq!(route_label(Route::Usage), "Usage");
@@ -209,10 +209,8 @@ mod tests {
         assert_eq!(page_kind(Route::Instructions), None);
     }
 
-    /// A saved instruction file shows on the Instructions page, never on Skills, which never
-    /// lists it.
     #[test]
-    fn an_instruction_opens_on_the_instructions_page() {
+    fn an_instruction_opens_on_the_instructions_page_never_on_skills() {
         assert_eq!(
             page_for_kind(domain::resource::ResourceKind::Instruction),
             Route::Instructions

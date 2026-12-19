@@ -1,8 +1,7 @@
-//! What Evals says of a skill's update that waits on its before-update check, where the Library
-//! shows the skill: the list row ("Update waits: checking, about 4
-//! min") and the details' card ("Update to v6 waits for its check", what the check runs and how
-//! long is left). A check that passes applies the update as any update would, with no notice;
-//! one that finds it worse, too close to call, or couldn't finish holds it for the person.
+//! What the Library says of a skill's update that waits on its before-update check.
+//!
+//! A check that passes applies the update as any update would, with no notice; one that finds
+//! it worse, too close to call, or couldn't finish holds it for the person.
 
 use desktop_app::eval_runs::{EvalRun, WaitingUpdate};
 use engine::eval_estimate::TimeLeft;

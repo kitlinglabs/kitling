@@ -1,8 +1,7 @@
-//! Where an approval link's decision is made in the app, read from the registered Library.
+//! Where an approval link's decision is made in the app.
 //!
-//! A link (`kitling://approval/<id>`, [`ApprovalLink`]) only names a decision; anyone can write
-//! one. Resolving it reads what waits now and answers where the user makes that decision, or
-//! that nothing waits. It never answers anything.
+//! Anyone can write a link, so resolving one only says where the user decides; it never answers
+//! anything.
 
 use super::proposals::execute_direct;
 use super::{SupervisorHandle, SupervisorRequestError};

@@ -67,7 +67,6 @@ impl SettingsGroup {
         self
     }
 
-    /// A control at the end of a titled group's heading.
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
         self

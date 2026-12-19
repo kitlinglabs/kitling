@@ -1,6 +1,4 @@
-//! Eval runs: recorded as they go (begun, each trial, ended), read back exactly, transcripts
-//! kept only for the newest run of each case, interrupted when found still running, and
-//! cleared without touching anything else.
+//! Eval runs.
 
 use super::*;
 use domain::eval_result::{Arm, GraderFailure, TrialMetrics, TrialOutcome};
@@ -305,7 +303,6 @@ fn a_run_that_never_ended_is_interrupted_with_its_trials_and_an_empty_one_goes()
         store.begin_eval_run(&begin_of(&live))?;
         store.record_eval_trial(&trial_write(&live, 0, 3_001))?;
     }
-    // The app quit; it opens the Library again while running `live`, and finds the rest stale.
     let mut store = LibraryStore::open(root.path())?;
     let running = store.eval_latest_results()?.running;
     assert_eq!(
@@ -972,7 +969,6 @@ fn a_skill_keeps_its_card_however_many_newer_runs_other_skills_have()
         &store.eval_latest_results()?,
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &BTreeMap::new(),
         &engine::eval_reuse::RunContext::default(),
     );
     let card = |id: &ResourceId| {
@@ -1046,7 +1042,6 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
         })
         .collect();
     chosen.sort_by_key(|(alpha, arm, harness, _)| (*alpha, *arm, harness.wire_value()));
-    // An older run still holds the trial numbers a newer one didn't run.
     assert_eq!(
         chosen,
         [
@@ -1084,7 +1079,6 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
             build_overview(
                 &skills,
                 &results,
-                &BTreeMap::new(),
                 &BTreeMap::new(),
                 &BTreeMap::new(),
                 &engine::eval_reuse::RunContext::default(),
@@ -1225,8 +1219,6 @@ fn spend(
     }
 }
 
-/// A day's spend sums every agent's runs on that day only; a run recording again replaces its
-/// running total instead of adding to it; clearing eval results keeps the ledger.
 #[test]
 fn agent_eval_spend_sums_one_day_and_survives_clearing_results()
 -> Result<(), Box<dyn std::error::Error>> {

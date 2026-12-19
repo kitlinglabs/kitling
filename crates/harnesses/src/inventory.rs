@@ -77,8 +77,8 @@ pub fn detect_commands(environment: &HarnessEnvironment) -> Vec<(PathBuf, &'stat
 
 /// Resolved native configuration locations for the current process.
 ///
-/// Roots are resolved once from the `roots` table of every spec in a
-/// [`HarnessRegistry`], keyed by spec id and root name.
+/// Roots are resolved once from the `roots` table of every spec in a [`HarnessRegistry`], keyed by
+/// spec id and root name.
 ///
 /// Equality compares the plugin name by value, not by which clones share it.
 #[derive(Clone, Debug)]

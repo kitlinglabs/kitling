@@ -1,13 +1,9 @@
-//! Pending changes: each change to Resources a window asked for, from the click until the
-//! Library and every read of it show the result.
+//! Each change to Resources a window asked for, from the click until every read of the Library
+//! shows the result.
 //!
-//! One per Library registration,
-//! shared by every window on it: a Delete in one window hides the rows in another.
-//!
-//! A change is admitted all or nothing over its Resources, moves only through the methods below
-//! (each returns `Err` for a move the state machine doesn't draw), and ends `Settled`, `Failed`
-//! or `Abandoned`. While it is in flight its Resources are busy, and every view overlays its
-//! expected result ([`PendingResources`]) on the Library it shows.
+//! One per Library registration, shared by every window on it. A change is admitted all or
+//! nothing over its Resources; while it is in flight every view overlays its expected result
+//! ([`PendingResources`]) on the Library it shows.
 //!
 //! ```text
 //! Requested ─► Submitted ─► Committed ─────► Settled
@@ -44,11 +40,8 @@ pub enum Expected {
     Written,
 }
 
-/// How many changes the Library had committed at some moment: the order of commits.
-///
-/// It dates a read so a view shows a settled change only on data read before it. (A Library
-/// generation moves only when the Library is read afresh, not with each write, so data read
-/// just before and just after a commit carry the same one.)
+/// How many changes the Library had committed at some moment, to date a read. A Library
+/// generation can't: it moves only when the Library is read afresh, not with each write.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Commits(u64);
 
@@ -94,7 +87,6 @@ pub enum PendingChangeError {
     /// The change was never admitted, or has ended.
     #[error("resource change is no longer known")]
     Unknown,
-    /// A move the state machine doesn't draw.
     #[error("a {from} change cannot become {to}")]
     Disallowed {
         from: &'static str,
@@ -142,11 +134,7 @@ pub struct PendingResource {
     settled: bool,
 }
 
-/// What every view overlays on the Library it shows.
-///
-/// Each Resource with a change in flight, and the Resources of recently settled changes, for
-/// views whose data was read before their commit. Shared by every window; a new one replaces
-/// it on every move.
+/// Also keeps recently settled changes, for views whose data was read before their commit.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PendingResources {
     revision: u64,
@@ -160,9 +148,8 @@ impl PendingResources {
         self.revision
     }
 
-    /// The Library's commits as this snapshot knows them, to date a read starting now. A
-    /// window's snapshot may trail the Library, which only dates a read earlier than it is, and
-    /// a change it already shows is then overlaid once more, to the same result.
+    /// A snapshot trailing the Library only dates a read earlier than it is, which overlays a
+    /// change once more, to the same result.
     #[must_use]
     pub const fn commits(&self) -> Commits {
         self.commits
@@ -182,11 +169,8 @@ impl PendingResources {
             .any(|entry| entry.committed_at.is_none())
     }
 
-    /// The result to show for `resource_id` on data read at `read_at`: always until its change
-    /// settles, which waits for the reads that carry no date (the page each window shows, the
-    /// details, the sources) to come back after the commit. Once settled, a deletion still shows
-    /// everywhere (a deleted Resource never comes back), and any other result only on data read
-    /// before its commit (`read_at`: Usage's overview).
+    /// Shown until the change settles. Once settled, a deletion still shows everywhere (a deleted
+    /// Resource never comes back), and any other result only on data read before its commit.
     #[must_use]
     pub fn expected(&self, resource_id: &ResourceId, read_at: Option<Commits>) -> Option<Expected> {
         let entry = self.entries.get(resource_id)?;
@@ -247,11 +231,9 @@ impl PendingChanges {
         Arc::clone(&self.snapshot)
     }
 
-    /// Admits a change of every one of `resources`, all or nothing (none for a create or an
-    /// import), at the Library generation `generation_seen`: `Requested`. Refused whole when any
-    /// of them has a change in flight, except that a write may follow a write of the same
-    /// Resource that already committed (a save queued behind the save in flight): it takes the
-    /// Resource over, and the earlier write, left with no Resources, ends settled.
+    /// Refused whole when any Resource has a change in flight, except that a write may follow a
+    /// committed write of the same Resource: it takes the Resource over, and the earlier write,
+    /// left with no Resources, ends settled.
     pub fn request(
         &mut self,
         resources: impl IntoIterator<Item = ResourceId>,
@@ -327,9 +309,8 @@ impl PendingChanges {
         Ok(())
     }
 
-    /// Change `id`'s write committed (the Library at `generation`) and did `done` of its
-    /// Resources: all of them `Committed`; some `PartlyApplied`, the rest released at once;
-    /// none `Failed`. Returns its end when that ends it.
+    /// All of its Resources `done`: `Committed`; some: `PartlyApplied`, the rest released at
+    /// once; none: `Failed`.
     pub fn committed(
         &mut self,
         id: ResourceMutationId,
@@ -392,9 +373,7 @@ impl PendingChanges {
         Ok(ChangeEnd::Failed)
     }
 
-    /// Settles every committed change `caught_up` says every read it waits for shows: their
-    /// Resources are released, and views whose data predates the commit keep its result.
-    /// Returns the changes it ended.
+    /// Views whose data predates a settled commit keep its result.
     pub fn settle(
         &mut self,
         caught_up: impl Fn(&PendingChange) -> bool,

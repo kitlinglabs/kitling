@@ -1,11 +1,7 @@
 //! Echoes: Resources adopted by mistake from Kitling's own delivered copies.
 //!
-//! Before discovery hid a delivered copy from every Harness that reads its folder (Cursor, Pi
-//! and `DeepSeek` read Codex's `~/.agents/skills`), such a copy could be adopted back as a new
-//! Resource (`agent-browser-2`), which was then delivered again. A strict pass after each
-//! observation removes those echoes with their own deliveries. A source another Resource owns
-//! (its delivered copy) stays on disk and only stops being tracked; an orphaned copy in
-//! Kitling's plugin folder is deleted too, when every artifact is clean or missing.
+//! Libraries from before discovery hid a delivered copy from every Harness reading its folder
+//! hold such echoes. A source another Resource owns stays on disk and only stops being tracked.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -85,7 +81,6 @@ fn plugin_folder_harness(environment: &HarnessEnvironment, path: &Path) -> Optio
     })
 }
 
-/// The slugs of every Command in `resources`, which a plugin-folder Skill echo is named after.
 fn command_slugs(resources: &[Resource]) -> HashSet<&str> {
     resources
         .iter()
@@ -318,10 +313,9 @@ impl SqliteLibraryBackend {
         Ok(removed)
     }
 
-    /// The deletion of an echo. When another Resource owns its source path (`keep_sources`),
-    /// only the echo's own delivered copies are removed and its sources stay on disk; otherwise
-    /// the orphaned copy in Kitling's plugin folder is removed too, provided every artifact is
-    /// clean or missing (nothing the user edited).
+    /// With `keep_sources`, another Resource owns the source path, so only the echo's own
+    /// delivered copies go. Otherwise the orphaned plugin-folder copy goes too, provided nothing
+    /// the user edited is among the artifacts.
     fn echo_deletion_plan(
         &self,
         resource: &Resource,

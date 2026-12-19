@@ -1,8 +1,7 @@
-//! Drives git sources and update checks for the window: the sources list (Settings → Sources,
-//! the Resource page's source line, Discover's "✓ Added"), Check Sources for Updates, Update,
-//! Pause and Remove on a source, Stop updates on one member, Show source,
-//! the Add from Git sheet (with its fetch progress), and Change source folder. Reads and
-//! fetches run off the foreground through the supervisor; nothing runs when a Library opens.
+//! Drives the window's git sources, their update checks, Add from Git, and Change source folder.
+//!
+//! Reads and fetches run off the foreground through the supervisor; nothing runs when a Library
+//! opens.
 
 use crate::busy_backoff::BusyRetry;
 use crate::routes::discover::discover_picks::DiscoverPicks;
@@ -91,7 +90,6 @@ impl DiscoverFlow {
         }
     }
 
-    /// Takes the Library data folder the window switched to.
     pub(crate) fn set_data_root(&mut self, data_root: std::path::PathBuf) {
         self.data_root = Some(data_root);
     }
@@ -762,8 +760,6 @@ impl DiscoverFlow {
             .detach();
     }
 
-    // Add from Git
-
     pub(crate) fn open_add_from_git(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.open_add_sheet(None, None, window, cx);
     }
@@ -860,7 +856,6 @@ impl DiscoverFlow {
                         submit.update(cx, |this, cx| this.continue_add_from_git(window, cx));
                         false
                     })
-                    // Escape cancels, a fetch in flight included.
                     .on_cancel(move |_, cx| {
                         controller.update(cx, |this, cx| {
                             if let Some(sheet) = this.add_from_git.existing() {
@@ -1107,8 +1102,6 @@ impl DiscoverFlow {
         self.link.dismiss_proposal(id, cx);
     }
 
-    // Change source folder
-
     pub(crate) fn open_change_source_folder(
         &self,
         target: SourceTarget,
@@ -1269,8 +1262,6 @@ impl DiscoverFlow {
         self.link.close_sheet(Sheet::SourceFolder, cx);
     }
 }
-
-// New skills in a followed source
 
 impl DiscoverFlow {
     pub(crate) fn add_new_members(

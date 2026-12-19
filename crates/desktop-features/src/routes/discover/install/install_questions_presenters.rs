@@ -1,7 +1,7 @@
-//! Copy for the questions adding a source asks, once, before it installs: which tools its
-//! members want to run without asking (and whether to let them), and for each member whose
-//! name a different Resource has, whether to keep the person's own or replace it with this one.
-//! Also how the answers become the install's [`InstallChoices`].
+//! Copy for the questions adding a source asks once, before it installs.
+//!
+//! The questions are tool access and, per taken name, Keep yours or Replace. Also how the
+//! answers become the install's [`InstallChoices`].
 
 use std::collections::BTreeSet;
 
@@ -299,7 +299,7 @@ pub(crate) fn keeping_yours(clash: &MemberClash) -> Option<String> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct BatchSection {
-    /// What it is called. Untrusted text.
+    /// Untrusted text.
     pub(crate) name: String,
     pub(crate) subtitle: String,
     pub(crate) questions: InstallQuestions,
@@ -784,10 +784,8 @@ mod tests {
         );
     }
 
-    /// Fields other than tools are said in plain words, permissions Kitling can't read are
-    /// said too, and the checkbox then allows them all.
     #[test]
-    fn other_and_unreadable_permissions_are_said() {
+    fn other_and_unreadable_permissions_are_said_and_the_checkbox_allows_all() {
         let mixed = access(
             vec![asked("allowed-tools", "Read"), asked("model", "opus")],
             &[ResourceKind::Skill],
@@ -897,10 +895,6 @@ mod tests {
         );
     }
 
-    /// Keep yours is the default for every name question and Replace answers Replace, so every
-    /// name asked is answered and none is left to a clash. A name whose Resource cannot become
-    /// the incoming one keeps yours whatever was picked, and a name that links is never asked,
-    /// so never answered.
     #[test]
     fn answers_map_to_install_choices() {
         let questions = InstallQuestions {

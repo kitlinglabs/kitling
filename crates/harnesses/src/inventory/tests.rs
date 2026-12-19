@@ -100,9 +100,12 @@ fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
 
     apply_harness_inventory(&mut snapshot, &environment);
 
-    // Every harness has a user Target and one in the Project, but Amp, which has no Project
-    // folder of its own.
-    assert_eq!(snapshot.targets.len(), 2 * HarnessId::BUILT_IN.len() - 1);
+    let amp_without_a_project_folder = 1;
+    assert_eq!(
+        snapshot.targets.len(),
+        2 * HarnessId::BUILT_IN.len() - amp_without_a_project_folder,
+        "every harness has a user Target and one in the Project"
+    );
     assert_eq!(snapshot.harnesses.len(), HarnessId::BUILT_IN.len());
     // Every full harness's folder exists (and ~/.gemini/config creates ~/.gemini, Gemini's
     // parent folder, without making Gemini count as installed); the other skills-only ones do not.
@@ -143,20 +146,19 @@ fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
         .find(|source| source.harness == HarnessId::ClaudeCode)
         .ok_or("missing Claude source")?;
     assert!(target_is_active(claude_target));
-    // Claude Code installs into Kitling's plugin, so the user's own `skills/<name>` folder is
-    // never Kitling's install surface.
-    assert!(!source_matches_primary_target(
-        claude_source,
-        claude_target,
-        ResourceKind::Skill
-    ));
-    // Nor does it stand in for Kitling's copy at the Target: only the plugin's copy counts.
-    assert!(!crate::inventory::source_matches_target(
-        &environment,
-        claude_source,
-        claude_target,
-        ResourceKind::Skill
-    ));
+    assert!(
+        !source_matches_primary_target(claude_source, claude_target, ResourceKind::Skill),
+        "Claude Code installs into Kitling's plugin, never the user's own `skills/<name>`"
+    );
+    assert!(
+        !crate::inventory::source_matches_target(
+            &environment,
+            claude_source,
+            claude_target,
+            ResourceKind::Skill
+        ),
+        "only the plugin's copy stands in for Kitling's copy at the Target"
+    );
     assert_eq!(
         environment
             .configuration_root(HarnessId::Codex)
@@ -733,8 +735,6 @@ fn claudes_mcp_settings_move_into_the_folder_its_variable_names() {
     );
 }
 
-/// A harness that reads several files uses the first that exists, and a new setup creates the
-/// one its spec names.
 #[test]
 fn mcp_settings_are_the_first_existing_candidate_else_the_new_file() -> TestResult {
     let home = TempDir::new()?;

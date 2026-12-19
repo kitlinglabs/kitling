@@ -202,7 +202,7 @@ impl ResourceEditorController {
         }
     }
 
-    /// The create sheet's kind switcher: the name's example follows the kind.
+    /// The name's example follows the kind.
     pub(crate) fn choose_create_kind(
         &mut self,
         kind: ResourceKind,
@@ -230,7 +230,6 @@ impl ResourceEditorController {
         cx.emit(ResourceEditorEvent::Discarded { resume: Some(held) });
     }
 
-    /// The Project a create sheet adds to, by name, when it was opened from one.
     pub(super) fn create_project_name(&self, cx: &App) -> Option<String> {
         let context = self.creation.creation_context()?;
         let WorkspaceSelection::Project(id) = &context.workspace else {
@@ -293,8 +292,8 @@ impl ResourceEditorController {
 
     pub(crate) fn set_create_model_invocation(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.creation.set_create_model_invocation(enabled);
-        // The create dialog body observes only the editor state, so signal it. A Skill invoked
-        // only by hand may go without a description, so its message goes.
+        // The create dialog body observes only the editor state. A Skill invoked only by hand
+        // may go without a description.
         self.state.update(cx, |state, cx| {
             if !enabled {
                 state.clear_description_error();
@@ -398,8 +397,7 @@ impl ResourceEditorController {
         {
             return;
         }
-        // The file cannot open for editing while a change to it is still writing: it stays
-        // pending, and the Library settling that change opens it.
+        // Opening waits for a pending change to the file; the Library settling it opens it.
         if self
             .library_route
             .read(cx)
@@ -426,7 +424,6 @@ impl ResourceEditorController {
         if matches!(self.intent(cx), Some(ResourceAuthoringIntent::Update { resource_id: id, .. }) if id == resource_id)
         {
             self.update_state(cx, |state| state.instruction_context = Some(context));
-            // An instruction file opens to read, as a Resource's details do; Edit changes it.
             self.state.update(cx, |state, cx| {
                 state.set_surface(EditorSurface::Preview, window, cx);
             });
@@ -434,15 +431,13 @@ impl ResourceEditorController {
         }
     }
 
-    /// Edit on an instruction file: its Markdown, focused.
     pub(crate) fn edit_instruction(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             state.set_surface(EditorSurface::Markdown, window, cx);
         });
     }
 
-    /// Cancel on an instruction file: back to reading it when nothing changed; otherwise asks
-    /// first, as Cancel in the Library does, and reopens it to read once discarded.
+    /// Cancel on an instruction file: asks first when something changed, then reads it again.
     pub(crate) fn read_instruction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let reading_back = !self.is_dirty(cx)
@@ -569,9 +564,6 @@ impl ResourceEditorController {
             return false;
         }
         self.creation.end_creation();
-        // The editor opens on the version in use, so a version preview in the details ends.
-        self.resource_route
-            .update(cx, |route, cx| route.leave_version_preview(cx));
         self.state
             .update(cx, |state, cx| state.set_edit_placeholders(window, cx));
         let typed_resource_id = detail.resource.id.clone();
@@ -717,7 +709,10 @@ impl ResourceEditorController {
         });
     }
 
-    #[allow(clippy::too_many_lines)] // Sheet header, body, footer, and lifecycle wiring.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Sheet header, body, footer, and lifecycle wiring"
+    )]
     pub(crate) fn open_editor_sheet(view: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let state = view.read(cx).state.clone();
         let (editor_name, instruction): (AnyInputState, bool) = {
@@ -787,8 +782,6 @@ impl ResourceEditorController {
         .header(move |_, cx| {
             let editor = header_state.read(cx);
             match &editor.instruction_context {
-                // Saved instructions are named by their file and the harnesses that read it,
-                // beside Open in the person's editor and Version history.
                 Some(context) if let Some(file_name) = &context.file_name => h_flex()
                     .w_full()
                     .items_start()
@@ -933,8 +926,7 @@ impl ResourceEditorController {
         });
     }
 
-    /// New instructions for `harness`, in place of the file open: unsaved changes there are
-    /// settled first.
+    /// Unsaved changes in the file open are settled first.
     pub(crate) fn new_harness_instruction(
         &mut self,
         harness: HarnessId,

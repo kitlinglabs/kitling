@@ -1,4 +1,4 @@
-//! Codex's plugin records (checked 2026-11-03, `harness-compatibility.md`).
+//! Codex's plugin records (format checked 2026-11-03).
 //!
 //! Codex keeps no install record file. A plugin is installed at
 //! `plugins/cache/<marketplace>/<plugin>/<version>/`; when several versions are cached Kitling
@@ -25,8 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use toml::Value;
 
-// The reader signature is shared with readers whose format can be unreadable.
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the reader signature is shared with readers whose format can be unreadable"
+)]
 pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<PluginRecords> {
     let mut installs = Vec::new();
     for marketplace in real_subfolders(&plugins.cache, MAX_PLUGINS) {

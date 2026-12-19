@@ -1,16 +1,8 @@
-//! Reviews the edits made in harness folders to copies Kitling delivered of one Resource
-//!: each copy's edit as the Library would keep it, and
-//! whether the edits are taken in on their own or which question each one asks.
+//! Reviews the edits made in harness folders to copies Kitling delivered of one Resource.
 //!
-//! A copy's edit is read against the version its receipt delivered: the head or an earlier
-//! version, rendered for its harness as delivery wrote it, or delivered file for file. Where the
-//! render holds less than the Library (a Codex prompt has no description, a skill's `evals/`
-//! are never delivered) the edit is merged: what the copy changed is taken, what it can't hold
-//! is kept. An edit to an earlier version is merged with what the head changed since, file by
-//! file (`domain::three_way`); both changing one file asks. Copies edited differently ask, as
-//! do a copy in a Project this Mac doesn't trust, any edit while agents may not change the
-//! Library, and a copy that can't be read. Finder's `.DS_Store`, `__pycache__/` and line
-//! endings are never an edit.
+//! A copy's edit is read against the version its receipt delivered. Where the render holds less
+//! than the Library (a Codex prompt has no description) the edit is merged: what the copy
+//! changed is taken, what it can't hold is kept.
 
 use super::{SqliteLibraryBackend, taken_instruction::CopyFiles};
 use domain::{
@@ -183,9 +175,7 @@ impl SqliteLibraryBackend {
         }
         let path = Path::new(&receipt.artifact_root);
         let single_file = path.is_file();
-        // Check readability before `!agent_writes` and linked-alias/own-copy checks so an
-        // unreadable copy with invalid frontmatter is never auto-synced and always surfaces as
-        // `Unreadable`, while untrusted projects above are rejected before any bytes are read.
+        // Before the other checks, so an unreadable copy is never auto-synced.
         let copy = read_copy(path, resource)
             .map_err(|why| EditHold::Residual(TakenCopyReason::Unreadable(why)))?;
         if !agent_writes {
@@ -430,9 +420,7 @@ impl Rendered {
     }
 }
 
-/// Reads the copy at `path` without Finder's and Python's leftovers: its files by their path
-/// in the copy (a single-file copy by the Resource's entrypoint). Why it can't be read, in
-/// plain words, when a Markdown file's frontmatter is not valid or the copy can't be read.
+/// Skips Finder's and Python's leftovers. The error says, in plain words, why it can't be read.
 fn read_copy(path: &Path, resource: &Resource) -> Result<Files, String> {
     let files =
         harnesses::folder_import::read_copy(path).map_err(|_| "it can't be read".to_owned())?;

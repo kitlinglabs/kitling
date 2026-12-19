@@ -1,5 +1,3 @@
-//! Machine and build provenance shared by performance artifacts and size reports.
-
 use std::{env, fs, io, path::Path, process::Command as ProcessCommand};
 
 use anyhow::{Context, Result};

@@ -428,8 +428,9 @@ pub enum InvalidRegistry {
 
 /// Checks what registering scenarios in Rust cannot guarantee.
 ///
-/// Ids are unique, each starts with its route's name, and every [`Act::keys`] literal is valid GPUI keystroke syntax. Call it from a
-/// test over the app's registry; the runner also calls it before running anything.
+/// Ids are unique, each starts with its route's name, and every [`Act::keys`] literal is valid
+/// GPUI keystroke syntax. Call it from a test over the app's registry; the runner also calls it
+/// before running anything.
 pub fn validate_registry<R: Route, S, F>(
     scenarios: &[Scenario<R, S, F>],
 ) -> Result<(), InvalidRegistry> {
@@ -633,9 +634,12 @@ mod tests {
         };
         assert_eq!(target.role, Some(RoleName::Textbox));
 
-        // A scenario survives a round trip, so ad hoc files can be written from registry ones.
         let json = serde_json::to_string(&scenario)?;
-        assert_eq!(serde_json::from_str::<TestScenario>(&json)?, scenario);
+        assert_eq!(
+            serde_json::from_str::<TestScenario>(&json)?,
+            scenario,
+            "ad hoc files can be written from registry scenarios"
+        );
 
         let empty: TestScenario =
             serde_json::from_str(r#"{"id":"adhoc/empty","route":"settings","seed":"empty"}"#)?;
@@ -669,7 +673,6 @@ mod tests {
             serde_json::from_str::<Scenario<TestRoute, TestSeed, TestFault>>(&json_again)?,
             faulted
         );
-        // An app without a fault type rejects any fault, and an unknown field in one.
         let error = serde_json::from_str::<TestScenario>(json)
             .err()
             .map_or_default(|error| error.to_string());

@@ -83,8 +83,6 @@ fn a_narrow_window_hides_the_primary_sidebar_until_asked(cx: &mut gpui::TestAppC
     );
 }
 
-/// At 720 px the Library toolbar is one row: the page's name, the search field, Filter, and Sort
-/// sit side by side instead of wrapping onto a second row under the titlebar.
 #[gpui::test]
 fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
@@ -148,7 +146,6 @@ fn tab_reaches_search_then_filter_then_sort(cx: &mut gpui::TestAppContext) {
     let cx = mount_tagged_skills(cx);
     let mut order = Vec::new();
     for _ in 0..32 {
-        // Tab moves focus to the next stop in the window's tab order.
         cx.update(gpui::Window::focus_next);
         settle(cx);
         let focused = cx.update(|window, cx| {
@@ -192,7 +189,6 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
             .unwrap_or_else(|| panic!("the sidebar shows Prompts"))
     });
     for _ in 0..32 {
-        // Tab moves focus to the next stop in the window's tab order.
         cx.update(gpui::Window::focus_next);
         settle(cx);
         let focused = cx.update(|window, cx| {
@@ -260,8 +256,6 @@ fn narrow_prompts<'a>(
     (view, cx)
 }
 
-/// A 720 px window shows the prompt list or the open prompt, never both squeezed side by side:
-/// a new prompt's editor fits the window and Back returns to the list.
 #[gpui::test]
 fn a_narrow_prompts_window_shows_the_list_or_the_editor(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
@@ -304,8 +298,6 @@ fn a_narrow_window_fits_a_new_prompt(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// At 720 px the new prompt's "Back to prompts" is reached with Tab from the name field (Tab
-/// passes through the instructions rather than indenting them) and Return presses it.
 #[gpui::test]
 fn a_narrow_prompt_editor_goes_back_from_the_keyboard(cx: &mut gpui::TestAppContext) {
     use gpui_verify::query::{Query, RoleName};
@@ -448,9 +440,6 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// Modal sheets open as native macOS sheet windows (`WindowKind::Sheet`) attached to the host
-/// window and sized within the host's margins at every width.
-/// "New resource" (the tallest) and "New context" (the smallest) are both checked at each width.
 #[gpui::test]
 fn modal_dialogs_share_one_placement(cx: &mut gpui::TestAppContext) {
     use crate::actions::{NewContext, NewResource};

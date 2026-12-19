@@ -205,7 +205,6 @@ fn read_and_bash_tool_calls_naming_a_registered_path_are_inferred() -> Result<()
                 3,
                 &tool_call("call_3", "read", &json!({"path": unregistered})),
             ),
-            // Editing a skill file is not a load.
             entry(
                 "b4",
                 Some("b3"),

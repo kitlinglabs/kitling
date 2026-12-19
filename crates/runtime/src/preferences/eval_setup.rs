@@ -179,6 +179,16 @@ impl EvalSetup {
         self
     }
 
+    /// This setup with only the harnesses `turned_on` keeps: a harness turned off since Set up
+    /// evals saved it is neither offered nor run. The drafting harness stays as saved.
+    #[must_use]
+    pub fn limited_to(mut self, turned_on: impl Fn(HarnessId) -> bool) -> Self {
+        self.harnesses.retain(|harness, _| turned_on(*harness));
+        let kept = &self.harnesses;
+        self.efforts.retain(|harness, _| kept.contains_key(harness));
+        self
+    }
+
     #[must_use]
     pub const fn models(&self) -> &BTreeMap<HarnessId, EvalModel> {
         &self.harnesses
@@ -406,6 +416,30 @@ mod tests {
         .unwrap_or_else(|error| panic!("{error}"))
         .with_trials_at_once(TrialsAtOnce::new(4).unwrap_or_default())
         .with_run_token_budget(NonZeroU64::new(400_000))
+    }
+
+    #[test]
+    fn a_setup_limited_to_the_harnesses_turned_on() {
+        let effort =
+            |value: &str| EvalEffort::new(value).unwrap_or_else(|error| panic!("{error:?}"));
+        let saved = both().with_efforts(BTreeMap::from([
+            (HarnessId::ClaudeCode, effort("high")),
+            (HarnessId::Codex, effort("low")),
+        ]));
+        let limited = saved
+            .clone()
+            .limited_to(|harness| harness == HarnessId::ClaudeCode);
+        assert_eq!(
+            limited.harnesses().collect::<Vec<_>>(),
+            [HarnessId::ClaudeCode]
+        );
+        assert_eq!(
+            limited.efforts(),
+            &BTreeMap::from([(HarnessId::ClaudeCode, effort("high"))])
+        );
+        assert_eq!(limited.trials_at_once(), saved.trials_at_once());
+        assert_eq!(saved.clone().limited_to(|_| true), saved);
+        assert_eq!(saved.limited_to(|_| false).harnesses().count(), 0);
     }
 
     #[test]

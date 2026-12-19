@@ -29,7 +29,6 @@ pub(crate) enum Observed<T> {
     },
 }
 
-/// Classifies `snapshot` for a route.
 pub(crate) fn observe<T>(snapshot: QuerySnapshot<T>) -> Observed<T> {
     match snapshot {
         QuerySnapshot::Ready(data) => Observed::Ready(data),
@@ -44,12 +43,10 @@ pub(crate) fn observe<T>(snapshot: QuerySnapshot<T>) -> Observed<T> {
 }
 
 impl<T> Observed<T> {
-    /// Whether the route asks for a read.
     pub(crate) const fn needs_read(&self) -> bool {
         matches!(self, Self::NeedsRead(_))
     }
 
-    /// The error of a busy or failed read.
     pub(crate) const fn error(&self) -> Option<&SupervisorError> {
         match self {
             Self::Busy { error, .. } | Self::Failed { error, .. } => Some(error),
@@ -57,7 +54,6 @@ impl<T> Observed<T> {
         }
     }
 
-    /// The current or retained value, if any.
     pub(crate) fn into_data(self) -> Option<T> {
         match self {
             Self::Ready(data) => Some(data),
@@ -119,7 +115,6 @@ mod tests {
                     error: SupervisorError::QueueFull(RequestQueue::Prompt),
                 },
             ),
-            // A failed read, with or without what it last showed, is not asked again on its own.
             (
                 QuerySnapshot::Failed {
                     retained: None,

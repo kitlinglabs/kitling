@@ -1,6 +1,4 @@
-//! A Delete run of several Resources: each its own `delete-resource` operation, a Resource that
-//! changed since its plan skipped and left as it was, a failure of the whole run stopping it with
-//! nothing deleted after it, and recovery reading every Resource after a crash at each step.
+//! A Delete run of several Resources.
 
 use super::*;
 use engine::insights::deletion::ResourceDeletionPlan;
@@ -103,7 +101,6 @@ fn completed_run(
     }
 }
 
-/// Runs `plans` on a backend armed to crash, and checks it did.
 fn crash_run(
     library: &Path,
     home: &Path,
@@ -152,7 +149,6 @@ fn recovery_by_resource(
         .collect()
 }
 
-/// The quarantine names a copy's folder was moved to, beside it.
 fn quarantines(folder: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let name = folder
         .file_name()
@@ -172,8 +168,7 @@ fn quarantines(folder: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         .collect())
 }
 
-/// Arms `backend` to change the copy at `folder` in its quarantine once the run's folders are
-/// flushed, before the second checks.
+/// Changes the copy once the run's folders are flushed, before the second checks.
 fn change_in_quarantine(backend: &SqliteLibraryBackend, folder: PathBuf) {
     backend.on_copy_sync(CopySyncHookPoint::RunFlushed, move || {
         let quarantined = quarantines(&folder)
@@ -279,9 +274,6 @@ fn a_deletion_run_skips_a_resource_that_changed_after_its_plan() -> Result<(), B
     Ok(())
 }
 
-/// A copy changed between its quarantine rename and the second check goes back under its own
-/// name as it now is, its Resource stays with its deletion recorded failed, and the run deletes
-/// the rest.
 #[test]
 fn a_copy_changed_in_quarantine_is_put_back_whole_and_the_rest_deleted()
 -> Result<(), Box<dyn Error>> {
@@ -327,8 +319,6 @@ fn a_copy_changed_in_quarantine_is_put_back_whole_and_the_rest_deleted()
     Ok(())
 }
 
-/// An I/O failure moving a Resource's copies aside stops the run: nothing is deleted, the copies
-/// already aside go back, and the Resources after it are never touched (no operation at all).
 #[test]
 fn an_io_failure_stops_the_run_and_leaves_later_resources_untouched() -> Result<(), Box<dyn Error>>
 {
@@ -370,10 +360,10 @@ fn an_io_failure_stops_the_run_and_leaves_later_resources_untouched() -> Result<
 fn a_deletion_run_that_deletes_nothing_fails_as_one_deletion() -> Result<(), Box<dyn Error>> {
     let (library, home, coordinator, resources) = adopted_skills(2)?;
     let mut plans = plans_of(&coordinator, &resources)?;
-    // Older than any plan Delete may use.
+    let older_than_any_plan_delete_may_use =
+        i64::try_from(engine::insights::deletion::DEFAULT_DELETION_PLAN_MAX_AGE_MS)? + 1;
     for plan in &mut plans {
-        plan.created_at_ms -=
-            i64::try_from(engine::insights::deletion::DEFAULT_DELETION_PLAN_MAX_AGE_MS)? + 1;
+        plan.created_at_ms -= older_than_any_plan_delete_may_use;
     }
 
     let result = run_deletion(library.path(), home.path(), plans, |_| {});
@@ -393,28 +383,26 @@ fn a_deletion_run_that_deletes_nothing_fails_as_one_deletion() -> Result<(), Box
     Ok(())
 }
 
-/// A run that crashes at any step leaves every Resource for recovery to read as a lone deletion
-/// stopped at the same point: still in the Library, its copy under its own or its quarantine
-/// name, or gone, and recovery asks for review; never a Resource recorded failed or done that
-/// isn't.
-#[test]
-fn a_deletion_run_that_crashes_leaves_every_resource_recoverable() -> Result<(), Box<dyn Error>> {
-    let review_all = |resources: &[(domain::resource::Resource, PathBuf)]| {
-        resources
-            .iter()
-            .map(|(resource, _)| {
+fn review_all(
+    resources: &[(domain::resource::Resource, PathBuf)],
+) -> std::collections::BTreeMap<String, (OperationLedgerState, RecoveryRecommendation)> {
+    resources
+        .iter()
+        .map(|(resource, _)| {
+            (
+                resource.id.to_string(),
                 (
-                    resource.id.to_string(),
-                    (
-                        OperationLedgerState::TargetWritten,
-                        RecoveryRecommendation::Review,
-                    ),
-                )
-            })
-            .collect::<std::collections::BTreeMap<_, _>>()
-    };
+                    OperationLedgerState::TargetWritten,
+                    RecoveryRecommendation::Review,
+                ),
+            )
+        })
+        .collect()
+}
 
-    // Every copy aside and not flushed yet, or flushed and not checked again.
+#[test]
+fn a_deletion_run_crashing_with_every_copy_aside_is_left_for_review() -> Result<(), Box<dyn Error>>
+{
     for point in [FailurePoint::RunQuarantined, FailurePoint::RunFlushed] {
         let (library, home, coordinator, resources) = adopted_skills(3)?;
         let plans = plans_of(&coordinator, &resources)?;
@@ -432,8 +420,11 @@ fn a_deletion_run_that_crashes_leaves_every_resource_recoverable() -> Result<(),
             "{point:?}"
         );
     }
+    Ok(())
+}
 
-    // During the put-back: the changed copy renamed back but not flushed, the others aside.
+#[test]
+fn a_deletion_run_crashing_during_the_put_back_is_left_for_review() -> Result<(), Box<dyn Error>> {
     let (library, home, coordinator, resources) = adopted_skills(3)?;
     let plans = plans_of(&coordinator, &resources)?;
     let changed = resources[1].1.clone();
@@ -441,15 +432,19 @@ fn a_deletion_run_that_crashes_leaves_every_resource_recoverable() -> Result<(),
         change_in_quarantine(backend, changed);
         backend.inject_failure(FailurePoint::RunRenamedBack);
     });
-    assert!(resources[1].1.exists());
+    assert!(resources[1].1.exists(), "the changed copy is back");
     assert!(!resources[0].1.exists() && !resources[2].1.exists());
     assert_eq!(library_resources(library.path())?.len(), 3);
     assert_eq!(
         recovery_by_resource(library.path(), home.path())?,
         review_all(&resources)
     );
+    Ok(())
+}
 
-    // After the deletes, before the publication: every copy gone, every Resource still listed.
+#[test]
+fn a_deletion_run_crashing_before_its_publication_is_left_for_review() -> Result<(), Box<dyn Error>>
+{
     let (library, home, coordinator, resources) = adopted_skills(3)?;
     let plans = plans_of(&coordinator, &resources)?;
     crash_run(library.path(), home.path(), plans, |backend| {

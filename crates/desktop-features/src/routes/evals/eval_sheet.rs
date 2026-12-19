@@ -1,7 +1,4 @@
-//! The Add eval sheet's state and words: which cases
-//! each section of its one list holds, what Save would write, and every line the sheet shows.
-//! Pure, so it is tested without a window; the view (`eval_sheet_view`) keeps one text field
-//! per case and reports each edit here.
+//! The Add eval sheet's state and words, pure so they are tested without a window.
 //!
 //! A new eval is drafted from the skill's `SKILL.md`; the person can write their own cases
 //! meanwhile, and drafted ones join them. A skill that has cases opens them instead (edit

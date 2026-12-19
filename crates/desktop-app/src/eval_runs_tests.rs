@@ -162,7 +162,6 @@ fn overview(checks: EvalChecks) -> EvalOverview {
         &engine::eval_records::LatestEvalResults::default(),
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &BTreeMap::new(),
         &engine::eval_reuse::RunContext::default(),
     );
     for card in &mut overview.skills {
@@ -212,10 +211,24 @@ fn eval_runs(
     unset_eval_runs(library, cx)
 }
 
+fn turn_on(harnesses: &[HarnessId], cx: &TestAppContext) {
+    cx.update(|cx| {
+        drop(crate::preference_writer::change_setup(
+            crate::preference_writer::SetupPreferenceChange::Harnesses {
+                confirmed: true,
+                enabled_mask: engine::harness_catalog::harnesses_to_mask(harnesses.iter().copied()),
+                offered_mask: 0,
+            },
+            cx,
+        ));
+    });
+}
+
 fn unset_eval_runs(
     library: &Rc<FakeLibrary>,
     cx: &mut TestAppContext,
 ) -> (Entity<EvalRuns>, Rc<RefCell<Vec<EvalRunsEvent>>>) {
+    turn_on(&[HarnessId::ClaudeCode], cx);
     let port: Rc<dyn EvalLibrary> = Rc::new(Rc::clone(library));
     let runs = cx.new(|cx| EvalRuns::new(port, cx));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -265,6 +278,35 @@ fn nothing_runs_until_evals_are_set_up(cx: &mut TestAppContext) {
         [(EvalTrigger::OnSave, vec![HarnessId::ClaudeCode])]
     );
     assert_eq!(*library.setups.borrow(), [setup()]);
+}
+
+#[gpui::test]
+fn a_run_skips_a_saved_harness_turned_off(cx: &TestAppContext) {
+    let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));
+    let saved = EvalSetup::new(
+        BTreeMap::from([
+            (HarnessId::ClaudeCode, model("sonnet")),
+            (HarnessId::Codex, model("gpt-5")),
+        ]),
+        EvalModel::default_drafting(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    cx.update(|cx| drop(set_eval_setup_with(saved, cx, |_| Ok(()))));
+    for (turned_on, runs_in) in [
+        (
+            vec![HarnessId::ClaudeCode, HarnessId::Codex],
+            vec![HarnessId::ClaudeCode, HarnessId::Codex],
+        ),
+        (vec![HarnessId::ClaudeCode], vec![HarnessId::ClaudeCode]),
+        (vec![HarnessId::Cursor], vec![]),
+    ] {
+        turn_on(&turned_on, cx);
+        assert_eq!(
+            cx.update(|cx| EvalRuns::harnesses(cx)),
+            runs_in,
+            "turned on {turned_on:?}"
+        );
+    }
 }
 
 #[gpui::test]
@@ -349,8 +391,6 @@ fn a_failed_follow_up_is_reported_not_applied(cx: &mut TestAppContext) {
     );
 }
 
-/// The person's run counts its trials once across every pass, as they land, and says what is
-/// left from the trials that ended: a later pass adds to the count, never restarts it.
 #[gpui::test]
 fn a_running_run_counts_its_trials_once_and_says_what_is_left(cx: &mut TestAppContext) {
     use domain::eval_result::TrialOutcome;
@@ -480,9 +520,6 @@ fn a_due_check_starts_once_whatever_shows(cx: &mut TestAppContext) {
     assert!(runs.read_with(cx, |runs, _| runs.current().is_none()));
 }
 
-/// A before-update check whose update's trials never finished holds the update (it waits for
-/// the person, and no check starts on its own); Run check again forgets the started check, so
-/// it runs again once the update is held for it again.
 #[gpui::test]
 fn an_unfinished_check_holds_the_update_until_it_is_checked_again(cx: &mut TestAppContext) {
     use engine::upstream::{FollowUpdates, PauseReason};
@@ -541,7 +578,6 @@ fn an_unfinished_check_holds_the_update_until_it_is_checked_again(cx: &mut TestA
         "nothing starts on its own"
     );
 
-    // Run check again: the update is held for its check again, and the check runs.
     let _again = library.queue_run("check-2");
     runs.update(cx, |runs, _| runs.check_again(&resource()));
     *library.overview.borrow_mut() = Some(waiting(PauseReason::Checking));
@@ -566,7 +602,6 @@ fn stop_cancels_the_run_even_while_it_is_planned(cx: &mut TestAppContext) {
     let ends = library.queue_run("run-1");
     runs.update(cx, |runs, cx| {
         assert!(runs.start(update_check(), TrialStats::default(), cx));
-        // Stop before the plan answered.
         runs.stop(cx);
     });
     cx.run_until_parked();
@@ -665,7 +700,6 @@ fn an_agents_run_shows_as_the_run_in_flight_and_stop_cancels_it(cx: &mut TestApp
     );
 }
 
-/// The person's own run is never taken for an agent's, even while the lane names it.
 #[gpui::test]
 fn the_persons_own_run_is_not_replaced_by_the_lane(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());
@@ -704,8 +738,6 @@ fn finished_ok() -> EvalRunEvent {
     }))
 }
 
-/// A run asked for while another goes queues
-/// and goes once the one before ends; one taken out of the queue never starts and ends quietly.
 #[gpui::test]
 fn a_run_asked_for_while_another_goes_queues_and_goes_after_it(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());
@@ -739,7 +771,6 @@ fn a_run_asked_for_while_another_goes_queues_and_goes_after_it(cx: &mut TestAppC
         Some(run_id_of("run-3"))
     );
 
-    // Taken out of the queue: the lane is told, and its end says nothing.
     runs.update(cx, |runs, cx| runs.unqueue(&resource(), cx));
     assert_eq!(*library.cancelled.borrow(), [run_id_of("run-2")]);
     assert_eq!(order(cx), ["run-1", "run-3"]);
@@ -862,7 +893,6 @@ fn a_stopped_before_update_check_waits_for_the_person(cx: &mut TestAppContext) {
     };
     assert_eq!(stopped(&runs, cx), (false, false));
 
-    // The person presses Stop: the run ends cancelled, which decides nothing.
     runs.update(cx, EvalRuns::stop);
     let _ = ends
         .events
@@ -890,7 +920,6 @@ fn a_stopped_before_update_check_waits_for_the_person(cx: &mut TestAppContext) {
         "still stopped after a read"
     );
 
-    // Run check again: the check starts, and no longer reads as stopped.
     let _again = library.queue_run("check-2");
     runs.update(cx, |runs, cx| runs.restart_stopped_check(&resource(), cx));
     cx.run_until_parked();
@@ -898,8 +927,6 @@ fn a_stopped_before_update_check_waits_for_the_person(cx: &mut TestAppContext) {
     assert_eq!(stopped(&runs, cx), (false, false));
 }
 
-/// A check that couldn't start (no harness, say) is stopped too: its update never reads as
-/// being checked while nothing runs.
 #[gpui::test]
 fn a_before_update_check_that_cannot_start_reads_as_stopped(cx: &mut TestAppContext) {
     use engine::upstream::PauseReason;
@@ -910,13 +937,10 @@ fn a_before_update_check_that_cannot_start_reads_as_stopped(cx: &mut TestAppCont
     });
     checking.skills[0].update_waiting = Some(PauseReason::Checking);
     *library.overview.borrow_mut() = Some(checking);
-    // No run queued: the start answers that it couldn't.
     let (runs, _) = eval_runs(&library, cx);
     assert!(runs.read_with(cx, |runs, _| runs.check_stopped(&resource())));
 }
 
-/// While a run goes, time passing ticks every `LIVE_TICK` so its time left moves on between
-/// trial events; a paused run and an idle Library don't tick.
 #[gpui::test]
 fn a_run_going_ticks_and_a_paused_one_does_not(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());

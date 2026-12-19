@@ -158,7 +158,6 @@ mod tests {
             .count();
         assert_eq!(answers, 10);
         assert!(suite.cases.len() - answers >= 3, "{:?}", suite.cases);
-        // About a third.
         assert!(
             held_out.abs_diff(suite.cases.len() / 3) <= 1,
             "{held_out} of {} held out",

@@ -1,5 +1,4 @@
-//! The production Help port (`desktop_app::help::HelpFiles`): the log files, the Downloads
-//! folder Save logs writes to, and this Mac's version.
+//! The production Help port (`desktop_app::help::HelpFiles`).
 
 use std::fs;
 use std::io::{self, Write as _};

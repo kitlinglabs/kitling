@@ -1,5 +1,3 @@
-//! Error-state presentation for a route whose first read failed.
-
 use gpui::{
     AnyElement, App, ElementId, IntoElement, RenderOnce, Role, SharedString, StyleRefinement,
     Styled, Window, prelude::*,

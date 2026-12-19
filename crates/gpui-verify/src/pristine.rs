@@ -79,9 +79,9 @@ impl Pristine {
         })
     }
 
-    /// Prepares the frame named `name` (one path component, unique within the run): puts `HOME` back as it was before the first frame, and returns a
-    /// fresh copy of the data template for this frame alone. Call [`Self::finish`] once the
-    /// frame's window is closed.
+    /// Prepares the frame named `name` (one path component, unique within the run): puts `HOME`
+    /// back as it was before the first frame, and returns a fresh copy of the data template for
+    /// this frame alone. Call [`Self::finish`] once the frame's window is closed.
     pub fn begin(&self, name: &str) -> io::Result<PathBuf> {
         replace_contents(&self.home, &self.frames.join(HOME_SNAPSHOT))?;
         let library = self.frames.join(name).join("library");

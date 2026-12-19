@@ -196,7 +196,6 @@ impl KitlingDesktop {
         }
         subscriptions.extend([
             Self::wake_on(&self.mutation_state, &sender, cx),
-            // The inspector's edit session lives on the Resources route.
             Self::wake_on(&self.resource_route, &sender, cx),
             cx.observe_self(move |_, _| {
                 let _ = sender.try_send(());
@@ -220,7 +219,6 @@ impl KitlingDesktop {
         let prompt = dirty.then(|| prompt_transition(window, cx));
         let (lifecycle_observations, lifecycle_changed) = self.observe_editor_lifecycle(cx);
         cx.spawn_in(window, async move |view, cx| {
-            // Keep the observations alive for as long as the transition waits on them.
             let _observations = lifecycle_observations;
             let choice = match prompt {
                 Some(prompt) => prompt.await,

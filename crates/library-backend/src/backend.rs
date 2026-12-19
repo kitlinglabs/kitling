@@ -188,8 +188,7 @@ fn trusted_projects(
         .collect()
 }
 
-/// The marketplace plugin `resource` follows (catalog repository, plugin, member path), read
-/// only when an observed plugin provides a member of the Resource's kind; `None` otherwise.
+/// Read only when an observed plugin provides a member of the Resource's kind.
 pub(super) fn upstream_plugin(
     store: &LibraryStore,
     resource: &domain::resource::Resource,
@@ -215,9 +214,11 @@ pub(super) fn upstream_plugin(
 }
 
 impl SqliteLibraryBackend {
-    /// The detail of `resource_id`: the Targets in `known` when a delivery pass already
-    /// discovered them, otherwise discovered now.
-    #[allow(clippy::too_many_lines)]
+    /// `known` holds the Targets when a delivery pass already discovered them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the detail and every review only the app's detail view runs"
+    )]
     fn read_resource_detail(
         &self,
         library: &LibraryId,
@@ -420,11 +421,8 @@ impl SqliteLibraryBackend {
         plugin_targets
     }
 
-    /// For each of `resources`, the harnesses that load it from one of their own plugins, each
-    /// plugin once per harness, and the plugin skills their harness turns off
-    /// ([`engine::read_models::PluginLoad::loads`]): what deleting it or turning it off leaves
-    /// loading it, and what turning it on turns on again. Targets are discovered once for all of
-    /// them. A read that fails is logged and reads as none.
+    /// [`engine::read_models::PluginLoad::loads`] for each of `resources`. A read that fails is
+    /// logged and reads as none.
     pub(super) fn plugin_loads(
         &self,
         resources: &[&domain::resource::Resource],
@@ -994,8 +992,6 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         );
         // A change is recorded in the runtime's `PluginChanges`; the flag returned is not needed.
         let _ = self.commit_plugins(plugins);
-        // Discovery diagnostics are handled by automatic adoption and later source scans,
-        // not by a user review queue. Keep actionable Library/recovery attention separate.
         Ok(OperationResult::Completed(SourceRefreshOutcome {
             read_model,
             result: engine::read_models::SourceRefreshResult {
@@ -1675,8 +1671,11 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
     }
 }
 
-/// Whether some registered Harness may alias `owner`'s delivered `kind` through a symlink.
 impl SqliteLibraryBackend {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "loads usage evidence, instruction lengths, plugin deliveries, and observer status in one pass"
+    )]
     pub(super) fn usage_evidence_set(
         &self,
         request: &UsageOverviewRequest,
@@ -1741,6 +1740,7 @@ impl SqliteLibraryBackend {
                                 domain::resource::Scope::User,
                             )?,
                         };
+                        Self::record_plugin_off_copy(resource, harness);
                         if !resource.deliveries.iter().any(|known| {
                             known.harness == delivery.harness && known.scope == delivery.scope
                         }) {
@@ -1790,10 +1790,27 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Prunes history past its retention and reclaims space, at most once a day
-    /// (`storage::library_store::retention`). The periodic activity scan is the Library's idle
-    /// point: this runs only when no writer holds the Library and no operation is live, and it
-    /// never fails the scan.
+    fn record_plugin_off_copy(
+        resource: &mut engine::insights::usage_overview::ResourceEvidence,
+        harness: HarnessId,
+    ) {
+        if resource.off
+            && !resource.off_copies.iter().any(|known| {
+                known.harness == harness
+                    && known.origin == engine::insights::usage_overview::OffCopyOrigin::Plugin
+            })
+        {
+            resource
+                .off_copies
+                .push(engine::insights::usage_overview::OffCopy {
+                    harness,
+                    origin: engine::insights::usage_overview::OffCopyOrigin::Plugin,
+                    path: None,
+                });
+        }
+    }
+    /// At most once a day. The periodic activity scan is the Library's idle point: this runs
+    /// only when no writer holds the Library and no operation is live, and never fails the scan.
     fn maintain_storage_if_idle(&self, now_ms: i64) {
         // Never queue behind a writer: a later scan retries.
         let mut session = match LibraryWriteSession::try_acquire(&self.data_root) {
@@ -1883,9 +1900,8 @@ struct ProjectDeliveryState {
     installation_receipts: Vec<domain::installation::InstallationReceipt>,
 }
 
-/// Points `detail` at `resource`: the Resource detail eligibility reads for one Project's trust
-/// review. Every Resource shares the Project's Targets (taken from `targets` once) and the
-/// Library's Projects, so only the Resource's own fields change. `None` without a head.
+/// Every Resource shares the Project's Targets and the Library's Projects, so only the Resource's
+/// own fields change. `None` without a head.
 fn project_trust_resource_detail<'d>(
     detail: &'d mut Option<ResourceDetail>,
     resource: &domain::resource::Resource,

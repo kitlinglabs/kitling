@@ -39,6 +39,9 @@ impl KitlingDesktop {
             PrimarySidebarEvent::OpenHarnesses => {
                 self.open_settings_page(SettingsPage::Harnesses, window, cx);
             }
+            PrimarySidebarEvent::FinishSetup => {
+                self.show_setup(&crate::actions::ShowSetup, window, cx);
+            }
             PrimarySidebarEvent::OpenAccount => {
                 self.open_settings_page(SettingsPage::Account, window, cx);
             }
@@ -55,7 +58,10 @@ impl KitlingDesktop {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // One arm per collection event, read top to bottom.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm per collection event, read top to bottom"
+    )]
     pub(crate) fn handle_collection_event(
         &mut self,
         event: &ResourceCollectionEvent,
@@ -96,9 +102,6 @@ impl KitlingDesktop {
             ResourceCollectionEvent::HarnessFilter(harness) => {
                 self.resource_route
                     .update(cx, |route, cx| route.set_harness_filter(*harness, cx));
-            }
-            ResourceCollectionEvent::ManageHarnesses => {
-                self.open_settings_page(SettingsPage::Harnesses, window, cx);
             }
             ResourceCollectionEvent::Create(intent) => match intent {
                 CreateIntent::Resource(kind) => self.new_resource_of_kind(*kind, window, cx),

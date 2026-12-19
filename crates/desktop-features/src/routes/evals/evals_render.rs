@@ -19,7 +19,6 @@ use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, icon_button, toolbar_button,
 };
-use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line, text_line};
@@ -648,7 +647,7 @@ impl EvalsView {
                 });
         };
         if let Some(strip) = &inspector.running {
-            return Some(self.render_running(strip, run, cx));
+            return Some(Self::render_running(strip, run, cx));
         }
         Some(
             v_flex()
@@ -686,61 +685,82 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_run_counts(strip: &RunningStrip, cx: &Context<Self>) -> impl IntoElement {
-        h_flex()
-            .gap_2()
-            .items_center()
-            .flex_wrap()
-            .children(strip.passed.clone().map(|passed| {
-                status_line(
-                    "evals-run-passed",
-                    passed,
-                    Tone::Success,
-                    IconName::Check,
-                    cx,
+    fn render_run_counts(strip: &RunningStrip, cx: &Context<Self>) -> Option<AnyElement> {
+        if strip.passed.is_none() && strip.failed.is_none() && strip.tokens.is_none() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .flex_wrap()
+                        .children(strip.passed.clone().map(|passed| {
+                            status_line(
+                                "evals-run-passed",
+                                passed,
+                                Tone::Success,
+                                IconName::Check,
+                                cx,
+                            )
+                            .into_any_element()
+                        }))
+                        .children(strip.failed.clone().map(|failed| {
+                            status_line(
+                                "evals-run-failed",
+                                failed,
+                                Tone::Error,
+                                IconName::Close,
+                                cx,
+                            )
+                            .into_any_element()
+                        })),
                 )
-                .into_any_element()
-            }))
-            .children(strip.failed.clone().map(|failed| {
-                status_line("evals-run-failed", failed, Tone::Error, IconName::Close, cx)
-                    .into_any_element()
-            }))
-            .children(
-                strip
-                    .tokens
-                    .clone()
-                    .map(|tokens| muted_line("evals-run-tokens", tokens, cx)),
-            )
+                .children(
+                    strip
+                        .tokens
+                        .clone()
+                        .map(|tokens| muted_line("evals-run-tokens", tokens, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_running(
-        &self,
         strip: &RunningStrip,
         run: &desktop_app::eval_runs::EvalRun,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let line = if run.stopping {
+        let title = if run.stopping {
             SharedString::from(copy::STOPPING)
         } else {
-            strip.line.clone()
+            strip.title.clone()
         };
-        let counts = Self::render_run_counts(strip, cx);
+        let has_right = strip.progress.is_some() || strip.time.is_some();
         v_flex()
             .id("evals-run-strip")
             .test_support()
             .role(Role::Status)
             .aria_label(strip.announcement.clone())
             .child(announce("evals-run-strip", strip.announcement.clone()))
-            .gap_1p5()
+            .gap_2p5()
             .child(
                 h_flex()
-                    .gap_2()
+                    .w_full()
+                    .min_w_0()
+                    .gap_3()
                     .items_center()
+                    .justify_between()
                     .flex_wrap()
                     .child(strip_line(
                         "evals-run-progress",
-                        line,
+                        title,
                         if strip.paused && !run.stopping {
                             pause_mark(cx)
                         } else {
@@ -749,12 +769,25 @@ impl EvalsView {
                                 .into_any_element()
                         },
                     ))
-                    .children(
-                        strip
-                            .time
-                            .clone()
-                            .map(|time| muted_line("evals-run-time-left", time, cx)),
-                    ),
+                    .when(has_right, |this| {
+                        this.child(
+                            h_flex()
+                                .gap_3()
+                                .items_center()
+                                .flex_wrap()
+                                .children(
+                                    strip.progress.clone().map(|progress| {
+                                        muted_line("evals-run-trials", progress, cx)
+                                    }),
+                                )
+                                .children(
+                                    strip
+                                        .time
+                                        .clone()
+                                        .map(|time| muted_line("evals-run-time-left", time, cx)),
+                                ),
+                        )
+                    }),
             )
             .children(
                 strip
@@ -768,7 +801,7 @@ impl EvalsView {
                     .value(f32::from(strip.percent))
                     .accessibility_label(strip.line.clone()),
             )
-            .child(counts)
+            .children(Self::render_run_counts(strip, cx))
             .children(
                 strip
                     .so_far
@@ -784,27 +817,6 @@ impl EvalsView {
             .children(run.skipped.iter().enumerate().map(|(index, skipped)| {
                 muted_line(("evals-run-skipped", index), copy::skipped(skipped), cx)
             }))
-            .when(!strip.failures.is_empty(), |this| {
-                this.child(
-                    v_flex()
-                        .id("evals-run-failures")
-                        .test_support()
-                        .role(Role::Group)
-                        .aria_label(run_strip::FAILED_SO_FAR)
-                        .pt_1()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .gap_1()
-                        .children(strip.failures.iter().enumerate().map(|(index, group)| {
-                            self.render_failure(
-                                ("evals-run-failure", "evals-run-see-try", copy::SEE_A_TRY),
-                                group,
-                                index,
-                                cx,
-                            )
-                        })),
-                )
-            })
             .into_any_element()
     }
 
@@ -862,7 +874,8 @@ impl EvalsView {
                 }))
                 .children(inspector.auto.map(|auto| tag("evals-auto", auto, cx)))
         });
-        let has_kicker = inspector.status.is_some() || inspector.quick.is_some();
+        let has_kicker =
+            inspector.status.is_some() || inspector.quick.is_some() || inspector.kicker.is_some();
         let kicker_row = has_kicker.then(|| Self::render_headline_kicker(inspector, cx));
         h_flex()
             .id("evals-headline")
@@ -911,6 +924,12 @@ impl EvalsView {
                             .when(!has_kicker && !inspector.run_env.is_empty(), |this| {
                                 this.child(Self::render_run_env(&inspector.run_env, cx))
                             }),
+                    )
+                    .children(
+                        inspector
+                            .headline_detail
+                            .clone()
+                            .map(|line| muted_line("evals-headline-detail", line, cx)),
                     )
                     .children(meta)
                     .children(
@@ -982,7 +1001,13 @@ impl EvalsView {
                     )
                     .children(inspector.quick.as_ref().map(|quick| {
                         muted_line("evals-quick-check-label", quick.label.clone(), cx)
-                    })),
+                    }))
+                    .children(
+                        inspector
+                            .kicker
+                            .clone()
+                            .map(|kicker| muted_line("evals-kicker", kicker, cx)),
+                    ),
             )
             .when(!inspector.run_env.is_empty(), |this| {
                 this.child(Self::render_run_env(&inspector.run_env, cx))
@@ -1071,9 +1096,14 @@ impl EvalsView {
             .filter(|stat| !Self::is_static_check(stat))
             .cloned()
             .collect();
+        let ran_label = if inspector.ran_at.as_deref() == Some("Not run") {
+            "Status"
+        } else {
+            "Ran"
+        };
         for (id, label, value) in [
             ("evals-version", "Version", inspector.version.clone()),
-            ("evals-ran", "Ran", inspector.ran_at.clone()),
+            ("evals-ran", ran_label, inspector.ran_at.clone()),
             ("evals-duration", "Duration", inspector.duration.clone()),
             ("evals-tokens", "Tokens", inspector.tokens.clone()),
         ] {
@@ -1091,13 +1121,10 @@ impl EvalsView {
         stats
     }
 
-    fn render_breakdown(&self, inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
+    fn render_breakdown(inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
         let breakdown = &inspector.breakdown;
         let eval_stats = Self::eval_stat_items(inspector);
-        if eval_stats.is_empty()
-            && breakdown.versions.is_none()
-            && breakdown.harnesses.is_empty()
-            && breakdown.committed.is_empty()
+        if eval_stats.is_empty() && breakdown.harnesses.is_empty() && breakdown.committed.is_empty()
         {
             return None;
         }
@@ -1113,8 +1140,13 @@ impl EvalsView {
                             .items_start()
                             .gap_x_8()
                             .gap_y_3()
-                            .py_3()
-                            .border_y_1()
+                            .pt_3()
+                            .border_t_1()
+                            // A rule below only when something follows it.
+                            .when(
+                                !breakdown.harnesses.is_empty() || !breakdown.committed.is_empty(),
+                                |this| this.pb_3().border_b_1(),
+                            )
                             .border_color(cx.theme().border)
                             .children(
                                 eval_stats
@@ -1123,12 +1155,6 @@ impl EvalsView {
                             ),
                     )
                 })
-                .children(
-                    breakdown
-                        .versions
-                        .as_ref()
-                        .map(|versions| self.render_versions(inspector, versions, cx)),
-                )
                 .when(!breakdown.harnesses.is_empty(), |this| {
                     this.child(
                         h_flex()
@@ -1247,89 +1273,6 @@ impl EvalsView {
                 )
                 .into_any_element(),
         )
-    }
-
-    fn render_versions(
-        &self,
-        inspector: &Inspector,
-        versions: &copy::Versions,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let line = h_flex().gap_3().items_center().child(
-            div()
-                .text_color(cx.theme().muted_foreground)
-                .child(copy::VERSIONS),
-        );
-        if !versions.opens() {
-            return line
-                .id("evals-versions")
-                .test_support()
-                .role(Role::Group)
-                .aria_label(versions.label.clone())
-                .child(div().child(versions.label.clone()))
-                .into_any_element();
-        }
-        let open = self.open.versions;
-        let resource_id = inspector.resource_id.clone();
-        v_flex()
-            .id("evals-versions")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(copy::VERSIONS)
-            .gap_1()
-            .child(
-                line.child(
-                    h_flex().ml_neg_2p5().child(
-                        disclosure_button(
-                            "evals-versions-toggle",
-                            versions.label.clone(),
-                            open,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open.versions = !this.open.versions;
-                            cx.notify();
-                        })),
-                    ),
-                ),
-            )
-            .when(open, |this| {
-                this.children(versions.lines.iter().enumerate().map(|(index, line)| {
-                    muted_line(("evals-version-line", index), line.clone(), cx)
-                }))
-                .when(versions.options.len() > 1, |this| {
-                    this.child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .flex_wrap()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(copy::COMPARE_WITH),
-                            )
-                            .children(versions.options.iter().enumerate().map(
-                                |(index, (revision, label, chosen))| {
-                                    let (revision, resource_id) =
-                                        (revision.clone(), resource_id.clone());
-                                    app_button(("evals-compare", index), ButtonRole::Neutral)
-                                        .label(label.clone())
-                                        .small()
-                                        .selected(*chosen)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.choose_baseline(
-                                                resource_id.clone(),
-                                                revision.clone(),
-                                                cx,
-                                            );
-                                        }))
-                                },
-                            )),
-                    )
-                })
-            })
-            .into_any_element()
     }
 
     /// "Unpublished versions (3)": what an agent tried and left unpublished, each with its diff
@@ -1536,10 +1479,22 @@ impl EvalsView {
     }
 
     fn render_cases(&self, inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
+        if let Some(strip) = inspector.running.as_ref() {
+            if !strip.cases.is_empty() {
+                return Some(self.render_live_cases(strip, cx));
+            }
+            if !inspector.planned_cases.is_empty() {
+                return Some(Self::render_planned_cases(&inspector.planned_cases, cx));
+            }
+            return None;
+        }
         let failures = inspector.failures.as_ref();
         let tests = inspector.tests.as_ref();
         if failures.is_none() && tests.is_none() {
-            return None;
+            if inspector.planned_cases.is_empty() {
+                return None;
+            }
+            return Some(Self::render_planned_cases(&inspector.planned_cases, cx));
         }
         let failed_count: usize = failures.map_or(0, |(_, groups)| {
             groups.iter().map(|group| group.rows.len()).sum()
@@ -1598,6 +1553,235 @@ impl EvalsView {
                 .children(body)
                 .into_any_element(),
         )
+    }
+
+    fn render_live_failed_case(
+        &self,
+        current_fail: usize,
+        case: &run_strip::LiveCaseRow,
+        trailing: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let group = FailureGroup {
+            case_id: case.case_id.clone(),
+            name: case.name.to_string(),
+            tag: case.tag,
+            reasons: case.reasons.clone(),
+            try_index: case.try_index,
+        };
+        let open = case
+            .try_index
+            .map(|comparison| (group.see_label(copy::SEE_A_TRY).into(), comparison));
+        v_flex()
+            .id(("evals-run-failure", current_fail))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(case.label.clone())
+            .px_2p5()
+            .py_1p5()
+            .rounded_md()
+            .bg(theme.danger.opacity(0.06))
+            .border_1()
+            .border_color(theme.danger.opacity(0.22))
+            .gap_1()
+            .child(Self::render_case_row(
+                ("evals-run-see-try", current_fail),
+                &case.name,
+                case.tag,
+                Some(
+                    Icon::new(IconName::CircleX)
+                        .size_3p5()
+                        .flex_none()
+                        .text_color(theme.danger)
+                        .into_any_element(),
+                ),
+                trailing,
+                open,
+                cx,
+            ))
+            .children(
+                self.render_reasons(current_fail, &group, cx)
+                    .map(|reason| div().pl_6().child(reason)),
+            )
+            .into_any_element()
+    }
+
+    fn render_live_case_row(
+        &self,
+        index: usize,
+        fail_index: &mut usize,
+        case: &run_strip::LiveCaseRow,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let trailing = (!case.summary.is_empty()).then(|| {
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(case.summary.clone())
+                .into_any_element()
+        });
+        match case.state {
+            run_strip::LiveCaseState::Failed => {
+                let current_fail = *fail_index;
+                *fail_index += 1;
+                self.render_live_failed_case(current_fail, case, trailing, cx)
+            }
+            run_strip::LiveCaseState::Passed => v_flex()
+                .id(("evals-live-case", index))
+                .test_support()
+                .role(Role::Group)
+                .aria_label(case.label.clone())
+                .child(Self::render_case_row(
+                    ("evals-live-case-row", index),
+                    &case.name,
+                    case.tag,
+                    Some(
+                        Icon::new(IconName::CircleCheck)
+                            .size_3p5()
+                            .flex_none()
+                            .text_color(theme.success)
+                            .into_any_element(),
+                    ),
+                    trailing,
+                    None,
+                    cx,
+                ))
+                .into_any_element(),
+            run_strip::LiveCaseState::Pending => {
+                let dot = div()
+                    .size_3p5()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .child(
+                        div()
+                            .size(px(11.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.muted_foreground)
+                            .opacity(0.45),
+                    )
+                    .into_any_element();
+                v_flex()
+                    .id(("evals-live-case", index))
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(case.label.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(Self::render_case_row(
+                        ("evals-live-case-row", index),
+                        &case.name,
+                        case.tag,
+                        Some(dot),
+                        None,
+                        None,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_live_cases(&self, strip: &RunningStrip, cx: &Context<Self>) -> AnyElement {
+        let progress_label = format!("{} of {} checked", strip.checked_cases, strip.cases.len());
+        let mut fail_index = 0usize;
+        let rows: Vec<AnyElement> = strip
+            .cases
+            .iter()
+            .enumerate()
+            .map(|(index, case)| self.render_live_case_row(index, &mut fail_index, case, cx))
+            .collect();
+        v_flex()
+            .id("evals-failures")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(copy::CASES)
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .child(
+                        heading("evals-failures-heading", copy::CASES, 2)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(progress_label),
+                    ),
+            )
+            .child(v_flex().id("evals-live-cases").gap_1().children(rows))
+            .into_any_element()
+    }
+
+    fn render_planned_cases(cases: &[copy::PlannedCase], cx: &Context<Self>) -> AnyElement {
+        let count_label = copy::tests(cases.len());
+        v_flex()
+            .id("evals-failures")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(copy::CASES)
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .child(
+                        heading("evals-failures-heading", copy::CASES, 2)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(count_label),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("evals-planned-cases")
+                    .children(cases.iter().enumerate().map(|(index, case)| {
+                        let dot = div()
+                            .size_3p5()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_none()
+                            .child(
+                                div()
+                                    .size(px(11.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(cx.theme().muted_foreground)
+                                    .opacity(0.6),
+                            )
+                            .into_any_element();
+                        v_flex()
+                            .id(("evals-test", index))
+                            .test_support()
+                            .role(Role::Group)
+                            .aria_label(case.label.clone())
+                            .child(Self::render_case_row(
+                                ("evals-test-row", index),
+                                &case.name,
+                                case.tag,
+                                Some(dot),
+                                None,
+                                None,
+                                cx,
+                            ))
+                    })),
+            )
+            .into_any_element()
     }
 
     fn render_reason_groups(&self, groups: &[ReasonGroup], cx: &Context<Self>) -> AnyElement {
@@ -1666,24 +1850,9 @@ impl EvalsView {
                     cx.theme().danger
                 };
                 let name: SharedString = row.name.clone().into();
-                let trailing = (tests.marks || !row.summary.is_empty()).then(|| {
-                    h_flex()
-                        .flex_none()
-                        .gap_2()
-                        .items_center()
-                        .when(tests.marks, |this| {
-                            this.child(small_harness_icon(row.harness, cx))
-                        })
-                        .when(!row.summary.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(row.summary.clone()),
-                            )
-                        })
-                        .into_any_element()
-                });
+                let trailing = tests
+                    .marks
+                    .then(|| small_harness_icon(row.harness, cx).into_any_element());
                 let open = row.try_index.map(|comparison| {
                     (
                         SharedString::from(format!("{}, see trials", row.label)),
@@ -2054,12 +2223,6 @@ impl EvalsView {
         if running_here {
             let running_card = Self::detail_card("evals-running-card", cx)
                 .children(strip)
-                .children(
-                    inspector
-                        .last_result
-                        .clone()
-                        .map(|line| muted_line("evals-last-result", line, cx).into_any_element()),
-                )
                 .children(callout);
             main.push(running_card.into_any_element());
         } else {
@@ -2086,7 +2249,7 @@ impl EvalsView {
                             .map(|stale| self.render_stale(stale, cx)),
                     )
                     .children(callout)
-                    .children(self.render_breakdown(inspector, cx))
+                    .children(Self::render_breakdown(inspector, cx))
                     .into_any_element(),
             );
         }
@@ -2347,6 +2510,27 @@ impl EvalsView {
         two_column_detail: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // No harness to run in, or no skill: said before Set up evals, which needs both.
+        if let Some(empty) = self.empty_state(cx) {
+            let view = cx.weak_entity();
+            // A direct child of the page's column, as on Usage and Skills, so the empty state
+            // (`flex_1`) fills the height under the toolbar and centres in it.
+            return v_flex()
+                .size_full()
+                .min_h_0()
+                .child(self.render_title_toolbar(cx))
+                .children(self.render_refresh_banner(cx))
+                .child(crate::features::harness_page_empty::harness_page_empty(
+                    "evals-empty-state",
+                    empty,
+                    move |_, cx| {
+                        let _ = view.update(cx, |_, cx| {
+                            cx.emit(super::evals_view::EvalsViewEvent::ManageHarnesses);
+                        });
+                    },
+                ))
+                .into_any_element();
+        }
         // Not set up: Set up evals comes first, whichever way the person came in.
         if let Some((setup, _)) = &self.setup {
             return self.with_title_toolbar(setup.clone().into_any_element(), cx);
@@ -2376,15 +2560,9 @@ impl EvalsView {
         two_column_detail: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // A Library without a skill shows the empty state before the page (`render_body`).
         if page.groups.is_empty() {
-            if !page.picker.is_empty() {
-                return self.with_title_toolbar(self.render_picker_page(page, cx), cx);
-            }
-            return self.with_title_toolbar(
-                EmptyState::new("evals-no-tests", copy::EMPTY_TITLE, copy::EMPTY_DESCRIPTION)
-                    .into_any_element(),
-                cx,
-            );
+            return self.with_title_toolbar(self.render_picker_page(page, cx), cx);
         }
         if page.inspector.is_some() {
             self.render_inspector(page, compact, two_column_detail, cx)

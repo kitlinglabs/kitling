@@ -1,6 +1,6 @@
-//! Draws the Run popover anchored to Run eval, the stale line and its Run again, and
-//! Change model beside a refused model. Every word is already in
-//! [`super::run_popover::RunPopover`]; rendering formats nothing.
+//! Draws the Run popover, the stale line, and Change model beside a refused model.
+//!
+//! Every word is already in [`super::run_popover::RunPopover`]; rendering formats nothing.
 
 use std::rc::Rc;
 

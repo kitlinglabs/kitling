@@ -1,5 +1,5 @@
-//! What's new: the notes bundled for
-//! each version, the sheet that shows them, and when it shows on its own.
+//! What's new: the notes bundled for each version, the sheet that shows them, and when it shows
+//! on its own.
 //!
 //! It shows once, over the first window that opens after an update to a version with notes,
 //! and never on a first install ([`desktop_app::help::whats_new_at_launch`]); the version seen is

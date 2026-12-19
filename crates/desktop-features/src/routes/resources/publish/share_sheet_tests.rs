@@ -60,8 +60,6 @@ fn the_sheet_says_what_happens_in_plain_words() {
     );
 }
 
-/// A row that can't be chosen says why under its name; an error says what to do, in one
-/// sentence.
 #[test]
 fn disabled_rows_and_errors_say_why() {
     assert_eq!(disabled_reason(&CandidateStatus::Marketplace), None);
@@ -94,8 +92,6 @@ fn disabled_rows_and_errors_say_why() {
     );
 }
 
-/// Only the read the sheet waits for fills it; the first row that can be chosen is selected
-/// and its files are read, never a disabled one.
 #[gpui::test]
 fn candidates_fill_the_sheet_and_select_the_first_that_can_be_chosen(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| ShareSheet::default());

@@ -34,9 +34,11 @@ fn only_the_latest_refresh_is_ready_and_a_mutation_defers_it() {
 fn initial_resource_page_state_tracks_the_current_library_open() {
     let mut session = LibrarySession::default();
     assert!(!session.has_received_initial_resource_page());
-    // No page arrives before a registration attaches.
     session.finish_initial_resource_page();
-    assert!(!session.has_received_initial_resource_page());
+    assert!(
+        !session.has_received_initial_resource_page(),
+        "no page arrives before a registration attaches"
+    );
 
     session.open_mut().attached();
     session.finish_initial_resource_page();
@@ -55,9 +57,11 @@ fn every_registration_result_has_a_transition() {
     let mut open = LibraryOpen::default();
     assert!(open.is_opening());
     assert_eq!(open.reload_action(), ReloadAction::Register);
-    // Only a registration in flight can fail.
     open.registration_failed(SupervisorError::ShuttingDown);
-    assert!(!open.registration_has_failed());
+    assert!(
+        !open.registration_has_failed(),
+        "only a registration in flight can fail"
+    );
     open.begin_registration();
     open.registration_failed(SupervisorError::ShuttingDown);
     assert_eq!(open.error_page(), None);
@@ -80,9 +84,11 @@ fn every_registration_result_has_a_transition() {
     assert_eq!(open.reload_action(), ReloadAction::Refresh);
     open.first_page_received();
     assert!(!open.is_opening());
-    // A late failure of a registration that already attached changes nothing.
     open.registration_failed(SupervisorError::RegistrationLost);
-    assert!(!open.registration_has_failed());
+    assert!(
+        !open.registration_has_failed(),
+        "a late failure of an attached registration changes nothing"
+    );
 
     open.unusable();
     assert_eq!(open.reload_action(), ReloadAction::Nothing);

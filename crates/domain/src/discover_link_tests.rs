@@ -64,8 +64,6 @@ fn other_urls_are_not_discover_links() {
     }
 }
 
-/// A link names one entry exactly: anything that could mean something else is refused, never
-/// trimmed or decoded into a different name.
 #[test]
 fn anything_but_two_or_three_plain_segments_is_malformed() {
     for url in [

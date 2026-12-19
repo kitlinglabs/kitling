@@ -99,9 +99,8 @@ fn declining_a_files_permissions_installs_bound_to_the_preview(cx: &mut TestAppC
     });
 }
 
-/// Closing the sheet (Escape) stops the read in flight; Retry reads with a new flag.
 #[gpui::test]
-fn closing_stops_the_read_in_flight(cx: &mut TestAppContext) {
+fn closing_stops_the_read_in_flight_and_retry_reads_with_a_new_flag(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
     sheet.update(cx, |sheet, cx| {
         let first = sheet.begin_loading(folder(), None, cx);
@@ -113,8 +112,6 @@ fn closing_stops_the_read_in_flight(cx: &mut TestAppContext) {
     });
 }
 
-/// Only the sheet's read fills it: not a read Escape or Retry stopped, even of the same
-/// source.
 #[gpui::test]
 fn only_the_current_read_fills_the_sheet(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -316,7 +313,6 @@ fn a_taken_name_waits_for_keep_both_or_replace_yours(cx: &mut TestAppContext) {
     });
 }
 
-/// Replace yours can't be chosen when the Library's skill can't be replaced.
 #[gpui::test]
 fn replace_yours_needs_a_replaceable_skill(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());

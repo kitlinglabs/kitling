@@ -34,8 +34,10 @@ const INSTALL_LOCK_SUFFIX: &str = ".lock";
 /// The marketplace part Kitling gives every extension's id: Gemini has none.
 pub(super) const MARKETPLACE: &str = "gemini-extensions";
 
-// The reader signature is shared with readers whose format can be unreadable.
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the reader signature is shared with readers whose format can be unreadable"
+)]
 pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<PluginRecords> {
     let enablement = read_record(&plugins.cache.join(ENABLEMENT))
         .ok()

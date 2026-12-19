@@ -26,12 +26,12 @@ fn origin_labels_name_what_a_version_came_from_without_paths_or_identities() {
     let label =
         |origin: Option<RevisionOrigin>| revision_origin_label(origin.as_ref(), false, &[], date);
 
-    // A later adopted version from a folder no listed Harness reads.
     assert_eq!(
         label(Some(RevisionOrigin::AdoptedFromSource {
             path: "/Users/ada/.claude/skills/review".into(),
         })),
-        "Changed outside Kitling"
+        "Changed outside Kitling",
+        "a later adopted version from a folder no listed Harness reads"
     );
     // A restored version is named by its source version's date when that version is listed,
     // and by where that version came from: the person's own, or one added from outside.
@@ -126,8 +126,6 @@ fn source(harness: domain::harness::HarnessId, path: &str) -> domain::resource::
     }
 }
 
-/// A first version is added; a later one is changed. Either names the Harness only when exactly
-/// one Harness reads the folder it came from.
 #[test]
 fn adopted_versions_are_added_first_then_changed_naming_a_lone_harness() {
     use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor};
@@ -164,14 +162,14 @@ fn adopted_versions_are_added_first_then_changed_naming_a_lone_harness() {
         "Changed outside Kitling"
     );
     assert_eq!(label(&imported, false, &claude), "Changed outside Kitling");
-    // Versions written before origins were portable hold absolute paths and read the same.
     assert_eq!(
         label(
             &adopted("/Users/ada/.claude/skills/review/SKILL.md"),
             false,
             &claude
         ),
-        "Changed in Claude Code"
+        "Changed in Claude Code",
+        "an absolute path from before origins were portable reads the same"
     );
     assert_eq!(
         label(
@@ -185,7 +183,6 @@ fn adopted_versions_are_added_first_then_changed_naming_a_lone_harness() {
         label(&adopted("/Users/ada/Downloads/review.md"), true, &claude),
         "Added from outside Kitling"
     );
-    // Only adopted versions read their folder; others keep their own labels.
     assert_eq!(
         revision_origin_label(
             Some(&RevisionOrigin::EditedInKitling),
@@ -193,11 +190,11 @@ fn adopted_versions_are_added_first_then_changed_naming_a_lone_harness() {
             &claude,
             no_date
         ),
-        "Edited in Kitling"
+        "Edited in Kitling",
+        "only adopted versions read their folder"
     );
 }
 
-/// A restored version names the day of the version it brought back, never a relative time.
 #[test]
 fn restored_versions_name_the_day_they_came_from() {
     let now = Local
@@ -396,9 +393,6 @@ fn changed_file(
     }
 }
 
-/// Each file says in words what the version did to it: its +/− line counts, new or
-/// removed, a binary file changed, whether it became a program or brings code that runs, and
-/// that its permissions are not allowed yet. The words never rely on colour.
 #[test]
 fn file_summaries_say_what_changed_in_words() {
     use engine::revision_changes::TextChanges;
@@ -469,9 +463,6 @@ fn file_summaries_say_what_changed_in_words() {
     );
 }
 
-/// A version of an agent or command whose entrypoint sits at another path is in another format
-/// (a Replace across formats made it so), so it can't be used in place of the current one; a
-/// skill's folder is its format, so any version of a skill can.
 #[test]
 fn a_version_in_another_format_cannot_be_used() {
     assert_eq!(
@@ -891,7 +882,10 @@ fn after_use_this_version_focus_goes_to_the_used_version(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn use_this_version_restores_against_the_listed_head_until_the_history_closes(
     cx: &mut TestAppContext,
 ) {
@@ -1004,8 +998,6 @@ fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
     );
 }
 
-/// Attempts by several agents are counted together under neutral words, never credited to
-/// whichever agent tried first.
 #[test]
 fn attempts_by_several_agents_are_not_credited_to_one() {
     let by_codex = |id: &str, verdict| {
@@ -1056,7 +1048,7 @@ fn version_history_lists_published_versions_and_evals_lists_attempts() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One Library, read top to bottom.
+#[expect(clippy::too_many_lines, reason = "One Library, read top to bottom")]
 fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let authoring = storage::authoring::ResourceAuthoring::default();
@@ -1143,10 +1135,10 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
     };
     assert_eq!(listed(tries[0].revision_id()).when, "Better on evals");
     assert_eq!(listed(tries[1].revision_id()).when, "");
-    // Numbered in the order shown, so two tried the same minute read apart.
     assert_eq!(
         listed(tries[0].revision_id()).label,
-        "Attempt 2, tried just now"
+        "Attempt 2, tried just now",
+        "numbered in the order shown, so two tried the same minute read apart"
     );
     assert_eq!(
         listed(tries[1].revision_id()).label,
@@ -1160,11 +1152,11 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
         listed(early.revision_id()).use_state,
         VersionUse::TriedOnEarlier
     );
-    // The published list leaves them out; the line under it sums up the current version's.
     assert!(
         history_rows(&items, HistoryScope::Published)
             .iter()
-            .all(|index| items[*index].attempt.is_none())
+            .all(|index| items[*index].attempt.is_none()),
+        "the published list leaves attempts out"
     );
     assert_eq!(
         current_attempts_summary(&items).as_deref(),
@@ -1173,11 +1165,11 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// Use this version on an attempt publishes it on the version it was tried against (the
-/// agent's fast-forward); a refusal because the published version moved says so and offers a
-/// reload.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
     let (history, mut cx) = history_window(cx);
     cx.update(|_, cx| {
@@ -1262,7 +1254,6 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
     });
 }
 
-/// A saved harness copy names its harness with the D11 wording and never shows its path.
 #[test]
 fn saved_copy_origin_label_names_its_harness_before_syncing() {
     use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor, Pi};
@@ -1296,7 +1287,10 @@ fn saved_copy_origin_label_names_its_harness_before_syncing() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One Library lifecycle, read top to bottom.
+#[expect(
+    clippy::too_many_lines,
+    reason = "One Library lifecycle, read top to bottom"
+)]
 fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
 -> Result<(), Box<dyn std::error::Error>> {
     use domain::harness::HarnessId::{Cursor, Pi};
@@ -1441,11 +1435,10 @@ fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
             ),
         ]
     );
-    // Saved copies stay in the version history, which leaves the attempt to Evals, and both
-    // current-parent and earlier-parent saved copies remain restorable.
     assert_eq!(
         history_rows(&items, HistoryScope::Published),
-        [0, 1, 2, 4, 5]
+        [0, 1, 2, 4, 5],
+        "saved copies stay in the version history, which leaves the attempt to Evals"
     );
     assert_eq!(items[1].use_state, VersionUse::Available);
     assert_eq!(items[2].use_state, VersionUse::Available);

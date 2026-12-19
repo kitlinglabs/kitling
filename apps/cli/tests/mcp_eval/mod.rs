@@ -227,12 +227,13 @@ fn an_mcp_eval_grades_answers_and_library_state_and_counts_the_servers_calls() -
         (json!(10), json!(5))
     );
     assert_eq!(trial("wrong-agent")["toolCalls"], 0);
-    // Counts only: no prompt, answer or transcript.
     let encoded = report.to_string();
     for text in ["PASS-ANSWER", "qa-bot", "Done.", "Use nouns"] {
-        assert!(!encoded.contains(text), "{text} in {encoded}");
+        assert!(
+            !encoded.contains(text),
+            "the report holds counts only, yet {text} in {encoded}"
+        );
     }
-    // Why a trial failed goes to stderr instead.
     let stderr = String::from_utf8_lossy(&run.output.stderr);
     assert!(
         stderr.contains("wrong-agent: failed: answered \"qa-bot\", expected \"e2e-runner\""),
@@ -294,9 +295,15 @@ fn each_trials_server_serves_its_own_sandbox_and_nothing_outlives_the_run() -> T
     homes.dedup();
     assert_eq!(homes.len(), 4, "a fresh sandbox per trial: {homes:?}");
 
-    // Sandboxes, trial folders and the scratch folder are all gone.
-    assert_eq!(std::fs::read_dir(&run.temporary)?.count(), 0);
-    // Nothing reached the HOME `kitling eval mcp` ran with.
-    assert_eq!(std::fs::read_dir(&run.home)?.count(), 0);
+    assert_eq!(
+        std::fs::read_dir(&run.temporary)?.count(),
+        0,
+        "sandboxes, trial folders and the scratch folder are all gone"
+    );
+    assert_eq!(
+        std::fs::read_dir(&run.home)?.count(),
+        0,
+        "nothing reached the HOME `kitling eval mcp` ran with"
+    );
     Ok(())
 }

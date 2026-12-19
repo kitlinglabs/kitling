@@ -230,9 +230,9 @@ fn a_stopped_run_offers_to_finish_and_shows_no_score() {
         assert_eq!(score_tile(&card), None);
         assert_eq!(headline(&card), "No score until the run finishes.");
         assert_eq!(
-            versions_value(&card),
+            score_change(&card),
             None,
-            "a partial run's score never shows as a trend"
+            "a partial run's score never shows a change"
         );
         assert_eq!(row_label(&card), "frontend-design, Stopped at 7 of 13");
         assert_eq!(
@@ -448,11 +448,6 @@ fn what_failed_groups_cases_by_reason_with_their_prompts() {
         "Plan a trip to Lisbon",
         "All names each case by its prompt too"
     );
-    assert_eq!(
-        result_in_short(&card),
-        "68 Needs work, Triggers 0/6, Task 1/9",
-        "the last result in one line"
-    );
 }
 
 #[test]
@@ -593,8 +588,9 @@ fn a_worse_version_reads_as_a_number_and_needs_you() {
     assert_eq!(rows[0].change.as_deref(), Some("was 3/3 trials, worse"));
     assert_eq!(rows[0].detail, "0–56%, failed 3 of 3");
     assert_eq!(
-        versions_value(&worse).as_deref(),
-        Some("v5 97 → v6 86. Worse")
+        score_change(&worse),
+        None,
+        "the status line already compares with v5"
     );
     assert_eq!(quality_value(&worse), "0/1");
 }
@@ -802,8 +798,8 @@ fn a_task_reads_where_the_skill_loaded_and_the_judge_undecided_count() {
         })
         .collect();
     let rows = test_rows(&card);
-    assert_eq!(rows[0].summary, "3/3 trials");
-    assert_eq!(rows[1].summary, "1/3 trials, loaded in 2 of 3");
+    assert!(rows[0].label.contains(", 3/3 trials, "));
+    assert!(rows[1].label.contains(", 1/3 trials, loaded in 2 of 3, "));
     assert!(
         rows[1]
             .detail
@@ -825,8 +821,8 @@ fn untested_skills_say_their_next_step() {
     assert_eq!(group_of(&untested), EvalGroup::NotTested);
     assert_eq!(
         headline(&untested),
-        "Not run yet, 2 cases",
-        "Run eval is the next step; Quality sits in the stat bar"
+        "No results yet",
+        "Run eval is the next step; planned cases and counts sit below"
     );
     let shown = inspector(
         &untested,
@@ -836,6 +832,9 @@ fn untested_skills_say_their_next_step() {
         &PageRuns::idle(),
     );
     assert_eq!(shown.status, None, "the headline says it isn't run, once");
+    assert_eq!(shown.kicker.as_deref(), Some("Ready to run"));
+    assert_eq!(shown.planned_cases.len(), 2);
+    assert_eq!(shown.ran_at.as_deref(), Some("Not run"));
     assert!(
         shown
             .footer
@@ -846,7 +845,7 @@ fn untested_skills_say_their_next_step() {
     assert_eq!(sheet_action(&untested), Some(SheetAction::Edit));
     untested.cases.clear();
     assert_eq!(status(&untested), "Add an eval for a score");
-    assert_eq!(headline(&untested), "Add an eval for a score.");
+    assert_eq!(headline(&untested), "No eval yet");
     assert_eq!(sheet_action(&untested), Some(SheetAction::Add));
     assert_eq!(SheetAction::Add.label(), "Add eval");
     assert_eq!(SheetAction::Edit.label(), "Edit eval");
@@ -883,7 +882,17 @@ fn a_run_reads_its_age_and_progress() {
     );
     assert_eq!(result_label(&first, &ModelCatalogs::default()), None);
     assert_eq!(headline(&first), "1 of 1 case passed every time.");
-    assert_eq!(versions_value(&first).as_deref(), Some("v5 97 → v6 86"));
+    assert_eq!(score_change(&first).as_deref(), Some("\u{2212}5 on v5"));
+    let mut unchanged = first.clone();
+    unchanged.history = vec![(5, 92), (6, 92)];
+    assert_eq!(
+        score_change(&unchanged),
+        None,
+        "an unchanged score says nothing"
+    );
+    let mut alone = first;
+    alone.history = vec![(6, 92)];
+    assert_eq!(score_change(&alone), None, "no earlier score, no change");
     assert_eq!(
         progress(&TrialProgress {
             number: 7,
@@ -912,8 +921,6 @@ fn compare_grid_repository_and_notification_read_as_words() {
         true,
     );
     worse.versions = vec![(revision('b'), 6), (revision('a'), 5)];
-    assert_eq!(compare_label(&worse).as_deref(), Some("Compared with v5"));
-    assert_eq!(compare_options(&worse)[0].1, "v5 (97)");
     let grid = harness_grid(&worse).unwrap_or_else(|| panic!("two harnesses ran"));
     assert_eq!(
         grid,
@@ -1332,9 +1339,9 @@ fn an_update_too_close_to_call_waits_and_says_which_cases_now_fail() {
     );
 }
 
-/// E12 "Couldn't finish": an update whose check's trials never finished waits for the
-/// person, says how many timed out and why that holds it, and offers Run check again and
-/// Use the update anyway. The row says the same in a few words, as a problem.
+/// An update whose check's trials never finished waits for the person, says how many timed
+/// out and why that holds it, and offers Run check again and Use the update anyway. The row
+/// says the same in a few words, as a problem.
 #[test]
 fn an_update_whose_check_couldnt_finish_waits_and_says_why() {
     let mut waits = card(
@@ -1807,7 +1814,9 @@ fn the_inspector_reads_its_footer_and_try_columns() {
     );
     assert_eq!(
         inspector.tile.map(|tile| tile.label),
-        Some(SharedString::from("Score 92 out of 100, Great"))
+        Some(SharedString::from(
+            "Score 92 out of 100, Great, \u{2212}5 on v5"
+        ))
     );
 }
 

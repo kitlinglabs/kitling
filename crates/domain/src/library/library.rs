@@ -1,5 +1,3 @@
-//! Library snapshots, Projects, history, and the portable package version.
-
 use crate::installation::{ChangeKind, HarnessSummary, HarnessTarget, InstallationReceipt};
 use crate::model_support::deserialize_optional_non_null;
 use crate::resource::Resource;

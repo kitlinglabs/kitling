@@ -1,5 +1,3 @@
-//! Prompts, Context Collections, and Context Documents.
-
 use crate::errors::ValidationError;
 use crate::identifiers::{
     BundleDigest, CanonicalRelativePath, ContextCollectionId, ContextDocumentId, ContextFileId,

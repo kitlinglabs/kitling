@@ -2,7 +2,9 @@
 //! Use this version, which may first discard the inspector's unsaved edit and its stored draft
 //! (the Library refuses a restore while a draft exists). A restore of a skill that follows a
 //! source pauses its updates, so its notification offers Resume updates; any other restore
-//! offers Undo. The same restore runs from the details' version preview ([`RestoreFrom`]). The
+//! offers Undo. The same restore runs when a version is chosen in the details' Versions menu
+//! ([`RestoreFrom`]), whose Undo, on a skill that followed its source until then, also resumes
+//! its updates. The
 //! details' Resume updates and Use update run here too, and Undo on a change an agent or a
 //! source's update made.
 
@@ -16,7 +18,7 @@ use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::version_history::{
     RESTORE_FAILED, VersionHistory, VersionRestoreRequest, restore_error_message,
 };
-use crate::routes::resources::version_picker::{PreviewTarget, VersionPicker};
+use crate::routes::resources::version_picker::VersionPicker;
 use crate::shell::desktop_shell::MutationState;
 use desktop_app::library_session::LibraryOperationAdmission;
 use desktop_app::resource_edit_session::ResourceEditSession;
@@ -28,17 +30,22 @@ use gpui_component::{WindowExt as _, button::Button, notification::Notification}
 use runtime::outcomes::{LibraryMutationError, LibraryMutationFailureKind, LibraryMutationUpdate};
 
 /// Where a restore was asked for, which tracks it until it is done or failed: the Version
-/// history's Use this version, or the details' version preview's Restore.
+/// history's Use this version, or a version chosen in the details' Versions menu.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RestoreFrom {
     History,
-    Preview,
+    Picker,
 }
 
+/// What a restore's notification offers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AfterRestore {
+    /// The restore paused the skill's updates: Resume updates.
     ResumeUpdates,
     Undo,
+    /// A switch in the Versions menu paused the updates of a skill that followed its source:
+    /// Undo switches back and resumes them.
+    UndoResuming,
 }
 
 impl AfterRestore {
@@ -47,19 +54,29 @@ impl AfterRestore {
             Self::ResumeUpdates => {
                 crate::routes::discover::sources::source_presenters::RESUME_UPDATES
             }
-            Self::Undo => "Undo",
+            Self::Undo | Self::UndoResuming => "Undo",
         }
     }
 }
 
-pub(crate) fn restore_notice(name: &str, after: AfterRestore, attempt_by: Option<&str>) -> String {
+/// What a restore did: "Now using version 3 of review" when the restored version's `number` is
+/// known.
+pub(crate) fn restore_notice(
+    name: &str,
+    after: AfterRestore,
+    attempt_by: Option<&str>,
+    number: Option<usize>,
+) -> String {
     let name = domain::trust::visible_text(name);
-    let done = attempt_by.map_or_else(
-        || format!("Restored {name}"),
-        |agent| format!("Using {agent}'s version of {name}"),
-    );
+    let done = match (attempt_by, number) {
+        (Some(agent), _) => format!("Using {agent}'s version of {name}"),
+        (None, Some(number)) => format!("Now using version {number} of {name}"),
+        (None, None) => format!("Restored {name}"),
+    };
     match after {
-        AfterRestore::ResumeUpdates => format!("{done}, updates paused"),
+        AfterRestore::ResumeUpdates | AfterRestore::UndoResuming => {
+            format!("{done}, updates paused")
+        }
         AfterRestore::Undo => done,
     }
 }
@@ -109,6 +126,7 @@ struct RestoreDone {
     previous_head: RevisionId,
     new_head: RevisionId,
     attempt_by: Option<String>,
+    number: Option<usize>,
 }
 
 struct ChosenDiscard {
@@ -222,44 +240,25 @@ impl ResourceRoute {
         });
     }
 
-    /// A version chosen in the Versions menu: an earlier one shows in the details, read-only;
-    /// the version in use ends any preview. Nothing changes in the Library.
-    pub(crate) fn preview_version(&self, revision_id: &RevisionId, cx: &mut Context<Self>) {
+    /// A version chosen in the Versions menu: the Resource switches to it at once, after
+    /// discarding an unsaved edit if the person agrees. The version in use chooses nothing.
+    pub(crate) fn choose_version(
+        &mut self,
+        revision_id: &RevisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(detail) = self.selected_detail() else {
             return;
         };
-        let resource = &detail.resource;
-        let target = PreviewTarget {
-            resource_id: resource.id.clone(),
-            name: resource.name.clone().into(),
-            head: detail.head_revision_id.clone(),
-            entrypoint_path: resource.entrypoint_path.clone(),
-            skill: resource.kind == domain::resource::ResourceKind::Skill,
-            content_kind:
-                crate::routes::resources::resource_inspector::ResourceContentKind::for_resource(
-                    resource,
-                ),
-        };
-        self.version_picker.update(cx, |picker, cx| {
-            picker.begin_preview(revision_id, target, cx);
+        let resource_id = detail.resource.id.clone();
+        let name = detail.resource.name.clone().into();
+        let head = detail.head_revision_id.clone();
+        let chosen = self.version_picker.update(cx, |picker, _| {
+            picker.choose(revision_id, resource_id, name, head)
         });
-    }
-
-    pub(crate) fn leave_version_preview(&self, cx: &mut Context<Self>) {
-        self.version_picker.update(cx, |picker, cx| {
-            picker.leave_preview(cx);
-        });
-    }
-
-    /// The preview's Show in history: the Version history, open on the previewed version.
-    pub(crate) fn show_preview_in_history(&self, cx: &mut Context<Self>) {
-        let select = self
-            .version_picker
-            .read(cx)
-            .preview()
-            .map(|preview| preview.version.revision_id.clone());
-        if select.is_some() {
-            cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select });
+        if chosen {
+            self.use_version(RestoreFrom::Picker, window, cx);
         }
     }
 
@@ -292,11 +291,6 @@ impl ResourceRoute {
         self.use_version(RestoreFrom::History, window, cx);
     }
 
-    /// The version preview's Restore.
-    pub(crate) fn use_previewed_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.use_version(RestoreFrom::Preview, window, cx);
-    }
-
     /// The Resource `from` would restore a version of, while it shows one.
     fn restoring_resource(&self, from: RestoreFrom, cx: &Context<Self>) -> Option<ResourceId> {
         match from {
@@ -307,11 +301,7 @@ impl ResourceRoute {
                     .then(|| history.resource_id().cloned())
                     .flatten()
             }
-            RestoreFrom::Preview => self
-                .version_picker
-                .read(cx)
-                .preview()
-                .map(|preview| preview.target.resource_id.clone()),
+            RestoreFrom::Picker => self.version_picker.read(cx).switching().cloned(),
         }
     }
 
@@ -371,7 +361,7 @@ impl ResourceRoute {
     ///    notice says so.
     /// 2. Discarding the edit. Only once the draft is gone does the inspector show the current
     ///    version again.
-    /// 3. Restoring, only while the history (or the preview) still shows that Resource, which
+    /// 3. Restoring, only while the history (or the chosen switch) is still of that Resource, which
     ///    then tracks the restore until it is done or failed.
     ///
     /// Moving on while the person decides keeps the edit as its draft; Discard and use then
@@ -471,7 +461,7 @@ impl ResourceRoute {
                 cx.notify();
                 history.begin_restore()
             }),
-            RestoreFrom::Preview => self.version_picker.update(cx, |picker, cx| {
+            RestoreFrom::Picker => self.version_picker.update(cx, |picker, cx| {
                 cx.notify();
                 picker.begin_restore()
             }),
@@ -484,6 +474,7 @@ impl ResourceRoute {
         request: &VersionRestoreRequest,
         message: impl Into<gpui::SharedString>,
         stale: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let message = message.into();
@@ -492,10 +483,15 @@ impl ResourceRoute {
                 history.fail_restore(request, message, stale);
                 cx.notify();
             }),
-            RestoreFrom::Preview => self.version_picker.update(cx, |picker, cx| {
-                picker.fail_restore(request, message);
-                cx.notify();
-            }),
+            // The menu has closed: the failure says itself, and the version in use stays.
+            RestoreFrom::Picker => {
+                if self
+                    .version_picker
+                    .update(cx, |picker, _| picker.end_restore(request))
+                {
+                    window.push_notification(Notification::error(message), cx);
+                }
+            }
         }
     }
 
@@ -509,28 +505,31 @@ impl ResourceRoute {
             RestoreFrom::History => self.version_history.update(cx, |history, cx| {
                 history.finish_restore(request, cx);
             }),
-            RestoreFrom::Preview => self.version_picker.update(cx, |picker, cx| {
-                picker.finish_restore(request, cx);
+            RestoreFrom::Picker => self.version_picker.update(cx, |picker, cx| {
+                picker.end_restore(request);
+                cx.notify();
             }),
         }
     }
 
-    fn restore_version(&self, from: RestoreFrom, window: &Window, cx: &mut Context<Self>) {
+    fn restore_version(&self, from: RestoreFrom, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(request) = self.begin_restore_in(from, cx) else {
             return;
         };
         // Read before the restore, which pauses a following skill's updates.
-        let after = if self
+        let updates = self
             .library
             .read(cx)
             .sources()
             .read(cx)
             .for_resource(&request.resource_id)
-            .is_some()
-        {
-            AfterRestore::ResumeUpdates
-        } else {
-            AfterRestore::Undo
+            .map(|status| status.updates_of(&request.resource_id));
+        let after = match updates {
+            None => AfterRestore::Undo,
+            Some(Some(engine::upstream::FollowState::Following)) if from == RestoreFrom::Picker => {
+                AfterRestore::UndoResuming
+            }
+            Some(_) => AfterRestore::ResumeUpdates,
         };
         let (admission, receiver) =
             match submit_resource_mutation(&self.library, request.mutation(), cx) {
@@ -541,6 +540,7 @@ impl ResourceRoute {
                         &request,
                         submission_error_message(error),
                         false,
+                        window,
                         cx,
                     );
                     return;
@@ -606,6 +606,7 @@ impl ResourceRoute {
                     previous_head: request.expected_head_revision_id.clone(),
                     new_head: *head_revision_id,
                     attempt_by: request.attempt_by.clone(),
+                    number: request.number,
                 };
                 Self::notify_restored(cx.weak_entity(), done, window, cx);
                 return;
@@ -613,7 +614,7 @@ impl ResourceRoute {
             Ok(LibraryMutationUpdate::Completed { .. }) => (RESTORE_FAILED, false),
             Ok(LibraryMutationUpdate::Error(error)) | Err(error) => restore_error_message(&error),
         };
-        self.fail_restore_in(from, request, message, stale, cx);
+        self.fail_restore_in(from, request, message, stale, window, cx);
     }
 }
 
@@ -624,7 +625,12 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let message = restore_notice(&done.name, done.after, done.attempt_by.as_deref());
+        let message = restore_notice(
+            &done.name,
+            done.after,
+            done.attempt_by.as_deref(),
+            done.number,
+        );
         let key = gpui::SharedString::from(done.resource_id.to_string());
         let done = std::rc::Rc::new(done);
         let notification = Notification::success(message).action(move |_, _, _| {
@@ -632,7 +638,7 @@ impl ResourceRoute {
             let done = std::rc::Rc::clone(&done);
             let id = match done.after {
                 AfterRestore::ResumeUpdates => "restore-resume-updates",
-                AfterRestore::Undo => "restore-undo",
+                AfterRestore::Undo | AfterRestore::UndoResuming => "restore-undo",
             };
             Button::new(id)
                 .label(done.after.label())
@@ -641,17 +647,25 @@ impl ResourceRoute {
                         AfterRestore::ResumeUpdates => {
                             route.resume_updates(done.resource_id.clone(), window, cx);
                         }
-                        AfterRestore::Undo => route.submit_follow_change(
-                            LibraryMutation::RestoreRevision {
-                                resource_id: done.resource_id.clone(),
-                                revision_id: done.previous_head.clone(),
-                                expected_head_revision_id: done.new_head.clone(),
-                            },
-                            FollowFailure::Undo(done.resource_id.clone()),
-                            |_, _, _, _| {},
-                            window,
-                            cx,
-                        ),
+                        AfterRestore::Undo | AfterRestore::UndoResuming => {
+                            let resume = (done.after == AfterRestore::UndoResuming)
+                                .then(|| done.resource_id.clone());
+                            route.submit_follow_change(
+                                LibraryMutation::RestoreRevision {
+                                    resource_id: done.resource_id.clone(),
+                                    revision_id: done.previous_head.clone(),
+                                    expected_head_revision_id: done.new_head.clone(),
+                                },
+                                FollowFailure::Undo(done.resource_id.clone()),
+                                move |route, _, window, cx| {
+                                    if let Some(resource_id) = resume {
+                                        route.resume_updates(resource_id, window, cx);
+                                    }
+                                },
+                                window,
+                                cx,
+                            );
+                        }
                     });
                 })
         });
@@ -765,6 +779,7 @@ impl ResourceRoute {
                         previous_head,
                         new_head: (**head_revision_id).clone(),
                         attempt_by: None,
+                        number: None,
                     };
                     Self::notify_restored(cx.weak_entity(), done, window, cx);
                 }
@@ -850,18 +865,22 @@ mod tests {
     #[test]
     fn the_restore_notice_says_whether_updates_paused() {
         assert_eq!(
-            restore_notice("study", AfterRestore::ResumeUpdates, None),
+            restore_notice("study", AfterRestore::ResumeUpdates, None, None),
             "Restored study, updates paused"
         );
         assert_eq!(AfterRestore::ResumeUpdates.label(), "Resume updates");
         assert_eq!(
-            restore_notice("study", AfterRestore::Undo, None),
+            restore_notice("study", AfterRestore::Undo, None, None),
             "Restored study"
+        );
+        assert_eq!(
+            restore_notice("study", AfterRestore::Undo, None, Some(3)),
+            "Now using version 3 of study"
         );
         assert_eq!(AfterRestore::Undo.label(), "Undo");
         // Using a version an agent tried names whose it was.
         assert_eq!(
-            restore_notice("study", AfterRestore::Undo, Some("Claude")),
+            restore_notice("study", AfterRestore::Undo, Some("Claude"), None),
             "Using Claude's version of study"
         );
     }

@@ -26,7 +26,6 @@ pub(crate) const NOTHING_WAITING: &str =
 pub(crate) const ALREADY_DECIDED: &str =
     "This was already decided. Version history shows what changed.";
 
-/// What the notice says when a Discover link names something the directory doesn't list.
 pub(crate) const NOT_IN_DIRECTORY: &str =
     "Discover doesn't list this. The link may be out of date.";
 
@@ -192,10 +191,8 @@ mod tests {
     use domain::approval_link::ApprovalLink;
     use domain::discover_link::DiscoverLink;
 
-    /// A `file://` URL of a zip opens its Install sheet, decoded; a file URL of anything else,
-    /// on another host, or with a malformed escape is dropped like any other URL.
     #[test]
-    fn a_file_url_of_a_zip_opens_its_install_sheet() {
+    fn only_a_well_formed_local_zip_file_url_opens_its_install_sheet() {
         let links = app_links(vec![
             "file:///Users/ada/Downloads/Code%20Review.zip".to_owned(),
             "file://localhost/Users/ada/Downloads/notes.ZIP".to_owned(),

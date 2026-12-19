@@ -1,9 +1,4 @@
-//! A copy Kitling delivered or adopted that someone edited in its harness. An edit to a copy
-//! Kitling delivered is taken in once it has been quiet for the quiet period, as the version
-//! "Edited in <harness>", and reaches every other Target; the cases that ask list the copy as
-//! the user's own with the question. An edit to a tracked copy that held the head is adopted on
-//! the next observation; any other edit is listed as the user's own copy, for them to choose
-//! Use the copy's version, Use Kitling's version, or Keep theirs.
+//! A copy Kitling delivered or adopted that someone edited in its harness.
 
 use super::*;
 use crate::edit_flow::{EDIT_QUIET_PERIOD, EditFlow};
@@ -296,10 +291,8 @@ impl Delivered {
         })
     }
 
-    /// The Library edited first, then Cursor's copy edited with the user's own text before
-    /// delivery reached it; marks Cursor's receipt `Modified` without running the automatic-sync
-    /// observation pass, for testing explicit `SyncCopies` / `ExcludeTarget`
-    /// and race/crash hooks directly.
+    /// Marks Cursor's receipt `Modified` without an observation pass, so a test drives
+    /// `SyncCopies`, `ExcludeTarget` and the race hooks itself.
     fn both_edited_waiting() -> Result<Self, Box<dyn Error>> {
         let fixture = Self::new()?;
         fixture.edit_library(EDITED_SKILL)?;
@@ -500,8 +493,6 @@ fn leftovers_and_line_endings_are_no_edit() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Permissions don't spread: a capability field an edit adds is taken in with the edit, but
-/// arrives not allowed, so delivery leaves it out until the user allows it.
 #[test]
 fn an_edit_adding_a_capability_field_arrives_not_allowed() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -553,8 +544,6 @@ fn an_edit_adding_a_script_is_taken_in_with_its_mode() -> Result<(), Box<dyn Err
 
 const COMMAND: &str = "Review the pull request.\n";
 
-/// A Cursor command holds only the command's body. An edit to it is merged: the edited body is
-/// taken, and the description the command file can't hold is kept.
 #[test]
 fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::with_resource(|library| {
@@ -669,10 +658,6 @@ fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
     Ok(())
 }
 
-/// A Skill only the person runs: Cursor's copy holds its invocation key, so it is never the
-/// Library's file byte for byte. An edit to that older copy, while the Library has a newer
-/// version changing SKILL.md, is saved in Library form as a saved copy and overwritten with the
-/// newer head's render.
 #[test]
 fn an_edit_to_an_older_render_with_invocation_keys_is_saved_and_overwritten()
 -> Result<(), Box<dyn Error>> {
@@ -824,8 +809,6 @@ fn copies_edited_differently_are_both_saved_and_overwritten() -> Result<(), Box<
 
 const BROKEN_SKILL: &str = "---\nname: code-review\ndescription: [Library review\n";
 
-/// A copy edited so it can't be read (its frontmatter never closes, D7) is left untouched as
-/// `Modified`, creates no saved copy, is never moved to the Trash, and surfaces as `Unreadable`.
 #[test]
 fn an_unreadable_copy_is_left_alone_without_backup_or_trash() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -846,7 +829,6 @@ fn an_unreadable_copy_is_left_alone_without_backup_or_trash() -> Result<(), Box<
     let claude = fixture
         .receipt(HarnessId::ClaudeCode)?
         .ok_or("no receipt")?;
-    // An unreadable copy is never overwritten or trashed.
     assert_backend_refused(
         &fixture.coordinator.execute(LibraryCommand::Mutate {
             generation: fixture.coordinator.current_generation()?,
@@ -887,8 +869,6 @@ fn fixing_an_unreadable_copy_takes_it_in() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// With agent writes off, an edit in a harness folder is saved as a saved copy after the
-/// quiet period and reverted to Kitling's head; the head never moves.
 #[test]
 fn with_agent_writes_off_an_edit_is_saved_and_reverted() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -964,10 +944,11 @@ fn restoring_a_saved_copy_created_with_agent_writes_off_makes_it_the_head()
     Ok(())
 }
 
-/// Kitling's copy in a Project this Mac doesn't trust: an edit there asks, naming the Project,
-/// and trusting the Project takes it in.
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the edit asks, then trusting the Project takes it in, in one Library"
+)]
 fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
     let project_root = fixture.home.path().join("comfy-app");
@@ -984,7 +965,6 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
     else {
         return Err("project add did not complete".into());
     };
-    // Installed into the Project on purpose, as Add to project does.
     let resource = fixture.resource()?;
     let target = fixture
         .detail()?
@@ -1150,9 +1130,6 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
     Ok(())
 }
 
-/// Race safety (plan → read): if the harness copy changes between planning and reading, take-over
-/// stops on the fingerprint mismatch without saving a mismatched revision or overwriting the
-/// newer bytes; a subsequent retry saves the newer bytes and installs the head.
 #[test]
 fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
 -> Result<(), Box<dyn Error>> {
@@ -1176,7 +1153,6 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids: target_ids.clone(),
     });
-    // The fingerprint taken at the plan no longer matches, so take over stops.
     assert_backend_refused(&raced, |error| {
         index_conflict(error, "the copy changed before it could be saved")
     });
@@ -1198,7 +1174,6 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
     );
     drop(store);
 
-    // Retry saves NEWER_COPY and installs Kitling's head.
     fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids,
@@ -1220,9 +1195,6 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
     Ok(())
 }
 
-/// Race safety (read/save → install): if the harness copy changes after its bytes are read and
-/// backed up but before `Install` writes, `Install` re-validates the plan's fingerprint and
-/// refuses without overwriting the unsaved bytes; retrying saves the newer bytes too and installs.
 #[test]
 fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
 -> Result<(), Box<dyn Error>> {
@@ -1246,7 +1218,6 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids: target_ids.clone(),
     });
-    // The disk changed after the backup, so the install refuses with `TargetChanged`.
     assert_backend_refused(&raced, |error| target_changed(error, "code-review"));
     assert_eq!(
         fs::read_to_string(&cursor_skill)?,
@@ -1267,7 +1238,6 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
     );
     drop(store);
 
-    // Next pass backs up NEWER_COPY too and installs Kitling's head.
     fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids,
@@ -1291,8 +1261,6 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
     Ok(())
 }
 
-/// Crash safety: if the saved copy commits and `Install` is interrupted before writing, the head
-/// never moved and a retry installs Kitling's version without duplicating the saved copy.
 #[test]
 fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
 -> Result<(), Box<dyn Error>> {
@@ -1340,7 +1308,6 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
     );
     drop(store);
 
-    // Retry: deduplicates the already-saved copy and finishes the install.
     fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids,
@@ -1380,8 +1347,6 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
     Ok(())
 }
 
-/// Keep theirs: the copy's receipt is forgotten and its files stay; nothing needs attention, and
-/// automatic delivery never writes there again.
 #[test]
 fn keeping_theirs_forgets_the_edited_copys_receipt() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::both_edited_waiting()?;
@@ -1434,8 +1399,8 @@ fn an_edit_to_a_tracked_copy_holding_the_head_is_adopted_and_delivered()
         2,
         "the old head stays in the history: {origins:?}"
     );
-    // Adopted from the copy, as its first version was (the temporary home's path is resolved
-    // through a link on some systems, so the recorded path is compared, not spelled out).
+    // The temporary home resolves through a link on some systems, so the recorded path is
+    // compared rather than spelled out.
     assert!(
         matches!(origins[0], Some(RevisionOrigin::AdoptedFromSource { .. })),
         "{origins:?}"
@@ -1549,9 +1514,6 @@ fn a_source_from_before_observed_bytes_is_recorded_before_an_edit_is_adopted()
     Ok(())
 }
 
-/// An edit adding an executable script to a tracked copy raises a permission question, so it
-/// is never adopted as the head; instead it is saved as a saved copy in Version history and
-/// overwritten with the head.
 #[cfg(unix)]
 #[test]
 fn an_edit_adding_a_script_to_a_tracked_copy_is_saved_and_overwritten() -> Result<(), Box<dyn Error>>
@@ -1656,7 +1618,6 @@ fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), B
         assert!(fixture.detail()?.taken_copies.is_empty());
     }
 
-    // 4th rewrite within the same hour trips the fight guard: left alone with residual reason.
     let fourth = &skill_md("code-review", "Library review", "External edit 4");
     fixture.edit_copy(HarnessId::Cursor, fourth)?;
     fixture.observe_after_quiet()?;
@@ -1674,7 +1635,6 @@ fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), B
         TakenCopyReason::CouldntUpdate("Cursor keeps changing its copy".to_owned())
     );
 
-    // Once the 1-hour sliding window passes, automatic sync resumes.
     fixture.wait(crate::sync_guard::SYNC_GUARD_WINDOW.as_secs());
     fixture.observe()?;
     assert_eq!(
@@ -1794,11 +1754,6 @@ fn seed_shared_fix_lint_receipts(
     ))
 }
 
-/// Regression test for shared `artifact_root` auto-sync ping-pong: when a Command and a Skill
-/// share the exact same Claude Code plugin folder (`~/.claude/skills/kitling/skills/fix-lint`)
-/// and one holds a `Modified` receipt there while the other holds an `InSync` receipt,
-/// observation classifies the hold as `TakenCopyReason::NameInUse` rather than `AutoSync` —
-/// stopping overwrite ping-pong and surfacing `Open` / `Keep theirs`.
 #[test]
 fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_ping_ponging()
 -> Result<(), Box<dyn Error>> {
@@ -1850,8 +1805,6 @@ fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_pi
     let original_bytes = fs::read_to_string(&skill_file)?;
     assert!(original_bytes.contains("# Skill fix-lint"));
 
-    // Run several observation passes past the quiet period (with agent writes on and off):
-    // neither Resource overwrites the other, and no saved copies are created.
     for writes in [true, false, true] {
         agent_writes.store(writes, Ordering::SeqCst);
         observe(0)?;
@@ -1863,7 +1816,6 @@ fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_pi
         );
     }
 
-    // Command's detail classifies the colliding receipt as `NameInUse` naming the Skill.
     let CommandResult::Resource {
         detail: command_detail,
         ..
@@ -1885,7 +1837,6 @@ fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_pi
     );
     assert!(command_detail.recent_saved_copies.is_empty());
 
-    // Direct `SyncCopies` on the colliding target is refused rather than overwriting.
     let sync_result = coordinator.mutate(LibraryMutation::SyncCopies {
         resource_id: command_id,
         target_ids: vec![claude_id.to_string()],

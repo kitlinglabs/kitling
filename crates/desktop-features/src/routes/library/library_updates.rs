@@ -1,7 +1,7 @@
-//! The Library subscription and its mailbox: attaching a registration, the task that drains the
-//! mailbox, and the status, source, and query updates it delivers. The session applies what it
-//! owns (status, Resource paging, Setup's source checks, global search) and reports every changed
-//! query as [`LibrarySessionEvent::Query`] to the entities that follow it.
+//! The Library subscription and its mailbox, and the updates the mailbox delivers.
+//!
+//! The session applies what it owns and reports every changed query as
+//! [`LibrarySessionEvent::Query`] to the entities that follow it.
 
 use super::{LibrarySessionController, LibrarySessionEvent};
 use crate::features::library_unavailable::SLOW_OPEN;
@@ -420,7 +420,6 @@ impl LibrarySessionController {
             || self.retry_busy_resource_page(&pending, cx)
     }
 
-    /// Ends the Resource page request the Library failed to answer.
     fn fail_resource_page(
         &self,
         key: &LibraryQueryKey,
@@ -576,8 +575,6 @@ mod tests {
         });
     }
 
-    /// Refresh Status whose list re-read fails ends as a failure with Try again, never as a
-    /// refresh that goes on.
     #[gpui::test]
     fn a_refresh_whose_page_read_fails_offers_try_again(cx: &mut gpui::TestAppContext) {
         use crate::test_harness::{drawn, fault_in};

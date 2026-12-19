@@ -1022,7 +1022,6 @@ mod tests {
         crate::test_harness::settle(cx);
     }
 
-    /// Whether the row's checkbox is drawn checked.
     fn ticked(name: &str, cx: &mut gpui::VisualTestContext) -> Option<bool> {
         let label = format!("Select {name}");
         cx.update(|window, _| {
@@ -1036,7 +1035,6 @@ mod tests {
         })
     }
 
-    /// The box on the row whose details are open checks that row; it never takes it out.
     #[gpui::test]
     fn ticking_the_open_rows_box_checks_it(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Skills, cx);
@@ -1049,8 +1047,6 @@ mod tests {
         assert_eq!(ticked("Resource 0", cx), Some(true));
     }
 
-    /// A row selected while the details are closed shows as nothing; ticking another row's box
-    /// checks that row alone.
     #[gpui::test]
     fn ticking_a_box_leaves_out_a_selection_that_does_not_show(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Skills, cx);
@@ -1063,7 +1059,6 @@ mod tests {
         assert_eq!(ticked("Resource 1", cx), Some(false));
     }
 
-    /// Space taking out the last checked row ends selecting, as unchecking it by pointer does.
     #[gpui::test]
     fn space_unchecking_the_last_row_ends_selecting(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Skills, cx);
@@ -1079,8 +1074,6 @@ mod tests {
         assert_eq!(many_ids(&view, cx), None);
     }
 
-    /// Names start under the page's name, and stay there while a row is hovered, while the
-    /// keyboard's row is ringed, and while several are selected: the checkbox has the gutter.
     #[gpui::test]
     fn row_names_line_up_with_the_page_name_and_never_move(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Skills, cx);
@@ -1112,7 +1105,6 @@ mod tests {
         assert_eq!(first_row_part("name", cx).left(), rest.left(), "selecting");
     }
 
-    /// A press anywhere in the gutter checks the row; it does not open it.
     #[gpui::test]
     fn the_whole_gutter_is_the_checkbox(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Skills, cx);
@@ -1143,9 +1135,6 @@ mod tests {
             .collect()
     }
 
-    /// The keyboard selects several: Shift+↓ starts a range at the selected row, Space toggles
-    /// the keyboard's row, ⌘A takes every row, and Escape leaves selecting with the details
-    /// reopening on the anchor; a second Escape closes them as before.
     #[gpui::test]
     fn the_keyboard_selects_several_resources(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Skills, cx);
@@ -1230,7 +1219,6 @@ mod tests {
         cx.simulate_window_resize(window_handle, gpui::size(gpui::px(1200.), gpui::px(760.)));
         settle_library(cx);
 
-        // Select Alpha first, then right-click Beta.
         view.update_in(cx, |view, window, cx| {
             view.resource_route.update(cx, |route, cx| {
                 route.select(Some(alpha.clone()), cx);
@@ -1292,7 +1280,6 @@ mod tests {
             "collection menu leaked onto row right-click: {menu_labels:?}"
         );
 
-        // Click `Copy invocation` on Beta: clipboard receives Beta's command, not Alpha's.
         let copy_item = menu_nodes
             .iter()
             .find(|node| node.label() == Some(COPY_INVOCATION))
@@ -1300,9 +1287,12 @@ mod tests {
         cx.simulate_click(copy_item.bounds().center(), gpui::Modifiers::default());
         settle_library(cx);
         let clipboard = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-        assert_eq!(clipboard.as_deref(), Some("/kitling:beta"));
+        assert_eq!(
+            clipboard.as_deref(),
+            Some("/kitling:beta"),
+            "Copy invocation copies the right-clicked row's command, not the selected one's"
+        );
 
-        // Right-click Beta again and choose `Edit`: Beta opens in inline Edit mode.
         right_click(beta_row.bounds().center(), cx);
         let edit_item = snapshots(cx)
             .into_iter()
@@ -1325,7 +1315,6 @@ mod tests {
             "Edit from row context menu enters inline Edit mode"
         );
 
-        // Right-click empty canvas below the two rows: collection menu opens.
         let empty_pos = gpui::point(
             beta_row.bounds().center().x,
             beta_row.bounds().bottom() + gpui::px(80.),

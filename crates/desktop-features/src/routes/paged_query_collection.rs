@@ -1,10 +1,8 @@
 //! One Library collection query browsed page by page, shared by the Prompt and Context
 //! browsers.
 //!
-//! This is the only place in presentation that pages a collection through the Library query
-//! store, so a change to how pages are cached touches this file alone. A read the Library answers
-//! busy is asked again quietly ([`BUSY_BACKOFF`]); only one still busy after that, or one that
-//! failed, becomes the collection's error.
+//! A read the Library answers busy is asked again quietly ([`BUSY_BACKOFF`]); only one still
+//! busy after that, or one that failed, becomes the collection's error.
 
 use crate::busy_backoff::BusyRetry;
 use crate::debounce::Debounced;
@@ -289,8 +287,6 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
             return PageUpdate::default();
         };
         match observe(snapshot) {
-            // No read is pending: the key was dropped for a newer key of its family, or a change
-            // invalidated the read this collection waits for. Ask again.
             Observed::NeedsRead(_) => {
                 self.begin_read();
                 let request = self
@@ -316,7 +312,6 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
             self.key = Some(key);
             return self.accept_snapshot(&handle);
         }
-        // Until the read lands, show what the store retained for this query rather than nothing.
         let retained_page = handle
             .snapshot::<P>(&key)
             .and_then(QuerySnapshot::into_data);
@@ -348,7 +343,6 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         self.accept(observe(snapshot))
     }
 
-    /// Takes a settled answer for the collection's key: its page, or the failure to show.
     fn accept(&mut self, observed: Observed<Arc<P>>) -> PageUpdate {
         let page = match observed {
             Observed::Busy { error, .. } => {

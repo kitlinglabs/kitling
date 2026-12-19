@@ -1,4 +1,4 @@
-//! Harness plugins (sources plan, Phase 8): which installed plugins are enabled where.
+//! Harness plugins: which installed plugins are enabled where.
 //!
 //! It reads the skills, agents, and commands they provide (their members), so Kitling does not
 //! deliver a second copy of a member a plugin already loads. Which Targets that covers is
@@ -9,8 +9,7 @@
 //! Each harness names a reader in its spec ([`PluginsSpec`]): [`claude`] for Claude Code's
 //! install records, `enabledPlugins`, and managed settings, [`codex`] for Codex's plugin cache
 //! and `config.toml`. The spec also lists the member kinds the harness loads from a plugin;
-//! no other member is read. Formats, sources, and the date they were checked are in
-//! `harness-compatibility.md`.
+//! no other member is read.
 //!
 //! Every reader fails closed. A record or settings file that is missing, larger than
 //! [`MAX_RECORD_BYTES`], a symlink (or below a symlinked folder), or in a format the reader does

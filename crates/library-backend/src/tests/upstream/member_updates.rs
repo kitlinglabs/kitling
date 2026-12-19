@@ -1,6 +1,4 @@
-//! Per-skill updates of a source: going back to an earlier version pauses that one skill, a
-//! paused or edited skill keeps its copy when its source updates (nothing waits for an
-//! answer), and the update it did not take can be used later.
+//! Per-skill updates of a source.
 
 use super::*;
 use domain::identifiers::RevisionId;
@@ -141,7 +139,6 @@ fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Err
         FollowState::Following
     );
 
-    // Use this version: the one first installed.
     let revisions = revision_ids(&fixture, &notes)?;
     fixture
         .coordinator
@@ -322,9 +319,6 @@ fn assert_saved_cursor_copy(
     Ok(())
 }
 
-/// Using Kitling's version on an edited harness copy of an upstream-tracked skill backs it up as
-/// a saved copy without running Restore, so the head never moves and upstream updates stay
-/// `Following` (never paused with `PauseReason::WentBack`).
 #[test]
 fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Box<dyn Error>> {
     use crate::edit_flow::EDIT_QUIET_PERIOD;
@@ -335,7 +329,6 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
     let notes = member_named(&fixture, &source_id, "release-notes")?;
     let (_cursor, cursor_copy) = deliver_to_cursor(&fixture, &notes)?;
 
-    // Upstream updates to v2, and Cursor's copy is edited locally -> conflict on both sides.
     apply_update(
         &fixture,
         &source_id,
@@ -375,7 +368,6 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
         published_before,
     )?;
 
-    // The next upstream update still applies automatically.
     apply_update(
         &fixture,
         &source_id,
@@ -392,9 +384,6 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
     Ok(())
 }
 
-/// An update never overwrites a skill the user edited, and nothing waits for an answer: the
-/// rest of the source updates, the edited skill keeps the user's copy with the update
-/// available, and using it later takes the update and keeps the edit in its history.
 #[test]
 fn an_edited_skill_keeps_its_copy_and_can_take_the_update_later() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -560,9 +549,6 @@ fn a_pause_set_during_the_review_keeps_that_skill() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// The before-update eval check: held updates wait as Checking,
-/// the check reads the incoming files without applying them, a regressed update never becomes
-/// the head, and using it anyway applies it.
 #[test]
 fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
 -> Result<(), Box<dyn Error>> {
@@ -627,8 +613,6 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
         FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Regressed))
     );
 
-    // Run check again holds it for the check, which then couldn't finish, then moved down too
-    // close to call: it still waits each time, and Run check again holds it for the check.
     for (updates, waits) in [
         (FollowUpdates::HeldForCheck, PauseReason::Checking),
         (FollowUpdates::Unfinished, PauseReason::Unfinished),
@@ -662,7 +646,6 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
     Ok(())
 }
 
-/// A pause the person chose stays theirs: the check never takes it over.
 #[test]
 fn holding_for_a_check_never_replaces_the_persons_own_pause() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

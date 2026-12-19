@@ -1,4 +1,4 @@
-//! Git sources and update checks (sources plan, Phase 6): adding a git source, checking every
+//! Git sources and update checks: adding a git source, checking every
 //! source for updates, and reading an update or a moved folder for review.
 //!
 //! - **`git`** is [`GitSources`]: found lazily, one fetch at a time, waited for as each
@@ -412,8 +412,7 @@ pub struct Marketplace {
     pub catalog: MarketplaceCatalog,
     pub harness: HarnessId,
     /// Read with none of the user's authority (a repository discovery found): every plugin
-    /// reached from it is fetched anonymously too, whoever previews it (sources plan,
-    /// Decisions → Access).
+    /// reached from it is fetched anonymously too, whoever previews it.
     pub anonymous: bool,
 }
 
@@ -550,8 +549,7 @@ fn locate_plugin<'a>(
 
 /// How `caller` fetches the plugin at `location` that the catalog repository `catalog` names:
 /// with the caller's own authority only when the plugin shares the catalog's host and owner,
-/// otherwise anonymously, with the caller's own wait and fetch limits (sources plan, Decisions
-/// → Access). Applied wherever a plugin is fetched or read, so a catalog moving a plugin can
+/// otherwise anonymously, with the caller's own wait and fetch limits. Applied wherever a plugin is fetched or read, so a catalog moving a plugin can
 /// never turn an anonymous fetch into one with the user's credentials.
 fn plugin_caller<'a>(
     caller: Caller<'a>,

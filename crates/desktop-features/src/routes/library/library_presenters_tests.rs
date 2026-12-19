@@ -468,3 +468,96 @@ fn a_count_uses_the_pages_noun() {
     assert_eq!(kind_count_label(KindFilter::Command, 0), "0 commands");
     assert_eq!(kind_count_label(KindFilter::All, 2), "2 resources");
 }
+
+/// An empty page says Finish setup only when it is empty because Setup is not confirmed, and
+/// that the Library stays in Kitling while no harness is chosen; a page with anything on it, or
+/// once harnesses get the Library, says nothing about Setup.
+#[test]
+fn an_empty_page_says_where_setup_is() {
+    use super::{SetupEmptyState, setup_empty_state};
+    use desktop_app::setup_stage::SetupStage::{Delivering, LibraryOnly, NotSetUp};
+    use domain::resource::ResourceKind::{Agent, Command, Instruction, Skill};
+    // (stage, page kind, page empty, on a Project page) => state
+    for ((stage, kind, empty, project), state) in [
+        (
+            (NotSetUp, Some(Skill), true, false),
+            Some(SetupEmptyState::FinishSetup {
+                new_kind: Some(Skill),
+            }),
+        ),
+        (
+            (NotSetUp, Some(Agent), true, false),
+            Some(SetupEmptyState::FinishSetup {
+                new_kind: Some(Agent),
+            }),
+        ),
+        (
+            (NotSetUp, Some(Command), true, false),
+            Some(SetupEmptyState::FinishSetup {
+                new_kind: Some(Command),
+            }),
+        ),
+        (
+            (NotSetUp, None, true, true),
+            Some(SetupEmptyState::FinishSetup { new_kind: None }),
+        ),
+        (
+            (LibraryOnly, Some(Skill), true, false),
+            Some(SetupEmptyState::LibraryOnly { kind: Skill }),
+        ),
+        (
+            (LibraryOnly, Some(Command), true, false),
+            Some(SetupEmptyState::LibraryOnly { kind: Command }),
+        ),
+        ((LibraryOnly, None, true, true), None),
+        ((Delivering, Some(Skill), true, false), None),
+        ((Delivering, None, true, true), None),
+        ((NotSetUp, Some(Skill), false, false), None),
+        ((LibraryOnly, Some(Skill), false, false), None),
+        ((NotSetUp, None, false, true), None),
+        // A tag's page, or the Instructions kind, is not filled from the harnesses here.
+        ((NotSetUp, None, true, false), None),
+        ((NotSetUp, Some(Instruction), true, false), None),
+    ] {
+        assert_eq!(
+            setup_empty_state(stage, kind, empty, project),
+            state,
+            "{stage:?}, {kind:?}, empty {empty}, project {project}"
+        );
+    }
+
+    let finish = SetupEmptyState::FinishSetup {
+        new_kind: Some(Skill),
+    };
+    assert_eq!(
+        (finish.title(), finish.description()),
+        (
+            "Choose your AI harnesses".to_owned(),
+            "Kitling brings in your skills, agents and instructions from them.".to_owned()
+        )
+    );
+    for (kind, title, description) in [
+        (
+            Skill,
+            "No skills yet",
+            "Skills you create or install stay in your Library until you choose an AI harness.",
+        ),
+        (
+            Agent,
+            "No agents yet",
+            "Agents you create or install stay in your Library until you choose an AI harness.",
+        ),
+        (
+            Command,
+            "No commands yet",
+            "Commands you create or install stay in your Library until you choose an AI harness.",
+        ),
+    ] {
+        let state = SetupEmptyState::LibraryOnly { kind };
+        assert_eq!(
+            (state.title(), state.description()),
+            (title.to_owned(), description.to_owned())
+        );
+    }
+    assert_eq!(super::new_kind_label(Agent), "New agent");
+}

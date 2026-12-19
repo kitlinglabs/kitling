@@ -46,16 +46,10 @@ where
 
     /// Adopts a native-resource batch under one Library lock and one authoritative publication.
     ///
-    /// Inputs are planned in order against one evolving snapshot, so later candidates observe
-    /// resources and source links accepted earlier in the same batch. Of copies of one name and
-    /// kind, the fullest is planned first and becomes the Resource's version (the one stating
-    /// most about the Resource, [`AdoptedResourceInput::declared`]); a possible delivered copy
-    /// of a Command ([`AdoptedResourceInput::delivered_command_harness`]) is planned after the
-    /// rest, once the Command it may join is there. Validation and conflict failures are
-    /// returned in their input positions without preventing other valid candidates from
-    /// committing. Lock, recovery, filesystem, and publication failures abort the complete
-    /// batch.
-    #[allow(clippy::too_many_lines)]
+    /// Later candidates observe what earlier ones in the batch added. A possible delivered copy
+    /// of a Command is planned after the rest, once the Command it may join is there. Validation
+    /// and conflict failures are returned in their input positions without stopping the others;
+    /// lock, recovery, filesystem, and publication failures abort the whole batch.
     pub fn adopt_native_resources(
         &self,
         data_root: &Path,
@@ -143,10 +137,9 @@ where
             .collect())
     }
 
-    /// Records the files of `source`'s copy, read from its harness folder, as the newest
-    /// revision of `resource_id`, with `origin`. A copy the person edited in their harness then
-    /// holds a version the Library can give back, so replacing the Resource loses nothing of
-    /// it. Refused when the Resource changed since `expected_bundle_digest` was read.
+    /// Records the files of `source`'s copy as the newest revision of `resource_id`, so replacing
+    /// the Resource loses nothing of it. Refused when the Resource changed since
+    /// `expected_bundle_digest` was read.
     pub fn record_copy_revision(
         &self,
         data_root: &Path,
@@ -527,10 +520,8 @@ where
         })
     }
 
-    /// Whether the copy `bundle` holds `resource`'s Library files apart from the fields Kitling
-    /// writes for each Harness: the files an earlier input of this `batch` wrote for it, or
-    /// those in the Library. Files that cannot be read are not compared, and the copy stays the
-    /// user's own.
+    /// Apart from the fields Kitling writes for each Harness. Files that cannot be read are not
+    /// compared, and the copy stays the user's own.
     fn holds_library_files(
         &self,
         (data_root, batch): (&Path, &[PreparedNativeAdoption]),
@@ -563,9 +554,7 @@ where
         equivalence(entrypoint_path, &library, &copy)
     }
 
-    /// Whether the copy `bundle` holds `command` as delivery writes it into `harness`'s Commands
-    /// at `scope`: the version an earlier input of this `batch` adopted, or the Library's. A
-    /// Command whose files cannot be read is not compared, and the copy stays apart from it.
+    /// A Command whose files cannot be read is not compared, and the copy stays apart from it.
     fn holds_delivered_command(
         &self,
         (data_root, batch): (&Path, &[PreparedNativeAdoption]),
@@ -589,9 +578,7 @@ where
             && equivalence(&command, harness, scope, &copy)
     }
 
-    /// Whether the copy `bundle` holds `agent` as delivery writes it into `harness`'s Agents at
-    /// `scope`: the version an earlier input of this `batch` adopted, or the Library's. An Agent
-    /// whose files cannot be read is not compared, and the copy stays apart from it.
+    /// An Agent whose files cannot be read is not compared, and the copy stays apart from it.
     fn holds_delivered_agent(
         &self,
         (data_root, batch): (&Path, &[PreparedNativeAdoption]),
@@ -623,12 +610,8 @@ fn pairs(files: &[BundleContent]) -> Vec<(&str, &[u8])> {
         .collect()
 }
 
-/// Puts the fullest of the copies of one name and kind first, so it becomes the Resource's
-/// version and the rest join it: the copy stating most about the Resource
-/// ([`AdoptedResourceInput::declared`]). A Codex prompt is the body alone, so the same Command's
-/// `OpenCode` file, which also states its description and invocation policy, goes first. Equally
-/// full copies keep the batch order (discovery orders candidates by Harness, then location).
-/// Each group stays where its first copy was, and the order is otherwise kept.
+/// The fullest copy states most about the Resource ([`AdoptedResourceInput::declared`]) and
+/// becomes its version. Equally full copies keep the batch order.
 fn fullest_copies_first(inputs: &mut Vec<(usize, AdoptedResourceInput)>) {
     let mut groups = HashMap::new();
     let mut keyed = std::mem::take(inputs)
@@ -723,11 +706,9 @@ fn same_source(left: &NativeSourceRef, right: &NativeSourceRef) -> bool {
         && left.format == right.format
 }
 
-/// Whether discovered `sources` may join `resource` by name or by bytes. An untrusted Project's
-/// files never share a Resource with files from anywhere else, in either direction, so the
-/// user's own Resource keeps delivering and the Project's copy stays withheld. The two stay
-/// separate after the Project is trusted. A Resource that follows an upstream source never takes
-/// a native copy: the copy becomes its own Resource.
+/// An untrusted Project's files never share a Resource with files from anywhere else, so the
+/// user's own Resource keeps delivering and the Project's copy stays withheld. A Resource that
+/// follows an upstream source never takes a native copy.
 fn may_share_resource(
     resource: &Resource,
     sources: &[NativeSourceRef],

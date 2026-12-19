@@ -43,8 +43,6 @@ fn skill_file(folder: &Path) -> Option<PathBuf> {
     })
 }
 
-/// The Skill changed in the marketplace while it was shared again, and Escape closed the sheet
-/// before the publish answered: the changed-there dialog still asks.
 #[gpui::test]
 fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
     cx: &mut gpui::TestAppContext,
@@ -101,7 +99,6 @@ fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
                 .cloned()
         })
         .unwrap_or_else(|| panic!("the Share sheet is open"));
-    // Add to the marketplace from the sheet.
     cx.cx
         .update_window(sheet.window_handle(), |_, window, cx| {
             publish.update(cx, |publish, cx| publish.share_publish(window, cx));

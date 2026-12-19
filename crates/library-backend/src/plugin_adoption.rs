@@ -1,48 +1,25 @@
 //! Bringing the plugins a harness has installed into the Library on their own (auto-adoption),
 //! and keeping them in step with the harness.
 //!
-//! A plugin the committed inventory finds enabled at user scope, from a git marketplace, with the
-//! commit the harness installed ([`engine::plugin_provision::adoption_candidates`]), becomes a
-//! marketplace source pinned to that commit, read from the harness's own files alone: the
-//! catalog in its clone of the marketplace (at most one read per marketplace per run) and the
-//! plugin's installed folder. Nothing is fetched and no git command runs. A git plugin whose
-//! harness records no such commit is brought in by an update check instead
-//! (`runtime::sources::adopt_awaiting_plugins`); one from any other marketplace is never brought
-//! in, only counted ([`SqliteLibraryBackend::harness_plugins_report`]).
+//! A plugin enabled at user scope from a git marketplace, with the commit the harness installed
+//! ([`engine::plugin_provision::adoption_candidates`]), becomes a marketplace source pinned to
+//! that commit, read from the harness's own clone and installed folder: nothing is fetched. A
+//! git plugin without a recorded commit is brought in by an update check instead; one from any
+//! other marketplace is only counted ([`SqliteLibraryBackend::harness_plugins_report`]).
 //!
-//! It installs as a one-click install with permissions allowed (`allow_permissions: true`),
-//! because the user already installed and trusted the plugin in their harness; a name the Library
-//! already has with other content stays the user's (the member is skipped), and one with the same
-//! content is linked or replaced, which loses nothing. Its marketplace is not followed
-//! ([`InstallOrigin::HarnessPlugin`]), and the install counts as the source's first update check,
-//! so the new source is not due for a network check at once. The harness's own plugin stays
-//! installed: Kitling never writes its settings and never uninstalls it on its own; the user can,
-//! with the harness's own command (`runtime::harness_cli`).
+//! It installs with permissions allowed, because the user already installed and trusted the
+//! plugin in their harness, and counts as the source's first update check. Kitling never writes
+//! the harness's settings or uninstalls its plugin. A `harness_plugin_adoptions` row whose
+//! source was removed declines the plugin for good.
 //!
-//! Each plugin gets a `harness_plugin_adoptions` row. A plugin some source already follows (an
-//! earlier Move into Kitling, or the same plugin in another harness) only gets its row. A row
-//! whose source was removed declines the plugin, which is never brought in again.
+//! A harness's newer commit updates the source only while the source is still pinned to the
+//! commit the harness had, so a harness's older copy never takes the source back. A plugin the
+//! harness no longer has installed and enabled excludes that harness's user Target for each
+//! member, so Kitling does not start writing its own copy there.
 //!
-//! Afterwards:
-//!
-//! - **Updates.** When the harness installs another commit of a plugin whose source is still
-//!   pinned to the commit the harness had (`harness_commit`), the source takes the harness's
-//!   files as an update applied for the user, with Update automatically on: a member the user
-//!   edited keeps its copy and the update waits on it. Once an update check moved the pin
-//!   elsewhere, the harness's updates wait until it installs the pinned commit again, so a
-//!   harness's older copy never takes the source back.
-//! - **Uninstalled or turned off.** When an observation that read the harness's records no
-//!   longer finds the plugin installed and enabled at user scope, its Resources stay in the
-//!   Library and on every other harness, and that harness's user Target is excluded for each
-//!   member ([`SqliteLibraryBackend::commit_plugins`]): Kitling does not start writing its own
-//!   copy into the harness the plugin was just removed from. Installing or enabling the plugin
-//!   again brings in nothing new and keeps the exclusion; the plugin provides the Target again,
-//!   and Send there is the user's.
-//!
-//! Like [`super::plugin_move`], a run never fails on one plugin: each failure is logged and the
-//! plugin is tried again on the next run, since candidates are found afresh each time. A run
-//! brings in or updates at most [`MAX_ADOPTIONS_PER_RUN`] plugins and says whether more wait, so
-//! a user write never waits behind a whole first pass.
+//! A run never fails on one plugin: the failure is logged and the plugin is tried again next
+//! run. A run handles at most [`MAX_ADOPTIONS_PER_RUN`] plugins, so a user write never waits
+//! behind a whole first pass.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -90,14 +67,11 @@ fn follower<'a>(
 }
 
 impl SqliteLibraryBackend {
-    /// Commits a plugin observation, then records which adopted plugins its harness still
-    /// installs and enables at user scope. Returns whether Resources must reconcile again
-    /// ([`crate::plugin_cache::PluginCache::commit`]).
+    /// Returns whether Resources must reconcile again ([`crate::plugin_cache::PluginCache::commit`]).
     ///
     /// The exclusions an uninstalled plugin leaves are written before this returns, so the
-    /// reconciliation the observation asks for never delivers Kitling's copy into the harness
-    /// the plugin was just removed from. A failure is logged: the plugin stays as it was
-    /// recorded, and the next observation that reads the records tries again.
+    /// reconciliation the observation asks for never delivers into the harness the plugin was
+    /// just removed from. A failure is logged and the next observation tries again.
     pub(super) fn commit_plugins(
         &self,
         observation: Option<crate::plugin_cache::PluginObservation>,
@@ -802,9 +776,7 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Records the source as checked now at `snapshot`, which was read at the commit a harness
-    /// installed: it waits for its daily check like any other rather than being fetched at
-    /// once, and offers no update a check found before.
+    /// The source then waits for its daily check rather than being fetched at once.
     fn record_checked(
         &self,
         source_id: &str,

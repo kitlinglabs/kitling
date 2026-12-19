@@ -16,16 +16,12 @@ use gpui_verify::scenario::{InvalidScenarioId, Scenario};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Why a frame cannot mount.
 #[derive(Debug, thiserror::Error)]
 #[error("unknown fixture {0:?}; the only fixture is {LIBRARY_FIXTURE:?}")]
 struct UnknownFixture(String);
 
-/// The verify sandbox's composition: every port inert (credentials in memory, no hosted
-/// service, browser, Keychain, or native watch), agent setup confined to the sandbox's home,
-/// running no program and writing no system folder, preferences in the sandbox's own files, and
-/// the logs and Downloads of Help under `home`. Unit tests run under the real user's `HOME`, so
-/// their preferences stay inert.
+/// Every port inert or confined to `home`. Unit tests run under the real user's `HOME`, so their
+/// preferences stay inert.
 pub(crate) fn sandbox_host(home: &Path) -> desktop_app::host::Host {
     let preferences: Arc<dyn desktop_app::preferences::PreferenceStore> = if cfg!(test) {
         Arc::new(desktop_app::preferences::InertPreferences)
@@ -85,8 +81,7 @@ impl VerifyApp for KitlingVerify {
         cx: &mut App,
     ) -> Result<(), HookError> {
         let home = confined_home("a frame", cx)?;
-        // The Library's folder lies in the run's sandbox, whose path names the checkout and the
-        // run's time: details that name it show a fixed folder instead.
+        // The sandbox's path names the checkout and the run's time, so shots show a fixed one.
         cx.set_global(ShownLibraryFolder {
             folder: frame.data_dir.to_path_buf(),
             shown: "/Users/someone/Library/Application Support/Kitling/Library",
@@ -108,9 +103,40 @@ impl VerifyApp for KitlingVerify {
             _ => None,
         };
         seed_claude_code(
-            project_agents.is_some() || frame.scenario.seed == Seed::ClaudeCodeInstalled,
+            project_agents.is_some()
+                || matches!(
+                    frame.scenario.seed,
+                    Seed::ClaudeCodeInstalled
+                        | Seed::ClaudeCodeChosen
+                        | Seed::ClaudeCodeFound
+                        | Seed::SetupLeftOnSources
+                        | Seed::DeliveringEmptyLibrary
+                        | Seed::EvalsNotSetUp
+                ),
             cx,
         )?;
+        // A confirmed Setup offered every harness it found, so no frame shows the new-harness
+        // toast but the one that asks for it.
+        let every_harness =
+            engine::harness_catalog::harnesses_to_mask(domain::harness::HarnessId::BUILT_IN);
+        match frame.scenario.seed {
+            Seed::ClaudeCodeChosen | Seed::DeliveringEmptyLibrary | Seed::EvalsNotSetUp => {
+                choose_harnesses(&[domain::harness::HarnessId::ClaudeCode], every_harness, cx);
+            }
+            Seed::LibraryOnly => choose_harnesses(&[], every_harness, cx),
+            Seed::ClaudeCodeFound => choose_harnesses(&[], 0, cx),
+            Seed::SetupLeftOnSources => {
+                choose_harnesses(&[domain::harness::HarnessId::ClaudeCode], every_harness, cx);
+                desktop_app::preference_writer::change_setup(
+                    desktop_app::preference_writer::SetupPreferenceChange::Step(
+                        runtime::preferences::SavedSetupStep::Sources,
+                    ),
+                    cx,
+                )
+                .detach();
+            }
+            _ => {}
+        }
         if let Some(agents) = project_agents {
             let project = seed_project(frame.data_dir, &home, agents)?;
             cx.set_global(SeededProject(project));
@@ -123,7 +149,7 @@ impl VerifyApp for KitlingVerify {
         window: &mut Window,
         cx: &mut App,
     ) -> Mounted<Root, Entity<KitlingDesktop>> {
-        // `before_window` already rejected an unknown fixture; an unbacked shell stands in.
+        // `before_window` already rejected an unknown fixture.
         let mut plan = plan(frame).unwrap_or_else(|_| MountPlan {
             route: frame.scenario.route.route(),
             library: MountLibrary::Unbacked { resources: 0 },
@@ -157,9 +183,8 @@ impl VerifyApp for KitlingVerify {
     }
 }
 
-/// [`Seed::LibraryCopy`]'s `before_window`: the frame's copy checked (it never mounts unless the
-/// scan passes) and the app state every frame resets, without the other seeds' harness folders,
-/// which would replace the copied ones.
+/// Never mounts unless the copy's scan passes, and seeds no harness folders, which would replace
+/// the copied ones.
 fn seed_library_copy(
     frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
     home: &Path,
@@ -185,8 +210,7 @@ fn seed_app_state(
     mount::install_eval_harnesses(cx);
     mount::seed_eval_setup(frame.scenario.seed.eval_setup(), cx)?;
     let plan = plan(frame)?;
-    // Saved as the sandbox's theme preference (under its HOME), so the shell keeps it when
-    // the window reports the system appearance; the app's own preference path applies it.
+    // Saved as a preference so the shell keeps it when the window reports the system appearance.
     desktop_app::preference_writer::set_theme(plan.theme, cx);
     Ok(())
 }
@@ -195,7 +219,9 @@ fn plan(
     frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
 ) -> Result<MountPlan, UnknownFixture> {
     let library = match &frame.scenario.seed {
-        Seed::EmptyLibrary => MountLibrary::Unbacked { resources: 0 },
+        Seed::EmptyLibrary | Seed::LibraryOnly | Seed::DeliveringEmptyLibrary => {
+            MountLibrary::Unbacked { resources: 0 }
+        }
         Seed::Resources { count } => MountLibrary::Unbacked { resources: *count },
         Seed::Fixture(name) if name == LIBRARY_FIXTURE => {
             MountLibrary::Opened(frame.data_dir.to_path_buf())
@@ -203,6 +229,9 @@ fn plan(
         Seed::DamagedLibrary
         | Seed::EvalsNotSetUp
         | Seed::ClaudeCodeInstalled
+        | Seed::ClaudeCodeChosen
+        | Seed::ClaudeCodeFound
+        | Seed::SetupLeftOnSources
         | Seed::Project { .. }
         | Seed::LibraryCopy => MountLibrary::Opened(frame.data_dir.to_path_buf()),
         Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
@@ -220,14 +249,12 @@ fn plan(
 struct InitialHarnessConfiguration {
     confirmed: bool,
     enabled: Vec<domain::harness::HarnessId>,
-    saved: engine::harness_catalog::HarnessConfigurationSnapshot,
+    saved: runtime::preferences::SetupPreferences,
 }
 
 impl gpui::Global for InitialHarnessConfiguration {}
 
-/// Puts the supervisor's harness configuration, and the saved Setup choice, back to what they
-/// were before the first frame: both outlive a frame, so a frame that saves choices never leaks
-/// them into a later first run.
+/// Both outlive a frame, so a frame that saves choices never leaks them into a later one.
 fn restore_harness_configuration(cx: &mut App) {
     let Some(handle) = cx
         .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -252,10 +279,7 @@ fn restore_harness_configuration(cx: &mut App) {
                     .collect(),
             )
         };
-        let saved = desktop_app::preference_writer::load_setup(cx)
-            .0
-            .harness_configuration()
-            .snapshot();
+        let saved = desktop_app::preference_writer::load_setup(cx).0;
         cx.set_global(InitialHarnessConfiguration {
             confirmed,
             enabled,
@@ -264,21 +288,33 @@ fn restore_harness_configuration(cx: &mut App) {
     }
     let initial = cx.global::<InitialHarnessConfiguration>();
     let (confirmed, enabled) = (initial.confirmed, initial.enabled.clone());
-    let saved = initial.saved.clone();
+    let saved = initial.saved;
     let _ = handle.configure_harnesses(cx, confirmed, enabled);
     let (current, _) = desktop_app::preference_writer::load_setup(cx);
-    if current.harness_configuration().snapshot() != saved {
-        desktop_app::preference_writer::change_setup(
-            desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
-                confirmed: saved.confirmed,
-                enabled_mask: engine::harness_catalog::harnesses_to_mask(
-                    saved.enabled_harnesses.iter().copied(),
-                ),
-            },
-            cx,
-        )
-        .detach();
+    if current != saved {
+        desktop_app::preference_writer::restore_setup(saved, cx).detach();
     }
+}
+
+/// The next frame's [`restore_harness_configuration`] puts it back.
+fn choose_harnesses(chosen: &[domain::harness::HarnessId], offered: u16, cx: &mut App) {
+    let Some(handle) = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .map(desktop_app::supervisor::ApplicationSupervisor::handle)
+    else {
+        return;
+    };
+    let _ = handle.configure_harnesses(cx, true, chosen.iter().copied());
+    let mask = engine::harness_catalog::harnesses_to_mask(chosen.iter().copied());
+    desktop_app::preference_writer::change_setup(
+        desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+            confirmed: true,
+            enabled_mask: mask,
+            offered_mask: offered | mask,
+        },
+        cx,
+    )
+    .detach();
 }
 
 fn set_automatic_source_checks(enabled: bool, cx: &App) {
@@ -322,13 +358,11 @@ fn seed_claude_code(installed: bool, cx: &App) -> Result<(), HookError> {
     }
 }
 
-/// The Project [`seed_project`] added for the frame being mounted.
 struct SeededProject(String);
 
 impl gpui::Global for SeededProject {}
 
-/// Adds a Project with two skills and `agents` agents to the Library in `library`, as adding its
-/// folder and checking its files would. Returns its id. `home` is confined to the sandbox.
+/// Two skills and `agents` agents, as adding its folder and checking its files would.
 fn seed_project(library: &Path, home: &Path, agents: usize) -> Result<String, HookError> {
     use engine::commands::{CommandResult, LibraryCommand};
     use engine::mutations::{LibraryMutation, MutationOutcome};
@@ -406,8 +440,8 @@ fn seed_project(library: &Path, home: &Path, agents: usize) -> Result<String, Ho
     Ok(project_id)
 }
 
-/// The home the sandboxed supervisor reads, refused unless it is the sandbox's or a temporary
-/// one: seeding `what` there must never touch the real user's folders.
+/// Refused unless it is the sandbox's or a temporary one, so seeding never touches the real
+/// user's folders.
 fn confined_home(what: &str, cx: &App) -> Result<std::path::PathBuf, HookError> {
     let home = cx
         .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -437,10 +471,10 @@ mod tests {
             gpui_verify::runner::main::<KitlingVerify>(args.iter().map(OsString::from))
         };
         assert_eq!(main(&["--frobnicate"]), gpui_verify::report::EXIT_USAGE);
-        // A run outside any sandbox is refused before a window could open.
         assert_eq!(
             main(&["--sandbox", "/", "--data-dir", "/", "--out", "/"]),
-            gpui_verify::report::EXIT_USAGE
+            gpui_verify::report::EXIT_USAGE,
+            "a run outside any sandbox is refused before a window could open"
         );
     }
 }

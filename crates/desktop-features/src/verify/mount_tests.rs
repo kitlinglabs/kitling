@@ -9,10 +9,8 @@ impl Render for Blank {
     }
 }
 
-/// A sandboxed confirmation must render inside the window, where a screenshot shows it and an
-/// act can answer it, never as a native alert that would block an unattended run.
 #[gpui::test]
-fn a_sandboxed_prompt_renders_in_the_window(cx: &mut TestAppContext) {
+fn a_sandboxed_prompt_renders_in_the_window_never_as_a_native_alert(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap_or_else(|error| panic!("temp home: {error}"));
     cx.update(|cx| {
         prepare_app(desktop_app::host::Host::inert(), home.path(), cx)
@@ -37,10 +35,6 @@ fn a_sandboxed_prompt_renders_in_the_window(cx: &mut TestAppContext) {
     );
 }
 
-/// A sandboxed confirmation is a dialog a scenario can read and answer: its buttons are named
-/// controls in the accessibility snapshot, its body is one named node laid out inside the
-/// dialog (never clipped past its edge), and clicking a button answers the prompt with that
-/// button's index.
 #[gpui::test]
 fn a_sandboxed_prompt_can_be_read_and_answered(cx: &mut TestAppContext) {
     use gpui_verify::execute;
@@ -108,7 +102,7 @@ fn a_sandboxed_prompt_can_be_read_and_answered(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[allow(clippy::needless_pass_by_ref_mut, reason = "`#[gpui::test]` context")]
 fn the_setup_route_mounts_on_its_first_step(cx: &mut TestAppContext) {
     use super::{MountLibrary, MountPlan, app_root};
     use crate::routes::setup::setup_route::SetupStep;

@@ -1,5 +1,4 @@
-//! `native_sources`: the index of each Resource's native sources, kept by triggers on
-//! `resources.payload_json`.
+//! `native_sources`, kept by triggers on `resources.payload_json`.
 
 use super::*;
 
@@ -88,7 +87,6 @@ fn source_rows_follow_the_resource_payload_through_every_write()
         resource_ids: Vec::new(),
     }];
 
-    // Create.
     snapshot.resources[0].replace_sources(vec![
         source("source-a", Scope::User, None, SourceStatus::InSync),
         source(
@@ -108,7 +106,6 @@ fn source_rows_follow_the_resource_payload_through_every_write()
     assert_eq!(stored_rows(&store)?, expected_rows(&snapshot));
     assert_eq!(store.authoritative_snapshot()?, snapshot);
 
-    // Update one source's status and real path.
     let mut sources = snapshot.resources[0].sources.clone();
     sources[0].status = SourceStatus::Missing;
     sources[0].real_path = "/native/moved/SKILL.md".into();
@@ -116,14 +113,12 @@ fn source_rows_follow_the_resource_payload_through_every_write()
     store.publish_authoritative_snapshot(&snapshot, "update-source")?;
     assert_eq!(stored_rows(&store)?, expected_rows(&snapshot));
 
-    // Remove a source.
     let mut sources = snapshot.resources[0].sources.clone();
     sources.remove(1);
     snapshot.resources[0].replace_sources(sources)?;
     store.publish_authoritative_snapshot(&snapshot, "remove-source")?;
     assert_eq!(stored_rows(&store)?, expected_rows(&snapshot));
 
-    // Delete a Resource.
     snapshot.resources.remove(1);
     store.publish_authoritative_snapshot(&snapshot, "delete-resource")?;
     assert_eq!(stored_rows(&store)?, expected_rows(&snapshot));

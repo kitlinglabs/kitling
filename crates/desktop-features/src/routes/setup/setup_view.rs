@@ -53,12 +53,13 @@ pub(crate) const SMALL_LOGO_PATH: &str = "brand/kitling-avatar-128.png";
 const FOX_SIZE: f32 = 88.;
 pub(crate) const CONTENT_MAX_WIDTH: f32 = 960.;
 const HARNESSES_PLACE: &str = "Settings → Harnesses";
+/// The Tools step's note on a first run, before anything has been chosen.
+const NOTHING_CHANGES_YET: &str = "Kitling won’t change any harness folders until you choose.";
 pub(crate) const NONE_FOUND_HEADING: &str = "No AI harness on this Mac yet";
 const NONE_FOUND_DETAIL: &str =
-    "Install one now or later and open it once. Kitling finds it and adds your skills.";
+    "Install one now or later and open it once. Kitling will offer to deliver your Library to it.";
+pub(crate) const SKIP_FOR_NOW: &str = "Skip for now";
 pub(crate) const CONTINUE_WITHOUT_ONE: &str = "Continue without one";
-pub(crate) const NO_HARNESS_YET: &str =
-    "No AI harness gets your skills yet. Kitling adds them when you install one.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SetupEvent {
@@ -118,7 +119,6 @@ impl SetupView {
         let route = library.read(cx).setup_route().clone();
         let mut subscriptions = vec![
             cx.observe(&route, |_, _, cx| cx.notify()),
-            // The steps follow the session's open and status.
             cx.observe(&library, |_, _, cx| cx.notify()),
         ];
         if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -126,6 +126,7 @@ impl SetupView {
             let availability = supervisor.harness_availability().clone();
             subscriptions.push(cx.observe(&availability, |view, _, cx| {
                 view.notice_found_harnesses(cx);
+                view.fall_forward(cx);
                 cx.notify();
             }));
         }
@@ -142,10 +143,7 @@ impl SetupView {
         let agents = cx.new(|cx| SetupAgentsView::new(route.clone(), cx));
         // Skip Agents automatically if the background CLI check reports it unavailable.
         subscriptions.push(cx.observe(&agents, |view, _, cx| {
-            if view.step(cx) == SetupStep::Agents && !view.agents.read(cx).cli_available() {
-                let next = view.plan(cx).next(SetupStep::Agents);
-                view.set_step(next, cx);
-            }
+            view.fall_forward(cx);
             cx.notify();
         }));
         let sources = cx.new(|cx| SetupSourcesView::new(library.clone(), cx));
@@ -179,7 +177,32 @@ impl SetupView {
             view.read_plugin_name(cx);
         }
         view.notice_found_harnesses(cx);
+        view.fall_forward(cx);
         view
+    }
+
+    /// A step that does not apply on this Mac moves on to the next one that does: Agents once
+    /// the command-line tool is found missing, or a Setup reopened on Sources once detection
+    /// finds no harness.
+    fn fall_forward(&self, cx: &mut Context<Self>) {
+        let step = self.step(cx);
+        if step == SetupStep::Sources && !Self::detection_landed(cx) {
+            return;
+        }
+        let applicable = self.plan(cx).applicable(step);
+        if applicable != step {
+            self.set_step(applicable, cx);
+        }
+    }
+
+    fn detection_landed(cx: &App) -> bool {
+        cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .is_none_or(|supervisor| {
+                supervisor
+                    .harness_availability()
+                    .read(cx)
+                    .detection_landed()
+            })
     }
 
     fn read_plugin_name(&mut self, cx: &Context<Self>) {
@@ -216,15 +239,7 @@ impl SetupView {
     }
 
     fn finds_none(cx: &mut App) -> bool {
-        let landed = cx
-            .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-            .is_none_or(|supervisor| {
-                supervisor
-                    .harness_availability()
-                    .read(cx)
-                    .detection_landed()
-            });
-        landed && ToolChoices::current(None, cx).detected.is_empty()
+        Self::detection_landed(cx) && ToolChoices::current(None, cx).detected.is_empty()
     }
 
     fn notice_found_harnesses(&mut self, cx: &mut Context<Self>) {
@@ -337,8 +352,10 @@ impl SetupView {
         let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
         let choices = ToolChoices::current(chosen.as_deref(), cx);
         let change = desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
-            confirmed: !choices.detected.is_empty(),
+            confirmed: true,
             enabled_mask: engine::harness_catalog::harnesses_to_mask(choices.chosen),
+            // Every harness Setup showed as found was offered, ticked or not.
+            offered_mask: engine::harness_catalog::harnesses_to_mask(choices.detected),
         };
         desktop_app::preference_writer::change_setup(change, cx)
     }
@@ -399,15 +416,21 @@ impl SetupView {
             // Another Mac's Library goes only into a new one, so a rerun does not offer it. It
             // comes before the note, which is about the harnesses, so it is seen before Continue.
             .when(first_run, |this| this.child(self.library_file.clone()))
-            // With no harness there is nothing to change in Settings yet.
+            // With no harness there is nothing to change yet. On a first run nothing has been
+            // chosen, so it says nothing changes until then.
             .when(!finds_none, |this| {
-                this.child(setup_note(
-                    "setup-tools-note",
-                    IconName::Info,
-                    "",
-                    HARNESSES_PLACE,
-                    cx,
-                ))
+                this.child(if first_run {
+                    note_line(
+                        "setup-tools-note",
+                        IconName::Info,
+                        NOTHING_CHANGES_YET.into(),
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    setup_note("setup-tools-note", IconName::Info, "", HARNESSES_PLACE, cx)
+                        .into_any_element()
+                })
             })
             .into_any_element()
     }
@@ -636,24 +659,30 @@ impl SetupView {
             .children(progress.map(|bar| div().mt_6().child(bar)))
             .children(try_it.map(|card| div().mt_8().child(card)))
             .when(no_harness, |this| {
+                // Nothing reaches a harness yet; what is added stays in the Library.
+                let line = SharedString::from(
+                    crate::routes::library::library_presenters::library_only_detail(
+                        domain::resource::ResourceKind::Skill,
+                    ),
+                );
                 this.child(
                     h_flex()
                         .id("setup-no-harness")
                         .test_support()
                         .role(Role::Note)
-                        .aria_label(NO_HARNESS_YET)
+                        .aria_label(line.clone())
                         .mt_8()
                         .gap_2()
                         .items_center()
                         .text_color(cx.theme().muted_foreground)
                         .child(gpui_component::Icon::new(IconName::Info).size_4())
-                        .child(NO_HARNESS_YET),
+                        .child(line),
                 )
             })
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_lines)] // The footer's ways out, by step.
+    #[expect(clippy::too_many_lines, reason = "the footer's ways out, by step")]
     fn render_footer(
         &self,
         step: SetupStep,
@@ -685,8 +714,8 @@ impl SetupView {
                     .gap_3()
                     .children(exit.map(|exit| {
                         match exit {
-                            FooterExit::SetUpLater => app_button("setup-skip", ButtonRole::Neutral)
-                                .label("Set up later")
+                            FooterExit::SkipForNow => app_button("setup-skip", ButtonRole::Neutral)
+                                .label(SKIP_FOR_NOW)
                                 .claim_activation_keys()
                                 .debug_selector(|| "setup-skip".to_owned())
                                 .on_click(move |_, window, cx| {
@@ -855,14 +884,14 @@ impl Render for SetupView {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FooterExit {
-    SetUpLater,
+    SkipForNow,
     Cancel,
     Done,
 }
 
 const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<FooterExit> {
     match step {
-        SetupStep::Tools if awaiting => Some(FooterExit::SetUpLater),
+        SetupStep::Tools if awaiting => Some(FooterExit::SkipForNow),
         SetupStep::Tools if rerun => Some(FooterExit::Cancel),
         SetupStep::Sources | SetupStep::Agents if rerun => Some(FooterExit::Done),
         _ => None,
@@ -1029,9 +1058,14 @@ pub(crate) fn setup_note(
     } else {
         format!("{lead} Change any time in {place}.")
     };
-    let line = SharedString::from(line);
+    note_line(id, icon, line.into(), cx)
+}
+
+/// One muted note line with its icon, named by its text.
+fn note_line(id: &'static str, icon: IconName, line: SharedString, cx: &App) -> impl IntoElement {
     h_flex()
         .id(id)
+        .test_support()
         .role(Role::Note)
         .aria_label(line.clone())
         .gap_2()
@@ -1259,15 +1293,15 @@ mod tests {
     fn the_footer_exit_follows_the_run_and_the_step() {
         use SetupStep::{Agents, Ready, Sources, Tools};
         for (step, awaiting, rerun, exit) in [
-            (Tools, true, false, Some(FooterExit::SetUpLater)),
+            (Tools, true, false, Some(FooterExit::SkipForNow)),
             (Sources, false, false, None),
             (Agents, false, false, None),
             (Tools, false, true, Some(FooterExit::Cancel)),
             (Sources, false, true, Some(FooterExit::Done)),
             (Agents, false, true, Some(FooterExit::Done)),
             (Ready, false, true, None),
-            // Opened again after a skip: Set up later still puts it off.
-            (Tools, true, true, Some(FooterExit::SetUpLater)),
+            // Opened again after a skip: Skip for now still puts it off.
+            (Tools, true, true, Some(FooterExit::SkipForNow)),
         ] {
             assert_eq!(footer_exit(step, awaiting, rerun), exit, "{step:?}");
         }

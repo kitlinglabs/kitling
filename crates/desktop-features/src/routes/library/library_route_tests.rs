@@ -1,5 +1,3 @@
-//! Tests for `library_route.rs`.
-
 use super::page_transitions::{PageRequest, next_resource_page_request};
 use super::*;
 use desktop_app::resource_test_support::{test_list_entry, test_resource_page};

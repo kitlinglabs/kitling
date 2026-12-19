@@ -54,7 +54,6 @@ fn row_summaries_drop_model_trigger_boilerplate() {
     }
 }
 
-/// Markdown headings in Preview never outrank the pane title (`text_lg`, 18 px).
 #[test]
 fn preview_headings_are_no_larger_than_the_pane_title() {
     for level in 1..=6 {
@@ -145,7 +144,6 @@ fn provided_detail(
     provided_by_acme(detail, "target-ClaudeCode", true)
 }
 
-/// The state of the detail's one plugin line.
 fn plugin_state(
     detail: &engine::read_models::ResourceDetail,
     removal: Option<&PluginCopyRemoval>,
@@ -163,8 +161,6 @@ fn removal(phase: PluginCopyPhase) -> PluginCopyRemoval {
     }
 }
 
-/// A Target a harness plugin provides shows one line with its reason and Remove copy while
-/// Kitling's own copy is still there, and that copy asks for no other attention.
 #[test]
 fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() {
     let detail = provided_detail(&[
@@ -199,8 +195,6 @@ fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() 
     );
 }
 
-/// The Remove copy alert names the plugin by its marketplace repository when known, so a
-/// look-alike plugin name is not enough to pass for another; the text is visible text.
 #[test]
 fn the_remove_copy_alert_names_the_marketplace_repository() {
     let mut provided = engine::read_models::PluginProvidedTarget {
@@ -236,8 +230,6 @@ fn edited_copy(target_id: &str) -> engine::read_models::TakenCopy {
     }
 }
 
-/// The attention lines leave out only what another line names: an edited copy is named on its
-/// taken copy line, a Missing copy elsewhere is not, so it gets a line of its own.
 #[test]
 fn the_attention_lines_leave_out_only_what_another_line_names() {
     use domain::harness::HarnessId::{ClaudeCode, Codex};
@@ -281,8 +273,6 @@ fn the_attention_lines_leave_out_only_what_another_line_names() {
     );
 }
 
-/// Remove copy is offered only where it can succeed: a copy the read model does not list as
-/// removable on its own (shared, or the one a link points at) offers nothing.
 #[test]
 fn remove_copy_is_offered_only_for_a_copy_removable_on_its_own() {
     let mut detail = provided_detail(&[(
@@ -294,9 +284,6 @@ fn remove_copy_is_offered_only_for_a_copy_removable_on_its_own() {
     assert_eq!(plugin_state(&detail, None), PluginLineState::Settled);
 }
 
-/// An edited copy at a provided Target says so on its plugin line, with no action, and never
-/// offers Remove copy; its taken copy line offers the choices, so the strip neither repeats it
-/// nor counts it.
 #[test]
 fn an_edited_provided_copy_shows_its_edits_on_the_plugin_line() {
     let mut detail = provided_detail(&[(
@@ -315,19 +302,16 @@ fn an_edited_provided_copy_shows_its_edits_on_the_plugin_line() {
     );
     assert!(attention_locations(&facts, &taken_copy_targets(&detail), None).is_empty());
     assert_eq!(taken_copy_kinds(&detail), [TakenCopyKind::Unreadable]);
-    // An edit wins over a failed Remove copy that found it.
     assert_eq!(
         plugin_state(
             &detail,
             Some(&removal(PluginCopyPhase::Failed(COPY_CHANGED)))
         ),
-        PluginLineState::Edited
+        PluginLineState::Edited,
+        "an edit wins over a failed Remove copy that found it"
     );
 }
 
-/// Each step of Remove copy replaces the action in place: busy, then "Copy removed", or the
-/// reason nothing was removed with Try again while the copy is still removable. The step
-/// belongs to its own Resource and Target only.
 #[test]
 fn remove_copy_steps_replace_the_action_in_place() {
     let mut detail = provided_detail(&[(
@@ -378,7 +362,6 @@ fn remove_copy_steps_replace_the_action_in_place() {
     assert_eq!(plugin_state(&detail, None), PluginLineState::Settled);
 }
 
-/// A Project Target names its Project; several provided Targets keep the detail's order.
 #[test]
 fn several_provided_targets_list_in_order_with_their_project() {
     let mut detail = provided_detail(&[]);
@@ -405,8 +388,6 @@ fn several_provided_targets_list_in_order_with_their_project() {
     );
 }
 
-/// A Resource a plugin provides is installed there (S4b), even with no copy of Kitling's
-/// and every adopted copy gone, so it is never "Not installed anywhere".
 #[test]
 fn a_plugin_provided_resource_is_never_installed_nowhere() {
     let mut detail = provided_detail(&[]);
@@ -428,8 +409,6 @@ fn a_plugin_provided_resource_is_never_installed_nowhere() {
     assert!(resource_detail_not_installed_anywhere(&detail));
 }
 
-/// The inspector speaks up only when a Harness did not get the current version, naming one
-/// Harness; an edited copy is a taken copy line, never the exception.
 #[test]
 fn delivery_exceptions_name_one_harness_that_did_not_get_the_current_version() {
     use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor};
@@ -468,8 +447,6 @@ fn delivery_exceptions_name_one_harness_that_did_not_get_the_current_version() {
     );
 }
 
-/// A later version adopted from an edit in a folder only one Harness reads names that
-/// Harness.
 #[test]
 fn an_adopted_head_names_the_harness_it_was_changed_in() {
     use domain::harness::HarnessId::{ClaudeCode, Codex};
@@ -522,8 +499,6 @@ fn an_adopted_head_names_the_harness_it_was_changed_in() {
     );
 }
 
-/// A portable origin names the one Harness whose source path ends with it; an absolute
-/// origin from before origins were portable names the Harness at exactly that path.
 #[test]
 fn portable_and_legacy_origin_paths_name_the_lone_harness() {
     use domain::harness::HarnessId::{ClaudeCode, Cursor};
@@ -566,18 +541,22 @@ fn portable_and_legacy_origin_paths_name_the_lone_harness() {
         reading("/Users/ada/code/app/.cursor/skills/review"),
         Some(Cursor)
     );
-    // A bare bundle name both folders end with names neither.
-    assert_eq!(reading("review"), None);
-    // Matching is by whole path components, and an absolute path must match exactly.
-    assert_eq!(reading("laude/skills/review"), None);
+    assert_eq!(
+        reading("review"),
+        None,
+        "a bare bundle name both folders end with names neither"
+    );
+    assert_eq!(
+        reading("laude/skills/review"),
+        None,
+        "matching is by whole path components"
+    );
     assert_eq!(reading("/Users/bo/.claude/skills/review"), None);
     assert_eq!(reading("~"), None);
     assert_eq!(reading("."), None);
     assert_eq!(reading(""), None);
 }
 
-/// A Resource's first version came into Kitling; nothing changed outside it, whatever its
-/// origin.
 #[test]
 fn an_adopted_first_version_is_not_an_outside_change() {
     use domain::harness::HarnessId::ClaudeCode;
@@ -599,7 +578,6 @@ fn an_adopted_first_version_is_not_an_outside_change() {
     );
 }
 
-/// A folder more than one Harness reads names none of them.
 #[test]
 fn an_adopted_head_in_a_shared_folder_names_no_harness() {
     use domain::harness::HarnessId::{Codex, Cursor};
@@ -808,8 +786,6 @@ fn installation_facts_show_a_delivered_source_once_and_label_its_project() {
     assert_eq!(codex.status, None, "an in-sync source needs no status");
 }
 
-/// A Target whose Project folder is a link to Codex's reads Codex's one copy: its place
-/// says so, and Codex's own copy is shown as Codex's.
 #[test]
 fn a_target_reading_another_harness_folder_says_so() {
     use domain::{harness::HarnessId, resource::Scope};
@@ -949,8 +925,6 @@ fn resource_content_body_hides_only_complete_yaml_frontmatter() {
     );
 }
 
-/// Two identical opening `# Title` lines (after any frontmatter) lose the second; anything else
-/// is not a duplicate.
 #[test]
 fn duplicate_leading_title_removes_only_the_repeat() {
     assert_eq!(
@@ -984,8 +958,6 @@ fn detail_content_preview_is_bounded_at_a_utf8_boundary() {
     assert!(preview.ends_with("[Preview truncated at 64 KiB]"));
 }
 
-/// A file several tools read gets one attention line naming them all, and a copy an AI harness
-/// ships itself says its edits may be replaced.
 #[test]
 fn a_shared_file_needs_attention_once_and_a_built_in_copy_says_so() {
     use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor, OpenCode};
@@ -1051,7 +1023,6 @@ fn taken_detail() -> engine::read_models::ResourceDetail {
     detail
 }
 
-/// A taken file reads as one line naming the harness and its file; none otherwise.
 #[test]
 fn a_taken_instruction_file_is_one_line() {
     assert_eq!(
@@ -1063,8 +1034,6 @@ fn a_taken_instruction_file_is_one_line() {
     assert!(taken_file_lines(&free).is_empty());
 }
 
-/// An override the Codex Target reads instead reads as one line naming the harness and the
-/// file its spec declares; none otherwise.
 #[test]
 fn an_instruction_override_is_one_line() {
     let mut detail = taken_detail();
@@ -1086,7 +1055,6 @@ fn an_instruction_override_is_one_line() {
     assert!(override_file_lines(&detail).is_empty());
 }
 
-/// Replace writes this Instruction over the file; Keep excludes that Target for it.
 #[test]
 fn replace_and_keep_submit_their_own_mutations() {
     let detail = taken_detail();
@@ -1144,8 +1112,6 @@ fn taken_copies_detail() -> engine::read_models::ResourceDetail {
     detail
 }
 
-/// Residual taken copies read as "Not synced: …", with each case's kind, hover reason, holder,
-/// project, and Keep theirs mutation.
 #[test]
 fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
     use engine::read_models::{OtherResource, TakenCopy, TakenCopyReason};
@@ -1202,7 +1168,6 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
     assert!(taken_copy_keep_mutations(&detail, 99).is_empty());
 }
 
-/// A delivery choice that changed nothing says which, then the Library's reason.
 #[test]
 fn a_failed_delivery_choice_says_what_and_why() {
     let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
@@ -1228,8 +1193,6 @@ fn a_failed_delivery_choice_says_what_and_why() {
     );
 }
 
-/// An Off Resource's details lead with Off: in the Library only, or which harnesses still hold
-/// a copy Turn off left (a changed copy Kitling wrote, or the user's own). On says nothing.
 #[test]
 fn the_off_fact_says_where_a_copy_was_left() {
     use domain::harness::HarnessId;
@@ -1274,14 +1237,12 @@ fn the_off_fact_says_where_a_copy_was_left() {
     );
 }
 
-/// More actions offers the switch the Resource's state allows.
 #[test]
 fn the_switch_reads_turn_on_once_off() {
     assert_eq!(turn_off_label(false), "Turn off");
     assert_eq!(turn_off_label(true), "Turn on");
 }
 
-/// A Turn off or Turn on that changed nothing names the Resources and the Library's reason.
 #[test]
 fn a_failed_turn_off_says_what_and_why() {
     assert_eq!(
@@ -1298,7 +1259,6 @@ fn a_failed_turn_off_says_what_and_why() {
     );
 }
 
-/// Turn off from the selection or Usage names what it did: one or two by name, more by count.
 #[test]
 fn turning_off_several_names_them_or_counts_them() {
     assert_eq!(
@@ -1315,8 +1275,6 @@ fn turning_off_several_names_them_or_counts_them() {
     );
 }
 
-/// A Turn off that left some Resources as they were says, in one notice, which changed, which
-/// didn't, and why.
 #[test]
 fn a_partial_turn_off_names_both_sides_once() {
     assert_eq!(
@@ -1338,9 +1296,6 @@ fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-/// One banner per paused or waiting state, in words, with the actions that state offers; a
-/// skill that follows its source as usual shows none. A waiting update ("You edited it" with Use
-/// update) also offers See changes.
 #[test]
 fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
     use engine::upstream::{FollowState, PauseReason, WaitingBecause};
@@ -1421,7 +1376,6 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
     );
 }
 
-/// The Versions fact counts versions, any saved harness copies, and says when the newest was made.
 #[test]
 fn the_versions_fact_counts_versions_and_the_last_change() {
     assert_eq!(
@@ -1464,10 +1418,10 @@ fn only_an_opening_title_that_repeats_the_name_is_left_out() {
         without_repeated_title("Intro\n# Code Review\n", "Code Review"),
         "Intro\n# Code Review\n"
     );
-    // A body that is only the title keeps it, rather than showing nothing.
     assert_eq!(
         without_repeated_title("# Code Review\n", "Code Review"),
-        "# Code Review\n"
+        "# Code Review\n",
+        "a body that is only the title keeps it, rather than showing nothing"
     );
     assert_eq!(without_repeated_title("# \nBody", ""), "# \nBody");
 }
@@ -1496,8 +1450,6 @@ fn permissions_fact_distinguishes_strippable_and_unreadable_declined_permissions
     assert_eq!(PermissionsFact::Unreadable.text(), PERMISSIONS_UNREADABLE);
 }
 
-/// Cursor's line names Claude Code's plugin and offers Claude Code's uninstall; the alert says
-/// Cursor stops loading it too.
 #[test]
 fn a_cursor_line_for_a_claude_code_plugin_names_and_uninstalls_it_as_claude_codes() {
     let mut detail = provided_detail(&[(
@@ -1539,8 +1491,6 @@ fn a_cursor_line_for_a_claude_code_plugin_names_and_uninstalls_it_as_claude_code
     );
 }
 
-/// A Cursor marketplace plugin Kitling can't tell is on gets a line that says Cursor may load a
-/// skill of this name from it, with no action: only Cursor uninstalls it.
 #[test]
 fn a_cursor_marketplace_plugin_line_says_cursor_may_load_it_and_offers_nothing() {
     let mut detail = provided_detail(&[]);

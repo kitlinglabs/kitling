@@ -1,12 +1,7 @@
-//! The primary navigation sidebar: a cached view the uncached shell places. It observes the
-//! entities it renders (shell state, the Library route, the account runtime, the updater, the
-//! harness availability), so it re-renders when one of them changes and is reused from its
-//! cache when only another pane did. The Library route notifies on every query and page change,
-//! and the shell state on every history step, so the sidebar re-renders only when a fact it
-//! shows changed.
+//! The primary navigation sidebar: a cached view the uncached shell places.
 //!
-//! Top to bottom: the utility row (Quick open and New), the Library's pages, the insights, the
-//! Projects with any suggested one inline, and a footer with the harnesses, Settings, and Help.
+//! The Library route notifies on every query and page change, and the shell state on every
+//! history step, so the sidebar re-renders only when a fact it shows changed.
 
 use crate::features::harness_stack::HarnessAvatarStack;
 use crate::features::resource_components::resource_kind_icon;
@@ -15,6 +10,7 @@ use crate::features::sidebar::{
     sidebar_frame, sidebar_labeled_section, sidebar_menu_item, sidebar_muted_foreground,
     sidebar_section, update_pending_label,
 };
+use crate::presenters::FINISH_SETUP;
 use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
@@ -33,18 +29,20 @@ use crate::{
 use desktop_app::account_session::AccountRuntime;
 use desktop_app::eval_runs::EvalRuns;
 use desktop_app::navigation::Route;
+use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability, LibraryRequestHandle};
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::keyed_id;
+use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
-    binding_keystroke, sidebar_chrome_button, sidebar_icon_button, sidebar_row_icon_button,
-    sidebar_search_button,
+    ButtonRole, binding_keystroke, button as app_button, sidebar_chrome_button,
+    sidebar_icon_button, sidebar_row_icon_button, sidebar_search_button,
 };
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use gpui::{
-    Action, AnyElement, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, Render,
+    Action, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, Render,
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
@@ -60,6 +58,7 @@ pub(crate) enum PrimarySidebarEvent {
     ShowProject(String),
     OpenAccount,
     OpenHarnesses,
+    FinishSetup,
     AddSuggestedProject(PathBuf),
     /// Stop suggesting a repository ("Don't suggest").
     DismissSuggestion(PathBuf),
@@ -78,19 +77,19 @@ struct SidebarSuggestion {
     name: String,
 }
 
-/// What the footer's harnesses button says: the harnesses delivering now, and how many need
+/// What the footer's harnesses button says: Finish setup before Setup is confirmed, Library
+/// only while no harness is chosen, and otherwise the harnesses delivering now and how many need
 /// attention (enabled but no longer found on this Mac).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SidebarHarnesses {
     active: Vec<HarnessId>,
     /// Turned on, but no longer found on this Mac.
     missing: Vec<HarnessId>,
-    /// Whether detection has run, so "No harnesses" is a finding and not a first frame.
-    known: bool,
+    stage: SetupStage,
 }
 
 impl SidebarHarnesses {
-    pub(crate) fn from_availability(availability: &HarnessAvailability) -> Self {
+    pub(crate) fn from_availability(availability: &HarnessAvailability, stage: SetupStage) -> Self {
         Self {
             active: availability
                 .read_model()
@@ -100,18 +99,23 @@ impl SidebarHarnesses {
                 .map(|state| state.harness)
                 .collect(),
             missing: availability.missing().collect(),
-            known: availability.detection_landed(),
+            stage,
         }
     }
 
-    /// None turned on (once detection has run), or one turned on but missing.
-    pub(crate) const fn needs_attention(&self) -> bool {
-        !self.missing.is_empty() || (self.known && self.active.is_empty())
+    /// While delivering, a harness turned on but missing from this Mac.
+    pub(crate) fn needs_attention(&self) -> bool {
+        self.stage == SetupStage::Delivering && !self.missing.is_empty()
     }
 
     /// "2 harnesses", and how many are missing in words, so the warning glyph beside it never
-    /// says it alone.
+    /// says it alone; before that, where Setup is.
     pub(crate) fn label(&self) -> SharedString {
+        match self.stage {
+            SetupStage::NotSetUp => return FINISH_SETUP.into(),
+            SetupStage::LibraryOnly => return LIBRARY_ONLY.into(),
+            SetupStage::Delivering => {}
+        }
         let count = match self.active.len() {
             0 => "No harnesses".to_owned(),
             1 => "1 harness".to_owned(),
@@ -131,10 +135,10 @@ impl SidebarHarnesses {
             .iter()
             .map(|harness| runtime::harness_catalog::display_name(*harness))
             .collect();
+        if self.stage == SetupStage::NotSetUp {
+            return FINISH_SETUP_TOOLTIP.into();
+        }
         match names.as_slice() {
-            [] if self.needs_attention() => {
-                "No harness gets your Library. Open Harnesses to turn one on.".into()
-            }
             [] => HARNESSES_TOOLTIP.into(),
             [name] => {
                 format!("{name} is turned on but isn’t on this Mac. Open Harnesses to turn it off.")
@@ -166,6 +170,7 @@ pub(crate) struct PrimarySidebarView {
     projects: Vec<SidebarProject>,
     suggestions: Vec<SidebarSuggestion>,
     harnesses: SidebarHarnesses,
+    setup_stage: Entity<SetupStageModel>,
     eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -237,18 +242,15 @@ impl PrimarySidebarView {
                 _ => {}
             }),
         ];
-        let mut harnesses = SidebarHarnesses::default();
+        let setup_stage = SetupStageModel::get(cx);
+        let harnesses = Self::read_harnesses(&setup_stage, cx);
+        subscriptions.push(cx.observe(&setup_stage, |this, _, cx| this.follow_harnesses(cx)));
         if let Some(availability) = cx
             .try_global::<ApplicationSupervisor>()
             .map(|supervisor| supervisor.harness_availability().clone())
         {
-            harnesses = SidebarHarnesses::from_availability(availability.read(cx));
-            subscriptions.push(cx.observe(&availability, |this, availability, cx| {
-                let current = SidebarHarnesses::from_availability(availability.read(cx));
-                if current != this.harnesses {
-                    this.harnesses = current;
-                    cx.notify();
-                }
+            subscriptions.push(cx.observe(&availability, |this, _, cx| {
+                this.follow_harnesses(cx);
             }));
         }
         let mut this = Self {
@@ -259,6 +261,7 @@ impl PrimarySidebarView {
             projects: Vec::new(),
             suggestions: Vec::new(),
             harnesses,
+            setup_stage,
             eval_runs: None,
             _subscriptions: subscriptions,
         };
@@ -481,12 +484,52 @@ impl PrimarySidebarView {
             .child(create_action("primary-nav-new", root_focus.clone(), cx))
     }
 
-    /// The harnesses your Library syncs to, as a compact stack and count that opens Settings ›
-    /// Harnesses. A warning glyph joins it, and its name says why, while a harness needs
-    /// attention.
+    fn read_harnesses(setup_stage: &Entity<SetupStageModel>, cx: &App) -> SidebarHarnesses {
+        let stage = setup_stage.read(cx).stage();
+        cx.try_global::<ApplicationSupervisor>().map_or_else(
+            || SidebarHarnesses {
+                active: Vec::new(),
+                missing: Vec::new(),
+                stage,
+            },
+            |supervisor| {
+                SidebarHarnesses::from_availability(
+                    supervisor.harness_availability().read(cx),
+                    stage,
+                )
+            },
+        )
+    }
+
+    fn follow_harnesses(&mut self, cx: &mut Context<Self>) {
+        let current = Self::read_harnesses(&self.setup_stage, cx);
+        if current != self.harnesses {
+            self.harnesses = current;
+            cx.notify();
+        }
+    }
+
+    /// The harnesses your Library is delivered to, as a compact stack and count that opens
+    /// Settings › Harnesses. A warning glyph joins it, and its name says why, while a harness
+    /// needs attention. Before Setup is confirmed it is a Finish setup button instead, and
+    /// while no harness is chosen it says Library only.
     fn render_harnesses_button(&self, background: Hsla, cx: &Context<Self>) -> AnyElement {
         let harnesses = &self.harnesses;
         let sidebar = cx.weak_entity();
+        if harnesses.stage == SetupStage::NotSetUp {
+            // A filled neutral button, so it reads as something to do, not as a status.
+            return app_button("primary-nav-finish-setup", ButtonRole::Neutral)
+                .claim_activation_keys()
+                .min_w_0()
+                .flex_shrink(1.)
+                .accessibility_label(harnesses.accessible_label())
+                .tooltip(harnesses.tooltip())
+                .child(div().min_w_0().truncate().child(harnesses.label()))
+                .on_click(move |_, _, cx| {
+                    let _ = sidebar.update(cx, |_, cx| cx.emit(PrimarySidebarEvent::FinishSetup));
+                })
+                .into_any_element();
+        }
         let attention = harnesses.needs_attention();
         sidebar_chrome_button("primary-nav-harnesses", cx)
             .min_w_0()
@@ -598,6 +641,8 @@ pub(crate) const ADD_PROJECT_SIDEBAR_LABEL: &str = "Add project";
 pub(crate) const QUICK_OPEN_LABEL: &str = "Quick open";
 const SUGGESTED_ADD: &str = "Add";
 const HARNESSES_TOOLTIP: &str = "Manage harnesses";
+const FINISH_SETUP_TOOLTIP: &str = "Choose the AI harnesses Kitling delivers your Library to.";
+const LIBRARY_ONLY: &str = "Library only";
 
 const HELP_ICON_PATH: &str = "ui/circle-help.svg";
 
@@ -861,7 +906,6 @@ mod tests {
         }
     }
 
-    /// Help opens About, where the version and updates are, rather than a menu of one item.
     #[gpui::test]
     fn the_footer_opens_settings_and_beside_it_help_opens_about(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
@@ -886,11 +930,9 @@ mod tests {
         }
     }
 
-    /// Before detection lands the read model is a placeholder in which nothing is detected: an
-    /// enabled harness is not yet missing. Once it lands, one still not found is.
     #[test]
-    fn a_harness_is_missing_only_once_detection_lands() {
-        use super::SidebarHarnesses;
+    fn an_enabled_harness_is_missing_only_once_detection_lands() {
+        use super::{SetupStage, SidebarHarnesses};
         use desktop_app::supervisor::{Detection, HarnessAvailability};
         use domain::harness::HarnessId;
         use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
@@ -907,40 +949,73 @@ mod tests {
                 })
                 .to_vec(),
         };
-        let pending = SidebarHarnesses::from_availability(&HarnessAvailability::for_test(
-            read_model.clone(),
-            Detection::Pending,
-        ));
+        let pending = SidebarHarnesses::from_availability(
+            &HarnessAvailability::for_test(read_model.clone(), Detection::Pending),
+            SetupStage::Delivering,
+        );
         assert_eq!(pending.missing, Vec::<HarnessId>::new());
         assert_eq!(pending.label().as_ref(), "No harnesses");
         assert!(!pending.needs_attention());
 
-        let landed = SidebarHarnesses::from_availability(&HarnessAvailability::for_test(
-            read_model,
-            Detection::Landed,
-        ));
+        let landed = SidebarHarnesses::from_availability(
+            &HarnessAvailability::for_test(read_model, Detection::Landed),
+            SetupStage::Delivering,
+        );
         assert_eq!(landed.missing, [HarnessId::ClaudeCode, HarnessId::Cursor]);
         assert!(landed.needs_attention());
     }
 
-    /// The warning never stands alone: the label says what is wrong in words, and the tooltip
-    /// names the harness and what to do.
+    #[test]
+    fn the_footer_says_finish_setup_then_library_only_in_words() {
+        use super::{SetupStage, SidebarHarnesses};
+        for (stage, (label, tooltip, attention)) in [
+            (
+                SetupStage::NotSetUp,
+                (
+                    "Finish setup",
+                    "Choose the AI harnesses Kitling delivers your Library to.",
+                    false,
+                ),
+            ),
+            (
+                SetupStage::LibraryOnly,
+                ("Library only", "Manage harnesses", false),
+            ),
+        ] {
+            let footer = SidebarHarnesses {
+                active: Vec::new(),
+                missing: Vec::new(),
+                stage,
+            };
+            assert_eq!(
+                (
+                    footer.label().as_ref(),
+                    footer.tooltip().as_ref(),
+                    footer.needs_attention()
+                ),
+                (label, tooltip, attention),
+                "{stage:?}"
+            );
+            assert_eq!(footer.accessible_label().as_ref(), label);
+        }
+    }
+
     #[test]
     fn the_harnesses_button_says_what_needs_attention_and_why() {
-        use super::SidebarHarnesses;
+        use super::{SetupStage, SidebarHarnesses};
         use domain::harness::HarnessId;
-        let harnesses = |active: &[HarnessId], missing: &[HarnessId], known| SidebarHarnesses {
+        let harnesses = |active: &[HarnessId], missing: &[HarnessId]| SidebarHarnesses {
             active: active.to_vec(),
             missing: missing.to_vec(),
-            known,
+            stage: SetupStage::Delivering,
         };
-        let two = harnesses(&[HarnessId::ClaudeCode, HarnessId::Codex], &[], true);
+        let two = harnesses(&[HarnessId::ClaudeCode, HarnessId::Codex], &[]);
         assert_eq!(two.label().as_ref(), "2 harnesses");
         assert_eq!(two.tooltip().as_ref(), "Manage harnesses");
         assert_eq!(two.accessible_label().as_ref(), "2 harnesses");
         assert!(!two.needs_attention());
 
-        let missing = harnesses(&[HarnessId::ClaudeCode], &[HarnessId::Cursor], true);
+        let missing = harnesses(&[HarnessId::ClaudeCode], &[HarnessId::Cursor]);
         assert_eq!(missing.label().as_ref(), "1 harness, 1 missing");
         assert_eq!(
             missing.tooltip().as_ref(),
@@ -956,7 +1031,6 @@ mod tests {
         let two_missing = harnesses(
             &[HarnessId::ClaudeCode],
             &[HarnessId::Cursor, HarnessId::Codex],
-            true,
         );
         assert_eq!(
             two_missing.tooltip().as_ref(),
@@ -964,23 +1038,50 @@ mod tests {
              off."
         );
 
-        let none = harnesses(&[], &[], true);
-        assert_eq!(none.label().as_ref(), "No harnesses");
-        assert_eq!(
-            none.tooltip().as_ref(),
-            "No harness gets your Library. Open Harnesses to turn one on."
-        );
-        assert!(
-            !harnesses(&[], &[], false).needs_attention(),
-            "before detection lands, an empty list is not yet a finding"
-        );
+        let all_missing = harnesses(&[], &[HarnessId::Cursor]);
+        assert_eq!(all_missing.label().as_ref(), "No harnesses, 1 missing");
+        assert!(all_missing.needs_attention());
     }
 
     #[gpui::test]
-    fn the_harnesses_button_opens_settings_harnesses(cx: &mut gpui::TestAppContext) {
+    fn the_footer_offers_to_finish_setup(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
         settle(cx);
+        let finish = footer_button("primary-nav-finish-setup", cx);
+        cx.update(|window, _| {
+            let harnesses = gpui::ElementId::from("primary-nav-harnesses");
+            assert!(
+                !gpui_base::test_support::snapshots(window)
+                    .iter()
+                    .any(|node| node.path().last() == Some(&harnesses)),
+                "no harness count while nothing is set up"
+            );
+        });
+        assert_eq!(finish.role(), Some(gpui::Role::Button));
+        assert_eq!(finish.label(), Some("Finish setup"));
+        cx.simulate_click(finish.bounds().center(), gpui::Modifiers::default());
+        settle(cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.route(cx), super::Route::Setup);
+        });
+    }
+
+    #[gpui::test]
+    fn library_only_the_harnesses_button_opens_settings_harnesses(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = shell_window(cx);
+        cx.update(|_, cx| {
+            drop(desktop_app::preference_writer::change_setup(
+                desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+                    confirmed: true,
+                    enabled_mask: 0,
+                    offered_mask: 0,
+                },
+                cx,
+            ));
+        });
+        settle(cx);
         let harnesses = footer_button("primary-nav-harnesses", cx);
+        assert_eq!(harnesses.label(), Some("Library only"));
         let settings = settings_item(cx);
         assert!(harnesses.bounds().right() <= settings.bounds().left());
         cx.simulate_click(harnesses.bounds().center(), gpui::Modifiers::default());

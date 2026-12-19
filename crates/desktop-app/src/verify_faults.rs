@@ -1,17 +1,5 @@
-//! Read faults a verify scenario injects (`faults` in docs/agent-verification.md).
-//!
-//! A faulted Library read answers busy, fails, or never answers, so a scenario can put a route
-//! into its loading, error, and busy states. A window's change to the Library (`mutate`) can be
-//! faulted the same way: refused, or held unanswered so its expected result stays on screen.
-//! Compiled only for tests and the `verify` runner, never into a release build.
-//!
-//! The verify mount installs [`VerifyFaults`] from the scenario before the frame's window opens.
-//! The supervisor's direct reads (`supervisor::proposals::execute_direct`) consult it, and so do
-//! the Resource page and detail, sources, Prompt, and Context reads its lanes run for the query
-//! store
-//! (`supervisor::controller::query_admission`), a version's files, the Library refresh and a
-//! window's change its lanes run (`supervisor::controller::fault_work`), and the catalog
-//! refresh (`crate::catalog::CatalogService::refresh`).
+//! Read faults a verify scenario injects (`faults` in docs/agent-verification.md), to put a route
+//! into its loading, error, and busy states. Never compiled into a release build.
 
 use crate::library_queries::LibraryQueryKey;
 use engine::commands::OperationKind;
@@ -30,10 +18,8 @@ pub struct ReadFault {
     pub times: Option<u32>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub after: u32,
-    /// Only re-reads match: reads of a query that already holds rows (a Resource, Prompt,
-    /// Context, or note list with at least one entry, or a detail already read). A re-read
-    /// after a change can then fail however many reads opening the route took. Only the reads
-    /// the query store runs have rows; a direct read never matches.
+    /// Only re-reads of a query that already holds rows match, so a re-read after a change can
+    /// fail however many reads opening the route took. A direct read never matches.
     #[serde(default, skip_serializing_if = "is_false")]
     pub after_rows: bool,
 }
@@ -127,13 +113,12 @@ impl ReadFault {
 pub enum FaultAnswer {
     Busy,
     Fail,
-    /// The read never answers.
     Hold,
 }
 
 impl FaultAnswer {
-    /// The failure the read answers; for [`Self::Hold`], a future that never completes. It
-    /// parks without a wake, so it leaves nothing runnable and the frame still settles.
+    /// [`Self::Hold`] parks without a wake, so it leaves nothing runnable and the frame still
+    /// settles.
     pub(crate) async fn failure(self) -> CommandFailure {
         let (class, detail) = match self {
             Self::Busy => (FailureClass::Busy, "busy (a verify fault)"),
@@ -146,8 +131,7 @@ impl FaultAnswer {
         }
     }
 
-    /// The error a faulted query read settles with, or `None` for [`Self::Hold`], whose read
-    /// never settles.
+    /// `None` for [`Self::Hold`], whose read never settles.
     pub(crate) fn query_error(self) -> Option<SupervisorError> {
         self.request_error().map(SupervisorError::from)
     }
@@ -173,8 +157,7 @@ impl FaultAnswer {
     }
 }
 
-/// A Prompt or Context read, which the query store runs on its lanes rather than as a Library
-/// command, named for the command that serves it.
+/// Run by the query store's lanes rather than as a Library command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentRead {
     PromptPage,
@@ -228,11 +211,9 @@ const DRAFT_EVAL: &str = "draft_eval";
 pub(crate) enum Read {
     Command(OperationKind),
     Content(ContentRead),
-    /// Discover's fetch of newer picks: `refresh_catalog`. It never reaches the Library, and
-    /// any fault answer fails it as a host that answered with an error does.
+    /// Never reaches the Library; any fault answer fails it as a host error does.
     CatalogRefresh,
-    /// The Add eval sheet's draft: `draft_eval`. The sandbox never runs Claude Code; a faulted
-    /// draft fails, or with `hold` never answers, instead of answering the sandbox's cases.
+    /// The sandbox never runs Claude Code, so only a faulted draft changes its answer.
     DraftEval,
 }
 
@@ -264,11 +245,8 @@ impl From<ContentRead> for Read {
     }
 }
 
-/// A read by name, which any other name is rejected for when the scenario is read.
-///
-/// The name is a Library command kind in `snake_case`, such as `read_usage_overview` for
-/// [`OperationKind::ReadUsageOverview`], a [`ContentRead`]'s name, such as
-/// `read_prompt_page`, `refresh_catalog`, or `draft_eval`.
+/// A Library command kind in `snake_case` (`read_usage_overview`) or a [`ContentRead`]'s name;
+/// any other name is rejected when the scenario is read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ReadName(Read);
@@ -328,7 +306,6 @@ fn snake_name(kind: OperationKind) -> String {
     name
 }
 
-/// The read faults of the frame being verified, with how many matching reads each has seen.
 /// Cloning shares the counts, so a read running off the foreground counts against the same
 /// faults.
 #[derive(Clone, Debug, Default)]
@@ -346,9 +323,7 @@ impl VerifyFaults {
         cx.try_global::<Self>().cloned()
     }
 
-    /// Counts one `read` against every fault for it and returns the answer of the first fault
-    /// that applies to it, or `None` when it answers normally. A read outside the query store
-    /// holds no rows, so faults that wait for them (`after_rows`) never match it.
+    /// A read outside the query store holds no rows, so `after_rows` faults never match it.
     pub(crate) fn answer(&self, read: impl Into<Read>) -> Option<FaultAnswer> {
         self.answer_query(read, false)
     }
@@ -485,8 +460,11 @@ mod tests {
         ];
         for (fault, expected) in cases {
             let faults = VerifyFaults(Arc::new(Mutex::new(vec![(fault.clone(), 0)])));
-            // A read of another kind neither answers the fault nor counts against it.
-            assert_eq!(faults.answer(OperationKind::ReadProjectTrust), None);
+            assert_eq!(
+                faults.answer(OperationKind::ReadProjectTrust),
+                None,
+                "a read of another kind neither answers the fault nor counts against it"
+            );
             let answered = expected.map(|_| faults.answer(usage).is_some());
             assert_eq!(answered, expected, "{fault:?}");
         }
@@ -504,15 +482,15 @@ mod tests {
                 .times(1)
         );
         let faults = VerifyFaults(Arc::new(Mutex::new(vec![(fault, 0)])));
-        // Opening reads find no rows, however many there are: none is faulted or counted.
-        for _ in 0..3 {
+        let opening_reads = 3;
+        for _ in 0..opening_reads {
             assert_eq!(faults.answer_query(ContentRead::PromptPage, false), None);
         }
         assert_eq!(faults.answer(ContentRead::PromptPage), None);
-        // The first re-read fails; `times` counts re-reads only.
         assert_eq!(
             faults.answer_query(ContentRead::PromptPage, true),
-            Some(FaultAnswer::Fail)
+            Some(FaultAnswer::Fail),
+            "`times` counts re-reads only"
         );
         assert_eq!(faults.answer_query(ContentRead::PromptPage, true), None);
         Ok(())

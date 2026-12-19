@@ -49,7 +49,11 @@ pub fn generation(runtime: &LibraryRuntime) -> TestResult<engine::ids::Generatio
 /// A Library holding the haiku-writer skill with one eval case per `(case, prompt)`, each graded
 /// by [`LOADS`].
 pub fn library(cases: &[(&str, &str)]) -> TestResult<Fixture> {
-    let (test_library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
+    // Claude Code turned on: evals run only in a harness that is.
+    let (test_library, runtime) = test_library(
+        HarnessConfiguration::new(true, [domain::harness::HarnessId::ClaudeCode]),
+        &[],
+    )?;
     let runtime = Arc::new(runtime);
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
@@ -136,7 +140,6 @@ fn save_suite(
     Ok(*head_revision_id)
 }
 
-/// A stand-in `claude` in `folder` that runs the shell `body`.
 pub fn fake_claude(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
     let script = folder.join("fake-claude");
     fs::write(&script, format!("#!/bin/sh\n{body}\n"))?;
@@ -177,7 +180,6 @@ pub fn model(value: &str) -> EvalModel {
     EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Trials on Sonnet for Claude Code, judging and drafting on Opus.
 pub fn eval_setup() -> EvalSetup {
     EvalSetup::new(
         BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),

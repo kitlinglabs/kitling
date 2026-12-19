@@ -7,10 +7,10 @@
 //! only trial 3, the arm without the skill is reused across Revisions (it always delivers the
 //! same nothing), and a version that delivers what an earlier one did reuses its trials.
 //!
-//! The model and effort asked for are part of the key, and so is the model it ran on: when an alias such as
-//! `sonnet` moves to a newer model, the trials that ran on the older one are no longer reused.
-//! The planner and the Evals page decide reuse here alike, so the page's "Up to date" and
-//! counts are what a run plans.
+//! The model and effort asked for are part of the key, and so is the model it ran on: when an
+//! alias such as `sonnet` moves to a newer model, the trials that ran on the older one are no
+//! longer reused. The planner and the Evals page decide reuse here alike, so the page's "Up to
+//! date" and counts are what a run plans.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -411,7 +411,6 @@ pub fn with_reused_trials(
     delivered: &BTreeMap<Arm, Option<DeliveredDigest>>,
 ) -> (EvalRunRecord, BTreeMap<EvalCell, EvalRunId>) {
     let mut reused_from = BTreeMap::new();
-    // A reused trial was stored under what the run ran on, per harness.
     let ran_on: BTreeMap<HarnessId, RanOn<'_>> = record
         .arms
         .iter()

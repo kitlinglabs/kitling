@@ -5,20 +5,19 @@
 //! pure functions ([`classify`], [`build_overview`]) and the desktop only renders the result. No
 //! function here reads a clock, a file, or a database.
 //!
-//! The verdict rules keep one promise: a Resource is never called unused without a denominator.
-//! The denominator is the sessions in which the Resource had a fair chance to be used
+//! The verdict rules keep one promise: a Resource is never called unused without a session that
+//! could have used it. Those are the sessions in which it had a fair chance to be used
 //! ([`OfferedSessions`]): for a harness that records what it offers each session
 //! ([`OfferGrade::Recorded`]), the sessions whose list includes it; for any other, the sessions
-//! that started once Kitling first saw it in that harness ([`OfferGrade::Inferred`]). Only a
-//! harness with usage support and `Complete` coverage that offered the Resource in at least
-//! [`MIN_SESSIONS_FOR_VERDICT`] sessions in the window counts toward "unused"; an inferred one
-//! must also have recorded history back to the window's start. Every reporting harness the
-//! Resource reaches must agree, because deleting a Resource removes it everywhere; one with no
-//! session in the window agrees without a sample, since it loaded nothing, as long as another
-//! supplies the denominator. A supported harness that has never recorded a session and cannot
-//! be read (not installed) has nothing to say and counts as unreported ([`reports_usage`]).
-//! The overview counts what it held back ([`HeldBackCounts`]), so an
-//! empty *Can go* list is never read as "everything was used".
+//! that started once Kitling first saw it in that harness ([`OfferGrade::Inferred`]). A Resource
+//! no reporting harness offered in a session in the window is held back
+//! ([`HeldBack::NotOffered`]); one offered in any session and loaded in none is unused. Every
+//! reporting harness the Resource reaches must have read its history completely, because a
+//! history still being read, or one that can't be read, may hold the loads that say otherwise
+//! ([`HeldBack::HistoryUnread`]). A supported harness that has never recorded a session and
+//! cannot be read (not installed) has nothing to say and counts as unreported
+//! ([`reports_usage`]). The overview counts what it held back ([`HeldBackCounts`]), so an empty
+//! *Can go* list is never read as "everything was used".
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -33,25 +32,6 @@ use crate::insights::activity::{ActivityContractError, ActivityCoverageStatus, A
 use crate::usage::UsageSupport;
 
 const MILLIS_PER_DAY: i64 = 24 * 60 * 60 * 1_000;
-
-/// Fewest sessions in the window a reporting harness must have offered a Resource in
-/// ([`OfferedSessions`]) before "no loads" means "unused" there.
-///
-/// From the usage plan's ground rules: ten sessions without a load is a reasonable minimum that
-/// a Resource the user relies on would have shown up. Raising it holds more Resources back as
-/// [`HeldBack::TooFewSessions`]; lowering it lists more of them under *Can go* sooner. A harness
-/// with no session at all is not a small sample and is exempt, provided another harness the
-/// Resource reaches meets this minimum.
-pub const MIN_SESSIONS_FOR_VERDICT: u64 = 10;
-
-/// Grace period for [`HeldBack::New`] under [`ActivityWindow::Lifetime`], which has no length of
-/// its own.
-///
-/// For the 7, 30 and 90-day windows the grace period is the window's length (usage plan,
-/// Verdicts): a Resource a harness got part-way through a window has not been exposed to all of
-/// it. The lifetime view borrows the longest bounded window, 90 days. Raising it holds recently
-/// added Resources back for longer in the lifetime view only.
-pub const LIFETIME_NEW_GRACE_MS: i64 = 90 * MILLIS_PER_DAY;
 
 /// Most rows in [`UsageOverview::candidates`].
 ///
@@ -102,9 +82,11 @@ pub enum DeletionCandidate {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeldBack {
     Unknown,
-    New,
-    TooFewSessions,
-    ShortHistory,
+    /// No reporting harness it reaches offered it in a session in the window.
+    NotOffered,
+    /// A reporting harness it reaches hasn't read its whole history: the scan is still catching
+    /// up, or the history is missing or unreadable.
+    HistoryUnread,
     ProjectScope,
     Kept,
     Off,
@@ -147,14 +129,6 @@ impl UsageOverviewRequest {
             None => None,
         }
     }
-
-    #[must_use]
-    pub const fn new_since_ms(&self) -> i64 {
-        match self.window.cutoff_ms(self.now_ms) {
-            Some(cutoff) => cutoff,
-            None => self.now_ms.saturating_sub(LIFETIME_NEW_GRACE_MS),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,6 +137,25 @@ pub enum ResourceOrigin {
     Catalog,
     Git,
     Marketplace,
+}
+
+/// Why a turned-off Resource still loads in a harness.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OffCopyOrigin {
+    /// The person's own copy discovered in the harness folder (`native_sources`).
+    UserCopy,
+    /// A copy Kitling installed that was later edited in the harness folder (`installations`).
+    ModifiedCopy,
+    /// Provided by an enabled harness plugin; managed by that plugin.
+    Plugin,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OffCopy {
+    pub harness: HarnessId,
+    pub origin: OffCopyOrigin,
+    /// On-disk path for Reveal in Finder (`None` for plugin-managed copies).
+    pub path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -231,6 +224,8 @@ pub struct ResourceEvidence {
     /// Whether it is a Skill or Command whose automatic invocation is off: the model may not
     /// invoke it on its own ("only when I ask").
     pub automatic_invocation_off: bool,
+    /// Leftover harness copies when `off` is `true` (empty for active Resources).
+    pub off_copies: Vec<OffCopy>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -276,11 +271,11 @@ pub struct HarnessContext {
     pub instruction_tokens: u64,
     pub skill_tokens: u64,
     pub agent_tokens: u64,
-    /// Of `skill_tokens` and `agent_tokens`, the listings of Resources earning their place
-    /// ([`earns_its_place`]).
+    /// Of `skill_tokens` and `agent_tokens`, the listings of Resources this harness loaded in
+    /// the window.
     pub picked_up_tokens: u64,
-    /// Of `skill_tokens` and `agent_tokens`, the listings of Resources not picked up
-    /// ([`not_picked_up`]). The rest of the two is what Kitling can't judge yet.
+    /// Of `skill_tokens` and `agent_tokens`, the listings of Resources this harness didn't load
+    /// in the window. Only a harness that reports usage with complete coverage can say so.
     pub not_picked_up_tokens: u64,
     /// Idle tokens at the window start, from the day's [`ContextSnapshot`]; `None` hides the
     /// change. A snapshot more than a day after the window start is no baseline for it, so a
@@ -339,6 +334,8 @@ pub struct UsageRow {
     pub instruction_lines: Option<u64>,
     pub verdict: UsageVerdict,
     pub evidence: UsageEvidence,
+    /// Leftover harness copies keeping a turned-off Resource loading (empty for other verdicts).
+    pub off_copies: Vec<OffCopy>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -354,14 +351,43 @@ impl ListedCounts {
     pub const fn total(&self) -> usize {
         self.used + self.not_used + self.likely_unused + self.not_judged.total()
     }
+
+    /// Counts `row` where its verdict puts it.
+    pub fn add(&mut self, row: &UsageRow) {
+        *self.slot(row) += 1;
+    }
+
+    /// Takes `row` back out of the count [`Self::add`] put it in, as when a pending change
+    /// takes it off the list before the next read.
+    pub fn remove(&mut self, row: &UsageRow) {
+        let slot = self.slot(row);
+        *slot = slot.saturating_sub(1);
+    }
+
+    fn slot(&mut self, row: &UsageRow) -> &mut usize {
+        let held = &mut self.not_judged;
+        match row.verdict {
+            UsageVerdict::Used { .. } => &mut self.used,
+            UsageVerdict::Candidate(_) => &mut self.not_used,
+            UsageVerdict::HeldBack(_) if likely_unused(row) => &mut self.likely_unused,
+            UsageVerdict::HeldBack(reason) => match reason {
+                HeldBack::Unknown => &mut held.unknown,
+                HeldBack::NotOffered => &mut held.not_offered,
+                HeldBack::HistoryUnread => &mut held.history_unread,
+                HeldBack::ProjectScope => &mut held.project_scope,
+                HeldBack::Kept => &mut held.kept,
+                HeldBack::Off => &mut held.off,
+                HeldBack::AutomaticInvocationOff => &mut held.automatic_invocation_off,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HeldBackCounts {
-    pub new: usize,
     pub unknown: usize,
-    pub too_few_sessions: usize,
-    pub short_history: usize,
+    pub not_offered: usize,
+    pub history_unread: usize,
     pub project_scope: usize,
     pub kept: usize,
     pub off: usize,
@@ -371,10 +397,9 @@ pub struct HeldBackCounts {
 impl HeldBackCounts {
     #[must_use]
     pub const fn total(&self) -> usize {
-        self.new
-            + self.unknown
-            + self.too_few_sessions
-            + self.short_history
+        self.unknown
+            + self.not_offered
+            + self.history_unread
             + self.project_scope
             + self.kept
             + self.off
@@ -397,9 +422,9 @@ pub struct UsageOverview {
     pub instructions: Vec<UsageRow>,
     /// What can be trimmed: every Skill, Agent and Command, whatever its verdict and even when
     /// its listing size is unknown, and every deletion candidate, by idle cost descending, at
-    /// most [`MAX_LISTED`]. A Resource with automatic invocation off, or turned off with no copy left
-    /// in any harness, loads nothing, so it is never listed; [`Self::held_back`] counts it. One
-    /// turned off whose own copy stays in a harness still loads there, and is listed.
+    /// most [`MAX_LISTED`]. A Resource with automatic invocation off, or turned off with no copy
+    /// left in any harness, loads nothing, so it is never listed; [`Self::held_back`] counts it.
+    /// One turned off whose own copy stays in a harness still loads there, and is listed.
     pub listed: Vec<UsageRow>,
     pub listed_counts: ListedCounts,
 }
@@ -409,15 +434,9 @@ pub struct UsageOverview {
 /// `used_copy` is another Resource with the same kind and name that was loaded in the window;
 /// [`build_overview`] finds it. The checks run in this order, and the first that applies wins:
 /// used in the window, off, automatic invocation off where every harness it reaches leaves it out
-/// of the startup list, kept at this revision, project scope only, no reporting harness, new to
-/// a reporting harness, a reporting harness with incomplete coverage or that offered it in only
-/// a few sessions (or none that offered it in enough), an inferred harness whose history starts
-/// inside the window, a used copy, then last used or never used.
-///
-/// The sessions that count are [`offered_sessions`]. "New" is per reporting harness: no session
-/// offered the Resource there, and Kitling first saw it there inside the period (the earliest
-/// known [`ResourceDelivery::since_ms`] among its user-scope deliveries, else the Resource's
-/// creation time). A time that is unknown either way never holds a Resource back.
+/// of the startup list, kept at this revision, project scope only, no reporting harness, a
+/// reporting harness whose history isn't fully read, no reporting harness that offered it in a
+/// session ([`offered_sessions`]), a used copy, then last used or never used.
 #[must_use]
 pub fn classify(
     resource: &ResourceEvidence,
@@ -439,8 +458,8 @@ pub fn classify(
     if resource.off {
         return UsageVerdict::HeldBack(HeldBack::Off);
     }
-    // Automatic invocation off: a choice, and free at session start wherever its listing is known to be
-    // empty. A harness still listing it keeps it judged like any other.
+    // Automatic invocation off: a choice, and free at session start wherever its listing is
+    // known to be empty. A harness still listing it keeps it judged like any other.
     if resource.automatic_invocation_off && lists_nothing(resource) {
         return UsageVerdict::HeldBack(HeldBack::AutomaticInvocationOff);
     }
@@ -463,40 +482,17 @@ pub fn classify(
     if reporting.is_empty() {
         return UsageVerdict::HeldBack(HeldBack::Unknown);
     }
-    let offered = reporting
+    if reporting
         .iter()
-        .map(|evidence| (*evidence, offered_sessions(resource, evidence, request)))
-        .collect::<Vec<_>>();
-    let new_since_ms = request.new_since_ms();
-    if offered.iter().any(|(evidence, offered)| {
-        offered.sessions == 0
-            && exposed_since_ms(resource, evidence.harness)
-                .is_some_and(|since| since > new_since_ms)
-    }) {
-        return UsageVerdict::HeldBack(HeldBack::New);
-    }
-    // A harness with no session in the window loaded nothing there, so only a harness that
-    // offered it in a few sessions is too small a sample. One harness must still supply a
-    // denominator.
-    if offered.iter().any(|(evidence, offered)| {
-        evidence.coverage != ActivityCoverageStatus::Complete
-            || (evidence.sessions > 0 && offered.sessions < MIN_SESSIONS_FOR_VERDICT)
-    }) || offered
-        .iter()
-        .all(|(_, offered)| offered.sessions < MIN_SESSIONS_FOR_VERDICT)
+        .any(|evidence| evidence.coverage != ActivityCoverageStatus::Complete)
     {
-        return UsageVerdict::HeldBack(HeldBack::TooFewSessions);
+        return UsageVerdict::HeldBack(HeldBack::HistoryUnread);
     }
-    // A recorded list is its own evidence; an inferred one needs history back to the window
-    // start.
-    let cutoff_ms = request.window.cutoff_ms(request.now_ms);
-    if offered.iter().any(|(evidence, offered)| {
-        offered.grade == OfferGrade::Inferred
-            && evidence
-                .first_session_at_ms
-                .is_none_or(|first| cutoff_ms.is_some_and(|cutoff| first > cutoff))
-    }) {
-        return UsageVerdict::HeldBack(HeldBack::ShortHistory);
+    if reporting
+        .iter()
+        .all(|evidence| offered_sessions(resource, evidence, request).sessions == 0)
+    {
+        return UsageVerdict::HeldBack(HeldBack::NotOffered);
     }
     if let Some(used) = used_copy {
         return UsageVerdict::Candidate(DeletionCandidate::CopyOf {
@@ -535,7 +531,7 @@ pub fn build_overview(
         .collect::<Vec<_>>();
 
     let mut contexts = contexts;
-    split_by_verdict(&mut contexts, &evidence.resources, &rows);
+    split_by_harness(&mut contexts, &evidence.resources);
     let mut used_count = 0_usize;
     let mut used_often_count = 0_usize;
     let mut held_back = HeldBackCounts::default();
@@ -548,10 +544,9 @@ pub fn build_overview(
             UsageVerdict::Candidate(_) => {}
             UsageVerdict::HeldBack(reason) => {
                 *match reason {
-                    HeldBack::New => &mut held_back.new,
                     HeldBack::Unknown => &mut held_back.unknown,
-                    HeldBack::TooFewSessions => &mut held_back.too_few_sessions,
-                    HeldBack::ShortHistory => &mut held_back.short_history,
+                    HeldBack::NotOffered => &mut held_back.not_offered,
+                    HeldBack::HistoryUnread => &mut held_back.history_unread,
                     HeldBack::ProjectScope => &mut held_back.project_scope,
                     HeldBack::Kept => &mut held_back.kept,
                     HeldBack::Off => &mut held_back.off,
@@ -588,22 +583,7 @@ pub fn build_overview(
         .collect::<Vec<_>>();
     let mut listed_counts = ListedCounts::default();
     for row in &listed {
-        let held = &mut listed_counts.not_judged;
-        *match row.verdict {
-            UsageVerdict::Used { .. } => &mut listed_counts.used,
-            UsageVerdict::Candidate(_) => &mut listed_counts.not_used,
-            UsageVerdict::HeldBack(_) if likely_unused(row) => &mut listed_counts.likely_unused,
-            UsageVerdict::HeldBack(reason) => match reason {
-                HeldBack::New => &mut held.new,
-                HeldBack::Unknown => &mut held.unknown,
-                HeldBack::TooFewSessions => &mut held.too_few_sessions,
-                HeldBack::ShortHistory => &mut held.short_history,
-                HeldBack::ProjectScope => &mut held.project_scope,
-                HeldBack::Kept => &mut held.kept,
-                HeldBack::Off => &mut held.off,
-                HeldBack::AutomaticInvocationOff => &mut held.automatic_invocation_off,
-            },
-        } += 1;
+        listed_counts.add(row);
     }
     listed.sort_by(by_idle_tokens);
     listed.truncate(MAX_LISTED);
@@ -633,9 +613,7 @@ pub fn strongest_unused_evidence(row: &UsageRow) -> Option<(HarnessId, u64)> {
                 coverage: ActivityCoverageStatus::Complete,
                 offered,
                 ..
-            } if offered.sessions >= MIN_SESSIONS_FOR_VERDICT => {
-                Some((report.harness, offered.sessions))
-            }
+            } if offered.sessions > 0 => Some((report.harness, offered.sessions)),
             HarnessReport::Reported { .. } | HarnessReport::Unreported => None,
         })
         .reduce(|strongest, report| {
@@ -666,30 +644,29 @@ pub const fn earns_its_place(row: &UsageRow) -> bool {
 }
 
 /// Adds each Skill, Agent and Command's listing in every harness it reaches to that harness's
-/// picked-up or not-picked-up share. An Instruction is always loaded, so it counts in neither.
-fn split_by_verdict(
-    contexts: &mut [HarnessContext],
-    resources: &[ResourceEvidence],
-    rows: &[UsageRow],
-) {
-    for (resource, row) in resources.iter().zip(rows) {
-        if resource.kind == ResourceKind::Instruction {
-            continue;
-        }
-        let picked_up = earns_its_place(row);
-        if !picked_up && !not_picked_up(row) {
-            continue;
-        }
+/// picked-up share when that harness loaded it in the window, else to its not-picked-up share.
+/// Each harness speaks for its own sessions only, whatever the Resource's verdict: one used only
+/// in Codex wasn't picked up in Claude Code, and one kept or turned off that still loads went
+/// unused where nothing loaded it. A harness that doesn't report usage says neither. An
+/// Instruction is always loaded, so it counts in neither.
+fn split_by_harness(contexts: &mut [HarnessContext], resources: &[ResourceEvidence]) {
+    for resource in resources
+        .iter()
+        .filter(|resource| resource.kind != ResourceKind::Instruction)
+    {
         for harness in user_harnesses(resource) {
-            let Some(context) = contexts
-                .iter_mut()
-                .find(|context| context.harness == harness)
-            else {
+            let Some(context) = contexts.iter_mut().find(|context| {
+                context.harness == harness && context.support == UsageSupport::Supported
+            }) else {
                 continue;
             };
             let tokens = user_listing(resource, harness)
                 .and_then(|listing| listing.listing_tokens)
                 .unwrap_or(0);
+            let picked_up = resource
+                .loads
+                .iter()
+                .any(|loads| loads.harness == harness && loads.loads > 0);
             let share = if picked_up {
                 &mut context.picked_up_tokens
             } else {
@@ -712,7 +689,7 @@ fn lists_nothing(resource: &ResourceEvidence) -> bool {
 
 /// Whether a held-back row is still likely unused.
 ///
-/// One harness with complete history offered it in enough sessions without a load
+/// One harness with complete history offered it in a session without a load
 /// ([`strongest_unused_evidence`]), though the verdict, which every harness must agree on because
 /// Delete is Library-wide, can't say so yet. A kept or off row, or one with automatic invocation
 /// off, is the person's choice, so it never is.
@@ -721,11 +698,7 @@ pub fn likely_unused(row: &UsageRow) -> bool {
     matches!(
         row.verdict,
         UsageVerdict::HeldBack(
-            HeldBack::Unknown
-                | HeldBack::New
-                | HeldBack::TooFewSessions
-                | HeldBack::ShortHistory
-                | HeldBack::ProjectScope
+            HeldBack::Unknown | HeldBack::HistoryUnread | HeldBack::ProjectScope
         )
     ) && strongest_unused_evidence(row).is_some()
 }
@@ -787,8 +760,9 @@ fn user_harnesses(resource: &ResourceEvidence) -> BTreeSet<HarnessId> {
 /// A Skill in a harness that records what it offers counts the sessions whose list includes it
 /// ([`OfferGrade::Recorded`]); a Skill the list never named counts none. Anything else counts
 /// the sessions since Kitling first saw it there ([`OfferGrade::Inferred`]). When storage has no
-/// first-seen time, a Resource there since before the window counts every session and one that
-/// arrived inside it counts none. Never more than the harness's sessions.
+/// first-seen count, a Resource there since before the window (or at an unknown time) counts
+/// every session and one that arrived inside it counts none. Never more than the harness's
+/// sessions.
 #[must_use]
 pub fn offered_sessions(
     resource: &ResourceEvidence,
@@ -810,8 +784,9 @@ pub fn offered_sessions(
     let sessions = availability
         .and_then(|availability| availability.exposed_sessions)
         .unwrap_or_else(|| {
+            let cutoff_ms = request.window.cutoff_ms(request.now_ms);
             if exposed_since_ms(resource, harness.harness)
-                .is_none_or(|since| since <= request.new_since_ms())
+                .is_none_or(|since| cutoff_ms.is_none_or(|cutoff| since <= cutoff))
             {
                 harness.sessions
             } else {
@@ -972,6 +947,11 @@ fn row(
             Vec::new()
         },
         instruction_lines: resource.instruction_lines,
+        off_copies: if matches!(verdict, UsageVerdict::HeldBack(HeldBack::Off)) {
+            resource.off_copies.clone()
+        } else {
+            Vec::new()
+        },
         verdict,
         evidence,
     }
@@ -1170,7 +1150,7 @@ mod tests {
                 HarnessId::ClaudeCode,
                 UsageSupport::Supported,
                 ActivityCoverageStatus::Complete,
-                MIN_SESSIONS_FOR_VERDICT,
+                10,
             ),
             harness(
                 HarnessId::Codex,
@@ -1226,6 +1206,7 @@ mod tests {
             kept_bundle_digest: None,
             off: false,
             automatic_invocation_off: false,
+            off_copies: Vec::new(),
         }
     }
 
@@ -1365,7 +1346,12 @@ mod tests {
                 None,
                 UsageVerdict::HeldBack(HeldBack::ProjectScope),
             ),
-            ("new", new, None, UsageVerdict::HeldBack(HeldBack::New)),
+            (
+                "added after the last session",
+                new,
+                None,
+                UsageVerdict::HeldBack(HeldBack::NotOffered),
+            ),
             (
                 "unsupported harness only",
                 unsupported_only,
@@ -1387,11 +1373,12 @@ mod tests {
             );
         }
 
-        let mut few = reporting();
-        few[0].sessions = MIN_SESSIONS_FOR_VERDICT - 1;
+        let mut one = reporting();
+        one[0].sessions = 1;
         assert_eq!(
-            classify(&resource("few", "Few"), &few, None, &request()),
-            UsageVerdict::HeldBack(HeldBack::TooFewSessions)
+            classify(&resource("one", "One"), &one, None, &request()),
+            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
+            "one session without a load is unused"
         );
     }
 
@@ -1430,7 +1417,7 @@ mod tests {
             classify(&skill, harnesses, None, &request())
         };
         let never_used = UsageVerdict::Candidate(DeletionCandidate::NeverUsed);
-        let too_few = UsageVerdict::HeldBack(HeldBack::TooFewSessions);
+        let not_offered = UsageVerdict::HeldBack(HeldBack::NotOffered);
 
         assert_eq!(
             verdict(&harnesses, Some(140), Some(yesterday), ResourceKind::Skill),
@@ -1438,22 +1425,18 @@ mod tests {
             "a file Kitling moved yesterday was still offered in 140 sessions"
         );
         assert_eq!(
-            verdict(
-                &harnesses,
-                Some(MIN_SESSIONS_FOR_VERDICT - 1),
-                Some(OLD),
-                ResourceKind::Skill
-            ),
-            too_few
+            verdict(&harnesses, Some(1), Some(OLD), ResourceKind::Skill),
+            never_used,
+            "one listing session without a load is unused"
         );
         assert_eq!(
             verdict(&harnesses, None, Some(OLD), ResourceKind::Skill),
-            too_few,
+            not_offered,
             "a Skill no list named was never offered, so nothing is known"
         );
         assert_eq!(
             verdict(&harnesses, None, Some(yesterday), ResourceKind::Skill),
-            UsageVerdict::HeldBack(HeldBack::New),
+            not_offered,
             "first seen inside the period with no session evidence yet"
         );
         assert_eq!(
@@ -1484,17 +1467,13 @@ mod tests {
             classify(&skill, &reporting(), None, &request())
         };
         assert_eq!(
-            verdict(Some(MIN_SESSIONS_FOR_VERDICT), NOW - 20 * MILLIS_PER_DAY),
-            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
-            "first seen inside the period, but in enough sessions since"
-        );
-        assert_eq!(
             verdict(Some(3), NOW - 20 * MILLIS_PER_DAY),
-            UsageVerdict::HeldBack(HeldBack::TooFewSessions)
+            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
+            "first seen inside the period, and in sessions since"
         );
         assert_eq!(
             verdict(Some(0), yesterday),
-            UsageVerdict::HeldBack(HeldBack::New)
+            UsageVerdict::HeldBack(HeldBack::NotOffered)
         );
         assert_eq!(
             verdict(Some(500), OLD),
@@ -1507,7 +1486,7 @@ mod tests {
             offered_sessions(&skill, &reporting()[0], &request()),
             OfferedSessions {
                 grade: OfferGrade::Inferred,
-                sessions: MIN_SESSIONS_FOR_VERDICT,
+                sessions: 10,
             }
         );
     }
@@ -1528,10 +1507,9 @@ mod tests {
                     None,
                     &request()
                 ),
-                UsageVerdict::HeldBack(HeldBack::TooFewSessions)
+                UsageVerdict::HeldBack(HeldBack::HistoryUnread)
             );
         }
-        // Every reporting harness it reaches must agree, not just one.
         let mut both = resource("both", "Both");
         both.deliveries
             .push(delivery(HarnessId::Codex, Scope::User));
@@ -1539,12 +1517,13 @@ mod tests {
         harnesses[1].coverage = ActivityCoverageStatus::Partial;
         assert_eq!(
             classify(&both, &harnesses, None, &request()),
-            UsageVerdict::HeldBack(HeldBack::TooFewSessions)
+            UsageVerdict::HeldBack(HeldBack::HistoryUnread),
+            "every reporting harness it reaches must agree, not just one"
         );
     }
 
     #[test]
-    fn new_uses_the_window_length_and_a_lifetime_grace_period() {
+    fn without_a_first_seen_count_only_arrival_before_the_window_counts_sessions() {
         let mut recent = resource("recent", "Recent");
         recent.created_at_ms = Some(NOW - 20 * MILLIS_PER_DAY);
         let days7 = UsageOverviewRequest::new(ActivityWindow::Days7, NOW);
@@ -1554,17 +1533,18 @@ mod tests {
         );
         assert_eq!(
             classify(&recent, &reporting(), None, &request()),
-            UsageVerdict::HeldBack(HeldBack::New)
+            UsageVerdict::HeldBack(HeldBack::NotOffered)
         );
         let lifetime = UsageOverviewRequest::new(ActivityWindow::Lifetime, NOW);
         assert_eq!(
             classify(&recent, &reporting(), None, &lifetime),
-            UsageVerdict::HeldBack(HeldBack::New)
+            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
+            "the lifetime view has no start to arrive after"
         );
     }
 
     #[test]
-    fn new_is_measured_from_when_each_reporting_harness_first_had_the_resource() {
+    fn arrival_is_measured_from_when_each_reporting_harness_first_had_the_resource() {
         let yesterday = NOW - MILLIS_PER_DAY;
         let since = |harness, since_ms| ResourceDelivery {
             harness,
@@ -1578,7 +1558,7 @@ mod tests {
             classify(&resource, &reporting(), None, &request())
         };
         let candidate = UsageVerdict::Candidate(DeletionCandidate::NeverUsed);
-        let new = UsageVerdict::HeldBack(HeldBack::New);
+        let not_offered = UsageVerdict::HeldBack(HeldBack::NotOffered);
 
         assert_eq!(
             case(yesterday, vec![since(HarnessId::ClaudeCode, Some(OLD))]),
@@ -1587,12 +1567,12 @@ mod tests {
         );
         assert_eq!(
             case(OLD, vec![since(HarnessId::ClaudeCode, Some(yesterday))]),
-            new,
+            not_offered,
             "made long ago, in Claude Code since yesterday"
         );
         assert_eq!(
             case(yesterday, vec![since(HarnessId::ClaudeCode, None)]),
-            new,
+            not_offered,
             "unknown delivery time falls back to the Resource's creation"
         );
         assert_eq!(
@@ -1603,8 +1583,8 @@ mod tests {
                     since(HarnessId::Codex, Some(yesterday)),
                 ]
             ),
-            new,
-            "every reporting harness must have had it for the whole window"
+            candidate,
+            "one reporting harness that offered it is enough"
         );
         assert_eq!(
             case(
@@ -1616,50 +1596,6 @@ mod tests {
             ),
             candidate,
             "a harness without usage support says nothing either way"
-        );
-    }
-
-    /// Ten sessions that all fall in the last ten days say nothing about the twenty days before
-    /// them: a harness whose recorded history starts inside the window cannot call a Resource
-    /// unused for that window.
-    #[test]
-    fn a_harness_whose_history_starts_inside_the_window_cannot_say_unused() {
-        let mut harnesses = reporting();
-        harnesses[0].first_session_at_ms = Some(NOW - 10 * MILLIS_PER_DAY);
-        let verdict = |harnesses: &[HarnessEvidence], window| {
-            classify(
-                &resource("short", "Short"),
-                harnesses,
-                None,
-                &UsageOverviewRequest::new(window, NOW),
-            )
-        };
-        assert_eq!(
-            verdict(&harnesses, ActivityWindow::Days30),
-            UsageVerdict::HeldBack(HeldBack::ShortHistory)
-        );
-        assert_eq!(
-            verdict(&harnesses, ActivityWindow::Days7),
-            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
-            "the history covers the 7-day window"
-        );
-        assert_eq!(
-            verdict(&harnesses, ActivityWindow::Lifetime),
-            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
-            "the lifetime view covers whatever history there is"
-        );
-
-        harnesses[0].first_session_at_ms = None;
-        assert_eq!(
-            verdict(&harnesses, ActivityWindow::Days7),
-            UsageVerdict::HeldBack(HeldBack::ShortHistory),
-            "no recorded session is no history"
-        );
-        // Too few sessions is the more useful reason when both apply.
-        harnesses[0].sessions = MIN_SESSIONS_FOR_VERDICT - 1;
-        assert_eq!(
-            verdict(&harnesses, ActivityWindow::Days30),
-            UsageVerdict::HeldBack(HeldBack::TooFewSessions)
         );
     }
 
@@ -1678,36 +1614,25 @@ mod tests {
         };
         let complete = ActivityCoverageStatus::Complete;
         let candidate = UsageVerdict::Candidate(DeletionCandidate::NeverUsed);
-        let too_few = UsageVerdict::HeldBack(HeldBack::TooFewSessions);
 
         assert_eq!(verdict(&both, 0, complete), candidate, "Codex idle");
-        assert_eq!(verdict(&both, 3, complete), too_few, "three sessions");
+        assert_eq!(verdict(&both, 3, complete), candidate, "three sessions");
         assert_eq!(
             verdict(&both, 0, ActivityCoverageStatus::Partial),
-            too_few,
+            UsageVerdict::HeldBack(HeldBack::HistoryUnread),
             "no sessions seen is not no sessions when the scan is incomplete"
         );
         assert_eq!(
             verdict(&codex_only, 0, complete),
-            too_few,
-            "no harness it reaches has a denominator"
-        );
-
-        // An idle harness whose history starts inside the window still cannot speak for it.
-        let mut harnesses = reporting();
-        harnesses[1].sessions = 0;
-        harnesses[1].first_session_at_ms = Some(NOW - MILLIS_PER_DAY);
-        assert_eq!(
-            classify(&both, &harnesses, None, &request()),
-            UsageVerdict::HeldBack(HeldBack::ShortHistory)
+            UsageVerdict::HeldBack(HeldBack::NotOffered),
+            "no harness it reaches offered it in a session"
         );
     }
 
-    /// The overview counts every verdict, so the page can tell "used" from "can't say".
     #[test]
     fn the_overview_counts_used_and_held_back_resources() {
         let mut harnesses = reporting();
-        harnesses[1].sessions = MIN_SESSIONS_FOR_VERDICT - 1;
+        harnesses[1].sessions = 0;
         let mut new = resource("new", "New");
         new.created_at_ms = Some(NOW - MILLIS_PER_DAY);
         let mut unknown = resource("cursor", "Cursor only");
@@ -1716,8 +1641,8 @@ mod tests {
         project.deliveries = vec![delivery(HarnessId::ClaudeCode, Scope::Project)];
         let mut kept = resource("kept", "Kept");
         kept.kept_bundle_digest = kept.precondition.bundle_digest().cloned();
-        let mut few = resource("codex", "Codex only");
-        few.deliveries = vec![delivery(HarnessId::Codex, Scope::User)];
+        let mut idle_codex = resource("codex", "Codex only");
+        idle_codex.deliveries = vec![delivery(HarnessId::Codex, Scope::User)];
         let overview = build_overview(
             &UsageEvidenceSet {
                 harnesses,
@@ -1729,7 +1654,7 @@ mod tests {
                     unknown,
                     project,
                     kept,
-                    few,
+                    idle_codex,
                 ],
                 ..UsageEvidenceSet::default()
             },
@@ -1740,10 +1665,9 @@ mod tests {
         assert_eq!(
             overview.held_back,
             HeldBackCounts {
-                new: 1,
                 unknown: 1,
-                too_few_sessions: 1,
-                short_history: 0,
+                not_offered: 2,
+                history_unread: 0,
                 project_scope: 1,
                 kept: 1,
                 off: 0,
@@ -1753,9 +1677,6 @@ mod tests {
         assert_eq!(overview.held_back.total(), 5);
     }
 
-    /// What the person set aside and loads nothing is never listed: one turned off with no copy
-    /// left, one with automatic invocation off. One turned off whose own copy stays in a harness still
-    /// loads there and stays listed. What loads splits into picked up and not picked up.
     #[test]
     fn set_aside_resources_leave_the_list_and_the_load_splits_by_use() {
         let off = {
@@ -1781,6 +1702,28 @@ mod tests {
             resource.footprints = vec![footprint(HarnessId::ClaudeCode, 30, 900)];
             resource
         };
+        let codex_used = {
+            let mut resource = resource("codex-used", "Codex used");
+            resource
+                .deliveries
+                .push(delivery(HarnessId::Codex, Scope::User));
+            resource.footprints = vec![
+                footprint(HarnessId::ClaudeCode, 20, 900),
+                footprint(HarnessId::Codex, 20, 900),
+            ];
+            resource.loads = vec![HarnessLoads {
+                harness: HarnessId::Codex,
+                loads: 1,
+                last_at_ms: NOW - 5,
+            }];
+            resource
+        };
+        let kept = {
+            let mut resource = resource("kept", "Kept");
+            resource.kept_bundle_digest = resource.precondition.bundle_digest().cloned();
+            resource.footprints = vec![footprint(HarnessId::ClaudeCode, 10, 900)];
+            resource
+        };
         let overview = build_overview(
             &UsageEvidenceSet {
                 harnesses: reporting(),
@@ -1790,6 +1733,8 @@ mod tests {
                     manual,
                     used,
                     resource("never", "Never"),
+                    codex_used,
+                    kept,
                 ],
                 ..UsageEvidenceSet::default()
             },
@@ -1800,7 +1745,7 @@ mod tests {
             .iter()
             .map(|row| row.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(listed, ["Own copy", "Never", "Used"]);
+        assert_eq!(listed, ["Own copy", "Never", "Used", "Codex used", "Kept"]);
         assert_eq!(
             (
                 overview.held_back.off,
@@ -1808,15 +1753,29 @@ mod tests {
             ),
             (2, 1)
         );
-        // The own copy loads but is neither picked up nor not: the person turned it off.
-        let claude = &overview.harnesses[0];
+        let split = |harness: HarnessId| {
+            overview
+                .harnesses
+                .iter()
+                .find(|context| context.harness == harness)
+                .map(|context| {
+                    (
+                        context.idle_tokens,
+                        context.picked_up_tokens,
+                        context.not_picked_up_tokens,
+                    )
+                })
+        };
         assert_eq!(
-            (
-                claude.idle_tokens,
-                claude.picked_up_tokens,
-                claude.not_picked_up_tokens
-            ),
-            (150, 30, 50)
+            split(HarnessId::ClaudeCode),
+            Some((180, 30, 150)),
+            "the own copy loads though turned off, the kept one loads, and one used only in \
+             Codex wasn't in Claude Code"
+        );
+        assert_eq!(
+            split(HarnessId::Codex),
+            Some((20, 20, 0)),
+            "each harness splits by its own loads, whatever the verdict"
         );
     }
 
@@ -1846,11 +1805,11 @@ mod tests {
                     harness: HarnessId::ClaudeCode,
                     report: HarnessReport::Reported {
                         loads: 0,
-                        sessions: MIN_SESSIONS_FOR_VERDICT,
+                        sessions: 10,
                         coverage: ActivityCoverageStatus::Complete,
                         offered: OfferedSessions {
                             grade: OfferGrade::Inferred,
-                            sessions: MIN_SESSIONS_FOR_VERDICT,
+                            sessions: 10,
                         },
                     },
                 },
@@ -1893,7 +1852,6 @@ mod tests {
                 .all(|row| row.verdict == UsageVerdict::Candidate(DeletionCandidate::NeverUsed))
         );
 
-        // A same-named Resource of another kind is not a copy.
         let mut agent = loaded(resource("b-agent", "Review"), 1, NOW - 10);
         agent.kind = ResourceKind::Agent;
         let overview = build_overview(
@@ -1906,7 +1864,8 @@ mod tests {
         );
         assert_eq!(
             overview.candidates[0].verdict,
-            UsageVerdict::Candidate(DeletionCandidate::NeverUsed)
+            UsageVerdict::Candidate(DeletionCandidate::NeverUsed),
+            "a same-named Resource of another kind is not a copy"
         );
     }
 
@@ -1937,11 +1896,13 @@ mod tests {
         assert_eq!(overview.candidate_count, MAX_CANDIDATES + 6);
         assert_eq!(overview.candidates.len(), MAX_CANDIDATES);
         assert_eq!(overview.candidates[0].resource_id.as_str(), "unused-large");
-        // Equal costs and names fall back to id order.
-        assert_eq!(overview.candidates[1].resource_id.as_str(), "unused-000");
+        assert_eq!(
+            overview.candidates[1].resource_id.as_str(),
+            "unused-000",
+            "equal costs and names fall back to id order"
+        );
         assert_eq!(overview.candidates[2].resource_id.as_str(), "unused-001");
 
-        // The listed rows hold candidates and used rows alike, by idle cost, and count every one.
         assert_eq!(overview.listed.len(), MAX_LISTED);
         assert_eq!(overview.listed[0].resource_id.as_str(), "unused-large");
         assert_eq!(
@@ -1975,6 +1936,12 @@ mod tests {
             },
             &request(),
         );
+        let the_skill_offered_and_never_used = 50;
+        let only_the_skills_listing_not_the_instruction = ListingBudget {
+            used_chars: 200,
+            limit_chars: 1_000,
+        };
+        let cursor_cannot_report_so_its_skill_is_not_judged = 0;
         assert_eq!(
             overview.harnesses,
             [
@@ -1982,20 +1949,15 @@ mod tests {
                     harness: HarnessId::ClaudeCode,
                     support: UsageSupport::Supported,
                     coverage: ActivityCoverageStatus::Complete,
-                    sessions: Some(MIN_SESSIONS_FOR_VERDICT),
+                    sessions: Some(10),
                     idle_tokens: 350,
                     instruction_tokens: 300,
                     skill_tokens: 50,
                     agent_tokens: 0,
                     picked_up_tokens: 0,
-                    // The Skill was never used in enough sessions.
-                    not_picked_up_tokens: 50,
+                    not_picked_up_tokens: the_skill_offered_and_never_used,
                     idle_tokens_at_window_start: None,
-                    // Only the Skill's listing counts toward the budget, not the Instruction.
-                    listing_budget: Some(ListingBudget {
-                        used_chars: 200,
-                        limit_chars: 1_000,
-                    }),
+                    listing_budget: Some(only_the_skills_listing_not_the_instruction),
                     records_offered_skills: false,
                 },
                 HarnessContext {
@@ -2023,8 +1985,7 @@ mod tests {
                     skill_tokens: 70,
                     agent_tokens: 0,
                     picked_up_tokens: 0,
-                    // Cursor can't report, so Kitling can't judge its Skill.
-                    not_picked_up_tokens: 0,
+                    not_picked_up_tokens: cursor_cannot_report_so_its_skill_is_not_judged,
                     idle_tokens_at_window_start: None,
                     listing_budget: None,
                     records_offered_skills: false,
@@ -2063,16 +2024,17 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        // Never used, but an Instruction applies every session: it is still listed here.
-        assert_eq!(ids(&overview.instructions), ["agents-md", "claude-md"]);
+        assert_eq!(
+            ids(&overview.instructions),
+            ["agents-md", "claude-md"],
+            "never used, but an Instruction applies every session: it is still listed here"
+        );
         assert_eq!(
             ids(&overview.listed),
             ["agents-md", "claude-md", "agent", "skill"]
         );
     }
 
-    /// A Skill whose listing size is unknown is still listed, so a used one never drops off the
-    /// page; an Instruction is listed only once it can go.
     #[test]
     fn every_skill_agent_and_command_is_listed_whatever_its_size() {
         let mut unknown = loaded(resource("unknown", "Unknown"), 2, NOW - 1);
@@ -2098,11 +2060,8 @@ mod tests {
         assert_eq!(overview.listed_counts.used, 1);
     }
 
-    /// A Resource held back by one harness is still likely unused when another, with complete
-    /// history, offered it in enough sessions without a load; one with no such harness is too
-    /// early to tell, and a kept one is the person's choice, never likely unused.
     #[test]
-    fn likely_unused_needs_one_complete_harness_with_enough_sessions() {
+    fn likely_unused_needs_one_complete_harness_that_offered_it() {
         let mut harnesses = reporting();
         harnesses[1].coverage = ActivityCoverageStatus::Partial;
         let both = |id: &str| {
@@ -2133,13 +2092,13 @@ mod tests {
         };
         assert_eq!(
             row("likely").verdict,
-            UsageVerdict::HeldBack(HeldBack::TooFewSessions),
+            UsageVerdict::HeldBack(HeldBack::HistoryUnread),
             "Codex's gaps hold the verdict back"
         );
         assert!(likely_unused(row("likely")));
         assert_eq!(
             strongest_unused_evidence(row("likely")),
-            Some((HarnessId::ClaudeCode, MIN_SESSIONS_FOR_VERDICT))
+            Some((HarnessId::ClaudeCode, 10))
         );
         assert!(
             !likely_unused(row("Codex only")),
@@ -2154,7 +2113,7 @@ mod tests {
                 not_used: 0,
                 likely_unused: 1,
                 not_judged: HeldBackCounts {
-                    too_few_sessions: 1,
+                    history_unread: 1,
                     kept: 1,
                     ..HeldBackCounts::default()
                 },
@@ -2165,9 +2124,7 @@ mod tests {
 
     #[test]
     fn used_often_reads_loads_against_sessions() {
-        // Claude Code saw ten sessions: one load is one in ten.
-        let often = loaded(resource("often", "Often"), 1, NOW - 1);
-        // Codex saw forty: three loads is fewer than one in ten.
+        let one_load_in_claude_codes_ten_sessions = loaded(resource("often", "Often"), 1, NOW - 1);
         let mut sometimes = resource("sometimes", "Sometimes");
         sometimes.deliveries = vec![delivery(HarnessId::Codex, Scope::User)];
         sometimes.loads = vec![HarnessLoads {
@@ -2175,10 +2132,15 @@ mod tests {
             loads: 3,
             last_at_ms: NOW - 1,
         }];
+        let three_loads_in_codexs_forty_sessions = sometimes;
         let overview = build_overview(
             &UsageEvidenceSet {
                 harnesses: reporting(),
-                resources: vec![often, sometimes, resource("idle", "Idle")],
+                resources: vec![
+                    one_load_in_claude_codes_ten_sessions,
+                    three_loads_in_codexs_forty_sessions,
+                    resource("idle", "Idle"),
+                ],
                 ..UsageEvidenceSet::default()
             },
             &request(),
@@ -2222,10 +2184,6 @@ mod tests {
         assert_eq!(row.instruction_lines, Some(264));
     }
 
-    /// A harness Kitling supports but has never read a session from (`OpenCode` not installed, so
-    /// its database is missing) has nothing to report: it neither holds a Resource back nor
-    /// counts as reporting. One that has reported before and cannot be read now still holds it
-    /// back, since its sessions may hold loads.
     #[test]
     fn a_harness_with_no_history_and_no_source_does_not_hold_a_resource_back() {
         let missing = HarnessEvidence {
@@ -2266,7 +2224,7 @@ mod tests {
         harnesses[last].first_session_at_ms = Some(0);
         assert_eq!(
             classify(&both, &harnesses, None, &request()),
-            UsageVerdict::HeldBack(HeldBack::TooFewSessions)
+            UsageVerdict::HeldBack(HeldBack::HistoryUnread)
         );
     }
 
@@ -2324,7 +2282,8 @@ mod tests {
 
     #[test]
     fn the_window_start_baseline_comes_from_a_snapshot_near_it() {
-        // NOW is day 200, so 7 days starts on day 193 and 30 days on day 170.
+        let now_day = 200;
+        let (seven_day_start, thirty_day_start) = (now_day - 7, now_day - 30);
         let evidence = |baselines| UsageEvidenceSet {
             harnesses: reporting(),
             resources: vec![resource("skill", "Skill")],
@@ -2336,9 +2295,9 @@ mod tests {
         };
         let history = evidence(vec![
             snapshot(HarnessId::ClaudeCode, 120, 900),
-            snapshot(HarnessId::ClaudeCode, 171, 180),
-            snapshot(HarnessId::ClaudeCode, 193, 40),
-            snapshot(HarnessId::Codex, 193, 10),
+            snapshot(HarnessId::ClaudeCode, thirty_day_start + 1, 180),
+            snapshot(HarnessId::ClaudeCode, seven_day_start, 40),
+            snapshot(HarnessId::Codex, seven_day_start, 10),
         ]);
         assert_eq!(at_start(&history, ActivityWindow::Days7), Some(40));
         assert_eq!(
@@ -2353,11 +2312,13 @@ mod tests {
         );
         assert_eq!(at_start(&history, ActivityWindow::Lifetime), Some(900));
 
-        // History that begins after the window started has no baseline: never a fake 0.
         let recent = evidence(vec![snapshot(HarnessId::ClaudeCode, 199, 50)]);
-        assert_eq!(at_start(&recent, ActivityWindow::Days7), None);
+        assert_eq!(
+            at_start(&recent, ActivityWindow::Days7),
+            None,
+            "history that begins after the window started has no baseline: never a fake 0"
+        );
         assert_eq!(at_start(&evidence(Vec::new()), ActivityWindow::Days7), None);
-        // A snapshot is per harness.
         assert_eq!(
             build_overview(&history, &request()).harnesses[1].idle_tokens_at_window_start,
             None,

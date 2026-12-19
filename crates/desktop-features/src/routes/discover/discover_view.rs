@@ -1,29 +1,7 @@
-//! The Discover page (design spec S7). Its toolbar carries the title and the search field; on a
-//! page inside it (a skill, a collection, a marketplace) the crumbs back instead. The page opens
-//! with the Kitling picks in category tabs, captioned as reviewed, then Popular, captioned as not:
-//! every grid uses the same card (a tile, the name and who made it, two lines of description,
-//! then its number and one action). A single skill's action is Install, in one click; a card that
-//! stands for several (a collection, a marketplace) shows a chevron and opens its own page, where
-//! Install all lives.
+//! The Discover page: the Kitling picks in category tabs, then Popular, and the pages inside it.
 //!
-//! States: skeleton cards until the catalog is first read; "Offline", or "Couldn't refresh
-//! picks" with Try again, in a band under the toolbar with the picks kept; "Nothing here yet"
-//! for an empty category. The page observes [`DiscoverPicks`] and reports choices as
-//! [`DiscoverViewEvent`]s.
-//!
-//! Scoped to a marketplace (Add from Git found one, or its card was opened), the page shows its
-//! plugins as a list, [`MAX_CARDS`] at a time: the repository heads the page, the catalog's own
-//! name is one muted line with its flags, a plugin from a source Kitling does not fetch says
-//! which harness it needs, and Install installs it the same way. Flag and Not imported reasons
-//! are tooltips and also each control's accessible description, and each is a Tab stop, so the
-//! keyboard and `VoiceOver` reach them. Focus follows the page: to the first plugin when a
-//! marketplace opens, to the picks when it closes (a crumb, or Escape with no detail open).
-//!
-//! A skill's or plugin's page has two columns: its name, description, and instructions; and a
-//! side panel with Install, where it goes, whether Kitling reviewed it, and its facts.
-//!
-//! Search (design spec S7b) is drawn by `discover_search_view`: the field in the toolbar searches
-//! locally, and the results replace the lists.
+//! It observes [`DiscoverPicks`] and reports choices as [`DiscoverViewEvent`]s. Search results
+//! are drawn by `discover_search_view`.
 
 use super::discover_layout::{DetailPage, RowParts, TileSize, Trust};
 use super::discover_picks::{
@@ -256,8 +234,6 @@ impl DiscoverView {
             window,
             |this: &mut Self, search: &Entity<InputState>, event, window, cx| match event {
                 InputEvent::Change => {
-                    // The picks take the words once typing pauses, so a burst of keys is ranked
-                    // for its first and last words only.
                     this.query_pending = true;
                     let search = search.clone();
                     this.query_debounce.schedule_input(cx, move |this, cx| {
@@ -268,32 +244,26 @@ impl DiscoverView {
                         this.applied_query = this.picks.read(cx).query().to_owned();
                     });
                 }
-                // The results follow the words as they are typed; Enter moves to the first.
                 InputEvent::PressEnter { .. } => this.focus_result(0, window, cx),
                 _ => {}
             },
         );
         let observe = cx.observe_in(&picks, window, |this: &mut Self, picks, window, cx| {
             this.show_instructions(cx);
-            // A detail opened from history asks too, not only one opened from a card.
             this.read_selected_instructions(cx);
-            // The query changed elsewhere (Escape, history, a search opened from elsewhere): it
-            // replaces words still waiting for the debounce.
-            if picks.read(cx).query() != this.applied_query {
+            let query_changed_elsewhere = picks.read(cx).query() != this.applied_query;
+            if query_changed_elsewhere {
                 this.applied_query = picks.read(cx).query().to_owned();
                 this.query_debounce.cancel();
                 this.query_pending = false;
             }
-            // While typed words wait for the debounce, the field is ahead of the picks and keeps
-            // them.
-            let pending = this.query_pending;
-            // The page no longer shows a search (history returned to the lists, or a marketplace
-            // or bundle opened): the field no longer holds one.
-            if !pending && !picks.read(cx).searching() && !this.search.read(cx).value().is_empty() {
+            let field_ahead_of_picks = this.query_pending;
+            let search_left =
+                !picks.read(cx).searching() && !this.search.read(cx).value().is_empty();
+            if !field_ahead_of_picks && search_left {
                 this.search
                     .update(cx, |field, cx| field.set_value("", window, cx));
             }
-            // A search opened from elsewhere shows its words in the field.
             let query = picks.read(cx).query().to_owned();
             let typed = this
                 .search
@@ -302,13 +272,14 @@ impl DiscoverView {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            if !pending && picks.read(cx).searching() && typed != query {
+            let search_opened_elsewhere = picks.read(cx).searching() && typed != query;
+            if !field_ahead_of_picks && search_opened_elsewhere {
                 this.search
                     .update(cx, |field, cx| field.set_value(query, window, cx));
             }
-            // The open detail closed by itself (a new query, a refresh that removed its pick):
-            // if focus was in it, it goes back to the list on the next render.
-            if this.opened_from.is_some() && !picks.read(cx).detail_shown() {
+            let detail_closed_by_itself =
+                this.opened_from.is_some() && !picks.read(cx).detail_shown();
+            if detail_closed_by_itself {
                 this.rescue_focus |= this.focus_in_detail(window);
                 if !this.rescue_focus {
                     this.opened_from = None;
@@ -620,8 +591,7 @@ impl DiscoverView {
         window.defer(cx, move |window, cx| handle.focus(window, cx));
     }
 
-    /// The title of a page inside Discover (a skill, plugin, or repository), its level 1
-    /// heading: the toolbar shows crumbs there instead of "Discover".
+    /// The toolbar shows crumbs inside Discover, so the page carries its own level 1 heading.
     pub(super) fn heading(text: impl Into<SharedString>) -> AnyElement {
         heading("discover-title", text, 1)
             .text_xl()
@@ -1244,8 +1214,6 @@ impl DiscoverView {
                     .into_any_element()
             }
             PicksRefresh::Failed => {
-                // Before any catalog was read there is nothing kept to refresh: the picks
-                // couldn't load at all.
                 let message = if self.picks.read(cx).loaded() {
                     COULDNT_REFRESH
                 } else {
@@ -1625,15 +1593,7 @@ impl DiscoverView {
         cx: &mut Context<Self>,
     ) -> Rc<Vec<DiscoverResult>> {
         let mut results = self.results(cx);
-        // A result whose detail is open left the results (the Library installed it): the
-        // detail closes and focus goes back to the list. Results still being ranked are not
-        // yet the ones the detail belongs to.
-        if let Some(key) = self.picks.read(cx).selected_key().map(str::to_owned)
-            && listing
-            && self.ranking.is_none()
-            && self.picks.read(cx).selected().is_none()
-            && !results.iter().any(|result| result.key == key)
-        {
+        if listing && self.open_result_left_results(&results, cx) {
             self.rescue_focus |= self.focus_in_detail(window);
             self.picks.update(cx, DiscoverPicks::close_detail);
             results = self.results(cx);
@@ -1676,6 +1636,17 @@ impl DiscoverView {
         self.apply_focus(target, &shown, window, cx);
         results
     }
+
+    /// The Library installed the result whose detail is open. Results still being ranked are
+    /// not yet the ones the detail belongs to.
+    fn open_result_left_results(&self, results: &[DiscoverResult], cx: &App) -> bool {
+        let picks = self.picks.read(cx);
+        self.ranking.is_none()
+            && picks.selected().is_none()
+            && picks
+                .selected_key()
+                .is_some_and(|key| !results.iter().any(|result| result.key == key))
+    }
 }
 
 impl Render for DiscoverView {
@@ -1707,14 +1678,14 @@ impl Render for DiscoverView {
             (None, None) => None,
         };
         let content = self.page_content(selected, selected_result, &results, cx);
-        // The detail's Install turned into "Added" while it had focus: the page takes it.
-        if detail_open && !self.install_drawn.get() && self.install_focus.is_focused(window) {
+        let install_turned_added_with_focus =
+            detail_open && !self.install_drawn.get() && self.install_focus.is_focused(window);
+        if install_turned_added_with_focus {
             Self::focus_after_draw(self.page_focus.clone(), window, cx);
         }
         let trail = self.trail(detail_name, cx);
         let inside = trail.is_some();
-        // An empty search fills the page with its message.
-        let centered = searching
+        let empty_search = searching
             && !detail_open
             && results.is_empty()
             && !self.ranking()
@@ -1756,8 +1727,7 @@ impl Render for DiscoverView {
                     .child(
                         v_flex()
                             .id("discover-body")
-                            // A scroll area: a page's last control cut by its bottom edge
-                            // scrolls into view.
+                            // Lets a control cut by the bottom edge scroll into view on focus.
                             .test_support()
                             .role(Role::ScrollView)
                             .flex_1()
@@ -1766,7 +1736,7 @@ impl Render for DiscoverView {
                             .track_scroll(&self.scroll)
                             .p_6()
                             .gap_6()
-                            .when(centered, Styled::justify_center)
+                            .when(empty_search, Styled::justify_center)
                             .children(content),
                     )
                     .vertical_scrollbar(&self.scroll),

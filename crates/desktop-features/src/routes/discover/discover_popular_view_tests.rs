@@ -122,7 +122,6 @@ fn picks_and_popular_share_one_page(cx: &mut TestAppContext) {
         label_of(cx, "discover-sort").as_deref(),
         Some("Sort: Most installs")
     );
-    // The caveat is a caption under Popular, not the rest of its line.
     let (heading, caveat) = cx.update(|window, _| {
         (
             desktop_ui::rendered_node(window, POPULAR).bounds(),
@@ -132,7 +131,7 @@ fn picks_and_popular_share_one_page(cx: &mut TestAppContext) {
     assert_eq!(caveat.label(), Some(NOT_REVIEWED_BY_KITLING));
     assert!(
         caveat.bounds().top() >= heading.bottom(),
-        "{heading:?} {:?}",
+        "the caveat is a caption under Popular: {heading:?} {:?}",
         caveat.bounds()
     );
 }
@@ -237,10 +236,8 @@ fn clicking_install_does_not_also_open_the_card(cx: &mut TestAppContext) {
     );
 }
 
-/// Opening a card with the pointer draws no focus ring on the page it opens, and Escape still
-/// closes it. From the keyboard, focus lands on its action.
 #[gpui::test]
-fn a_pointer_open_draws_no_focus_ring(cx: &mut TestAppContext) {
+fn a_pointer_open_draws_no_focus_ring_but_a_keyboard_open_does(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
         picks.receive_directory(directory(), cx);
@@ -333,7 +330,6 @@ fn a_skills_detail_reads_its_instructions_once(cx: &mut TestAppContext) {
     assert_eq!(reads(&events), 2, "read already: not fetched again");
 }
 
-/// A marketplace's card opens its plugins, never a detail, so it has no instructions to read.
 #[gpui::test]
 fn a_marketplace_detail_has_no_instructions(cx: &mut TestAppContext) {
     let (view, picks, _, events, cx) = view(cx, |picks, cx| {
@@ -422,7 +418,6 @@ fn a_bundle_opens_its_skills(cx: &mut TestAppContext) {
         "{:?}",
         events.borrow()
     );
-    // A skill's detail shows inside the bundle, and leaves it open when it closes.
     picks.update(cx, |picks, cx| {
         picks.open_detail("repository-acme/kit/skills/big".to_owned(), cx);
     });
@@ -440,7 +435,6 @@ fn back_from_a_bundle_skill_returns_to_the_bundle(cx: &mut TestAppContext) {
     });
     redraw(&view, cx);
     let lists = picks.read_with(cx, |picks, _| picks.location());
-    // Everything below is done with the pointer, as clicks on the cards do.
     let bundle = view.update(cx, |view, cx| {
         view.results(cx)
             .iter()
@@ -463,9 +457,8 @@ fn back_from_a_bundle_skill_returns_to_the_bundle(cx: &mut TestAppContext) {
     });
     redraw(&view, cx);
     assert!(present(cx, "discover-detail-facts"));
-    // The title bar's Back, twice: to the bundle, then to the lists. Each first frame must
-    // leave focus where it was: GPUI reports focus while it paints, so focus moved by a
-    // render in the middle of a frame is claimed by two nodes, which panics in debug builds.
+    // GPUI reports focus while it paints, so focus moved by a render mid-frame is claimed by
+    // two nodes, which panics in debug builds.
     for location in [in_bundle, lists.clone()] {
         // One update, so the restore and the frame that shows it aren't split by a flush.
         let moved_while_drawing = cx.update(|window, cx| {

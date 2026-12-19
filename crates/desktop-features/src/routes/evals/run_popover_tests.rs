@@ -210,8 +210,6 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
     );
 }
 
-/// A quick check of the failed cases runs those alone on the head; with no harness ticked,
-/// the run can't start and says why.
 #[test]
 fn the_popover_runs_only_the_cases_chosen_and_needs_a_harness() {
     let models = setup(&[
@@ -324,9 +322,6 @@ fn another_model_runs_once_and_says_so() {
     assert_eq!(start.models.model_for(HarnessId::ClaudeCode), Some("opus"));
 }
 
-/// The model and effort go as one: changing only the effort pins the model the picker shows
-/// too, so the harness doesn't fall back to its own model; going back to what the eval runs on
-/// is no run-only choice at all.
 #[test]
 fn changing_only_the_effort_pins_the_model_shown() {
     let models = setup(&[(HarnessId::ClaudeCode, "sonnet")]);

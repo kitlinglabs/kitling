@@ -100,6 +100,12 @@ impl HarnessConfiguration {
         self.is_enabled_for_detection(harness, detected)
     }
 
+    /// Whether the person turned `harness` on (Settings › Harnesses), wherever it is installed.
+    #[must_use]
+    pub fn is_turned_on(&self, harness: HarnessId) -> bool {
+        self.is_enabled_for_detection(harness, true)
+    }
+
     #[must_use]
     pub fn is_active(&self, harness: HarnessId, environment: &HarnessEnvironment) -> bool {
         let detected = environment.is_installed(harness);
@@ -184,8 +190,6 @@ mod tests {
         Ok(())
     }
 
-    /// Until someone chooses, a harness is on once it is found. A choice is remembered whether or
-    /// not the harness is there, and only a harness both chosen and found is active.
     #[test]
     fn a_harness_is_enabled_by_choice_and_active_once_detected() -> std::io::Result<()> {
         for (harness, other, folder_name, command) in [
@@ -197,9 +201,9 @@ mod tests {
                 "cursor-agent",
             ),
         ] {
-            // (confirmed, chosen, detected), then (enabled, active).
             for ((confirmed, chosen, detected), (enabled, active)) in [
-                ((false, vec![], true), (true, true)),
+                ((false, vec![], true), (false, false)),
+                ((false, vec![harness], true), (false, false)),
                 ((false, vec![], false), (false, false)),
                 ((true, vec![harness], true), (true, true)),
                 ((true, vec![harness], false), (true, false)),
@@ -263,9 +267,6 @@ mod tests {
         Ok(())
     }
 
-    /// Leftover dotfolders (such as `~/.cline/skills` created by a skill installer or
-    /// `~/.copilot/config.json` from a one-off run) must not mark a harness as installed; only
-    /// an executable, `.app` bundle, or editor extension does.
     #[test]
     fn strict_install_detection_ignores_bare_config_folders_and_detects_real_installs()
     -> std::io::Result<()> {
@@ -292,12 +293,9 @@ mod tests {
         assert!(!detected(HarnessId::Cline));
         assert!(!detected(HarnessId::Kiro));
         assert!(!detected(HarnessId::Copilot));
-
-        // .app bundle detects Kiro.
         fs::create_dir_all(home.path().join("Applications/Kiro.app"))?;
         assert!(detected(HarnessId::Kiro));
 
-        // VS Code extension detects Cline and Copilot.
         fs::create_dir_all(
             home.path()
                 .join(".vscode/extensions/saoudrizwan.claude-dev-3.0.0"),
@@ -306,10 +304,14 @@ mod tests {
             home.path()
                 .join(".cursor/extensions/github.copilot-chat-0.25.0"),
         )?;
-        assert!(detected(HarnessId::Cline));
-        assert!(detected(HarnessId::Copilot));
-
-        // Executable in ~/.opencode/bin detects OpenCode.
+        assert!(
+            detected(HarnessId::Cline),
+            "a VS Code extension detects Cline"
+        );
+        assert!(
+            detected(HarnessId::Copilot),
+            "an editor extension detects Copilot"
+        );
         assert!(!detected(HarnessId::OpenCode));
         create_executable(&home.path().join(".opencode/bin/opencode"))?;
         assert!(detected(HarnessId::OpenCode));

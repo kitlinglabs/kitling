@@ -313,12 +313,13 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
         .candidate;
     assert_eq!(candidate.item.status, DiscoveryStatus::Updated);
     assert_eq!(candidate.item.locations.len(), 3);
-    // The adopted baseline and the discovery fingerprint (legacy encoding) identify the
-    // same bytes under their own schemes.
-    assert!(domain::bundle_digest::bundle_digest_matches(
-        &first_snapshot.resources[0].sources[0].adopted_digest,
-        &candidate.item.files,
-    ));
+    assert!(
+        domain::bundle_digest::bundle_digest_matches(
+            &first_snapshot.resources[0].sources[0].adopted_digest,
+            &candidate.item.files,
+        ),
+        "the adopted baseline and the legacy discovery fingerprint identify the same bytes"
+    );
     assert!(domain::bundle_digest::bundle_digest_matches(
         &candidate.item.fingerprint,
         &candidate.item.files,
@@ -402,8 +403,11 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
         .find(|candidate| candidate.candidate.item.name == "baseline")
         .ok_or("native-edit candidate missing")?
         .candidate;
-    // The edited copy is still the tracked copy.
-    assert_eq!(candidate.item.status, DiscoveryStatus::Adopted);
+    assert_eq!(
+        candidate.item.status,
+        DiscoveryStatus::Adopted,
+        "the edited copy is still the tracked copy"
+    );
     assert_eq!(
         candidate.item.linked_resource_id.as_deref(),
         Some(adopted.id.as_str())
@@ -554,8 +558,7 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
     assert_eq!(initial.candidates.len(), 1);
     let candidate = &initial.candidates[0];
     let mut input = delivery::adopted_input(candidate)?;
-    // Persist the old positional identity scheme to cover existing Libraries, not only
-    // Libraries created after the stable source identity fix.
+    // Libraries from before stable source identities hold positional source ids.
     for (index, source) in input.sources.iter_mut().enumerate() {
         source.id = format!("{}-{index}", candidate.item.id);
     }
@@ -655,7 +658,6 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
         "same-name Harness copies must be eligible for automatic adoption"
     );
 
-    // Separate mutations reproduce copies arriving in different desktop adoption batches.
     for candidate in result.candidates {
         let CommandResult::Mutation {
             outcome:
@@ -678,12 +680,13 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
     assert_eq!(snapshot.resources.len(), 1);
     let resource = &snapshot.resources[0];
     assert!(resource.sources.len() >= 2);
-    // The copy that joined by name with other bytes stays the user's: in sync, with the
-    // Library version it joined as its baseline.
-    assert!(resource.sources.iter().all(|source| {
-        source.status == domain::resource::SourceStatus::InSync
-            && source.adopted_digest == resource.bundle_digest.as_str()
-    }));
+    assert!(
+        resource.sources.iter().all(|source| {
+            source.status == domain::resource::SourceStatus::InSync
+                && source.adopted_digest == resource.bundle_digest.as_str()
+        }),
+        "a copy joined by name stays in sync with the version it joined as its baseline"
+    );
     drop(coordinator);
     let reopened = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
@@ -861,8 +864,6 @@ fn source_inventory_localizes_cursor_changes_and_retains_unaffected_harnesses()
     Ok(())
 }
 
-/// The watcher reports the layout folder that changed (`~/.cursor/skills`) or a path inside it,
-/// never the harness's top-level folder: either localises the scan to the harnesses reading it.
 #[test]
 fn source_inventory_localizes_layout_root_changes() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
@@ -967,8 +968,6 @@ fn warnings_logged(run: impl FnOnce()) -> Vec<String> {
         .map_or_default(|warnings| warnings.clone())
 }
 
-/// A dangling link in a harness folder is reported once, with its path, not on every scan, and
-/// never as an incomplete observation.
 #[cfg(unix)]
 #[test]
 fn two_scans_of_a_broken_link_log_one_warning() -> Result<(), Box<dyn Error>> {
@@ -1073,8 +1072,7 @@ fn source_inventory_full_fallback_handles_deletion_and_ambiguous_dirty_roots()
     Ok(())
 }
 
-/// macOS empties a Library kept under `/tmp`: every file goes, folders stay. A harness copy whose
-/// bytes still match restores the canonical bundle and its current revision silently.
+/// macOS empties a Library kept under `/tmp`: every file goes, folders stay.
 #[test]
 fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
 -> Result<(), Box<dyn Error>> {
@@ -1127,8 +1125,6 @@ fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
     Ok(())
 }
 
-/// A harness copy that differs from the manifest is never used to restore emptied Library files;
-/// it is the user's.
 #[test]
 fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harness_copy()
 -> Result<(), Box<dyn Error>> {
@@ -1170,8 +1166,7 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
     Ok(())
 }
 
-/// Deletes every file under a Resource's canonical and revision folders, keeping the folders, as
-/// macOS does to a Library kept under `/tmp`.
+/// Keeps the folders, as macOS does to a Library kept under `/tmp`.
 fn empty_library_files(library: &Path, resource_id: &str) -> Result<(), Box<dyn Error>> {
     for folder in ["resources", "revisions"] {
         let mut pending = vec![library.join(folder).join(resource_id)];

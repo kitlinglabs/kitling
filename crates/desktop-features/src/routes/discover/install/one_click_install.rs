@@ -1,20 +1,11 @@
-//! One-click install: a Discover plugin, pick or repository, Add from Git, and
-//! a team's plugins read the source, then install it to the default Targets (every active
-//! harness, the scope the preview was read for), bound to the previewed commit and digest.
+//! One-click install: reads a source, then installs it bound to the previewed commit and digest.
 //!
 //! Anything to decide is decided once, when adding: when members ask for permissions or a
-//! member's name is taken by a different Resource, one dialog asks (let the tools run without
-//! asking, off by default; Keep yours or Replace per name) before anything installs. Otherwise
-//! the install happens at once with the default choices (`engine::one_click::InstallChoices`).
-//! Either way every permission is answered, so nothing waits (scripts are delivered as they
-//! are). A name answered Replace replaces the person's own: the same Resource follows the source
-//! with the incoming files as its newest version, so no name clash is left to answer, and Undo
-//! replace puts their version back.
-//!
-//! How an install ended ([`InstallEnd`]) goes to whoever started it. In the Library and Discover
-//! one notification also says so; a refusal or a failed read says why, with Try again when
-//! another try can succeed. Setup shows it on the source's own row instead ([`Ended::inline`]),
-//! so nothing there points away from Setup.
+//! member's name is taken by a different Resource, one dialog asks before anything installs.
+//! Otherwise the install happens at once with the default choices
+//! (`engine::one_click::InstallChoices`). Either way every permission is answered, so nothing
+//! waits. Setup shows how an install ended on the source's own row ([`Ended::inline`]), so
+//! nothing there points away from Setup.
 
 use super::install_controller::InstallFlow;
 use super::install_controller::plain_refusal;
@@ -79,7 +70,7 @@ impl InstallEnd {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Replaced {
     pub(crate) resource_id: ResourceId,
-    /// Its name. Untrusted text.
+    /// Untrusted text.
     pub(crate) name: String,
     pub(crate) before: Option<RevisionId>,
     /// The version the install made, read inside it: Undo replace goes back only while this
@@ -631,13 +622,11 @@ impl InstallFlow {
                     .body_view(body)
                     .footer_view(footer)
                     .initial_focus(move |_, _| Some(focus.clone()))
-                    // Return adds, with the answers shown.
                     .on_ok(move |window, cx| {
                         let answers = shown.read(cx).answers().clone();
                         add(&answers, window, cx);
                         false
                     })
-                    // Escape cancels: nothing installs.
                     .on_cancel(move |window, cx| {
                         cancel(window, cx);
                         false
@@ -814,7 +803,6 @@ impl InstallFlow {
                         (ended.then)(this, &end, window, cx);
                         return;
                     }
-                    // The Library already has this source: nothing changed.
                     Ok(LibraryMutationUpdate::Error(error)) if error.already_added().is_some() => {
                         tracing::info!(%error, "the source is already added");
                         (ALREADY_ADDED.to_owned(), None)
@@ -870,6 +858,10 @@ impl InstallFlow {
             notification.id::<InstallNoticeId>(),
             cx,
         );
+        // Something new came into the Library; one it replaced was already there.
+        if replaced.is_empty() {
+            crate::shell::setup_toasts::show_not_delivered(window, cx);
+        }
     }
 
     pub(crate) fn with_undo_replace(

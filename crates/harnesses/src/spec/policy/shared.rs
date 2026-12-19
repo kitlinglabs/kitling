@@ -167,8 +167,7 @@ mod rendering_boundary_tests {
     use super::*;
     use domain::skill_frontmatter::split_skill_frontmatter;
 
-    /// Rendering keeps the lenient boundary it always had, so delivered bytes never change;
-    /// each expectation is the `sources` branch's output for the same input.
+    /// Rendering keeps its lenient frontmatter boundary so delivered bytes never change.
     #[test]
     fn rendering_reads_frontmatter_exactly_as_before() {
         let parsed = |header: &[&str], body: &str| {

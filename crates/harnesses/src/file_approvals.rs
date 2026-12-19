@@ -267,7 +267,6 @@ mod tests {
         Ok(())
     }
 
-    /// A script is delivered executable with nothing approved, and is never asked about.
     #[test]
     fn a_script_is_delivered_executable_and_never_waits() -> Result<()> {
         let (resource, bundle) =
@@ -379,8 +378,6 @@ mod tests {
         Ok(())
     }
 
-    /// A bundle holding a folder git would take for a repository is never delivered, even with
-    /// every file approved; the same bundle without that folder is.
     #[test]
     fn a_repository_shaped_folder_is_never_delivered() {
         let (resource, bundle) = fixture(ENTRYPOINT, b"#!/bin/sh\n");

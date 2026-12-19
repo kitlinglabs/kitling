@@ -1,7 +1,8 @@
-//! The read states every route that reads the Library goes through (docs/testing.md, "Routes that
-//! read data"), written once. A route's test module describes its nodes in a [`ListStates`] or an
-//! [`ItemStates`] and generates one test per transition from it, with the Library's reads faulted
-//! as a verify scenario faults them.
+//! The read states every Library-reading route goes through, written once.
+//!
+//! See docs/testing.md, "Routes that read data". A route's test module describes its nodes in a
+//! [`ListStates`] or an [`ItemStates`] and generates one test per transition from it, with the
+//! Library's reads faulted as a verify scenario faults them.
 
 use crate::presenters::TRY_AGAIN;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, REFRESH_FAILED};
@@ -14,6 +15,8 @@ use desktop_app::supervisor::{ApplicationSupervisor, SupervisorHandle};
 use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
 use engine::ids::LibraryId;
 use gpui::{Entity, Role, TestAppContext, VisualTestContext};
+
+const TWO_SECONDS_OF_100MS_STEPS: usize = 20;
 
 /// A window on the route, over a Library with something for it to show.
 pub(crate) type OpenRoute<'a> = (
@@ -47,11 +50,10 @@ impl ListStates {
         }
     }
 
-    /// Two seconds in which the list says nothing about a read being retried.
     pub(crate) fn retries_quietly(&self, cx: &mut VisualTestContext) {
         let mut errors = vec![self.load_error, self.refresh_failed, self.empty];
         errors.extend(self.alerts);
-        advance_quietly(&errors, 20, cx);
+        advance_quietly(&errors, TWO_SECONDS_OF_100MS_STEPS, cx);
     }
 
     pub(crate) fn a_first_load_failure_is_never_an_empty_state(&self, cx: &mut TestAppContext) {
@@ -160,14 +162,12 @@ impl ItemStates {
         }
     }
 
-    /// Two seconds in which the pane says nothing about a read being retried.
     pub(crate) fn retries_quietly(&self, cx: &mut VisualTestContext) {
         let mut errors = vec![self.load_error];
         errors.extend(self.alerts);
-        advance_quietly(&errors, 20, cx);
+        advance_quietly(&errors, TWO_SECONDS_OF_100MS_STEPS, cx);
     }
 
-    /// An item whose read fails says so in its pane, with a way to read it again.
     pub(crate) fn an_item_that_fails_to_open_offers_a_retry(&self, cx: &mut TestAppContext) {
         fault(&[self.fault(FaultAnswer::Fail)], cx);
         let (_library, shell, cx) = (self.open)(cx);

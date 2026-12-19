@@ -95,8 +95,6 @@ fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred(
     Ok(())
 }
 
-/// Newer observer rules key loads differently and read the history again, so what older rules
-/// recorded for that source is dropped rather than counted a second time.
 #[test]
 fn a_newer_observer_version_replaces_the_sources_events() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -248,14 +246,13 @@ fn clearing_activity_history_is_atomic_idempotent_and_retains_current_footprints
         Some(1)
     );
 
-    // A stale observer result cannot repopulate the cleared history, while a new observation
-    // at or after the baseline is accepted.
     assert_eq!(
         store.record_activity_events(
             &[activity_event(&resource.id, "stale", now - 1, None)],
             None,
         )?,
-        0
+        0,
+        "a stale observer result cannot repopulate the cleared history"
     );
     assert_eq!(
         store.record_activity_events(
@@ -845,7 +842,6 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
         Some(&installed.bundle_digest)
     );
     assert!(installed_evidence.created_at_ms.is_some_and(|at| at > 0));
-    // The installed artifacts are not on disk, so when the harness got them is unknown.
     assert_eq!(
         installed_evidence.deliveries,
         [
@@ -859,12 +855,13 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
                 scope: Scope::User,
                 since_ms: None,
             },
-        ]
+        ],
+        "artifacts not on disk leave unknown when the harness got them"
     );
-    // The earliest session ever recorded, not only those in the window.
     assert_eq!(
         evidence.first_sessions,
-        [(HarnessId::ClaudeCode, now - 50 * DAY_MS)]
+        [(HarnessId::ClaudeCode, now - 50 * DAY_MS)],
+        "the earliest session ever recorded, not only those in the window"
     );
     assert_eq!(
         installed_evidence.loads,
@@ -875,8 +872,11 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
         }]
     );
     assert_eq!(installed_evidence.last_loaded_at_ms, Some(now - DAY_MS));
-    // Both loads in the window fall in its newest eighth; the 60-day-old one is outside it.
-    assert_eq!(installed_evidence.load_buckets, [0, 0, 0, 0, 0, 0, 0, 2]);
+    assert_eq!(
+        installed_evidence.load_buckets,
+        [0, 0, 0, 0, 0, 0, 0, 2],
+        "both loads in the window fall in its newest eighth"
+    );
     assert!(find(&sourced)?.load_buckets.is_empty());
     let week = store.usage_evidence(ActivityWindow::Days7, now)?;
     let week_installed = week
@@ -884,8 +884,11 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
         .iter()
         .find(|evidence| evidence.resource_id == installed.id)
         .ok_or("Resource evidence missing")?;
-    // Five and six days into a seven-day window: its sixth and seventh eighths.
-    assert_eq!(week_installed.load_buckets, [0, 0, 0, 0, 0, 1, 1, 0]);
+    assert_eq!(
+        week_installed.load_buckets,
+        [0, 0, 0, 0, 0, 1, 1, 0],
+        "five and six days into a seven-day window are its sixth and seventh eighths"
+    );
     assert_eq!(
         installed_evidence.footprints,
         [HarnessFootprint {
@@ -986,7 +989,6 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
     ];
     let offers = [offer('a'), offer('b'), offer('c')];
     store.record_activity_batch(&[], &sessions, &offers, None, &[])?;
-    // A rescan records the same pairs again.
     store.record_activity_batch(&[], &sessions, &offers, None, &[])?;
     assert_eq!(
         since(&store)?,

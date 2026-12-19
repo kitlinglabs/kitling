@@ -92,8 +92,7 @@ impl OpenHandoff {
             Ok(())
         } else {
             drop(slot);
-            // Quit started while opening: release the Library and its watcher off the foreground
-            // before closing the background-done channel.
+            // Released off the foreground before the background-done channel closes.
             drop(opened);
             Err(SupervisorError::ShuttingDown)
         }
@@ -138,22 +137,19 @@ pub(super) struct LibraryRegistry {
     pub(super) harness_detection: HarnessDetectionCache,
     pub(super) harness_detector: HarnessDetector,
     pub(super) harness_detection_pass: Option<DetectionPass>,
-    /// Orders detections by when they started: each pass and each Library open takes the next
-    /// one, and an older detection never replaces a newer one in the cache.
+    /// Orders detections by start, so an older detection never replaces a newer one.
     pub(super) detection_tickets: u64,
     pub(super) automatic_source_checks: bool,
     pub(super) library_watcher: Arc<dyn LibraryWatcher>,
     pub(super) agent_hosts: Arc<HostDirectory>,
     pub(super) agent_socket_path: Option<PathBuf>,
     pub(super) agent_server: AgentServer,
-    /// Library folders being opened off the foreground, by canonical root: a Library's identity
-    /// is only known once its owner has created or read it. Each open is one shared task the
-    /// registry owns, so concurrent registrations of one folder await it instead of racing for
-    /// its owner lock, and a caller dropping its registration never abandons a half-open Library.
+    /// Keyed by canonical root: a Library's identity is only known once opened. Each open is one
+    /// shared task, so concurrent registrations never race for the owner lock and a dropped
+    /// registration never abandons a half-open Library.
     pub(super) opening: HashMap<PathBuf, OpeningEntry>,
-    /// Runtimes this process retired, by canonical root, so an open soon after waits for
-    /// in-process lane tasks, CLI sessions, or the runtime's own drop to release the owner lock,
-    /// while a lock held by another process fails fast.
+    /// Lets an open soon after retirement wait for this process to release the owner lock, while
+    /// a lock held by another process fails fast.
     pub(super) retiring_roots: HashMap<PathBuf, Retirement>,
     pub(super) harness_availability: Option<Entity<HarnessAvailability>>,
     pub(super) root_changes: Vec<engine::harness_catalog::TargetRootChange>,
@@ -198,8 +194,7 @@ pub(super) fn open_library(
     watcher: Arc<dyn LibraryWatcher>,
     release: OwnerRelease,
 ) -> Result<OpenedLibrary, SupervisorError> {
-    // One runtime owns a Library at a time; a second app instance or a CLI holding it is a
-    // clear error rather than two writers racing.
+    // A second app instance or CLI holding the Library is an error, never a second writer.
     let OwnedLibrary { location, owner } = acquire_owner(root, release, || {
         std::thread::sleep(OWNER_RETRY_INTERVAL);
     })?;
@@ -253,10 +248,8 @@ fn process_harness_host() -> HarnessHost {
 /// and how long after retirement a dropped runtime still counts as releasing it.
 const OWNER_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How long [`acquire_owner`] pauses between attempts while it waits for the lock.
 const OWNER_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 
-/// A runtime this process retired, and when.
 pub(super) struct Retirement {
     runtime: Weak<LibraryRuntime>,
     retired_at: std::time::Instant,
@@ -270,27 +263,23 @@ impl Retirement {
         }
     }
 
-    /// Whether the runtime may still hold the owner lock. Its last `Arc` drops before its fields
-    /// do, and the owner lock is its last field, so a dropped runtime counts as releasing it for
-    /// [`OWNER_RELEASE_WAIT`] after retirement.
+    /// The owner lock is the runtime's last field and drops after its last `Arc`, so a dropped
+    /// runtime still counts as releasing it for [`OWNER_RELEASE_WAIT`].
     fn may_hold_owner(&self) -> bool {
         self.runtime.strong_count() > 0 || self.retired_at.elapsed() < OWNER_RELEASE_WAIT
     }
 }
 
-/// Whether a held owner lock may be released by this process soon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OwnerRelease {
-    /// Nothing in this process is releasing the lock: a held lock belongs to someone else.
+    /// A held lock belongs to another process.
     Settled,
     /// A runtime this process retired may still be releasing the lock.
     Pending,
 }
 
-/// Takes the Library's ownership lock and opens it. A runtime this process just retired keeps the
-/// lock until its lane tasks and CLI sessions let go of it and it finishes dropping, so with
-/// [`OwnerRelease::Pending`] a held lock is retried until [`OWNER_RELEASE_WAIT`] passes, running
-/// `pause` between attempts. Without one a held lock fails at once.
+/// With [`OwnerRelease::Pending`] a held lock is retried, running `pause` between attempts, until
+/// [`OWNER_RELEASE_WAIT`] passes; otherwise it fails at once.
 pub(super) fn acquire_owner(
     root: &Path,
     release: OwnerRelease,
@@ -413,8 +402,7 @@ impl LibraryRegistry {
         self.next_subscriber
     }
 
-    /// Whether an open of `root` may wait for this process to release its owner lock. Forgets
-    /// retirements that can no longer hold it.
+    /// Forgets retirements that can no longer hold the lock.
     pub(super) fn owner_release(&mut self, root: &Path) -> OwnerRelease {
         self.retiring_roots
             .retain(|_, retirement| retirement.may_hold_owner());
@@ -442,8 +430,8 @@ impl LibraryRegistry {
         Some(self.subscribe_existing(handle, &library, interest))
     }
 
-    /// Adds a subscriber to a registration. The watched source roots belong to the registration,
-    /// derived from its own Projects, so a new subscriber never changes them.
+    /// Watched source roots derive from the registration's own Projects, so a new subscriber
+    /// never changes them.
     fn subscribe_existing(
         &mut self,
         handle: SupervisorHandle,
@@ -463,7 +451,6 @@ impl LibraryRegistry {
                 .into_data()
                 .filter(|_| existing.queries.phase(&LibraryQueryKey::Status) != QueryPhase::Stale)
             {
-                // The status every subscriber already shares; nothing to copy or publish.
                 Some(cached)
             } else {
                 let read_model = existing.coordinator().read_model().ok().map(Arc::new);
@@ -534,8 +521,7 @@ impl LibraryRegistry {
         }
         let data_root = location.root;
         let library = &location.id;
-        // CLI and agent requests execute on this runtime through the same write FIFO and
-        // publication path as the windows' own work.
+        // CLI and agent requests share the windows' write FIFO and publication path.
         let state = Rc::downgrade(&handle.state);
         let (proposals, observers) =
             ProposalSource::new(cx, state.clone(), library.clone(), Arc::clone(&runtime));
@@ -554,7 +540,6 @@ impl LibraryRegistry {
         self.agent_hosts.insert(Arc::new(host));
         self.ensure_agent_server(state.clone(), cx);
         let mut lane_tasks = spawn_lane_tasks(cx, &state, library, &runtime);
-        // The daily update check never runs at open: it waits before its first pass.
         lane_tasks.push(super::sources::spawn_update_checks(
             cx,
             state.clone(),
@@ -562,7 +547,7 @@ impl LibraryRegistry {
             Arc::clone(&runtime),
             data_root.clone(),
         ));
-        // Runs once the registration below is in place, through the same write lane.
+        // Runs only once the registration below is in place.
         lane_tasks.push(super::kitling_skill::bring_up_to_date(
             handle.clone(),
             library.clone(),
@@ -597,7 +582,7 @@ impl LibraryRegistry {
         );
         self.request_initial_indexed_reconcile(library);
         if placeholder_served {
-            // Windows rendered, and source roots were derived, before any detection existed.
+            // Source roots were derived before any detection existed.
             let active = self.harness_read_model().active();
             self.refresh_harness_source_roots(handle, cx, &active, true);
         } else if configured != self.harness_host.snapshot() {
@@ -620,10 +605,8 @@ impl LibraryRegistry {
         )
     }
 
-    /// Records a registration's watch roots and, when they changed (or `force_rearm`), replaces
-    /// its watcher off the foreground. Source roots that were not watched before are rescanned
-    /// once the replacement is installed, since changes under them were never observed; new
-    /// plugin roots ask for a plugin observation instead.
+    /// Newly watched source roots are rescanned once the replacement watcher is installed, since
+    /// changes under them were never observed; new plugin roots ask for a plugin observation.
     pub(super) fn update_library_sources(
         &mut self,
         handle: &SupervisorHandle,
@@ -656,10 +639,7 @@ impl LibraryRegistry {
         }
     }
 
-    /// Re-derives `library`'s source roots from its registered Projects and replaces its watcher
-    /// when they changed. The lane tasks call this after publishing work that may have changed
-    /// the Project catalog, so the roots follow the Library itself rather than any window's view
-    /// of it.
+    /// Roots follow the Library's own Project catalog, never a window's view of it.
     pub(super) fn sync_project_source_roots(
         &mut self,
         handle: &SupervisorHandle,
@@ -677,11 +657,9 @@ impl LibraryRegistry {
         self.update_library_sources(handle, cx, library, roots, false);
     }
 
-    /// Starts a replacement watcher for `library` on the background executor and installs it on
-    /// the foreground. Starting one stats every root and restarts the native stream, so it never
-    /// runs here. A newer restart cancels one still starting; the running watcher stays in place
-    /// until its replacement exists. `catch_up` requests an automatic catch-up once installed,
-    /// because events are lost while native watches are replaced.
+    /// Starting a watcher stats every root, so it runs on the background executor. A newer
+    /// restart cancels one still starting; the running watcher stays until its replacement
+    /// exists. `catch_up` is needed because events are lost while native watches are replaced.
     pub(super) fn restart_watcher(
         &mut self,
         handle: &SupervisorHandle,
@@ -703,7 +681,7 @@ impl LibraryRegistry {
         };
         let state = Rc::downgrade(&handle.state);
         let library = library.clone();
-        // A replacement still starting is cancelled; its follow-up work carries over.
+        // A cancelled replacement's follow-up work carries over.
         let mut work = std::mem::take(&mut registration.watch_restart).into_work();
         work.catch_up = catch_up.or(work.catch_up);
         let task = cx.spawn(async move |cx| {
@@ -731,7 +709,7 @@ impl LibraryRegistry {
     ) {
         let Some(registration) = self.libraries.get_mut(library) else {
             if let Ok(Some(runtime)) = started {
-                // The Library retired while the watcher started; stopping it blocks.
+                // Retired while starting; stopping a watcher blocks.
                 drop(BackgroundDrop::new(
                     cx.background_executor().clone(),
                     runtime,
@@ -757,7 +735,7 @@ impl LibraryRegistry {
                     ),
                 );
             }
-            // Watched manually: no loop runs, and batches arrive from the test or runner.
+            // Manual watcher: the test or runner delivers batches.
             Ok(None) => registration.watch_task.replace_with(cx, WatchTask::idle()),
             Err(error) => {
                 tracing::warn!(
@@ -772,7 +750,7 @@ impl LibraryRegistry {
             tracing::warn!(%library, "newly watched plugin records were not observed");
         }
         if let Some(trigger) = catch_up {
-            // The catch-up scans every source root, newly watched ones included.
+            // Covers the newly watched roots too.
             self.request_automatic_catchup(library, trigger);
         } else if !rescan_roots.is_empty()
             && !registration.scheduler.enqueue_automatic_observation(
@@ -807,9 +785,8 @@ impl LibraryRegistry {
         }
     }
 
-    /// The cached Harness detection. Before the first detection pass lands this is a
-    /// placeholder in which nothing is detected: detection stats every Harness root, so it never
-    /// runs here. Installing the first pass re-derives what the placeholder was used for.
+    /// Until the first pass lands this is a placeholder detecting nothing: detection stats every
+    /// Harness root, so it never runs here.
     pub(super) fn harness_read_model(&mut self) -> HarnessConfigurationReadModel {
         if !matches!(self.harness_detection, HarnessDetectionCache::Detected(..)) {
             self.harness_detection = HarnessDetectionCache::PlaceholderServed;
@@ -848,8 +825,7 @@ impl LibraryRegistry {
         if self.shutting_down {
             return;
         }
-        // A pass this one replaces never lands, so its follow-up work moves here. Its baseline
-        // is the older one: what was active before either change.
+        // A replaced pass never lands: inherit its follow-up work and its older baseline.
         let reconfigured_from = self
             .harness_detection_pass
             .take()
@@ -860,7 +836,7 @@ impl LibraryRegistry {
         let state = Rc::downgrade(&handle.state);
         let ticket = self.next_detection_ticket();
         let task = cx.spawn(async move |cx| {
-            // A configuration change re-applied the cached detection at once; show it now.
+            // Show the re-applied cached detection now.
             cx.update(|cx| {
                 if let Some(state) = state.upgrade() {
                     SupervisorHandle { state }.publish_harness_availability(cx);
@@ -901,8 +877,7 @@ impl LibraryRegistry {
             .take()
             .and_then(|pass| pass.reconfigured_from);
         let placeholder_served = self.harness_detection.install(read_model, ticket);
-        // A detection that started later may have landed first and refused this one; the
-        // follow-up work reads whichever is installed.
+        // A later detection may have landed first and refused this one.
         let current_active = self.current_harness_read_model().active();
         let Some(previous_active) = reconfigured_from else {
             if placeholder_served {
@@ -935,13 +910,11 @@ impl LibraryRegistry {
                     .enqueue_harness_reconciliation(harness);
             }
         }
-        // A pass that changed nothing active (a rescan after dropped FSEvents) keeps every
-        // watcher whose roots are unchanged: a rearm restarts the native stream and loses events.
+        // Rearming restarts the native stream and loses events, so a pass that changed nothing
+        // active keeps its watchers.
         let active_changed = current_active != previous_active;
         if active_changed {
-            // Read models (status, resource pages, detail review) are scoped to active harnesses
-            // in the backend; invalidate cached queries so turning a harness on or off updates
-            // every open view immediately.
+            // Backend read models are scoped to active harnesses.
             let libraries: Vec<LibraryId> = self.libraries.keys().cloned().collect();
             for library in libraries {
                 super::subscriber_delivery::invalidate_and_deliver(
@@ -979,7 +952,7 @@ impl LibraryRegistry {
                 (Ok(server), Some(registry)) if !registry.shutting_down => {
                     registry.agent_server = AgentServer::Running(server);
                 }
-                // Quit began, or the supervisor is gone, while it bound: stop it at once.
+                // Quit began, or the supervisor is gone.
                 (Ok(server), _) => drop(drain_off_thread(server)),
                 (Err(error), registry) => {
                     tracing::warn!(%error, "the kitling CLI socket is unavailable");
@@ -1016,12 +989,8 @@ impl LibraryRegistry {
         }
     }
 
-    /// Stops serving `library` with the same teardown as quit ([`Host::close`]): active
-    /// operations are asked to cancel and nothing more is admitted. Its runtime keeps the owner
-    /// lock until its lane tasks and CLI sessions let go.
-    ///
-    /// The lane and watch tasks drain rather than being cancelled, as at quit: the closed
-    /// scheduler ends them, and the watch loop drops its native watcher off the foreground.
+    /// Same teardown as quit ([`Host::close`]). The runtime keeps the owner lock until its lane
+    /// tasks and CLI sessions let go; those tasks drain, ended by the closed scheduler.
     fn retire(&mut self, library: &LibraryId) {
         let Some(mut registration) = self.libraries.remove(library) else {
             return;
@@ -1030,23 +999,17 @@ impl LibraryRegistry {
             registration.root.clone(),
             Retirement::now(Arc::downgrade(&registration.runtime)),
         );
-        // Its changes in flight end with it; a late answer finds no registration.
         registration.changes.abandon_all();
         self.agent_hosts.remove(library);
-        // Registrations without a host (unit tests) close their scheduler here; closing twice
-        // is harmless.
+        // Hostless registrations (unit tests) close it here; closing twice is harmless.
         registration.scheduler.close();
         for task in registration.into_tasks() {
             task.detach();
         }
     }
 
-    /// Stops every registration and the CLI socket server for quit.
-    ///
-    /// Active operations are cancelled and the schedulers closed first, so CLI requests waiting
-    /// on a lane are answered with a cancellation before the server drains its sessions. The
-    /// drain waits for those sessions, so it runs on its own thread: the returned receiver
-    /// closes when it finishes, and the caller awaits it instead of blocking the main thread.
+    /// The socket server drains on its own thread; the returned receiver closes when it finishes,
+    /// so the caller never blocks the main thread.
     pub(super) fn take_shutdown_tasks(
         &mut self,
         background: Option<&BackgroundExecutor>,
@@ -1055,7 +1018,7 @@ impl LibraryRegistry {
             return ShutdownWork::default();
         }
         self.shutting_down = true;
-        // Detection only reads; a pass in flight is cancelled rather than awaited.
+        // Detection only reads, so cancelling it is safe.
         self.harness_detection_pass = None;
         let mut opening_done = Vec::new();
         let mut background_drops = Vec::new();
@@ -1074,18 +1037,15 @@ impl LibraryRegistry {
             drop(entry.task);
         }
         let registrations = std::mem::take(&mut self.libraries);
-        // Close every host and scheduler before draining the socket server, so CLI requests
-        // waiting on a lane are answered with a cancellation first. Foreground lane and watch
-        // tasks are dropped rather than awaited: GPUI's native `App::shutdown` blocks the main
-        // thread without pumping foreground tasks, so awaiting them there deadlocks until
-        // `SHUTDOWN_TIMEOUT`. Watchers drop their native FSEvents handles off the foreground via
-        // `BackgroundDrop`.
+        // Close schedulers before draining the socket server, so CLI requests waiting on a lane
+        // get a cancellation first. Foreground tasks are dropped, not awaited: GPUI's
+        // `App::shutdown` blocks the main thread without pumping them.
         for (library, registration) in registrations {
             self.agent_hosts.remove(&library);
             registration.scheduler.close();
             drop(registration);
         }
-        // A server still binding is stopped by its start task once it sees `shutting_down`.
+        // A server still binding is stopped by its start task.
         let agent_server_drained = match std::mem::take(&mut self.agent_server) {
             AgentServer::Running(server) => Some(drain_off_thread(server)),
             AgentServer::Stopped | AgentServer::Starting | AgentServer::Failed(_) => None,
@@ -1122,7 +1082,7 @@ impl LibraryRegistry {
         let libraries = self.libraries.keys().cloned().collect::<Vec<_>>();
         for library in libraries {
             if constrained {
-                // Paused, no delivery runs: a copy a status left out for one counts now.
+                // Paused: no delivery will recount.
                 recount_attention_after_delivery(self, &library);
             } else {
                 self.request_automatic_catchup(&library, "energy_recovery");
@@ -1393,8 +1353,7 @@ pub(super) fn remove_library_subscriber(
     subscriber: SubscriberId,
 ) {
     registration.subscribers.remove(&subscriber);
-    // A read the subscriber asked for that never ran leaves its key requested with nothing left
-    // to read it: the windows still watching that key ask again.
+    // An unrun read leaves its key requested; windows still watching it ask again.
     for request in registration
         .scheduler
         .remove_content_reads_for_subscriber(subscriber)
@@ -1444,10 +1403,8 @@ pub(super) struct WatchRoots {
     pub(super) plugins: Vec<PathBuf>,
 }
 
-/// The roots to watch for `projects` (each with whether the user trusts it) and the active
-/// Harnesses: discovery roots, none when automatic source checks are off, and plugin records,
-/// with only trusted Projects' settings files (an untrusted Project's settings are never read).
-/// Only computes paths; it never touches the filesystem.
+/// No discovery roots when automatic source checks are off; an untrusted Project's settings
+/// files are never watched. Never touches the filesystem.
 pub(super) fn derive_watch_roots(
     host: &HarnessHost,
     projects: &[(domain::library::Project, bool)],

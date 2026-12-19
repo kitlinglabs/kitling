@@ -1,5 +1,4 @@
-//! Agent changes: content applies at once as a new version named for the agent, while tools it
-//! asks to run without asking wait on the Resource until the user allows them.
+//! Agent changes: content applies at once, while tools it adds wait for the user.
 
 use super::file_approvals::{
     SKILL, SKILL_WITH_TOOLS, answers, approvals, deliver, delivered_dir, detail, fixture,
@@ -134,8 +133,6 @@ fn an_agent_update_is_a_new_version_named_for_the_agent() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// When the Resource's current entrypoint cannot be read, an agent's update is refused rather
-/// than committed with the permissions it adds.
 #[test]
 fn an_agent_update_is_refused_when_its_permissions_cannot_be_compared() -> Result<(), Box<dyn Error>>
 {
@@ -165,8 +162,6 @@ fn an_agent_update_is_refused_when_its_permissions_cannot_be_compared() -> Resul
     Ok(())
 }
 
-/// Tools an agent adds wait on the Resource: the rest of its change applies, the tools are not
-/// delivered, Allow makes them effective as a new version, and Don't allow drops them.
 #[cfg(unix)]
 #[test]
 fn tools_an_agent_adds_wait_for_allow_and_the_rest_applies() -> Result<(), Box<dyn Error>> {
@@ -255,7 +250,6 @@ fn dont_allow_drops_the_tools_and_keeps_the_change() -> Result<(), Box<dyn Error
         .clone();
     assert!(content.contains("then push."));
     assert!(!content.contains("allowed-tools"));
-    // A request the user turned down cannot be allowed.
     assert_backend_refused(&allow(&fixture, &request.id, Actor::app()), |error| {
         matches!(
             error,
@@ -280,7 +274,6 @@ fn allowed_tools_stay_allowed_and_only_added_ones_wait() -> Result<(), Box<dyn E
     )?)?;
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
 
-    // An edit that adds no tool keeps the approval.
     let edited = SKILL_WITH_TOOLS.replace("# Release notes\n", "# Release notes\n\nBe brief.\n");
     update_as(&fixture, &resource_id, &edited, Actor::agent("codex")?)?;
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
@@ -289,7 +282,6 @@ fn allowed_tools_stay_allowed_and_only_added_ones_wait() -> Result<(), Box<dyn E
         [] as [domain::content_proposal::ContentProposal; 0]
     );
 
-    // An edit that adds one holds back only that tool.
     let widened = edited.replace(
         "allowed-tools: Bash(git push:*)",
         "allowed-tools: Bash(git push:*), Read",
@@ -338,7 +330,6 @@ fn allow_adds_only_the_requested_tools_to_the_current_fields() -> Result<(), Box
     };
     assert_eq!(added(request), vec!["Bash".to_owned()]);
 
-    // The user narrows the tools after the request.
     let narrowed = with_two.replace("Read, Grep", "Grep");
     update_as(&fixture, &resource_id, &narrowed, Actor::app())?;
 

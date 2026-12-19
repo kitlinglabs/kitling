@@ -7,6 +7,7 @@
 //! The desktop setup flow owns the remaining lifecycle fields; they share one file so a single
 //! atomic write keeps every setup choice consistent.
 
+use domain::harness::HarnessId;
 use harnesses::configuration::HarnessConfiguration;
 use std::{
     env, fs, io,
@@ -489,8 +490,44 @@ impl SetupLifecycle {
     }
 }
 
-// Each flag is one independent setting, one line of the file.
-#[allow(clippy::struct_excessive_bools)]
+/// The Setup step the person was on, so a Setup left unfinished reopens there.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SavedSetupStep {
+    #[default]
+    Tools,
+    Sources,
+    Agents,
+    Ready,
+}
+
+impl SavedSetupStep {
+    const fn wire_value(self) -> &'static str {
+        match self {
+            Self::Tools => "tools",
+            Self::Sources => "sources",
+            Self::Agents => "agents",
+            Self::Ready => "ready",
+        }
+    }
+
+    fn from_wire(value: &str) -> io::Result<Self> {
+        match value {
+            "tools" => Ok(Self::Tools),
+            "sources" => Ok(Self::Sources),
+            "agents" => Ok(Self::Agents),
+            "ready" => Ok(Self::Ready),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unknown setup step",
+            )),
+        }
+    }
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent setting, one line of the file"
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SetupPreferences {
     pub lifecycle: SetupLifecycle,
@@ -498,8 +535,14 @@ pub struct SetupPreferences {
     pub launch_at_login: bool,
     pub harness_configuration_confirmed: bool,
     pub enabled_harnesses_mask: u16,
+    /// The built-in harnesses Setup has offered, in `enabled_harnesses_mask`'s bits. Only ever
+    /// grows ([`SetupPreferences::record_offered_harnesses`]).
+    offered_harnesses_mask: u16,
     pub adopt_harness_plugins: bool,
     dismissed_announcement_id: u32,
+    /// Where an unfinished Setup reopens; back at Tools once Setup is done, skipped or opened
+    /// again.
+    setup_step: SavedSetupStep,
 }
 
 impl Default for SetupPreferences {
@@ -510,8 +553,10 @@ impl Default for SetupPreferences {
             launch_at_login: false,
             harness_configuration_confirmed: false,
             enabled_harnesses_mask: 0,
+            offered_harnesses_mask: 0,
             adopt_harness_plugins: true,
             dismissed_announcement_id: 0,
+            setup_step: SavedSetupStep::Tools,
         }
     }
 }
@@ -540,6 +585,7 @@ impl SetupPreferences {
 
     pub const fn mark_skipped(&mut self) {
         self.lifecycle = SetupLifecycle::Skipped;
+        self.setup_step = SavedSetupStep::Tools;
     }
 
     pub const fn mark_resumed(&mut self) {
@@ -548,6 +594,16 @@ impl SetupPreferences {
 
     pub const fn mark_completed(&mut self) {
         self.lifecycle = SetupLifecycle::Complete;
+        self.setup_step = SavedSetupStep::Tools;
+    }
+
+    #[must_use]
+    pub const fn setup_step(self) -> SavedSetupStep {
+        self.setup_step
+    }
+
+    pub const fn set_setup_step(&mut self, step: SavedSetupStep) {
+        self.setup_step = step;
     }
 
     #[must_use]
@@ -584,6 +640,22 @@ impl SetupPreferences {
         self.harness_configuration_confirmed = confirmed;
         self.enabled_harnesses_mask = enabled_mask;
     }
+
+    #[must_use]
+    pub const fn offered_harnesses_mask(self) -> u16 {
+        self.offered_harnesses_mask
+    }
+
+    /// The built-in harnesses Setup has offered the person.
+    #[must_use]
+    pub fn offered_harnesses(self) -> Vec<HarnessId> {
+        engine::harness_catalog::harnesses_from_mask(self.offered_harnesses_mask)
+    }
+
+    /// Adds the harnesses in `offered_mask` to those offered; an offer is never forgotten.
+    pub const fn record_offered_harnesses(&mut self, offered_mask: u16) {
+        self.offered_harnesses_mask |= offered_mask;
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -606,9 +678,9 @@ pub enum PreferenceError {
 
 /// The Harness enablement automatic delivery must honor.
 ///
-/// A saved preference is authoritative: an unconfirmed preference enables detected Harnesses and
-/// a confirmed one enables exactly its mask. Only when no preference was ever saved does the
-/// runtime fall back to the unconfirmed default. It never widens to every Harness.
+/// A saved preference is authoritative: an unconfirmed preference enables no Harness and a
+/// confirmed one enables exactly its mask. When no preference was ever saved the runtime falls
+/// back to the unconfirmed default, which enables none. It never widens to every Harness.
 pub fn load_harness_configuration() -> Result<HarnessConfiguration, PreferenceError> {
     preference_file_path().map_or_else(
         || Ok(HarnessConfiguration::default()),
@@ -678,7 +750,6 @@ fn adoption_settings_from(path: &Path) -> AdoptionSettings {
     }
 }
 
-/// Refuses to follow a symlink at `path`.
 pub fn reject_symlink(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
@@ -742,6 +813,14 @@ pub fn load() -> (SetupPreferences, Option<String>) {
 
 pub fn save(preferences: SetupPreferences) -> Result<(), PreferenceError> {
     let path = preference_file_path().ok_or(PreferenceError::NoSettingsFolder)?;
+    let written = save_to(&path, preferences);
+    written_to(path, written)
+}
+
+/// Saves `preferences` in the support directory under `home`: the file [`save`] writes when
+/// `home` is the process `HOME`. A sandbox with a home of its own (an eval trial's) saves there.
+pub fn save_in(home: &Path, preferences: SetupPreferences) -> Result<(), PreferenceError> {
+    let path = preference_file_path_in(home);
     let written = save_to(&path, preferences);
     written_to(path, written)
 }
@@ -832,8 +911,10 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     let mut launch_at_login = None;
     let mut harness_configuration_confirmed = None;
     let mut enabled_harnesses_mask = None;
+    let mut offered_harnesses_mask = None;
     let mut dismissed_announcement_id = None;
     let mut adopt_harness_plugins = None;
+    let mut setup_step = None;
     for line in value.lines() {
         let (key, value) = line.split_once('=').ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidData, "invalid setup preference line")
@@ -854,14 +935,9 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
             "harness_configuration_confirmed" => {
                 harness_configuration_confirmed = Some(parse_bool(value)?);
             }
-            "enabled_harnesses_mask" => {
-                enabled_harnesses_mask = Some(value.parse::<u16>().map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "the enabled harness mask must be an unsigned integer",
-                    )
-                })?);
-            }
+            "enabled_harnesses_mask" => enabled_harnesses_mask = Some(parse_mask(value)?),
+            "offered_harnesses_mask" => offered_harnesses_mask = Some(parse_mask(value)?),
+            "setup_step" => setup_step = Some(SavedSetupStep::from_wire(value)?),
             "dismissed_announcement_id" => {
                 dismissed_announcement_id = Some(value.parse::<u32>().map_err(|_| {
                     io::Error::new(
@@ -886,7 +962,7 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     })?;
     let dismissed_announcement_id = match version {
         "5" => dismissed_announcement_id.unwrap_or(0),
-        "6" | "7" | "8" | "9" | "10" | "11" => {
+        "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13" => {
             dismissed_announcement_id.ok_or_else(missing_field)?
         }
         _ => {
@@ -900,7 +976,7 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     let automatic_source_checks = automatic_source_checks.ok_or_else(missing_field)?;
     let launch_at_login = launch_at_login.ok_or_else(missing_field)?;
     let (harness_configuration_confirmed, enabled_harnesses_mask) = match version {
-        "8" | "9" | "10" | "11" => (
+        "8" | "9" | "10" | "11" | "12" | "13" => (
             harness_configuration_confirmed.ok_or_else(missing_field)?,
             enabled_harnesses_mask.ok_or_else(missing_field)?,
         ),
@@ -908,8 +984,18 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     };
     // Versions before 11 had no such setting: it starts on.
     let adopt_harness_plugins = match version {
-        "11" => adopt_harness_plugins.ok_or_else(missing_field)?,
+        "11" | "12" | "13" => adopt_harness_plugins.ok_or_else(missing_field)?,
         _ => true,
+    };
+    // Versions before 12 recorded no offers: nothing counts as offered.
+    let offered_harnesses_mask = match version {
+        "12" | "13" => offered_harnesses_mask.ok_or_else(missing_field)?,
+        _ => 0,
+    };
+    // Versions before 13 did not save the step: an unfinished Setup starts at Tools.
+    let setup_step = match version {
+        "13" => setup_step.ok_or_else(missing_field)?,
+        _ => SavedSetupStep::Tools,
     };
     Ok(SetupPreferences {
         lifecycle,
@@ -917,8 +1003,10 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
         launch_at_login,
         harness_configuration_confirmed,
         enabled_harnesses_mask,
+        offered_harnesses_mask,
         adopt_harness_plugins,
         dismissed_announcement_id,
+        setup_step,
     })
 }
 
@@ -933,6 +1021,15 @@ fn parse_bool(value: &str) -> io::Result<bool> {
     }
 }
 
+fn parse_mask(value: &str) -> io::Result<u16> {
+    value.parse::<u16>().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a harness mask must be an unsigned integer",
+        )
+    })
+}
+
 fn missing_field() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -944,14 +1041,16 @@ fn save_to(path: &Path, preferences: SetupPreferences) -> io::Result<()> {
     write_atomically(
         path,
         format!(
-            "version=11\nlifecycle={}\nautomatic_source_checks={}\nlaunch_at_login={}\nharness_configuration_confirmed={}\nenabled_harnesses_mask={}\nadopt_harness_plugins={}\ndismissed_announcement_id={}\n",
+            "version=13\nlifecycle={}\nautomatic_source_checks={}\nlaunch_at_login={}\nharness_configuration_confirmed={}\nenabled_harnesses_mask={}\noffered_harnesses_mask={}\nadopt_harness_plugins={}\ndismissed_announcement_id={}\nsetup_step={}\n",
             preferences.lifecycle.wire_value(),
             preferences.automatic_source_checks,
             preferences.launch_at_login,
             preferences.harness_configuration_confirmed,
             preferences.enabled_harnesses_mask,
+            preferences.offered_harnesses_mask,
             preferences.adopt_harness_plugins,
-            preferences.dismissed_announcement_id
+            preferences.dismissed_announcement_id,
+            preferences.setup_step.wire_value()
         )
         .as_bytes(),
     )
@@ -1018,12 +1117,142 @@ mod tests {
             launch_at_login: true,
             harness_configuration_confirmed: true,
             enabled_harnesses_mask: 3,
+            offered_harnesses_mask: 7,
             adopt_harness_plugins: false,
             dismissed_announcement_id: 3,
+            setup_step: SavedSetupStep::Agents,
         };
         save_to(&path, preferences)?;
         assert_eq!(load_from(&path)?, preferences);
         Ok(())
+    }
+
+    #[test]
+    fn the_setup_step_round_trips_and_defaults_to_tools() -> io::Result<()> {
+        let temporary = tempdir()?;
+        let path = temporary.path().join("setup");
+        for step in [
+            SavedSetupStep::Tools,
+            SavedSetupStep::Sources,
+            SavedSetupStep::Agents,
+            SavedSetupStep::Ready,
+        ] {
+            let mut preferences = SetupPreferences::default();
+            preferences.mark_seen();
+            preferences.set_setup_step(step);
+            save_to(&path, preferences)?;
+            let saved = std::fs::read_to_string(&path)?;
+            assert!(saved.starts_with("version=13\n"), "{saved}");
+            assert!(
+                saved.ends_with(&format!("\nsetup_step={}\n", step.wire_value())),
+                "{saved}"
+            );
+            assert_eq!(load_from(&path)?.setup_step(), step);
+        }
+        let twelve = parse(
+            "version=12\nlifecycle=seen\nautomatic_source_checks=true\nlaunch_at_login=false\n\
+             harness_configuration_confirmed=true\nenabled_harnesses_mask=1\n\
+             offered_harnesses_mask=1\nadopt_harness_plugins=true\ndismissed_announcement_id=0\n",
+        )?;
+        assert_eq!(twelve.setup_step(), SavedSetupStep::Tools);
+        assert!(twelve.is_setup_unfinished());
+        Ok(())
+    }
+
+    #[test]
+    fn finishing_setup_resets_its_step() {
+        for finish in [
+            SetupPreferences::mark_completed,
+            SetupPreferences::mark_skipped,
+        ] {
+            let mut preferences = SetupPreferences::default();
+            preferences.set_setup_step(SavedSetupStep::Agents);
+            finish(&mut preferences);
+            assert_eq!(preferences.setup_step(), SavedSetupStep::Tools);
+        }
+    }
+
+    #[test]
+    fn a_version_thirteen_file_needs_its_step() {
+        assert_eq!(
+            parse(
+                "version=13\nlifecycle=seen\nautomatic_source_checks=true\nlaunch_at_login=false\n\
+                 harness_configuration_confirmed=true\nenabled_harnesses_mask=1\n\
+                 offered_harnesses_mask=1\nadopt_harness_plugins=true\ndismissed_announcement_id=0\n",
+            )
+            .map_err(|error| error.kind()),
+            Err(io::ErrorKind::InvalidData)
+        );
+    }
+
+    #[test]
+    fn offered_harnesses_round_trip() -> io::Result<()> {
+        let temporary = tempdir()?;
+        let path = temporary.path().join("setup");
+        let mut preferences = SetupPreferences::default();
+        preferences.record_offered_harnesses(engine::harness_catalog::harnesses_to_mask([
+            HarnessId::ClaudeCode,
+            HarnessId::Gemini,
+        ]));
+        save_to(&path, preferences)?;
+        let saved = std::fs::read_to_string(&path)?;
+        assert!(saved.starts_with("version=13\n"), "{saved}");
+        assert!(saved.contains("\noffered_harnesses_mask=65\n"), "{saved}");
+        let loaded = load_from(&path)?;
+        assert_eq!(loaded, preferences);
+        assert_eq!(
+            loaded.offered_harnesses(),
+            [HarnessId::ClaudeCode, HarnessId::Gemini]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_eleven_file_has_offered_nothing() -> io::Result<()> {
+        let preferences = parse(
+            "version=11\nlifecycle=complete\nautomatic_source_checks=false\nlaunch_at_login=false\n\
+             harness_configuration_confirmed=true\nenabled_harnesses_mask=3\n\
+             adopt_harness_plugins=true\ndismissed_announcement_id=0\n",
+        )?;
+        let mut expected = SetupPreferences::default();
+        expected.mark_completed();
+        expected.set_automatic_source_checks(false);
+        expected.set_harness_configuration(true, 3);
+        assert_eq!(preferences, expected);
+        assert_eq!(preferences.offered_harnesses_mask(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_twelve_file_needs_its_offered_harnesses() {
+        assert_eq!(
+            parse(
+                "version=12\nlifecycle=complete\nautomatic_source_checks=true\nlaunch_at_login=false\n\
+                 harness_configuration_confirmed=true\nenabled_harnesses_mask=3\n\
+                 adopt_harness_plugins=true\ndismissed_announcement_id=0\n",
+            )
+            .map_err(|error| error.kind()),
+            Err(io::ErrorKind::InvalidData)
+        );
+    }
+
+    #[test]
+    fn offered_harnesses_are_never_forgotten() {
+        let mut preferences = SetupPreferences::default();
+        // (recorded now) => offered so far
+        for (recorded, offered) in [
+            (0b0011, 0b0011),
+            (0b0100, 0b0111),
+            (0, 0b0111),
+            (0b0001, 0b0111),
+        ] {
+            preferences.record_offered_harnesses(recorded);
+            assert_eq!(
+                preferences.offered_harnesses_mask(),
+                offered,
+                "after recording {recorded:#06b}"
+            );
+        }
     }
 
     #[test]
@@ -1068,8 +1297,10 @@ mod tests {
                 launch_at_login: false,
                 harness_configuration_confirmed: false,
                 enabled_harnesses_mask: 0,
+                offered_harnesses_mask: 0,
                 adopt_harness_plugins: true,
                 dismissed_announcement_id: 0,
+                setup_step: SavedSetupStep::Tools,
             }
         );
         preferences.mark_resumed();
@@ -1133,7 +1364,7 @@ mod tests {
 
         save_to(&path, preferences)?;
         let saved = std::fs::read_to_string(&path)?;
-        assert!(saved.starts_with("version=11\n"));
+        assert!(saved.starts_with("version=13\n"));
         assert!(!saved.contains("pinned_harnesses_mask"));
         assert!(!saved.contains("library_prompt_seen"));
         assert_eq!(load_from(&path)?, preferences);
@@ -1149,8 +1380,6 @@ mod tests {
         Ok(())
     }
 
-    /// A file from before the setting existed brings plugins in; a missing file does too, and
-    /// one Kitling can't read turns it off rather than guess.
     #[test]
     fn bringing_in_harness_plugins_starts_on_and_fails_closed() -> io::Result<()> {
         let preferences = parse(
@@ -1234,7 +1463,6 @@ mod tests {
         Ok(())
     }
 
-    /// A damaged file never lets agents spend or read transcripts, whatever it held before.
     #[test]
     fn a_damaged_agent_eval_settings_file_fails_closed() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1308,8 +1536,7 @@ mod tests {
         Ok(())
     }
 
-    /// The desktop and CLI may save at once: concurrent atomic writes never collide on a shared
-    /// temporary name, and each leaves a complete file behind.
+    /// The desktop and CLI may save at once.
     #[test]
     fn concurrent_preference_writes_all_succeed() -> io::Result<()> {
         let temporary = tempdir()?;

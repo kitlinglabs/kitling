@@ -95,7 +95,6 @@ fn reporting_opens_the_sheet_with_what_happened(cx: &mut TestAppContext) {
     );
 }
 
-/// Dismissing the toast ends the notice for every window; it never closes on its own.
 #[gpui::test]
 fn the_toast_stays_until_dismissed(cx: &mut TestAppContext) {
     crashed(cx);

@@ -203,8 +203,6 @@ fn an_edit_typed_during_a_save_is_saved_after_moving_on(cx: &mut gpui::TestAppCo
     })());
 }
 
-/// Discard and use, then moving on while the draft delete is in flight: the edit the person
-/// chose to discard is never saved, and no restore runs for a history that closed.
 #[gpui::test]
 fn moving_on_during_discard_and_use_does_not_save_the_discarded_edit(
     cx: &mut gpui::TestAppContext,
@@ -241,8 +239,6 @@ fn moving_on_during_discard_and_use_does_not_save_the_discarded_edit(
     })());
 }
 
-/// Use this version's discard cannot reach a busy Library (here it is re-opening). The notice
-/// says the edits were not discarded, so the inspector still shows them.
 #[gpui::test]
 fn use_this_version_on_a_busy_library_keeps_the_edit_it_did_not_discard(
     cx: &mut gpui::TestAppContext,

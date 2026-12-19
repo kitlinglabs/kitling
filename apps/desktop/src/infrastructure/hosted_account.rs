@@ -163,13 +163,9 @@ impl BrowserAuthFlow {
         &self.authorization_url
     }
 
-    /// Waits for the browser to return to the loopback listener until the deadline passes or
-    /// `cancel` is raised.
-    ///
-    /// The wait blocks in `accept` on a dedicated thread, so it never holds an executor worker
-    /// for the up to ten minutes a browser sign-in may take; this future only awaits its
-    /// result. Unrelated local connections and callbacks with another `state` are answered with
-    /// `400 Bad Request` and do not end the wait.
+    /// Blocks in `accept` on a dedicated thread, so it never holds an executor worker for the up
+    /// to ten minutes a browser sign-in may take. Unrelated connections and callbacks with
+    /// another `state` do not end the wait.
     pub async fn wait_for_code(
         self,
         cancel: &BrowserAuthCancel,
@@ -195,12 +191,8 @@ impl BrowserAuthFlow {
 }
 
 impl HostedAccountClient {
-    /// Builds a hosted account client from the environment.
-    ///
-    /// `KITLING_ACCOUNT_API_BASE` is useful for local Worker development; production defaults to
-    /// the public `Kitling` website. The override must be HTTPS, or plain HTTP to a loopback host.
-    /// An invalid override does not fall back to production: every request fails closed with
-    /// [`AccountClientError::InsecureServiceUrl`].
+    /// The `KITLING_ACCOUNT_API_BASE` override must be HTTPS, or plain HTTP to a loopback host.
+    /// An invalid override does not fall back to production: every request fails closed.
     #[must_use]
     pub fn from_environment() -> Self {
         Self::with_api_base(std::env::var(ACCOUNT_API_BASE_ENV).ok().as_deref())
@@ -253,8 +245,11 @@ impl HostedAccountClient {
             .map_err(|_| AccountClientError::BrowserUnavailable)?
             .port();
         let state = random_token();
-        // 64 characters, within PKCE's 43 to 128.
         let verifier = format!("{}{}", random_token(), random_token());
+        debug_assert!(
+            (43..=128).contains(&verifier.len()),
+            "PKCE verifiers are 43 to 128 characters"
+        );
         // The service allows `127.0.0.1` (never `localhost`) and `/callback` on any port.
         let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
         {
@@ -828,7 +823,7 @@ pub(crate) mod stub_service {
     }
 
     impl StubService {
-        /// Starts the stub; `answers` is given its base URL so answers can name it.
+        /// `answers` is given the stub's base URL so answers can name it.
         pub(crate) fn start(
             answers: impl FnOnce(&str) -> Vec<(u16, serde_json::Value)>,
         ) -> io::Result<Self> {
@@ -840,7 +835,7 @@ pub(crate) mod stub_service {
             })
         }
 
-        /// [`Self::start`], each answer also sending its own header lines (each ending in CRLF).
+        /// Each header line ends in CRLF.
         pub(crate) fn start_with_headers(
             answers: impl FnOnce(&str) -> Vec<(u16, &'static str, serde_json::Value)>,
         ) -> io::Result<Self> {

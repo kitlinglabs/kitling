@@ -128,6 +128,10 @@ pub enum MutationOutcome {
     ResourcesUnkept {
         resource_ids: Vec<ResourceId>,
     },
+    OffCopiesTrashed {
+        trashed: Vec<ResourceId>,
+        refused: Vec<RefusedResource>,
+    },
     ActivityHistoryCleared {
         events_removed: usize,
         effective_at_ms: i64,
@@ -392,6 +396,11 @@ pub enum LibraryMutation {
     TurnOn {
         resource_ids: Vec<ResourceId>,
     },
+    /// Moves leftover on-disk harness copies (user copies and modified copies) of turned-off
+    /// Resources to the Trash while keeping each Resource Off in the Library.
+    TrashOffCopies {
+        resource_ids: Vec<ResourceId>,
+    },
     ImportFolder {
         path: String,
         /// The Project the Resource belongs to (a trusted one; never user scope then), or
@@ -530,6 +539,7 @@ impl LibraryMutation {
                 | Self::DeclineFiles { .. }
                 | Self::KeepResources { .. }
                 | Self::UnkeepResources { .. }
+                | Self::TrashOffCopies { .. }
                 | Self::ReplaceWithFolder { .. }
                 | Self::DeleteResources { .. }
         )

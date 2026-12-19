@@ -120,7 +120,7 @@ root = "config"
 path = "projects"
 parser = "claude-code-projects-jsonl"
 
-# Installed plugins (sources plan, Phase 8; formats in harness-compatibility.md). A skill, agent,
+# Installed plugins. A skill, agent,
 # or command an enabled plugin provides is not delivered again. CLAUDE_CODE_PLUGIN_CACHE_DIR is
 # not followed: with it set, no record is found and delivery stays as it is.
 [plugins]

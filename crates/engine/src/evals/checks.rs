@@ -147,12 +147,11 @@ pub fn finish_run(card: &EvalSkillCard) -> Option<EvalRunStart> {
 ///
 /// An update held for testing (before update) comes first, then a saved head nothing has tested
 /// (on save). Each runs only the tests its baseline passed every time, or every test when there
-/// are none yet, as a quick check: one trial per case (architecture docs, E11 "regression
-/// cases, quick check"). Unlike the person's quick check it keeps its baseline, which is what
-/// the check compares with (its trials are usually reused), and confirm trials where a case
-/// moved, so a regression can still be certain. A before-update check runs the head's
-/// regression cases, from the head's eval, on the waiting update: never the update's own
-/// `evals/`, which run after it as their own result and never decide it.
+/// are none yet, as a quick check: one trial per case. Unlike the person's quick check it keeps
+/// its baseline, which is what the check compares with (its trials are usually reused), and
+/// confirm trials where a case moved, so a regression can still be certain. A before-update
+/// check runs the head's regression cases, from the head's eval, on the waiting update: never
+/// the update's own `evals/`, which run after it as their own result and never decide it.
 #[must_use]
 pub fn due_check(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<DueCheck> {
     let (head, _) = card.head.as_ref()?;
@@ -566,51 +565,63 @@ mod tests {
     fn a_check_compares_only_versions_never_the_run_without_the_skill() {
         let (old, head) = (Arm::Revision(revision('a')), Arm::Revision(revision('b')));
         let no_skill = Arm::NoSkill;
-        let cases: [(&[&str], Arms<'_>, CheckResult); 8] = [
+        let cases: [(&str, &[&str], Arms<'_>, CheckResult); 8] = [
             (
+                "only the head beside the run without the skill",
                 &SIX,
                 &[(&head, 8, 0), (&no_skill, 0, 8)],
                 CheckResult::NotCompared,
             ),
             (
+                "both versions pass",
                 &SIX,
                 &[(&old, 8, 0), (&head, 8, 0), (&no_skill, 0, 8)],
                 CheckResult::NoRegression,
             ),
             (
+                "the head fails while the run without the skill passes",
                 &SIX,
                 &[(&old, 8, 0), (&head, 0, 8), (&no_skill, 8, 0)],
                 CheckResult::Regressed,
             ),
-            (&SIX, &[(&old, 8, 0), (&head, 0, 8)], CheckResult::Regressed),
-            // The measure decides, not a case: a baseline that failed once still compares.
-            (&SIX, &[(&old, 7, 1), (&head, 0, 8)], CheckResult::Regressed),
-            // Five cases can't call a measure worse however far each fell, but it moved down:
-            // too close to call, which keeps updates safe.
             (
+                "the head fails",
+                &SIX,
+                &[(&old, 8, 0), (&head, 0, 8)],
+                CheckResult::Regressed,
+            ),
+            (
+                "the measure decides, not a case: a baseline that failed once still compares",
+                &SIX,
+                &[(&old, 7, 1), (&head, 0, 8)],
+                CheckResult::Regressed,
+            ),
+            (
+                "five cases that moved down are too close to call, which keeps updates safe",
                 &SIX[..5],
                 &[(&old, 8, 0), (&head, 0, 8)],
                 CheckResult::TooCloseDown { newly_failing: 5 },
             ),
             (
+                "one case that moved down is too close to call",
                 &["asks"],
                 &[(&old, 8, 0), (&head, 0, 8)],
                 CheckResult::TooCloseDown { newly_failing: 1 },
             ),
-            // Moved up, too close to call: nothing to hold.
             (
+                "moved up, too close to call: nothing to hold",
                 &["asks"],
                 &[(&old, 0, 8), (&head, 8, 0)],
                 CheckResult::NoRegression,
             ),
         ];
         let measures = CaseMeasures::new();
-        for (names, arms, expected) in cases {
+        for (label, names, arms, expected) in cases {
             let stored: Vec<Arm> = arms.iter().map(|(arm, _, _)| (*arm).clone()).collect();
             assert_eq!(
                 run_check(&report_of(names, arms), &stored, &HARNESSES, &measures, 3),
                 expected,
-                "{names:?} {arms:?}"
+                "{label}: {names:?} {arms:?}"
             );
         }
     }
@@ -645,7 +656,7 @@ mod tests {
     fn only_a_compared_measure_that_got_worse_is_a_regression() {
         use crate::eval_statistics::{ChangeVerdict, CostChange, NotComparable};
         let compared = Comparison::Compared(ChangeVerdict::Worse);
-        let tradeoff = Comparison::Compared(ChangeVerdict::Tradeoff(CostChange {
+        let cheaper_but_still_worse = Comparison::Compared(ChangeVerdict::Tradeoff(CostChange {
             score_delta: -3,
             band_drop: crate::eval_statistics::BandDrop::None,
             tokens_per_task_change_pct: -30,
@@ -660,8 +671,7 @@ mod tests {
         };
         let cases = [
             (compared, worse(), CheckResult::Regressed),
-            // Cheaper, but still worse.
-            (tradeoff, worse(), CheckResult::Regressed),
+            (cheaper_but_still_worse, worse(), CheckResult::Regressed),
             (
                 Comparison::Compared(ChangeVerdict::TooClose),
                 vec![measure(Measure::Task, MeasureChange::TooClose)],
@@ -713,11 +723,12 @@ mod tests {
             resource_id: resource_id.clone(),
             updates: FollowUpdates::Unfinished,
         };
-        let too_close = LibraryMutation::SetUpstreamUpdates {
+        let waits_for_the_person = LibraryMutation::SetUpstreamUpdates {
             resource_id: resource_id.clone(),
             updates: FollowUpdates::TooClose,
         };
         let down = CheckResult::TooCloseDown { newly_failing: 1 };
+        let failed_as_every_trial_timed_out = EvalRunStatus::Failed;
         let unfinished = CheckResult::Unfinished(UnfinishedTrials {
             count: 3,
             how: HowUnfinished::TimedOut,
@@ -740,12 +751,15 @@ mod tests {
             (CheckResult::Regressed, update, EvalRunStatus::Failed, None),
             (CheckResult::Regressed, RunSubject::Head, done, None),
             (unfinished, update, done, Some(waits.clone())),
-            // Every trial timed out, so the run itself failed: the update still waits.
-            (unfinished, update, EvalRunStatus::Failed, Some(waits)),
+            (
+                unfinished,
+                update,
+                failed_as_every_trial_timed_out,
+                Some(waits),
+            ),
             (unfinished, update, EvalRunStatus::Cancelled, None),
             (unfinished, RunSubject::Head, done, None),
-            // Moved down, too close to call: updates stay safe, so it waits for the person.
-            (down, update, done, Some(too_close)),
+            (down, update, done, Some(waits_for_the_person)),
             (down, update, EvalRunStatus::Cancelled, None),
             (down, RunSubject::Head, done, None),
         ];
@@ -794,10 +808,6 @@ mod tests {
         }
     }
 
-    /// The "hang passes" regression: an update whose trials never finish leaves nothing graded
-    /// against the head, which used to read as no regression and apply it. Trials that never
-    /// finish count as failed: the check is Unfinished and the update waits, whether they
-    /// timed out before the harness answered (infrastructure) or after it started (a fail).
     #[test]
     fn an_update_whose_trials_never_finish_never_applies() {
         let (head, update) = (Arm::Revision(revision('a')), Arm::Revision(revision('b')));
@@ -841,13 +851,13 @@ mod tests {
         let started_and_timed_out: Vec<TrialRecord> = (1..=3)
             .map(|n| trial_of(&update, n, unfinished_fail("didn't finish within 300 s")))
             .collect();
-        // Started, then out of time: each fails, and the check says why it waits.
         assert_eq!(
             check(started_and_timed_out),
             CheckResult::Unfinished(UnfinishedTrials {
                 count: 3,
                 how: HowUnfinished::TimedOut,
-            })
+            }),
+            "started, then out of time: the check says why the update waits"
         );
 
         let one_stopped = vec![
@@ -881,9 +891,6 @@ mod tests {
         );
     }
 
-    /// The page reads the count from the newest run when it was a before-update check: the
-    /// update's trials (a version the skill doesn't list) recorded by that run, never the
-    /// head's, nor another run's.
     #[test]
     fn the_unfinished_trials_of_a_check_are_the_update_s_in_that_run() {
         let (head, update) = (revision('a'), revision('b'));
@@ -937,7 +944,6 @@ mod tests {
             "a run of listed versions tested no update"
         );
 
-        // The card reads it from the skill's newest run.
         let mut timed_out_arm = passing_arm(&revision('c'), 1..=3);
         for trial in &mut timed_out_arm.trials {
             trial.outcome = timed_out();
@@ -958,7 +964,8 @@ mod tests {
             Some(UnfinishedTrials {
                 count: 3,
                 how: HowUnfinished::TimedOut,
-            })
+            }),
+            "the card reads it from the skill's newest run"
         );
     }
 
@@ -1024,7 +1031,6 @@ mod tests {
                 runs: latest_runs,
                 running: Vec::new(),
             },
-            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             &crate::eval_reuse::RunContext::default(),

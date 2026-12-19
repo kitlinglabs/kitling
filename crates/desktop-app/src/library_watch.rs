@@ -1,8 +1,6 @@
 //! The Library watch port: what a running watch reports and how the supervisor starts one.
 //!
-//! The supervisor drives a [`LibraryWatch`] (native `FSEvents` in the app, inert in the verify
-//! sandbox) that the composition root's [`LibraryWatcher`] starts. The invalidation vocabulary is
-//! the application's: an adapter translates its platform events into [`WatchInvalidation`]s.
+//! An adapter translates its platform events into [`WatchInvalidation`]s.
 
 use std::{
     path::PathBuf,
@@ -86,27 +84,18 @@ impl PendingWatch {
     }
 }
 
-/// Locks `mutex`, recovering the guard when a panicking holder poisoned it. Pending watch and
-/// delivery state stays consistent across a panic because every holder only replaces fields.
+/// Safe to recover from poisoning: every holder only replaces fields.
 pub fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// How often watch-root presence is re-checked.
-///
-/// Missing source, plugin, activity, and detection
-/// roots are detected this way instead of by a parent watch: `FSEvents` streams are always
-/// recursive, so a "non-recursive" watch on `~` or a project root still wakes the process for
-/// every write anywhere under it.
+/// Missing roots are polled for instead of watched from a parent: `FSEvents` streams are always
+/// recursive, so a watch on `~` would wake the process for every write anywhere under it.
 pub const PRESENCE_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
-/// When the next presence poll is due.
-///
-/// While automatic work is energy constrained a due check
-/// skips the filesystem poll, so presence polling pauses; the first check after the constraint
-/// lifts (or after the machine wakes, when the deadline has long passed) polls again.
+/// Presence polling pauses while automatic work is energy constrained.
 #[derive(Clone, Copy, Debug)]
 pub struct PresencePollSchedule {
     next: Instant,
@@ -140,9 +129,7 @@ pub struct WatchInvalidation {
     pub sources: Option<RootedRequest<SourceRefreshRequest>>,
     pub activity: Option<RootedRequest<ActivityScanRequest>>,
     pub harness_detection_changed: bool,
-    /// A harness plugin record, settings file, or the plugin cache changed: only a plugin
-    /// observation (stamp-cached, so cheap when nothing it reads changed) follows, never a source
-    /// scan.
+    /// Only a plugin observation follows, never a source scan.
     pub plugins: bool,
     pub plugin_root_changed: bool,
 }
@@ -322,8 +309,7 @@ fn merge_library(current: &mut Option<LibraryWatchChange>, incoming: Option<Libr
     }
 }
 
-/// Merges two rooted requests with the engine's own merge. A source request never loses its
-/// full scan once a root changed, because [`RootedRequest::sources_root_changed`] carries one.
+/// A source request never loses its full scan once a root changed.
 fn merge_rooted<R>(
     current: &mut Option<RootedRequest<R>>,
     incoming: Option<RootedRequest<R>>,

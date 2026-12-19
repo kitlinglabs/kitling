@@ -1,6 +1,3 @@
-//! How an app plugs into verification: [`VerifyApp`] says what to prepare once, how to mount
-//! one frame, and what the sandbox must keep out.
-
 use crate::frame::FrameNode;
 use crate::sandbox::SandboxPolicy;
 use crate::scenario::{Appearance, Fault, InvalidScenarioId, Route, Scenario, Seed, WidthClass};
@@ -39,8 +36,9 @@ pub struct Mounted<V, M> {
 
 /// An app that can be verified.
 ///
-/// Implement it once, beside the app's scenario registry, and call [`crate::runner::main`] from the app's `main` (the platform must be created on the main
-/// thread) and [`crate::semantic::run_scenario`] from its tests.
+/// Implement it once, beside the app's scenario registry, and call [`crate::runner::main`] from
+/// the app's `main` (the platform must be created on the main thread) and
+/// [`crate::semantic::run_scenario`] from its tests.
 pub trait VerifyApp {
     type Route: Route;
     type Seed: Seed;

@@ -13,13 +13,13 @@ fn summary_of(overview: &UsageOverview) -> Summary {
         .unwrap_or_else(|| panic!("usage can be judged, so the page summarises it"))
 }
 
-fn fixes(summary: &Summary) -> Vec<(Review, &str, Option<&str>, &str)> {
+fn fixes(summary: &Summary) -> Vec<(FixOpen, &str, Option<&str>, &str)> {
     summary
         .fixes
         .iter()
         .map(|fix| {
             (
-                fix.review,
+                fix.open.clone(),
                 fix.title.as_str(),
                 fix.saves.as_deref(),
                 fix.action.as_str(),
@@ -28,8 +28,6 @@ fn fixes(summary: &Summary) -> Vec<(Review, &str, Option<&str>, &str)> {
         .collect()
 }
 
-/// The fixes lead with what saves the most, each with its count, and a copy of a used one is
-/// a fix of its own.
 #[test]
 fn fixes_lead_with_the_largest_saving() {
     let summary = summary_of(&overview_with_candidates());
@@ -37,23 +35,21 @@ fn fixes_lead_with_the_largest_saving() {
         fixes(&summary),
         [
             (
-                Review::Unused,
+                FixOpen::Review(Review::Unused),
                 "3 resources went unused",
-                Some("Up to 1.6k per session"),
+                Some("Saves up to 1.6k tokens / session"),
                 "Review 3"
             ),
             (
-                Review::Copies,
+                FixOpen::Review(Review::Copies),
                 "1 unused copy of one you use",
-                Some("Up to 90 per session"),
+                Some("Saves up to 90 tokens / session"),
                 "Review 1"
             ),
         ]
     );
-    let page = usage_page(&overview_with_candidates(), &UsageHistory::Read, NOW);
-    let loads = page.loads.as_ref().unwrap_or_else(|| panic!("rows load"));
     let copies = summary
-        .group(loads, Review::Copies)
+        .group(Review::Copies)
         .unwrap_or_else(|| panic!("the copies fix opens its list"));
     assert_eq!(copies.title, "Unused copies (1)");
     assert_eq!(
@@ -66,70 +62,102 @@ fn fixes_lead_with_the_largest_saving() {
     );
 }
 
-/// A turned-off Resource a harness still loads is a fix, not something Kitling can't judge:
-/// its reason leaves the Not enough data list, which keeps the rest.
+#[test]
+fn a_long_instruction_opens_in_the_editor() {
+    let mut overview = overview_with_candidates();
+    let mut long = row("AGENTS.md", ResourceKind::Instruction, 900, None);
+    long.instruction_lines = Some(264);
+    let mut short = row("RULES.md", ResourceKind::Instruction, 300, None);
+    short.instruction_lines = Some(120);
+    overview.instructions.extend([long.clone(), short]);
+    let summary = summary_of(&overview);
+    let last = summary
+        .fixes
+        .last()
+        .unwrap_or_else(|| panic!("there are fixes"));
+    assert_eq!(
+        (
+            last.open.clone(),
+            last.title.as_str(),
+            last.note.as_deref(),
+            last.saves.as_deref(),
+            last.action.as_str()
+        ),
+        (
+            FixOpen::Edit(long.resource_id),
+            "AGENTS.md is over 200 lines",
+            Some("264 lines"),
+            None,
+            "Edit AGENTS.md"
+        )
+    );
+    assert_eq!(
+        summary
+            .fixes
+            .iter()
+            .filter(|fix| matches!(fix.open, FixOpen::Edit(_)))
+            .count(),
+        1,
+        "only the one over the guidance"
+    );
+}
+
 #[test]
 fn what_still_loads_while_off_is_a_fix_of_its_own() {
     let mut overview = overview();
     let mut off = row("old-skill", ResourceKind::Skill, 700, None);
     off.verdict = UsageVerdict::HeldBack(HeldBack::Off);
-    let mut new = row("new-skill", ResourceKind::Skill, 50, None);
-    new.verdict = UsageVerdict::HeldBack(HeldBack::New);
-    overview.listed.extend([off, new]);
+    let mut unread = row("unread-skill", ResourceKind::Skill, 50, None);
+    unread.verdict = UsageVerdict::HeldBack(HeldBack::HistoryUnread);
+    overview.listed.extend([off, unread]);
     overview.listed_counts.not_judged.off = 1;
-    overview.listed_counts.not_judged.new = 1;
+    overview.listed_counts.not_judged.history_unread = 1;
 
     let summary = summary_of(&overview);
     assert_eq!(
         fixes(&summary),
         [(
-            Review::StillLoading,
+            FixOpen::Review(Review::StillLoading),
             "1 you turned off still load",
-            Some("Up to 700 per session"),
+            Some("Saves up to 700 tokens / session"),
             "Review 1"
         )]
     );
-    let page = usage_page(&overview, &UsageHistory::Read, NOW);
-    let loads = page.loads.as_ref().unwrap_or_else(|| panic!("rows load"));
-    let waiting = summary
-        .group(loads, Review::NotEnoughData)
-        .unwrap_or_else(|| panic!("what can't be judged opens from the chart's legend"));
-    assert_eq!(
-        waiting
-            .rows
-            .iter()
-            .map(|row| row.name.as_str())
-            .collect::<Vec<_>>(),
-        ["new-skill"]
-    );
-    assert!(
-        waiting.reasons.iter().all(|reason| !reason.contains("off")),
-        "the off copies are their own fix: {:?}",
-        waiting.reasons
-    );
-    assert_eq!(
-        summary
-            .legend
-            .iter()
-            .map(|link| (link.part, link.review, link.label.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            (
-                BarPart::Instructions,
-                Review::Instructions,
-                "Instructions (1)"
-            ),
-            (
-                BarPart::CantTell,
-                Review::NotEnoughData,
-                "Not enough data yet (1)"
-            ),
-        ]
-    );
 }
 
-/// What was used shows most used first, with its trend as a share of its busiest slice and
-/// what it costs at start and per use.
+#[test]
+fn low_evidence_rows_are_dropped_from_unused() {
+    let mut overview = overview_with_candidates();
+    let mut thin = row("AGENTS.md", ResourceKind::Instruction, 2_400, None);
+    thin.verdict =
+        UsageVerdict::Candidate(engine::insights::usage_overview::DeletionCandidate::NeverUsed);
+    if let Some(report) = thin.evidence.harnesses.first_mut()
+        && let engine::insights::usage_overview::HarnessReport::Reported {
+            loads,
+            sessions,
+            offered,
+            ..
+        } = &mut report.report
+    {
+        *loads = 0;
+        *sessions = 1;
+        offered.sessions = 1;
+    }
+    overview.candidates.push(thin);
+    overview.candidate_count = overview.candidates.len();
+
+    let summary = summary_of(&overview);
+    let unused = summary
+        .group(Review::Unused)
+        .unwrap_or_else(|| panic!("confident unused rows remain"));
+    assert_eq!(unused.rows.len(), 3);
+    assert!(
+        unused.rows.iter().all(|row| row.name != "AGENTS.md"),
+        "low-evidence row must be excluded from Unused"
+    );
+    assert_eq!(summary.fixes[0].title, "3 resources went unused");
+}
+
 #[test]
 fn what_was_used_shows_most_used_first_with_its_trend() {
     let mut overview = overview();
@@ -155,13 +183,97 @@ fn what_was_used_shows_most_used_first_with_its_trend() {
         [0., 0.5, 1., 0., 0.25, 0., 0., 1.],
         "each slice as a share of the busiest"
     );
-    assert_eq!(used.rows[0].startup.as_deref(), Some("80 at start"));
-    assert_eq!(used.rows[0].per_use.as_deref(), Some("6,200 per use"));
+    assert_eq!(used.rows[0].startup, "80");
+    assert_eq!(used.rows[0].per_use.as_deref(), Some("6,200"));
     assert!(used.rows[1].trend.is_empty(), "no timed loads, no trend");
-    assert_eq!(used.capped, None);
 }
 
-/// While sessions are read nothing can be judged yet, so the page shows its lists instead.
+fn used(name: &str, kind: ResourceKind, idle: u64, loads: u64) -> UsageRow {
+    let mut used = row(name, kind, idle, Some(300));
+    used.verdict = UsageVerdict::Used {
+        loads,
+        last_at_ms: NOW,
+    };
+    used
+}
+
+fn names(rows: Vec<&UsedRow>) -> Vec<&str> {
+    rows.into_iter().map(|row| row.name.as_str()).collect()
+}
+
+#[test]
+fn the_used_table_counts_sorts_and_filters_its_rows() {
+    let mut overview = overview();
+    overview.listed = vec![
+        used("often", ResourceKind::Skill, 40, 30),
+        used("costly", ResourceKind::Skill, 900, 2),
+        used("middle", ResourceKind::Skill, 200, 9),
+    ];
+    overview.listed_counts.used = 300;
+    let table = summary_of(&overview)
+        .used
+        .unwrap_or_else(|| panic!("three rows were used"));
+    assert_eq!(
+        table.count, "3",
+        "the rows it holds, not a count it can't show"
+    );
+    assert_eq!(
+        names(table.shown(UsedSort::MostUsed, None)),
+        ["often", "middle", "costly"]
+    );
+    assert_eq!(
+        names(table.shown(UsedSort::CostAtStart, None)),
+        ["costly", "middle", "often"]
+    );
+    assert!(!table.mixed_kinds(), "one kind: no filter, no Kind column");
+
+    overview
+        .listed
+        .push(used("helper", ResourceKind::Agent, 60, 1));
+    let table = summary_of(&overview)
+        .used
+        .unwrap_or_else(|| panic!("four rows were used"));
+    assert_eq!(
+        table
+            .kinds
+            .iter()
+            .map(|filter| filter.label.as_str())
+            .collect::<Vec<_>>(),
+        ["All 4", "Skills 3", "Agents 1"]
+    );
+    assert_eq!(
+        names(table.shown(UsedSort::MostUsed, Some(ResourceKind::Agent))),
+        ["helper"]
+    );
+}
+
+#[test]
+fn a_used_rows_name_says_its_units_and_trend() {
+    let mut overview = overview();
+    let mut fading = used("review", ResourceKind::Skill, 80, 4);
+    fading.load_buckets = vec![2, 2, 0, 0];
+    overview.listed = vec![fading, used("unsized", ResourceKind::Skill, 0, 2)];
+    let table = summary_of(&overview)
+        .used
+        .unwrap_or_else(|| panic!("two rows were used"));
+    let review = &table.rows[0];
+    assert_eq!(
+        (review.how_often.as_str(), review.startup.as_str()),
+        ("1 in 35", "80")
+    );
+    assert_eq!(
+        review.label,
+        "review, Skill, 1 in 35 sessions, fading, 80 tokens at start, 300 per use"
+    );
+    let unsized_row = &table.rows[1];
+    assert_eq!(unsized_row.startup, UNKNOWN_SIZE);
+    assert!(
+        unsized_row.label.contains("size at start unknown"),
+        "{}",
+        unsized_row.label
+    );
+}
+
 #[test]
 fn nothing_is_summarised_while_sessions_are_read() {
     let page = usage_page(&overview_with_candidates(), &UsageHistory::reading(), NOW);

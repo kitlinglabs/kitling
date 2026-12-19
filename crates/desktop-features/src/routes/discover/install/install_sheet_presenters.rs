@@ -1,6 +1,8 @@
-//! Copy for the Install sheet (design spec S2) and the permission review it shares. Every
-//! string from the source (names, paths, descriptions, field values) goes through the sanitiser
-//! and is never rendered as Markdown. Copy never says "safe", "verified", or "no issues".
+//! Copy for the Install sheet and the permission review it shares.
+//!
+//! Every string from the source (names, paths, descriptions, field values) goes through the
+//! sanitiser and is never rendered as Markdown. Copy never says "safe", "verified", or "no
+//! issues".
 
 use super::install_sheet::{SheetSource, SheetSubject};
 use domain::trust::{TrustFlag, visible_text};
@@ -82,7 +84,6 @@ pub(crate) fn install_refusal(detail: &str) -> Option<&'static str> {
     }
 }
 
-/// The install into an untrusted Project was refused.
 const PROJECT_UNTRUSTED_LINE: &str = "Trust this project first. Nothing changed.";
 const REQUEST_SCOPE_LINE: &str = "Requests install for all projects. Nothing changed.";
 

@@ -62,8 +62,8 @@ pub fn install_menus(cx: &mut App) {
     refresh_menus(cx);
 }
 
-/// "Checking Sources": the File menu's item while a check of every source runs (design A1).
-/// A native menu can't hold a spinner, so the item names the work and is disabled.
+/// A native menu can't hold a spinner, so while a check of every source runs the File menu's
+/// item names the work and is disabled.
 pub(crate) const CHECKING_SOURCES: &str = "Checking Sources";
 
 #[derive(Default)]
@@ -279,10 +279,8 @@ mod tests {
         })
     }
 
-    /// While a check of every source runs, the File menu says "Checking Sources" and can't
-    /// start another.
     #[test]
-    fn the_file_menu_says_when_sources_are_checked() {
+    fn while_sources_are_checked_the_file_menu_says_so_and_cannot_start_another() {
         let file = app_menus(true, false)
             .into_iter()
             .find(|menu| menu.name == "File")

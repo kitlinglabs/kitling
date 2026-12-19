@@ -407,8 +407,6 @@ impl PublishFlow {
         });
     }
 
-    // The Skill's Marketplace rows
-
     /// Reads `resource_id`'s publications with their states now (git is read, never polled).
     pub(crate) fn load_publications(&self, resource_id: ResourceId, cx: &mut Context<Self>) {
         let request = self.publications.update(cx, |publications, cx| {
@@ -571,8 +569,6 @@ impl PublishFlow {
         })
         .detach();
     }
-
-    // The changed-there dialog
 
     fn open_replace(&self, target: &ReplaceTarget, window: &Window, cx: &mut Context<Self>) {
         let title = SharedString::from(changed_title(&target.skill, &target.marketplace));

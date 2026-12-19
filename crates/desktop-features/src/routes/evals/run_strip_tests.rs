@@ -216,13 +216,15 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
         RunningStrip {
             announcement: "Full eval of frontend-design started.".into(),
             line: "Full eval: 3 of 6 trials".into(),
+            title: "Full eval".into(),
+            progress: Some("3 of 6 trials".into()),
             paused: false,
             pause_note: None,
             time: Some("about 4 min left".into()),
             percent: 50,
             passed: Some("2 passed".into()),
             failed: Some("1 failed".into()),
-            tokens: Some("25k tokens so far".into()),
+            tokens: Some("25k tokens".into()),
             so_far: None,
             harnesses: None,
             failures: vec![FailureGroup {
@@ -232,6 +234,59 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
                 reasons: vec!["The subject has no type prefix.".to_owned()],
                 try_index: Some(2),
             }],
+            cases: vec![
+                LiveCaseRow {
+                    case_id: case_id("follows-conventional-commits"),
+                    name: "follows conventional commits".into(),
+                    tag: "",
+                    state: LiveCaseState::Failed,
+                    summary: "".into(),
+                    reasons: vec!["The subject has no type prefix.".to_owned()],
+                    try_index: Some(2),
+                    label: "follows conventional commits: The subject has no type prefix.".into(),
+                },
+                LiveCaseRow {
+                    case_id: case_id("skips-a-css-question"),
+                    name: "skips a css question".into(),
+                    tag: "",
+                    state: LiveCaseState::Passed,
+                    summary: "".into(),
+                    reasons: Vec::new(),
+                    try_index: None,
+                    label: "skips a css question, passed".into(),
+                },
+                LiveCaseRow {
+                    case_id: case_id("writes-from-staged-changes"),
+                    name: "writes from staged changes".into(),
+                    tag: "",
+                    state: LiveCaseState::Passed,
+                    summary: "".into(),
+                    reasons: Vec::new(),
+                    try_index: None,
+                    label: "writes from staged changes, passed".into(),
+                },
+                LiveCaseRow {
+                    case_id: case_id("task-0"),
+                    name: "task 0".into(),
+                    tag: "Task",
+                    state: LiveCaseState::Pending,
+                    summary: "".into(),
+                    reasons: Vec::new(),
+                    try_index: None,
+                    label: "task 0, pending".into(),
+                },
+                LiveCaseRow {
+                    case_id: case_id("task-1"),
+                    name: "task 1".into(),
+                    tag: "Task",
+                    state: LiveCaseState::Pending,
+                    summary: "".into(),
+                    reasons: Vec::new(),
+                    try_index: None,
+                    label: "task 1, pending".into(),
+                },
+            ],
+            checked_cases: 3,
         }
     );
     assert_eq!(row, "Running, 4 min left");
@@ -310,19 +365,21 @@ fn a_later_pass_keeps_counting_and_a_long_run_stops_guessing(cx: &mut gpui::Test
 }
 
 #[test]
-fn the_last_result_says_which_version_and_when() {
-    use crate::routes::evals::evals_presenters::tests::{card, summary};
-    let mut card = card(summary(Some(86), None, Vec::new()), false);
-    assert_eq!(
-        last_result(&card, 3 * 24 * 60 * 60_000).as_deref(),
-        Some("Last result 3 days ago: 86 Good")
-    );
-    card.head_tested = false;
-    assert_eq!(
-        last_result(&card, 0),
-        None,
-        "an untested head has no last result"
-    );
+fn failure_reason_deduplicates_identical_observations() {
+    use domain::eval_result::{GraderFailure, TrialOutcome};
+    let outcome = TrialOutcome::Fail {
+        failed: vec![
+            GraderFailure {
+                check: "contains".to_owned(),
+                observed: "No match".to_owned(),
+            },
+            GraderFailure {
+                check: "contains".to_owned(),
+                observed: "No match".to_owned(),
+            },
+        ],
+    };
+    assert_eq!(failure_reason(&outcome), "No match.");
 }
 
 #[gpui::test]

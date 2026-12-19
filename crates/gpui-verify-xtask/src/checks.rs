@@ -1,6 +1,3 @@
-//! Runs the gate steps [`crate::plan`] decides, failing fast, skipping steps the
-//! [`GateCache`] says already passed on this tree, and collecting nextest's slowest tests.
-
 use std::{
     env,
     io::Write as _,

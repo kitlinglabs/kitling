@@ -1,5 +1,3 @@
-//! Maps changed repository paths to the scenarios that cover them.
-
 use crate::config::SelectionRules;
 use std::collections::BTreeSet;
 

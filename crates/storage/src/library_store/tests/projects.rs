@@ -1,5 +1,4 @@
-//! Projects and their memberships: catalogue order, upserts in place, and what removing a
-//! Project or a Resource takes with it.
+//! Projects and their memberships.
 
 use super::*;
 

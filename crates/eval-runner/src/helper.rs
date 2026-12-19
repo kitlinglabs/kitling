@@ -1,5 +1,4 @@
-//! One-shot questions to an enabled AI harness for Kitling's own use: model judges and drafted
-//! tests.
+//! One-shot questions to an enabled AI harness: model judges and drafted tests.
 //!
 //! A question is a separate headless run in an empty temporary folder, with the arguments the
 //! harness spec's `helper_args` names (read-only, no tools, the answer in a JSON schema) and an

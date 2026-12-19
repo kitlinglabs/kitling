@@ -312,7 +312,6 @@ fn cases_written_while_drafting_stay_when_the_draft_arrives() {
     assert_eq!(sheet.save_count(), 5);
 }
 
-/// Adding, editing and removing change what Save writes; an empty case never counts.
 #[test]
 fn add_edit_and_remove_change_the_count() {
     let mut sheet = drafted_sheet();
@@ -427,8 +426,6 @@ fn save_builds_the_exact_draft_list() {
     );
 }
 
-/// A skill with cases opens them, each with its id, so Save keeps its files; Save waits for a
-/// change, and a saved task's graders and files show read-only.
 #[test]
 fn edit_mode_keeps_each_case_s_id() {
     let files = suite_files_of(&drafted());
@@ -539,7 +536,6 @@ fn a_failed_draft_offers_try_again_and_writing_your_own() {
     );
 }
 
-/// A skill that can't be read offers Try again and nothing to edit.
 #[test]
 fn a_failed_read_offers_try_again_and_no_cases() {
     let mut sheet = SheetModel::new("code-review", 1);
@@ -709,9 +705,6 @@ fn the_sheet_drafts_from_skill_md_into_tabbed_sections(cx: &mut gpui::TestAppCon
     );
 }
 
-/// Without an enabled harness that supports drafting, nothing can draft: the sheet opens straight
-/// on an empty case of the person's own, saying why in one line, and never starts a draft that
-/// could only fail.
 #[gpui::test]
 fn without_a_helper_harness_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);

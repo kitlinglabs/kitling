@@ -1,5 +1,4 @@
-//! A Library file's history names no machine: revisions written before provenance was portable
-//! are sealed again with their paths in portable form, and their descendants and heads follow.
+//! A Library file's history names no machine.
 
 use super::*;
 use crate::library_store::portable_history::{ExportedRevision, without_machine_paths};
@@ -18,7 +17,6 @@ fn an_absolute_provenance_path_is_made_portable_and_its_descendants_and_head_fol
     let base = stored.pop().ok_or("one revision")?;
     let resource_id = ResourceId::try_new(base.revision.resource_id.as_str().to_owned())?;
 
-    // An adopted revision from before portable provenance, and an edit on top of it.
     let mut adopted = base.revision.content().clone();
     adopted.provenance.sources = vec![RevisionSource {
         source_id: "source-1".into(),
@@ -86,7 +84,6 @@ fn an_absolute_provenance_path_is_made_portable_and_its_descendants_and_head_fol
     for exported in &portable {
         let wire = serde_json::to_string(&exported.revision)?;
         assert!(!wire.contains(HOME), "{wire}");
-        // Each identity is the one its content seals to, so an import verifies it.
         ResourceRevision::verify(
             exported.revision.revision_id().clone(),
             exported.revision.content().clone(),

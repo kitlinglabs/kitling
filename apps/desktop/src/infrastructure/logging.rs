@@ -217,9 +217,8 @@ fn install_panic_hook(session_id: String, panic_record_path: Option<PathBuf>) {
     }));
 }
 
-/// Whether file records carry every enclosing span, not just the current one: only when someone
-/// asked for more detail (`RUST_LOG`, or a filter at debug or finer). Routine records otherwise
-/// repeat each ancestor's scheduling fields on every line.
+/// Only when someone asked for more detail: routine records would otherwise repeat each
+/// ancestor's scheduling fields on every line.
 fn full_span_context(
     from_env: bool,
     max_level: Option<tracing_subscriber::filter::LevelFilter>,
@@ -347,7 +346,6 @@ where
                 },
                 "target": metadata.target(),
             });
-            // Best effort, as every record is: the writer reports its own failures.
             let _ = writeln!(self.writer.make_writer_for(metadata), "{summary}");
         }
         admitted

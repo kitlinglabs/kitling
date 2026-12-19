@@ -1,6 +1,4 @@
-//! The head of a Project's page: which Project it is, what the list below it holds, and what the
-//! Project asks of the user (its folder gone or not readable, changes waiting in git, or its files
-//! not yet synced to the other harnesses).
+//! The head of a Project's page: which Project, its tabs, and what it asks of the user.
 //!
 //! A Project is a page, not a mode: the list under this header holds only what the repository
 //! adds, so the header says once that everything in the Library works there too. A Project that
@@ -462,7 +460,6 @@ mod tests {
         assert_eq!(empty.single_kind_label(), None);
     }
 
-    /// Typing a search changes the counts, never which tabs there are.
     #[test]
     fn a_search_keeps_every_tab_in_place() {
         let before = kinds(None, [8, 3, 0, 0], "");

@@ -40,9 +40,7 @@ fn hosted_runtime(
     (runtime, opened)
 }
 
-/// Runs until the sign-in ends, whichever way: the runtime notifies once it has stored the
-/// account or recorded the error. Parking lets the loopback service and the callback thread
-/// wake the test.
+/// Parking lets the loopback service and the callback thread wake the test.
 fn run_until_signed_in_or_failed(cx: &mut gpui::TestAppContext, runtime: &Entity<AccountRuntime>) {
     cx.executor().allow_parking();
     let (ended, ending) = async_channel::bounded(1);

@@ -22,9 +22,10 @@
 //!   `NULL`) and `judge_model` (the model that judged a model-judged case, else `NULL`).
 //!
 //! A result is reused for (resource, harness, harness version, delivered digest, case digest,
-//! model asked for, effort asked for, judge model), and only while the model asked for still runs on the model it
-//! ran on (`crate::eval_reuse`). Storage reads the newest trial per (resource, delivered digest,
-//! harness, case, trial number) for that lookup, the resource coming from the run.
+//! model asked for, effort asked for, judge model), and only while the model asked for still
+//! runs on the model it ran on (`crate::eval_reuse`). Storage reads the newest trial per
+//! (resource, delivered digest, harness, case, trial number) for that lookup, the resource
+//! coming from the run.
 
 use domain::eval_result::{Arm, CaseCounts, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
@@ -328,6 +329,11 @@ pub struct EvalRevision {
     pub revision: domain::revision::ResourceRevision,
     pub files: Vec<(domain::resource::ResourceFile, Vec<u8>)>,
 }
+
+pub type EvalRevisionBatch = Vec<(
+    domain::identifiers::RevisionId,
+    Result<EvalRevision, String>,
+)>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CheckSwitch {

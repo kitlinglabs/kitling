@@ -1,8 +1,8 @@
-//! Changes that happen to the Library without a click in this window: an agent's change, which
-//! applies at once, and the updates a source applies on its own (Update automatically). Each is
-//! told once as a notification: one change offers Undo (put back the version it had just before)
-//! and What changed (its Version history); several close together are told as one count whose
-//! What changed opens the first. The window decides when to show them (never over Setup).
+//! Changes that happen to the Library without a click in this window, told as notifications.
+//!
+//! An agent's change applies at once, as do the updates a source applies on its own. Several
+//! close together are told as one count. The window decides when to show them (never over
+//! Setup).
 
 use crate::routes::discover::sources::source_presenters::list_name;
 use crate::routes::library::request_presenters::requester;

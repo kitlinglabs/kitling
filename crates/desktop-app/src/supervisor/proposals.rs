@@ -1,12 +1,7 @@
-//! Requests waiting for the user (tools an agent's change asked for, proposed sources,
-//! command-line trust requests) and the changes agents applied.
+//! Requests waiting for the user and the changes agents applied.
 //!
-//! Request writes arrive through the
-//! CLI host, outside the write FIFO, so the host's draft observer wakes every window watching the
-//! Library; its agent change observer feeds [`SupervisorHandle::watch_agent_changes`].
-//!
-//! The daily
-//! pass's automatic updates reach windows through [`SupervisorHandle::watch_applied_updates`].
+//! Request writes arrive through the CLI host, outside the write FIFO, so the host's draft
+//! observer wakes every window watching the Library.
 
 use super::{LibraryRequestHandle, SupervisorHandle, SupervisorRequestError};
 use async_channel::{Receiver, Sender};
@@ -75,9 +70,8 @@ impl ProposalSource {
                 }
             })
         };
-        // The host calls its observer off the foreground; changes cross to it here, where each
-        // goes to every subscriber and wakes the proposal watchers (a change may leave tools
-        // waiting on its Resource).
+        // The host calls its observer off the foreground. A change may leave tools waiting on its
+        // Resource, so it also wakes the proposal watchers.
         let (report, reports) = async_channel::unbounded::<AgentChange>();
         let forward_agent_changes = cx.spawn(async move |_| {
             while let Ok(change) = reports.recv().await {
@@ -179,11 +173,8 @@ pub(super) struct DirectReads {
     pub(super) faults: Option<crate::verify_faults::VerifyFaults>,
 }
 
-/// Runs one command at the runtime's current generation, as the app, outside the query store.
-/// The failure keeps its class, so a caller can tell a busy Library from a broken one.
-///
-/// Every direct read of the desktop goes through here, so it is where a verify scenario's read
-/// faults apply: a faulted read answers busy or fails without running, or never answers.
+/// Every direct read of the desktop goes through here, so verify scenarios' read faults apply
+/// here.
 pub(super) async fn execute_direct(
     reads: &DirectReads,
     command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
@@ -229,9 +220,7 @@ impl SupervisorHandle {
         Some(changes)
     }
 
-    /// Every change an agent applies to one of the Library's Resources from now on, with the
-    /// version before it, so a window can say "Claude changed <name>" and offer Undo (restore
-    /// `previous_revision_id`). `None` when unregistered.
+    /// Each with the version before it, so a window can offer Undo. `None` when unregistered.
     #[must_use]
     pub fn watch_agent_changes(&self, library: &LibraryId) -> Option<Receiver<AgentChange>> {
         let mut state = self.state.borrow_mut();
@@ -241,9 +230,7 @@ impl SupervisorHandle {
         Some(changes)
     }
 
-    /// Every batch of skills the daily pass updates on its own from now on (Update
-    /// automatically), each with the version it had just before, so a window can say "<name>
-    /// updated from <source>" and offer Undo. `None` when unregistered.
+    /// Each with the version before it, so a window can offer Undo. `None` when unregistered.
     #[must_use]
     pub fn watch_applied_updates(
         &self,

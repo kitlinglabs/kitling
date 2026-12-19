@@ -1,7 +1,4 @@
-//! Shared presentation test harness over the side-effect-free builders in
-//! [`crate::verify::mount`]: mounted test windows, deterministic settling,
-//! notification counters, a bare editor window, and temporary Libraries opened through the real
-//! supervisor.
+//! Shared presentation test harness over the side-effect-free builders in [`crate::verify::mount`].
 
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::shell::desktop_shell::KitlingDesktop;
@@ -20,6 +17,19 @@ use std::{
     path::Path,
     rc::Rc,
 };
+
+/// Setup confirmed with `harnesses` turned on, so Kitling delivers to them: what Usage and Evals
+/// need before they show their pages.
+pub(crate) fn deliver_to(harnesses: &[domain::harness::HarnessId], cx: &mut App) {
+    drop(desktop_app::preference_writer::change_setup(
+        desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+            confirmed: true,
+            enabled_mask: engine::harness_catalog::harnesses_to_mask(harnesses.iter().copied()),
+            offered_mask: 0,
+        },
+        cx,
+    ));
+}
 
 pub(crate) fn desktop(window: &mut Window, cx: &mut Context<KitlingDesktop>) -> KitlingDesktop {
     test_shell(
@@ -283,7 +293,6 @@ pub(crate) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
     let center = cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds().center());
     cx.simulate_click(center, gpui::Modifiers::default());
 }
-/// How many notifications the window shows.
 pub(crate) fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
 }
@@ -314,7 +323,6 @@ pub(crate) fn select(
     settle_library(cx);
 }
 
-/// Advances the test clock through every busy retry, settling after each.
 pub(crate) fn advance_past_every_retry(cx: &mut VisualTestContext) {
     for pause in crate::busy_backoff::BUSY_BACKOFF {
         cx.executor().advance_clock(pause);
@@ -343,13 +351,11 @@ pub(crate) fn fault_in(faults: &[ReadFault], cx: &mut VisualTestContext) {
     cx.update(|_, cx| VerifyFaults::install(cx, faults));
 }
 
-/// Whether a freshly drawn frame has any row keyed under `name`.
 pub(crate) fn any_keyed_row(name: &'static str, cx: &mut VisualTestContext) -> bool {
     redraw(cx);
     cx.update(|window, _| !keyed_rows(name, window).is_empty())
 }
 
-/// A step through the window's navigation history.
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryStep {
     Back,
@@ -462,17 +468,15 @@ pub(crate) fn editor_window(
 }
 
 pub(crate) const STEP_SHARDS: usize = 4;
-// The shards are written out as `steps_<k>_mod_4` tests; a different count needs other shards.
 const _: () = assert!(
     STEP_SHARDS == 4,
-    "write out one `steps_<k>_mod_N` test per shard"
+    "the shards are written out as `steps_<k>_mod_4` tests: write out one per shard"
 );
 
 pub(crate) fn shard_steps(first: usize, limit: usize) -> impl Iterator<Item = usize> {
     (first..limit).step_by(STEP_SHARDS)
 }
 
-/// A temporary current-schema Library on disk.
 pub(crate) struct TempLibrary {
     root: tempfile::TempDir,
 }
@@ -659,12 +663,14 @@ impl TempLibrary {
             .revision_id)
     }
 
-    /// Asserts the Resource has no head any more: deleted, not merely unreadable.
     #[track_caller]
     pub(crate) fn assert_deleted(&self, resource_id: &domain::identifiers::ResourceId, why: &str) {
         let head = storage::library_store::LibraryStore::open(self.path())
             .and_then(|store| store.resource_head(resource_id));
-        assert!(matches!(head, Ok(None)), "{why}: {head:?}");
+        assert!(
+            matches!(head, Ok(None)),
+            "{why}: the Resource has a head or is unreadable: {head:?}"
+        );
     }
 
     pub(crate) fn revision_digests(

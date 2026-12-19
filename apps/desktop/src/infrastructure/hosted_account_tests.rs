@@ -265,8 +265,6 @@ fn cancel_raised_before_the_wait_starts_ends_it() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-/// The request line is read across as many reads as it arrives in, each read getting its
-/// timeout first.
 #[test]
 fn a_fragmented_callback_is_still_read() -> io::Result<()> {
     struct Fragments(std::collections::VecDeque<&'static [u8]>);
@@ -430,8 +428,7 @@ fn revoke_names_the_token_kind() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Guests, and sign-ins saved before OAuth, hold a session token; the service may replace it in
-/// its `set-auth-token` header.
+/// The service may replace a session token in its `set-auth-token` header.
 #[test]
 fn session_sign_ins_start_renew_and_end_at_the_service() -> Result<(), Box<dyn std::error::Error>> {
     let user = serde_json::json!({

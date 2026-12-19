@@ -15,9 +15,7 @@ use runtime::scheduling::SubscriberId;
 use std::path::{Path, PathBuf};
 
 impl SupervisorHandle {
-    /// Publishes the cached Harness read model to the windows observing it
-    /// ([`super::ApplicationSupervisor::harness_availability`]); they re-render only when it
-    /// changed.
+    /// Windows re-render only when it changed.
     pub(super) fn publish_harness_availability(&self, cx: &mut App) {
         let (availability, read_model, detection_landed, root_changes, plugin_name) = {
             let state = self.state.borrow();
@@ -63,9 +61,8 @@ impl SupervisorHandle {
         self.publish_harness_availability(cx);
     }
 
-    /// Leaves `harness`'s new folder alone for the rest of this session: the question goes
-    /// away and Kitling keeps delivering nothing there, so the folder it used before stays as
-    /// it was. Opened next time with the previous folder's settings, Kitling delivers as before.
+    /// For the rest of this session Kitling delivers nothing to `harness`'s new folder, so the
+    /// folder it used before stays as it was.
     pub fn keep_previous_harness_folder(&self, harness: HarnessId, cx: &mut App) {
         self.state
             .borrow_mut()
@@ -74,9 +71,8 @@ impl SupervisorHandle {
         self.publish_harness_availability(cx);
     }
 
-    /// Applies a Harness selection now, publishing it to the windows, and re-detects on the
-    /// background executor; the reconciliation and re-armed watchers it implies follow once that
-    /// detection lands, so they always see the new configuration.
+    /// Applies the selection at once; reconciliation and re-armed watchers follow once the
+    /// background re-detection lands, so they always see the new configuration.
     pub fn configure_harnesses(
         &self,
         cx: &mut App,
@@ -92,8 +88,7 @@ impl SupervisorHandle {
             if previous.confirmed == confirmed && previous.enabled_harnesses == enabled_harnesses {
                 return false;
             }
-            // The cached detection stands in for the previous selection and, re-applied to the
-            // new configuration, for the current one until the fresh pass lands.
+            // Until the fresh pass lands, the cached detection re-applied stands in for it.
             let previous_active = state.harness_read_model().active();
             state
                 .harness_host
@@ -130,15 +125,9 @@ impl SupervisorHandle {
         }
     }
 
-    /// Names Kitling's own plugin `name` (`None` for the default) from now on, without a
-    /// restart; a name `engine::plugin_name::valid_plugin_name` refuses is the default.
-    ///
-    /// Every open Library, and every one opened later, shares the registry's Harness environment
-    /// (see `HarnessHost::rename_plugin`), so their next delivery writes under `name`.
-    /// Each open Library then reconciles every active Harness, as an open after a restart with
-    /// the new name does: what was delivered into the former plugin moves into the new one and
-    /// the former folder is retired. The caller persists the name
-    /// (`runtime::preferences::save_plugin_name`).
+    /// Takes effect without a restart: each open Library reconciles every active Harness, moving
+    /// what was delivered into the former plugin. A name
+    /// `engine::plugin_name::valid_plugin_name` refuses is the default. The caller persists it.
     pub fn set_plugin_name(&self, cx: &mut App, name: Option<String>) {
         let changed = {
             let mut state = self.state.borrow_mut();
@@ -160,21 +149,14 @@ impl SupervisorHandle {
         }
     }
 
-    /// Bringing in the harnesses' plugins was turned back on: every open Library runs adoption
-    /// now rather than on the next plugin change.
+    /// Runs adoption now rather than on the next plugin change.
     pub fn adopt_harness_plugins(&self) {
         for registration in self.state.borrow().libraries.values() {
             let _ = registration.scheduler.enqueue_plugin_adoption();
         }
     }
 
-    /// Register a library or subscribe to an existing process-owned registration.
-    ///
-    /// Locking, creating or migrating, and opening the Library run on the background executor;
-    /// the returned task settles on the foreground with the subscription. Existing
-    /// registrations are intentionally reused. The supervisor derives the watched native source
-    /// roots from the Library's own registered Projects and the active Harnesses, so every
-    /// subscriber observes the same roots whatever its own view of the Library.
+    /// Opening runs on the background executor; an existing registration is reused.
     pub fn register_library(
         &self,
         cx: &App,
@@ -201,8 +183,7 @@ impl SupervisorHandle {
         cx.spawn(async move |cx| open_and_subscribe(&handle, &data_root, interest, cx).await)
     }
 
-    /// Test-only synchronous registration over the same prepare/open/install steps, for tests
-    /// that exercise what a registration serves rather than how it is scheduled.
+    /// For tests of what a registration serves rather than how it is scheduled.
     #[cfg(any(test, feature = "test-support"))]
     pub fn register_library_blocking(
         &self,
@@ -320,9 +301,7 @@ impl SupervisorHandle {
             != 0
     }
 
-    /// Test hook: Libraries registered from now on deliver to the Harnesses detected under
-    /// `home` (a scratch home), in place of the unit tests' home that does not exist and their
-    /// configuration that delivers nowhere.
+    /// Libraries registered from now on deliver to the Harnesses detected under `home`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn use_scratch_home_for_test(&self, home: &std::path::Path) {
         self.state.borrow_mut().harness_host =
@@ -349,10 +328,6 @@ impl SupervisorHandle {
         drop(self.state.borrow_mut().take_shutdown_tasks(None));
     }
 
-    /// Stops admission, requests cancellation for active coordinator operations, cancels
-    /// foreground lane and watch tasks, and returns the background-only drains to await before
-    /// exit.
-    ///
     /// GPUI bounds quit futures by `SHUTDOWN_TIMEOUT` while parking the main thread, so every
     /// future awaited by [`ShutdownWork::drain`] must be driven by a background thread.
     pub(super) fn begin_shutdown(&self, background: &BackgroundExecutor) -> ShutdownWork {
@@ -361,8 +336,6 @@ impl SupervisorHandle {
             .take_shutdown_tasks(Some(background))
     }
 
-    /// Convenience for tests: begins shutdown and returns a `Send` future awaiting its background
-    /// drains.
     #[cfg(any(test, feature = "test-support"))]
     pub fn shutdown_and_drain(
         &self,
@@ -371,30 +344,20 @@ impl SupervisorHandle {
         self.begin_shutdown(background).drain()
     }
 
-    /// Rearms every registered watcher after the operating system wakes from sleep.
-    ///
-    /// `notify` watchers are intentionally owned by their GPUI task. Replacing each runtime here
-    /// keeps that tracking model intact while ensuring the native watches are recreated after a
-    /// sleep/wake cycle. Once each replacement watcher is installed (or fails to start), its
-    /// Library's Resource queries are invalidated and one automatic catch-up observation is
-    /// queued: an indexed refresh, a full native-source scan when source checks are enabled, and
-    /// a full activity scan.
+    /// Native watches must be recreated after a sleep/wake cycle; each Library then gets one
+    /// automatic catch-up observation.
     pub fn rearm_all(&self, cx: &App) {
         self.state.borrow_mut().rearm_all(self, cx);
     }
 
-    /// Applies system thermal pressure to automatic refresh policy without disabling explicit
-    /// user actions. Manual refreshes, pages, details, and mutations continue to use their
-    /// existing request lanes while watcher-triggered refreshes are held until nominal/fair.
+    /// Holds only watcher-triggered refreshes; explicit user actions keep running.
     pub fn set_energy_constrained(&self, constrained: bool) {
         self.state.borrow_mut().set_energy_constrained(constrained);
     }
 }
 
-/// Prepares the Library's folder off the foreground, then subscribes to the registration at its
-/// canonical root, first opening it on the background executor when there is none. A folder
-/// already opening is awaited rather than opened again, and a failed open fails everyone awaiting
-/// it.
+/// A folder already opening is awaited rather than opened again, and a failed open fails everyone
+/// awaiting it.
 #[expect(
     clippy::future_not_send,
     reason = "holds GPUI Rc<RefCell<LibraryRegistry>> across awaits on the foreground executor"
@@ -481,8 +444,7 @@ fn start_open(
                     );
                 };
                 let handle = SupervisorHandle { state };
-                // Only the registry's own handle is left: every caller moved on, so nobody would
-                // subscribe to the registration, and nobody would ever unregister it.
+                // Only the registry's own handle is left, so nobody would ever unregister it.
                 let abandoned = handle
                     .state
                     .borrow()
@@ -508,15 +470,14 @@ fn start_open(
                 handle.publish_harness_availability(cx);
                 settled
             });
-            // A refused Library (a copy, abandoned, or opened during quit) is released before the open
-            // settles, so quit awaiting it finds the Library free. Stopping its native watcher
-            // blocks, so it never runs on the foreground.
+            // Released before the open settles, so quit awaiting it finds the Library free.
+            // Stopping its native watcher blocks, so never on the foreground.
             if let Some(refused) = refused {
                 cx.background_spawn(async move { drop(refused) }).await;
             }
             cx.update(|_| {
                 if let Some(state) = state.upgrade() {
-                    // Dropping the registry's handle on this task is safe: it settles in this poll.
+                    // Safe to drop the registry's handle on this task: it settles in this poll.
                     let opening = state.borrow_mut().opening.remove(&root);
                     drop(opening);
                 }

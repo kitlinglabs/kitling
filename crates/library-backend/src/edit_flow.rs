@@ -1,10 +1,6 @@
-//! When an edit made to Kitling's copy in a harness folder is taken in, and whether Kitling may
-//! take it in on its own.
+//! When an edit made to Kitling's copy in a harness folder is taken in.
 //!
-//! An edited copy settles first: it becomes a version only once it has held the same bytes for
-//! the quiet period, so a burst of saves makes one version. The clock is injected, so tests
-//! advance it instead of waiting. Agent writes (Settings › Agent access) are read on each
-//! review: Kitling can't tell a person's edit from an agent's, so with them off it asks.
+//! Kitling can't tell a person's edit from an agent's, so with agent writes off it asks.
 
 use domain::identifiers::InstallationId;
 use std::collections::HashMap;
@@ -12,7 +8,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// How long an edited copy must stay unchanged before it is taken in.
+/// A burst of saves makes one version.
 pub const EDIT_QUIET_PERIOD: Duration = Duration::from_secs(30);
 
 type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
@@ -60,7 +56,6 @@ impl EditFlow {
         self
     }
 
-    /// Takes an edit in once it has been quiet for `quiet` instead of [`EDIT_QUIET_PERIOD`].
     #[must_use]
     pub const fn with_quiet_period(mut self, quiet: Duration) -> Self {
         self.quiet = quiet;

@@ -1,8 +1,7 @@
 //! Hosted account contracts and local session coordination for Kitling.
 //!
-//! Account identity is deliberately separate from the Library aggregate. The session state only
-//! contains the bounded account snapshot; bearer credentials are owned by a platform credential
-//! store and never become part of a Library snapshot or portable package.
+//! Bearer credentials are owned by a platform credential store and never become part of the
+//! session state, a Library snapshot, or a portable package.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -20,10 +19,7 @@ pub struct AccountSnapshot {
     pub image: Option<String>,
 }
 
-/// An opaque secret whose `Debug` output never reveals the value.
-///
-/// There is deliberately no `Display` implementation; callers must opt in with
-/// [`SecretString::expose_secret`] at the one place the raw value is needed.
+/// `Debug` never reveals the value, and there is deliberately no `Display`.
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(transparent)]
 pub struct SecretString(String);
@@ -143,8 +139,7 @@ pub struct HostedIdentity {
     pub is_anonymous: bool,
 }
 
-/// A successful authentication result. The credential must be handed directly to a
-/// [`CredentialStore`] and must not be placed into an [`AccountSession`].
+/// The credential must be handed directly to a [`CredentialStore`], never an [`AccountSession`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthenticatedAccount {
     pub snapshot: AccountSnapshot,
@@ -188,12 +183,11 @@ pub enum CredentialStoreError {
     Invalid,
 }
 
-/// Cancels a browser sign-in. An adapter waiting on something that cannot see the flag (such as
-/// a thread blocked in `accept`) registers a waker with [`BrowserAuthCancel::wake_on_cancel`].
+/// A wait that cannot see the flag (a thread blocked in `accept`) registers a waker with
+/// [`BrowserAuthCancel::wake_on_cancel`].
 #[derive(Clone, Default)]
 pub struct BrowserAuthCancel(std::sync::Arc<BrowserAuthCancelState>);
 
-/// Wakes a wait that cannot see the cancel flag.
 pub type CancelWaker = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
@@ -218,9 +212,8 @@ impl BrowserAuthCancel {
         self.0.cancelled.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Records (or, with `None`, clears) the waker a later [`Self::cancel`] calls. The waiting
-    /// side checks the flag after registering, so a cancel racing the registration is never
-    /// missed.
+    /// The waiting side checks the flag after registering, so a cancel racing the registration
+    /// is never missed.
     pub fn wake_on_cancel(&self, waker: Option<CancelWaker>) {
         *self.waker() = waker;
     }
@@ -297,7 +290,6 @@ enum AccountPhase {
     },
 }
 
-/// Session state machine independent from GPUI and network executors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountSession {
     phase: AccountPhase,
@@ -388,7 +380,7 @@ impl AccountSession {
         matches!(&self.phase, AccountPhase::Loading { request: current, .. } if current.0 == request.0)
     }
 
-    /// Accepts a load's account only when it belongs to the current request.
+    /// Only for the current request.
     pub fn finish_load(
         &mut self,
         request: AccountRequestId,
@@ -430,9 +422,7 @@ impl AccountSession {
         true
     }
 
-    /// Starts sign-out only when an authenticated identity is available.
-    ///
-    /// The session remains associated with the account until local credential deletion succeeds.
+    /// The session keeps the account until local credential deletion succeeds.
     pub fn begin_sign_out(&mut self) -> Option<AccountRequestId> {
         let account = match &self.phase {
             AccountPhase::Settled(
@@ -445,7 +435,7 @@ impl AccountSession {
         Some(request)
     }
 
-    /// Commits a completed sign-out only when it belongs to the current request.
+    /// Only for the current request.
     pub fn finish_sign_out(
         &mut self,
         request: AccountRequestId,

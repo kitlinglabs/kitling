@@ -12,11 +12,8 @@ use rusqlite::OptionalExtension as _;
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 
 impl LibraryStore {
-    /// Starts a durable operation record before any canonical or native bytes are changed.
-    ///
     /// The caller supplies a process-generated identity so a restarted process cannot reuse an
-    /// earlier operation's row. The metadata is intentionally opaque to storage but bounded by
-    /// the caller's command model.
+    /// earlier operation's row.
     #[cfg(any(test, feature = "test-support"))]
     pub fn begin_operation(
         &self,
@@ -34,8 +31,6 @@ impl LibraryStore {
         )
     }
 
-    /// Starts a durable operation record attributed to `actor`.
-    ///
     /// `actor` is `app`, `cli:<name>`, or `agent:<name>`.
     pub fn begin_operation_as(
         &self,
@@ -75,11 +70,8 @@ impl LibraryStore {
         })
     }
 
-    /// Advances a durable operation through an allowed lifecycle transition.
-    ///
-    /// A transition is rejected when it would skip a commit boundary. Recovery-required records
-    /// are deliberately not advanced by this method; an explicit recovery workflow must decide
-    /// whether the native target is safe to restore or preserve.
+    /// A transition that would skip a commit boundary is rejected. Recovery-required records are
+    /// left to an explicit recovery workflow.
     pub fn update_operation(
         &self,
         operation_id: &str,
@@ -110,11 +102,9 @@ impl LibraryStore {
         })
     }
 
-    /// Records a mutation failure using the last durable checkpoint to select its safe state.
-    ///
-    /// Before an external commit the failure is terminal. After an external commit it requires
-    /// recovery inspection because filesystem and metadata authority may disagree. Returns
-    /// `None` when the operation is missing or already terminal or awaiting recovery.
+    /// After an external commit a failure needs recovery inspection, because filesystem and
+    /// metadata authority may disagree. `None` when the operation is missing, terminal, or
+    /// awaiting recovery.
     pub fn fail_operation(
         &self,
         operation_id: &str,
@@ -139,7 +129,6 @@ impl LibraryStore {
             .map(Some)
     }
 
-    /// Reads one durable operation record.
     pub fn operation(&self, operation_id: &str) -> Result<Option<OperationRecord>, LibraryError> {
         self.connection
             .query_row(
@@ -153,11 +142,7 @@ impl LibraryStore {
             .context("read durable operation")
     }
 
-    /// Marks interrupted open operations as requiring explicit recovery and returns them.
-    ///
-    /// This method never guesses whether a target swap or receipt publication succeeded. It
-    /// converts only non-terminal records to `recovery-required`; the later recovery workflow is
-    /// responsible for inspecting journals, target bytes, and receipts.
+    /// Never guesses whether a target swap or receipt publication succeeded.
     pub fn recover_operations(&mut self) -> Result<Vec<OperationRecord>, LibraryError> {
         let timestamp = now_ms();
         let transaction = self
@@ -201,13 +186,9 @@ impl LibraryStore {
         self.operations(Some(OperationLedgerState::RecoveryRequired))
     }
 
-    /// Resolves one interrupted operation after an explicit recovery workflow has inspected its
-    /// journal, target bytes, and receipt state.
-    ///
-    /// Recovery is intentionally separate from [`Self::update_operation`]. This prevents a
-    /// normal mutation path from treating an interrupted operation as complete without first
-    /// proving the external filesystem and metadata outcome. `Complete` is valid here only for a
-    /// caller that has performed that verification; startup recovery never selects it.
+    /// Separate from [`Self::update_operation`], so a normal mutation path never treats an
+    /// interrupted operation as complete without proof. `Complete` is valid only for a caller
+    /// that inspected the outcome; startup recovery never selects it.
     pub fn resolve_recovery(
         &self,
         operation_id: &str,
@@ -263,7 +244,6 @@ impl LibraryStore {
         usize_from_i64(count, "operations naming a resource")
     }
 
-    /// Lists recent durable operation records, optionally filtered by state.
     pub fn operations(
         &self,
         state: Option<OperationLedgerState>,

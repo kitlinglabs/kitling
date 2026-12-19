@@ -1,6 +1,3 @@
-//! The stored words of an eval run: its id, what started it, how it ended, and what each step
-//! of a try was.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

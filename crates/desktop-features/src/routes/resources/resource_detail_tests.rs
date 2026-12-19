@@ -44,7 +44,6 @@ impl ResourceDetailHarness {
         };
         let selection = route.read(cx).selection().clone();
         let version_history = route.read(cx).version_history().clone();
-        let version_picker = route.read(cx).version_picker().clone();
         let library = self.desktop.read(cx).library.clone();
         let detail = cx.new(|cx| {
             crate::routes::resources::resource_route::detail_view::ResourceDetailView::new(
@@ -53,7 +52,6 @@ impl ResourceDetailHarness {
                 &selection,
                 &library_route,
                 version_history,
-                version_picker,
                 &library,
                 cx,
             )
@@ -70,7 +68,6 @@ impl gpui::Render for ResourceDetailHarness {
     }
 }
 
-/// A Resource detail whose native sources have the given statuses.
 fn detail_with_sources(
     statuses: &[domain::resource::SourceStatus],
 ) -> engine::read_models::ResourceDetail {
@@ -104,7 +101,6 @@ fn detail_with_sources(
     detail
 }
 
-/// Mounts the detail pane showing `detail` and draws it; returns the pane.
 fn show_detail_pane(
     detail: engine::read_models::ResourceDetail,
     cx: &mut gpui::TestAppContext,
@@ -120,7 +116,7 @@ fn show_detail_pane(
     (view, cx)
 }
 
-/// Mounts the detail pane as a mixed list (a Project's All tab) shows it, where Type shows.
+/// As a mixed list (a Project's All tab) shows it, where Type shows.
 fn show_mixed_detail_pane(
     detail: engine::read_models::ResourceDetail,
     cx: &mut gpui::TestAppContext,
@@ -183,8 +179,6 @@ fn taken_file_detail(taken: bool) -> engine::read_models::ResourceDetail {
     detail
 }
 
-/// Swaps the detail an already mounted [`show_detail_pane`] shows, so one mount checks a line
-/// both present and absent.
 fn replace_shown_detail(
     view: &Entity<KitlingDesktop>,
     detail: engine::read_models::ResourceDetail,
@@ -299,9 +293,6 @@ fn installed_nowhere_detail_offers_delete_from_library(cx: &mut gpui::TestAppCon
     );
 }
 
-/// An installed Resource shows its Type and Harnesses avatar stack in the facts strip, and no
-/// legacy identity or usage row.
-/// On a kind's own page the details leave out Type: the page already names the kind.
 #[gpui::test]
 fn an_installed_resource_shows_its_harness_stack_and_no_type_on_its_page(
     cx: &mut gpui::TestAppContext,
@@ -329,8 +320,6 @@ fn an_installed_resource_shows_its_harness_stack_and_no_type_on_its_page(
     });
 }
 
-/// A taken instruction file shows one line, "Claude Code already has a CLAUDE.md", with
-/// Replace and Keep; a free one shows none.
 #[gpui::test]
 fn a_taken_instruction_file_shows_one_line_with_replace_and_keep(cx: &mut gpui::TestAppContext) {
     let (view, cx) = show_detail_pane(taken_file_detail(true), cx);
@@ -353,8 +342,6 @@ fn a_taken_instruction_file_shows_one_line_with_replace_and_keep(cx: &mut gpui::
     );
 }
 
-/// A Codex user Target that reads `AGENTS.override.md` instead shows one status line, "Codex is
-/// using AGENTS.override.md instead"; none without the override.
 #[gpui::test]
 fn an_instruction_override_shows_one_status_line(cx: &mut gpui::TestAppContext) {
     let mut detail = taken_file_detail(false);
@@ -381,7 +368,6 @@ fn an_instruction_override_shows_one_status_line(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// Replace and Keep each send their own intent for the line they sit on.
 #[gpui::test]
 fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::TakenFileChoice;
@@ -422,8 +408,6 @@ fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Saved harness copies stay quiet inside Version history (reflected in the Versions trigger)
-/// rather than adding inline status rows under Versions.
 #[gpui::test]
 fn saved_copies_render_no_inline_note_under_versions(cx: &mut gpui::TestAppContext) {
     let mut detail = provided_detail(None, false);
@@ -455,8 +439,6 @@ fn saved_copies_render_no_inline_note_under_versions(cx: &mut gpui::TestAppConte
     });
 }
 
-/// A Target a plugin provides reads as installed there (S4b) without a line of its own: the
-/// Source row already says where the Resource is from, and Kitling has no copy to remove.
 #[gpui::test]
 fn a_provided_target_reads_as_installed_without_a_line(cx: &mut gpui::TestAppContext) {
     let (_, cx) = show_detail_pane(provided_detail(None, false), cx);
@@ -492,9 +474,6 @@ fn a_provided_target_reads_as_installed_without_a_line(cx: &mut gpui::TestAppCon
     );
 }
 
-/// Remove copy is a link beside the reason. Each step replaces it in place, never a toast:
-/// busy while it runs, then "Copy removed" with focus on the line's reason, or why nothing was
-/// removed with Try again.
 #[gpui::test]
 fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{
@@ -587,8 +566,6 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
     assert!(!rendered("resource-installed-nowhere-badge", cx));
 }
 
-/// Remove copy finds its Target among the provided ones and, when no Library can take the
-/// removal, says so on that line with its recovery instead of a toast.
 #[gpui::test]
 fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
@@ -620,8 +597,6 @@ fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppCont
     });
 }
 
-/// An edited copy is named on its taken copy line, but a Missing copy at another Target is
-/// not, so it gets an attention line of its own.
 #[gpui::test]
 fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppContext) {
     let mut detail = with_edited_copy(provided_detail(
@@ -647,9 +622,6 @@ fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppC
     );
 }
 
-/// An unreadable edited copy at a provided Target: its plugin line only says "Has its own edits",
-/// with no Remove copy, and the residual "Not synced: …" line offers Show in Finder (never Use
-/// Kitling's version or Review).
 #[gpui::test]
 fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::SHOW_COPY_IN_FINDER;
@@ -701,7 +673,6 @@ fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui:
     );
 }
 
-/// The inspector says nothing about a Harness's copy: an edit made there is the user's.
 #[gpui::test]
 fn a_harness_copy_shows_no_exception_line(cx: &mut gpui::TestAppContext) {
     use domain::resource::SourceStatus;
@@ -711,8 +682,6 @@ fn a_harness_copy_shows_no_exception_line(cx: &mut gpui::TestAppContext) {
     }));
 }
 
-/// The header's Edit button shows the source; while editing the header offers Cancel and Save
-/// in its place, and Cancel, with nothing changed, returns to Preview.
 #[gpui::test]
 fn the_header_edit_button_becomes_cancel_and_save_while_editing(cx: &mut gpui::TestAppContext) {
     let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
@@ -773,9 +742,6 @@ fn the_header_edit_button_becomes_cancel_and_save_while_editing(cx: &mut gpui::T
     assert_eq!(toggle(cx).label(), Some("Edit"));
 }
 
-/// A Remove copy asked for while another runs on the same Resource never starts: the running
-/// one stays on "Removing". (The Library holds the Resource busy only once a removal is
-/// submitted; `a_copy_removal_keeps_holding_delete_across_a_reopen` covers that hold.)
 #[gpui::test]
 fn a_refused_remove_copy_keeps_the_running_one(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{PluginCopyPhase, PluginCopyRemoval};
@@ -828,8 +794,6 @@ fn a_refused_remove_copy_keeps_the_running_one(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A running Remove copy's line ends with its own answer; a re-open leaves it running, and a
-/// Library switch, whose answers are dropped, ends it so it never stays on "Removing".
 #[gpui::test]
 fn a_remove_copy_line_ends_with_its_answer_or_a_library_switch(cx: &mut gpui::TestAppContext) {
     use crate::routes::library::library_session_controller::LibrarySessionEvent;
@@ -890,9 +854,6 @@ fn a_remove_copy_line_ends_with_its_answer_or_a_library_switch(cx: &mut gpui::Te
     assert_eq!(removing(cx), None, "the line does not stay on Removing");
 }
 
-/// A Resource a harness loads from its own plugin offers Uninstall plugin on the plugin line,
-/// even when it is Off (the plugin still loads it). Uninstall asks first, runs the harness's own
-/// uninstall through the app's agent setup, and the line then says the plugin is uninstalled.
 #[gpui::test]
 fn uninstall_plugin_asks_then_runs_the_harnesss_own_uninstall(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{PLUGIN_UNINSTALLED, UNINSTALL_PLUGIN};
@@ -929,8 +890,6 @@ fn uninstall_plugin_asks_then_runs_the_harnesss_own_uninstall(cx: &mut gpui::Tes
     );
 }
 
-/// A plugin Kitling can't pass to a command (a Project install, another harness, or an id that
-/// isn't plain) offers no Uninstall plugin.
 #[gpui::test]
 fn no_uninstall_is_offered_for_a_plugin_id_that_is_not_plain(cx: &mut gpui::TestAppContext) {
     let mut detail = provided_detail(None, false);
@@ -1048,8 +1007,8 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
     let (view, cx) = open_library_at_home(cx, &library, home.path(), []);
     cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
     select(&view, &review, cx);
-    // In regular width the Library already announces no active harness, so Harnesses shows plain
-    // "None" with no duplicate Set up harnesses button.
+    // In regular width the sidebar's footer already says no harness gets the Library, so
+    // Harnesses shows plain "None" with no duplicate Choose harnesses button.
     cx.update(|window, _| {
         let none = desktop_ui::rendered_node(window, "resource-harnesses-none");
         assert_eq!(none.role(), Some(gpui::Role::Label));
@@ -1062,7 +1021,7 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
         assert!(
             gpui_base::test_support::find(window, &[], &"resource-set-up-harnesses".into())
                 .is_none(),
-            "no Set up harnesses button when Library says no harness"
+            "no Choose harnesses button while the footer says no harness"
         );
     });
 
@@ -1076,18 +1035,72 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
         assert_eq!(none.description(), Some("Not installed in any AI harness"));
         let set_up = desktop_ui::rendered_node(window, "resource-set-up-harnesses");
         assert_eq!(set_up.role(), Some(gpui::Role::Button));
+        assert_eq!(
+            set_up.label(),
+            Some(crate::presenters::FINISH_SETUP),
+            "not set up"
+        );
+    });
+
+    // Once Setup is confirmed with no harness, the way on is choosing one.
+    cx.update(|_, cx| {
+        drop(desktop_app::preference_writer::change_setup(
+            desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+                confirmed: true,
+                enabled_mask: 0,
+                offered_mask: 0,
+            },
+            cx,
+        ));
+    });
+    settle_library(cx);
+    cx.update(|window, _| {
+        let set_up = desktop_ui::rendered_node(window, "resource-set-up-harnesses");
+        assert_eq!(
+            set_up.label(),
+            Some(crate::presenters::CHOOSE_HARNESSES),
+            "Library only"
+        );
     });
 }
 
-/// The summary sits on a tinted, full-bleed frontmatter band above the open document canvas:
-/// the band reaches both edges of the pane, and the Instructions label sits below it.
+#[test]
+fn the_installed_nowhere_action_follows_setup() {
+    use crate::routes::resources::resource_route::detail_view::{ResourceDetailEvent, facts};
+    use desktop_app::setup_stage::SetupStage::{Delivering, LibraryOnly, NotSetUp};
+    for (stage, expected) in [
+        (
+            NotSetUp,
+            (
+                crate::presenters::FINISH_SETUP,
+                ResourceDetailEvent::FinishSetup,
+            ),
+        ),
+        (
+            LibraryOnly,
+            (
+                crate::presenters::CHOOSE_HARNESSES,
+                ResourceDetailEvent::SetUpHarnesses,
+            ),
+        ),
+        (
+            Delivering,
+            (
+                crate::presenters::CHOOSE_HARNESSES,
+                ResourceDetailEvent::SetUpHarnesses,
+            ),
+        ),
+    ] {
+        assert_eq!(facts::set_up_action(stage), expected, "{stage:?}");
+    }
+}
+
 #[gpui::test]
 fn the_summary_is_a_full_bleed_band_above_the_instructions(cx: &mut gpui::TestAppContext) {
     let (_, cx) = show_detail_pane(
         detail_with_sources(&[domain::resource::SourceStatus::InSync]),
         cx,
     );
-    // The header spans the pane; the band lines up with it on both sides.
     let pane = cx
         .debug_bounds("resource-detail-header")
         .unwrap_or_else(|| panic!("the details draw their header"));
@@ -1120,8 +1133,6 @@ fn the_summary_is_a_full_bleed_band_above_the_instructions(cx: &mut gpui::TestAp
     });
 }
 
-/// A long description shows two lines and Show more; Show more shows it all and becomes Show
-/// less. A short one has no disclosure.
 #[gpui::test]
 fn a_long_description_is_clamped_behind_show_more(cx: &mut gpui::TestAppContext) {
     let (view, cx) = show_detail_pane(
@@ -1175,8 +1186,6 @@ fn a_long_description_is_clamped_behind_show_more(cx: &mut gpui::TestAppContext)
     });
 }
 
-/// Show more on one Resource, then another Resource's Show more shows that one's description
-/// in full on the first click.
 #[gpui::test]
 fn show_more_on_another_resource_expands_it_at_once(cx: &mut gpui::TestAppContext) {
     let long = "Use when reviewing a change: check correctness, clarity, naming, error \
@@ -1228,8 +1237,8 @@ fn drag_point(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     cx.simulate_mouse_up(moved, gpui::MouseButton::Left, gpui::Modifiers::default());
 }
 
-/// The test platform's `start_window_move` is `unimplemented!()`, so dragging across the
-/// details header's stretched title reaching it proves `track_focus` no longer blocks drag.
+/// The test platform's `start_window_move` is `unimplemented!()`, so reaching it proves the
+/// stretched title starts a window drag.
 #[gpui::test]
 #[should_panic(expected = "not implemented")]
 fn dragging_the_resource_name_in_the_header_moves_the_window(cx: &mut gpui::TestAppContext) {
@@ -1242,8 +1251,6 @@ fn dragging_the_resource_name_in_the_header_moves_the_window(cx: &mut gpui::Test
     drag_point(cx, at);
 }
 
-/// Pressing the header's Edit button with slight pointer drift still clicks Edit rather than
-/// starting a window drag.
 #[gpui::test]
 fn dragging_the_edit_button_with_drift_still_opens_editing(cx: &mut gpui::TestAppContext) {
     let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
@@ -1257,7 +1264,6 @@ fn dragging_the_edit_button_with_drift_still_opens_editing(cx: &mut gpui::TestAp
     assert!(view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing()));
 }
 
-/// While editing, dragging inside the name input selects text instead of moving the window.
 #[gpui::test]
 fn dragging_the_name_editor_while_editing_does_not_move_the_window(cx: &mut gpui::TestAppContext) {
     let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
@@ -1277,7 +1283,6 @@ fn dragging_the_name_editor_while_editing_does_not_move_the_window(cx: &mut gpui
     assert!(view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing()));
 }
 
-/// The version history panel's header also drags the window.
 #[gpui::test]
 #[should_panic(expected = "not implemented")]
 fn dragging_the_version_history_header_moves_the_window(cx: &mut gpui::TestAppContext) {
@@ -1296,7 +1301,6 @@ fn dragging_the_version_history_header_moves_the_window(cx: &mut gpui::TestAppCo
     drag_point(cx, at);
 }
 
-/// The placeholder detail header (before a detail loads) also drags the window.
 #[gpui::test]
 #[should_panic(expected = "not implemented")]
 fn dragging_the_placeholder_header_moves_the_window(cx: &mut gpui::TestAppContext) {

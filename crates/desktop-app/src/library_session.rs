@@ -34,11 +34,8 @@ pub enum LibraryMutationSubmissionError {
     LibraryBusy,
 }
 
-/// A window's claim on one subscription: its epoch and the mailbox delivered to the window.
-///
-/// The process supervisor keeps the sending side and owns the watcher/controller. A window only
-/// owns this receiver; `LibraryRoute` owns the one GPUI task draining it, so cancellation and
-/// reset ordering stay explicit.
+/// `LibraryRoute` owns the one GPUI task draining it, so cancellation and reset ordering stay
+/// explicit.
 pub struct LibrarySubscriptionLease {
     epoch: LibrarySessionEpoch,
     mailbox: SubscriberMailboxReceiver,
@@ -75,11 +72,8 @@ pub enum LibraryWatchStatusError {
     Unusable,
 }
 
-/// Where the window's open of its Library stands.
-///
-/// The error page, the startup progress, the
-/// data-error banner and what Refresh does all derive from it, and every registration result
-/// moves it ([`Self::registration_failed`] or [`Self::attached`]).
+/// The error page, the startup progress, the data-error banner and what Refresh does all derive
+/// from it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryOpen(OpenPhase);
 
@@ -107,10 +101,7 @@ pub enum LibraryErrorCause<'a> {
     Registration(&'a SupervisorError),
 }
 
-/// Whether a registration failure keeps the Library from showing at all.
-///
-/// It cannot be opened, owned or watched, a newer Kitling has used it, or it sits in a synced
-/// folder. Registration is the only open, so such a Library shows the error page.
+/// Registration is the only open, so such a Library shows the error page.
 #[must_use]
 pub const fn blocks_the_library(error: &SupervisorError) -> bool {
     matches!(
@@ -281,10 +272,8 @@ impl Default for LibrarySession {
 }
 
 impl LibrarySession {
-    /// Attaches one process-owned Library subscription to this window.
-    ///
-    /// The previous receiver lease is dropped before the new subscription is exposed. The
-    /// returned epoch must accompany the receive task spawned for its mailbox.
+    /// The previous lease is dropped before the new subscription is exposed. The returned epoch
+    /// must accompany the receive task spawned for its mailbox.
     pub fn attach_subscription(
         &mut self,
         subscription: LibrarySubscription,

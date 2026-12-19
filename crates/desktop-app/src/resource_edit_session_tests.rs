@@ -120,8 +120,6 @@ fn recovery_rejects_newer_edits_and_reopened_resources() {
     assert!(!session().accepts_recovery(&request));
 }
 
-/// Both editors classify a recovered draft with one rule: it is compatible only when it was
-/// written for the same Resource at the head the editor opened.
 #[test]
 fn inspector_and_sheet_recovery_share_one_compatibility_rule()
 -> Result<(), Box<dyn std::error::Error>> {

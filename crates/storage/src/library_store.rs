@@ -254,7 +254,6 @@ const GLOBAL_INSTRUCTION_SQL_RESOURCES: &str = "(
 const MAX_ACTIVITY_EVENTS: usize = 16_384;
 const MAX_ACTIVITY_DAY_BUCKETS: usize = 366;
 
-/// Durable states for an operation that may span `SQLite` and native filesystem writes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OperationLedgerState {
     Planned,
@@ -299,13 +298,11 @@ impl OperationLedgerState {
     }
 }
 
-/// A durable operation record retained by the local library store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationRecord {
     pub operation_id: String,
     pub kind: String,
     pub generation: u64,
-    /// Current durable lifecycle state.
     pub state: OperationLedgerState,
     pub details_json: String,
     /// Last durable error or recovery explanation, when present.
@@ -409,7 +406,6 @@ pub struct LibraryReadModel {
     pub untagged_count: usize,
 }
 
-/// `SQLite` metadata/index state for one local library.
 #[derive(Debug)]
 pub struct LibraryStore {
     data_root: PathBuf,

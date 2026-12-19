@@ -1,5 +1,3 @@
-//! Signing the Kitling catalog by hand.
-//!
 //! The catalog's Ed25519 private keys (a primary and an offline backup) stay on hardware or
 //! offline: never in CI, an environment variable, or this repository. `sign` reads the key from
 //! a path the maintainer names and refuses a path inside the repository.

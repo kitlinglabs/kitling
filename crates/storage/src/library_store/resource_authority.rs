@@ -1,8 +1,4 @@
 //! Resource authority and immutable revision persistence.
-//!
-//! This module owns the resource-shaped `SQLite` queries, payload decoding, parent validation, and
-//! canonical/pinned-byte verification used by [`super::LibraryStore`]. The parent store remains
-//! the sole owner of the `SQLite` connection and transaction lifecycle.
 
 use super::SqliteResultExt as _;
 use super::{LibraryError, LibraryStore, MAX_PAGE_SIZE, MAX_RESOURCE_PAYLOAD_BYTES};
@@ -19,10 +15,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 impl LibraryStore {
-    /// Loads one durable resource and its verified canonical files in a single pass.
-    ///
-    /// This is useful for operations that need both the resource metadata and the bundle bytes;
-    /// it avoids reading and verifying the same canonical files twice.
+    /// Avoids reading and verifying the same canonical files twice.
     pub fn resource_with_files(
         &self,
         resource_id: &str,
@@ -37,10 +30,8 @@ impl LibraryStore {
         Ok(Some((resource, files)))
     }
 
-    /// Loads one durable resource's metadata from `SQLite` only.
-    ///
-    /// Never reads or verifies canonical files, so a resource whose files are missing still
-    /// loads. Entrypoint content is not hydrated.
+    /// Never reads canonical files, so a resource whose files are missing still loads.
+    /// Entrypoint content is not hydrated.
     pub fn resource_metadata(&self, resource_id: &str) -> Result<Option<Resource>, LibraryError> {
         crate::validate_resource_id_shape(resource_id)?;
         let payload = self
@@ -381,7 +372,6 @@ impl LibraryStore {
         Ok(Some((head, revision)))
     }
 
-    /// Checks a head revision's pinned bytes against its manifest.
     pub(crate) fn verify_head_bytes(
         &self,
         revision: &ResourceRevision,
@@ -415,10 +405,8 @@ impl LibraryStore {
         Ok(revision)
     }
 
-    /// Returns the app-owned local byte root for a pinned revision.
-    ///
-    /// The returned path must not be treated as available until the associated revision reports
-    /// `content_available = true` and its bytes pass verification.
+    /// Not available until the revision reports `content_available = true` and its bytes pass
+    /// verification.
     pub fn revision_files_root(
         &self,
         resource_id: &str,

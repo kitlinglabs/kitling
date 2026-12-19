@@ -1,7 +1,7 @@
-//! The Change source folder sheet (design spec S4c): up to five folders of the source's
-//! repository it could move to. Use folder moves the source there and takes the files there
-//! as an update Kitling applies: nothing is approved, and a member
-//! with the user's own edits keeps its copy.
+//! The Change source folder sheet: up to five folders of the repository the source could use.
+//!
+//! Use folder moves the source there and takes the files there as an update Kitling applies:
+//! nothing is approved, and a member with the user's own edits keeps its copy.
 
 use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::UpstreamPath;

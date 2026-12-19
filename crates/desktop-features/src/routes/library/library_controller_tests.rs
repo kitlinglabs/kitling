@@ -1,5 +1,3 @@
-//! Tests for the Library session controller.
-
 use crate::routes::discover::sources::source_folder::{FolderPhase, SourceTarget};
 use crate::routes::resources::publish::share_sheet::{ShareStep, SharedSkill};
 use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -52,8 +50,6 @@ impl gpui::Render for Blank {
     }
 }
 
-/// A sheet that cannot open (here its window is still being built, so nothing can attach to it)
-/// leaves the state behind it closed: nothing shows it, and nothing waits on it.
 #[gpui::test]
 fn a_sheet_that_cannot_open_leaves_its_state_closed(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));

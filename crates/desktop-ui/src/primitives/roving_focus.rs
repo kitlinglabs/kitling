@@ -1,6 +1,3 @@
-//! Single-Tab-stop arrow-key focus for composite controls Kitling builds itself (the version
-//! history list). It uses only public GPUI API.
-
 use gpui::{App, Axis, ElementId, FocusHandle, Keystroke, Window};
 
 /// Keyboard focus for a composite control with a single Tab stop, such as a
@@ -104,8 +101,8 @@ mod tests {
     use super::*;
 
     proptest::proptest! {
-        /// Arrows move to the nearest enabled item in their direction, wrapping at the ends, and
-        /// Home and End to the first and last; arrows across a one-axis group do nothing, and with nothing enabled, focus goes nowhere.
+        /// Arrows wrap at the ends, Home and End go to the first and last, arrows across a
+        /// one-axis group do nothing, and with nothing enabled focus goes nowhere.
         #[test]
         fn keys_move_to_the_nearest_enabled_item(
             disabled in proptest::collection::vec(proptest::bool::ANY, 1..8),

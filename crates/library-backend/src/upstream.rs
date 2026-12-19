@@ -1,10 +1,8 @@
-//! Upstream sources for the `SQLite` backend: reads, reviewed installs and resolves, and
-//! stopping updates.
+//! Upstream sources for the `SQLite` backend.
 //!
-//! Every member folder of a snapshot is read through the same entry checks and frontmatter rules
-//! as a folder on disk (`harnesses::folder_import::read_upstream`) and previewed with the
-//! same install preview. Install and resolve re-read the snapshot, recompute its digest, rebuild
-//! every preview, and refuse anything that differs from what the user reviewed.
+//! Member folders get the same entry checks and frontmatter rules as a folder on disk. Install
+//! and resolve rebuild every preview and refuse anything that differs from what the user
+//! reviewed.
 
 use super::{
     SqliteLibraryBackend, SqliteLibraryBackendError,
@@ -275,7 +273,6 @@ impl SqliteLibraryBackend {
                 "members",
             ));
         }
-        // One Library read serves every member.
         let library = self.preview_library()?;
         let reads = folders
             .iter()
@@ -377,9 +374,7 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// A source with each member's name and whether its Library copy differs from the baseline
-    /// (from the three-way plan with no incoming change; a baseline that cannot be read shows
-    /// as unknown).
+    /// A baseline that cannot be read shows its member's difference as unknown.
     fn upstream_status(
         &self,
         stored: &StoredUpstreamSource,
@@ -547,10 +542,8 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The members of `snapshot` (its `kinds`) that `stored` does not follow yet and this
-    /// machine has never answered, such as a skill added upstream since the install, with their
-    /// previews. A known folder (installed, skipped, added, deleted, or no longer followed) and
-    /// the Library's own published skills are left out. Never installed by a resolve.
+    /// The members of `snapshot` that `stored` does not follow and this machine never answered.
+    /// The Library's own published skills are left out.
     fn new_members(
         &self,
         stored: &StoredUpstreamSource,
@@ -750,13 +743,8 @@ impl SqliteLibraryBackend {
     }
 
     /// The first harness copy of `resource_id` that cannot leave its folder for a Replace with
-    /// nothing lost, as the reason the Resource cannot be replaced; `None` when every copy can.
-    /// A copy can leave when it holds content the Library can give back (its files, or what
-    /// Kitling renders from them for that harness), is already gone, or is a skill folder that
-    /// reads, which is first recorded as a revision. An agent's or command's copy edited in its
-    /// harness is a single file in that harness's own format, so it is never recorded; the
-    /// Resource then cannot be replaced (the review offers Keep yours only, saying where it was
-    /// edited) until the copy is back in step.
+    /// nothing lost. An agent's or command's copy edited in its harness is a single file in that
+    /// harness's format, so it is never recorded as a revision and blocks the Replace.
     pub(super) fn copy_in_the_way(
         &self,
         resource_id: &ResourceId,
@@ -1237,9 +1225,8 @@ pub(super) fn skill_folder(path: &std::path::Path) -> Option<&std::path::Path> {
     }
 }
 
-/// The refusal when a replaced Resource's harness copy (the one in `harness`) changed since the
-/// review, or cannot leave its folder (`change` says which). Its detail is typed
-/// ([`engine::install_preview::COPY_CHANGED`]), so the app can name the skill and harness.
+/// Its detail is typed ([`engine::install_preview::COPY_CHANGED`]), so the app can name the
+/// skill and harness.
 fn copy_changed(
     resource_id: &ResourceId,
     harness: domain::harness::HarnessId,
@@ -1300,10 +1287,8 @@ fn collect_copy_files(
 }
 
 impl SqliteLibraryBackend {
-    /// Writes `copies` back where they were, each file with its bytes and permissions, and
-    /// records again the receipts Kitling held for them, so the Replace that took them out
-    /// leaves nothing missing when it does not go through. The next look at the harness
-    /// folders finds the copies again. A copy or receipt that cannot be put back is logged.
+    /// Restores files with their bytes and permissions, and their receipts. A copy or receipt
+    /// that cannot be put back is logged.
     pub(super) fn put_back_retired_copies(&self, copies: &[RetiredCopy]) {
         for (path, content, permissions) in copies.iter().flat_map(|copy| &copy.files) {
             let written = path

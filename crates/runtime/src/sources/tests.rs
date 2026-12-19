@@ -1,4 +1,4 @@
-//! Phase 6 end to end against local fixture repositories: a stored `https://` URL is fetched from
+//! End to end against local fixture repositories: a stored `https://` URL is fetched from
 //! a `file://` work tree through the test-only remote map, so the sources keep their real
 //! identity and nothing reaches the network. Tests that need a real `git` skip with a message
 //! when none is installed. `HOME` is always a temp directory.
@@ -66,7 +66,10 @@ impl Fixture {
         let Some(git) = real_git(test) else {
             return Ok(None);
         };
-        let (library, runtime) = test_library(HarnessConfiguration::default(), &[".cursor"])?;
+        let (library, runtime) = test_library(
+            HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]),
+            &[".cursor"],
+        )?;
         let temp = library.folder;
         fs::create_dir_all(temp.path().join("upstream"))?;
         let fetcher = Git::for_tests(
@@ -394,8 +397,6 @@ fn current(detail: &engine::read_models::ResourceDetail) -> &Resource {
     &detail.resource
 }
 
-// Add and pin
-
 #[test]
 fn add_previews_and_pins_the_commit_its_reference_resolved_to() -> TestResult {
     let Some(fixture) = Fixture::new("add_previews_and_pins_the_commit_its_reference_resolved_to")?
@@ -434,9 +435,6 @@ fn add_previews_and_pins_the_commit_its_reference_resolved_to() -> TestResult {
     Ok(())
 }
 
-/// A branch that moves between preview and install installs the previewed commit, never the new
-/// one, in one click as the app installs; an install bound to other files than it carries is
-/// refused.
 #[test]
 fn a_branch_moving_after_preview_installs_the_previewed_commit() -> TestResult {
     let Some(fixture) =
@@ -457,7 +455,6 @@ fn a_branch_moving_after_preview_installs_the_previewed_commit() -> TestResult {
     let moved = fixture.commit("second")?;
     assert_ne!(previewed, moved);
 
-    // Bound to the moved branch's files but carrying the previewed ones: refused.
     let moved_preview = preview_git(
         fixture.runtime(),
         &fixture.sources,
@@ -631,8 +628,6 @@ fn a_one_click_install_allowing_permissions_delivers_them() -> TestResult {
     );
     Ok(())
 }
-
-// Marketplaces
 
 const MARKET: &str = r#"{
   "name": "acme-plugins",
@@ -881,7 +876,6 @@ fn plugin_sources_elsewhere_are_shown_as_their_host_or_not_imported() -> TestRes
     };
     write_market(&fixture, "1.0.0", NOTES)?;
     fixture.commit("market")?;
-    // The formatter's own repository, served for its stored https URL.
     let other = fixture.temp.path().join("formatter");
     fs::create_dir_all(other.join("skills/format"))?;
     fs::write(other.join("skills/format/SKILL.md"), REVIEW)?;
@@ -1080,8 +1074,6 @@ fn install_release_tools(fixture: &Fixture) -> TestResult<(UpstreamSourceId, Git
     Ok((source_id, preview))
 }
 
-/// A plugin in a folder of the catalog repository is read at the commit the catalog was read
-/// at, never the moving reference.
 #[test]
 fn a_plugin_in_the_catalog_repository_is_pinned_to_the_catalogs_commit() -> TestResult {
     let Some(fixture) =
@@ -1390,7 +1382,6 @@ fn an_update_is_read_from_the_stored_location_when_the_catalog_fails() -> TestRe
         return Err("a plugin".into());
     };
     let pinned = location.reference.clone();
-    // The catalog keeps naming the same folder at a newer commit, which has the update.
     write_market_plugin_v2(&fixture)?;
     fixture.commit("v2")?;
     check(&fixture, &source_id, 10)?.map_err(|failure| failure.message)?;
@@ -1615,10 +1606,6 @@ fn a_plugin_commands_hooks_are_a_permission_to_decide() -> TestResult {
     Ok(())
 }
 
-// Update checks, keep and take
-
-/// A new commit with a different digest is offered, never applied; skipping it stops the
-/// offer until the source changes again; taking it moves the pin and the Library copy.
 #[test]
 fn an_update_is_offered_then_skipped_or_taken() -> TestResult {
     let Some(fixture) = Fixture::new("an_update_is_offered_then_skipped_or_taken")? else {
@@ -1637,9 +1624,12 @@ fn an_update_is_offered_then_skipped_or_taken() -> TestResult {
     let pin = status(&fixture, &source_id)?.source.pin;
     assert_eq!(check(&fixture, &source_id, 1)?, Ok(None), "nothing new");
 
-    // An empty commit moves the branch but not the files: nothing is offered.
     fixture.commit("empty")?;
-    assert_eq!(check(&fixture, &source_id, 2)?, Ok(None));
+    assert_eq!(
+        check(&fixture, &source_id, 2)?,
+        Ok(None),
+        "an empty commit moves the branch but not the files: nothing is offered"
+    );
 
     fixture.write("SKILL.md", NOTES_V2, false)?;
     let second = fixture.commit("second")?;
@@ -1656,14 +1646,13 @@ fn an_update_is_offered_then_skipped_or_taken() -> TestResult {
         NOTES
     );
 
-    // See changes shows the waiting update against the current version before it applies.
     assert_eq!(
         waiting_lines(&fixture, &source_id, &resource_ids[0])?,
-        Some(vec!["-# Notes".to_owned(), "+# Notes, better".to_owned()])
+        Some(vec!["-# Notes".to_owned(), "+# Notes, better".to_owned()]),
+        "See changes shows the waiting update against the current version before it applies"
     );
     assert_eq!(check(&fixture, &source_id, 4)?, Ok(Some(offered)));
 
-    // The source changes again: offered again, and taken.
     fixture.write(
         "SKILL.md",
         REVIEW.replace("code-review", "release-notes").as_str(),
@@ -1763,8 +1752,6 @@ fn a_local_edit_and_an_upstream_edit_merge_per_file() -> TestResult {
     assert_eq!(delivered, "upstream v2\n", "the upstream edit arrives");
     Ok(())
 }
-
-// Lifecycle
 
 #[test]
 fn a_removed_folder_is_unavailable_until_the_source_folder_changes() -> TestResult {
@@ -1885,8 +1872,6 @@ fn a_force_pushed_branch_keeps_the_old_pin() -> TestResult {
     Ok(())
 }
 
-/// A check that cannot reach the source records its error and time, keeps the pin and any
-/// update found before, and writes no authority row or ledger entry.
 #[test]
 fn an_unreachable_check_changes_nothing_but_its_check_row() -> TestResult {
     let Some(fixture) = Fixture::new("an_unreachable_check_changes_nothing_but_its_check_row")?
@@ -1937,7 +1922,6 @@ fn an_unreachable_check_changes_nothing_but_its_check_row() -> TestResult {
         Some(&offered),
         "the update found before can still be reviewed"
     );
-    // ... from the cache, with the source unreachable.
     let status = status(&fixture, &source_id)?;
     let read = read_update(
         fixture.runtime(),
@@ -1946,11 +1930,13 @@ fn an_unreachable_check_changes_nothing_but_its_check_row() -> TestResult {
         &offered,
         Caller::app(&no_cancel()),
     )?;
-    assert_eq!(read.snapshot.pin(), offered);
+    assert_eq!(
+        read.snapshot.pin(),
+        offered,
+        "read from the cache, with the source unreachable"
+    );
     Ok(())
 }
-
-// Trust
 
 #[test]
 fn an_update_changing_a_script_delivers_it_executable_and_nothing_waits() -> TestResult {
@@ -1992,9 +1978,6 @@ fn an_update_changing_a_script_delivers_it_executable_and_nothing_waits() -> Tes
     Ok(())
 }
 
-/// A capability field an update adds is never granted with the update: on a file whose
-/// permissions were never approved it is declined, so it is not delivered and waits for
-/// nothing, and the Resource offers Allow for it.
 #[test]
 fn a_new_capability_field_is_not_granted_with_the_update() -> TestResult {
     let Some(fixture) = Fixture::new("a_new_capability_field_is_not_granted_with_the_update")?
@@ -2067,10 +2050,7 @@ fn a_new_capability_field_is_not_granted_with_the_update() -> TestResult {
     Ok(())
 }
 
-/// An agent can preview a source when agent writes are on, but never install one: installing is a trust
-/// grant only the user makes in the app. There is no protocol request that installs a source,
-/// so the Host's admission of the install operation answers `approval_required`, and the engine
-/// refuses the mutation itself from an agent.
+/// Installing a source is a trust grant only the user makes in the app.
 #[test]
 fn an_agent_install_under_allow_is_refused() -> TestResult {
     let Some(fixture) = Fixture::with_policy(
@@ -2126,10 +2106,6 @@ fn an_agent_install_under_allow_is_refused() -> TestResult {
     Ok(())
 }
 
-// Opening, daily checks, notifications, and collection
-
-/// Opening a Library and serving requests that do not fetch never looks for `git`: a fake
-/// `git` on an isolated `PATH` that would leave a marker never runs.
 #[test]
 fn opening_a_library_starts_no_git_process() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -2174,8 +2150,10 @@ fn opening_a_library_starts_no_git_process() -> TestResult {
     assert!(due_sources(&source_statuses(host.runtime())?, 0).is_empty());
     assert!(!sources.looked_for_git(), "git was looked for at open");
     assert!(!marker.exists(), "git ran at open");
-    // A production `GitSources` built at open looks for nothing either.
-    assert!(!GitSources::new(None).looked_for_git());
+    assert!(
+        !GitSources::new(None).looked_for_git(),
+        "a production `GitSources` built at open looks for nothing either"
+    );
     Ok(())
 }
 
@@ -2214,9 +2192,12 @@ fn checks_and_notifications_are_at_most_daily_per_source() -> TestResult {
         "due again a day later"
     );
     assert_eq!(sources_to_notify(&after, day).len(), 1);
-    // The daily pass's own path: a notification is recorded before it is shown.
     let shown = record_notifications(fixture.runtime(), &after, day);
-    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown.len(),
+        1,
+        "the daily pass records a notification before it is shown"
+    );
     assert_eq!(shown[0].source.id, source_id);
     let notified = source_statuses(fixture.runtime())?;
     assert_eq!(
@@ -2231,9 +2212,10 @@ fn checks_and_notifications_are_at_most_daily_per_source() -> TestResult {
         record_notifications(fixture.runtime(), &notified, day + day / 2).is_empty(),
         "one notification per source per day"
     );
-    // A second pass the same day, from statuses read before the first recorded, still shows
-    // nothing new once the first pass recorded.
-    assert!(sources_to_notify(&source_statuses(fixture.runtime())?, day + 1).is_empty());
+    assert!(
+        sources_to_notify(&source_statuses(fixture.runtime())?, day + 1).is_empty(),
+        "a second pass the same day shows nothing new once the first recorded"
+    );
     assert_eq!(
         record_notifications(
             fixture.runtime(),
@@ -2413,8 +2395,10 @@ fn hostile_stderr_never_reaches_the_check_row_ledger_or_responses() -> TestResul
             assert!(!text.contains(forbidden), "{forbidden:?} in {text}");
         }
     }
-    // Positive control: the typed error was recorded, redacted.
-    assert!(check_row.contains("***@example.invalid"), "{check_row}");
+    assert!(
+        check_row.contains("***@example.invalid"),
+        "the typed error was recorded, redacted: {check_row}"
+    );
     assert!(
         texts[0].contains("update_available") || texts[0].contains("last_error"),
         "{}",
@@ -2423,8 +2407,6 @@ fn hostile_stderr_never_reaches_the_check_row_ledger_or_responses() -> TestResul
     let _ = GitReference::parse("main")?;
     Ok(())
 }
-
-// Fix round 1
 
 #[test]
 fn a_repository_shaped_folder_is_refused_at_preview() -> TestResult {
@@ -2505,10 +2487,12 @@ fn a_change_outside_every_member_offers_nothing() -> TestResult {
     let statuses = source_statuses(fixture.runtime())?;
     assert!(statuses[0].offered_update().is_none());
     assert!(sources_to_notify(&statuses, 1).is_empty());
-    // A member change is still offered.
     fixture.write("notes/SKILL.md", NOTES_V2, false)?;
     fixture.commit("member")?;
-    assert!(matches!(check(&fixture, &source_id, 2)?, Ok(Some(_))));
+    assert!(
+        matches!(check(&fixture, &source_id, 2)?, Ok(Some(_))),
+        "a member change is still offered"
+    );
     Ok(())
 }
 
@@ -2611,10 +2595,8 @@ fn folder_candidates_list_a_repository_over_the_bundle_limits() -> TestResult {
     Ok(())
 }
 
-/// A host that cannot be reached records an offline check (not Unavailable), and so does a
-/// fetch that found the cache busy.
 #[test]
-fn an_unreachable_host_is_offline() -> TestResult {
+fn an_unreachable_host_or_a_busy_cache_records_an_offline_check() -> TestResult {
     let temp = tempfile::tempdir()?;
     let bin = temp.path().join("bin");
     fs::create_dir_all(&bin)?;
@@ -2713,9 +2695,6 @@ fn an_unreachable_host_is_offline() -> TestResult {
     Ok(())
 }
 
-/// A preview fetches a URL the caller chose, so it is a write: agents are refused when agent
-/// writes are off and admitted when they are on, and the command line and agents share
-/// their class's rate limit; the app is never limited.
 #[test]
 fn a_preview_is_a_rate_limited_write() -> TestResult {
     use protocol::response::ErrorCode;
@@ -2795,8 +2774,6 @@ fn a_preview_is_a_rate_limited_write() -> TestResult {
     );
     Ok(())
 }
-
-// Fix round 1
 
 fn fake_host(
     temp: &Path,
@@ -3057,7 +3034,6 @@ fn a_check_that_lands_after_change_source_folder_is_dropped() -> TestResult {
     mutate(&fixture, resolve_update(&read, members)?)?;
     assert_eq!(status(&fixture, &source_id)?.last_check, None);
 
-    // The check of the old folder lands now.
     let landed = check_source(
         fixture.runtime(),
         access(&fixture),
@@ -3074,9 +3050,12 @@ fn a_check_that_lands_after_change_source_folder_is_dropped() -> TestResult {
         None,
         "a check of the old folder is dropped"
     );
-    // Positive control: a check of the source as it stands is recorded.
     assert_eq!(check(&fixture, &source_id, 8)?, Ok(None));
-    assert_eq!(last_check(&fixture, &source_id)?.checked_at_ms, 8);
+    assert_eq!(
+        last_check(&fixture, &source_id)?.checked_at_ms,
+        8,
+        "a check of the source as it stands is recorded"
+    );
     Ok(())
 }
 
@@ -3245,8 +3224,6 @@ fn a_source_removed_during_a_pass_does_not_stop_the_rest() -> TestResult {
     Ok(())
 }
 
-/// A followed marketplace offers only the plugins its catalog adds after the first daily read,
-/// once a day, and never installs them.
 #[test]
 fn a_followed_marketplace_offers_new_plugins_once_a_day() -> TestResult {
     use crate::marketplace_follows::{
@@ -3325,8 +3302,6 @@ fn status_count(fixture: &Fixture) -> TestResult<usize> {
     Ok(source_statuses(fixture.runtime())?.len())
 }
 
-// Automatic updates
-
 fn applied(outcomes: &[(UpstreamSourceId, UpdateOutcome)]) -> Vec<(UpstreamSourceId, bool)> {
     outcomes
         .iter()
@@ -3392,10 +3367,10 @@ fn a_clean_update_applies_with_no_action() -> TestResult {
     fixture.write("SKILL.md", NOTES_V2, false)?;
     let second = fixture.commit("second")?;
     check(&fixture, &source_id, 1)?.map_err(|failure| failure.message)?;
-    // Off: checked and offered, nothing applied.
     assert_eq!(
         current(&resource(&fixture, &resource_ids[0])?).entrypoint_content,
-        NOTES
+        NOTES,
+        "with Update automatically off, checked and offered, nothing applied"
     );
     let told = record_update_notifications(fixture.runtime(), &[], 1)?;
     assert_eq!(told.len(), 1);
@@ -3425,9 +3400,6 @@ fn a_clean_update_applies_with_no_action() -> TestResult {
 
 const UPDATE_DAY: i64 = engine::upstream::UPDATE_CHECK_INTERVAL_MS;
 
-/// An applied update never grants: a changed `allowed-tools` the user had approved arrives
-/// without the field and waits in Approvals (a changed script arrives executable and does not
-/// wait), and the source is told about once a day.
 #[test]
 fn an_applied_update_leaves_a_changed_approved_field_waiting_and_delivers_the_changed_script()
 -> TestResult {
@@ -3548,7 +3520,6 @@ fn an_edited_member_keeps_its_copy_and_the_rest_applies() -> TestResult {
     let second = fixture.commit("second")?;
     check(&fixture, &source_id, 1)?.map_err(|failure| failure.message)?;
     let outcomes = apply(&fixture)?;
-    // Only the member whose content changed is named, with the version it had just before.
     assert_eq!(
         outcomes,
         vec![(
@@ -3562,7 +3533,8 @@ fn an_edited_member_keeps_its_copy_and_the_rest_applies() -> TestResult {
                     revision_id: head_revision(fixture.runtime(), &review).ok_or("head")?,
                 }],
             }
-        )]
+        )],
+        "only the member whose content changed is named, with the version it had just before"
     );
     let after = status(&fixture, &source_id)?;
     assert_eq!(after.source.pin.commit.as_str(), second);
@@ -3726,11 +3698,6 @@ fn only_the_app_applies_an_update() -> TestResult {
     Ok(())
 }
 
-// New members: Add and Skip
-
-/// A skill added upstream is offered as an update of its own, which Update automatically never
-/// applies; Add takes the update that brought it and installs it into the same source, and a
-/// later skill can be skipped for good.
 #[test]
 fn a_new_skill_upstream_is_offered_added_or_skipped() -> TestResult {
     use super::new_members::{add_new_members, skip_new_members};
@@ -3801,9 +3768,6 @@ fn a_new_skill_upstream_is_offered_added_or_skipped() -> TestResult {
     Ok(())
 }
 
-/// A source imported from a Library file arrives with none of this machine's answers (they
-/// are never exported). Its first check answers every folder at its imported pin, so a skill
-/// skipped on the first machine is not offered as new; one added after that pin is.
 #[test]
 fn an_imported_source_offers_only_skills_added_after_its_pin() -> TestResult {
     let Some(fixture) = Fixture::new("an_imported_source_offers_only_skills_added_after_its_pin")?
@@ -3947,9 +3911,6 @@ fn a_short_form_skill_resolves_to_its_folder() -> TestResult {
     Ok(())
 }
 
-/// A preview reads the Library once, however many members the snapshot holds (three skills
-/// discover the harness Targets once, not once each), and never waits behind a long write or
-/// scan holding the writer gate.
 #[test]
 fn a_preview_reads_the_library_once_without_the_writer_gate() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -4007,8 +3968,6 @@ fn a_preview_reads_the_library_once_without_the_writer_gate() -> TestResult {
     Ok(())
 }
 
-/// Reading the sources list or Library skills never waits behind a long write or maintenance
-/// scan holding the writer gate.
 #[test]
 fn source_statuses_and_library_skills_read_without_the_writer_gate() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -4236,8 +4195,26 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
     Ok(())
 }
 
-/// With Harness checks off, Kitling fetches nothing on its own: a git plugin whose harness
-/// records no commit stays out and counts as one Kitling can't follow.
+#[test]
+fn before_setup_is_confirmed_a_check_brings_in_no_plugin() -> TestResult {
+    let Some(fixture) = Fixture::new("before_setup_is_confirmed_a_check_brings_in_no_plugin")?
+    else {
+        return Ok(());
+    };
+    write_market(&fixture, "1.0.0", NOTES)?;
+    fixture.commit("market")?;
+    claude_installed_without_commit(&fixture)?;
+    fixture.runtime().harness_configuration().replace(false, []);
+
+    assert_eq!(adopt_awaiting(&fixture)?, 0);
+
+    assert!(fixture.sources.fetched_folders().is_empty());
+    assert!(source_statuses(fixture.runtime())?.is_empty());
+    let store = storage::library_store::LibraryStore::open(fixture.library())?;
+    assert!(store.harness_plugin_adoptions()?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn with_harness_checks_off_a_plugin_without_a_commit_is_counted_not_fetched() -> TestResult {
     let Some(fixture) =

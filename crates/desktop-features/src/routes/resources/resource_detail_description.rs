@@ -69,15 +69,6 @@ impl ResourceDescriptionSnapshot {
             view,
         }
     }
-
-    /// The description of a previewed version, read-only, in place of the one in use.
-    pub(super) fn previewing(self, description: &str) -> Self {
-        Self {
-            value: description.to_owned().into(),
-            editing: false,
-            ..self
-        }
-    }
 }
 
 /// A detail section's label, a level 3 heading under the Resource's name.

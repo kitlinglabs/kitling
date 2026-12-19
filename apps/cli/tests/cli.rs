@@ -1,5 +1,3 @@
-//! End-to-end tests of the `kitling` binary against a temporary Library and HOME.
-
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -90,6 +88,20 @@ impl Fixture {
 
     fn end_session(&self) {
         self.session.take();
+    }
+
+    /// Saves in this HOME a Setup the person confirmed choosing Claude Code, as the app does. An
+    /// open MCP session ends first: a server reads the choice when it starts.
+    fn choose_claude_code(&self) -> TestResult {
+        self.end_session();
+        let mut preferences = runtime::preferences::SetupPreferences::default();
+        preferences.mark_completed();
+        preferences.set_harness_configuration(
+            true,
+            engine::harness_catalog::harnesses_to_mask([domain::harness::HarnessId::ClaudeCode]),
+        );
+        runtime::preferences::save_in(&self.home.home(), preferences)?;
+        Ok(())
     }
 
     fn file(&self, name: &str, contents: &str) -> Result<PathBuf, std::io::Error> {
@@ -481,8 +493,11 @@ fn mcp_serves_tools_as_the_client_agent() -> TestResult {
             "{not json".to_owned(),
         ],
     )?;
-    // One reply per request; the notification gets none.
-    assert_eq!(responses.len(), 7, "{responses:#?}");
+    assert_eq!(
+        responses.len(),
+        7,
+        "one reply per request; the notification gets none: {responses:#?}"
+    );
     let by_id = |id: u64| reply(&responses, id);
 
     let initialize = by_id(1);
@@ -1446,6 +1461,7 @@ fn uninstall_with_a_stale_etag_is_a_conflict() -> TestResult {
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
     install_claude_stub(fixture.home.home())?;
+    fixture.choose_claude_code()?;
     let installed = fixture.run(&[
         "install",
         "review",
@@ -1829,7 +1845,6 @@ fn mcp_agent_flag_fixes_the_actor_for_the_process() -> TestResult {
     Ok(())
 }
 
-/// One MCP session reuses its Library runtime between calls instead of reopening it each time.
 #[test]
 fn an_mcp_session_keeps_its_runtime_between_calls() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1854,11 +1869,14 @@ fn an_mcp_session_keeps_its_runtime_between_calls() -> TestResult {
         line.clear();
         stdout.read_line(&mut line)?;
     }
-    // The session still owns the Library, so another in-process CLI is told it is busy.
     let busy = fixture.run(&["status"])?;
     drop(stdin);
     assert!(child.wait()?.success());
-    assert_eq!(busy.status.code(), Some(5), "{busy:?}");
+    assert_eq!(
+        busy.status.code(),
+        Some(5),
+        "the session still owns the Library, so another in-process CLI is busy: {busy:?}"
+    );
     assert_eq!(fixture.run(&["status"])?.status.code(), Some(0));
     Ok(())
 }
@@ -1954,6 +1972,7 @@ fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     // Claude Code appears only now, so the install, not delivery on create, writes the file.
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
     install_claude_stub(fixture.home.home())?;
+    fixture.choose_claude_code()?;
     let installed = fixture.run(&[
         "install",
         "review",
@@ -2001,6 +2020,7 @@ fn a_renamed_plugin_moves_its_skills_into_the_new_folder() -> TestResult {
     let claude = fixture.home.home().join(".claude");
     std::fs::create_dir_all(&claude)?;
     install_claude_stub(fixture.home.home())?;
+    fixture.choose_claude_code()?;
     let install = || {
         fixture.run(&[
             "install",
@@ -2392,6 +2412,7 @@ fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
     )?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
     install_claude_stub(fixture.home.home())?;
+    fixture.choose_claude_code()?;
     let target = json!({ "kind": "skill", "slug_or_id": "fresh", "harness": "claude-code",
         "scope": "user" });
     call("install", target.clone())?;
@@ -2463,9 +2484,13 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     let fixture = Fixture::new()?;
     let location = storage::library_location::resolve_library_location(&fixture.home.library())?;
     let _owner = RuntimeOwner::acquire(&location)?;
+    // Claude Code turned on, as in the app: evals run only in a harness that is.
     let runtime = Arc::new(LibraryRuntime::open(
         location,
-        harnesses::configuration::HarnessConfiguration::default(),
+        harnesses::configuration::HarnessConfiguration::new(
+            true,
+            [domain::harness::HarnessId::ClaudeCode],
+        ),
         harnesses::inventory::HarnessEnvironment::for_home(fixture.home.home()),
     )?);
     let execute = |command| runtime.execute(command).map_err(|failure| failure.detail);
@@ -3509,6 +3534,7 @@ fn mcp_delete_removes_every_kind_after_a_dry_run() -> TestResult {
     let fixture = Fixture::new()?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
     install_claude_stub(fixture.home.home())?;
+    fixture.choose_claude_code()?;
     for create in [
         json!({ "kind": "skill", "name": "Doomed", "content": "# Doomed\n" }),
         json!({ "kind": "prompt", "name": "Doomed", "content": "Doomed.\n" }),
@@ -3606,6 +3632,7 @@ fn mcp_install_plans_writes_and_reports_already_installed() -> TestResult {
     // Claude Code appears only now, so the install, not delivery on create, writes the file.
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
     install_claude_stub(fixture.home.home())?;
+    fixture.choose_claude_code()?;
     let skill = fixture
         .home
         .home()

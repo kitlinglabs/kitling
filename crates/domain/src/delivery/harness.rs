@@ -293,8 +293,6 @@ mod tests {
         }
     }
 
-    /// Untrusted input decoded without interning can name built-ins and already-known keys,
-    /// but an unknown key fails instead of growing the process interner.
     #[test]
     fn decoding_without_interning_never_grows_the_interner() -> Result<(), ValidationError> {
         let unknown = "never-interned-by-any-other-test";
@@ -319,8 +317,10 @@ mod tests {
             without_interning(|| HarnessId::parse("custom:known-before-decoding"))?,
             known
         );
-        // Interning resumes outside the scope.
-        assert!(HarnessId::parse("interned-after-the-scope").is_ok());
+        assert!(
+            HarnessId::parse("interned-after-the-scope").is_ok(),
+            "interning resumes outside the scope"
+        );
         Ok(())
     }
 

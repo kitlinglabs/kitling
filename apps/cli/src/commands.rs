@@ -1,5 +1,3 @@
-//! Turns parsed commands into `kitling.cli/1` requests and runs them over a transport.
-
 use crate::args::{
     ContextAction, ContextDocAction, ContextFileAction, DocumentFields, InstallArgs, LibraryAction,
     ListArgs, Precondition, ProjectAction, PromptAction, ProposalsAction, ResourceAction,

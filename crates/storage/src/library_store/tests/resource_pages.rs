@@ -236,7 +236,6 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
             domain::harness::HarnessId::OpenCode
         ]
     );
-    // The project-only lens lists what the project adds, without the user-level Resources.
     let only_project_page = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None)
             .with_scope(engine::queries::ResourceScope::project_only("project-a")),
@@ -436,8 +435,6 @@ fn harness_pages_include_only_resources_present_in_that_harness()
         .iter()
         .find(|entry| entry.id == missing_resource.id)
         .ok_or("missing entry missing from Library page")?;
-    // The index names the same origin folder as the in-memory read model: a present source
-    // before a missing one.
     for (entry, resource) in [
         (source_entry, &source_resource),
         (receipt_entry, &receipt_resource),
@@ -454,7 +451,6 @@ fn harness_pages_include_only_resources_present_in_that_harness()
     );
     assert!(missing_entry.available_harnesses.is_empty());
 
-    // Exclusion must be applied before pagination and counted across the whole query.
     for sort in [ResourceSort::Name, ResourceSort::LastObservedNewest] {
         let request = ResourcePageRequest::new(0, 1, "", Some(ResourceKind::Skill))
             .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
@@ -644,6 +640,7 @@ fn an_outdated_copy_awaiting_delivery_needs_no_attention() -> Result<(), Box<dyn
 #[test]
 fn stale_resource_removal_is_not_bounded_by_sqlite_variable_limits()
 -> Result<(), Box<dyn std::error::Error>> {
+    const SQLITE_MAX_VARIABLE_NUMBER: usize = 32_766;
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
     let summary = |index: usize| crate::LibraryResourceSummary {
@@ -655,8 +652,9 @@ fn stale_resource_removal_is_not_bounded_by_sqlite_variable_limits()
         source_count: 0,
         tags: Vec::new(),
     };
-    // SQLite's default SQLITE_MAX_VARIABLE_NUMBER is 32766.
-    let summaries = (0..32_800).map(summary).collect::<Vec<_>>();
+    let summaries = (0..SQLITE_MAX_VARIABLE_NUMBER + 34)
+        .map(summary)
+        .collect::<Vec<_>>();
     let transaction = store
         .connection
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -817,7 +815,6 @@ fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::e
         )?,
         (1, vec!["Plain".to_owned()])
     );
-    // The tag binds after every other filter's parameters.
     assert_eq!(
         names(ResourcePageRequest {
             query: "sql".into(),
@@ -1005,8 +1002,6 @@ fn mixed_search_orders_on_resources_before_off_resources() -> Result<(), Box<dyn
     use engine::queries::ResourceOffFilter;
     let (_root, mut store, _) = seed_off_filter_store()?;
 
-    // Mixed search (ResourceOffFilter::All) orders On results ahead of Off results, even when an
-    // Off resource has an exact name match.
     let searched = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "review", None).with_off_filter(ResourceOffFilter::All),
         None,
@@ -1024,7 +1019,6 @@ fn mixed_search_orders_on_resources_before_off_resources() -> Result<(), Box<dyn
             ("Audit Agent", true),
         ]
     );
-    // Offset pagination on search preserves On-before-Off order (never uses NameCursor seek).
     let searched_page_2 = store.indexed_resource_page(
         &ResourcePageRequest::new(1, 2, "review", None).with_off_filter(ResourceOffFilter::All),
         None,
@@ -1084,7 +1078,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     let mut store = LibraryStore::open(root.path())?;
     store.publish_authoritative_snapshot(&snapshot, "test-active-harness-scope")?;
 
-    // Unscoped read sees both receipts and the stale OpenCode attention.
     let unscoped_model = store.read_model(&AwaitedDelivery::Nothing, None)?;
     assert_eq!(unscoped_model.installed_target_count, 2);
     assert_eq!(unscoped_model.attention_count, 1);
@@ -1100,9 +1093,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
         vec![(HarnessId::ClaudeCode, 1), (HarnessId::OpenCode, 1)]
     );
 
-    // Scoped to Claude Code only (OpenCode disabled/uninstalled): OpenCode raises no attention,
-    // leaves installed_target_count at 1, disappears from available_harnesses and harness_counts,
-    // and returns zero matches when filtered by harness = OpenCode.
     let active = [HarnessId::ClaudeCode];
     let scoped_model = store.read_model(&AwaitedDelivery::Nothing, Some(&active))?;
     assert_eq!(scoped_model.installed_target_count, 1);
@@ -1113,12 +1103,12 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
         LibraryAttention::default()
     );
 
-    // PageCache must distinguish different active_harnesses masks on the same DB generation.
     let scoped_page =
         store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None), Some(&active))?;
     assert_eq!(
         scoped_page.entries[0].available_harnesses,
-        vec![HarnessId::ClaudeCode]
+        vec![HarnessId::ClaudeCode],
+        "the page cache tells active-harness masks apart on one generation"
     );
     assert_eq!(scoped_page.harness_counts, vec![(HarnessId::ClaudeCode, 1)]);
 
@@ -1138,7 +1128,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     assert_eq!(not_opencode.total_count, 1);
     assert_eq!(not_opencode.entries[0].name, "Code Review");
 
-    // Empty active set reports zero availability, counts, and attention.
     let none_active: [HarnessId; 0] = [];
     let empty_model = store.read_model(&AwaitedDelivery::Nothing, Some(&none_active))?;
     assert_eq!(empty_model.installed_target_count, 0);
@@ -1207,7 +1196,6 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     for turned_off in store.turn_off(std::slice::from_ref(&turned_off_skill.id))? {
         turned_off?;
     }
-    // Skills, On: only On user-level skills count, never Off skills, Agents, or project-only skills.
     let skills_on = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),
@@ -1219,7 +1207,6 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     );
     assert_eq!(skills_on.untagged_count, 1);
 
-    // Skills, Off shares the cache entry and returns only Off skills' tag counts.
     let skills_off = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOff),
@@ -1228,7 +1215,6 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     assert_eq!(skills_off.tag_counts, vec![("imported".into(), 1)]);
     assert_eq!(skills_off.untagged_count, 0);
 
-    // Selecting a tag still keeps sibling tags and untagged counts intact for the menu.
     let skills_filtered_by_tag = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn)
@@ -1244,7 +1230,6 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
         skills_on.untagged_count
     );
 
-    // Agents, On: only Agents count.
     let agents_on = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Agent))
             .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),
@@ -1256,7 +1241,6 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     );
     assert_eq!(agents_on.untagged_count, 1);
 
-    // Project scope: only resources in Project A count.
     let project_page = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None)
             .with_scope(engine::queries::ResourceScope::project_only("project-a"))
@@ -1266,7 +1250,6 @@ fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter(
     assert_eq!(project_page.tag_counts, vec![("project-tag".into(), 1)]);
     assert_eq!(project_page.untagged_count, 0);
 
-    // All kinds, All status: matches full library counts.
     let all = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None)
             .with_off_filter(engine::queries::ResourceOffFilter::All),

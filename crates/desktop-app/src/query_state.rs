@@ -1,12 +1,9 @@
 //! Per-key query state for one Library registration, free of GPUI and storage code.
 //!
-//! The supervisor owns one cache per Library and windows read it by key. Asking for a read
-//! marks its key requested; the attempt starts only when a worker admits the read, under a token
-//! checked at publication, so an obsolete worker never replaces a newer attempt and a request the
-//! scheduler drops never leaves a key loading with nothing to finish it. Invalidating an admitted
-//! read keeps it pending as `EntryState::InvalidatedInFlight`: windows keep waiting on it, its
-//! result is discarded, and its completion ([`ReadCompletion::RerunNeeded`]) is the one trigger for
-//! the fresh read.
+//! An attempt starts only when a worker admits a read, under a token checked at publication, so
+//! an obsolete worker never replaces a newer attempt and a request the scheduler drops never
+//! leaves a key loading. An admitted read invalidated in flight stays pending; its completion
+//! ([`ReadCompletion::RerunNeeded`]) is the one trigger for the fresh read.
 
 use std::collections::HashMap;
 
@@ -15,36 +12,32 @@ use runtime::errors::SupervisorError;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct QueryAttemptToken(u64);
 
-/// The outcome of completing an admitted query read against [`QueryCache`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReadCompletion {
-    /// The result belonged to an unknown, already-settled, or superseded attempt and was ignored.
+    /// An unknown, already-settled, or superseded attempt.
     Ignored,
-    /// The read settled the current attempt and updated the cache entry.
     Published,
-    /// The read was invalidated while in flight; its stale result was discarded and the entry is
-    /// now stale. The caller starts, or lets its watchers ask for, the single fresh read.
+    /// Invalidated in flight: the result was discarded and the entry is stale. The caller starts,
+    /// or lets its watchers ask for, the single fresh read.
     RerunNeeded,
 }
 
-/// A key's explicit cache state, carrying only the data and error valid in that state.
-///
-/// An absent or evicted key reads as [`Self::Unrequested`]; a key invalidated before any read
-/// settled reads as [`Self::Stale`] with `retained: None`, so callers cannot confuse an
-/// unrequested key with one whose first read was invalidated.
+/// A key invalidated before any read settled is [`Self::Stale`] with `retained: None`, never
+/// [`Self::Unrequested`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuerySnapshot<T> {
-    /// Never requested, evicted from the cache, or a page window not covered by the retained
-    /// prefix.
+    /// Also a page window not covered by the retained prefix.
     Unrequested,
-    /// A read is pending: queued, running, or invalidated while running and about to be read
-    /// again. Optionally retains the last settled value. Watchers wait rather than ask again.
-    Loading { retained: Option<T> },
-    /// Invalidated with no read pending; needs a fresh read.
-    Stale { retained: Option<T> },
-    /// Settled with current data.
+    /// Queued, running, or invalidated while running and about to be read again. Watchers wait
+    /// rather than ask again.
+    Loading {
+        retained: Option<T>,
+    },
+    /// Invalidated with no read pending.
+    Stale {
+        retained: Option<T>,
+    },
     Ready(T),
-    /// The last read failed, optionally retaining the last settled value.
     Failed {
         retained: Option<T>,
         error: SupervisorError,
@@ -52,25 +45,22 @@ pub enum QuerySnapshot<T> {
 }
 
 impl<T> QuerySnapshot<T> {
-    /// Whether the snapshot holds current settled data.
     #[must_use]
     pub const fn is_ready(&self) -> bool {
         matches!(self, Self::Ready(_))
     }
 
-    /// Whether a read is pending.
     #[must_use]
     pub const fn is_loading(&self) -> bool {
         matches!(self, Self::Loading { .. })
     }
 
-    /// Whether the key was invalidated and no read is pending.
     #[must_use]
     pub const fn is_stale(&self) -> bool {
         matches!(self, Self::Stale { .. })
     }
 
-    /// Borrows the current or retained value, if any.
+    /// The current or retained value.
     #[must_use]
     pub const fn data(&self) -> Option<&T> {
         match self {
@@ -82,7 +72,6 @@ impl<T> QuerySnapshot<T> {
         }
     }
 
-    /// Extracts the current or retained value, if any.
     #[must_use]
     pub fn into_data(self) -> Option<T> {
         match self {
@@ -94,7 +83,6 @@ impl<T> QuerySnapshot<T> {
         }
     }
 
-    /// Extracts the value only when the snapshot is [`Self::Ready`].
     #[must_use]
     pub fn ready_data(self) -> Option<T> {
         match self {
@@ -105,7 +93,6 @@ impl<T> QuerySnapshot<T> {
         }
     }
 
-    /// Borrows the error when the snapshot is [`Self::Failed`].
     #[must_use]
     pub const fn error(&self) -> Option<&SupervisorError> {
         match self {
@@ -114,8 +101,8 @@ impl<T> QuerySnapshot<T> {
         }
     }
 
-    /// Maps the held value, preserving the state. If a [`Self::Ready`] value cannot serve the
-    /// mapped view (`None`), the mapped snapshot degrades to [`Self::Unrequested`].
+    /// A [`Self::Ready`] value the mapped view cannot serve (`None`) degrades to
+    /// [`Self::Unrequested`].
     pub(crate) fn map<U>(self, map: impl FnOnce(T) -> Option<U>) -> QuerySnapshot<U> {
         match self {
             Self::Unrequested => QuerySnapshot::Unrequested,
@@ -134,54 +121,45 @@ impl<T> QuerySnapshot<T> {
     }
 }
 
-/// A key's state without its data: what the supervisor decides reads by.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum QueryPhase {
-    /// Never requested or evicted.
     Unrequested,
-    /// A read is pending: queued, running, or invalidated while running.
     Loading,
-    /// Invalidated with no read pending: only a new read makes it current.
     Stale,
-    /// Settled with current data.
     Ready,
-    /// The last read failed.
     Failed,
 }
 
 impl QueryPhase {
-    /// Whether the key is tracked but not current yet: a read is pending or due.
     pub(crate) const fn awaits_read(self) -> bool {
         matches!(self, Self::Loading | Self::Stale)
     }
 
-    /// Whether a caller asking for the key starts a read: none is pending and nothing current is
-    /// held. A failed read is tried again only when asked, never when its failure is delivered.
+    /// A failed read is tried again only when asked, never when its failure is delivered.
     pub(crate) const fn starts_read_when_asked(self) -> bool {
         matches!(self, Self::Unrequested | Self::Stale | Self::Failed)
     }
 }
 
 enum EntryState<V> {
-    /// A read was asked for and waits to be admitted; no worker holds an attempt yet. Evictable,
-    /// since a queued read that is later admitted starts its own attempt.
-    Requested { retained: Option<V> },
-    /// A worker admitted a read under `attempt` and will settle it.
+    /// Not admitted yet. Evictable, since a queued read admitted later starts its own attempt.
+    Requested {
+        retained: Option<V>,
+    },
     Loading {
         retained: Option<V>,
         attempt: QueryAttemptToken,
     },
-    /// The admitted read was invalidated while running; its completion is discarded and starts
-    /// the fresh read, unless a newer attempt replaced it first.
+    /// Its completion is discarded and starts the fresh read, unless a newer attempt replaced it
+    /// first.
     InvalidatedInFlight {
         retained: Option<V>,
         retired: QueryAttemptToken,
     },
-    /// Invalidated with no read pending; needs a fresh read.
-    Stale { retained: Option<V> },
-    /// Settled with current data.
+    Stale {
+        retained: Option<V>,
+    },
     Ready(V),
-    /// The last read failed.
     Failed {
         retained: Option<V>,
         error: SupervisorError,
@@ -200,13 +178,11 @@ impl<V> EntryState<V> {
         }
     }
 
-    /// Replaces the entry with `next` built from its retained value.
     fn replace_retaining(&mut self, next: impl FnOnce(Option<V>) -> Self) {
         let retained = std::mem::replace(self, Self::Stale { retained: None }).into_retained();
         *self = next(retained);
     }
 
-    /// Moves the entry to [`Self::Stale`], keeping its current or retained value.
     fn become_stale(&mut self) {
         self.replace_retaining(|retained| Self::Stale { retained });
     }
@@ -263,15 +239,13 @@ where
         }
     }
 
-    /// The key's state without its data; the same state [`Self::snapshot`] reports.
     pub(crate) fn phase(&self, key: &K) -> QueryPhase {
         self.entries
             .get(key)
             .map_or(QueryPhase::Unrequested, EntryState::phase)
     }
 
-    /// Marks `key` requested for a read that waits to be admitted. `false` when a read is already
-    /// pending for it, so the caller's request joins that one.
+    /// `false` when a read is already pending, so the caller's request joins that one.
     pub(crate) fn request(&mut self, key: K) -> bool {
         let entry = self
             .entries
@@ -284,8 +258,7 @@ where
         true
     }
 
-    /// Starts an attempt for a read a worker is about to run, or `Err` with the attempt already
-    /// running for `key`, which the worker then shares.
+    /// `Err` carries the attempt already running for `key`, which the worker then shares.
     pub(crate) fn begin_attempt(&mut self, key: K) -> Result<QueryAttemptToken, QueryAttemptToken> {
         if let Some(EntryState::Loading { attempt, .. }) = self.entries.get(&key) {
             return Err(*attempt);
@@ -319,8 +292,6 @@ where
         )
     }
 
-    /// Retires a current in-flight attempt (for example when a lane read is superseded or a write
-    /// starts), moving the entry to [`EntryState::Stale`].
     pub(crate) fn retire_current(&mut self, key: &K, attempt: QueryAttemptToken) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
@@ -332,8 +303,6 @@ where
         true
     }
 
-    /// Retires an invalidated in-flight attempt once it finishes, moving the entry to
-    /// [`EntryState::Stale`] so the caller can trigger the fresh read.
     pub(crate) fn retire_invalidated(&mut self, key: &K, attempt: QueryAttemptToken) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
@@ -388,11 +357,7 @@ where
         ReadCompletion::Published
     }
 
-    /// Invalidates a key and retires any current in-flight attempt into
-    /// [`EntryState::InvalidatedInFlight`]. A worker holding the old token can finish, but its
-    /// result is rejected and signals [`ReadCompletion::RerunNeeded`] unless a newer attempt has
-    /// already replaced it. A requested read stays requested: it has not run yet, so it reads
-    /// after this change.
+    /// A requested read stays requested: it has not run yet, so it reads after this change.
     pub(crate) fn invalidate(&mut self, key: &K) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
@@ -412,8 +377,7 @@ where
         true
     }
 
-    /// Evicts every entry `drop` selects except a read that is requested or running, both of
-    /// which still land.
+    /// Keeps requested and running reads, which still land.
     pub(crate) fn drop_settled(&mut self, mut drop: impl FnMut(&K) -> bool) {
         self.entries.retain(|key, entry| {
             matches!(
@@ -423,17 +387,14 @@ where
         });
     }
 
-    /// Evicts every entry `drop` selects except a read a worker is running, whose result still
-    /// lands. A requested entry goes too: a read still queued for it starts its own attempt when
-    /// admitted, and one the scheduler dropped leaves nothing behind.
+    /// Keeps running reads only: a requested read still queued starts its own attempt when
+    /// admitted.
     pub(crate) fn drop_unadmitted(&mut self, mut drop: impl FnMut(&K) -> bool) {
         self.entries
             .retain(|key, entry| matches!(entry, EntryState::Loading { .. }) || !drop(key));
     }
 
-    /// Takes back the request for `key` whose queued read the scheduler dropped unrun, moving it
-    /// to [`EntryState::Stale`] so whoever still watches it asks again. `false` when the key is not
-    /// requested.
+    /// For a read the scheduler dropped unrun: whoever still watches the key asks again.
     pub(crate) fn withdraw(&mut self, key: &K) -> bool {
         let Some(entry @ EntryState::Requested { .. }) = self.entries.get_mut(key) else {
             return false;

@@ -816,8 +816,11 @@ mod tests {
             file: "crates/runtime/src/delivery.rs".to_owned(),
             target: HARNESS_NAMING_TARGET.to_owned(),
         };
-        // The string literal still names it; only comments, tests and exempt files are skipped.
-        assert_eq!(found, BTreeMap::from([(key.clone(), 3)]));
+        assert_eq!(
+            found,
+            BTreeMap::from([(key.clone(), 3)]),
+            "the string literal still names it; only comments, tests and exempt files are skipped"
+        );
         let report = compare(&found, &BTreeMap::from([(key, 2)]));
         assert_eq!(report.new.len(), 1, "one more than allowed fails");
         Ok(())
@@ -847,8 +850,6 @@ mod tests {
         Ok(())
     }
 
-    /// Discover's production code may not name the Library route's modules; its tests may set
-    /// up a Library session.
     #[test]
     fn discover_may_not_import_the_library_route_outside_tests() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;

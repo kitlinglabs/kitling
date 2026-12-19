@@ -542,7 +542,6 @@ mod tests {
         );
         assert!(awaits_judge(&waiting) && !judge_undecided(&waiting));
 
-        // Another grader's failure fails the trial too; the judge's is still counted apart.
         let with_file = case(CaseKind::Task {
             graders: vec![
                 judge,
@@ -556,7 +555,11 @@ mod tests {
         let TrialOutcome::Fail { failed } = outcome else {
             panic!("the missing file fails the trial: {outcome:?}");
         };
-        assert_eq!(failed.len(), 2);
+        assert_eq!(
+            failed.len(),
+            2,
+            "another grader's failure fails the trial too; the judge's is still counted apart"
+        );
         assert_eq!(failed[1].check, "`poem.md` exists");
     }
 
@@ -748,12 +751,15 @@ mod tests {
         };
         assert_eq!(failed.len(), 4);
 
-        // In every arm the skill-loaded grader is an indicator, never a failure.
         let without_load = TrialObservation {
             events: passing.events[1..].to_vec(),
             ..passing
         };
         assert!(!without_load.skill_loaded());
-        assert_eq!(grade(&task, &without_load), TrialOutcome::Pass);
+        assert_eq!(
+            grade(&task, &without_load),
+            TrialOutcome::Pass,
+            "in every arm the skill-loaded grader is an indicator, never a failure"
+        );
     }
 }

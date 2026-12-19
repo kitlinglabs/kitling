@@ -1,7 +1,5 @@
-//! Integration tests of the notifications for changes nobody made in this window: an agent's
-//! change (Undo puts back the version before it, What changed opens the Version history on that
-//! version), and that none of them, nor a request, shows over Setup: they wait until Setup ends.
-//! The whole shell runs on a temporary Library through the real supervisor, lanes and storage.
+//! Integration tests of the notifications for changes nobody made in this window, on a temporary
+//! Library through the real supervisor, lanes and storage.
 
 use super::*;
 use crate::routes::library::library_changes::AGENT_CHANGE_WINDOW;

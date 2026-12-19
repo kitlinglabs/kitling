@@ -1,5 +1,3 @@
-//! A frame's heading outline, read from its accessibility tree, and the rule it meets.
-//!
 //! The snapshot (`gpui_base::test_support`) does not carry heading levels, so the outline is
 //! read from the tree GPUI builds for screen readers, which the window builds only while
 //! accessibility is active.

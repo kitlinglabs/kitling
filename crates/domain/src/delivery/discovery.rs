@@ -1,5 +1,3 @@
-//! Native discovery locations, candidates, scans, and reports.
-
 use crate::harness::HarnessId;
 use crate::model_support::deserialize_required_nullable;
 use crate::resource::{

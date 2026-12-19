@@ -5,9 +5,7 @@ use crate::library_watch::fixtures::{
 use crate::pending_changes::OWN_WRITE_ECHO_WINDOW;
 use engine::library_runtime::SourceRefreshRequest;
 
-/// Just inside the window in which an own write's echo is recognised.
 const INSIDE_ECHO_WINDOW: Duration = OWN_WRITE_ECHO_WINDOW.saturating_sub(Duration::from_millis(1));
-/// Just past it.
 const PAST_ECHO_WINDOW: Duration = OWN_WRITE_ECHO_WINDOW.saturating_add(Duration::from_millis(1));
 
 #[test]
@@ -252,8 +250,6 @@ fn an_own_write_echo_keeps_the_source_part_of_its_batch(cx: &gpui::TestAppContex
     ));
 }
 
-/// Only a timely report of Kitling's own write, and nothing else, is an echo. A root replacement
-/// cannot be bounded to Resources, so it never is.
 #[gpui::test]
 fn a_batch_that_is_more_than_an_echo_is_processed_in_full(cx: &gpui::TestAppContext) {
     let mut with_root_change = canonical_writes(&["own"]);
@@ -341,8 +337,7 @@ fn a_committed_mutation_marks_its_resource_as_an_own_write(cx: &gpui::TestAppCon
             delivery: None,
         },
     );
-    // Drain what the settlement itself delivered.
-    let _ = mailbox.try_recv();
+    let _settlement_delivery = mailbox.try_recv();
     let messages = canonical_writes(&["saved"]);
 
     assert!(watch.admit_batch(
@@ -384,9 +379,11 @@ fn an_own_harness_write_echo_drops_the_source_part(cx: &gpui::TestAppContext) {
     assert!(mailbox.try_recv().is_none(), "the subscriber was woken");
     assert!(watch.scheduler.take_next_maintenance().is_none());
 
-    // A change beside the delivered copy is someone else's and is scanned.
-    let other = skills.join("theirs");
-    let messages = [WatchMessage::Event(source_change(&skills, &[skill, other]))];
+    let someone_elses = skills.join("theirs");
+    let messages = [WatchMessage::Event(source_change(
+        &skills,
+        &[skill, someone_elses],
+    ))];
     assert!(watch.admit_batch(
         &cx.to_async(),
         &messages,

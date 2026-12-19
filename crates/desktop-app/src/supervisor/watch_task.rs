@@ -1,9 +1,8 @@
 //! Filesystem observation task: debounced watcher batches and presence polling feeding the
-//! Library scheduler. Batches reporting Harness folder changes hand off to the supervisor's
-//! Harness detection.
+//! Library scheduler.
 //!
-//! The task runs on the foreground because it publishes into the registry, but every step that
-//! touches the filesystem (presence polls and native rearms) runs on the background executor.
+//! The task publishes into the registry, so it runs on the foreground, but every step that touches
+//! the filesystem runs on the background executor.
 
 use super::SupervisorHandle;
 use super::registry::{HarnessStates as _, LibraryRegistry};
@@ -62,10 +61,8 @@ impl WatchTask {
         }
     }
 
-    /// Replaces this loop with `next`. This one admits the events and usage activity it still
-    /// holds, so nothing observed before the replacement is lost, then stops; `next` keeps it
-    /// until then. Both watch for at most the refresh debounce, and their batches coalesce. A
-    /// loop retired earlier and still handing over is kept too, never cancelled.
+    /// This loop admits what it still holds before it stops, so nothing observed before the
+    /// replacement is lost. A loop retired earlier and still handing over is never cancelled.
     pub(super) fn replace_with(&mut self, cx: &App, mut next: Self) {
         let previous = std::mem::replace(self, Self::idle());
         drop(previous.retire);
@@ -136,9 +133,7 @@ pub(super) fn spawn_watch_task(
     let shutdown = scheduler.shutdown_signal();
     let (retire, retired) = async_channel::bounded::<()>(1);
     let mut watch = WatchLoop::new(runtime.as_ref(), state, library, scheduler);
-    // The loop owns the runtime; each filesystem-touching step moves it to the background
-    // executor and back. However the loop ends, including by cancellation, the guard drops the
-    // runtime on the background executor: stopping a native watcher blocks.
+    // However the loop ends, including by cancellation, the runtime drops off the foreground.
     let mut runtime = BackgroundDrop::new(cx.background_executor().clone(), runtime);
     let task = App::spawn(cx, async move |cx| {
         let executor = cx.background_executor().clone();
@@ -193,9 +188,8 @@ pub(super) fn spawn_watch_task(
     }
 }
 
-/// Owns a watch runtime on the foreground and drops it on the background executor. Stopping a
-/// native watcher blocks (`FSEvents` joins its run-loop thread), so it never runs on the
-/// foreground.
+/// Stopping a native watcher blocks (`FSEvents` joins its run-loop thread), so it never runs on
+/// the foreground.
 pub(super) struct BackgroundDrop {
     executor: BackgroundExecutor,
     runtime: Option<Box<dyn LibraryWatch>>,
@@ -588,9 +582,8 @@ fn enqueue_watch_invalidation_work(
         "watch batch admitted"
     );
     scheduler.set_automatic_paused(paused);
-    // A plugin record changed: the stamp-cached plugin observation reads it, and reconciles only
-    // when what plugins provide changed. It runs whether or not automatic checks are paused,
-    // since delivery to a harness that loads plugins depends on it.
+    // Runs even while automatic checks are paused: delivery to a harness that loads plugins
+    // depends on it.
     if invalidation.is_some_and(WatchInvalidation::plugin_observation)
         && !scheduler.enqueue_plugin_observation()
     {

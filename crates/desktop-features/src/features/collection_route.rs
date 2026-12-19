@@ -1,10 +1,5 @@
-//! Collection pieces shared by the Prompts and Contexts routes.
-//!
-//! They are the borderless search field and the list header that holds it, the list column with
-//! its keyboard moves, refresh failure and status lines, a list row, the paged "Load more"
-//! action, the one-pane layout of a narrow window with its
-//! back control, and the message a finished save leaves. Routes own the collection state and pass
-//! it in.
+//! Collection pieces shared by the Prompts and Contexts routes, which own the collection state
+//! and pass it in.
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role,
@@ -90,12 +85,10 @@ pub fn search_header(
         .child(search_field(id, search, label, cx).w_full())
 }
 
-/// The top row of a route state with no toolbar (an empty state, a loading page, a detail),
-/// where the route's toolbar takes the titlebar's place.
+/// A band that drags the window as the titlebar would, in a route state with no toolbar.
 ///
-/// A blank band over the top of a `relative` parent, the toolbar row's height, that drags the
-/// window as the titlebar would. It takes no layout space, so the state looks the same whether or not the window's own titlebar
-/// row is above it. Add it before the content, so the content's controls handle a press first.
+/// It overlays the top of a `relative` parent and takes no layout space. Add it before the
+/// content, so the content's controls handle a press first.
 pub fn toolbar_drag_band(id: impl Into<ElementId>, drag: &WindowDrag) -> Stateful<Div> {
     drag.apply(
         div()
@@ -108,13 +101,11 @@ pub fn toolbar_drag_band(id: impl Into<ElementId>, drag: &WindowDrag) -> Statefu
     )
 }
 
-/// One list row.
+/// A selectable option of its list box.
 ///
-/// It shows its title, the brand-orange edge while selected (as in the Library list), and
-/// a dot while it has unsaved changes. It is a selectable option of its list (a list box), as
-/// the Library's rows are. The dot is a non-text mark, so when `unsaved` is true `collection_row`
-/// appends `", unsaved changes"` to `label`. The list keeps keyboard focus, so rows are not Tab
-/// stops; callers add the click handler, the keyboard marks, and anything after the title.
+/// The unsaved dot is a non-text mark, so `unsaved` appends `", unsaved changes"` to `label`.
+/// The list keeps keyboard focus, so rows are not Tab stops; callers add the click handler, the
+/// keyboard marks, and anything after the title.
 pub fn collection_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -289,7 +280,6 @@ pub fn refresh_failed_row(
         .child(refresh_failed(id, REFRESH_FAILED, retry_id, on_retry))
 }
 
-/// A list column's one-line status (nothing matches the search, nothing yet), centred.
 pub fn list_status(
     id: &'static str,
     text: impl Into<SharedString>,
@@ -364,7 +354,6 @@ pub(crate) fn first_read_loading(
 ) -> AnyElement {
     route
         .child(toolbar_drag_band(drag_id, drag))
-        // Inset under the toolbar, as the page's content is, not against its edges.
         .child(
             div()
                 .flex_1()
@@ -638,7 +627,6 @@ mod tests {
     use gpui::{IntoElement, Render};
 
     proptest::proptest! {
-        /// A stale focus past the loaded rows (or an empty list) moves nowhere.
         #[test]
         fn list_moves_stay_within_the_loaded_rows(current in 0..12_usize, count in 0..12_usize) {
             let within = |target: usize| (current < count).then_some(target);
@@ -712,19 +700,20 @@ mod tests {
 
     #[test]
     fn a_content_column_narrower_than_both_panes_stacks_them() {
-        // The verify runner's compact window, with and without the sidebar.
         assert_eq!(
             PaneLayout::for_widths(px(720.), px(448.)),
-            PaneLayout::Stacked
+            PaneLayout::Stacked,
+            "the verify runner's compact window with the sidebar"
         );
         assert_eq!(
             PaneLayout::for_widths(px(720.), px(720.)),
-            PaneLayout::Stacked
+            PaneLayout::Stacked,
+            "the verify runner's compact window without the sidebar"
         );
-        // Just wide enough for the Library's split, but beside a sidebar the user showed.
         assert_eq!(
             PaneLayout::for_widths(px(800.), px(528.)),
-            PaneLayout::Stacked
+            PaneLayout::Stacked,
+            "wide enough for the Library's split, but beside a sidebar the user showed"
         );
         assert_eq!(
             PaneLayout::for_widths(px(800.), px(800.)),

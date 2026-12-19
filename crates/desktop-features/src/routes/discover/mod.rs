@@ -1,4 +1,4 @@
-//! The Discover page (design spec S7): Kitling picks first, then Popular and local search.
+//! The Discover page: Kitling picks first, then Popular and local search.
 
 pub(crate) mod discover_layout;
 pub(crate) mod discover_picks;

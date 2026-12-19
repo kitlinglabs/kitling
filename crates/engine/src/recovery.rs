@@ -38,9 +38,7 @@ pub enum RecoveryRecommendation {
 /// Bounded, read-only evidence for one durable operation awaiting recovery review.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecoveryInspection {
-    /// Durable operation identity.
     pub operation_id: String,
-    /// Durable operation kind.
     pub kind: String,
     /// Durable ledger state at inspection time.
     pub ledger_state: String,

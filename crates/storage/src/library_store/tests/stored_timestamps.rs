@@ -21,8 +21,11 @@ fn assert_stored(store: &LibraryStore, table: &str, column: &str, key: &str, id:
         Some(stored),
         "{table}.{column} holds {stored}, but the domain value is {text:?}"
     );
-    // Domain values come back in the one fixed-width UTC form, with milliseconds.
-    assert_eq!(text.len(), "2026-08-08T12:34:56.789Z".len(), "{text:?}");
+    assert_eq!(
+        text.len(),
+        "2026-08-08T12:34:56.789Z".len(),
+        "one fixed-width UTC form, with milliseconds: {text:?}"
+    );
     assert!(text.ends_with('Z'), "{text:?}");
 }
 
@@ -104,7 +107,6 @@ fn an_optimistic_write_matches_the_same_instant_and_refuses_a_foreign_preconditi
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
     let collection = store.create_context_collection("Timed".into(), String::new(), None)?;
-    // A precondition that is not a time is a conflict, not an error or a match.
     let stale = store.update_context_collection_if(
         collection.id.as_str(),
         "Renamed".into(),
@@ -113,7 +115,6 @@ fn an_optimistic_write_matches_the_same_instant_and_refuses_a_foreign_preconditi
         "not a time",
     )?;
     assert!(matches!(stale, OptimisticUpdate::Conflict(_)));
-    // The same instant written with an offset still matches the stored row.
     let millis = timestamp_ms(&collection.updated_at, "updatedAt")?;
     let offset = chrono::DateTime::from_timestamp_millis(millis)
         .ok_or("stored time is out of range")?

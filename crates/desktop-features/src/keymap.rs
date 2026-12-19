@@ -16,7 +16,7 @@ use crate::routes::library::library_route::{RESOURCE_GRID_CONTEXT, RESOURCE_LIST
 use crate::routes::library::project_trust_sheet::PROJECT_TRUST_CONTEXT;
 use crate::routes::prompts::prompt_view::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT};
 use crate::routes::resources::resource_route::detail_view::{
-    RESOURCE_EDITING_CONTEXT, VERSION_HISTORY_CONTEXT, VERSION_PREVIEW_CONTEXT,
+    RESOURCE_EDITING_CONTEXT, VERSION_HISTORY_CONTEXT,
 };
 
 pub fn quit(_: &Quit, cx: &mut App) {
@@ -61,7 +61,6 @@ fn multi_select(context: &str) -> [KeyBinding; 4] {
 #[must_use]
 pub fn app_key_bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
-        // The sidebar's pages, top to bottom.
         KeyBinding::new("cmd-1", ShowSkills, Some("Kitling")),
         KeyBinding::new("cmd-2", crate::actions::ShowAgents, Some("Kitling")),
         KeyBinding::new("cmd-3", crate::actions::ShowCommands, Some("Kitling")),
@@ -81,13 +80,11 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             crate::actions::StopEvals,
             Some(crate::routes::evals::evals_view::EVALS_CONTEXT),
         ),
-        // The Run popover: Return starts its primary button (Run N trials, or Done).
         KeyBinding::new(
             "enter",
             crate::actions::ConfirmRunPopover,
             Some(crate::routes::evals::evals_view::RUN_POPOVER_CONTEXT),
         ),
-        // The try viewer, Quick Look–style: Space opens and closes it, ← → move between tries.
         KeyBinding::new(
             "space",
             crate::actions::OpenTry,
@@ -156,7 +153,6 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             crate::actions::ContinueSetup,
             Some("Setup > Input"),
         ),
-        // A trust grant takes ⌘Return, never a bare Return.
         KeyBinding::new(
             "cmd-enter",
             ConfirmProjectTrust,
@@ -179,8 +175,6 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", SelectResourceLeft, Some(RESOURCE_GRID_CONTEXT)),
         KeyBinding::new("right", SelectResourceRight, Some(RESOURCE_GRID_CONTEXT)),
     ]);
-    // Selecting several Resources: Space toggles
-    // the row, Shift+↑/↓ extend from the anchor, ⌘A selects every shown row.
     bindings.extend(multi_select(RESOURCE_LIST_CONTEXT));
     bindings.extend(multi_select(RESOURCE_GRID_CONTEXT));
     bindings.extend(list_navigation(PROMPT_LIST_CONTEXT));
@@ -205,17 +199,12 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
     bindings.extend([
         KeyBinding::new("space", OpenSelectedResource, Some(CONTEXT_LIST_CONTEXT)),
         KeyBinding::new("escape", CloseResourceDetails, Some("Kitling")),
-        // Escape while editing the details cancels the edit, as in the editor sheet, instead of
-        // closing them.
         KeyBinding::new("escape", CancelEditor, Some(RESOURCE_EDITING_CONTEXT)),
-        // Escape on a Discover detail returns to the cards; with none open, it leaves a
-        // marketplace, or a search for the picks.
         KeyBinding::new(
             "escape",
             crate::actions::CloseDiscoverDetail,
             Some(crate::routes::discover::discover_view::DISCOVER_DETAIL_CONTEXT),
         ),
-        // The arrow keys move between Discover's cards.
         KeyBinding::new(
             "up",
             SelectPreviousResource,
@@ -226,7 +215,6 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             SelectNextResource,
             Some(crate::routes::discover::discover_view::DISCOVER_RESULTS_CONTEXT),
         ),
-        // A grid's row is several cards: ← and → move one card, ↑ and ↓ one row.
         KeyBinding::new(
             "left",
             SelectResourceLeft,
@@ -237,20 +225,11 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             SelectResourceRight,
             Some(crate::routes::discover::discover_view::DISCOVER_RESULTS_CONTEXT),
         ),
-        // Escape in the version history returns to the details instead of closing them.
         KeyBinding::new(
             "escape",
             crate::actions::LeaveVersionHistory,
             Some(VERSION_HISTORY_CONTEXT),
         ),
-        // Escape while an earlier version is previewed returns to the version in use, instead of
-        // closing the details.
-        KeyBinding::new(
-            "escape",
-            crate::actions::LeaveVersionPreview,
-            Some(VERSION_PREVIEW_CONTEXT),
-        ),
-        // Escape leaves the open prompt, as it leaves the Resource editor.
         KeyBinding::new("escape", CancelEditor, Some(PROMPT_EDITOR_CONTEXT)),
         KeyBinding::new(
             "escape",
@@ -271,6 +250,18 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
 
 #[cfg(test)]
 mod tests {
+    use crate::actions::ConfirmProjectTrust;
+
+    #[test]
+    fn a_project_trust_grant_takes_command_return_never_a_bare_return() {
+        let trust_keys: Vec<(bool, String)> = super::app_key_bindings()
+            .iter()
+            .filter(|binding| binding.action().partial_eq(&ConfirmProjectTrust))
+            .flat_map(gpui::KeyBinding::keystrokes)
+            .map(|keystroke| (keystroke.modifiers().platform, keystroke.key().to_owned()))
+            .collect();
+        assert_eq!(trust_keys, [(true, "enter".to_owned())]);
+    }
     #[gpui::test]
     fn keyshortcuts_come_from_the_app_keymap(cx: &gpui::TestAppContext) {
         use crate::actions::{

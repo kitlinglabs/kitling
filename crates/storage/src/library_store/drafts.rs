@@ -12,10 +12,8 @@ use rusqlite::OptionalExtension as _;
 use rusqlite::{Row, Transaction, TransactionBehavior, params};
 
 impl LibraryStore {
-    /// Reads the most recently updated recoverable draft for one Resource.
-    ///
-    /// Multiple editor identities may retain drafts for the same Resource. Recovery selects the
-    /// newest timestamp deterministically, then uses generation and draft identity as tie-breaks.
+    /// Several editors may keep drafts of one Resource; ties on time break on generation, then
+    /// draft identity.
     pub fn read_resource_draft(
         &self,
         resource_id: &ResourceId,
@@ -37,11 +35,8 @@ impl LibraryStore {
         row.map(decode_resource_draft_row).transpose()
     }
 
-    /// Persists a generated Resource draft snapshot without allowing an older completion to
-    /// replace newer bytes.
-    ///
-    /// Equal generations are idempotent: the durable snapshot is left unchanged and reported as
-    /// already current. Only a strictly newer generation replaces an existing row.
+    /// Only a strictly newer generation replaces an existing row, so an older completion never
+    /// replaces newer bytes.
     pub fn persist_resource_draft(
         &mut self,
         draft: &ResourceDraft,

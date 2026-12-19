@@ -1,6 +1,5 @@
-//! The copy of Help: About's What's
-//! new and Help rows, the Report a problem sheet and the issue it opens, the crash notice, and
-//! What's new.
+//! The copy of Help: About's rows, the Report a problem sheet and its issue, the crash notice,
+//! and What's new.
 
 use std::fmt::Write as _;
 
@@ -236,8 +235,6 @@ mod tests {
         }
     }
 
-    /// The block names versions, schema, counts and harnesses, never a Resource; what isn't
-    /// known is left out.
     #[test]
     fn the_diagnostics_block_says_what_is_known() {
         assert_eq!(

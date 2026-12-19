@@ -1,5 +1,4 @@
-//! ADR 0001: the file system decides where a tracked Source is present, and unconflicted
-//! external edits become canonical revisions.
+//! The file system decides where a tracked Source is present.
 
 use super::*;
 use domain::discovery::DiscoveryCandidate;
@@ -82,7 +81,6 @@ fn dangling_symlinked_user_source_is_reported_missing() -> Result<(), Box<dyn Er
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
     adopt(&coordinator, initial.candidates)?;
 
-    // A live link is present.
     let live = observe(&coordinator)?;
     assert!(
         live.missing_sources.is_empty(),
@@ -127,7 +125,6 @@ fn the_status_names_the_first_resources_that_need_a_fix() -> Result<(), Box<dyn 
     let environment = installed_home_environment(home.path());
     let initial = discover_native_resources(&environment, &[])?;
     adopt(&coordinator, initial.candidates)?;
-    // A delivered copy changed in a harness for three of them, two of docs's.
     let mut store = LibraryStore::open(library.path())?;
     let mut snapshot = store.authoritative_snapshot()?;
     apply_harness_inventory(&mut snapshot, &environment);
@@ -201,7 +198,6 @@ fn a_copy_gone_beside_another_live_copy_is_forgotten() -> Result<(), Box<dyn Err
     let skills = home.path().join(".codex/skills");
     write_skill(&skills, "impact", &skill_md("impact", "impact", "impact"))?;
     write_skill(&skills, "impact-2", &skill_md("impact", "impact", "impact"))?;
-    // Cursor reads Codex's folder too; set up, it observes the copies it reads.
     fs::create_dir_all(home.path().join(".cursor"))?;
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
@@ -239,9 +235,6 @@ fn a_copy_gone_beside_another_live_copy_is_forgotten() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// A harness's only copy of a Resource deleted outside Kitling means the person no longer
-/// wants it there: Kitling stops sending it to that harness (Send undoes that) rather than
-/// putting it back, and nothing needs their attention.
 #[test]
 fn deleting_a_harness_only_copy_stops_sending_it_there() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -314,8 +307,7 @@ fn linked_claude_alias_whose_codex_owner_was_deleted_becomes_missing() -> Result
     let claude_skills = home.path().join(".claude/skills");
     fs::create_dir_all(&claude_skills)?;
     let alias = claude_skills.join("linked-skill");
-    // The same relative link text linked delivery writes for a Claude Code alias of a Codex
-    // owner (`linked_delivery::link_paths`).
+    // The link text `linked_delivery::link_paths` writes for a Claude Code alias of a Codex owner.
     symlink("../../.agents/skills/linked-skill", &alias)?;
     let coordinator = coordinator_for(library.path(), home.path());
     let initial = discover_native_resources(&installed_home_environment(home.path()), &[])?;
@@ -347,14 +339,12 @@ fn linked_claude_alias_whose_codex_owner_was_deleted_becomes_missing() -> Result
             SourceStatus::Missing
         );
     }
-    // The tracked broken link is represented by its Missing source, not by a stale candidate
-    // retained from the previous observation or a scan-level diagnostic.
     assert!(
         dangling
             .candidates
             .iter()
             .all(|candidate| candidate.candidate.item.slug != "linked-skill"),
-        "{:?}",
+        "a tracked broken link is its Missing source, never a stale candidate: {:?}",
         dangling.candidates
     );
     assert!(
@@ -404,8 +394,6 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
         "{:?}",
         result.report.diagnostics
     );
-    // A known broken link is a complete observation: the edited sibling is observed, not
-    // replaced by the previous scan's copy.
     let candidate = result
         .candidates
         .iter()
@@ -417,7 +405,8 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
             .candidate
             .files
             .iter()
-            .any(|file| String::from_utf8_lossy(&file.content).contains("# Edited"))
+            .any(|file| String::from_utf8_lossy(&file.content).contains("# Edited")),
+        "beside a known broken link, the edited sibling is observed anew"
     );
     Ok(())
 }
@@ -426,7 +415,7 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
 fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home_dir = tempdir()?;
-    // Canonical, as native real paths are, so the home rule applies to them.
+    // Canonical like native real paths, so the home rule applies to them.
     let home = home_dir.path().canonicalize()?;
     let skill = home.as_path().join(".cursor/skills/returning");
     let original = &skill_md("returning", "Returning", "Original");
@@ -443,7 +432,6 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
         SourceStatus::Missing
     );
 
-    // Same content back (a branch switch or remount): in sync again.
     fs::create_dir_all(&skill)?;
     fs::write(skill.join("SKILL.md"), original)?;
     let restored = observe(&coordinator)?;
@@ -453,7 +441,8 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     );
     assert_eq!(
         source_status(library.path(), HarnessId::Cursor)?,
-        SourceStatus::InSync
+        SourceStatus::InSync,
+        "the same content back is in sync again"
     );
 
     fs::remove_dir_all(&skill)?;
@@ -463,7 +452,6 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
         SourceStatus::Missing
     );
 
-    // Different content back: in sync too, since Kitling does not track edits in a harness.
     fs::create_dir_all(&skill)?;
     fs::write(
         skill.join("SKILL.md"),
@@ -476,16 +464,16 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     );
     assert_eq!(
         source_status(library.path(), HarnessId::Cursor)?,
-        SourceStatus::InSync
+        SourceStatus::InSync,
+        "different content back is in sync too: Kitling does not track edits in a harness"
     );
-    // Missing and recovered statuses are metadata: they append no revision, so history still
-    // holds only the adoption.
     let resource = load_test_snapshot(library.path())?.resources[0].clone();
     assert_eq!(
         revision_origins(library.path(), &resource.id)?,
         vec![Some(RevisionOrigin::AdoptedFromSource {
             path: "~/.cursor/skills/returning".to_owned()
-        })]
+        })],
+        "missing and recovered statuses append no revision"
     );
     Ok(())
 }
@@ -639,7 +627,6 @@ fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
         discover_native_resources(&environment, &projects)?.candidates,
     )?;
 
-    // A Library skill delivered to both the user's and the Project's Cursor Target.
     let delivered = create_delivered_skill(&coordinator)?;
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
@@ -695,8 +682,6 @@ fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
         after.installation_receipts, before.installation_receipts,
         "receipts are kept as they were"
     );
-    // The Project's copy may come back (a remount, a branch switch): it stays tracked, and
-    // neither waits on the person nor stops delivery.
     let status = coordinator.read_model()?;
     assert_eq!(status.attention_count, 0);
     assert_eq!(status.attention_resource_count, 0);
@@ -724,9 +709,7 @@ fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
     Ok(())
 }
 
-/// The user's copy still reads as delivered. The Project's cannot be inspected at all (the
-/// folder is gone, which is inconclusive, as a permission error is), and delivery into it is
-/// refused rather than recreating the folder.
+/// A gone folder is inconclusive, as a permission error is.
 fn assert_unmounted_targets(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     environment: &HarnessEnvironment,
@@ -858,7 +841,6 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
     let coordinator = test_coordinator(backend);
     adopt(&coordinator, initial.candidates)?;
 
-    // Record an InSync Claude Code receipt and a stale Outdated OpenCode receipt.
     let mut store = LibraryStore::open(library.path())?;
     let mut snapshot = store.authoritative_snapshot()?;
     let resource = snapshot.resources[0].clone();
@@ -922,7 +904,6 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
         };
         Ok(read_model)
     };
-    // With only Claude Code active, OpenCode is excluded from status, list page, and detail review.
     let status = read_status()?;
     assert_eq!(status.attention_count, 0);
     assert!(status.attention_names.is_empty());
@@ -965,9 +946,12 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
         detail.resource.sources
     );
 
-    // Durable DB rows remain intact for ownership, deletion, and clean re-enable.
     let stored = load_test_snapshot(library.path())?;
-    assert_eq!(stored.installation_receipts.len(), 2);
+    assert_eq!(
+        stored.installation_receipts.len(),
+        2,
+        "an inactive harness keeps its rows"
+    );
     assert!(
         stored.resources[0]
             .sources
@@ -975,7 +959,6 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
             .any(|source| source.harness == HarnessId::OpenCode)
     );
 
-    // Re-enabling OpenCode restores it across status, list page, and detail review immediately.
     configuration.replace(true, [HarnessId::ClaudeCode, HarnessId::OpenCode]);
     let status = read_status()?;
     assert_eq!(status.attention_count, 1);
@@ -1016,8 +999,6 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
             .any(|source| source.harness == HarnessId::OpenCode)
     );
 
-    // Uninstalling OpenCode while it remains enabled in preferences hides it again without
-    // deleting the durable DB rows.
     fs::remove_file(home.path().join(".local/bin/opencode"))?;
     let status = read_status()?;
     assert_eq!(status.attention_count, 0);

@@ -1295,26 +1295,28 @@ index 554a457..10d426f 100644
 +    cx.update(|window, cx| window.draw(cx).clear(cx));
 +}
 diff --git a/gpui-component/src/notification.rs b/gpui-component/src/notification.rs
-index 306f4ca..ae59b85 100644
+index 306f4ca..57de8e5 100644
 --- a/gpui-component/src/notification.rs
 +++ b/gpui-component/src/notification.rs
-@@ -129,6 +129,7 @@ pub struct Notification {
+@@ -129,6 +129,8 @@ pub struct Notification {
      content_builder: Option<Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement>>,
      on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
      on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 +    close_inline: bool,
++    close_label: Option<SharedString>,
      transition_status: ToastTransitionStatus,
  }
  
-@@ -189,6 +190,7 @@ impl Notification {
+@@ -189,6 +191,8 @@ impl Notification {
              content_builder: None,
              on_click: None,
              on_close: None,
 +            close_inline: false,
++            close_label: None,
              transition_status: ToastTransitionStatus::Starting,
          }
      }
-@@ -353,6 +355,14 @@ impl Notification {
+@@ -353,6 +357,21 @@ impl Notification {
          self
      }
  
@@ -1326,10 +1328,17 @@ index 306f4ca..ae59b85 100644
 +        self
 +    }
 +
++    /// Name the close button by what closing means here ("Not now"), instead of
++    /// "Dismiss notification".
++    pub fn close_label(mut self, label: impl Into<SharedString>) -> Self {
++        self.close_label = Some(label.into());
++        self
++    }
++
      /// Dismiss the notification.
      pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
          let _ = window;
-@@ -405,10 +415,27 @@ impl Render for Notification {
+@@ -405,10 +424,31 @@ impl Render for Notification {
              .content_builder
              .clone()
              .map(|builder| builder(self, window, cx));
@@ -1348,7 +1357,11 @@ index 306f4ca..ae59b85 100644
 +            });
 +        let close = Button::new("close")
 +            .icon(IconName::Close)
-+            .accessibility_label("Dismiss notification")
++            .accessibility_label(
++                self.close_label
++                    .clone()
++                    .unwrap_or_else(|| "Dismiss notification".into()),
++            )
 +            .ghost()
 +            .xsmall()
 +            .on_click(cx.listener(|this, _, window, cx| {
@@ -1358,7 +1371,7 @@ index 306f4ca..ae59b85 100644
  
          let transition_status = self.transition_status;
          let closing = transition_status == ToastTransitionStatus::Ending;
-@@ -421,6 +448,16 @@ impl Render for Notification {
+@@ -421,6 +461,16 @@ impl Render for Notification {
  
          BaseToast::new("notification")
              .transition_status(transition_status)
@@ -1375,7 +1388,7 @@ index 306f4ca..ae59b85 100644
              .h_flex()
              .flex_row_dir(cx)
              .group("")
-@@ -459,25 +496,21 @@ impl Render for Notification {
+@@ -459,25 +509,21 @@ impl Render for Notification {
                      .when_some(content, |this, content| this.child(content)),
              )
              .when_some(action, |this, action| this.child(action))
@@ -1416,7 +1429,20 @@ index 306f4ca..ae59b85 100644
              .when_some(self.on_click.clone(), |this, on_click| {
                  this.on_click(cx.listener(move |view, event, window, cx| {
                      view.dismiss(window, cx);
-@@ -1183,6 +1216,116 @@ mod tests {
+@@ -1133,8 +1179,11 @@ mod tests {
+             .with_type(NotificationType::Success)
+             .placement(Anchor::BottomLeft)
+             .delivery(NotificationDelivery::System)
+-            .autohide(false);
++            .autohide(false)
++            .close_label("Not now");
+         assert_eq!(note.title, Some("title".into()));
++        assert_eq!(note.close_label, Some("Not now".into()));
++        assert_eq!(Notification::new().close_label, None);
+         assert_eq!(note.message, Some("message".into()));
+         assert!(matches!(note.type_, Some(NotificationType::Success)));
+         assert_eq!(note.placement, Some(Anchor::BottomLeft));
+@@ -1183,6 +1232,116 @@ mod tests {
          );
      }
  

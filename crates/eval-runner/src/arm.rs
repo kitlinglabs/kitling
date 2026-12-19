@@ -1,6 +1,6 @@
 //! Builds a trial arm from a skill's files.
 //!
-//! The files are a Revision the Library holds, or a skill folder on disk
+//! A trial arm's files are a Revision the Library holds, or a skill folder on disk
 //! (`kitling eval <folder>`). Either way the eval reads its suite from the same files, and
 //! delivery gets the same Resource and verified bundle a real install would.
 
@@ -42,7 +42,6 @@ const EVAL_RESOURCE_VERSION: &str = "1.0.0";
 const EVAL_RESOURCE_AUTHOR: &str = "You";
 const EVAL_RESOURCE_TIMESTAMP: &str = "1970-01-01T00:00:00.000Z";
 
-/// Why a skill can't be evaluated.
 #[derive(Debug, thiserror::Error)]
 pub enum SkillLoadError {
     #[error(transparent)]

@@ -256,10 +256,8 @@ fn a_revoked_grant_reads_as_access_ended(cx: &mut gpui::TestAppContext) {
     assert!(store.is_empty());
 }
 
-/// Keychain refusing the stored sign-in (denied, locked, or a prompt dismissed) says so,
-/// rather than blaming GitHub.
 #[gpui::test]
-fn a_keychain_refusal_is_named_as_such(cx: &mut gpui::TestAppContext) {
+fn a_keychain_refusal_is_named_as_such_rather_than_blamed_on_github(cx: &mut gpui::TestAppContext) {
     struct Refusing;
     impl CredentialStore for Refusing {
         fn load(&self) -> Result<Option<String>, crate::account::CredentialStoreError> {
@@ -286,8 +284,10 @@ fn a_keychain_refusal_is_named_as_such(cx: &mut gpui::TestAppContext) {
             session.state(),
             &GitHubState::Failed(GitHubFailure::Keychain)
         );
-        // Try again looks again rather than starting a new sign-in.
         session.refresh(cx);
-        assert!(matches!(session.state(), GitHubState::Searching { .. }));
+        assert!(
+            matches!(session.state(), GitHubState::Searching { .. }),
+            "Try again looks again rather than starting a new sign-in"
+        );
     });
 }

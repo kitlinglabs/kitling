@@ -55,7 +55,6 @@ pub(crate) fn push_host_notification(
     }
 }
 
-/// Runs `f` on the root host window ([`host_window`] if `window` is a sheet, else `window`).
 pub(crate) fn with_host_window<R>(
     window: &mut Window,
     cx: &mut App,
@@ -120,7 +119,6 @@ pub(crate) fn focus_in_sheet_or_window(
     }
 }
 
-/// Handle to an open native macOS sheet window.
 #[derive(Clone)]
 pub(crate) struct NativeSheetHandle {
     window: WindowHandle<Root>,
@@ -152,8 +150,10 @@ type DecisionHandler = Rc<dyn Fn(&mut Window, &mut App) -> bool + 'static>;
 type CloseHandler = Box<dyn FnOnce(AnyWindowHandle, &mut App) + 'static>;
 type InitialFocusBuilder = Box<dyn Fn(&mut Window, &mut App) -> Option<FocusHandle> + 'static>;
 
-/// Specification for presenting a native macOS modal sheet attached to a parent window.
-#[allow(clippy::struct_excessive_bools)] // Independent native sheet presentation flags.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent native sheet presentation flags"
+)]
 pub(crate) struct NativeSheetSpec {
     id: SharedString,
     title: TitleBuilder,
@@ -235,7 +235,6 @@ impl NativeSheetSpec {
         self
     }
 
-    /// Shows `view` as the body.
     #[must_use]
     pub(crate) fn body_view(self, view: impl Into<AnyView>) -> Self {
         let view = view.into();
@@ -266,7 +265,6 @@ impl NativeSheetSpec {
         self
     }
 
-    /// Pins `view` below the body.
     #[must_use]
     pub(crate) fn footer_view(self, view: impl Into<AnyView>) -> Self {
         let view = view.into();
@@ -372,7 +370,10 @@ pub(crate) fn open_native_sheet(
 ///
 /// The window's size and options come from `spec` as passed in. `content` runs while the window
 /// opens, inside the caller's update, so it must not update entities the caller holds.
-#[allow(clippy::too_many_lines)] // Window options, deferred first draw, and close-hook registration.
+#[expect(
+    clippy::too_many_lines,
+    reason = "window options, deferred first draw, and close-hook registration"
+)]
 pub(crate) fn open_native_sheet_with<T>(
     parent: &Window,
     cx: &mut App,
@@ -468,9 +469,8 @@ pub(crate) fn open_native_sheet_with<T>(
                 _close_guard: close_guard,
             });
             let mount_view = view.clone();
-            // Defer mounting content and initial focus until the end of the current effect cycle
-            // so entities currently leased by the caller (e.g. `EvalsView::open_sheet`) can be
-            // read safely during the sheet's first real draw — which runs right before `present_sheet`.
+            // Deferred to the end of the effect cycle so the sheet's first draw (right before
+            // `present_sheet`) can read entities the caller still leases.
             window.defer(cx, move |window, cx| {
                 let title_text = mount_view.update(cx, |this, cx| {
                     this.ready = true;
@@ -500,7 +500,10 @@ pub(crate) fn open_native_sheet_with<T>(
     ))
 }
 
-#[allow(clippy::struct_excessive_bools)] // Mirrors NativeSheetSpec presentation flags.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors NativeSheetSpec presentation flags"
+)]
 struct NativeSheetView {
     id: SharedString,
     focus_handle: FocusHandle,
@@ -700,7 +703,6 @@ mod tests {
         *first_slot.borrow_mut() = Some(first.clone());
         cx.run_until_parked();
 
-        // Dispatch Confirm inside the first sheet window itself.
         let _ = first.window_handle().update(cx, |_, window, cx| {
             window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
         });

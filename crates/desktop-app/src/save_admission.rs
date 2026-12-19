@@ -1,7 +1,4 @@
 //! The save lane shared by both Resource editors (the inline inspector and the editor sheet).
-//!
-//! It holds the saved baseline and latest local edit, the one admitted save in flight, and whether the last
-//! save failed or found a conflict. The editors show the failure's message themselves.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SaveBlocked {
@@ -17,11 +14,8 @@ enum Lane<R> {
     Conflicted,
 }
 
-/// One editor's baseline snapshot `S`, latest edit, and serialized save lane of requests `R`.
-///
-/// At most one request is in flight. Each admitted request is built with a fresh attempt
-/// generation, so a retry never equals the request it replaces and a late completion of the
-/// older request is dropped by [`Self::finish`].
+/// At most one request is in flight. Each has a fresh attempt generation, so a late completion
+/// of the request a retry replaced is dropped by [`Self::finish`].
 #[derive(Clone, Debug)]
 pub(crate) struct SaveAdmission<S, R> {
     base: S,

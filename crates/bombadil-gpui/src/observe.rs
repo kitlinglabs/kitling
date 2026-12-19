@@ -1,5 +1,3 @@
-//! State observation over GPUI windows using `gpui_base::test_support`.
-
 use crate::action::TargetQuery;
 use gpui::{App, Bounds, Pixels, Point, Window, point, px};
 use serde::{Deserialize, Serialize};
@@ -85,7 +83,6 @@ pub struct ElementNode {
 }
 
 impl ElementNode {
-    /// Converts a `gpui-base` snapshot into an owned, JSON-serializable node.
     #[must_use]
     pub fn from_snapshot(node: &gpui_base::test_support::ElementSnapshot) -> Self {
         let path: Vec<String> = node.path().iter().map(ToString::to_string).collect();
@@ -123,7 +120,6 @@ impl ElementNode {
         }
     }
 
-    /// Logical center point of this element's bounding box.
     #[must_use]
     pub const fn center(&self) -> Point<Pixels> {
         point(
@@ -132,7 +128,6 @@ impl ElementNode {
         )
     }
 
-    /// Whether this node matches a semantic [`TargetQuery`].
     #[must_use]
     pub fn matches(&self, query: &TargetQuery) -> bool {
         if !self.visible {
@@ -171,7 +166,6 @@ pub struct TextNode {
 }
 
 impl TextNode {
-    /// Converts a `gpui-base` text snapshot into an owned, JSON-serializable node.
     #[must_use]
     pub fn from_snapshot(node: &gpui_base::test_support::TextSnapshot) -> Self {
         Self {
@@ -197,7 +191,6 @@ pub struct Observation {
     pub app: Option<Value>,
 }
 
-/// Reads all observed elements and painted texts from `window`.
 #[must_use]
 pub fn read_window(
     window: &Window,
@@ -229,7 +222,6 @@ pub fn read_window(
     }
 }
 
-/// Reads only the element nodes currently registered on `window`.
 #[must_use]
 pub fn read_elements(window: &Window) -> Vec<ElementNode> {
     gpui_base::test_support::snapshots(window)

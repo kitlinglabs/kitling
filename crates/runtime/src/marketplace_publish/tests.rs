@@ -20,7 +20,6 @@ use engine::operation::Actor;
 
 const SKILL: &str = "---\nname: ui-ux-review\ndescription: Reviews a screen.\n---\n# Review\n";
 
-/// Whether a `git` is on `PATH`; a test that needs one skips with a message otherwise.
 fn has_git(test: &str) -> bool {
     let found = Command::new("git").arg("--version").output().is_ok();
     if !found {
@@ -321,11 +320,9 @@ fn candidates_come_from_publications_projects_and_follows() -> TestResult {
     Ok(())
 }
 
-/// A destination must still be a candidate unless the user chose it; a repository with other
-/// code is never made a marketplace; and the folder picker's Share routes through publish.
 #[test]
-fn a_destination_is_a_candidate_or_chosen_and_never_other_code() -> TestResult {
-    if !has_git("a_destination_is_a_candidate_or_chosen_and_never_other_code") {
+fn a_destination_must_still_be_a_candidate_unless_the_user_chose_it() -> TestResult {
+    if !has_git("a_destination_must_still_be_a_candidate_unless_the_user_chose_it") {
         return Ok(());
     }
     let fixture = Fixture::new()?;
@@ -344,7 +341,7 @@ fn a_destination_is_a_candidate_or_chosen_and_never_other_code() -> TestResult {
     let no_catalog = publish(
         &fixture.runtime,
         &fixture.skill,
-        &Destination::Chosen(elsewhere.clone()),
+        &Destination::Chosen(elsewhere),
         OnChangedThere::Refuse,
         &[],
     );
@@ -355,7 +352,15 @@ fn a_destination_is_a_candidate_or_chosen_and_never_other_code() -> TestResult {
         ),
         "{no_catalog:?}"
     );
+    Ok(())
+}
 
+#[test]
+fn a_repository_with_other_code_is_never_made_a_marketplace() -> TestResult {
+    if !has_git("a_repository_with_other_code_is_never_made_a_marketplace") {
+        return Ok(());
+    }
+    let fixture = Fixture::new()?;
     let app = fixture.clone("app", None)?;
     fs::write(app.join("main.rs"), "fn main() {}\n")?;
     let other_code = create(&fixture.runtime, &fixture.skill, &app);
@@ -365,7 +370,16 @@ fn a_destination_is_a_candidate_or_chosen_and_never_other_code() -> TestResult {
     );
     assert!(!app.join(".claude-plugin").exists(), "nothing was written");
     assert!(publications(&fixture.runtime)?.is_empty());
+    Ok(())
+}
 
+#[test]
+fn sharing_to_a_folder_publishes_once_per_version() -> TestResult {
+    if !has_git("sharing_to_a_folder_publishes_once_per_version") {
+        return Ok(());
+    }
+    let fixture = Fixture::new()?;
+    let elsewhere = fixture.clone("elsewhere", None)?;
     let written = share_to_folder(&fixture.runtime, &fixture.skill, &elsewhere)?;
     assert!(written.contains(&elsewhere.join("skills/ui-ux-review/SKILL.md")));
     assert_eq!(fixture.states()?, [PublicationState::WaitingToCommit]);

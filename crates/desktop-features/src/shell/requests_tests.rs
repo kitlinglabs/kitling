@@ -1,9 +1,5 @@
-//! Integration tests of decisions that live on the Resource they are about (there is no
-//! Approvals page): a "Wants more tools" marker on the Resource's row and a banner with Allow and
-//! Don't allow in its details, for permissions left waiting and for tools an agent's change asked
-//! for; and the requests that are not about a Resource (a proposed source, a command-line trust
-//! request), which arrive as a notification and stay listed in Settings until answered. The
-//! whole shell runs on a temporary Library through the real supervisor, lanes and storage.
+//! Integration tests of decisions and requests, on a temporary Library through the real
+//! supervisor, lanes and storage.
 
 use super::*;
 use crate::test_harness::{
@@ -114,6 +110,13 @@ impl Scratch {
         let (view, cx) = open_library_with(cx, &self.library, move |handle| {
             handle.use_scratch_home_for_test(&home);
         });
+        // Set up with Cursor, the harness the skill is delivered to.
+        cx.update(|_, app| {
+            let handle = app
+                .global::<desktop_app::supervisor::ApplicationSupervisor>()
+                .handle();
+            assert!(handle.configure_harnesses(app, true, [domain::harness::HarnessId::Cursor]));
+        });
         settle_library(cx);
         (view, cx)
     }
@@ -179,9 +182,6 @@ fn deliver_to_cursor(
         .ok_or_else(|| "the skill was not delivered".into())
 }
 
-/// Permissions left waiting (the command line answered Don't allow for the user) show on the
-/// Resource: "Wants more tools" on its row, and a banner in its details naming what waits. Allow
-/// delivers the field; the marker and the banner go.
 #[gpui::test]
 fn waiting_permissions_show_on_the_resource_and_allow_delivers_them(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -222,7 +222,6 @@ fn waiting_permissions_show_on_the_resource_and_allow_delivers_them(cx: &mut gpu
     })());
 }
 
-/// Don't allow records a decline: the field stays out and the banner goes.
 #[gpui::test]
 fn dont_allow_on_waiting_permissions_records_a_decline(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -361,7 +360,6 @@ fn heading_focused(cx: &mut VisualTestContext) -> bool {
     })
 }
 
-/// Don't allow drops the request; the agent's other changes stay.
 #[gpui::test]
 fn dont_allow_drops_the_tools_an_agent_added(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -425,8 +423,6 @@ fn a_proposed_source_is_announced_and_listed_in_settings(cx: &mut gpui::TestAppC
     })());
 }
 
-/// A trust request from the command line stays listed in Settings › Agents with Review and
-/// Don't allow until answered.
 #[gpui::test]
 fn a_trust_request_is_listed_in_agent_settings(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
@@ -524,8 +520,6 @@ fn an_approval_link_opens_the_skill_whose_tools_wait(cx: &mut gpui::TestAppConte
     })());
 }
 
-/// A link to a request that was answered (or never existed) leaves the window where it is and
-/// says nothing waits; no dialog opens.
 #[gpui::test]
 fn an_approval_link_to_an_answered_request_says_nothing_waits(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -545,8 +539,6 @@ fn an_approval_link_to_an_answered_request_says_nothing_waits(cx: &mut gpui::Tes
     })());
 }
 
-/// A link to a request this window saw answered opens the skill it was about, with a notice
-/// that it was already decided, rather than leaving the person where they were.
 #[gpui::test]
 fn an_approval_link_to_a_request_answered_here_opens_its_skill(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -580,8 +572,6 @@ fn an_approval_link_to_a_request_answered_here_opens_its_skill(cx: &mut gpui::Te
     })());
 }
 
-/// A link to a skill the model won't use on its own opens the skill, whose menu allows it; once
-/// allowed, the same link says nothing waits.
 #[gpui::test]
 fn a_model_invocation_link_opens_the_skill_until_it_is_allowed(cx: &mut gpui::TestAppContext) {
     check((|| {

@@ -100,14 +100,12 @@ impl KitlingDesktop {
             .update(cx, |state, cx| state.set_route(route, cx));
         self.resource_route.update(cx, |resource_route, cx| {
             resource_route.set_active_route(route, resource_files_scope_changed, cx);
-            // A single-kind page lists its kind from the whole Library.
             if let Some(kind) = page_kind(route) {
                 resource_route.select_workspace(WorkspaceSelection::GlobalVault, cx);
                 resource_route.set_kind_filter(kind, cx);
             }
         });
         if route.is_library() {
-            // The search field names what the page lists.
             let placeholder = page_kind(route).map_or_else(
                 || "Search this project".into(),
                 crate::routes::library::library_collection_view::toolbar::search_placeholder,
@@ -358,11 +356,10 @@ impl KitlingDesktop {
         self.step_history(ShellState::go_forward, HeldNavigation::Forward, window, cx);
     }
 
-    /// The one leave decision for Back and Forward. An instruction editor with unsaved changes
-    /// holds the step (`held`) for its discard prompt, and the history does not move until
-    /// Discard. A Prompt or Context
-    /// editor never holds it: its draft and any save in flight stay in its view, and the entry
-    /// stepped to is rewritten to name what the view kept, so history and views always agree.
+    /// An instruction editor with unsaved changes holds the step (`held`) for its discard
+    /// prompt, and the history does not move until Discard. A Prompt or Context editor never
+    /// holds it: its draft and any save in flight stay in its view, and the entry stepped to is
+    /// rewritten to name what the view kept, so history and views always agree.
     fn step_history(
         &mut self,
         step: fn(&mut ShellState, &mut Context<ShellState>) -> Option<NavigationLocation>,
@@ -908,13 +905,17 @@ impl KitlingDesktop {
             |this, window, cx| {
                 let settings_return = (this.route(cx) == Route::Settings)
                     .then(|| this.settings_route.read(cx).return_location());
+                let was_complete = desktop_app::preference_writer::load_setup(cx)
+                    .0
+                    .is_completed();
+                // Unfinished until Done, so quitting halfway reopens it where it was left.
                 drop(this.change_setup_preference(
-                    desktop_app::preference_writer::SetupPreferenceChange::Seen,
+                    desktop_app::preference_writer::SetupPreferenceChange::Resumed,
                     cx,
                 ));
                 // Setup starts over at its first step; after a skip, adding waits for the choices again.
                 let skipped = this.setup_route.update(cx, |route, cx| {
-                    route.restart_steps(cx);
+                    route.restart_steps(was_complete, cx);
                     route.set_settings_return(settings_return);
                     let skipped = route.session().state() == SetupState::Skipped;
                     if skipped {
@@ -926,10 +927,6 @@ impl KitlingDesktop {
                 let setup_focus_handle = this.setup_route.focus_handle(cx);
                 setup_focus_handle.focus(window, cx);
                 if skipped || this.setup_route.read(cx).session().state() == SetupState::Error {
-                    drop(this.change_setup_preference(
-                        desktop_app::preference_writer::SetupPreferenceChange::Resumed,
-                        cx,
-                    ));
                     this.library
                         .update(cx, |library, cx| library.retry_setup(window, cx));
                 }
@@ -939,6 +936,13 @@ impl KitlingDesktop {
 
     pub(crate) fn leave_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings_return = self.setup_route.read(cx).settings_return();
+        // Opened again once done, and left without finishing: it stays done.
+        if self.setup_route.read(cx).reopened_when_complete() {
+            drop(self.change_setup_preference(
+                desktop_app::preference_writer::SetupPreferenceChange::Completed,
+                cx,
+            ));
+        }
         match self
             .shell_state()
             .update(cx, ShellState::discard_current_and_go_back)

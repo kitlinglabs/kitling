@@ -149,14 +149,17 @@ mod tests {
         cx.executor().advance_clock(later);
         assert!(answered(&field, cx).is_empty());
 
-        // Cancelling ends only what was waiting.
         field.update(cx, |field, cx| {
             field
                 .debounce
                 .schedule(later, cx, |field, _| field.answered.push("next"));
         });
         cx.executor().advance_clock(later);
-        assert_eq!(answered(&field, cx), ["next"]);
+        assert_eq!(
+            answered(&field, cx),
+            ["next"],
+            "cancelling ends only what was waiting"
+        );
     }
 
     struct Batcher {
@@ -203,7 +206,6 @@ mod tests {
             "the burst runs once after a quiet 1.5 s"
         );
 
-        // Requests every second never leave 1.5 s quiet; the run still comes at 30 s.
         for _ in 0..29 {
             nudge(&batcher, cx);
             cx.executor().advance_clock(Duration::from_secs(1));
@@ -233,13 +235,12 @@ mod tests {
         cx.executor().advance_clock(quiet);
         assert_eq!(runs(&batcher, cx), 0, "the cancelled request never runs");
 
-        // Measured from the cancelled request, the max wait would end in one second.
         nudge(&batcher, cx);
         cx.executor().advance_clock(Duration::from_secs(1));
         assert_eq!(
             runs(&batcher, cx),
             0,
-            "the next request waits its own quiet"
+            "the next request waits its own quiet, not the cancelled one's max wait"
         );
         cx.executor().advance_clock(Duration::from_secs(1));
         assert_eq!(runs(&batcher, cx), 1);

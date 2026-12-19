@@ -128,8 +128,8 @@ mod tests {
         let ended = version("0.8.0")?;
         fs::write(ended.join(".orphaned_at"), "1")?;
         fs::create_dir_all(ended.join(".in_use"))?;
-        // Far above any pid in use.
-        fs::write(ended.join(".in_use/99999999"), "{}")?;
+        let far_above_any_pid_in_use = "99999999";
+        fs::write(ended.join(".in_use").join(far_above_any_pid_in_use), "{}")?;
 
         assert_eq!(remove_leftover_versions(&cache, "release-tools@acme"), 2);
         assert!(!left.exists() && !ended.exists());

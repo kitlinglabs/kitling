@@ -196,6 +196,13 @@ const fn mutation_meta(mutation: &LibraryMutation) -> (&'static str, MutationLed
                 evidence: ok::TURN_ON,
             },
         ),
+        LibraryMutation::TrashOffCopies { .. } => (
+            "trash_off_copies",
+            Recorded {
+                kind: ok::TURN_OFF,
+                evidence: ok::TURN_OFF,
+            },
+        ),
         LibraryMutation::ImportFolder { .. } => (
             "import_folder",
             Recorded {
@@ -424,7 +431,8 @@ pub(crate) fn mutation_ledger_details(
         }),
         LibraryMutation::UnkeepResources { resource_ids }
         | LibraryMutation::TurnOff { resource_ids }
-        | LibraryMutation::TurnOn { resource_ids } => serde_json::json!({
+        | LibraryMutation::TurnOn { resource_ids }
+        | LibraryMutation::TrashOffCopies { resource_ids } => serde_json::json!({
             "mutation": evidence,
             "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
         }),
@@ -869,6 +877,9 @@ impl SqliteLibraryBackend {
                         .collect(),
                     refused,
                 }
+            }
+            LibraryMutation::TrashOffCopies { resource_ids } => {
+                self.trash_off_copies(resource_ids)?
             }
             LibraryMutation::TurnOn { resource_ids } => {
                 let results = self.with_index_store(|store| store.turn_on(resource_ids))?;

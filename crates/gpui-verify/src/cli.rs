@@ -1,5 +1,3 @@
-//! The runner's command line (`<app> verify …`), parsed by hand into typed options.
-
 use crate::scenario::{Appearance, WidthClass};
 use std::ffi::OsString;
 use std::path::PathBuf;

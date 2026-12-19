@@ -68,8 +68,6 @@ fn plugin_roots_are_watched_with_automatic_checks_off() {
     );
 }
 
-/// Only a trusted Project's settings files are watched: an untrusted Project's settings are
-/// never read, so a change there needs no observation.
 #[test]
 fn an_untrusted_projects_settings_file_is_not_watched() {
     let environment = HarnessHost::at_home("/nonexistent/kitling-unit-test-home", false, []);
@@ -111,7 +109,6 @@ pub(super) fn test_library() -> LibraryId {
 }
 
 fn delivery_registry(subscriber: SubscriberMailbox) -> LibraryRegistry {
-    // Opening a runtime touches no disk until it runs something.
     let runtime = Arc::new(
         runtime::library::LibraryRuntime::open(
             engine::ids::LibraryLocation {
@@ -356,7 +353,6 @@ pub(super) fn settle(cx: &TestAppContext) {
     }
 }
 
-/// A fresh temporary folder.
 pub(super) fn temp_root() -> TempDir {
     tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"))
 }
@@ -365,7 +361,6 @@ fn register(cx: &TestAppContext, root: &Path) -> (SupervisorHandle, LibrarySubsc
     register_with(cx, root, |_| {})
 }
 
-/// Installs the supervisor, lets `configure` adjust it, then registers the Library at `root`.
 pub(super) fn register_with(
     cx: &TestAppContext,
     root: &Path,
@@ -381,22 +376,19 @@ pub(super) fn register_with(
     .unwrap_or_else(|error| panic!("library registration: {error}"))
 }
 
-/// A Library registered in a fresh temporary folder.
 fn registered(cx: &TestAppContext) -> (TempDir, SupervisorHandle, LibrarySubscription) {
     let root = temp_root();
     let (handle, subscription) = register(cx, root.path());
     (root, handle, subscription)
 }
 
-/// Stops the Library's filesystem watcher, so a test that writes to the Library cannot have the
-/// watcher's thread wake the deterministic test scheduler.
+/// Keeps the watcher's thread from waking the deterministic test scheduler.
 fn stop_watching(handle: &SupervisorHandle, library: &LibraryId) {
     if let Some(registration) = handle.state.borrow_mut().libraries.get_mut(library) {
         registration.watch_task = watch_task::WatchTask::idle();
     }
 }
 
-/// The host serving the Library at `root`.
 fn library_host(handle: &SupervisorHandle, root: &Path) -> Arc<runtime::host::Host> {
     handle
         .state
@@ -446,7 +438,6 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
     assert!(detail_snapshot(&state, library, "first").is_stale());
     assert_eq!(next_detail_read(&state, library).as_deref(), Some("first"));
 
-    // A stale detail no window shows is left for whoever selects it next.
     show_detail(registration(&mut state, library), None);
     let keys = subscriber_delivery::invalidate_resource_mutation_queries(registration(
         &mut state, library,
@@ -454,11 +445,22 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
     for key in keys {
         subscriber_delivery::deliver_query_update(&mut state, library, &key);
     }
-    assert_eq!(next_detail_read(&state, library), None);
+    assert_eq!(
+        next_detail_read(&state, library),
+        None,
+        "a stale detail no window shows waits until it is selected again"
+    );
+}
 
-    // Deleting a Resource evicts its cached detail and clears any subscriber's shown_resource
-    // so subsequent reconciles never re-enqueue a ReadResource for the deleted ID.
-    show_detail(registration(&mut state, library), Some("first"));
+#[test]
+fn deleting_a_shown_resource_evicts_its_detail_and_never_reads_it_again() {
+    let (mut state, _mailbox) = subscribed_delivery_registry();
+    let library = &test_library();
+    {
+        let registration = registration(&mut state, library);
+        publish_detail(registration, "first");
+        show_detail(registration, Some("first"));
+    }
     let delete_keys = subscriber_delivery::invalidate_mutation_queries(
         registration(&mut state, library),
         &engine::mutations::MutationOutcome::ResourceDeleted {
@@ -521,12 +523,13 @@ fn a_shown_detail_invalidated_mid_read_is_read_again_once_that_read_completes() 
     assert_eq!(next_detail_read(&state, library).as_deref(), Some("shown"));
     let admission = registration(&mut state, library).queries.admit_read(key);
 
-    // The Library changes again while the window's read runs: that read stays the one awaited.
     deliver_batch(&mut state, library, &continuity_lost);
-    assert!(detail_snapshot(&state, library, "shown").is_loading());
+    assert!(
+        detail_snapshot(&state, library, "shown").is_loading(),
+        "the read in flight stays the one awaited"
+    );
     assert_eq!(next_detail_read(&state, library), None);
 
-    // Its result is discarded and exactly one fresh read follows.
     deliver_resource(
         &mut state,
         library,
@@ -537,10 +540,15 @@ fn a_shown_detail_invalidated_mid_read_is_read_again_once_that_read_completes() 
         detail_snapshot(&state, library, "shown"),
         QuerySnapshot::Stale {
             retained: Some(Arc::new(detail)),
-        }
+        },
+        "the superseded read's result is discarded"
     );
     assert_eq!(next_detail_read(&state, library).as_deref(), Some("shown"));
-    assert_eq!(next_detail_read(&state, library), None);
+    assert_eq!(
+        next_detail_read(&state, library),
+        None,
+        "exactly one fresh read follows"
+    );
 }
 
 #[test]
@@ -627,13 +635,15 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
         );
         show_detail(registration, Some("second"));
     }
-    // Evidence about another Resource leaves the shown detail current.
     subscriber_delivery::deliver_source(
         &mut state,
         library,
         &LibrarySourceUpdate::Updated(Arc::new(missing_source_observation("first"))),
     );
-    assert!(detail_snapshot(&state, library, "second").is_ready());
+    assert!(
+        detail_snapshot(&state, library, "second").is_ready(),
+        "evidence about another Resource leaves the shown detail current"
+    );
     assert_eq!(next_detail_read(&state, library), None);
 
     let mut observation = missing_source_observation("second");
@@ -645,7 +655,6 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
     assert!(detail_snapshot(&state, library, "second").is_stale());
     assert_eq!(next_detail_read(&state, library).as_deref(), Some("second"));
 
-    // A later scan with identical evidence must not restart the same detail request.
     observation.report.scanned_at = "2026-09-13T00:01:00.000Z".into();
     subscriber_delivery::deliver_source(
         &mut state,
@@ -670,7 +679,11 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
             retained: Some(Arc::new(detail)),
         }
     );
-    assert_eq!(next_detail_read(&state, library), None);
+    assert_eq!(
+        next_detail_read(&state, library),
+        None,
+        "identical evidence never restarts the detail read"
+    );
 }
 
 #[test]
@@ -716,15 +729,13 @@ fn subscriber_mailbox_coalesces_every_delivery_kind_into_one_wake() {
         subscriber_delivery::deliver_query_update(&mut state, &library, key);
     }
 
-    // Every kind shares one wake, and one drain delivers everything published since.
-    assert_eq!(mailbox.pending_wakes(), 1);
+    assert_eq!(mailbox.pending_wakes(), 1, "every kind shares one wake");
     let delivery = mailbox
         .try_recv()
         .unwrap_or_else(|| panic!("coalesced delivery"));
     assert_eq!(delivery.watch, vec![watch.clone()]);
     assert_eq!(delivery.status.as_deref(), Some(&latest));
     assert_eq!(delivery.source, Some(source));
-    // A settled detail read reaches subscribers as its query key.
     let detail_key = LibraryQueryKey::ResourceDetail(crate::test_id::<
         domain::identifiers::ResourceId,
     >("resource"));
@@ -738,13 +749,13 @@ fn subscriber_mailbox_coalesces_every_delivery_kind_into_one_wake() {
     assert_eq!(mailbox.pending_wakes(), 0);
     assert!(mailbox.try_recv().is_none());
 
-    // Constrained automatic work withholds refresh-triggering watch messages.
     state.energy_constrained = true;
     deliver_batch(&mut state, &library, std::slice::from_ref(&watch));
     assert!(
         mailbox
             .try_recv()
-            .is_none_or(|delivery| delivery.watch.is_empty())
+            .is_none_or(|delivery| delivery.watch.is_empty()),
+        "constrained automatic work withholds refresh-triggering watch messages"
     );
 }
 
@@ -777,7 +788,6 @@ fn harness_detection_never_runs_on_the_foreground(cx: &mut TestAppContext) {
         });
     }
 
-    // Nothing cached: the foreground answers from a placeholder instead of detecting.
     let placeholder = cx.update(|_| handle.state.borrow_mut().harness_read_model());
     assert!(placeholder.harnesses.iter().all(|state| !state.detected));
     assert!(
@@ -790,14 +800,11 @@ fn harness_detection_never_runs_on_the_foreground(cx: &mut TestAppContext) {
     );
     assert_eq!(detections.load(Ordering::SeqCst), 0);
 
-    // A configuration change applies at once; its detection pass runs on the background
-    // executor and lands on the foreground afterwards.
     assert!(cx.update(|app| {
         handle.configure_harnesses(app, true, [domain::harness::HarnessId::Codex])
     }));
     assert!(handle.state.borrow().harness_host.is_confirmed());
-    // Windows observing the Harness read model see the new configuration at once too.
-    assert!(cx.update(|app| {
+    let windows_see_the_new_configuration = cx.update(|app| {
         let availability = app.global::<ApplicationSupervisor>().harness_availability();
         let read_model = availability.read(app).read_model();
         read_model.confirmed
@@ -805,8 +812,13 @@ fn harness_detection_never_runs_on_the_foreground(cx: &mut TestAppContext) {
                 .harnesses
                 .iter()
                 .any(|state| state.harness == domain::harness::HarnessId::Codex && state.enabled)
-    }));
-    assert_eq!(detections.load(Ordering::SeqCst), 0);
+    });
+    assert!(windows_see_the_new_configuration);
+    assert_eq!(
+        detections.load(Ordering::SeqCst),
+        0,
+        "detection waits for the background executor"
+    );
     cx.run_until_parked();
     assert_eq!(detections.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -863,9 +875,8 @@ fn shutdown_drain_completes_once_owned_tasks_observe_teardown(cx: &mut TestAppCo
     drop(subscription);
 }
 
-/// Mirrors GPUI's native `PlatformScheduler::block`: parks the current thread waiting on waker
-/// notifications without pumping GPUI's foreground executor. Any `on_app_quit` future that awaits
-/// a foreground task deadlocks here, just as it does on macOS during `App::shutdown`.
+/// Mirrors GPUI's native `PlatformScheduler::block`, which never pumps the foreground executor
+/// during `App::shutdown` on macOS.
 fn block_without_pumping_foreground<F: Future>(
     future: F,
     timeout: std::time::Duration,
@@ -922,8 +933,6 @@ fn shutdown_drain_completes_without_pumping_the_foreground_executor(cx: &mut Tes
         socket_path.exists(),
         "expected IPC socket to be bound before shutdown"
     );
-    // Begin shutdown and drain without ever pumping GPUI's foreground executor: foreground lane
-    // and watch tasks must not block shutdown, and the background IPC drain thread must finish.
     let work = cx.update(|app| handle.begin_shutdown(app.background_executor()));
     let finished =
         block_without_pumping_foreground(work.drain(), std::time::Duration::from_secs(2));
@@ -975,7 +984,6 @@ fn subscribing_to_an_existing_library_admits_no_work_and_delivers_no_placeholder
 fn library_lock_contention_does_not_gate_read_only_host_refresh(cx: &mut TestAppContext) {
     let root = temp_root();
     crate::library_test_support::write_current_schema_library(root.path());
-    // The library exists (and has its identity) before another process takes the writer lock.
     storage::library_location::resolve_library_location(root.path())
         .unwrap_or_else(|error| panic!("initialize library: {error}"));
 
@@ -1078,9 +1086,7 @@ fn initial_observation_completes_without_a_window_page(cx: &mut TestAppContext) 
 
     let (handle, subscription) = register(cx, root.path());
     let library = subscription.library_id().clone();
-    // The test Harness environment selects no Harness, so no source root is derived; watch one
-    // explicitly so the initial observation starts with native source checks enabled (the
-    // first publication re-derives the roots from the Library's Projects).
+    // Tests select no Harness, so no source root is derived on its own.
     cx.update(|app| {
         handle.state.borrow_mut().update_library_sources(
             &handle,
@@ -1126,8 +1132,7 @@ fn cli_mutations_run_through_the_write_fifo_and_refresh_window_read_models(
     while mailbox.try_recv().is_some() {}
     let host = handle.command_line_host_for_test();
 
-    // The app's lanes answer the CLI host, which blocks its caller until they do, so the request
-    // is made from its own thread while this one runs the lanes.
+    // The CLI host blocks its caller until this thread runs the lanes.
     let (answered, response) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let _ = answered.send_blocking(host.handle(RequestEnvelope {
@@ -1172,8 +1177,7 @@ fn registered_libraries_are_served_to_the_cli_until_unregistered(cx: &mut TestAp
             .find(Some(root.path()))
             .is_ok()
     );
-    // A CLI session still using the Library keeps it owned after the app unregisters it.
-    let session = handle.command_line_host_for_test();
+    let cli_session = handle.command_line_host_for_test();
     let location = storage::library_location::resolve_library_location(root.path())
         .unwrap_or_else(|error| panic!("library location: {error}"));
     subscription.unregister();
@@ -1186,7 +1190,7 @@ fn registered_libraries_are_served_to_the_cli_until_unregistered(cx: &mut TestAp
         ),
         "the owner lock outlives the registration while a session holds the runtime"
     );
-    drop(session);
+    drop(cli_session);
     assert!(
         runtime::owner::RuntimeOwner::acquire(&location).is_ok(),
         "the last runtime reference releases the owner lock"
@@ -1198,28 +1202,31 @@ fn registration_opens_off_the_foreground_and_settles_with_the_subscription(
     cx: &mut TestAppContext,
 ) {
     let root = temp_root();
-    // A slow open: the background open waits on this gate.
-    let (release, gate) = async_channel::bounded::<()>(1);
+    let (release_open, open_gate) = async_channel::bounded::<()>(1);
     let (handle, first, second) = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
         let handle = app.global::<ApplicationSupervisor>().handle();
-        handle.state.borrow_mut().open_gate = Some(gate);
+        handle.state.borrow_mut().open_gate = Some(open_gate);
         let first = handle.register_library(app, root.path());
         let second = handle.register_library(app, root.path());
         (handle, first, second)
     });
     cx.run_until_parked();
 
-    // The foreground keeps running while the open is held: nothing is registered yet, and both
-    // registrations reached the same canonical root, so the second awaits the one in-flight open
-    // instead of racing its owner lock.
     cx.update(|_| {
         let state = handle.state.borrow();
-        assert!(state.libraries.is_empty());
-        assert_eq!(state.opening.len(), 1);
+        assert!(
+            state.libraries.is_empty(),
+            "nothing registers while the open is held"
+        );
+        assert_eq!(
+            state.opening.len(),
+            1,
+            "both registrations await one shared open"
+        );
     });
 
-    drop(release);
+    drop(release_open);
     let first = cx
         .foreground_executor()
         .block_test(first)
@@ -1252,9 +1259,6 @@ fn an_abandoned_open_completes_and_releases_its_library(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(cx.update(|_| handle.state.borrow().opening.len()), 1);
 
-    // The window moves on to another Library mid-open. The registry still owns the open, so it
-    // completes rather than being left half-open; with nobody left to subscribe, it releases
-    // the Library instead of registering one nothing will ever unregister.
     drop(registration);
     drop(release);
     settle(cx);
@@ -1335,8 +1339,6 @@ fn every_registration_awaiting_a_failed_open_gets_its_error(cx: &mut TestAppCont
     cx.update(|_| assert!(handle.state.borrow().opening.is_empty()));
 }
 
-/// The owner lock file moved with the folder and the registration still holds it, so the new
-/// path is refused as in use rather than reaching the copied-folder check.
 #[gpui::test]
 fn a_library_moved_while_open_is_in_use_at_its_new_path(cx: &mut TestAppContext) {
     let parent = temp_root();
@@ -1377,7 +1379,6 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
     use protocol::request::{Request, RequestEnvelope};
     let root = temp_root();
     let home = temp_root();
-    // Never deliver into the real user's Harnesses: nothing is enabled anywhere below.
     let no_harnesses =
         || harnesses::configuration::HarnessConfiguration::new(true, std::iter::empty());
     let envelope = |actor: &str, request: Request| RequestEnvelope {
@@ -1385,7 +1386,6 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
         ..RequestEnvelope::new(request)
     };
     {
-        // Seed a Resource in process before the app owns the Library.
         let location = storage::library_location::resolve_library_location(root.path())
             .unwrap_or_else(|error| panic!("library location: {error}"));
         let runtime = runtime::library::LibraryRuntime::open(
@@ -1428,8 +1428,7 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
         .watch_agent_changes(&library)
         .unwrap_or_else(|| panic!("registered libraries report agent changes"));
 
-    // An agent's proposal applies through the app's write FIFO, so the request runs on its own
-    // thread while this one runs the lanes.
+    // The host blocks its caller until this thread runs the lanes.
     let (answered, response) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let _ = answered.send_blocking(host.handle_as(
@@ -1460,9 +1459,11 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
     let change = agent_changes
         .try_recv()
         .unwrap_or_else(|error| panic!("the agent's change was reported: {error}"));
-    // Undo goes back to the version before, and the notification names the skill.
-    assert!(change.agent == "codex" && change.previous_revision_id.is_some());
-    assert_eq!(change.name, "Review");
+    assert!(
+        change.agent == "codex" && change.previous_revision_id.is_some(),
+        "undo goes back to the version before"
+    );
+    assert_eq!(change.name, "Review", "the notification names the skill");
 
     let proposals = cx.update(|app| handle.read_proposals(&library, app));
     let proposals = cx
@@ -1618,10 +1619,6 @@ fn two_windows_reading_heads_and_deletion_plans_at_once_each_get_them(cx: &mut T
     second.unregister();
 }
 
-/// Two windows asking for the same Resource's versions, files and draft at once each get them.
-///
-/// A different read of the same Resource (its history beside its version count) gets its own:
-/// a waiting read takes another caller in and never replaces one.
 #[gpui::test]
 fn two_windows_reading_one_resource_at_once_each_get_their_answer(cx: &mut TestAppContext) {
     let library = TwoRevisionLibrary::register(cx);
@@ -1705,7 +1702,6 @@ impl TwoRevisionLibrary {
             .unwrap_or_else(|error| panic!("fixture update: {error}"));
         let second = head_revision(root.path(), &resource_id);
         let (handle, subscription) = register(cx, root.path());
-        // These tests write to the Library.
         stop_watching(&handle, &subscription.library);
         Self {
             root,
@@ -1745,13 +1741,11 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
     use engine::read_models::ResourcePage;
 
     let (_root, handle, subscription) = registered(cx);
-    // This test writes to the Library.
     stop_watching(&handle, &subscription.library);
     let mailbox = subscription.mailbox();
     let requests = subscription.request_handle();
     let shown = ResourcePageRequest::new(0, 25, "", None);
-    // A query the store has never seen, as when someone types a filter during the mutation.
-    let new_query = ResourcePageRequest::new(0, 25, "added", None);
+    let filter_typed_during_the_change = ResourcePageRequest::new(0, 25, "added", None);
     settle(cx);
     assert!(subscription.request_page(&shown));
     settle(cx);
@@ -1773,7 +1767,7 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
         .unwrap_or_else(|| panic!("create was not admitted"));
     while mailbox.try_recv().is_some() {}
 
-    for request in [&shown, &new_query] {
+    for request in [&shown, &filter_typed_during_the_change] {
         assert!(subscription.request_page(request));
         let waiting = requests
             .page_snapshot_for_request::<ResourcePage>(request)
@@ -1794,7 +1788,7 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
     while let Some(delivery) = mailbox.try_recv() {
         woken.extend(delivery.queries.iter().cloned());
     }
-    for request in [&shown, &new_query] {
+    for request in [&shown, &filter_typed_during_the_change] {
         assert!(
             woken.contains(&LibraryQueryStore::resource_key(request)),
             "the commit must wake a window showing {request:?}"
@@ -1852,14 +1846,13 @@ fn a_copied_library_folder_does_not_attach_to_the_open_original(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn restore_refuses_while_a_draft_is_pending_or_the_head_moved(cx: &mut TestAppContext) {
+fn restore_is_refused_while_a_draft_is_pending(cx: &mut TestAppContext) {
     use domain::revision::RestoreRevisionError;
     use runtime::outcomes::LibraryMutationUpdate;
 
     let library = TwoRevisionLibrary::register(cx);
     let requests = library.subscription.request_handle();
 
-    // A pending draft refuses the restore with its typed reason and leaves the head alone.
     let draft = crate::resource_edit_session::drafts::build_resource_draft(
         crate::resource_edit_session::drafts::new_app_draft_id()
             .unwrap_or_else(|error| panic!("draft id: {error}")),
@@ -1900,8 +1893,15 @@ fn restore_refuses_while_a_draft_is_pending_or_the_head_moved(cx: &mut TestAppCo
         .unwrap_or_else(|| panic!("draft clear was not admitted"));
     settle(cx);
     assert_eq!(cleared.try_recv(), Some(Ok(())));
+    library.subscription.unregister();
+}
 
-    // A stale head is a typed conflict.
+#[gpui::test]
+fn restore_against_a_moved_head_is_a_stale_head_conflict(cx: &mut TestAppContext) {
+    use domain::revision::RestoreRevisionError;
+    use runtime::outcomes::LibraryMutationUpdate;
+
+    let library = TwoRevisionLibrary::register(cx);
     let LibraryMutationUpdate::Error(error) = library.restore_first(cx, &library.first) else {
         panic!("a restore against a moved head must be refused");
     };
@@ -1920,7 +1920,6 @@ fn restore_appends_a_restored_head(cx: &mut TestAppContext) {
     use runtime::outcomes::LibraryMutationUpdate;
 
     let library = TwoRevisionLibrary::register(cx);
-    // Restoring the first version appends a new head whose content is the first version's.
     let LibraryMutationUpdate::Completed {
         outcome: MutationOutcome::ResourceCommitted {
             head_revision_id, ..
@@ -1959,7 +1958,8 @@ fn restore_appends_a_restored_head(cx: &mut TestAppContext) {
         .unwrap_or_else(|error| panic!("revision files failed: {error}"));
     assert_eq!(
         files.files[0].content,
-        engine::read_models::RevisionFileContent::Text("# First".into())
+        engine::read_models::RevisionFileContent::Text("# First".into()),
+        "the restored head has the first version's content"
     );
     library.subscription.unregister();
 }
@@ -1991,8 +1991,6 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
     drop(subscription);
 }
 
-/// Invalidating `Sources` while its first read is still in flight keeps it loading: a window
-/// asking for the sources meanwhile starts no second read beside the one still running.
 #[gpui::test]
 fn asking_for_sources_invalidated_mid_read_starts_no_second_read(cx: &mut TestAppContext) {
     use crate::verify_faults::{FaultAnswer, ReadFault, VerifyFaults};
@@ -2017,20 +2015,19 @@ fn asking_for_sources_invalidated_mid_read_starts_no_second_read(cx: &mut TestAp
     cx.update(|app| handle.request_sources(&library, app));
     cx.run_until_parked();
 
-    // The first read is held in flight; the sources change before it can complete.
     subscriber_delivery::invalidate_sources(&mut handle.state.borrow_mut(), &library);
     assert_eq!(sources(), QuerySnapshot::Loading { retained: None });
 
-    // A second read would run unheld and settle the sources; the held one keeps them loading.
     cx.update(|app| handle.request_sources(&library, app));
     cx.run_until_parked();
-    assert_eq!(sources(), QuerySnapshot::Loading { retained: None });
+    assert_eq!(
+        sources(),
+        QuerySnapshot::Loading { retained: None },
+        "a second read would run unheld and settle the sources"
+    );
     drop(subscription);
 }
 
-/// When an in-flight store read is invalidated and no caller has replaced it before the
-/// retired attempt finishes, `request_store_read` automatically starts the follow-up read on
-/// `ReadCompletion::RerunNeeded` and settles the key to `Ready`.
 #[gpui::test]
 fn completing_an_invalidated_in_flight_sources_read_reruns_automatically(cx: &mut TestAppContext) {
     let root = temp_root();
@@ -2038,8 +2035,6 @@ fn completing_an_invalidated_in_flight_sources_read_reruns_automatically(cx: &mu
     cx.run_until_parked();
     let library = subscription.library_id().clone();
 
-    // Start the first read, then invalidate before it runs so it transitions to
-    // `InvalidatedInFlight` without any second `request_sources` call.
     cx.update(|app| handle.request_sources(&library, app));
     {
         let mut state = handle.state.borrow_mut();
@@ -2050,7 +2045,6 @@ fn completing_an_invalidated_in_flight_sources_read_reruns_automatically(cx: &mu
         assert_eq!(snapshot, QuerySnapshot::Loading { retained: None });
     }
 
-    // Letting the retired attempt finish must automatically re-run and settle to `Ready`.
     cx.run_until_parked();
     let snapshot = subscription
         .request_handle()
@@ -2136,10 +2130,9 @@ fn re_picking_the_open_library_keeps_the_menu_bar_subscribed(cx: &mut TestAppCon
         .unwrap_or_else(|error| panic!("status registration: {error}"));
     let library = window.library_id().clone();
 
-    // The window's switch: it detaches its subscription, then unregisters.
-    let registration = window.registration_handle();
+    let detached_window = window.registration_handle();
     drop(window);
-    registration.unregister();
+    detached_window.unregister();
     let window = cx
         .foreground_executor()
         .block_test(cx.update(|app| handle.register_library(app, root.path())))
@@ -2180,8 +2173,6 @@ fn an_unregistered_library_retires_when_its_last_subscriber_leaves(cx: &mut Test
     assert!(cx.update(|_| handle.state.borrow().libraries.is_empty()));
 }
 
-/// Quit while a Library is opening waits for the open to settle and release the Library,
-/// instead of finishing while the open still holds it.
 #[gpui::test]
 fn quit_during_an_open_waits_for_the_open_to_release_the_library(cx: &mut TestAppContext) {
     let root = temp_root();
@@ -2331,8 +2322,6 @@ fn a_replaced_detection_pass_keeps_the_work_of_the_change_it_replaced(cx: &mut T
     );
 }
 
-/// A Library whose open started before a detection pass must not overwrite that newer pass when
-/// it lands.
 #[gpui::test]
 fn a_slow_open_does_not_overwrite_a_newer_detection(cx: &mut TestAppContext) {
     let root = temp_root();
@@ -2373,8 +2362,8 @@ fn a_slow_open_does_not_overwrite_a_newer_detection(cx: &mut TestAppContext) {
 fn a_failed_watcher_start_is_retried_by_the_next_sync(cx: &mut TestAppContext) {
     let library_root = temp_root();
     let (mut registry, _receiver) = subscribed_delivery_registry();
-    // The filesystem root has no parent to watch from, so starting a watcher on it fails.
-    registration(&mut registry, &test_library()).root = PathBuf::from("/");
+    let unwatchable_root = PathBuf::from("/");
+    registration(&mut registry, &test_library()).root = unwatchable_root;
     let starts = Arc::clone(&registry.watch_starts);
     let handle = SupervisorHandle {
         state: Rc::new(std::cell::RefCell::new(registry)),
@@ -2407,9 +2396,12 @@ fn a_failed_watcher_start_is_retried_by_the_next_sync(cx: &mut TestAppContext) {
         2,
         "a failed watcher start is never retried"
     );
-    // Installed now: the next sync with the same roots starts nothing.
     sync(cx);
-    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(
+        starts.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "an installed watcher with the same roots is not restarted"
+    );
 }
 
 #[gpui::test]
@@ -2502,8 +2494,6 @@ impl WatchedRegistration {
     }
 }
 
-/// A replacement watcher takes over from the running one; usage activity the running one was
-/// still debouncing is handed over rather than dropped with it.
 #[gpui::test]
 fn a_replaced_watcher_hands_over_the_activity_it_was_debouncing(cx: &mut TestAppContext) {
     let watched = WatchedRegistration::start(cx);
@@ -2560,8 +2550,6 @@ fn a_watcher_replaced_twice_still_hands_over_its_debounced_events(cx: &mut TestA
     );
 }
 
-/// A pass that lands after a later-started detection (an open's) is not installed, and its
-/// follow-up work reads the newer detection rather than its own.
 #[gpui::test]
 fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppContext) {
     use domain::harness::HarnessId;
@@ -2578,7 +2566,6 @@ fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppCo
     };
     cx.update(|app| assert!(handle.configure_harnesses(app, true, [HarnessId::Codex])));
 
-    // An open that started after the pass lands first: Codex is not there after all.
     {
         let mut state = handle.state.borrow_mut();
         let mut nothing_detected = detect_every_harness(&state.harness_host);
@@ -2597,7 +2584,8 @@ fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppCo
             .borrow_mut()
             .harness_read_model()
             .active()
-            .is_empty()
+            .is_empty(),
+        "the later-started detection stays installed"
     );
     assert_eq!(
         queued_harness_reconciliations(&handle.state.borrow(), &test_library()),
@@ -2684,7 +2672,6 @@ fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext
     subscription.unregister();
 }
 
-/// The app serves no Library to the CLI any more.
 fn assert_no_library_served(handle: &SupervisorHandle) {
     let found = handle.state.borrow().agent_hosts.find(None).map(|_| ());
     assert!(
@@ -2726,8 +2713,6 @@ fn external_owner_lock_fails_without_waiting_for_in_process_release(cx: &mut Tes
     );
 }
 
-/// The last `Arc` of a retired runtime drops before its fields do, and the owner lock is the last
-/// field, so a reopen can find the lock still held by a runtime that is already gone. It waits.
 #[test]
 fn a_reopen_waits_for_a_retired_runtime_still_dropping_its_owner_lock() {
     let root = temp_root();
@@ -2737,11 +2722,11 @@ fn a_reopen_waits_for_a_retired_runtime_still_dropping_its_owner_lock() {
         runtime::owner::RuntimeOwner::acquire(&location)
             .unwrap_or_else(|error| panic!("owner: {error}")),
     );
-    // The retired runtime's last `Arc` is already gone.
+    let runtime_already_dropped = std::sync::Weak::new();
     let mut libraries = registry::LibraryRegistry::default();
     libraries.retiring_roots.insert(
         root.path().to_path_buf(),
-        registry::Retirement::now(std::sync::Weak::new()),
+        registry::Retirement::now(runtime_already_dropped),
     );
     let release = libraries.owner_release(root.path());
     let mut pauses = 0;

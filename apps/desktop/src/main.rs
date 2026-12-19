@@ -3,9 +3,6 @@
     reason = "`pub(crate)` documents sibling APIs in this private binary module graph"
 )]
 
-// The desktop binary is the DDD composition root. The domain model lives in `crates/domain` and
-// its policy in `crates/engine`; the module tree mirrors the application, infrastructure, and
-// presentation contexts on disk.
 mod infrastructure;
 #[cfg(any(test, feature = "verify"))]
 #[cfg_attr(
@@ -155,10 +152,8 @@ const fn opens_window_at_startup(startup: StartupWindow) -> bool {
         || startup.setup_pending
 }
 
-/// Runs `kitling-desktop verify …` and exits when `verify` is the first argument, before any
-/// startup side effect: no log files, preferences, Harness registry, `LaunchAgent`, menu-bar host,
-/// or Git service. A binary built without the `verify` feature refuses the request (exit 2)
-/// instead of starting the app.
+/// Runs before any startup side effect. A binary built without the `verify` feature refuses the
+/// request (exit 2) instead of starting the app.
 fn run_verify_and_exit_if_requested() {
     if std::env::args_os()
         .nth(1)
@@ -187,8 +182,8 @@ fn run_verify_and_exit_if_requested() {
 fn main() {
     run_verify_and_exit_if_requested();
     let startup_args = StartupArgs::parse(std::env::args_os());
-    // One id names this session in its first log record and in the session marker, so the next
-    // launch can find the lines of a session that didn't quit cleanly.
+    // Shared by the first log record and the session marker, so the next launch can find the
+    // lines of a session that didn't quit cleanly.
     let session_id = uuid::Uuid::new_v4().to_string();
     let session_marker = infrastructure::session_marker::SessionMarker::in_support_folder();
     let panic_record_path = session_marker
@@ -242,9 +237,7 @@ fn main() {
     // Capture this before the menu-bar host registers the Library and creates its index database.
     let initial_fresh_library = fresh_library(data_root.as_deref());
     let app = gpui_platform::application().with_assets(AppAssets);
-    // URLs the system asks the app to open (approval links, `kitling://approval/<id>`). They can
-    // arrive before the app runs, when a link launches it, so they wait in a channel until the
-    // app reads them.
+    // A link that launches the app arrives before the app runs, so URLs wait in a channel.
     let (open_urls, opened_urls) = async_channel::unbounded::<Vec<String>>();
     app.on_open_urls(move |urls| {
         let _ = open_urls.try_send(urls);
@@ -259,10 +252,8 @@ fn main() {
         }
     });
     app.run(move |cx: &mut App| {
-        // Every subsystem that drains background work on quit claims a token from `ShutdownDrain`.
-        // This single quit hook waits for all of them, then drops `CleanShutdownGuard` so the
-        // session marker is removed (even if `SHUTDOWN_TIMEOUT` cuts a slow drain short, unless
-        // panicking) and the log flushes last.
+        // This single quit hook waits for every drain, then drops `CleanShutdownGuard` so the
+        // log flushes last.
         desktop_app::shutdown::ShutdownDrain::install(cx);
         let mut clean_shutdown = Some(infrastructure::session_marker::CleanShutdownGuard::new(
             session_marker,
@@ -368,7 +359,6 @@ fn main() {
         install_menus(cx);
         desktop_features::shell::notifications::install(cx);
         desktop_features::shell::source_notifications::install(cx);
-        // Confirmations render inside the window, drawn from the app's dialog parts.
         cx.set_prompt_builder(desktop_features::shell::prompt::render_prompt);
 
         let menu_bar_result = MenuBarHost::install(data_root.clone(), initial_fresh_library, cx);

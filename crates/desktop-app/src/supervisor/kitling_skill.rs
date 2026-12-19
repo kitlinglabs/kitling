@@ -1,9 +1,8 @@
 //! The Kitling skill's switch in Settings › Agents, and bringing an unedited copy up to date when
-//! a Library opens (`runtime::kitling_skill`).
+//! a Library opens.
 //!
-//! The runtime reads the Library and plans the create, update or delete off the foreground; the
-//! plan is submitted here through the Library's write lane like any other app change, so it is
-//! journaled and delivered to every harness.
+//! The plan goes through the Library's write lane like any other app change, so it is journaled
+//! and delivered to every harness.
 
 use super::{LibraryRequestHandle, SupervisorHandle, SupervisorRequestError};
 use engine::ids::LibraryId;

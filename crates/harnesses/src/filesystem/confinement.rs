@@ -210,7 +210,6 @@ pub(super) const fn relaxed_device_flush() -> bool {
     false
 }
 
-/// Flushes the confined parent directory of `path`.
 pub(super) fn sync_parent(root: &Path, path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
@@ -459,13 +458,13 @@ const MAX_PROJECT_LINK_HOPS: usize = 8;
 /// The folder `folder` names below the Project root `project`, with every link on the way
 /// followed, as a path under `project` that holds no link.
 ///
-/// The walk starts at the canonical Project root and follows at most
-/// [`MAX_PROJECT_LINK_HOPS`] links; every hop must stay under that root, so a committed
-/// `.claude/skills -> ../.agents/skills` is followed and `.claude -> /elsewhere` (or one `..`
-/// too many, at any hop) is refused. Also refused: a Project root that is itself a link, an
-/// ancestor that is not a folder, and anything inside `.git`. A missing part ends the walk:
-/// delivery creates the rest without following links. The answer is only good until the next
-/// change on disk: writes still open it by descriptor, without following links.
+/// The walk starts at the canonical Project root and follows at most [`MAX_PROJECT_LINK_HOPS`]
+/// links; every hop must stay under that root, so a committed `.claude/skills -> ../.agents/skills`
+/// is followed and `.claude -> /elsewhere` (or one `..` too many, at any hop) is refused. Also
+/// refused: a Project root that is itself a link, an ancestor that is not a folder, and anything
+/// inside `.git`. A missing part ends the walk: delivery creates the rest without following links.
+/// The answer is only good until the next change on disk: writes still open it by descriptor,
+/// without following links.
 pub(crate) fn resolve_project_folder(project: &Path, folder: &Path) -> Result<PathBuf> {
     validate_root(project)?;
     let escapes = || HarnessError::PathEscapesRoot {

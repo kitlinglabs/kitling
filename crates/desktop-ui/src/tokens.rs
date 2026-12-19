@@ -1,8 +1,5 @@
-//! Semantic layout and interaction tokens for the Kitling component layer.
-//!
-//! Colors remain owned by the active `theme.json` theme. This module only
-//! names stable geometry and provides small recipes that accept semantic theme
-//! colors from the caller.
+//! Colors remain owned by the active `theme.json` theme. This module only names stable geometry
+//! and provides small recipes that accept semantic theme colors from the caller.
 
 use gpui::{Pixels, StyleRefinement, Styled as _, px};
 use gpui_component::Theme;
@@ -33,10 +30,6 @@ pub const DARK_NATIVE_SCRIM_ALPHA: f32 = 0.34;
 /// [`DARK_NATIVE_SCRIM_ALPHA`] for the light appearance.
 pub const LIGHT_NATIVE_SCRIM_ALPHA: f32 = 0.20;
 
-/// Canonical presentation measurements for the desktop sidebar and titlebar.
-///
-/// Keep these values beside the semantic spacing and control tokens so every
-/// component reads geometry from one source of truth.
 pub const SIDEBAR_EXPANDED_WIDTH: f32 = 272.;
 pub const LIBRARY_COMPACT_WIDTH: f32 = 760.;
 /// Below this window width a full-page route (Evals, Setup) drops to its narrower layout.

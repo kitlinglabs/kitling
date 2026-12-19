@@ -1,7 +1,7 @@
-//! Popular (design spec S7c): the Kitling directory, one card per repository, ordered by one public
-//! number at a time, under the picks on the same page. It shares the search's results, so its
-//! cards' focus, ↑/↓, Show more, and detail are the search's; only the heading above them, and a
-//! bundle's own page, are its own.
+//! Popular: the Kitling directory, one card per repository, ordered by one public number.
+//!
+//! It shares the search's results, so its cards' focus, ↑/↓, Show more, and detail are the
+//! search's; only the heading above them, and a bundle's own page, are its own.
 
 use super::discover_layout::{TileSize, Trust};
 use super::discover_picks::{POPULAR_ROWS, ResultInstall};
@@ -28,7 +28,6 @@ use runtime::discovery::Bundle;
 use std::sync::Arc;
 
 impl DiscoverView {
-    /// A section's level 2 heading.
     pub(super) fn section_heading(
         id: impl Into<ElementId>,
         text: impl Into<SharedString>,

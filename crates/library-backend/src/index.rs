@@ -61,12 +61,8 @@ impl LibraryIndex {
         result
     }
 
-    /// Promotes interrupted ledger operations once, but only when recovery cannot observe a live
-    /// operation.
-    ///
-    /// Recovery runs under the library write session and only while no process holds an
-    /// [`storage::authoring::OperationAdmission`]. When a writer or live operation exists the attempt is
-    /// skipped and retried by a later access; backend clones share the completed flag.
+    /// Runs under the library write session and only while no process holds an
+    /// [`storage::authoring::OperationAdmission`]; otherwise a later access retries.
     pub(super) fn recover_interrupted_if_idle(&self) -> Result<(), SqliteLibraryBackendError> {
         let mut store_guard = self
             .store
@@ -182,9 +178,7 @@ impl LibraryIndex {
         operation: impl FnOnce(&mut LibraryStore) -> Result<T, LibraryError>,
     ) -> Result<T, SqliteLibraryBackendError> {
         self.with(|store| {
-            // Opening validates the physical schema once. Keep mutation admission cheap and
-            // fail closed on a missing/partial authority publication without rescanning every
-            // resource and revision for each operation.
+            // Fails closed on a partial authority publication without rescanning every Resource.
             store.ensure_library_ready()?;
             operation(store)
         })
@@ -287,8 +281,6 @@ mod tests {
         Ok(())
     }
 
-    /// A maintenance lane's authoritative read during another lane's write (startup adoption
-    /// overlapping Harness reconciliation) waits for the write instead of failing as locked.
     #[test]
     fn an_authoritative_read_on_another_lane_waits_for_a_live_write()
     -> Result<(), Box<dyn std::error::Error>> {

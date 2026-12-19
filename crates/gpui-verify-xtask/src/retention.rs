@@ -119,9 +119,6 @@ mod tests {
         remove: &'static [&'static str],
     }
 
-    /// Past the newest full runs, a run keeps only what a person reads afterwards (its report
-    /// and shots), so a batch of runs never deletes its own earlier reports; past the report
-    /// limit it goes entirely. The current run and anything that is not a run are never touched.
     #[test]
     fn older_runs_lose_their_data_then_their_report() {
         for case in [

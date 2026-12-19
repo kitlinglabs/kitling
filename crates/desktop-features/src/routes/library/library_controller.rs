@@ -10,7 +10,7 @@ use desktop_app::diagnostics::{self, Milestone};
 use desktop_app::library_session::MUTATION_RECHECK_DELAY;
 use desktop_app::setup::{
     AdoptionBatch, SetupAdoptionFailure, SetupAdoptionFailureReason, SetupAdoptionOutcome,
-    SetupScanSummary, SetupSession, SetupState,
+    SetupScanSummary, SetupSession,
 };
 use desktop_app::workspace_selection::WorkspaceSelection;
 use domain::{inputs::AddProjectInput, library::Project};
@@ -153,6 +153,16 @@ impl LibrarySessionController {
     pub(crate) fn retry_setup(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.update_setup_session(cx, SetupSession::retry);
         self.open_library(window, cx);
+    }
+
+    /// The harnesses were chosen outside Setup (Settings › Harnesses): Setup stops waiting for
+    /// the choice and brings the person's own files in, scanning again first after a skip.
+    pub(crate) fn finish_setup_outside(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.update_setup_session(cx, SetupSession::confirm_outside_setup) {
+            self.open_library(window, cx);
+        } else {
+            self.resume_auto_adoption(cx);
+        }
     }
 
     pub(crate) fn start_library_watcher(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -405,17 +415,10 @@ impl LibrarySessionController {
         result: Result<SetupAdoptionOutcome, desktop_app::setup::SetupError>,
         cx: &mut App,
     ) {
-        let complete = self.update_setup_session(cx, |session| {
+        // Adding finishing updates the Ready step's counts; only Done finishes Setup.
+        self.update_setup_session(cx, |session| {
             session.finish_auto_adoption_batch(batch, candidate_ids, result);
-            session.state() == SetupState::Complete
         });
-        if complete {
-            // The Settings route observes the preference writer, so it shows the change too.
-            drop(desktop_app::preference_writer::change_setup(
-                desktop_app::preference_writer::SetupPreferenceChange::Completed,
-                cx,
-            ));
-        }
     }
 }
 
@@ -462,6 +465,40 @@ mod tests {
             );
             assert_ne!(setup_state(view, cx), SetupState::Adopting);
         });
+    }
+
+    /// Adding finishing while the person is still on Sources fills in the Ready step's counts
+    /// but does not finish Setup: quitting now reopens it on Sources. Done finishes it.
+    #[gpui::test]
+    fn only_done_finishes_setup(cx: &mut gpui::TestAppContext) {
+        use crate::routes::setup::setup_route::SetupStep;
+        use runtime::preferences::SavedSetupStep;
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        let saved = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0)
+        };
+        view.update_in(cx, |view, _, cx| {
+            view.setup_route
+                .update(cx, |route, cx| route.set_step(SetupStep::Sources, cx));
+            start_adoption(view, cx);
+        });
+        settle_library(cx);
+        settle_retries(cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(setup_state(view, cx), SetupState::Complete);
+        });
+        let after_adding = saved(cx);
+        assert!(after_adding.is_setup_unfinished(), "{after_adding:?}");
+        assert_eq!(after_adding.setup_step(), SavedSetupStep::Sources);
+
+        view.update_in(cx, |view, window, cx| {
+            view.return_to_library(&crate::actions::ReturnToLibrary, window, cx);
+        });
+        settle_library(cx);
+        let done = saved(cx);
+        assert!(done.is_completed(), "{done:?}");
+        assert_eq!(done.setup_step(), SavedSetupStep::Tools);
     }
 
     #[gpui::test]

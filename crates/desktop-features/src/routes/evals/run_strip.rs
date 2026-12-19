@@ -24,10 +24,9 @@ use runtime::evals::FinishedTrial;
 use runtime::harness_catalog::display_name;
 
 use super::evals_presenters::{
-    FailureGroup, RUNNING, STARTING, TryModel, case_prompt, case_tag, failure_reason,
-    result_in_short, try_column, try_title,
+    FailureGroup, RUNNING, STARTING, TryModel, case_prompt, case_tag, failure_reason, try_column,
+    try_title,
 };
-use crate::features::relative_time::{AgoStyle, ago};
 use crate::routes::usage::usage_presenters::short_count;
 
 /// Said instead of a time left once a run is past 1.5 times its estimate.
@@ -47,7 +46,24 @@ fn rough(run: &EvalRun) -> bool {
                 == engine::eval_estimate::Measured::None
     })
 }
-pub(super) const FAILED_SO_FAR: &str = "Failed so far";
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum LiveCaseState {
+    Failed,
+    Passed,
+    Pending,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct LiveCaseRow {
+    pub(super) case_id: CaseId,
+    pub(super) name: SharedString,
+    pub(super) tag: &'static str,
+    pub(super) state: LiveCaseState,
+    pub(super) summary: SharedString,
+    pub(super) reasons: Vec<String>,
+    pub(super) try_index: Option<usize>,
+    pub(super) label: SharedString,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunningStrip {
@@ -55,6 +71,11 @@ pub(super) struct RunningStrip {
     /// from the page's notice, when it ends), never each trial.
     pub(super) announcement: SharedString,
     pub(super) line: SharedString,
+    /// Left-hand heading in the progress card ("Full eval", "Quick check", "Starting", or the
+    /// paused reason).
+    pub(super) title: SharedString,
+    /// Right-hand trial count ("3 of 6 trials") while actively running.
+    pub(super) progress: Option<SharedString>,
     /// Whether the run waits ([`Self::line`] says why): a pause glyph instead of the spinner.
     pub(super) paused: bool,
     pub(super) pause_note: Option<SharedString>,
@@ -66,6 +87,8 @@ pub(super) struct RunningStrip {
     pub(super) so_far: Option<SharedString>,
     pub(super) harnesses: Option<SharedString>,
     pub(super) failures: Vec<FailureGroup>,
+    pub(super) cases: Vec<LiveCaseRow>,
+    pub(super) checked_cases: usize,
 }
 
 pub(super) fn clock_time(at_ms: i64, zone: chrono::FixedOffset) -> String {
@@ -138,6 +161,39 @@ fn so_far(live: &LiveRun) -> Option<String> {
     (!counts.is_empty()).then(|| counts.join(", "))
 }
 
+fn starting_strip(
+    card: &EvalSkillCard,
+    live: &LiveRun,
+    paused: bool,
+    pause_text: Option<(String, Option<String>)>,
+    started: String,
+) -> RunningStrip {
+    let (shown, pause_note) = pause_text.unwrap_or_else(|| (STARTING.to_owned(), None));
+    let (live_rows, checked_cases) = live_cases(card, live, &[]);
+    RunningStrip {
+        announcement: if paused {
+            shown.clone().into()
+        } else {
+            started.into()
+        },
+        paused,
+        title: shown.clone().into(),
+        progress: None,
+        line: shown.into(),
+        pause_note: pause_note.map(SharedString::from),
+        time: None,
+        percent: 0,
+        passed: None,
+        failed: None,
+        tokens: None,
+        so_far: None,
+        harnesses: None,
+        failures: Vec::new(),
+        cases: live_rows,
+        checked_cases,
+    }
+}
+
 pub(super) fn running_strip(
     card: &EvalSkillCard,
     run: &EvalRun,
@@ -157,26 +213,8 @@ pub(super) fn running_strip(
         )
     });
     let Some((pass, cases)) = live.pass else {
-        let (shown, pause_note) = pause_text.unwrap_or_else(|| (STARTING.to_owned(), None));
         return Some((
-            RunningStrip {
-                announcement: if run.paused.is_some() {
-                    shown.clone().into()
-                } else {
-                    started.into()
-                },
-                paused: run.paused.is_some(),
-                line: shown.into(),
-                pause_note: pause_note.map(SharedString::from),
-                time: None,
-                percent: 0,
-                passed: None,
-                failed: None,
-                tokens: None,
-                so_far: None,
-                harnesses: None,
-                failures: Vec::new(),
-            },
+            starting_strip(card, live, run.paused.is_some(), pause_text, started),
             Vec::new(),
         ));
     };
@@ -201,19 +239,23 @@ pub(super) fn running_strip(
     let harnesses = live.planned.harnesses();
     let several = harnesses.len() > 1;
     let (failures, tries) = failures(card, &failed, several, tries_before);
-    let going = format!(
-        "{label}: {finished} of {planned} {}",
+    let (live_rows, checked_cases) = live_cases(card, live, &failures);
+    let trials_progress = format!(
+        "{finished} of {planned} {}",
         if planned == 1 { "trial" } else { "trials" }
     );
+    let going = format!("{label}: {trials_progress}");
     let is_paused = pause_text.is_some();
-    let (shown, pause_note, announcement) = match pause_text {
-        Some((shown, note)) => (shown.clone(), note, shown),
-        None => (going, None, started),
+    let (shown, title, progress, pause_note, announcement) = match pause_text {
+        Some((shown, note)) => (shown.clone(), shown.clone(), None, note, shown),
+        None => (going, label, Some(trials_progress), None, started),
     };
     Some((
         RunningStrip {
             announcement: announcement.into(),
             line: shown.into(),
+            title: title.into(),
+            progress: progress.map(Into::into),
             paused: is_paused,
             pause_note: pause_note.map(SharedString::from),
             time: (!is_paused)
@@ -230,13 +272,15 @@ pub(super) fn running_strip(
             .unwrap_or(100),
             passed: (!live.finished.is_empty()).then(|| format!("{passed} passed").into()),
             failed: (!failed.is_empty()).then(|| format!("{} failed", failed.len()).into()),
-            tokens: tokens.map(|tokens| format!("{} tokens so far", short_count(tokens)).into()),
+            tokens: tokens.map(|tokens| format!("{} tokens", short_count(tokens)).into()),
             so_far: is_paused
                 .then(|| so_far(live))
                 .flatten()
                 .map(SharedString::from),
             harnesses: several.then(|| per_harness(live, &harnesses).into()),
             failures,
+            cases: live_rows,
+            checked_cases,
         },
         tries,
     ))
@@ -293,18 +337,6 @@ pub(super) fn starts_after(after: &str, wait: Option<Duration>) -> String {
         || format!("Starts after {after}."),
         |wait| format!("Starts after {after}, in about {}.", short_time(wait)),
     )
-}
-
-pub(super) fn last_result(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
-    let ran_at = card.ran_at_ms.filter(|_| card.head_tested)?;
-    card.head.as_ref()?;
-    let age = ago(ran_at, now_ms, AgoStyle::Words);
-    let result = result_in_short(card);
-    Some(if result.is_empty() {
-        format!("Last result {age}")
-    } else {
-        format!("Last result {age}: {result}")
-    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -381,6 +413,92 @@ fn per_harness(live: &LiveRun, harnesses: &[HarnessId]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn live_cases(
+    card: &EvalSkillCard,
+    live: &LiveRun,
+    failures: &[FailureGroup],
+) -> (Vec<LiveCaseRow>, usize) {
+    let mut case_ids: Vec<&CaseId> = card.cases.iter().map(|case| &case.id).collect();
+    for trial in &live.finished {
+        if !case_ids.contains(&&trial.case_id) {
+            case_ids.push(&trial.case_id);
+        }
+    }
+    let mut rows: Vec<LiveCaseRow> = case_ids
+        .into_iter()
+        .map(|case_id| {
+            let name = case_prompt(card, case_id);
+            let tag = case_tag(card, case_id);
+            let total = live
+                .finished
+                .iter()
+                .filter(|trial| &trial.case_id == case_id)
+                .count();
+            let passed = live
+                .finished
+                .iter()
+                .filter(|trial| &trial.case_id == case_id && trial.outcome == TrialOutcome::Pass)
+                .count();
+            if let Some(group) = failures.iter().find(|group| &group.case_id == case_id) {
+                let summary = if total > 1 {
+                    format!("{passed}/{total}")
+                } else {
+                    String::new()
+                };
+                LiveCaseRow {
+                    case_id: case_id.clone(),
+                    name: name.into(),
+                    tag,
+                    state: LiveCaseState::Failed,
+                    summary: summary.into(),
+                    reasons: group.reasons.clone(),
+                    try_index: group.try_index,
+                    label: group.label().into(),
+                }
+            } else if total > 0 {
+                let summary = if total > 1 {
+                    format!("{passed}/{total}")
+                } else {
+                    String::new()
+                };
+                let label = if summary.is_empty() {
+                    format!("{name}, passed")
+                } else {
+                    format!("{name}, {summary} passed")
+                };
+                LiveCaseRow {
+                    case_id: case_id.clone(),
+                    name: name.into(),
+                    tag,
+                    state: LiveCaseState::Passed,
+                    summary: summary.into(),
+                    reasons: Vec::new(),
+                    try_index: None,
+                    label: label.into(),
+                }
+            } else {
+                let label = format!("{name}, pending").into();
+                LiveCaseRow {
+                    case_id: case_id.clone(),
+                    name: name.into(),
+                    tag,
+                    state: LiveCaseState::Pending,
+                    summary: SharedString::default(),
+                    reasons: Vec::new(),
+                    try_index: None,
+                    label,
+                }
+            }
+        })
+        .collect();
+    rows.sort_by_key(|row| row.state);
+    let checked = rows
+        .iter()
+        .filter(|row| row.state != LiveCaseState::Pending)
+        .count();
+    (rows, checked)
 }
 
 fn failures(

@@ -1,6 +1,4 @@
-//! Input as a person gives it, dispatched straight to a window.
-//!
-//! The pointer, the scroll wheel, and keys. The verify runner's acts and `bombadil-gpui`'s
+//! The verify runner's acts and `bombadil-gpui`'s
 //! actions both send input through these, so a scenario and a fuzzing session press the same
 //! way.
 

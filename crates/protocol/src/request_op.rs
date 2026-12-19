@@ -20,7 +20,6 @@ pub enum Exposure {
 
 macro_rules! request_ops {
     ($($op:ident),* $(,)?) => {
-        /// A [`Request`] variant without its fields: the wire's `op` tag.
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         pub enum RequestOp {
             $($op,)*
@@ -32,7 +31,6 @@ macro_rules! request_ops {
         }
 
         impl Request {
-            /// The op this request performs.
             #[must_use]
             pub const fn op(&self) -> RequestOp {
                 match self {
@@ -104,7 +102,6 @@ request_ops! {
 }
 
 impl RequestOp {
-    /// Which surface is meant to send this op.
     #[must_use]
     pub const fn exposure(self) -> Exposure {
         match self {

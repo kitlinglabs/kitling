@@ -1,5 +1,4 @@
-//! The Library file is read with the pick archive's entry checks: an entry that climbs out with
-//! `..`, an absolute path, or a link refuses the whole file, and nothing is written.
+//! The Library file is read with the pick archive's entry checks.
 
 use super::*;
 use crate::library_file::{export_library_file, import_library_file};

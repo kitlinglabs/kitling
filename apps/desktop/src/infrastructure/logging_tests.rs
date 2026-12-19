@@ -448,7 +448,6 @@ fn a_repeating_record_is_written_at_most_the_limit_and_then_summarised() {
     assert!(after[1].contains("/home/.claude/skills/gone"), "{after:#?}");
 }
 
-/// Asserts `result` failed with `kind` and, when given, exactly `message`.
 #[track_caller]
 fn assert_refused<T>(result: io::Result<T>, kind: io::ErrorKind, message: Option<&str>) {
     let Err(error) = result else {

@@ -1,4 +1,4 @@
-//! Harness plugins (sources plan, Phase 8): which Targets an enabled plugin already provides a
+//! Harness plugins: which Targets an enabled plugin already provides a
 //! Resource to, decided from the plugin inventory the harnesses crate last observed.
 //!
 //! The inventory has three states, so a Target is never delivered to on a guess: before the
@@ -565,7 +565,6 @@ mod tests {
         assert!(decided.provided.is_empty());
         assert_eq!(decided.deferred, ["claude-code-user"]);
 
-        // Observed with no plugins, nothing waits.
         assert_eq!(
             plugin_targets(
                 &PluginInventory::Observed(ObservedPlugins::default()),
@@ -576,7 +575,8 @@ mod tests {
                 &targets,
                 &[],
             ),
-            PluginTargets::default()
+            PluginTargets::default(),
+            "observed with no plugins, nothing waits"
         );
     }
 
@@ -618,8 +618,6 @@ mod tests {
         })
     }
 
-    /// A plugin's agent provides an Agent with its bytes, or the Agent that follows it, and
-    /// never a Resource of another kind with the same bytes.
     #[test]
     fn a_member_provides_only_a_resource_of_its_own_kind() {
         let repo = Some("github.com/acme/tools");
@@ -672,8 +670,6 @@ mod tests {
         assert!(user_plugin_harnesses(&inventory, ResourceKind::Skill, &digest(), None).is_empty());
     }
 
-    /// A bundled harness plugin still provides its skill to its Target, while `user_plugins`
-    /// leaves it out so Kitling never flags or tries to adopt it.
     #[test]
     fn a_bundled_plugin_provides_its_target_without_entering_user_plugins() {
         let mut member = installed(

@@ -140,7 +140,6 @@ fn a_completed_skill_tool_call_is_a_confirmed_load_at_its_own_time() {
             &json!({"name": "Review", "directory": directory}),
         ),
     );
-    // Still running, or failed: not a load.
     fixture.part(
         "m1",
         1,

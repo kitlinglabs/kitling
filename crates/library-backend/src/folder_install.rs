@@ -1,8 +1,7 @@
 //! Folder installs for the `SQLite` backend.
 //!
-//! A folder install reads the folder with the discovery bundle reader twice: once for the
-//! preview, and again at install, where the digest must match the one the user reviewed and
-//! every permission must be answered.
+//! The folder is read again at install, where its digest must match the one the user reviewed
+//! and every permission must be answered.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::{
@@ -72,11 +71,8 @@ pub(super) fn imported_folder(bundle: &FolderBundle) -> ImportedFolder {
 }
 
 impl SqliteLibraryBackend {
-    /// The Project an install lands in, checked: `None` is user scope. A Project must be
-    /// registered and trusted on this machine (an untrusted one is refused with
-    /// [`PROJECT_UNTRUSTED`]); an install answering the command-line request `request_id` takes
-    /// that request's scope, and a request carries no Project, so naming one is refused with
-    /// [`REQUEST_SCOPE`] (the app's selection never moves a request).
+    /// `None` is user scope. A Project must be registered and trusted on this machine. A
+    /// command-line request carries no Project, so an install answering one never names a Project.
     pub(super) fn install_project(
         &self,
         project_id: Option<&str>,
@@ -347,14 +343,8 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Imports a folder into `project_id` (user scope when `None`; see
-    /// [`Self::install_project`]) bound to what the user reviewed, then records the allowed
-    /// approvals (consuming the trust request it answers) and deselected Targets, which must be
-    /// Targets the preview of that scope showed. Nothing is written when the review no longer
-    /// matches.
-    ///
-    /// The declined answers are remembered as declines, with the approvals, only when the user
-    /// answered (`by_user`, the app): a command-line import leaves its files waiting.
+    /// Nothing is written when the review no longer matches. Declines are remembered only when
+    /// the user answered (`by_user`): a command-line import leaves its files waiting.
     pub(super) fn import_folder(
         &self,
         path: &str,
@@ -410,12 +400,9 @@ impl SqliteLibraryBackend {
             &bundle.digest,
             project.as_ref().map(|project| project.id.as_str()),
         )?;
-        // Known gap: the import and the approvals below are two commits. If the second fails
-        // (a database error; the approvals were already checked against this bundle's digests
-        // above), the Resource stays imported with nothing approved and the request stays
-        // waiting, so a retry imports a second copy. That fails closed (nothing is approved
-        // twice or without review); undoing the import needs the full deletion plan, so it is
-        // left to the user.
+        // The import and the approvals are two commits. If the second fails, the Resource stays
+        // imported with nothing approved, which fails closed; undoing the import needs the full
+        // deletion plan, so it is left to the user.
         self.record_install_answers(resource.id.as_str(), reviewed, by_user)?;
         Ok(MutationOutcome::Resource {
             resource_id: resource.id.clone(),
@@ -457,10 +444,7 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Replace yours: the folder at `path` becomes the newest version of `resource_id`, bound to
-    /// what the user reviewed (as [`Self::import_folder`]). It must still be the Resource the
-    /// preview offered to replace; otherwise the source changed and nothing is written. Its
-    /// earlier versions stay, so the outcome names the version it replaced, for Undo.
+    /// Replace yours. The outcome names the version it replaced, for Undo.
     pub(super) fn replace_with_folder(
         &self,
         path: &str,

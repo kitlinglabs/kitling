@@ -69,9 +69,8 @@ fn every_drawn_move_is_allowed() {
     assert!(!changes.is_busy(&id("d")));
 }
 
-/// A move the state machine doesn't draw is an error, and leaves the change where it was.
 #[test]
-fn a_move_not_drawn_is_an_error() {
+fn a_move_not_drawn_is_an_error_and_leaves_the_change_where_it_was() {
     let mut changes = PendingChanges::new(8);
     let change = request(&mut changes, &["a"], Expected::Deleted);
     assert_eq!(
@@ -138,10 +137,10 @@ fn a_library_switch_abandons_a_change_at_every_state() {
         assert!(!changes.is_busy(&id(name)), "{name} stayed busy");
         assert!(!changes.snapshot().is_busy(&id(name)));
     }
-    // A late answer for an abandoned change matches nothing.
     assert_eq!(
         changes.committed(submitted, 4, &ids(&["b"])),
-        Err(PendingChangeError::Unknown)
+        Err(PendingChangeError::Unknown),
+        "a late answer for an abandoned change matches nothing"
     );
     assert_eq!(changes.failed(requested), Err(PendingChangeError::Unknown));
 }
@@ -226,10 +225,8 @@ fn ending_a_change_frees_a_place_for_the_next_admission() {
     request(&mut changes, &["replacement"], Expected::Deleted);
 }
 
-/// Identities are never reused, even by another Library's changes, so a late answer can only
-/// match its own change.
 #[test]
-fn change_identities_are_never_reused() {
+fn change_identities_are_never_reused_even_across_libraries() {
     let mut first = PendingChanges::new(4);
     let mut second = PendingChanges::new(4);
     let a = request(&mut first, &["a"], Expected::Deleted);
@@ -271,9 +268,12 @@ fn the_overlay_shows_each_change_until_its_reads_caught_up() {
     assert_eq!(shown(&changes, Some(after)), None);
     assert_eq!(shown(&changes, None), None, "undated data was read again");
 
-    // A new change of the same Resource replaces what the settled one left.
     let back_on = request(&mut changes, &["a"], Expected::Off(false));
-    assert_eq!(shown(&changes, Some(before)), Some(Expected::Off(false)));
+    assert_eq!(
+        shown(&changes, Some(before)),
+        Some(Expected::Off(false)),
+        "a new change of the same Resource replaces what the settled one left"
+    );
     assert_eq!(changes.failed(back_on), Ok(ChangeEnd::Failed));
     assert_eq!(
         shown(&changes, Some(before)),
@@ -282,8 +282,6 @@ fn the_overlay_shows_each_change_until_its_reads_caught_up() {
     );
 }
 
-/// A settled deletion stays hidden on every view, dated or not: a deleted Resource never
-/// comes back, so no data, however old, shows it for a frame.
 #[test]
 fn a_settled_deletion_shows_everywhere() {
     let mut changes = PendingChanges::new(4);

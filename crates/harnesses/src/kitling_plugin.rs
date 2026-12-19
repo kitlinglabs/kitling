@@ -348,7 +348,6 @@ mod tests {
             Err(PluginNameProblem::NotPlain)
         );
 
-        // Kitling's own former plugin folder can be chosen again.
         let config = home.path().join(".claude");
         write_manifest(
             &config,
@@ -359,7 +358,11 @@ mod tests {
                 manifest: ".claude-plugin/plugin.json".to_owned(),
             },
         )?;
-        assert_eq!(check_plugin_name(&environment, "acme"), Ok(()));
+        assert_eq!(
+            check_plugin_name(&environment, "acme"),
+            Ok(()),
+            "Kitling's own former plugin folder can be chosen again"
+        );
         Ok(())
     }
 
@@ -394,9 +397,11 @@ mod tests {
         let target = claude_target(&config);
         let current = config.join("skills/moonpay");
 
-        // A copy the user changed stays, so the folder stays.
         retire_former_folder(&target, &former.join("skills/review"), &current);
-        assert!(former.join("skills/edited/SKILL.md").is_file());
+        assert!(
+            former.join("skills/edited/SKILL.md").is_file(),
+            "a copy the user changed stays, so the folder stays"
+        );
         assert!(!former.join("skills/review").exists(), "empty folders go");
 
         std::fs::remove_dir_all(former.join("skills/edited"))?;

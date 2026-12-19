@@ -417,9 +417,6 @@ fn a_root_skill_is_a_plugin_of_one_skill() -> Result<(), CatalogError> {
     Ok(())
 }
 
-/// A plugin that is one root skill delivers the skill's own files, never the plugin's
-/// manifests, hooks, servers, settings, programs, agents, or commands; so a manifest change
-/// alone (a version bump) never changes the skill.
 #[test]
 fn a_root_skill_leaves_out_the_plugins_components() -> TestResult {
     let snapshot = |version: &str| {
@@ -715,8 +712,6 @@ fn bundle_files() -> Vec<UpstreamFile> {
     ]
 }
 
-/// Every form a catalog names its own repository root in is the bundle's plugin folder, never
-/// a fetch of another repository.
 #[test]
 fn a_bundle_catalog_names_its_own_repository_root() -> Result<(), CatalogError> {
     for (format, bytes) in [
@@ -892,8 +887,6 @@ fn a_cursor_only_marketplace_is_read() -> Result<(), CatalogError> {
     Ok(())
 }
 
-/// Cursor's manifest is read only after Claude Code's and Codex's, and is a component of a
-/// plugin that is one root skill, never part of that skill.
 #[test]
 fn the_cursor_manifest_is_read_after_the_others() -> Result<(), CatalogError> {
     let contents = plugin_contents(

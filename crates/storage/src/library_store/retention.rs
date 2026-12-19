@@ -1,11 +1,4 @@
-//! Retention for the tables that grow without limit (and attempts no one published), and
-//! reclaiming the space pruning frees.
-//!
-//! [`LibraryStore::maintain`] runs at most once per [`MAINTENANCE_INTERVAL_MS`], under the write
-//! session (`LibraryWriteSession::maintain_storage`). It checks the file with
-//! `PRAGMA quick_check`, prunes in one transaction, removes revision files left without a
-//! Resource, and rebuilds the file with `VACUUM` only when more than [`RECLAIM_THRESHOLD_BYTES`]
-//! are free and the check found nothing.
+//! Retention for the tables that grow without limit, and reclaiming the space pruning frees.
 
 use super::SqliteResultExt as _;
 use super::{
@@ -71,10 +64,6 @@ pub struct MaintenanceReport {
 }
 
 impl LibraryStore {
-    /// Checks the file's integrity, prunes history past its retention, removes revision files
-    /// left without a Resource, and reclaims free space, unless the last pass was less than
-    /// [`MAINTENANCE_INTERVAL_MS`] ago.
-    ///
     /// Integrity problems are logged and reported, never fixed; a damaged file is not rebuilt
     /// with `VACUUM`. The caller holds the write session and has checked that no operation is
     /// live.

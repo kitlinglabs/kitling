@@ -1,12 +1,8 @@
 //! [`Seed::LibraryCopy`]: a frame on a copy of a person's own Library, made by
 //! `cargo xtask verify --library-copy` (docs/agent-verification.md, Library copies).
 //!
-//! xtask snapshots the Library, copies the harness folders it names into the sandbox's home,
-//! rewrites every path into the sandbox, scans the copy, and leaves [`MANIFEST`] in the sandbox.
-//! Here the runner, finding that manifest, records the app's performance ledger, runs the
-//! native watcher on the sandbox's folders only, and before each frame points the frame's own
-//! copy at its folder and scans it again: a frame never opens a copy naming a place outside the
-//! sandbox.
+//! Each frame's copy is scanned again before it opens, so a frame never opens a copy naming a
+//! place outside the sandbox.
 
 use desktop_app::library_watch::{LibraryWatch, LibraryWatchError, LibraryWatcher, WatchRoots};
 use gpui::App;
@@ -52,10 +48,8 @@ fn copy() -> Result<Option<Copy>, HookError> {
     Ok(Some(Copy { sandbox, manifest }))
 }
 
-/// Before the app is prepared: on a library-copy sandbox, opens the performance ledger and
-/// installs the supervisor with the Harnesses the copy has Targets for turned on, as the person
-/// had (deliveries and removals then reach the copied harness folders in the sandbox's home),
-/// and a native watcher confined to the sandbox. Elsewhere does nothing.
+/// Turns on the Harnesses the copy has Targets for, as the person had, with a native watcher
+/// confined to the sandbox. Does nothing outside a library-copy sandbox.
 pub(super) fn prepare(home: &Path, cx: &mut App) -> Result<(), HookError> {
     let Some(copy) = copy()? else {
         return Ok(());

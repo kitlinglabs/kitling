@@ -80,16 +80,14 @@ impl ResourceRoute {
                 }
             }
         };
-        // An input set to the value the session already holds (a synced or discarded field) is
-        // not an edit.
-        if self
+        let set_to_the_value_the_session_holds = self
             .workflow
             .edit
             .session
             .as_ref()
             .map(ResourceEditSession::edit_generation)
-            == generation
-        {
+            == generation;
+        if set_to_the_value_the_session_holds {
             return;
         }
         self.resource_edit_state_changed(preview_content, cx);

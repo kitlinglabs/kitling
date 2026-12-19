@@ -9,9 +9,11 @@ All per-harness behavior—roots, discovery layouts, install paths, frontmatter/
 Each harness has four distinct states ([configuration.rs](../../crates/harnesses/src/configuration.rs)):
 
 1. **Supported:** Registered in `HarnessRegistry` (never persisted).
-2. **Detected:** Passive, read-only observation that the harness's configuration root exists on disk.
-3. **Enabled:** Selected by initial detection (before confirmation) or persisted user preference. Once the user confirms a selection, newly detected built-in harnesses are never enabled silently. Skills-only built-ins (`skills_only = true`) are never enabled by detection alone.
-4. **Active:** Supported, detected, and enabled. Only active harnesses receive deep discovery, filesystem watching, usage scans, and automatic delivery. Losing detection pauses delivery without erasing the user's preference.
+2. **Detected:** Passive, read-only observation that the harness is installed on this Mac: its command, app bundle, or editor extension is present (stat checks only, never running it). A configuration root counts only when an environment override points at it, or for a custom spec without `[detect]`.
+3. **Enabled:** The person's confirmed choice. Until Setup is confirmed, no harness of any kind is enabled, so Kitling adopts nothing from and writes nothing to harness folders; detection only pre-ticks Setup's choices (skills-only built-ins excepted). After confirmation, built-ins follow the saved choice and custom harnesses their detection. A built-in detected later is never enabled silently: it is offered once, and the offer is remembered whether accepted or not.
+4. **Active:** Supported, detected, and enabled. Only active harnesses receive deep discovery, filesystem watching, plugin reads, usage scans, and automatic delivery. Losing detection pauses delivery without erasing the user's preference.
+
+Setup confirmed with no harness chosen is **Library only**: resources stay in the Library and nothing is delivered until a harness is turned on.
 
 Shared machinery assembles Target artifacts but never hardcodes harness paths or formats. Compatibility is always explicit (`exact`, `mapped`, `lossy`, `unsupported`). Executable scripts, hooks, MCP server configs, permissions, model/tool settings, and secrets are never treated as portable across harnesses.
 
@@ -46,7 +48,7 @@ When both Codex and Claude Code are active at user scope for a Skill or Instruct
 
 ## Harness plugins and edited copies
 
-- **Auto-adopted plugins:** Plugins installed at user scope in Claude Code or Codex are adopted into the Library as pinned Upstream sources (read locally from the harness's files where possible) and delivered only to the user's *other* harnesses—never duplicating the plugin inside its originating harness. Hooks and MCP servers stay with the originating harness.
+- **Auto-adopted plugins:** Plugins installed at user scope in Claude Code or Codex are adopted into the Library once that harness is enabled (so never before Setup is confirmed), as pinned Upstream sources (read locally from the harness's files where possible), and delivered only to the user's *other* harnesses—never duplicating the plugin inside its originating harness. Hooks and MCP servers stay with the originating harness. A setting turns adoption off.
 - **Edited in a harness:** After a ~30-second quiet window on a delivered copy (ignoring `.DS_Store`, `__pycache__/`, and line-ending-only diffs), a clean single-harness edit with agent writes enabled becomes a new Revision and propagates to other harnesses. Conflicting edits, unmanaged collisions, or edits while agent writes are off are preserved as saved copies in Version history before Kitling restores consistency.
 
 ## Watching, refresh, and usage observation

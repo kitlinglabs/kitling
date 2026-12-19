@@ -391,6 +391,8 @@ impl LibraryFileView {
 impl Render for LibraryFileView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status_line(cx);
+        let a_second_import_would_be_refused =
+            matches!(self.status, TransferStatus::Imported { .. });
         match self.placement {
             Placement::Settings => v_flex()
                 .gap_2()
@@ -418,9 +420,7 @@ impl Render for LibraryFileView {
                 ))
                 .children(status)
                 .into_any_element(),
-            // Once a Library came in, only the line saying so stays: a second import into it
-            // could only be refused.
-            Placement::Setup if matches!(self.status, TransferStatus::Imported { .. }) => v_flex()
+            Placement::Setup if a_second_import_would_be_refused => v_flex()
                 .id("setup-library-file")
                 .children(status)
                 .into_any_element(),
@@ -503,7 +503,6 @@ mod tests {
                     Tone::Success,
                 )),
             ),
-            // Setup offers the import to someone moving from another Mac, and says so.
             (
                 TransferStatus::Imported {
                     resources: 12,

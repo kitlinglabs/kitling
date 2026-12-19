@@ -27,7 +27,6 @@ fn durable_operation_transitions_survive_reopen() -> Result<(), Box<dyn std::err
 #[test]
 fn recovery_is_idempotent_for_every_open_commit_phase() -> Result<(), Box<dyn std::error::Error>> {
     use OperationLedgerState::{Applying, ReceiptRecorded, TargetWritten};
-    // Each operation walks the ledger up to the phase it was interrupted in.
     let phases: [(&str, &[OperationLedgerState]); 3] = [
         ("op-applying", &[Applying]),
         ("op-target-written", &[Applying, TargetWritten]),
@@ -69,7 +68,6 @@ fn recovery_is_idempotent_for_every_open_commit_phase() -> Result<(), Box<dyn st
             .iter()
             .all(|operation| operation.kind == "update-resource")
     );
-    // An interrupted operation cannot complete without an explicit resolution.
     let completed = reopened.update_operation("op-applying", OperationLedgerState::Complete, None);
     assert!(
         matches!(&completed, Err(LibraryError::Invalid(message))
@@ -185,8 +183,6 @@ fn begin_operation_as_records_the_named_actor_and_rejects_malformed_actors()
     Ok(())
 }
 
-/// The sweep moves open rows only along the lifecycle table: a row still `planned` (admitted,
-/// nothing started) cannot reach review, so it fails instead of staying open forever.
 #[test]
 fn the_sweep_fails_a_row_that_never_started() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

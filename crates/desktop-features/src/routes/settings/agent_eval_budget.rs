@@ -1,5 +1,4 @@
-//! Settings → Agent access, the "Eval budget" panel: tokens and optional dollars per run and per day
-//!. Shown while "Agents can run evals" is on.
+//! Settings → Agent access, the "Eval budget" panel, shown while "Agents can run evals" is on.
 //!
 //! Each row saves when Return is pressed in one of its fields or focus leaves it. A value that
 //! doesn't parse, or a day smaller than one run, is not saved and says why under its row; the
@@ -382,8 +381,6 @@ mod tests {
         DAY_UNDER_RUN, DOLLARS_PROBLEM, TOKENS_PROBLEM,
     };
 
-    /// A row's fields replace only that row's limit, and are refused when they don't parse or
-    /// would leave a day smaller than one run.
     #[test]
     fn a_row_replaces_its_own_limit_or_says_why_it_cant() {
         let budget = AgentEvalBudget::DEFAULT;

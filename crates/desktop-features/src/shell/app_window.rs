@@ -183,7 +183,6 @@ fn save_window_frame_on_move(window: &mut Window, cx: &Context<AppFrame>) -> Sub
 
 impl Render for AppFrame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The frame-rate HUD is drawn over the shell, on every draw of the frame.
         #[cfg(feature = "dev-fps")]
         let fps_overlay = self.content.read(cx).render_fps_overlay();
         #[cfg(not(feature = "dev-fps"))]
@@ -216,7 +215,6 @@ impl Render for AppFrame {
     }
 }
 
-/// Registers the process-wide GPUI window creation diagnostics hook once at startup.
 pub fn install_window_creation_observer() {
     gpui::set_window_creation_observer(|step| {
         diagnostics::event(match step {
@@ -282,7 +280,6 @@ const MIN_WINDOW_SIZE: Size<Pixels> = Size {
     height: px(560.),
 };
 
-/// How long a window must stay put before its frame is saved.
 const WINDOW_FRAME_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 const TITLE_STRIP_HEIGHT: f32 = 28.;

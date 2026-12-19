@@ -1,5 +1,3 @@
-//! Serializable, typed domain errors.
-
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 

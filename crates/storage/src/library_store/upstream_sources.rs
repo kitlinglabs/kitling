@@ -1,11 +1,8 @@
 //! Upstream sources, their members, and machine-local update checks.
 //!
-//! `upstream_sources` and `upstream_members` are portable Library data (kind, URL, path,
-//! reference, pin, and which Resource follows which folder) kept outside the authority value.
-//! They are written only inside the authoring transaction that installs or resolves a source
-//! ([`UpstreamRowsChange`], applied by the authority publication), together with the canonical
-//! bytes and baseline capsules, so a crash leaves all of them or none. `upstream_checks` is
-//! machine-local: never authority, export, or sync.
+//! Source and member rows are written only inside the authoring transaction that installs or
+//! resolves a source, so a crash leaves all of them or none. `upstream_checks` is machine-local:
+//! never authority, export, or sync.
 
 use super::SqliteResultExt as _;
 use super::timestamps::timestamp_ms;
@@ -35,14 +32,8 @@ pub struct UpstreamMemberRow {
 
 /// How one member takes its source's updates.
 ///
-/// It is kept in `upstream_member_updates` beside its row (no row there: it follows them, with
-/// nothing kept back). It goes with the member row, so a
-/// Resource that stops following, or switches source, starts over.
-///
-/// It is Library data like the member row, written in the same transaction as the content it is
-/// about (a restore pauses in the restore's own transaction), because it decides what an update
-/// writes into the Library: a pause kept on one machine only would let another machine's update
-/// overwrite the version the user went back to.
+/// Library data written with the content it is about: a pause kept on one machine only would
+/// let another machine's update overwrite the version the user went back to.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MemberFollow {
     pub(crate) paused: Option<PauseReason>,
@@ -1041,15 +1032,9 @@ impl LibraryStore {
         Ok(removed == 1)
     }
 
-    /// Records one update check, a skipped update, or a notification: machine-local, outside
-    /// authority, so it never touches the authority digest, publishes a revision, or wakes
-    /// reconciliation. A failure's message must already be sanitised
-    /// (`domain::trust::remote_text`); it is bounded again here.
-    ///
-    /// A check that found nothing new forgets the pin an earlier check found; a failed check
-    /// keeps it, so an update found before going offline can still be reviewed. A check of a
-    /// source whose pin, folder, or kind changed since it started is dropped, and so is a check
-    /// of a source removed since it started (a pass checking every source carries on).
+    /// Machine-local, so it never touches the authority digest. A failure's message must already
+    /// be sanitised (`domain::trust::remote_text`). A failed check keeps the pin found before, so
+    /// an update found before going offline can still be reviewed.
     pub fn record_update_check(
         &self,
         source_id: &str,
@@ -1078,7 +1063,6 @@ impl LibraryStore {
             .context("read upstream source")?;
         let Some(stored) = stored else {
             if matches!(write, UpdateCheckWrite::Checked { .. }) {
-                // The source was removed while the check ran: there is nothing to record.
                 return Ok(());
             }
             return Err(LibraryError::NotFound(format!(

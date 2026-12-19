@@ -87,11 +87,10 @@ pub fn store_account<C: CredentialStore + ?Sized>(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RestoredSession {
     Account(AuthenticatedAccount),
-    /// The stored credential was rejected by the hosted service. It is retained (never silently
-    /// replaced by a new guest identity) so the host can ask the person to sign in again.
+    /// The rejected credential is retained, so the host can ask the person to sign in again.
     SessionExpired,
-    /// No credential is stored: the person has no account here, or signed out. A launch never
-    /// creates a hosted guest, so they stay local until a feature needs an account.
+    /// A launch never creates a hosted guest, so the person stays local until a feature needs
+    /// an account.
     NoAccount,
     Unavailable,
 }
@@ -108,16 +107,11 @@ where
     restore_credential(client, credential_store, credential)
 }
 
-/// Restores the hosted session of a loaded credential; with none it is
-/// [`RestoredSession::NoAccount`], and no anonymous guest is created.
+/// No anonymous guest is ever created, and OAuth tokens refresh at most once.
 ///
-/// A session token is checked with `get-session`. OAuth tokens are checked with `userinfo`,
-/// refreshing once first when the access token is about to expire, or once after `userinfo`
-/// rejects it. A rejected credential, or a refresh token that is no longer accepted, yields
-/// [`RestoredSession::SessionExpired`]: the credential is kept, so a signed-in person is never
-/// silently downgraded. A rotated token that cannot be stored is an error for a signed-in
-/// account; a guest keeps its session for this run without one, since a guest has nothing to
-/// act on.
+/// A rejected credential is kept, so a signed-in person is never silently downgraded. A rotated
+/// token that cannot be stored is an error for a signed-in account; a guest, with nothing to act
+/// on, keeps its session for this run.
 pub fn restore_credential<C, S>(
     client: &C,
     credential_store: &S,
@@ -248,11 +242,8 @@ where
     }
 }
 
-/// Deletes the local credential after attempting hosted revocation.
-///
-/// Revocation is best effort: the local credential is cleared whatever the service answers, and
-/// local deletion is the commit point. A hosted failure is therefore returned in the successful
-/// report and must not put the local session back into a signed-in state.
+/// Revocation is best effort; local deletion is the commit point, so a hosted failure is returned
+/// in the successful report and must not put the session back into a signed-in state.
 pub fn sign_out<C, S>(client: &C, credential_store: &S) -> Result<SignOutReport, SignOutError>
 where
     C: AccountClient + ?Sized,
@@ -459,8 +450,6 @@ mod tests {
         );
     }
 
-    /// A bare token saved by an earlier build is a session token: it is checked with
-    /// `get-session` and never refreshed.
     #[test]
     fn a_legacy_session_token_is_still_checked_with_get_session() {
         let client = FakeClient::default();

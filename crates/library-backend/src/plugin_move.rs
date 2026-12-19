@@ -1,15 +1,9 @@
 //! Moving Kitling's own harness copies into Kitling's plugin.
 //!
-//! Claude Code loads Kitling's Skills, Agents and Commands from Kitling's plugin folder. A copy
-//! that sits in a plugin folder Kitling wrote under a former plugin name would load beside the
-//! plugin's, so once the plugin's copy is installed and in sync, that copy is removed through a
-//! reviewed availability removal on any refresh. Only a copy that is still exactly what Kitling
-//! adopted moves, and the Library keeps the adopted bytes as a Revision, so nothing is lost.
-//!
-//! A copy the user keeps in their own folder (`~/.claude/skills/<name>`) never moves on its
-//! own: it is the user's copy at that Target ([`SqliteLibraryBackend::own_copy_targets`]), and
-//! it moves only when they take it over from the Resource's detail. Nothing in a folder a harness
-//! manages itself (Claude's `skills/synced`) ever moves.
+//! A copy in a plugin folder Kitling wrote under a former plugin name would load beside the
+//! plugin's, so it is removed once the plugin's copy is in sync. Only a copy still exactly what
+//! Kitling adopted moves, so nothing is lost. A copy in the user's own folder never moves on its
+//! own ([`SqliteLibraryBackend::own_copy_targets`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -28,9 +22,6 @@ use engine::operation::OperationContext;
 use harnesses::inventory::HarnessEnvironment;
 
 impl SqliteLibraryBackend {
-    /// Moves every adopted copy in a former Kitling plugin folder whose plugin copy is in sync
-    /// into the plugin.
-    ///
     /// Never fails the refresh that runs it: a failure is logged and the next refresh tries
     /// again, since each candidate is found afresh.
     pub(super) fn move_copies_into_plugins(
@@ -243,10 +234,7 @@ fn has_in_sync_plugin_copy(
 
 impl SqliteLibraryBackend {
     /// User Targets where the user keeps their own copy of `resource` beside Kitling's plugin
-    /// folder: their copy wins there, so Kitling delivers nothing and the harness never loads
-    /// both, until they take it over. A copy Kitling itself wrote (in a former plugin folder) and
-    /// the Library can give back is not listed; it moves into the plugin instead, and so is the
-    /// person's own link, which stays beside the plugin's copy.
+    /// folder: their copy wins there, so the harness never loads both.
     pub(super) fn own_copy_targets(
         &self,
         resource: &Resource,

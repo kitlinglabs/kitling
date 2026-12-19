@@ -258,7 +258,7 @@ pub(super) fn score_tile(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tile.word),
+                    .child(tile.change.clone().unwrap_or_else(|| tile.word.into())),
             )
         })
         .into_any_element()

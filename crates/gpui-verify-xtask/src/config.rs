@@ -1,6 +1,3 @@
-//! What the orchestrator needs to know about one app: how to build its runner, which paths it
-//! verifies, and how changed paths map to scenarios.
-
 use std::{path::Path, time::Duration};
 
 #[derive(Clone, Copy, Debug)]

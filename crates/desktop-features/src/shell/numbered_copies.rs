@@ -1,6 +1,6 @@
 //! The one-time review of copies an older Kitling made by mistake: byte-equal `impact-2`,
-//! `impact-3` folders beside a Skill's own `impact` folder (architecture docs,
-//! D4). Read once per Library after it opens, never over Setup; the sheet offers Remove N extra
+//! `impact-3` folders beside a Skill's own `impact` folder.
+//! Read once per Library after it opens, never over Setup; the sheet offers Remove N extra
 //! copies or Keep, and either answer is recorded so it never shows again.
 
 use super::change_notices::HeldNotice;

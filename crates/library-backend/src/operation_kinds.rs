@@ -1,9 +1,6 @@
-//! The operation ledger kinds and evidence tags this build writes. Every ledger writer names its
-//! kind and `"mutation"` evidence through these constants, declared once in [`operation_kinds!`].
+//! The operation ledger kinds and evidence tags this build writes.
 //!
-//! `operations.kind` has no `CHECK`, so adding a kind needs no schema change. A test writes every
-//! kind in `WRITTEN` into a fresh Library and reads it back, and every distinct evidence tag is
-//! paired with its ledger kind in the same table so `evidence_agrees` cannot drift.
+//! `operations.kind` has no `CHECK`, so adding a kind needs no schema change.
 
 macro_rules! operation_kinds {
     (

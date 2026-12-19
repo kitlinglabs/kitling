@@ -18,8 +18,7 @@ pub struct RuntimeOwner;
 
 #[derive(Debug)]
 pub struct OwnerGuard {
-    // Dropping the file closes its descriptor, which releases the lock.
-    _file: File,
+    _locked_file: File,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -90,7 +89,7 @@ impl RuntimeOwner {
             .open(&path)
             .map_err(unavailable)?;
         match file.try_lock() {
-            Ok(()) => Ok(OwnerGuard { _file: file }),
+            Ok(()) => Ok(OwnerGuard { _locked_file: file }),
             Err(TryLockError::WouldBlock) => Err(AlreadyOwned::Held { path }),
             Err(TryLockError::Error(source)) => Err(unavailable(source)),
         }
@@ -275,8 +274,10 @@ mod tests {
         let status = child.wait()?;
         assert!(status.success());
         assert!(matches!(contended, Err(AlreadyOwned::Held { .. })));
-        // The child's exit released its lock.
-        assert!(RuntimeOwner::acquire_root(root.path()).is_ok());
+        assert!(
+            RuntimeOwner::acquire_root(root.path()).is_ok(),
+            "the child's exit released its lock"
+        );
         Ok(())
     }
 

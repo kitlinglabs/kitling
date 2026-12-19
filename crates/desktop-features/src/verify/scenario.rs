@@ -97,8 +97,20 @@ pub enum Seed {
         count: usize,
     },
     Fixture(String),
+    /// The fixture Library delivering to Claude Code, its evals not set up yet.
     EvalsNotSetUp,
     ClaudeCodeInstalled,
+    /// Claude Code installed and chosen in a confirmed Setup, as for a person who has set up.
+    ClaudeCodeChosen,
+    /// An empty Library whose Setup is confirmed with no harness chosen: Library only.
+    LibraryOnly,
+    /// An empty Library delivering to Claude Code, installed and chosen.
+    DeliveringEmptyLibrary,
+    /// Claude Code installed after a confirmed Setup that chose none, and never offered: the
+    /// new-harness toast offers it.
+    ClaudeCodeFound,
+    /// Claude Code installed and chosen, and Setup left unfinished on Sources: it reopens there.
+    SetupLeftOnSources,
     /// The fixture Library open on a Project that adds two skills and this many agents.
     Project {
         agents: usize,
@@ -111,7 +123,6 @@ pub enum Seed {
 }
 
 impl Seed {
-    /// The fixture Library, [`LIBRARY_FIXTURE`].
     #[must_use]
     pub fn fixture() -> Self {
         Self::Fixture(LIBRARY_FIXTURE.to_owned())
@@ -168,7 +179,6 @@ mod tests {
             )
             .times(2)]
         );
-        // An unknown read is invalid, as an unknown route is.
         let unknown = serde_json::from_str::<Scenario>(
             r#"{"id":"usage/x","route":"usage","seed":"empty_library",
                 "faults":[{"read":"usage_overview","answer":"busy"}]}"#,
@@ -177,12 +187,11 @@ mod tests {
             unknown
                 .as_ref()
                 .is_err_and(|error| error.to_string().contains("unknown read")),
-            "{unknown:?}"
+            "an unknown read is invalid, as an unknown route is: {unknown:?}"
         );
         Ok(())
     }
 
-    /// A person's Library is never a registered scenario's: those run in CI.
     #[test]
     fn no_registered_scenario_opens_a_library_copy() {
         let scenarios = crate::verify::registry::scenarios()

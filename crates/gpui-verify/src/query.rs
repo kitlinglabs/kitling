@@ -1,6 +1,3 @@
-//! Queries over a frame's accessibility nodes: which role names a scenario may use, how a query
-//! matches a node, and the `nearest:` candidates a failure suggests.
-
 use crate::frame::FrameNode;
 use serde::{Deserialize, Serialize};
 use std::fmt;

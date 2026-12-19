@@ -77,9 +77,7 @@ impl ResourceEditSnapshot {
         self.invocation_policy
     }
 
-    /// Whether this snapshot equals the one [`Self::new`] builds from these input texts, with
-    /// `tags` parsed as [`parse_tags`] does, compared without copying the texts. The texts may be
-    /// any type comparable with `str`, such as an input's rope.
+    /// Compares without copying the texts, which may be an input's rope.
     #[must_use]
     pub fn matches_inputs<T: PartialEq<str> + ?Sized>(
         &self,
@@ -237,7 +235,6 @@ impl ResourceEditRecoveryRequest {
     }
 }
 
-/// GPUI-free application state for one Resource's editable snapshot and save admission.
 pub struct ResourceEditSession {
     resource_id: ResourceId,
     base_revision_id: RevisionId,
@@ -338,16 +335,15 @@ impl ResourceEditSession {
         self.save.is_saving()
     }
 
-    /// The edit empties instructions that had text: saving it would leave a Resource that says
-    /// nothing, so it waits for text, and a commit on leaving keeps it as a recovery draft.
+    /// Saving would leave a Resource that says nothing, so it waits for text, and a commit on
+    /// leaving keeps it as a recovery draft.
     #[must_use]
     pub fn empties_content(&self) -> bool {
         self.current_snapshot().content().trim().is_empty()
             && !self.base_snapshot().content().trim().is_empty()
     }
 
-    /// Computes the user-facing state from the reducer's admission fields. The save lane comes
-    /// first: a newer edit that is not valid yet never hides a save in flight, which closing and
+    /// A newer edit that is not valid yet never hides a save in flight, which closing and
     /// quitting wait for.
     #[must_use]
     pub fn status(&self) -> ResourceEditStatus {
@@ -470,7 +466,7 @@ impl ResourceEditSession {
         Some(request)
     }
 
-    /// Admits a save completion only when it belongs to the active request.
+    /// Only for the active request.
     #[cfg(any(test, feature = "test-support"))]
     pub fn complete_save(
         &mut self,

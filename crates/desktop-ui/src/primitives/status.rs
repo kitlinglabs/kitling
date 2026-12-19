@@ -1,10 +1,10 @@
 //! Status pills (a semantic [`Tone`] on `gpui_component::tag::Tag`) and inline status lines.
 //!
-//! Both are named, so a status is never conveyed by color alone. A pill is a `Role::Label`
-//! read with the row it sits in; a line is a named `Role::Status` with an [`announce`] live
-//! region inside, so it is announced when it appears or changes. Lists use pills; a settings row says its status in its description line
-//! with [`status_line`] (or [`busy_line`] while work is in flight), and keeps its trailing side
-//! for actions.
+//! Both are named, so a status is never conveyed by color alone. A pill is a `Role::Label` read
+//! with the row it sits in; a line is a named `Role::Status` with an
+//! [`announce`] live region inside, so it is announced when it appears or changes. Lists use
+//! pills; a settings row says its status in its description line with [`status_line`] (or
+//! [`busy_line`] while work is in flight), and keeps its trailing side for actions.
 
 use gpui::{App, ElementId, Role, SharedString, div, prelude::*};
 use gpui_base::TestSupportExt as _;
@@ -17,8 +17,9 @@ use gpui_component::{
 
 /// Announces `text` politely when it appears or changes, without showing it.
 ///
-/// It is a zero-size Kit `LiveRegion`. Put it inside the observed status element whose text it speaks (its id becomes
-/// the region's parent id), so the status keeps its own role, name and test queries.
+/// It is a zero-size Kit `LiveRegion`. Put it inside the observed status element whose text it
+/// speaks (its id becomes the region's parent id), so the status keeps its own role, name and
+/// test queries.
 pub fn announce(status_id: impl Into<ElementId>, text: impl Into<SharedString>) -> LiveRegion {
     LiveRegion::new((status_id.into(), "live"), text)
         .absolute()
@@ -156,8 +157,8 @@ pub fn plain_status_line(
 
 /// A warning said in a sentence beside a triangle in its tone's colour.
 ///
-/// The words take the body colour and wrap beside the mark. It is a status named by its words; an error that must
-/// interrupt sets `.role(Role::Alert)`.
+/// The words take the body colour and wrap beside the mark. It is a status named by its words;
+/// an error that must interrupt sets `.role(Role::Alert)`.
 pub fn warning_line(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -308,8 +309,7 @@ mod tests {
         });
     }
 
-    /// A status line keeps its observed node and holds a polite live region that speaks its
-    /// steady label; a ticking line never announces its moving words.
+    /// A ticking line never announces its moving words.
     #[gpui::test]
     fn status_lines_announce_their_label_through_a_live_region(cx: &mut gpui::TestAppContext) {
         struct Harness;

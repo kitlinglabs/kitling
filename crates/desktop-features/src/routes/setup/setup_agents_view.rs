@@ -281,7 +281,6 @@ mod tests {
             ),
             ("Needs the command-line tool".to_owned(), Tone::Neutral)
         );
-        // The server runs through the kitling command, so without it nothing connects.
         assert_eq!(
             client_status(
                 &missing,

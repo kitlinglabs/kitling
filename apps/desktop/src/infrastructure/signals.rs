@@ -1,12 +1,7 @@
-//! Routes POSIX termination signals (`SIGINT`, `SIGTERM`) into GPUI's clean quit path.
+//! Routes `SIGINT` and `SIGTERM` into GPUI's clean quit path; the default disposition would skip
+//! `on_app_quit`, leaving the session marker and CLI socket behind.
 //!
-//! Running the desktop app from a terminal (`cargo run --locked -p kitling`) or shutting down
-//! macOS sends `SIGINT` or `SIGTERM`. Without a handler the default disposition kills the process
-//! immediately, skipping `on_app_quit`, leaving the session marker and CLI socket behind, and
-//! dropping buffered logs.
-//!
-//! The first signal triggers clean quit; a second signal exits immediately via
-//! `signal_hook::flag::register_conditional_shutdown` so a wedged process can still be killed.
+//! A second signal exits immediately, so a wedged process can still be killed.
 
 use async_channel::Receiver;
 

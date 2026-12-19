@@ -1,9 +1,9 @@
 //! Per-Library work requests.
 //!
-//! [`crate::coordinator::LibraryCoordinator`] owns generation, cancellation, mutation serialization, and
-//! read-model publication. The request types here describe the interactive-read, serialized-write,
-//! and background-maintenance work classes; the runtime scheduler owns their admission and
-//! coalescing.
+//! [`crate::coordinator::LibraryCoordinator`] owns generation, cancellation, mutation
+//! serialization, and read-model publication. The request types here describe the
+//! interactive-read, serialized-write, and background-maintenance work classes; the runtime
+//! scheduler owns their admission and coalescing.
 
 use std::path::PathBuf;
 

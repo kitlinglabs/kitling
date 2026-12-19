@@ -1,5 +1,4 @@
-//! Pending changes in the supervisor: per-Resource busy, publication beside a change in flight,
-//! and settling only once the reads a window shows caught up.
+//! Pending changes in the supervisor.
 
 use super::registry::LibraryRegistry;
 use super::subscriber_delivery::{deliver_page, deliver_read_model, settle_resource_change};
@@ -141,9 +140,8 @@ fn a_turn_off_in_flight_holds_back_neither_reads_nor_other_resources() {
     assert!(deliveries.iter().any(|delivery| delivery.status.is_some()));
 }
 
-/// A committed change keeps its result shown until the page the window shows was read again
-/// after it, and the window gets the page and the settled change in one delivery: a row never
-/// comes back for a frame in between.
+/// The window gets the page and the settled change in one delivery, so a row never comes back
+/// for a frame in between.
 #[test]
 fn a_change_settles_only_once_the_shown_page_is_read_again() {
     let (mut registry, mailbox) = subscribed_delivery_registry();
@@ -324,7 +322,6 @@ fn a_change_still_waits_when_an_in_flight_first_sources_read_is_invalidated() {
         "change must wait while invalidated in-flight sources read has not rerun"
     );
 
-    // Completing the invalidated first attempt returns RerunNeeded and still keeps waiting.
     assert_eq!(
         registry
             .libraries
@@ -346,7 +343,6 @@ fn a_change_still_waits_when_an_in_flight_first_sources_read_is_invalidated() {
         "change must keep waiting until the replacement sources read publishes"
     );
 
-    // Once the replacement read publishes, the change settles.
     let sources_rerun = registry
         .libraries
         .get_mut(&test_library())

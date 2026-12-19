@@ -28,7 +28,8 @@ Shared domain vocabulary for Rust types, documentation, and product copy. Archit
 | --- | --- |
 | **Harness** | A supported AI coding app or CLI (called an "AI harness" in UI copy, never "AI tool"), defined by a TOML **Harness spec**. |
 | **Skills-only harness** | A harness whose spec sets `skills_only = true` (`kinds = ["skill"]`). Never enabled automatically by detection alone. |
-| **Detected / Enabled / Active** | **Detected**: config root exists on disk. **Enabled**: selected by initial detection or explicit user preference. **Active**: supported, detected, and enabled; receives discovery, watching, usage scans, and automatic delivery. |
+| **Detected / Enabled / Active** | **Detected**: installed on this Mac (command, app, or extension found). **Enabled**: chosen by the person in a confirmed Setup or Settings; nothing is enabled before Setup is confirmed. **Active**: supported, detected, and enabled; receives discovery, watching, usage scans, and automatic delivery. |
+| **Setup stage** | Where the person is with Setup: **Not set up** (Setup not confirmed, including skipped with "Skip for now"), **Library only** (confirmed with no harness chosen; nothing is delivered), or **Delivering** (at least one harness chosen). |
 | **Scope** | `user` (the harness's global config root) or `project` (a registered Project folder). |
 | **Target** | One `(Harness, Scope, Project, install roots)` delivery destination. |
 | **Target artifact** | Harness-native files compiled from a canonical Resource for one Target. |

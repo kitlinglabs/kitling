@@ -88,10 +88,8 @@ mod usage_footprints;
 
 type TestCoordinatorResult = Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>;
 
-/// The reason `engine::commands` refuses a mutation with when the actor that sent it may not.
 const NOT_FOR_THIS_ACTOR: &str = "mutation is not executable for this input or actor";
 
-/// Asserts the coordinator refused the command's actor with `reason`, before the backend ran.
 #[track_caller]
 fn assert_actor_refused<T: std::fmt::Debug>(
     result: &Result<T, CoordinatorError<SqliteLibraryBackendError>>,
@@ -103,7 +101,6 @@ fn assert_actor_refused<T: std::fmt::Debug>(
     );
 }
 
-/// Asserts the backend refused the command with an error `refused` accepts.
 #[track_caller]
 fn assert_backend_refused<T: std::fmt::Debug>(
     result: &Result<T, CoordinatorError<SqliteLibraryBackendError>>,
@@ -115,7 +112,6 @@ fn assert_backend_refused<T: std::fmt::Debug>(
     );
 }
 
-/// Asserts a backend call refused with an error `refused` accepts.
 #[track_caller]
 fn assert_refused<T: std::fmt::Debug>(
     result: &Result<T, SqliteLibraryBackendError>,
@@ -124,7 +120,6 @@ fn assert_refused<T: std::fmt::Debug>(
     assert!(matches!(result, Err(error) if refused(error)), "{result:?}");
 }
 
-/// Whether `error` is a recovery refusing its operation's details for `reason`.
 fn recovery_invalid(error: &SqliteLibraryBackendError, reason: &str) -> bool {
     matches!(
         error,
@@ -133,7 +128,6 @@ fn recovery_invalid(error: &SqliteLibraryBackendError, reason: &str) -> bool {
     )
 }
 
-/// Whether `error` is the index refusing a canonical file whose size no longer matches.
 fn canonical_size_mismatch(error: &SqliteLibraryBackendError) -> bool {
     matches!(
         error,
@@ -142,8 +136,6 @@ fn canonical_size_mismatch(error: &SqliteLibraryBackendError) -> bool {
     )
 }
 
-/// Whether `error` is a harness refusing to write because the file at a path ending in `suffix`
-/// changed after Kitling read it, reported directly or through target application.
 fn target_changed(error: &SqliteLibraryBackendError, suffix: &str) -> bool {
     let changed = |error: &harnesses::error::HarnessError| matches!(error, harnesses::error::HarnessError::TargetChanged(path) if Path::new(path).ends_with(suffix));
     match error {
@@ -155,8 +147,8 @@ fn target_changed(error: &SqliteLibraryBackendError, suffix: &str) -> bool {
     }
 }
 
-/// Makes `path` unreadable and returns its permissions to restore. Root reads every folder, so
-/// there the lock cannot bind and this fails, rather than letting the test pass untested.
+/// Returns the permissions to restore. Root reads every folder, so there this fails rather than
+/// letting the test pass untested.
 #[cfg(unix)]
 fn lock_unreadable(path: &Path) -> Result<fs::Permissions, Box<dyn Error>> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -174,12 +166,10 @@ fn lock_unreadable(path: &Path) -> Result<fs::Permissions, Box<dyn Error>> {
     Ok(permissions)
 }
 
-/// Whether `error` is the index refusing with `LibraryError::Conflict(message)`.
 fn index_conflict(error: &SqliteLibraryBackendError, message: &str) -> bool {
     matches!(error, SqliteLibraryBackendError::Index(LibraryError::Conflict(found)) if found == message)
 }
 
-/// Whether `error` is authoring refusing with a `ConflictError` carrying `message`.
 fn authoring_conflict(error: &SqliteLibraryBackendError, message: &str) -> bool {
     matches!(
         error,
@@ -188,7 +178,6 @@ fn authoring_conflict(error: &SqliteLibraryBackendError, message: &str) -> bool 
     )
 }
 
-/// Whether `error` is authoring refusing `field` with `message`.
 fn authoring_invalid(error: &SqliteLibraryBackendError, field: &str, message: &str) -> bool {
     matches!(
         error,
@@ -197,11 +186,8 @@ fn authoring_invalid(error: &SqliteLibraryBackendError, field: &str, message: &s
     )
 }
 
-/// The message upstream authoring refuses with when the source moved since its review.
 const SOURCE_CHANGED: &str = "Source changed. Nothing installed.";
 
-/// Whether `error` is the failure a test injected at `point` (`inject_failure`), as the index
-/// or a recovery reports it.
 fn injected(error: &SqliteLibraryBackendError, point: FailurePoint) -> bool {
     let injected = format!("injected failure after {point:?}");
     match error {
@@ -219,11 +205,9 @@ trait TestCoordinator {
         mutation: LibraryMutation,
         actor: engine::operation::Actor,
     ) -> TestCoordinatorResult;
-    /// A full source scan's read model and result.
     fn observe_sources(
         &self,
     ) -> Result<(LibraryStatusReadModel, SourceRefreshResult), Box<dyn Error>>;
-    /// The Resource's detail as the review surface reads it.
     fn review(
         &self,
         resource_id: &ResourceId,
@@ -290,8 +274,7 @@ fn test_coordinator(backend: SqliteLibraryBackend) -> LibraryCoordinator<SqliteL
     )
 }
 
-/// Installs a stub executable under `home/.local/bin` so strict install detection treats the
-/// corresponding built-in harness as installed in hermetic tests.
+/// Strict install detection looks for the harness's executable, so a hermetic home needs a stub.
 fn install_harness_stub(home: &Path, command: &str) {
     let bin = home.join(".local/bin").join(command);
     if let Some(parent) = bin.parent() {
@@ -305,13 +288,10 @@ fn install_harness_stub(home: &Path, command: &str) {
     }
 }
 
-/// A `SKILL.md` with `name` and `description` in its front matter and `title` as its heading.
 fn skill_md(name: &str, description: &str, title: &str) -> String {
     format!("---\nname: {name}\ndescription: {description}\n---\n\n# {title}\n")
 }
 
-/// Writes `content` as the `SKILL.md` of the skill folder `folder` under `skills`, making the
-/// folders on the way.
 fn write_skill(skills: &Path, folder: &str, content: &str) -> Result<(), Box<dyn Error>> {
     let skill = skills.join(folder);
     fs::create_dir_all(&skill)?;
@@ -319,8 +299,7 @@ fn write_skill(skills: &Path, folder: &str, content: &str) -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Builds a hermetic [`HarnessEnvironment`] for `home` after installing stub executables for every
-/// built-in harness whose primary config folder already exists under `home`.
+/// Stubs the executable of every built-in harness whose config folder exists under `home`.
 fn installed_home_environment(home: impl AsRef<Path>) -> HarnessEnvironment {
     let home = home.as_ref();
     for (configuration, commands) in
@@ -335,7 +314,6 @@ fn installed_home_environment(home: impl AsRef<Path>) -> HarnessEnvironment {
     HarnessEnvironment::for_home(home)
 }
 
-/// The user-scope target of `harness`.
 fn user_target(
     targets: &[HarnessTarget],
     harness: HarnessId,

@@ -1,5 +1,3 @@
-//! Copy buttons and their short "Copied" confirmation.
-
 use gpui::{App, Context, ElementId, SharedString, Styled as _, Task};
 use gpui_component::{ActiveTheme as _, Icon, IconName, button::Button};
 use std::time::Duration;
@@ -70,7 +68,6 @@ impl<K: PartialEq + 'static> CopiedFeedback<K> {
         cx.notify();
     }
 
-    /// Whether `button` confirms a copy now.
     pub fn shows(&self, button: &K) -> bool {
         self.shown
             .as_ref()
@@ -116,9 +113,6 @@ mod tests {
         })
     }
 
-    /// The button is named by what it copies, says Copied once Enter copied, and goes back
-    /// after the duration; a second copy restarts the duration rather than ending early on the
-    /// first copy's timer.
     #[gpui::test]
     fn a_copy_button_confirms_for_the_duration_of_its_latest_copy(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);

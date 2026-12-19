@@ -30,8 +30,6 @@ pub(crate) fn view_item<V: 'static>(
     })
 }
 
-/// Appends one checkable menu item per option in `options`, marking those for which
-/// `is_selected` returns `true` and calling `on_select` when clicked.
 pub(crate) fn checked_items<T, S>(
     menu: PopupMenu,
     options: impl IntoIterator<Item = T>,

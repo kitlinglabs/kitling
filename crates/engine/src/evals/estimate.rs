@@ -229,27 +229,36 @@ impl PlannedWork {
         cases: &[CaseShape],
         depth: RunDepth,
     ) -> Self {
+        struct KindCount {
+            kind: TrialKind,
+            trials: u32,
+            judge_calls: u32,
+        }
         let trials = depth.first_pass();
         let revisions = arms.versions;
         let no_skill = match arms.without_skill {
             WithoutSkill::Runs => 1,
             WithoutSkill::Skipped => 0,
         };
-        // (kind, trials, judge calls) per trial kind, in the order the estimate lists them.
-        let mut per_kind = [
-            (TrialKind::ShouldLoad, 0_u32, 0_u32),
-            (TrialKind::ShouldNotLoad, 0, 0),
-            (TrialKind::Task, 0, 0),
+        let in_listing_order = [
+            TrialKind::ShouldLoad,
+            TrialKind::ShouldNotLoad,
+            TrialKind::Task,
         ];
+        let mut per_kind = in_listing_order.map(|kind| KindCount {
+            kind,
+            trials: 0,
+            judge_calls: 0,
+        });
         let mut per_trial_no = 0_u32;
         for case in cases {
             let arms_run = match case.kind {
                 TrialKind::Task => revisions.saturating_add(no_skill),
                 TrialKind::ShouldLoad | TrialKind::ShouldNotLoad => revisions,
             };
-            if let Some(entry) = per_kind.iter_mut().find(|(kind, ..)| *kind == case.kind) {
-                entry.1 = entry.1.saturating_add(arms_run.saturating_mul(trials));
-                entry.2 = entry.2.saturating_add(
+            if let Some(entry) = per_kind.iter_mut().find(|entry| entry.kind == case.kind) {
+                entry.trials = entry.trials.saturating_add(arms_run.saturating_mul(trials));
+                entry.judge_calls = entry.judge_calls.saturating_add(
                     arms_run
                         .saturating_mul(trials)
                         .saturating_mul(case.judge_calls),
@@ -260,15 +269,16 @@ impl PlannedWork {
         let groups = harnesses
             .iter()
             .flat_map(|(harness, model)| {
-                per_kind.iter().filter(|(_, trials, _)| *trials > 0).map(
-                    |&(kind, trials, judge_calls)| PlannedGroup {
+                per_kind
+                    .iter()
+                    .filter(|entry| entry.trials > 0)
+                    .map(|entry| PlannedGroup {
                         harness: *harness,
                         model: model.clone(),
-                        kind,
-                        trials,
-                        judge_calls,
-                    },
-                )
+                        kind: entry.kind,
+                        trials: entry.trials,
+                        judge_calls: entry.judge_calls,
+                    })
             })
             .collect();
         let added_per_case = u32::from(depth.breaks_ties())
@@ -477,12 +487,14 @@ impl TrialStats {
         if library.trials > 0 {
             return (library, None);
         }
-        // Another model of the same harness: the one with the most measured trials.
-        let mut models: BTreeMap<&str, TrialSums> = BTreeMap::new();
+        let mut other_models_of_the_harness: BTreeMap<&str, TrialSums> = BTreeMap::new();
         for row in self.rows.iter().filter(|row| same(row)) {
-            models.entry(&row.model).or_default().add(row.sums);
+            other_models_of_the_harness
+                .entry(&row.model)
+                .or_default()
+                .add(row.sums);
         }
-        models
+        other_models_of_the_harness
             .into_iter()
             .max_by_key(|(model, sums)| (sums.trials, std::cmp::Reverse(*model)))
             .map_or_else(
@@ -770,7 +782,6 @@ mod tests {
 
     #[test]
     fn planned_work_counts_every_arm_judge_and_confirm_bound() {
-        // (name, arms, harnesses, depth, (trials, judge calls, added at most))
         type Row<'a> = (
             &'a str,
             Vec<Arm>,
@@ -881,8 +892,7 @@ mod tests {
         assert_eq!(work.trials(), count(first_pass.len()));
         assert_eq!(work.confirm_up_to, count(confirm));
 
-        // Every other planned trial, as Finish run would ask for.
-        let only: BTreeSet<EvalCell> = first_pass
+        let every_other_planned_trial: BTreeSet<EvalCell> = first_pass
             .iter()
             .step_by(2)
             .map(|trial| trial.cell(&arms, &harnesses))
@@ -900,14 +910,14 @@ mod tests {
             trigger: domain::eval_run::EvalTrigger::Manual,
             cases: Vec::new(),
             subject: RunSubject::Head,
-            cells: RunCells::Only(only.clone()),
+            cells: RunCells::Only(every_other_planned_trial.clone()),
             models: domain::eval_suite::ModelPins::default(),
             stored: crate::eval_checks::StoredResults::Reuse,
         };
         let finishing = PlannedWork::of_start(&start, &shapes, &BTreeMap::new());
         let planned = crate::eval_run::plan(&harnesses, &arms, &refs, 1, 3, &start.cells);
-        assert_eq!(planned.len(), only.len());
-        assert_eq!(finishing.trials(), count(only.len()));
+        assert_eq!(planned.len(), every_other_planned_trial.len());
+        assert_eq!(finishing.trials(), count(every_other_planned_trial.len()));
         assert_eq!(finishing.confirm_up_to, 0);
     }
 
@@ -925,7 +935,9 @@ mod tests {
             &resource("skill"),
             Parallelism::ONE_PER_HARNESS,
         );
-        // 5 × 15 s + 5 × 20 s + 3 × 120 s, plus 3 judge calls of 15 s; the trials widen by half.
+        let trials_low = secs(5 * 15 + 5 * 20 + 3 * 120);
+        let judge_calls = secs(3 * 15);
+        let trials_widened_by_half = trials_low + trials_low / 2;
         assert_eq!(
             estimate,
             RunEstimate {
@@ -933,8 +945,8 @@ mod tests {
                 judge_calls: 3,
                 confirm_up_to: 0,
                 duration: Bounds {
-                    low: secs(535 + 45),
-                    high: secs(802 + 45) + Duration::from_millis(500),
+                    low: trials_low + judge_calls,
+                    high: trials_widened_by_half + judge_calls,
                 },
                 tokens: Bounds {
                     low: 16 * FALLBACK_TOKENS_PER_TRIAL,
@@ -1058,7 +1070,6 @@ mod tests {
 
     #[test]
     fn time_left_follows_the_trials_that_ended_and_gives_up_past_one_and_a_half_times() {
-        // Four should-load trials, measured at 10 s each: the run's estimate is 40 s.
         let work = PlannedWork::new(
             &on(&[HarnessId::ClaudeCode]),
             RunArms::of(&[revision('b')]),
@@ -1080,8 +1091,7 @@ mod tests {
         let table = [
             ("nothing ended", vec![], one, 0, TimeLeft::About(secs(40))),
             (
-                // 12 measured trials, 160 s: 13.333 s each for the 2 left.
-                "two slow trials ended",
+                "two slow trials ended: 12 measured, 160 s, so 13.333 s each for the 2 left",
                 vec![ended(Some(30)), ended(Some(30))],
                 one,
                 20,

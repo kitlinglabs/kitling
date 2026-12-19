@@ -1,11 +1,7 @@
 //! Unpublished revisions: an agent's attempts at a Resource.
 //!
-//! An attempt is an ordinary immutable revision whose parent was the head when it was saved,
-//! with a row in `unpublished_revisions` saying the head does not point to it. The canonical
-//! bundle, the `resources` row and the head stay as they are, so nothing is delivered or
-//! adopted. Publishing selects the attempt itself as the head (a fast-forward) through the
-//! ordinary publication path; its siblings from the same actor go, and attempts no one
-//! publishes are pruned by retention.
+//! The canonical bundle, the `resources` row and the head stay as they are, so nothing is
+//! delivered or adopted. Publishing selects the attempt itself as the head (a fast-forward).
 
 use super::SqliteResultExt as _;
 use super::authority_metadata::revision_summary_from_resource;
@@ -42,10 +38,6 @@ pub(crate) struct UnpublishedRevision {
 }
 
 impl LibraryStore {
-    /// Records `resource` (the head's Resource with an attempt's changes, never written to the
-    /// canonical bundle) as an unpublished revision on the current head, pinning `bundle` as its
-    /// files. The head, the `resources` row and the canonical bundle are untouched.
-    ///
     /// Saving the same attempt twice (same content and time) returns the first.
     pub(crate) fn commit_unpublished_revision(
         &mut self,
@@ -142,10 +134,8 @@ impl LibraryStore {
             .transpose()
     }
 
-    /// Prepares publishing `attempt` as the head of `resource`, which must already hold exactly
-    /// the attempt's content (so the `resources` row and the new head agree). Sources linked
-    /// since the attempt was saved are machine-local and do not refuse it. The publication
-    /// selects the stored attempt rather than appending a copy.
+    /// `resource` must already hold exactly the attempt's content, so the `resources` row and
+    /// the new head agree.
     pub(crate) fn prepare_attempt_publication(
         &self,
         projects: &[Project],

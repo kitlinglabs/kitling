@@ -1,8 +1,8 @@
 //! The semantic executor: a scenario under `TestAppContext`, without a GPU.
 //!
-//! It runs in the light theme at regular width, with the same acts, expectations, and frame rules as the runner. Call it from an app
-//! test over every registered scenario, so CI and machines without a usable GPU still check
-//! what each scenario expects.
+//! It runs in the light theme at regular width, with the same acts, expectations, and frame
+//! rules as the runner. Call it from an app test over every registered scenario, so CI and
+//! machines without a usable GPU still check what each scenario expects.
 
 use crate::app::{FrameSpec, HookError, Mounted, VerifyApp};
 use crate::driver;

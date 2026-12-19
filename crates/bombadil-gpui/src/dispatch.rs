@@ -1,12 +1,9 @@
-//! GPUI input event dispatch for [`crate::action::Action`].
-
 use crate::action::{ClickKind, TargetQuery};
 use crate::app::ActionOutcome;
 use crate::observe::{ElementNode, read_elements};
 use gpui::{App, Keystroke, Modifiers, MouseButton, Pixels, Point, Window, point, px};
 use gpui_verify::input;
 
-/// Resolves an element by its exact GPUI `path` on `window`.
 pub(crate) fn find_by_path(window: &Window, path: &[String]) -> Result<ElementNode, String> {
     if path.is_empty() {
         return Err("element path must not be empty".to_owned());
@@ -55,7 +52,6 @@ pub(crate) fn checked_point(window: &Window, x: f32, y: f32) -> Result<Point<Pix
     Ok(point(px(x), px(y)))
 }
 
-/// Moves the pointer to `position` without pressing any button.
 pub(crate) fn hover_at(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
     input::hover(position, window, cx);
 }

@@ -206,8 +206,6 @@ fn a_navigation_during_a_save_is_refused(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A discard refused because the Library is busy keeps the editor and its page, opens nothing
-/// it held, and ends: leaving again asks again.
 #[gpui::test]
 fn a_refused_discard_drops_the_instruction_it_held(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -457,7 +455,6 @@ fn a_second_leave_during_a_discard_is_refused(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// The create sheet's Prompt choice closes the sheet and opens a new Prompt draft on its page.
 #[gpui::test]
 fn the_create_sheets_prompt_choice_hands_over_to_prompts(cx: &mut gpui::TestAppContext) {
     check((|| {

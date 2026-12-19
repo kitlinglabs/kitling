@@ -97,15 +97,16 @@ fn create_update_and_import_are_readable_from_authoritative_sqlite()
     let created = service.create_resource(
         root.path(),
         CreateResourceInput {
-            // Tags are trimmed and empty tags dropped.
             tags: vec![" local ".to_owned(), String::new()],
             ..skill_input(" Example Skill ", "# Original\n\nBody")
         },
     )?;
     assert_eq!(created.id, "resource-1");
     assert_eq!(created.slug, "example-skill");
-    // No description is made up from the name.
-    assert_eq!(created.description, "");
+    assert_eq!(
+        created.description, "",
+        "no description is made up from the name"
+    );
     assert_eq!(created.tags, vec!["local"]);
     assert_eq!(created.created_at, "2026-08-08T12:34:56.789Z");
     assert_eq!(created.files.len(), 1);
@@ -150,8 +151,6 @@ fn create_update_and_import_are_readable_from_authoritative_sqlite()
     Ok(())
 }
 
-/// A revision is portable Library data, so an import records the file it came from by name,
-/// never by the machine path it was read from.
 #[test]
 fn imported_revision_origin_records_no_machine_path() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -310,7 +309,6 @@ fn tags_are_kept_out_of_version_history() -> Result<(), Box<dyn std::error::Erro
             .len())
     };
 
-    // An edit that only changes tags keeps the head.
     let tagged = service.update_resource_at_current_head(
         root.path(),
         edit(&created.entrypoint_content, &["imported"]),
@@ -323,7 +321,6 @@ fn tags_are_kept_out_of_version_history() -> Result<(), Box<dyn std::error::Erro
         ["imported"]
     );
 
-    // Going back to an earlier version restores its content, not the tags it was saved with.
     service.update_resource_at_current_head(root.path(), edit("second", &["imported"]))?;
     service.update_resource_at_current_head(root.path(), edit("second", &["review"]))?;
     assert_eq!(versions()?, 2);
@@ -394,7 +391,6 @@ fn writes_do_not_rehydrate_unrelated_resources() -> Result<(), Box<dyn std::erro
     let edited = service.create_resource(root.path(), skill_input("Edited", "# Edited\n"))?;
     let unrelated =
         service.create_resource(root.path(), skill_input("Unrelated", "# Unrelated\n"))?;
-    // A metadata publication records the stat tuple of every verified canonical file.
     service.add_project(
         root.path(),
         AddProjectInput {
@@ -431,7 +427,6 @@ fn writes_do_not_rehydrate_unrelated_resources() -> Result<(), Box<dyn std::erro
         },
     )?;
     assert_eq!(updated.entrypoint_content, "# Edited again\n");
-    // Explicit full hydration still detects the changed bytes.
     let hydrated = load_authority_snapshot(root.path());
     assert!(
         matches!(&hydrated, Err(LibraryError::DigestMismatch { path })
@@ -480,9 +475,6 @@ fn editing_the_description_rewrites_skill_frontmatter() -> Result<(), Box<dyn st
     Ok(())
 }
 
-/// A delete touches only the deleted Resource: another Resource whose canonical file was
-/// damaged on disk does not stop it, keeps its row and files as they were, and is still
-/// refused when it is read.
 #[test]
 fn deleting_a_resource_leaves_every_other_resource_untouched()
 -> Result<(), Box<dyn std::error::Error>> {

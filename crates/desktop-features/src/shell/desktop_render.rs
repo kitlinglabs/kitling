@@ -92,12 +92,10 @@ mod fps_budget {
     }
 }
 
-/// The titlebar controls: the sidebar toggle and Back and Forward, the window's own chrome. Quick
-/// open and New sit in the sidebar's utility row below; while the sidebar is hidden, New moves
-/// here so creating stays a click away. The shell places this view, cached, in the sidebar's
-/// strip while the sidebar is shown and in the content titlebar once it is hidden. It observes the shell state it shows, so it
-/// re-renders only when that changes. Its buttons dispatch the shell's actions on the shell
-/// root's focus handle, so a click reaches the shell's handlers whatever holds focus.
+/// The sidebar toggle and Back and Forward; while the sidebar is hidden, New moves here so
+/// creating stays a click away. A cached view, so it re-renders only when the shell state it
+/// shows changes. Its buttons dispatch on the shell root's focus handle, so a click reaches the
+/// shell's handlers whatever holds focus.
 pub(crate) struct TitlebarControlsView {
     shell_state: Entity<ShellState>,
     _subscriptions: [Subscription; 1],
@@ -199,15 +197,13 @@ impl Render for TitlebarControlsView {
             let state = self.shell_state.read(cx);
             (state.route(), state.sidebar_collapsed())
         };
-        // Every titlebar control sits in one row beside the traffic lights. The rest of the
-        // titlebar stays a window-drag area.
         let bar = h_flex()
             .id("titlebar-controls")
             .size_full()
             .items_center()
             .gap(SIDEBAR_MEASUREMENTS.titlebar_group_gap_pixels());
-        // Settings' sidebar does not collapse and Settings has nothing to create.
-        if route == Route::Settings {
+        let settings_neither_collapses_nor_creates = route == Route::Settings;
+        if settings_neither_collapses_nor_creates {
             return bar
                 .child(self.render_navigation_controls(cx))
                 .into_any_element();
@@ -328,17 +324,11 @@ impl KitlingDesktop {
         let frame_budget = fps_budget::for_window(window, cx);
         self.fps_monitor = self.fps_monitor.is_none().then(|| {
             cx.new(|cx| {
-                // Keep CPU/MEM readouts: gpui-fps samples them in a
-                // background task every two seconds, causing bounded HUD
-                // observation redraws without forcing animation frames.
-                // gpui-fps observes naturally invalidated frames and never
-                // drives the frame loop, so the HUD stays stale while idle.
+                // gpui-fps observes naturally invalidated frames and never drives the frame
+                // loop, so the HUD stays stale while idle; its CPU/MEM samples redraw it only
+                // once per resource interval.
                 FpsMonitor::new(window, cx)
-                    // Use the current display's refresh interval, falling
-                    // back to 120 Hz when the platform cannot report one.
                     .frame_budget(frame_budget)
-                    // Keep CPU/MEM readouts, but bound process-table walks and
-                    // HUD-only redraws to once every two seconds.
                     .resource_interval(fps_budget::RESOURCE_SAMPLE_INTERVAL)
             })
         });
@@ -346,7 +336,10 @@ impl KitlingDesktop {
     }
 
     #[cfg(not(feature = "dev-fps"))]
-    #[allow(clippy::unused_self)] // Same handler signature as the `dev-fps` build.
+    #[allow(
+        clippy::unused_self,
+        reason = "same handler signature as the `dev-fps` build"
+    )]
     pub(crate) const fn toggle_fps(
         &mut self,
         _: &ToggleFps,
@@ -570,7 +563,6 @@ impl KitlingDesktop {
     ) -> gpui::AnyElement {
         use crate::features::library_unavailable::LibraryGate;
         let gate = self.library.read(cx).gate().read(cx).gate();
-        // Every page but Settings needs the Library; Setup has a bare window of its own.
         let bare = match (gate, route) {
             (LibraryGate::OpeningQuiet, route) if route != Route::Settings => Some((
                 "library-unavailable-window",
@@ -622,11 +614,8 @@ impl KitlingDesktop {
         let content = self.render_route_content(route, window, cx);
         let drop_background = cx.theme().accent.opacity(0.35);
         let shell_state = self.shell_state().read(cx);
-        // Settings' sidebar does not collapse; it ignores the primary sidebar's toggle.
-        let sidebar_visible = route == Route::Settings || !sidebar_collapsed;
-        // The collection routes' toolbars (search, sort, and their actions) take the titlebar's
-        // place, as the Library's filter bar does, and so do Usage's and Evals's toolbars;
-        // Settings keeps a titled column.
+        let settings_sidebar_never_collapses = route == Route::Settings;
+        let sidebar_visible = settings_sidebar_never_collapses || !sidebar_collapsed;
         let content_draws_titlebar = route.is_library()
             || matches!(
                 route,
@@ -652,8 +641,6 @@ impl KitlingDesktop {
                     StyleRefinement::default().size_full(),
                     window,
                 ),
-                // The collection routes' toolbars draw the hairline below the titlebar; Settings'
-                // pages start with their own headings.
                 titlebar_divider: !content_draws_titlebar && route != Route::Settings,
                 content_draws_titlebar,
             },

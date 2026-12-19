@@ -34,6 +34,7 @@ fn saved(cx: &mut VisualTestContext) -> Option<EvalSetup> {
 fn open(cx: &mut gpui::TestAppContext) -> (Entity<EvalsSettingsView>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        crate::test_harness::deliver_to(&[HarnessId::ClaudeCode, HarnessId::Codex], cx);
         EvalHarnesses::install_fixed(
             vec![
                 (HarnessId::ClaudeCode, "2.1.330"),
@@ -80,8 +81,6 @@ fn reopened(cx: &mut VisualTestContext) -> (TrialsAtOnce, Option<NonZeroU64>, Op
     })
 }
 
-/// Each change saves the whole setup through the writer; a budget that doesn't read and a
-/// harness without a model save nothing and say why; the page opens again as saved.
 #[gpui::test]
 fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {

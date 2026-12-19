@@ -1,5 +1,3 @@
-//! Tests for `controller.rs`.
-
 use super::*;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::shell::desktop_shell::KitlingDesktop;

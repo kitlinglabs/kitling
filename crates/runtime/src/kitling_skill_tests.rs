@@ -122,13 +122,18 @@ fn turning_it_on_creates_and_delivers_the_marked_skill_and_off_removes_it() -> T
     let detail = status.detail.as_ref().ok_or("the skill")?;
     assert_eq!(detail.resource.entrypoint_content, SKILL_MD);
     assert_eq!(detail.resource.description, description(SKILL_MD));
-    // The marker reaches the harness: `metadata` is not a capability field.
     let delivered = std::fs::read_to_string(fixture.delivered())?;
-    assert_eq!(marker(&delivered), Some("1"));
-
-    // On again plans nothing, and a current copy needs no update.
-    assert_eq!(status.enable()?, None);
-    assert_eq!(status.bring_up_to_date(), None);
+    assert_eq!(
+        marker(&delivered),
+        Some("1"),
+        "the marker reaches the harness: `metadata` is not a capability field"
+    );
+    assert_eq!(status.enable()?, None, "turning it on again plans nothing");
+    assert_eq!(
+        status.bring_up_to_date(),
+        None,
+        "a current copy needs no update"
+    );
 
     fixture.disable()?;
     assert_eq!(fixture.state()?, KitlingSkillState::Off);

@@ -1,12 +1,7 @@
-//! Eval runs: machine-local rows outside authority, never
-//! exported or synced, and bounded transcripts under the Library's data folder.
+//! Eval runs: machine-local rows outside authority, never exported or synced, and bounded
+//! transcripts under the Library's data folder.
 //!
-//! A run is written as it goes: its row when it starts (`running`), each trial in one short
-//! transaction as it ends, and its status when it ends, so a stopped, crashed or quit run keeps
-//! its finished trials. A run found still `running` is marked `interrupted`
-//! ([`LibraryStore::interrupt_eval_runs`]). Only the newest transcript per (Resource, arm,
-//! harness, case) is kept, and the oldest go first past [`MAX_EVAL_TRANSCRIPT_BYTES`]. The
-//! columns a result is reused under are described in engine `eval_records` (Reuse key).
+//! A run is written as it goes, so a stopped, crashed or quit run keeps its finished trials.
 
 use super::SqliteResultExt as _;
 use std::collections::{BTreeMap, HashMap};
@@ -95,9 +90,8 @@ impl LibraryStore {
         self.data_root.join(TRANSCRIPTS_FOLDER)
     }
 
-    /// Records a run as it starts: `running`, with the trials it plans. The start is
-    /// validated by the command that records it (`BeginEvalRun`); the schema's checks still
-    /// refuse rows out of bounds.
+    /// The command that records it (`BeginEvalRun`) validates the start; the schema's checks
+    /// still refuse rows out of bounds.
     pub fn begin_eval_run(&mut self, begin: &EvalRunBegin) -> Result<(), LibraryError> {
         self.connection
             .execute(
@@ -118,9 +112,7 @@ impl LibraryStore {
             .context("begin eval run")
     }
 
-    /// Records one finished trial of a running run, with its arm and transcript, in one short
-    /// transaction; releases the transcripts older runs kept for the same (arm, harness, case)
-    /// and prunes past the cap. Released files go at the run's end.
+    /// Released transcripts' files go at the run's end.
     pub fn record_eval_trial(&mut self, write: &EvalTrialWrite) -> Result<(), LibraryError> {
         let (started_at_ms, status, recorded) = self.running_run(&write.run_id)?;
         if status != EvalRunStatus::Running {
@@ -330,9 +322,7 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Marks each of `runs` still `running` as `interrupted`: the app that ran it quit or
-    /// crashed (the caller lists runs it found running that no eval lane runs). One that
-    /// recorded no trial is removed instead. Returns how many runs were marked.
+    /// One that recorded no trial is removed instead. Returns how many runs were marked.
     pub fn interrupt_eval_runs(&mut self, runs: &[EvalRunId]) -> Result<usize, LibraryError> {
         let runs = json_list(runs.iter().map(EvalRunId::as_str))?;
         let transaction = self
@@ -361,9 +351,8 @@ impl LibraryStore {
         Ok(interrupted)
     }
 
-    /// Removes every file in `root` that no trial names: the ones a newer run or the size cap
-    /// released, and any a crash left before its run was recorded. Best effort, after the run
-    /// is recorded: a file that can't be listed or removed waits for the next sweep.
+    /// Removes every file in `root` that no trial names. Best effort: a file that can't be
+    /// listed or removed waits for the next sweep.
     fn sweep_transcripts(&self, root: &Path) {
         let Ok(entries) = std::fs::read_dir(root) else {
             return;
@@ -482,11 +471,8 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Each skill's newest trials per (delivered files, harness, case, trial number), grouped
-    /// by the run and arm that recorded them, and each skill's newest run: everything the
-    /// overview reads of the runs, however many other skills ran since. A partial run hides
-    /// only the cells it ran. An arm whose harness or digests no longer parse is left out, as
-    /// the overview always skipped it.
+    /// Each skill's newest trials per (delivered files, harness, case, trial number), and its
+    /// newest run. A partial run hides only the cells it ran.
     pub fn eval_latest_results(&self) -> Result<LatestEvalResults, LibraryError> {
         Ok(LatestEvalResults {
             arms: self.latest_eval_arms(None)?,
@@ -507,38 +493,35 @@ impl LibraryStore {
         resource_id: Option<&ResourceId>,
     ) -> Result<Vec<LatestEvalArm>, LibraryError> {
         let resource = resource_id.map(ResourceId::as_str);
-        let mut trials = trials_by_arm(
-            &self.connection,
-            concat!(
-                latest_cells!(),
-                " SELECT ",
-                trial_columns!(),
-                " FROM latest JOIN eval_trials AS trial
-                   ON trial.run_id = latest.run_id AND trial.arm = latest.arm
-                  AND trial.harness = latest.harness AND trial.case_id = latest.case_id
-                  AND trial.trial_no = latest.trial_no
-                 ORDER BY trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no"
-            ),
-            [resource],
-        )?;
+        // One pass over `latest_cells!()`: select arm + run metadata alongside each winning
+        // trial, ordered by arm then trial, and group consecutive rows into `LatestEvalArm`s.
         let rows = super::query_vec(
             &self.connection,
             concat!(
                 latest_cells!(),
                 " SELECT ",
                 arm_columns!(),
-                ", run.resource_id, run.started_at_ms, run.finished_at_ms, run.started_by
-                  FROM (SELECT DISTINCT run_id, arm, harness FROM latest) AS cell
+                ", run.resource_id, run.started_at_ms, run.finished_at_ms, run.started_by,
+                  trial.case_id, trial.trial_no, trial.outcome_json, trial.input_tokens,
+                  trial.output_tokens, trial.commands, trial.duration_ms,
+                  trial.transcript_file IS NOT NULL, trial.steps_json, trial.kind,
+                  trial.case_digest, trial.model, trial.judge_model, trial.effort
+                  FROM latest
+                  JOIN eval_trials AS trial
+                    ON trial.run_id = latest.run_id AND trial.arm = latest.arm
+                   AND trial.harness = latest.harness AND trial.case_id = latest.case_id
+                   AND trial.trial_no = latest.trial_no
                   JOIN eval_arm_runs AS arm
-                    ON arm.run_id = cell.run_id AND arm.arm = cell.arm
-                   AND arm.harness = cell.harness
-                  JOIN eval_runs AS run ON run.run_id = arm.run_id
+                    ON arm.run_id = latest.run_id AND arm.arm = latest.arm
+                   AND arm.harness = latest.harness
+                  JOIN eval_runs AS run ON run.run_id = latest.run_id
                   ORDER BY run.resource_id, arm.harness, arm.arm, run.finished_at_ms,
-                           arm.run_id"
+                           arm.run_id, trial.case_id, trial.trial_no"
             ),
             [resource],
             "read latest eval arms",
             |row| {
+                let t = ARM_COLUMNS + 4;
                 Ok((
                     arm_row(row)?,
                     row.get::<_, String>(ARM_COLUMNS)?,
@@ -547,13 +530,44 @@ impl LibraryStore {
                         row.get::<_, i64>(ARM_COLUMNS + 2)?,
                     ),
                     row.get::<_, Option<String>>(ARM_COLUMNS + 3)?,
+                    TrialRow {
+                        case_id: row.get(t)?,
+                        trial_no: row.get(t + 1)?,
+                        outcome: row.get(t + 2)?,
+                        input_tokens: row.get(t + 3)?,
+                        output_tokens: row.get(t + 4)?,
+                        commands: row.get(t + 5)?,
+                        duration_ms: row.get(t + 6)?,
+                        kept: row.get(t + 7)?,
+                        steps: row.get(t + 8)?,
+                        kind: row.get(t + 9)?,
+                        case_digest: row.get(t + 10)?,
+                        model: row.get(t + 11)?,
+                        judge_model: row.get(t + 12)?,
+                        effort: row.get(t + 13)?,
+                    },
                 ))
             },
         )?;
-        let mut arms = Vec::with_capacity(rows.len());
-        for (row, resource, (started_at_ms, finished_at_ms), started_by) in rows {
+        let mut arms: Vec<LatestEvalArm> = Vec::new();
+        let mut current_key: Option<(String, String, String)> = None;
+        for (row, resource, (started_at_ms, finished_at_ms), started_by, trial_row) in rows {
+            let key = (row.run_id.clone(), row.arm.clone(), row.harness.clone());
+            let same_arm = current_key.as_ref() == Some(&key);
+            if same_arm {
+                if let Some(last) = arms.last_mut() {
+                    last.arm.trials.push(trial_record(trial_row)?);
+                }
+                continue;
+            }
+            current_key = Some(key);
             let run_id = EvalRunId::try_new(row.run_id.clone()).map_err(validation)?;
-            if let Some(arm) = arm_record(row, &mut trials)? {
+            let mut single = TrialsByArm::new();
+            single.insert(
+                (row.run_id.clone(), row.arm.clone(), row.harness.clone()),
+                vec![trial_record(trial_row)?],
+            );
+            if let Some(arm) = arm_record(row, &mut single)? {
                 arms.push(LatestEvalArm {
                     resource_id: ResourceId::try_new(resource).map_err(validation)?,
                     run_id,
@@ -927,6 +941,21 @@ impl LibraryStore {
         Ok(EvalRevision { revision, files })
     }
 
+    pub fn eval_revisions(
+        &self,
+        requests: &[(ResourceId, RevisionId)],
+    ) -> Vec<(RevisionId, Result<EvalRevision, String>)> {
+        requests
+            .iter()
+            .map(|(resource_id, revision_id)| {
+                let outcome = self
+                    .eval_revision(resource_id, revision_id)
+                    .map_err(|error| error.to_string());
+                (revision_id.clone(), outcome)
+            })
+            .collect()
+    }
+
     pub fn eval_transcript(
         &self,
         run_id: &EvalRunId,
@@ -1133,9 +1162,8 @@ fn trial_record(row: TrialRow) -> Result<EvalTrialRecord, LibraryError> {
     })
 }
 
-/// Writes `transcript` under `root` as `name`, a new file, durable with its directory entry
-/// before the row naming it commits, so a power loss never leaves a row naming an empty or
-/// missing file. Returns its name and size.
+/// Durable with its directory entry before the row naming it commits, so a power loss never
+/// leaves a row naming an empty or missing file. Returns its name and size.
 fn write_transcript(
     root: &Path,
     name: &str,

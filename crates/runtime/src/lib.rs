@@ -6,23 +6,6 @@
 //! implies. It has no UI dependency: the desktop drives the three execution lanes from its own
 //! executor and publishes outcomes to windows, while a command-line host calls
 //! [`library::LibraryRuntime::execute`] and lets the runtime drive every lane synchronously.
-//!
-//! - `library`: the composition root (`LibraryRuntime::open`) and lane-driving hooks.
-//! - `scheduling`: per-Library admission, coalescing, and fairness.
-//! - `execution`: lane execution and the scheduler follow-ups each outcome implies.
-//! - `owner`: the process-lifetime exclusive ownership lock on a Library.
-//! - `preferences`: persisted Harness enablement, last-selected Library, and agent write policy.
-//! - `host`: executes `kitling.cli/1` requests against a runtime under the agent write policy.
-//! - `ipc`: the per-user Unix socket server and client that carry those requests.
-//! - `git`: the hardened git fetch: the `git` process, the machine-local cache and its lock, and
-//!   reading a fetched folder into an `UpstreamSnapshot`.
-//! - `catalog`: the signed Kitling catalog, its HTTPS refresh, and installing picks without git.
-//! - `discovery`: the repositories Discover lists, read only by the app (no protocol request).
-//! - `upstream_access`: the Access level of every upstream source operation, and the rate limits
-//!   on update checks.
-//! - `evals`: eval runs as one service: plan, start on the eval lane, cancel, and folder runs.
-//! - `sources`: git sources and update checks: adding a git source, checking every source for
-//!   updates, reading an update for review, and collecting the git cache.
 
 pub(crate) mod agent_runs;
 pub mod agent_spend;

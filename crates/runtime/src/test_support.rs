@@ -42,6 +42,14 @@ pub fn install_test_harness_stubs_for_home(home: &Path) -> TestResult {
     Ok(())
 }
 
+/// Keep the returned dispatcher alive while capturing traces. With a single live dispatcher,
+/// tracing-core computes a new callsite's interest from the registering thread's default, so a
+/// callsite first hit by a concurrent test without a subscriber stays disabled.
+#[must_use]
+pub fn keep_callsite_interest_per_thread() -> tracing::Dispatch {
+    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+}
+
 fn install_command_stubs(home: &Path, commands: &[String]) -> TestResult {
     let bin = home.join(".local/bin");
     std::fs::create_dir_all(&bin)?;

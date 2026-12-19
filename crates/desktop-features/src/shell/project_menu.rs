@@ -89,13 +89,11 @@ fn compact_workspace_path(path: &str, max_chars: usize) -> String {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SelectedProjectMenu {
-    /// A Project is selected, so it can be removed.
     pub(crate) can_remove: bool,
 }
 
 pub(crate) fn project_page_menu(menu: PopupMenu, selected: SelectedProjectMenu) -> PopupMenu {
     let mut menu = menu.min_w(px(220.));
-    // Any selected Project can be removed; the action asks first.
     if selected.can_remove {
         menu = menu.item(
             PopupMenuItem::new(REMOVE_PROJECT_MENU_LABEL).action(Box::new(RemoveSelectedProject)),

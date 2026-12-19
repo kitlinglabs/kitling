@@ -108,7 +108,6 @@ fn fit_says_only_what_is_known() {
     let parts = entry(
         r#"{"name": "db", "source": "./db", "strict": false, "hooks": {}, "mcpServers": {}}"#,
     );
-    // The card says what comes and what doesn't in a few words; the page says why.
     assert_eq!(
         plugin_fit(&claude, &parts).line(),
         Some((
@@ -147,8 +146,6 @@ fn fit_says_only_what_is_known() {
     );
 }
 
-/// Commands name only validated text, in the harness's own syntax, and a marketplace they
-/// cannot name exactly offers none.
 #[test]
 fn install_commands_are_exact_or_absent() {
     let npm = entry(r#"{"name": "npm-tool", "source": {"source": "npm", "package": "x"}}"#);
@@ -191,7 +188,7 @@ fn team_offers_cover_the_other_active_harnesses() {
     let offers = team_offers(&[team(HarnessId::ClaudeCode, "tools")], &active, &[]);
     assert_eq!(offers.len(), 1);
     assert_eq!(offers[0].declared_by, [HarnessId::ClaudeCode]);
-    assert_eq!(offers[0].source_detail(), "acme/tools · Claude Code");
+    assert_eq!(offers[0].source_detail(), "acme/tools (Claude Code)");
     assert_eq!(offers[0].full(), "Add to Cursor and OpenCode");
     let one = team_offers(
         &[team(HarnessId::ClaudeCode, "tools")],
@@ -243,7 +240,6 @@ fn counts_and_owner_flags_read_plainly() {
     );
 }
 
-/// A pick's card says where it comes from in one short line, never that it is safe.
 #[test]
 fn a_pick_card_names_its_licence_and_review_day() {
     let entry = crate::routes::discover::discover_picks::tests::entry(

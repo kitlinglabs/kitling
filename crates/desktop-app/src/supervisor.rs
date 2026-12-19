@@ -1,18 +1,7 @@
-//! The process-owned `ApplicationSupervisor`: Library registrations and their query stores,
-//! filesystem watchers, Harness detection, the CLI socket host, and the lane tasks that run each
-//! Library's work.
+//! The process-owned `ApplicationSupervisor` of Library registrations, watchers, Harness
+//! detection, and the CLI socket host.
 //!
-//! The supervisor owns indexed Library work, Prompt/Context commands, the serialized mutation
-//! lane, and the `LibraryWatchRuntime`; windows receive bounded updates or typed one-shot results.
-//! Closing a window therefore does not stop admitted work or discard the latest compact model.
-//!
-//! This module keeps the public update and handle types. Behaviour lives in child modules:
-//! `handle` (process lifecycle and Harness configuration), `library_requests` (Library-scoped
-//! admission), `library_handles` (window-facing handles), `registry` (registrations),
-//! `watch_task` (filesystem observation), `subscriber_delivery` (fan-out to subscribers),
-//! `subscriber_mailbox` (each subscriber's coalescing mailbox), `proposals` (agent proposal
-//! reads and wake-ups), and `controller` (GPUI lane drivers and publication). Scheduling and
-//! execution live in the GPUI-free `runtime` crate.
+//! Windows only subscribe, so closing one never stops admitted work or discards the latest model.
 
 use engine::harness_catalog::HarnessConfigurationReadModel;
 use engine::ids::LibraryId;
@@ -54,11 +43,8 @@ mod watch_task;
 
 const LATEST_CHANNEL_CAPACITY: usize = 1;
 
-/// Why a supervisor request on a Library failed.
-///
-/// Covers reads, source checks and writes outside the mutation lane. Each displays as the plain
-/// sentence presentation shows; [`Self::Command`] keeps the failure's class, so a caller can
-/// tell a busy Library from a broken one.
+/// For requests outside the mutation lane. [`Self::Command`] keeps the failure's class, so a
+/// caller can tell a busy Library from a broken one.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SupervisorRequestError {
     #[error("the Library is not open")]
@@ -85,11 +71,7 @@ pub struct ApplicationSupervisor {
     quit_subscription: Option<Subscription>,
 }
 
-/// The Harness read model windows render.
-///
-/// The supervisor replaces it whenever a configuration
-/// change or a detection pass changes what is detected, enabled, or active, and notifies only
-/// then, so views observe it instead of re-reading the registry.
+/// Notifies only when it changes, so views observe it instead of re-reading the registry.
 pub struct HarnessAvailability {
     read_model: HarnessConfigurationReadModel,
     detection_landed: bool,
@@ -123,15 +105,12 @@ impl HarnessAvailability {
         self.detection_landed && self.read_model.harnesses.iter().all(|state| !state.active)
     }
 
-    /// Whether `state` is turned on but not found on this Mac. Until the first detection pass
-    /// lands the read model is a placeholder in which nothing is detected, so nothing is missing
-    /// yet.
+    /// Nothing is missing until the first detection pass lands: the placeholder detects nothing.
     #[must_use]
     pub const fn is_missing(&self, state: &engine::harness_catalog::DeviceHarnessState) -> bool {
         self.detection_landed && state.enabled && !state.detected
     }
 
-    /// The harnesses [`Self::is_missing`] reports, in read-model order.
     pub fn missing(&self) -> impl Iterator<Item = domain::harness::HarnessId> + '_ {
         self.read_model
             .harnesses
@@ -140,8 +119,6 @@ impl HarnessAvailability {
             .map(|state| state.harness)
     }
 
-    /// Availability as a window would see it: `read_model`, before or after the first
-    /// detection pass lands.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub const fn for_test(read_model: HarnessConfigurationReadModel, detection: Detection) -> Self {
@@ -154,7 +131,6 @@ impl HarnessAvailability {
     }
 }
 
-/// Whether [`HarnessAvailability::for_test`] builds availability after the first detection pass.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Detection {
@@ -184,9 +160,6 @@ impl LibrarySubscriptionInterest {
 impl Global for ApplicationSupervisor {}
 
 impl ApplicationSupervisor {
-    /// Installs the supervisor over `harness_host` (this process's Harnesses, with the
-    /// enablement loaded at startup) and the source-check preference. Later changes arrive
-    /// through `SupervisorHandle`.
     pub fn install(cx: &mut App, harness_host: HarnessHost, automatic_source_checks: bool) {
         Self::install_registry(cx, |cx| LibraryRegistry {
             harness_host,
@@ -198,14 +171,10 @@ impl ApplicationSupervisor {
         });
     }
 
-    /// Installs a supervisor for `kitling-desktop verify` and the scenario tests: Harness folders
-    /// are looked for only under `home` (the sandbox's), no Harness receives deliveries, no CLI
-    /// socket is served, automatic source checks are off, and no native watch loop runs, so no
-    /// watcher thread can wake the deterministic scheduler. Changes nothing when a supervisor is
-    /// already installed.
+    /// Harness folders are looked for only under `home`, no Harness receives deliveries, no CLI
+    /// socket is served, and no native watch loop runs to wake the deterministic scheduler.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_sandboxed(cx: &mut App, home: &std::path::Path) {
-        // The registry's default watcher watches manually: no native watch loop runs.
         Self::install_registry(cx, |_| LibraryRegistry {
             harness_host: HarnessHost::at_home(home, true, []),
             automatic_source_checks: false,
@@ -214,12 +183,9 @@ impl ApplicationSupervisor {
         });
     }
 
-    /// [`Self::install_sandboxed`], but with `enabled` Harnesses turned on and each Library's
-    /// native watch loop running through `watcher`: for a timing run on a copy of a person's
-    /// Library (`cargo xtask verify --library-copy`), which measures the app as it runs, with
-    /// the person's Harnesses and the watcher. Every Harness folder is still looked for under
-    /// `home` only, and `watcher` must refuse any root outside the sandbox. Changes nothing when
-    /// a supervisor is already installed.
+    /// [`Self::install_sandboxed`] with `enabled` Harnesses and a native watch loop, for timing
+    /// runs (`cargo xtask verify --library-copy`). `watcher` must refuse any root outside the
+    /// sandbox.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_sandboxed_watching(
         cx: &mut App,
@@ -259,17 +225,11 @@ impl ApplicationSupervisor {
         };
         let handle = supervisor.handle.clone();
         cx.set_global(supervisor);
-        // Prime the Harness detection cache off the foreground; windows observe its publication.
         handle
             .state
             .borrow_mut()
             .detect_harnesses(&handle, cx, None);
 
-        // Keep this subscription in the global so the callback remains active for the entire
-        // process lifetime. Quit first stops admission and requests cancellation, dropping the
-        // foreground lane and watch tasks rather than awaiting them, then awaits only the
-        // background drains (opens in flight, opened Libraries, the CLI socket server) within
-        // GPUI's bounded shutdown window.
         let quit_subscription = cx.on_app_quit(move |cx| {
             let token = crate::shutdown::track(cx);
             let work = handle.begin_shutdown(cx.background_executor());
@@ -310,12 +270,9 @@ impl ApplicationSupervisor {
         }
     }
 
-    /// Installs a supervisor that delivers into no Harness, so no test can write the real
-    /// user's Harness folders. Unless the test installed a [`crate::host::Host`],
-    /// its Library watches are manual (no `FSEvents` stream, whose registration a parallel test
-    /// run queues on): tests deliver watcher batches themselves through
-    /// [`SupervisorHandle::deliver_watch_batch_for_test`], and `infrastructure::library_watch`'s
-    /// tests cover the native watcher.
+    /// Delivers into no Harness, so no test can write the real user's Harness folders. Without
+    /// a test [`crate::host::Host`], watches are manual: an `FSEvents` registration queues behind
+    /// parallel test runs.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_for_test(cx: &mut App) {
         Self::install(
@@ -344,6 +301,12 @@ impl SupervisorHandle {
         + 'static,
     ) {
         self.state.borrow_mut().harness_detector = std::sync::Arc::new(detector);
+    }
+
+    pub fn detect_harnesses_for_test(&self, cx: &mut App) {
+        let mut registry = self.state.borrow_mut();
+        let previous_active = registry.harness_read_model().active();
+        registry.detect_harnesses(self, cx, Some(previous_active));
     }
 }
 

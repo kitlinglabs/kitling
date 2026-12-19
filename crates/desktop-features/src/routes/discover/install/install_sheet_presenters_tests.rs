@@ -96,7 +96,6 @@ fn preview(flags: Vec<TrustFlag>) -> InstallPreview {
     }
 }
 
-/// Install copy names what the files can do, quotes values, and never reassures.
 #[test]
 fn install_copy_never_reassures_and_shows_hidden_characters() {
     let flag = TrustFlag {
@@ -153,8 +152,6 @@ fn install_copy_never_reassures_and_shows_hidden_characters() {
     assert_eq!(permission_sentence(&tools), "Runs Bash(*) without asking");
 }
 
-/// A folder not read yet is named in the title, and a read that failed never shows the
-/// engine's text.
 #[test]
 fn an_unread_folder_is_named_and_says_why_it_failed() {
     use desktop_app::catalog::ReadFailure;
@@ -243,8 +240,6 @@ fn a_changed_copy_names_the_skill_and_its_harness() {
     );
 }
 
-/// A behaviour flag reads "label (path:line): detail"; the detail is untrusted text from the
-/// file, shown with hidden characters made visible.
 #[test]
 fn behaviour_flags_read_as_label_path_and_detail() {
     let settings = TrustFlag {

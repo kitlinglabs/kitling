@@ -1,9 +1,8 @@
 //! What General's agent setup and Setup's agents step know about connecting AI harnesses.
 //!
-//! Whether the `kitling` command is installed, each harness's connection, and where its settings
-//! file is. Everything here touches the disk or starts a process, so it runs off the main thread
-//! through the installed [`Host`] ports (tests and the verify sandbox never read the real
-//! user's settings).
+//! Everything here touches the disk or starts a process, so it runs off the main thread through
+//! the installed [`Host`] ports (tests and the verify sandbox never read the real user's
+//! settings).
 
 use crate::routes::settings::agents_settings;
 use desktop_app::agent_setup::{
@@ -23,7 +22,6 @@ use gpui_component::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// One client's connection, and where its settings file is.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClientFacts {
     connection: McpConnection,
@@ -144,8 +142,7 @@ pub(crate) fn open_settings_file(client: McpClient, window: &Window, cx: &App) {
         .detach();
 }
 
-/// Shared background-task state for Settings' `AgentSetupView` and Setup's `SetupAgentsView`:
-/// checking CLI/MCP facts, installing the `kitling` command, and connecting a harness.
+/// Shared background-task state for Settings' `AgentSetupView` and Setup's `SetupAgentsView`.
 #[derive(Default)]
 pub(crate) struct AgentActions {
     facts: Option<AgentFacts>,
@@ -324,7 +321,6 @@ pub(crate) fn mcp_snippet_box(
     cx: &App,
 ) -> impl IntoElement {
     let snippet = agents_settings::mcp_snippet(client);
-    // A settings file's entry is pasted, not run.
     let copy_label = if client.uses_settings_file() {
         "Copy config"
     } else {

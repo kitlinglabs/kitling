@@ -949,8 +949,7 @@ mod tests {
     fn a_lane_reopens_once_and_a_second_panic_leaves_it_unusable() {
         let coordinator = coordinator(ReopenedBackend::Panicking, 1)
             .with_lane_reopen(|| ReopenedBackend::Panicking);
-        // The first panic poisons the lane; the reopened Adapter panics again.
-        for _ in 0..2 {
+        for _poisoning_then_reopened_panic in 0..2 {
             let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 coordinator.execute(LibraryCommand::Refresh {
                     generation: Generation::default(),
@@ -1164,13 +1163,16 @@ mod tests {
         }
     }
 
+    /// With a single live dispatcher, tracing-core computes a new callsite's interest from the
+    /// registering thread's default, so a callsite first hit by a concurrent test without a
+    /// subscriber would stay disabled. Hold the returned second dispatcher while capturing.
+    fn keep_new_callsites_enabled_for_thread_subscribers() -> tracing::Dispatch {
+        tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+    }
+
     #[test]
     fn bounded_admission_applies_backpressure() -> Result<(), Box<dyn std::error::Error>> {
-        // Keep a second dispatcher registered while capturing. With a single live dispatcher,
-        // tracing-core computes a new callsite's interest from the registering thread's default, so
-        // a callsite first hit by a concurrent test without a subscriber stays disabled here.
-        let _second_dispatcher =
-            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _second_dispatcher = keep_new_callsites_enabled_for_thread_subscribers();
         let capture = tempfile::NamedTempFile::new()?;
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::INFO)
@@ -1351,14 +1353,9 @@ mod tests {
         );
     }
 
-    /// The first write's lane is released only after its result is published, so the second
-    /// write's backend call, queued behind it, starts only after that.
     #[test]
-    fn serialized_backend_guard_is_held_through_publication() {
-        // See `bounded_admission_applies_backpressure`: a second dispatcher keeps the recorded
-        // events' callsites enabled for the threads' thread-local subscribers.
-        let _second_dispatcher =
-            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    fn a_queued_write_reaches_the_backend_only_after_the_first_is_published() {
+        let _second_dispatcher = keep_new_callsites_enabled_for_thread_subscribers();
         let (first_returning_sender, first_returning_receiver) = sync_channel(1);
         let first_release = Arc::new(std::sync::Barrier::new(2));
         let order = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1836,10 +1833,7 @@ mod tests {
 
     #[test]
     fn a_direct_read_waits_for_a_full_direct_budget_and_runs_when_a_slot_frees() {
-        // See `bounded_admission_applies_backpressure`: a second dispatcher keeps the waiting
-        // event's callsite enabled for the waiter's thread-local subscriber.
-        let _second_dispatcher =
-            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _second_dispatcher = keep_new_callsites_enabled_for_thread_subscribers();
         let (backend, release, started) = HoldFirstBackend::holding();
         let coordinator = Arc::new(LibraryCoordinator::new(
             LibraryId::from_u128(1),
@@ -1896,8 +1890,7 @@ mod tests {
 
     #[test]
     fn closing_refuses_a_direct_read_waiting_for_a_slot() {
-        let _second_dispatcher =
-            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _second_dispatcher = keep_new_callsites_enabled_for_thread_subscribers();
         let (backend, release, started) = HoldFirstBackend::holding();
         let coordinator = Arc::new(LibraryCoordinator::new(
             LibraryId::from_u128(1),

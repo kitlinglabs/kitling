@@ -1,5 +1,4 @@
-//! The eval loop's requests: plan, start, wait on, stop
-//! and read an eval run of a Library skill, and read or change its suite.
+//! The eval loop's requests.
 //!
 //! A run takes minutes, longer than a client's request timeout, so it starts and returns its
 //! `run_id` at once, and `eval_status` long-polls it for at most [`MAX_EVAL_WAIT_SECONDS`].

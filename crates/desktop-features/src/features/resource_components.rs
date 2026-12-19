@@ -13,6 +13,12 @@ pub(crate) fn off_icon() -> Icon {
     Icon::empty().path(OFF_ICON_PATH)
 }
 
+pub(crate) const POWER_ICON_PATH: &str = "ui/power.svg";
+
+pub(crate) fn power_icon() -> Icon {
+    Icon::empty().path(POWER_ICON_PATH)
+}
+
 pub(crate) const TAG_ICON_PATH: &str = "ui/tag.svg";
 
 pub(crate) fn tag_icon() -> Icon {
@@ -38,7 +44,6 @@ impl IconNamed for ResourceKindIcon {
     }
 }
 
-/// User-facing singular label for a Resource's kind.
 #[must_use]
 pub const fn kind_label(kind: ResourceKind) -> &'static str {
     match kind {

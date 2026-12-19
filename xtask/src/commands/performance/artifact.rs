@@ -1,5 +1,3 @@
-//! The result artifact: its schema, how a run builds and writes it, and how it is validated.
-
 use std::{
     collections::BTreeMap,
     env, fs,

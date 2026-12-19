@@ -1,6 +1,3 @@
-//! Integration tests for `bombadil-gpui`: headless GPUI driving, observation, JSONL v0
-//! protocol round-trips, `not_applied` handling, and 2×2 contact-sheet stitching.
-
 #![cfg(feature = "test-support")]
 
 use bombadil_gpui::action::{
@@ -179,7 +176,6 @@ fn headless_session_drives_clicks_hover_resize_and_custom_actions() -> TestResul
     assert_eq!(button.role.as_deref(), Some("button"));
     assert!(button.interactive);
 
-    // Click by semantic target.
     let after_click = session.step(Action::ClickTarget {
         target: TargetQuery {
             id: Some("increment-btn".to_owned()),
@@ -199,7 +195,6 @@ fn headless_session_drives_clicks_hover_resize_and_custom_actions() -> TestResul
         Some(1)
     );
 
-    // Click by exact path in Burst mode.
     let path = button.path.clone();
     let after_burst = session.step(Action::ClickElement {
         path: path.clone(),
@@ -215,7 +210,6 @@ fn headless_session_drives_clicks_hover_resize_and_custom_actions() -> TestResul
         Some(2)
     );
 
-    // Hover element.
     let after_hover = session.step(Action::HoverElement {
         path,
         step: StepMode::default(),
@@ -229,7 +223,6 @@ fn headless_session_drives_clicks_hover_resize_and_custom_actions() -> TestResul
         Some(true)
     );
 
-    // Custom Reset action.
     let after_reset = session.step(Action::Custom {
         action: CounterCustom::Reset,
         step: StepMode::default(),
@@ -243,7 +236,6 @@ fn headless_session_drives_clicks_hover_resize_and_custom_actions() -> TestResul
         Some(0)
     );
 
-    // Resize updates viewport.
     let after_resize = session.step(Action::Resize {
         width: 720.0,
         height: 800.0,
@@ -251,7 +243,6 @@ fn headless_session_drives_clicks_hover_resize_and_custom_actions() -> TestResul
     })?;
     assert_eq!(after_resize.observation.viewport, [720.0, 800.0]);
 
-    // Stale/missing target reports NotApplied cleanly.
     let missed = session.step(Action::ClickTarget {
         target: TargetQuery {
             id: Some("does-not-exist".to_owned()),
@@ -358,14 +349,11 @@ fn wire_numbers_above_their_maximum_are_not_applied() -> TestResult {
         .iter()
         .map(|(action, _)| json!({ "type": "apply_action", "action": action }).to_string())
         .collect();
-    // At the maximum, the action applies.
-    requests.push(
-        json!({
-            "type": "apply_action",
-            "action": click(json!({ "kind": "burst", "rounds": MAX_STEP_ROUNDS })),
-        })
-        .to_string(),
-    );
+    let at_the_maximum = json!({
+        "type": "apply_action",
+        "action": click(json!({ "kind": "burst", "rounds": MAX_STEP_ROUNDS })),
+    });
+    requests.push(at_the_maximum.to_string());
     requests.push(json!({ "type": "terminate" }).to_string());
 
     let mut out = Vec::new();
@@ -380,9 +368,13 @@ fn wire_numbers_above_their_maximum_are_not_applied() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
 
-    // `initialized`, the initial state, then one state per action.
-    assert_eq!(states.len(), 2 + cases.len() + 1);
-    for ((_, named), state) in cases.iter().zip(&states[2..]) {
+    let initialized_and_initial_state = 2;
+    assert_eq!(
+        states.len(),
+        initialized_and_initial_state + cases.len() + 1,
+        "one state per action"
+    );
+    for ((_, named), state) in cases.iter().zip(&states[initialized_and_initial_state..]) {
         let reason = state["not_applied"].as_str().unwrap_or_default();
         assert!(
             reason.starts_with(named) && reason.contains("is above the maximum"),

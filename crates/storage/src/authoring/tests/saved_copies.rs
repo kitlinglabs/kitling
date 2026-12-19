@@ -130,16 +130,15 @@ fn a_saved_copy_leaves_head_and_bundle_alone_and_joins_history_mode() -> TestRes
         })
     );
 
-    // Canonical bundle and Resource row stayed untouched.
     let current = store.resource(&created.id)?.ok_or("the Resource")?;
     assert_eq!(current.entrypoint_content, "# Review\n");
     let canonical = crate::load_resource_files(root.path(), &current)?;
     assert_eq!(canonical.files()[0].content, b"# Review\n");
 
-    // Excluded from published pages, limit: 1 reads, and attempts-only reads.
     assert_eq!(
         revision_ids(&store.resource_revisions(&created.id, 10)?),
-        vec![head.clone()]
+        vec![head.clone()],
+        "a saved copy is not a published version"
     );
     assert_eq!(
         revision_ids(&store.resource_revisions(&created.id, 1)?),
@@ -157,7 +156,6 @@ fn a_saved_copy_leaves_head_and_bundle_alone_and_joins_history_mode() -> TestRes
         ]
     );
 
-    // Included in full history mode with accurate flags.
     assert_eq!(
         revision_flags(&store.resource_revision_history(&created.id, 10)?),
         vec![
@@ -259,7 +257,6 @@ fn saved_copy_deduplicates_against_recoverable_revisions_and_not_attempts() -> T
         "/Users/ada/.codex/skills/review",
     );
 
-    // Matches the current head.
     assert_eq!(
         service.save_copy_revision(
             root.path(),
@@ -270,7 +267,6 @@ fn saved_copy_deduplicates_against_recoverable_revisions_and_not_attempts() -> T
         )?,
         SavedCopyOutcome::AlreadyKept
     );
-    // Matches an earlier published revision.
     assert_eq!(
         service.save_copy_revision(
             root.path(),
@@ -281,8 +277,6 @@ fn saved_copy_deduplicates_against_recoverable_revisions_and_not_attempts() -> T
         )?,
         SavedCopyOutcome::AlreadyKept
     );
-    // A new digest is saved once; saving the same digest again (different timestamp & harness)
-    // yields AlreadyKept and leaves one revision.
     let SavedCopyOutcome::Saved(saved) = service.save_copy_revision(
         root.path(),
         &id,
@@ -308,8 +302,6 @@ fn saved_copy_deduplicates_against_recoverable_revisions_and_not_attempts() -> T
         1
     );
 
-    // An unpublished attempt does not count as recoverable, so a matching harness copy is still
-    // saved permanently.
     service.save_attempt(
         root.path(),
         UpdateResourceInput::of(&v2, "# Attempt text\n"),
@@ -543,7 +535,6 @@ fn recent_saved_copies_lists_current_head_backups_and_clears_when_head_moves() -
         "newest saved copy per harness on current head"
     );
 
-    // Moving the head to v2 clears recent_saved_copies automatically.
     let updated = service.update_resource(
         root.path(),
         UpdateResourceInput::of(&created, "# Review v2\n"),

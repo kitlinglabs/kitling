@@ -1,4 +1,4 @@
-//! Revision origins, restore, publish state, and revision content (ADR 0002).
+//! Revision origins, restore, publish state, and revision content.
 
 use super::*;
 use domain::revision::RevisionOrigin;
@@ -8,7 +8,7 @@ use storage::test_support::{head_revision, revision_origins};
 fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home_dir = tempdir()?;
-    // Canonical, as native real paths are, so the home rule applies to them.
+    // Canonical like native real paths, so the home rule applies to them.
     let home = home_dir.path().canonicalize()?;
     let native_skill = home.as_path().join(".cursor/skills/review");
     fs::create_dir_all(&native_skill)?;
@@ -22,7 +22,6 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         environment.clone(),
     ));
 
-    // Adoption of a native resource.
     coordinator.mutate(LibraryMutation::AdoptNativeResources {
         candidates: discover_native_resources(&environment, &[])?
             .candidates
@@ -37,7 +36,6 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         vec![Some(adopted_from.clone())]
     );
 
-    // A save in the Kitling editor.
     let resolved = load_test_snapshot(library.path())?.resources[0].clone();
     let head = LibraryStore::open(library.path())?
         .resource_head(&storage::test_support::test_id::<ResourceId>(
@@ -54,11 +52,9 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         Some(&Some(RevisionOrigin::EditedInKitling))
     );
 
-    // Older revisions keep the origin they were recorded with.
     let origins = revision_origins(library.path(), &adopted.id)?;
     assert_eq!(origins.last(), Some(&Some(adopted_from)));
 
-    // A Resource created in the editor.
     let created = coordinator.mutate(LibraryMutation::CreateResource {
         input: skill_input("Created in Kitling", "# Created"),
         project_id: None,
@@ -213,8 +209,11 @@ fn restore_appends_a_new_head_with_the_old_content_and_digest() -> Result<(), Bo
     let restored = head_revision(root, &fixture.resource_id)?;
     assert_eq!(resource_id, fixture.resource_id);
     assert_eq!(*head_revision_id, *restored.revision_id());
-    // A new revision, never the old one: the head only moves forward.
-    assert_ne!(restored.revision_id(), fixture.first.revision_id());
+    assert_ne!(
+        restored.revision_id(),
+        fixture.first.revision_id(),
+        "the head only moves forward"
+    );
     assert_ne!(restored.revision_id(), fixture.second.revision_id());
     assert_eq!(restored.bundle_digest, fixture.first.bundle_digest);
     assert_eq!(*bundle_digest, fixture.first.bundle_digest);
@@ -619,8 +618,10 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
     let linked = &linked.resources[0];
     assert_eq!(linked.id, resource_id.as_str());
     assert_ne!(linked.sources, [] as [domain::resource::NativeSourceRef; 0]);
-    // Linking never replaces canonical bytes.
-    assert_eq!(linked.bundle_digest, before.bundle_digest);
+    assert_eq!(
+        linked.bundle_digest, before.bundle_digest,
+        "linking never replaces canonical bytes"
+    );
     let origins = revision_origins(library.path(), resource_id.as_str())?;
     assert_eq!(
         origins,
@@ -680,7 +681,6 @@ fn history_reads_include_saved_copies_while_published_reads_exclude_them()
         }
     };
 
-    // Published-only head read (`limit: 1`) and published list exclude saved copies.
     let head_only = read(1, false)?;
     assert_eq!(head_only.len(), 1);
     assert_eq!(head_only[0].revision_id(), fixture.second.revision_id());
@@ -695,7 +695,6 @@ fn history_reads_include_saved_copies_while_published_reads_exclude_them()
         [fixture.second.revision_id(), fixture.first.revision_id()]
     );
 
-    // Full history includes the saved copy marked `is_saved_copy()`.
     let full = read(32, true)?;
     assert_eq!(
         full.iter()

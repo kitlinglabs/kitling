@@ -8,14 +8,12 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // Empty Prompts route offers creation in its empty state; the sidebar keeps New.
         Scenario::new(ScenarioRoute::Prompts, "empty", Seed::fixture())?
             .expect(Expectation::Count {
                 query: Query::button("New prompt"),
                 count: 1,
             })
             .expect(Expectation::Present(Query::heading("Prompts"))),
-        // Saved prompt via ⌘S shows detail actions.
         Scenario::new(ScenarioRoute::Prompts, "saved", Seed::fixture())?
             .act(Act::Click(create_first_prompt()))
             .act(Act::Type {
@@ -29,7 +27,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::keys("cmd-s"))
             .expect(Expectation::Present(Query::button("More actions")))
             .expect(Expectation::Absent(Query::button("Save"))),
-        // Prompts load failure shows alert + retry, never the empty state.
         Scenario::new(ScenarioRoute::Prompts, "load-failed", Seed::fixture())?
             .fault(ReadFault::content(
                 ContentRead::PromptPage,
@@ -40,7 +37,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Present(Query::button(TRY_AGAIN)))
             .expect(Expectation::Absent(Query::id("prompts-empty-state"))),
-        // Empty Contexts route offers creating, importing, and copying the agent prompt.
         Scenario::new(ScenarioRoute::Contexts, "empty", Seed::fixture())?
             .expect(Expectation::Present(Query::heading("Contexts")))
             .expect(Expectation::Count {
@@ -49,7 +45,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             })
             .expect(Expectation::Present(Query::button("Import folder")))
             .expect(Expectation::Present(Query::button("Copy the request"))),
-        // Saved context opens its detail pane with notes, project, and copy command actions.
         Scenario::new(ScenarioRoute::Contexts, "saved", Seed::fixture())?
             .act(Act::Click(create_first_context()))
             .act(Act::Type {
@@ -62,7 +57,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Button).with_id("copy-context-command"),
             )),
-        // Contexts load failure shows alert + retry, never the empty state.
         Scenario::new(ScenarioRoute::Contexts, "load-failed", Seed::fixture())?
             .fault(ReadFault::content(
                 ContentRead::ContextCollections,

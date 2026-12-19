@@ -17,7 +17,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(
             ScenarioRoute::Instructions,
             "new",
-            Seed::ClaudeCodeInstalled,
+            Seed::ClaudeCodeChosen,
         )?
         .act(Act::Click(Query::button("New for Claude Code")))
         .act(Act::Type {
@@ -31,7 +31,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(
             ScenarioRoute::Instructions,
             "saved",
-            Seed::ClaudeCodeInstalled,
+            Seed::ClaudeCodeChosen,
         )?
         .act(Act::Click(Query::button("New for Claude Code")))
         .act(Act::Type {

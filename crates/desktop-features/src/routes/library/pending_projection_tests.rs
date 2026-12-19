@@ -252,6 +252,22 @@ fn usage_hides_a_deletion_and_a_turn_off_and_keeps_kept_rows_as_earning() {
         .find(|row| row.resource_id == last)
         .map(|row| row.verdict.clone());
     assert_eq!(kept, Some(UsageVerdict::HeldBack(HeldBack::Kept)));
+    let mut recounted = engine::insights::usage_overview::ListedCounts::default();
+    let mut published = engine::insights::usage_overview::ListedCounts::default();
+    for row in &projected.listed {
+        recounted.add(row);
+    }
+    for row in &overview.listed {
+        published.add(row);
+    }
+    assert_eq!(
+        published, overview.listed_counts,
+        "the fixture counts what it lists"
+    );
+    assert_eq!(
+        projected.listed_counts, recounted,
+        "the counts follow the rows a pending change hides or keeps"
+    );
 }
 
 #[test]

@@ -1,5 +1,3 @@
-//! Baselines: compare an artifact with one, and promote a successful artifact to one.
-
 use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::Result;

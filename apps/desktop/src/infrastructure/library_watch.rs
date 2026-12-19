@@ -68,12 +68,9 @@ pub struct WatchPlan {
     pub watched_parents: HashSet<PathBuf>,
 }
 
-/// Plans the native watches without touching the watcher.
-///
-/// Existing roots are watched directly. Only the Library root is also watched through its
-/// nearest existing parent, unless that parent is broad (the home directory or above). A missing
-/// source or activity root is never found through its parent, which would watch a whole project
-/// or Harness tree; it is covered by [`LibraryWatchRuntime::poll_presence`].
+/// Only the Library root is also watched through its nearest existing parent, unless that parent
+/// is broad. A missing source or activity root is polled for instead
+/// ([`LibraryWatchRuntime::poll_presence`]): its parent would watch a whole project.
 pub fn plan_watches(
     root: &Path,
     source_roots: &[PathBuf],
@@ -82,7 +79,7 @@ pub fn plan_watches(
 ) -> WatchPlan {
     let mut plan = WatchPlan::default();
     let mut recursive: Vec<PathBuf> = Vec::new();
-    // The library parent observes creation, rename, or replacement of the library root itself.
+    // Observes creation, rename, or replacement of the library root itself.
     if let Some(parent) = nearest_existing_parent(root)
         && parent.parent().is_some()
         && !home.is_some_and(|home| home.starts_with(parent))
@@ -132,7 +129,6 @@ pub fn plan_watches(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Watching {
-    /// Watches are registered with the platform's native watcher (`FSEvents` on macOS).
     Native,
     #[cfg(test)]
     Inert,
@@ -229,11 +225,9 @@ impl LibraryWatchRuntime {
         self.plan.root_watched
     }
 
-    /// Replans every native watch and applies the change as one batch.
-    ///
-    /// Each `FSEvents` `watch`/`unwatch` call restarts the native stream synchronously; the batch
-    /// restarts it once. Events delivered between the stop and the restart are lost, so callers
-    /// must follow a rearm with [`Self::catch_up_invalidation`].
+    /// Each `FSEvents` `watch`/`unwatch` call restarts the native stream, so the change is one
+    /// batch. Events between the stop and the restart are lost, so callers must follow a rearm
+    /// with [`Self::catch_up_invalidation`].
     pub fn rearm(&mut self) -> Result<(), LibraryWatchError> {
         let plan = plan_watches(
             &self.root,
@@ -316,13 +310,11 @@ impl LibraryWatchRuntime {
     }
 }
 
-/// What a presence poll compares for one watched path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PathState {
     Missing,
     Present,
-    /// A folder whose entries matter, as of its last entry change: adding, removing or renaming
-    /// an entry updates a folder's modification time, and costs one `stat` to read.
+    /// Adding, removing or renaming an entry updates a folder's modification time, one `stat`.
     Listed(Option<SystemTime>),
 }
 
@@ -342,8 +334,7 @@ impl PathState {
     }
 }
 
-/// Applies `next` over `current` in one native batch. Every addition is attempted and the batch
-/// is always committed so one vanished path cannot leave the stream stopped.
+/// The batch is always committed, so one vanished path cannot leave the stream stopped.
 fn apply_watch_plan(
     watcher: &mut NativeWatcher,
     current: &WatchPlan,
@@ -413,8 +404,7 @@ fn start_with_sources_activity_and_detection(
     if nearest_existing_parent(&root).is_none() {
         return Err(LibraryWatchError::NoWatchableParent(root));
     }
-    // notify callbacks must never block, and the foreground task only needs a wake-up: the
-    // mailbox below coalesces all flags until the task can process them.
+    // notify callbacks must never block; the mailbox coalesces flags until the task runs.
     let (sender, receiver) = async_channel::bounded(1);
     let mailbox = Arc::new(Mutex::new(PendingWatch::default()));
     let normalized_source_roots = normalize_source_roots(&root, roots.sources)?;

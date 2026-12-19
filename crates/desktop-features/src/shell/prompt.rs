@@ -250,10 +250,8 @@ mod tests {
         }
     }
 
-    /// Opening a confirmation moves keyboard focus onto it, a named alert dialog, so it is
-    /// announced by its message instead of the window; Escape still answers it.
     #[gpui::test]
-    fn an_open_confirmation_holds_focus(cx: &mut TestAppContext) {
+    fn an_open_confirmation_holds_focus_as_a_named_alert_dialog(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_prompt_builder(render_prompt);

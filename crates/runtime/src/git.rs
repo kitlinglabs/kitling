@@ -1,4 +1,4 @@
-//! Hardened git fetch (sources plan, Phase 5): the one way Kitling reads a git repository.
+//! Hardened git fetch: the one way Kitling reads a git repository.
 //!
 //! - **Process** ([`process`]): `git` and `ssh` are found on `PATH` once, by absolute path, and
 //!   `git` must be at least [`MIN_GIT_VERSION`]. Each command gets an allowlisted environment,
@@ -227,7 +227,7 @@ impl Git {
     /// This `git` with none of the user's authority: their git configuration is not read, every
     /// credential helper and extra header is reset, `HOME` is `empty_home` (an empty private
     /// folder, so no `~/.netrc` is read), and ssh offers no key and uses no agent. Previews from
-    /// anything but the app run this way (sources plan, Access).
+    /// anything but the app run this way (see the [`crate::upstream_access`] Access table).
     #[must_use]
     pub fn anonymous(&self, empty_home: &Path) -> Self {
         Self {

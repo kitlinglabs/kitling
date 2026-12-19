@@ -1,5 +1,3 @@
-//! Tests for `save.rs`: how a save the Library refuses is reported.
-
 use super::editor_controller::ResourceEditorController;
 use super::state::{
     DESCRIPTION_REQUIRED, EditorDraft, NAME_WITHOUT_ASCII_LETTER_OR_DIGIT, ResourceEditorState,
@@ -90,7 +88,6 @@ fn a_create_with_a_taken_name_says_so_once_on_the_name(cx: &mut gpui::TestAppCon
             editor.new_resource_of_kind(ResourceKind::Skill, window, cx);
         });
         settle_library(cx);
-        // A new Skill loads on its own, so it is described.
         set_fields(&state, "Review", Some("Reviews a pull request."), cx);
         save(&view, &editor, cx);
 
@@ -225,6 +222,41 @@ fn a_rename_to_a_taken_name_says_so_once_on_the_name(cx: &mut gpui::TestAppConte
             )
         );
         assert_eq!(library.revision_count(&other)?, 1);
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn a_new_skill_saved_before_setup_says_it_reaches_no_harness(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        let (editor, state) = editor(&view, cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.new_resource_of_kind(ResourceKind::Skill, window, cx);
+        });
+        settle_library(cx);
+        set_fields(&state, "Release notes", Some("Writes release notes."), cx);
+        save(&view, &editor, cx);
+
+        let labels = cx.update(|window, cx| {
+            _ = window.draw(cx);
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter_map(|node| node.label().map(ToOwned::to_owned))
+                .collect::<Vec<_>>()
+        });
+        let saved = labels
+            .iter()
+            .filter(|label| *label == crate::shell::setup_toasts::SAVED_TO_LIBRARY)
+            .count();
+        assert_eq!(saved, 1, "{labels:?}");
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.starts_with("Created in Library")),
+            "{labels:?}"
+        );
         Ok(())
     })());
 }

@@ -3,9 +3,8 @@
 //! Three transcript formats are supported (see [`TranscriptFormat`]). For Codex rollouts, a
 //! same-turn skill link and injected skill block are confirmed evidence, and a completed `exec`
 //! call containing an exact registered native Resource path is inferred evidence. Claude Code
-//! session evidence is described in `claude_collector`, Cursor's in `cursor_collector`. Raw
-//! record content never leaves this
-//! adapter.
+//! session evidence is described in `claude_collector`, Cursor's in `cursor_collector`. Raw record
+//! content never leaves this adapter.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;

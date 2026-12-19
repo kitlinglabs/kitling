@@ -34,15 +34,9 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 impl LibraryStore {
-    /// Publishes a complete typed library snapshot as the authoritative `SQLite` state.
-    ///
-    /// The caller must already hold the library write lock and must have committed any
-    /// canonical bundle changes before calling this method. Existing authority rows are merged by
-    /// identity so unknown authority fields survive typed authoring updates. Portable package
-    /// state is neither read nor written by this path.
-    ///
-    /// A successful return confirms the verified `SQLite` publication; callers that need a hydrated
-    /// typed snapshot must explicitly call [`Self::authoritative_snapshot`] afterward.
+    /// The caller must hold the library write lock and have committed any canonical bundle
+    /// changes. Existing authority rows are merged by identity so unknown authority fields
+    /// survive typed authoring updates.
     pub fn publish_authoritative_snapshot(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -56,14 +50,9 @@ impl LibraryStore {
     }
 
     /// Publishes `snapshot` where only the Resource `resource_id` may differ from what is stored,
-    /// besides the snapshot's Projects, Targets, receipts and history, which replace the stored
-    /// ones: that Resource's files are verified and its row (with its native sources) written,
-    /// and no other Resource is read or verified again. A change that leaves one Resource's
-    /// metadata (an availability removal: its receipts, sources and history) costs one
-    /// Resource, not the Library.
+    /// besides its Projects, Targets, receipts and history; no other Resource is read or verified.
     ///
-    /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`],
-    /// and every other Resource in `snapshot` is as stored (its rows are not written).
+    /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`].
     pub fn publish_authoritative_resource(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -87,13 +76,10 @@ impl LibraryStore {
         self.publish_resource_revision_prepared(snapshot, resource, operation_id, &prepared)
     }
 
-    /// Publishes `snapshot`'s Projects, Targets, receipts and history, which replace the stored
-    /// ones, with every Resource as stored: no Resource row is written or its files verified. A
-    /// run of receipt removals (each a copy Kitling wrote, none changing its Resource) is one
-    /// such publication.
+    /// Publishes `snapshot`'s Projects, Targets, receipts and history; every Resource in it must
+    /// be as stored, since no Resource row is written or verified.
     ///
-    /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`],
-    /// and every Resource in `snapshot` is as stored.
+    /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`].
     pub fn publish_authoritative_receipts(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -194,10 +180,6 @@ impl LibraryStore {
     }
 
     /// Verifies and pins one Resource revision without scanning unrelated Resource metadata.
-    ///
-    /// This is the narrow publication path used by the ordinary editor commit. Batch imports and
-    /// recovery workflows continue to use the full-snapshot preparer because they intentionally
-    /// change more than one aggregate.
     pub(crate) fn prepare_resource_revision(
         &self,
         projects: &[Project],
@@ -272,7 +254,6 @@ impl LibraryStore {
             .collect::<HashSet<_>>();
         let mut persisted_resources = Vec::with_capacity(snapshot.resources.len());
         let mut verified = Vec::new();
-        // Resolved once, at the first unchanged Resource.
         let mut resources_root = None;
         for resource in &snapshot.resources {
             // Changed Resources are re-read in full; an unchanged Resource rehashes only files
@@ -346,10 +327,7 @@ impl LibraryStore {
     }
 
     /// Publishes the removal of the `removed` Resources with `snapshot`'s Projects, Targets,
-    /// receipts and history, as [`Self::publish_authoritative_snapshot_prepared`] would for
-    /// `snapshot`, without reading or rewriting any other Resource: `snapshot` holds every other
-    /// Resource as stored, so their rows, revisions and files stay as they are. The removed
-    /// Resources' revisions and machine-local rows go with their rows.
+    /// receipts and history, without reading or rewriting any other Resource.
     pub(crate) fn publish_resource_removals_prepared(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -410,10 +388,7 @@ impl LibraryStore {
     }
 
     /// Publishes one Resource index row, its immutable revision, and shared authority metadata in
-    /// one transaction. Unrelated Resource search rows and revision history remain untouched.
-    ///
-    /// The snapshot's Projects, Targets, receipts and history replace the stored ones; the
-    /// schema's keys and constraints check them when the transaction commits.
+    /// one transaction. The schema's keys and constraints check the rest when it commits.
     pub(crate) fn publish_resource_revision_prepared(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -794,9 +769,6 @@ pub(super) fn sync_revision_directory(path: &Path) -> Result<(), LibraryError> {
     })
 }
 
-/// Removes the pinned revision files of Resources whose rows a committed publication deleted,
-/// then syncs the revisions directory so the removal is durable.
-///
 /// Best effort: the publication has already committed, so a failure is logged rather than
 /// reported, and [`sweep_orphan_revision_files`] removes what is left. Returns how many
 /// Resource folders were removed.
@@ -832,13 +804,8 @@ fn remove_revision_files(data_root: &Path, resource_ids: &[String]) -> usize {
 }
 
 /// Removes every Resource folder under the revisions directory whose Resource has no row, and
-/// every stage folder (`.<revision>.<uuid>.tmp`) left inside a kept one; returns how many
-/// Resource folders went.
-///
-/// A folder without a row is left by a crash between a deleting commit and its file removal, or
-/// between pinning a new Resource's first revision and its commit; a stage folder by a crash
-/// before its rename. The caller holds the write session, so no publication is between those
-/// steps now.
+/// every stage folder (`.<revision>.<uuid>.tmp`) a crash left inside a kept one; returns how many
+/// Resource folders went. The caller holds the write session, so no publication is mid-way now.
 pub(super) fn sweep_orphan_revision_files(
     data_root: &Path,
     connection: &Connection,
@@ -876,8 +843,7 @@ pub(super) fn sweep_orphan_revision_files(
     Ok(remove_revision_files(data_root, &orphans))
 }
 
-/// Removes the stage folders a crashed pin left in `resource_root`. Best effort: a folder that
-/// cannot be listed or removed is logged and left for the next sweep.
+/// Best effort: a folder that cannot be listed or removed is left for the next sweep.
 fn remove_stage_folders(resource_root: &Path) {
     let entries = match fs::read_dir(resource_root) {
         Ok(entries) => entries,

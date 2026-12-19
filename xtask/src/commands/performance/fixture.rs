@@ -1,5 +1,3 @@
-//! Generated fixtures: create, validate, and mutate a disposable root from a manifest.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

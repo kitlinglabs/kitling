@@ -253,8 +253,8 @@ const PROMPT_KEYS: &[&str] = &[
 ];
 
 /// The `prompt.md` key naming the agent that added a case (`agent:<name>`), so that agent may
-/// later edit or remove it while every other case stays the user's (architecture docs,
-/// 5.3). It is not part of the case, so it never changes the suite digest.
+/// later edit or remove it while every other case stays the user's. It is not part of the
+/// case, so it never changes the suite digest.
 const ADDED_BY_KEY: &str = "added_by";
 
 /// Who added the native case `case` in `files`: the `added_by` of its `prompt.md`, or `None`
@@ -1468,10 +1468,8 @@ mod tests {
         }
     }
 
-    /// `claude plugin eval`'s own grader file: the rubric is the body, with `focus` and
-    /// `weight` beside `type`. Kitling's older `criteria:` frontmatter still reads.
     #[test]
-    fn an_llm_grader_takes_its_rubric_from_the_body() {
+    fn an_llm_grader_takes_its_rubric_from_the_body_or_legacy_criteria() {
         let suite = read(&[
             ("evals/a/prompt.md", "Write a commit message"),
             (
@@ -1541,8 +1539,6 @@ mod tests {
     const COPY_SCRIPT: &str =
         "#!/usr/bin/env bash\nset -eu\ncp -R \"$(dirname \"$0\")/files/.\" .\n";
 
-    /// The setup script beautiful-rust's cases use only copies `files/` into the workspace:
-    /// those files become fixtures, and nothing runs.
     #[test]
     fn a_copy_only_setup_script_becomes_fixtures() {
         let suite = read(&[
@@ -1911,13 +1907,13 @@ mod tests {
             )
             .unwrap_or_else(|| panic!("the new task"));
         assert!(task.is_model_judged());
-        // The drafted task starts from its file and passes on its file checks too.
         assert_eq!(
             task.fixtures
                 .iter()
                 .map(|fixture| (fixture.path.as_str(), fixture.content.as_slice()))
                 .collect::<Vec<_>>(),
-            [("notes/rain.md", b"It rained all day.\n".as_slice())]
+            [("notes/rain.md", b"It rained all day.\n".as_slice())],
+            "the drafted task starts from its file"
         );
         let CaseKind::Task { graders } = &task.kind else {
             panic!("a task");
@@ -1981,7 +1977,6 @@ mod tests {
         assert_eq!(ids, ["native", "trigger-1"]);
     }
 
-    /// Editing or removing an imported case is refused rather than duplicating or keeping it.
     #[test]
     fn an_imported_case_is_not_edited_or_removed_through_the_sheet() {
         let original = inputs(IMPORTED);

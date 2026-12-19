@@ -1,5 +1,3 @@
-//! Responses, error codes, and the `snake_case` output DTOs.
-
 use domain::{
     content_proposal::ContentProposal,
     draft::ResourceDraft,
@@ -1020,9 +1018,9 @@ impl From<&MutationOutcome> for MutationDto {
                 ..Self::named(Name::SourceRemoved)
             },
             // Only the app pauses or resumes a member, so no reply names it.
-            MutationOutcome::UpstreamUpdatesSet { .. } | MutationOutcome::Completed => {
-                Self::named(Name::Completed)
-            }
+            MutationOutcome::UpstreamUpdatesSet { .. }
+            | MutationOutcome::OffCopiesTrashed { .. }
+            | MutationOutcome::Completed => Self::named(Name::Completed),
             MutationOutcome::TurnedOff { turned_off, .. } => Self {
                 removed_copies: Some(turned_off.iter().map(|off| off.removed).sum()),
                 copies_left: turned_off
@@ -1533,14 +1531,18 @@ fn deleted() -> Value {
     serde_json::json!({ "outcome": "deleted" })
 }
 
-// Boxed because every caller returns it as the `Err` of a `Result<_, Box<Response>>`.
-#[allow(clippy::unnecessary_box_returns)]
+#[allow(
+    clippy::unnecessary_box_returns,
+    reason = "every caller returns it as the `Err` of a `Result<_, Box<Response>>`"
+)]
 fn failure(error: ErrorBody) -> Box<Response> {
     Box::new(Response::from(error))
 }
 
-// Boxed because every caller returns it as the `Err` of a `Result<_, Box<Response>>`.
-#[allow(clippy::unnecessary_box_returns)]
+#[allow(
+    clippy::unnecessary_box_returns,
+    reason = "every caller returns it as the `Err` of a `Result<_, Box<Response>>`"
+)]
 fn conflict(current: Option<(Value, Option<String>)>, message: &str) -> Box<Response> {
     let (data, etag) = current.map_or((None, None), |(data, etag)| (Some(data), etag));
     Box::new(Response {

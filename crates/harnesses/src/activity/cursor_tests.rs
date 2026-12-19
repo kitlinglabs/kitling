@@ -73,7 +73,6 @@ fn a_read_of_a_skill_file_is_an_inferred_load_dated_by_the_transcript() -> Resul
                 &json!({"path": directory.join("SKILL.md"), "limit": 200}),
             ),
             tool_use("ReadFile", &json!({"path": other.join("SKILL.md")})),
-            // Searching a skill's folder is not reading it.
             tool_use("Grep", &json!({"path": directory, "pattern": "x"})),
             json!({"type": "turn_ended"}),
         ],
@@ -123,8 +122,10 @@ fn a_read_of_a_skill_file_is_an_inferred_load_dated_by_the_transcript() -> Resul
             started_at_ms: date,
         }]
     );
-    // Cursor records no list of what it offered: availability is inferred by the engine.
-    assert!(report.offers.is_empty());
+    assert!(
+        report.offers.is_empty(),
+        "Cursor records no list of what it offered"
+    );
     assert!(report.cycle_complete());
     Ok(())
 }

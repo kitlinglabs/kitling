@@ -2,15 +2,7 @@
 //!
 //! Every scheduled job runs synchronously against the coordinator and returns an
 //! [`ExecutionOutcome`]. The host that drives a lane publishes the outcome to its own observers
-//! and settles the scheduler follow-ups it implies through the helpers each lane module exposes:
-//!
-//! - `reads`: interactive reads and their one-shot replies.
-//! - `content`: Prompt and Context commands and mutations on the shared content backend.
-//! - `writes`: Resource drafts and serialized Library mutations.
-//! - `created_delivery`: create-time Harness delivery run inside a Resource create.
-//! - `maintenance`: indexed refresh, native-source observation, and usage activity.
-//! - `harness_reconciliation`: automatic Harness delivery passes and their continuations.
-//! - `source_check`: progress and telemetry of source-observing reconciles.
+//! and settles the scheduler follow-ups it implies through the helpers each lane module exposes.
 
 use crate::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use crate::reconciliation_request::HarnessReconciliationRequest;

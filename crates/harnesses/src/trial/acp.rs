@@ -358,9 +358,12 @@ mod tests {
         assert!(step.send[0].contains("\"authenticate\"") && step.send[0].contains("cursor_login"));
         let step = client.on_line(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#);
         assert!(step.send[0].contains("\"session/new\"") && step.send[0].contains("/trial/ws"));
-        // No MCP server reaches a trial, so it can never start evals of its own (5.3).
         let session: Value = serde_json::from_str(&step.send[0]).unwrap_or_default();
-        assert_eq!(session["params"]["mcpServers"], json!([]), "{session}");
+        assert_eq!(
+            session["params"]["mcpServers"],
+            json!([]),
+            "no MCP server reaches a trial, so it can never start evals of its own: {session}"
+        );
         let step = client.on_line(r#"{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s1"}}"#);
         assert!(
             step.send[0].contains("\"session/prompt\"") && step.send[0].contains("Write a haiku")

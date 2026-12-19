@@ -1,11 +1,6 @@
-//! Settings page content (General, including Agents & CLI; Appearance; About) as its own GPUI
-//! view, and the Settings navigation sidebar.
+//! Settings page content as its own GPUI view, and the Settings navigation sidebar.
 //!
-//! The view observes everything it renders: [`SettingsRoute`] preferences, page, and updater
-//! state, the Library session, the Library and Setup routes, and whether a mutation runs. The
-//! Account and Harnesses pages are child views. The sidebar is a cached child view the shell
-//! places in its sidebar slot. Refreshing and clearing usage history act on the Library session
-//! here; page changes, leaving Settings, and a harness's instructions link go to the shell as
+//! Page changes, leaving Settings, and a harness's instructions link go to the shell as
 //! [`SettingsEvent`]s, because they are recorded in navigation history.
 
 use crate::actions::ShowSetup;
@@ -338,7 +333,10 @@ enum LogsSave {
 }
 
 #[derive(Debug, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // A snapshot compared whole, not a set of states.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a snapshot compared whole, not a set of states"
+)]
 struct ShownFacts {
     data_root: Option<std::path::PathBuf>,
     watch_error: Option<&'static str>,
@@ -401,8 +399,53 @@ pub(crate) struct SettingsView {
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
+/// What Settings › Evals says in place of its harnesses until Setup delivers to one, and its
+/// one action: Finish setup before Setup is confirmed, Choose harnesses while none is chosen.
+pub(crate) const fn evals_setup_notice(
+    stage: desktop_app::setup_stage::SetupStage,
+) -> Option<(&'static str, &'static str)> {
+    use super::harness_presenters::NO_HARNESSES_CHOSEN;
+    use desktop_app::setup_stage::SetupStage;
+    match stage {
+        SetupStage::NotSetUp => Some((NO_HARNESSES_CHOSEN, crate::presenters::FINISH_SETUP)),
+        SetupStage::LibraryOnly => Some((NO_HARNESSES_CHOSEN, crate::presenters::CHOOSE_HARNESSES)),
+        SetupStage::Delivering => None,
+    }
+}
+
 impl SettingsView {
-    #[allow(clippy::too_many_lines)] // Each child view and its subscription, in order.
+    /// Settings › Evals: until Setup delivers to a harness, a notice in place of the harnesses
+    /// evals run in, leading to Setup or to Settings › Harnesses.
+    fn render_evals_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let stage = desktop_app::setup_stage::SetupStageModel::get(cx)
+            .read(cx)
+            .stage();
+        if let Some((title, action)) = evals_setup_notice(stage) {
+            let button =
+                desktop_ui::primitives::button::button("evals-settings-setup", ButtonRole::Primary)
+                    .label(action);
+            let button = if stage == desktop_app::setup_stage::SetupStage::NotSetUp {
+                button.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSetup), cx))
+            } else {
+                let route = self.settings_route.clone();
+                button.on_click(move |_, _, cx| {
+                    route.update(cx, |route, cx| route.set_page(SettingsPage::Harnesses, cx));
+                })
+            };
+            return desktop_ui::primitives::notice::Notice::new("evals-settings-notice", title)
+                .action(button)
+                .into_any_element();
+        }
+        // Built by the route observer before Evals first shows.
+        self.evals
+            .clone()
+            .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each child view and its subscription, in order"
+    )]
     pub(crate) fn new(
         settings_route: Entity<SettingsRoute>,
         library: Entity<LibrarySessionController>,
@@ -459,7 +502,10 @@ impl SettingsView {
             cx.new(|cx| SettingsSidebarView::new(settings_route.clone(), parent, surface_mode, cx));
         let requests = library.read(cx).requests().clone();
         let library_status = library_route.read(cx).status().clone();
+        let setup_stage = desktop_app::setup_stage::SetupStageModel::get(cx);
         let subscriptions = vec![
+            // Settings › Evals offers harnesses only once Setup delivers to one.
+            cx.observe(&setup_stage, |_, _, cx| cx.notify()),
             // The route forwards the updater's notifications, so observing it covers update
             // status.
             cx.observe(&settings_route, |view, route, cx| {
@@ -1501,11 +1547,7 @@ impl Render for SettingsView {
                 .child(settings_panel("Teach your agents").child(self.kitling_skill.clone()))
                 .child(Self::render_troubleshooting_settings(cx))
                 .into_any_element(),
-            // Built by the route observer before Evals first shows.
-            SettingsPage::Evals => self
-                .evals
-                .clone()
-                .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+            SettingsPage::Evals => self.render_evals_settings(cx),
             SettingsPage::Sources => self.sources.clone().into_any_element(),
             SettingsPage::Appearance => self.render_appearance_settings(cx).into_any_element(),
             SettingsPage::Account => self.account.clone().into_any_element(),
@@ -1682,6 +1724,74 @@ mod usage_history;
 mod tests {
     use super::{StatusTone, UpdateProblem, update_description};
 
+    #[gpui::test]
+    fn settings_evals_waits_for_a_harness_turned_on(cx: &mut gpui::TestAppContext) {
+        use crate::shell::navigation::SettingsPage;
+        use crate::test_harness::{click, drawn, settle, shell_window};
+        use domain::harness::HarnessId;
+        let (shell, cx) = shell_window(cx);
+        for ((confirmed, turned_on), button) in [
+            ((false, vec![]), Some("Finish setup")),
+            ((true, vec![]), Some("Choose harnesses")),
+            ((true, vec![HarnessId::ClaudeCode]), None),
+        ] {
+            cx.update(|_, cx| {
+                drop(desktop_app::preference_writer::change_setup(
+                    desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+                        confirmed,
+                        enabled_mask: engine::harness_catalog::harnesses_to_mask(
+                            turned_on.iter().copied(),
+                        ),
+                        offered_mask: 0,
+                    },
+                    cx,
+                ));
+            });
+            shell.update_in(cx, |shell, window, cx| {
+                shell.open_settings_page(SettingsPage::Evals, window, cx);
+            });
+            settle(cx);
+            let shown = cx.update(|window, cx| {
+                _ = window.draw(cx);
+                let label = |id: &str| {
+                    gpui_base::test_support::find(
+                        window,
+                        &[],
+                        &gpui::ElementId::from(id.to_owned()),
+                    )
+                    .and_then(|node| node.label().map(str::to_owned))
+                };
+                label("evals-settings-notice").zip(label("evals-settings-setup"))
+            });
+            assert_eq!(
+                shown,
+                button.map(|button| ("No AI harnesses chosen yet".to_owned(), button.to_owned())),
+                "confirmed {confirmed}, turned on {turned_on:?}"
+            );
+        }
+        // While none is chosen, Choose harnesses opens Settings › Harnesses.
+        cx.update(|_, cx| {
+            drop(desktop_app::preference_writer::change_setup(
+                desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+                    confirmed: true,
+                    enabled_mask: 0,
+                    offered_mask: 0,
+                },
+                cx,
+            ));
+        });
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_settings_page(SettingsPage::Evals, window, cx);
+        });
+        settle(cx);
+        assert!(drawn("evals-settings-setup", cx));
+        click("evals-settings-setup", cx);
+        assert_eq!(
+            shell.read_with(cx, |shell, cx| shell.settings_route.read(cx).page()),
+            SettingsPage::Harnesses
+        );
+    }
+
     #[test]
     fn a_feed_not_published_yet_is_calm_and_real_failures_are_errors() {
         const FEED: &str = "https://api.github.com/repos/kitlinglabs/kitling/releases/latest";
@@ -1710,8 +1820,8 @@ mod tests {
         );
     }
 
-    /// Each failure reads as its phase and cause, never as the raw updater error. The inputs are
-    /// `gpui_updater_core::Error`'s `Display` text, which is all the status carries.
+    /// The inputs are `gpui_updater_core::Error`'s `Display` text, which is all the status
+    /// carries.
     #[test]
     fn update_errors_name_their_phase_and_cause() {
         const FEED: &str = "https://api.github.com/repos/kitlinglabs/kitling/releases/latest";

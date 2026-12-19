@@ -80,7 +80,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Reads the verified files of one revision so it can be diffed against the head.
     #[must_use]
     pub fn request_revision_files(
         &self,
@@ -294,9 +293,8 @@ impl LibrarySubscription {
         }
     }
 
-    /// Clones the subscription's mailbox receiver. The window session and the menu-bar host are
-    /// the only callers, so receiver ownership and task cancellation stay together at the UI
-    /// boundary.
+    /// The window session and the menu-bar host are the only callers, so receiver ownership and
+    /// task cancellation stay together at the UI boundary.
     #[must_use]
     pub fn mailbox(&self) -> SubscriberMailboxReceiver {
         self.mailbox.clone()

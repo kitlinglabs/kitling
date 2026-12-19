@@ -1,7 +1,4 @@
-//! A global instruction file taken by content Kitling did not write for an Instruction (Rule 3
-//!): nothing is written automatically, the Resource detail
-//! names the Target, Keep excludes it, and Replace writes it while the old content stays
-//! recoverable.
+//! A global instruction file taken by content Kitling did not write for an Instruction.
 
 use super::*;
 use domain::revision::RevisionOrigin;
@@ -208,10 +205,10 @@ fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(),
         .iter()
         .find(|resource| resource.id != taken.conventions.id)
         .ok_or("the adopted notes are missing")?;
-    // The Library keeps the user's file as the adopted Resource.
     assert_eq!(
         load_resource_files(taken.library.path(), notes)?.files()[0].content,
-        USER_NOTES.as_bytes()
+        USER_NOTES.as_bytes(),
+        "the Library keeps the user's file as the adopted Resource"
     );
     Ok(())
 }
@@ -302,8 +299,6 @@ fn replace_backs_up_an_unadopted_file_as_a_saved_copy_and_replaces_it() -> Resul
     Ok(())
 }
 
-/// An unreadable taken instruction file (not UTF-8, so it cannot be saved into Version history)
-/// is still refused without overwriting it.
 #[test]
 fn replace_refuses_an_unreadable_file_without_overwriting() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(false)?;
@@ -345,7 +340,6 @@ fn a_file_changed_after_its_backup_is_never_replaced() -> Result<(), Box<dyn Err
             resource_id: taken.conventions.id.clone(),
             target_id: taken.claude.id.to_string(),
         });
-    // The file changed after the backup, so the install refuses with `TargetChanged`.
     assert_backend_refused(&raced, |error| target_changed(error, ".claude/CLAUDE.md"));
     assert_eq!(
         fs::read_to_string(taken.claude_md())?,
@@ -377,12 +371,12 @@ fn a_replace_interrupted_after_its_backup_retries_with_one_saved_copy() -> Resul
         USER_NOTES,
         "file untouched on interrupted install"
     );
-    // Replace plan itself now accepts this Instruction's own recoverable revision.
     assert!(
         taken
             .backend
             .replace_instruction_plan(&taken.conventions.id, taken.claude.id.as_str())
-            .is_ok()
+            .is_ok(),
+        "the Replace plan accepts this Instruction's own recoverable revision"
     );
     taken
         .coordinator
@@ -405,9 +399,6 @@ fn a_replace_interrupted_after_its_backup_retries_with_one_saved_copy() -> Resul
     Ok(())
 }
 
-/// Another Instruction's delivered copy is taken too. Replace writes over it (its content is
-/// that Instruction's own, kept in the Library) and stops that Instruction delivering there, so
-/// the two never write the file in turn.
 #[test]
 fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Result<(), Box<dyn Error>>
 {
@@ -542,10 +533,10 @@ fn replace_links_to_the_delivered_codex_copy() -> Result<(), Box<dyn Error>> {
         .iter()
         .find(|resource| resource.id != taken.conventions.id)
         .ok_or("the adopted notes are missing")?;
-    // The Library keeps the user's file as the adopted Resource.
     assert_eq!(
         load_resource_files(taken.library.path(), notes)?.files()[0].content,
-        USER_NOTES.as_bytes()
+        USER_NOTES.as_bytes(),
+        "the Library keeps the user's file as the adopted Resource"
     );
     Ok(())
 }
@@ -575,8 +566,7 @@ impl Taken {
     }
 }
 
-/// Codex reads a non-empty `AGENTS.override.md` instead of `AGENTS.md`, so the Instruction
-/// delivered there names the Codex Target; the detail read writes nothing in `~/.codex`
+/// Codex reads a non-empty `AGENTS.override.md` instead of `AGENTS.md`.
 #[test]
 fn a_non_empty_codex_override_is_named_in_the_detail() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(false)?;
@@ -640,8 +630,7 @@ enum ReplaceCrash {
     BeforeQuarantineDeleted,
 }
 
-/// Leaves the Library as a process that died mid-Replace would: the `Install` ledger row is
-/// open with the linked Replace plan, and the native files are as `crash` says.
+/// Leaves the Library as a process that died mid-Replace would.
 fn interrupt_replace(
     taken: &Taken,
     crash: ReplaceCrash,
@@ -685,9 +674,6 @@ fn reopen_and_refresh(taken: &Taken) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A Replace that died after moving the user's `CLAUDE.md` aside is finished by recovery, as an
-/// interrupted linked install is: the link is made, and the moved file (exactly the reviewed
-/// bytes, which the Library keeps) is removed. `CLAUDE.md` is never left missing.
 #[test]
 fn recovery_finishes_an_interrupted_linked_replace() -> Result<(), Box<dyn Error>> {
     for crash in [
@@ -726,7 +712,6 @@ fn recovery_finishes_an_interrupted_linked_replace() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// A quarantined file whose bytes are no longer the reviewed ones is never deleted.
 #[test]
 fn recovery_keeps_a_quarantined_file_that_changed() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
@@ -737,8 +722,6 @@ fn recovery_keeps_a_quarantined_file_that_changed() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Opens the Library again, finds the interrupted Replace, checks recovery cannot finish it (the
-/// Codex copy it links to changed), and resolves it as failed.
 fn resolve_blocked_replace_as_failed(taken: &Taken) -> Result<(), Box<dyn Error>> {
     fs::write(
         taken.home.path().join(".codex/AGENTS.md"),
@@ -766,8 +749,6 @@ fn resolve_blocked_replace_as_failed(taken: &Taken) -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// A Replace recovery cannot finish, resolved as failed, puts the user's `CLAUDE.md` back with
-/// its original bytes.
 #[test]
 fn a_failed_interrupted_replace_restores_the_moved_file() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
@@ -787,7 +768,6 @@ fn a_failed_interrupted_replace_restores_the_moved_file() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Restoring never overwrites: with something at `CLAUDE.md` again, the moved file stays.
 #[test]
 fn a_failed_interrupted_replace_never_overwrites_the_alias() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;

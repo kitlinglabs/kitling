@@ -1,7 +1,4 @@
-//! The head of a tag's page: the tag, how many
-//! Resources carry it and what they cost at the start of every session, Turn off (or on) for its
-//! Skills, Agents and Commands, and More with Rename tag and Remove tag. Built like a Project's
-//! page head; the list under it is the Library filtered by the tag.
+//! The head of a tag's page; the list under it is the Library filtered by the tag.
 
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::page_header::PageHeader;

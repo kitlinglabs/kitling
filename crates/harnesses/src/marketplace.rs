@@ -1,16 +1,15 @@
-//! Marketplace catalogs and plugin layouts (sources plan, Phase 7), read from fetched files.
+//! Marketplace catalogs and plugin layouts, read from fetched files.
 //!
 //! A Claude Code marketplace is `.claude-plugin/marketplace.json`; Codex reads
 //! `.agents/plugins/marketplace.json` (and the Claude Code location). Each catalog entry names a
 //! plugin and where its files are: a folder of the marketplace repository, or another git
 //! repository ([`catalog`]). A plugin is a folder with `skills/`, `agents/`, and `commands/`
 //! (Kitling imports these as members) and hooks, MCP and LSP servers, settings, and executables
-//! (listed as **Not imported**) ([`plugin`]). Formats are recorded in
-//! `harness-compatibility.md`.
+//! (listed as **Not imported**) ([`plugin`]).
 //!
 //! Everything here is untrusted input: a catalog is refused over [`MAX_CATALOG_BYTES`] before it
 //! is parsed, every name and description is display text that goes through
-//! [`domain::trust::remote_text`], and every location goes through the Phase 4 source rules
+//! [`domain::trust::remote_text`], and every location goes through the source rules
 //! (`ProposedSource`). Only git-hosted plugins are fetched: package-manager, archive, and
 //! command sources are Not imported. Nothing here reads a disk or a network.
 

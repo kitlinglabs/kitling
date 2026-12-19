@@ -1,6 +1,4 @@
-//! Moving through the Resource collection and selecting in it: the arrow keys, Home and End,
-//! the grid's four directions, and selecting several with ⌘, Shift, Space, a row's checkbox,
-//! or ⌘A.
+//! Moving through the Resource collection with the keyboard, and selecting several in it.
 
 use super::{ResourceCollectionEvent, ResourceCollectionView};
 use crate::actions::{

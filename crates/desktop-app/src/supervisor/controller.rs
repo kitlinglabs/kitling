@@ -1,8 +1,5 @@
-//! GPUI lane drivers for a registration's `LibraryRuntime`.
+//! GPUI lane drivers for a registration's `LibraryRuntime`, one task per execution class.
 //!
-//! One controller task runs per execution class. For every scheduled job the task admits the
-//! job's query read, executes the job on the background executor through the runtime, settles the
-//! query admission, records source-check telemetry, and publishes the outcome into the registry.
 //! Execution itself, and the scheduler follow-ups each outcome implies, belong to the runtime.
 
 use super::{SupervisorHandle, registry::LibraryRegistry};
@@ -164,10 +161,8 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
 }
 
 impl ControllerLane {
-    /// Starts reading the sources again once a publication made the ones the store holds
-    /// stale, instead of waiting for a window to ask: every window shows them current sooner,
-    /// and a change waiting for them settles. A read that failed is not stale, so it is never
-    /// tried again here; nor is one still running, whose completion reads them again.
+    /// Rather than waiting for a window to ask, so a change waiting for the sources settles. A
+    /// failed read is never tried again here.
     fn read_stale_sources(&self, cx: &AsyncApp) {
         let Some(state) = self.state.upgrade() else {
             return;
@@ -204,13 +199,8 @@ impl ControllerLane {
         });
     }
 
-    /// Answers a version list or files read, a Library refresh, or a window's change to the
-    /// Library, that a verify scenario faults (`crate::verify_faults`) instead of running it:
-    /// the read's own reply carries the busy or failed error (a held one is kept unanswered),
-    /// the refresh publishes the error as its status, as a failed reconcile does (a held one
-    /// publishes nothing), and the change is refused as a write that failed is (a held one
-    /// stays submitted, so its expected result keeps showing). `None` when the fault answered;
-    /// otherwise the work, to run as usual.
+    /// Answers work a verify scenario faults the way a real failure would; `None` when the fault
+    /// answered, otherwise the work, to run as usual.
     #[cfg(any(test, feature = "test-support"))]
     fn fault_work(
         &self,

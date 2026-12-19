@@ -1,7 +1,7 @@
-//! Copy for a source's status (design spec S4a and S8a): an icon and a few words, never a
-//! sentence, with at most one action. A git source is named by owner/repository, never by a
-//! name it declares; a marketplace plugin by its plugin name ("From plugin release-tools" on its
-//! Resource page), with its marketplace in the list's muted line.
+//! Copy for a source's status: an icon and a few words, never a sentence, with one action.
+//!
+//! A git source is named by owner/repository, never by a name it declares; a marketplace plugin
+//! by its plugin name, with its marketplace in the list's muted line.
 
 use super::sources_state::{SourceActionFailure, SourceCondition, SourcesState};
 use crate::features::relative_time::{AgoStyle, ago};
@@ -471,8 +471,6 @@ mod tests {
         );
     }
 
-    /// A row's accessible name is the source's list name alone: the mark (✓, ⚑, ‖) is drawn
-    /// in its title but never read out, since the muted line already says the status.
     #[test]
     fn a_row_is_named_without_its_mark() {
         let source = |url: &str| {

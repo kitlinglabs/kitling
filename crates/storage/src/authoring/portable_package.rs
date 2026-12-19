@@ -1,10 +1,4 @@
-//! Portable package export, import, and staging.
-//!
-//! A package is a folder: `state.json`, each Resource's current bundle under
-//! `resources/<id>/canonical/`, and from version 6 each published revision's files under
-//! `revisions/<resource id>/<revision>/` and each followed Resource's baseline at its Pin under
-//! `baselines/<capsule>/`. Machine-local state is never written: Projects, Targets, receipts,
-//! approvals, Project trust, usage, eval runs, update checks, paths, and secrets stay behind.
+//! Portable package export, import, and staging. Machine-local state is never written.
 
 use super::bundle_transaction::{read_bundle, write_bundle_stage};
 use super::fs_support::{

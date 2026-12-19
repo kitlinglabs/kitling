@@ -1,5 +1,4 @@
-//! Harness plugins brought into the Library on their own (auto-adoption): from Claude Code's own
-//! records, clone, and cache, with the one-click defaults, recorded once per plugin.
+//! Harness plugins brought into the Library on their own (auto-adoption).
 
 use super::*;
 use engine::commands::{CommandResult, LibraryCommand};
@@ -37,13 +36,17 @@ struct AdoptionFixture {
 
 impl AdoptionFixture {
     fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with_configuration(HarnessConfiguration::new(true, [HarnessId::ClaudeCode]))
+    }
+
+    fn with_configuration(configuration: HarnessConfiguration) -> Result<Self, Box<dyn Error>> {
         let library = tempdir()?;
         let home = tempdir()?;
         fs::create_dir_all(home.path().join(".claude"))?;
         let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
             library.path(),
             installed_home_environment(home.path()),
-            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+            configuration,
         ));
         Ok(Self {
             library,
@@ -364,6 +367,26 @@ impl AdoptionFixture {
 }
 
 #[test]
+fn before_setup_is_confirmed_an_enabled_plugin_is_not_brought_in() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::with_configuration(HarnessConfiguration::new(false, []))?;
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+
+    let pass = fixture.adopt()?;
+
+    assert_eq!(
+        pass,
+        PluginAdoptionPass {
+            adopted: 0,
+            updated: 0,
+            remaining: false
+        }
+    );
+    assert!(fixture.sources()?.is_empty());
+    assert!(fixture.rows()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
     fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
@@ -503,8 +526,6 @@ fn a_user_copy_is_kept_and_the_same_bytes_are_linked() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// Removing the source a plugin was brought in as declines it: later runs never bring it back,
-/// and a second run over the same plugins does nothing.
 #[test]
 fn a_removed_source_declines_the_plugin_and_runs_repeat_nothing() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -517,7 +538,6 @@ fn a_removed_source_declines_the_plugin_and_runs_repeat_nothing() -> Result<(), 
     fixture
         .coordinator
         .mutate(LibraryMutation::RemoveUpstreamSource { source_id })?;
-    // Claude Code touches its records again: the next observation reads them anew.
     fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
 
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
@@ -601,8 +621,6 @@ fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dy
     };
     assert_eq!(digests(&after), digests(&before));
 
-    // Claude Code touches its records again with the plugin still there: the row it started
-    // with stays, and nothing is excluded anywhere.
     fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
     let [row] = fixture.rows()?.try_into().map_err(|_| "one row")?;
@@ -628,8 +646,6 @@ fn only_an_enabled_plugin_is_brought_in() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A run brings in a few plugins and says more wait, so a user write never waits behind the
-/// whole first pass; the next run brings in the rest.
 #[test]
 fn a_run_brings_in_a_few_plugins_at_a_time() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -726,8 +742,11 @@ fn a_harness_update_updates_unedited_members_and_waits_on_edited_ones() -> Resul
     let next = release_tools_with(NOTES_2, REVIEWER_2);
     fixture.install_at(COMMIT_2, &[("release-tools", &next, Some(true))])?;
 
-    // Update automatically off: the update waits for Update.
-    assert_eq!(fixture.adopt_with(false)?, PluginAdoptionPass::default());
+    assert_eq!(
+        fixture.adopt_with(false)?,
+        PluginAdoptionPass::default(),
+        "with Update automatically off, the update waits for Update"
+    );
     assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT);
 
     assert_eq!(
@@ -775,10 +794,15 @@ fn a_harness_update_updates_unedited_members_and_waits_on_edited_ones() -> Resul
         row.harness_commit,
         Some(domain::upstream::CommitId::parse(COMMIT_2)?)
     );
-    // A later run with nothing new updates nothing.
-    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
-    // The updated skill stays auto-approved at its new digest (no declines, nothing waiting).
-    assert!(fixture.store()?.file_declines(notes.as_str())?.is_empty());
+    assert_eq!(
+        fixture.adopt()?,
+        PluginAdoptionPass::default(),
+        "a later run with nothing new updates nothing"
+    );
+    assert!(
+        fixture.store()?.file_declines(notes.as_str())?.is_empty(),
+        "the updated skill stays approved at its new digest"
+    );
     fixture.assert_delivered_with_permissions(notes.as_str(), "allowed-tools: Bash")?;
     Ok(())
 }
@@ -921,9 +945,6 @@ fn remote_discover_installs_still_gate_unapproved_permissions() -> Result<(), Bo
     Ok(())
 }
 
-/// Once an update check moved the source to another commit, Claude Code's own copy never takes
-/// it back: an update Claude Code installs waits until Claude Code has the source's commit,
-/// and from there its updates apply again.
 #[test]
 fn a_pin_a_check_moved_is_never_taken_back_by_the_harness() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -933,7 +954,6 @@ fn a_pin_a_check_moved_is_never_taken_back_by_the_harness() -> Result<(), Box<dy
     fixture.take_checked_update(COMMIT_3, &checked)?;
     assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_3);
 
-    // Claude Code installs another commit than the source's: nothing changes.
     let other = release_tools_with(NOTES, REVIEWER_2);
     fixture.install_at(COMMIT_2, &[("release-tools", &other, Some(true))])?;
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
@@ -944,7 +964,6 @@ fn a_pin_a_check_moved_is_never_taken_back_by_the_harness() -> Result<(), Box<dy
         Some(domain::upstream::CommitId::parse(COMMIT)?)
     );
 
-    // Claude Code catches up to the source's commit: the row follows it, nothing is updated.
     fixture.install_at(COMMIT_3, &[("release-tools", &checked, Some(true))])?;
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
     let [row] = fixture.rows()?.try_into().map_err(|_| "one row")?;
@@ -953,7 +972,6 @@ fn a_pin_a_check_moved_is_never_taken_back_by_the_harness() -> Result<(), Box<dy
         Some(domain::upstream::CommitId::parse(COMMIT_3)?)
     );
 
-    // From there, Claude Code's next update applies.
     let newest = release_tools_with(NOTES_2, REVIEWER_2);
     fixture.install_at(COMMIT_4, &[("release-tools", &newest, Some(true))])?;
     assert_eq!(fixture.adopt()?.updated, 1);
@@ -961,10 +979,6 @@ fn a_pin_a_check_moved_is_never_taken_back_by_the_harness() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Uninstalling a plugin from Claude Code keeps its Resources in the Library and excludes only
-/// Claude Code's user Target, so Kitling never starts writing its own copy there; other
-/// harnesses keep theirs. Records Claude Code can't read say nothing, and installing it again
-/// brings in no second copy.
 #[test]
 fn an_uninstalled_plugin_leaves_only_its_harness() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -976,7 +990,6 @@ fn an_uninstalled_plugin_leaves_only_its_harness() -> Result<(), Box<dyn Error>>
     assert!(!claude.is_empty());
     assert!(!fixture.user_targets(HarnessId::Cursor).is_empty());
 
-    // Claude Code's records can't be read: nothing is known about the plugin.
     AdoptionFixture::write(&fixture.claude("plugins/installed_plugins.json"), "{")?;
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
     assert!(fixture.rows()?[0].present);
@@ -998,7 +1011,6 @@ fn an_uninstalled_plugin_leaves_only_its_harness() -> Result<(), Box<dyn Error>>
         "the Resources stay in the Library"
     );
 
-    // Installed again: the same source, no second copy, and the exclusion stays.
     fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
     assert_eq!(fixture.sources()?.len(), 1);
@@ -1026,9 +1038,6 @@ fn a_plugin_turned_off_leaves_only_its_harness() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The report says how many plugins each harness's Library follows and which it can't follow:
-/// one from a marketplace that is not a git repository never, and a git one whose record holds
-/// no commit only when Harness checks are off; on, it waits for the next check instead.
 #[test]
 fn the_report_names_the_plugins_kitling_cannot_follow() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -1122,9 +1131,6 @@ fn the_report_names_the_plugins_kitling_cannot_follow() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Codex's bundled and runtime local marketplaces (`openai-bundled`, `openai-primary-runtime`)
-/// still count in the plugin inventory without appearing in the Settings › Harnesses report as
-/// unfollowable, whereas a user's own local marketplace does appear.
 #[test]
 fn codex_bundled_plugins_are_excluded_from_the_unfollowable_report() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -1196,13 +1202,12 @@ fn codex_bundled_plugins_are_excluded_from_the_unfollowable_report() -> Result<(
     Ok(())
 }
 
-/// A project-scoped plugin installed in Claude Code for a trusted Project is auto-adopted into
-/// that Project only: it never becomes global, never delivers to another Project, and delivers
-/// to the Project's other active harnesses while skipping Claude Code. When a second trusted
-/// Project enables the same plugin, its resources are assigned there too. Removing the plugin
-/// from the first Project excludes only that Project's Claude Code Target.
 #[test]
-#[allow(clippy::similar_names, clippy::too_many_lines)]
+#[expect(
+    clippy::similar_names,
+    clippy::too_many_lines,
+    reason = "one Library walks a plugin through two Projects (project_a, project_b)"
+)]
 fn project_scoped_plugin_auto_adopts_within_its_project_only() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -1331,7 +1336,6 @@ fn project_scoped_plugin_auto_adopts_within_its_project_only() -> Result<(), Box
         .collect();
     assert_eq!(member_ids.len(), 3);
 
-    // Assigned only to project_a, never project_b or untrusted, never global.
     let projects = fixture.store()?.projects()?;
     let proj_a = projects
         .iter()
@@ -1351,8 +1355,6 @@ fn project_scoped_plugin_auto_adopts_within_its_project_only() -> Result<(), Box
         assert!(!proj_u.includes_resource(id));
     }
 
-    // Now project_b installs and enables the same plugin: shares the existing source's members
-    // with project_b without creating a second source.
     AdoptionFixture::write(
         &fixture.claude("plugins/installed_plugins.json"),
         &json!({
@@ -1398,7 +1400,6 @@ fn project_scoped_plugin_auto_adopts_within_its_project_only() -> Result<(), Box
         assert!(proj_b.includes_resource(id));
     }
 
-    // Turn off the plugin in project_a: excludes ONLY project_a's Claude Code target.
     AdoptionFixture::write(
         &project_a_dir.path().join(".claude/settings.json"),
         &json!({ "enabledPlugins": { "release-tools@acme": false } }).to_string(),

@@ -1,5 +1,3 @@
-//! The Resource aggregate, its vocabulary, and source references.
-
 #[path = "resource/lifecycle.rs"]
 mod lifecycle;
 
@@ -185,8 +183,8 @@ impl ResourceFile {
 
 /// Whether git has a native source's files in its history.
 ///
-/// It says nothing about who the files
-/// belong to: a solo or dotfiles repository is committed and still the person's own.
+/// It says nothing about who the files belong to: a solo or dotfiles repository is committed
+/// and still the person's own.
 ///
 /// Kitling never writes a committed file on its own (sync, updates, delivery, repair). Only a
 /// version the person saved in Kitling may be written there, which leaves a change in git for

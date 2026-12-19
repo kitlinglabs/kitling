@@ -1,9 +1,7 @@
-//! What Setup's sources step asks of the Library session: read a repository or marketplace the
-//! way Add from Git does, install a repository in one click, and bring chosen plugins of a
-//! marketplace over through the plugin queue (each read, all asked about once, then each
-//! installed). Every install is the same one-click install the Library uses; Cancel in the one
-//! sheet installs none of them. No install here pushes a notification: how each ended goes back
-//! to the source's row, which says it in place, so nothing points away from Setup.
+//! What Setup's sources step asks of the Library session: reads, and one-click installs.
+//!
+//! No install here pushes a notification: how each ended goes back to the source's row, which
+//! says it in place, so nothing points away from Setup.
 
 use super::sources_controller::DiscoverFlow;
 use crate::routes::discover::install::harness_plugins_controller::PluginQueue;

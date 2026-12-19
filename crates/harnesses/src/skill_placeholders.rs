@@ -24,13 +24,11 @@ pub const MARK: &str = ".kitling-placeholder";
 /// Most placeholders listed from one folder.
 const MAX_PLACEHOLDERS: usize = 4_096;
 
-/// Why a placeholder was not written or removed.
 #[derive(Debug, thiserror::Error, Eq, PartialEq)]
 pub enum PlaceholderError {
     /// The harness takes no placeholders, or its folder is unknown.
     #[error("Kitling can't turn a skill off in {0}")]
     Unsupported(String),
-    /// The name is not a plain skill name.
     #[error("{0:?} is not a skill name Kitling writes")]
     NotPlain(String),
     /// A skill of that name that is not Kitling's placeholder is already there.

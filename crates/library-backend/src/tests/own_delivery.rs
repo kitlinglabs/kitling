@@ -1,11 +1,4 @@
-//! Kitling's own delivered copies are never adopted back, whichever Harness reads their folder;
-//! Resources adopted from them before leave on their own; and a person's link to files outside
-//! Kitling's folders is never followed when removing or replacing.
-//!
-//! Codex writes `~/.agents/skills`, which Cursor, Pi and `DeepSeek` also read; Cursor also reads
-//! Claude Code's plugin folder. Discovery used to hide a delivered copy only from the Harness
-//! that owned its receipt, so the others adopted it as a new Resource (`release-notes-2`), which
-//! was delivered again and found again.
+//! Kitling's own delivered copies are never adopted back, whichever Harness reads their folder.
 
 use super::upstream::{
     Fixture, NOTES, install, install_plugin, plugin_kind, plugin_preview, snapshot,
@@ -32,13 +25,12 @@ fn home_with_every_reader() -> Result<tempfile::TempDir, Box<dyn Error>> {
 
 fn fixture_in(home: tempfile::TempDir) -> Result<Fixture, Box<dyn Error>> {
     let library = tempdir()?;
-    // Resolved, as a harness's paths are, so a link's target compares with its plugin folder.
+    // Resolved like a harness's paths, so a link's target compares with its plugin folder.
     let environment = installed_home_environment(&home.path().canonicalize()?);
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
         library.path(),
         environment.clone(),
     ));
-    // No harness has a plugin here: delivery need not wait for the first check.
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
     })?;
@@ -227,8 +219,6 @@ fn a_resources_own_delivery_never_becomes_its_source() -> Result<(), Box<dyn Err
     assert_own_deliveries_stay_unadopted(&fixture, "agent-browser")
 }
 
-/// A copy holding exactly what Kitling delivered, where no receipt says it is, is the Resource
-/// it was delivered for: already in the Library, never added.
 #[test]
 fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;
@@ -276,10 +266,6 @@ fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// A copy Kitling wrote of a plugin's Skill with another invocation policy (its frontmatter keys
-/// and Codex's `agents/openai.yaml`), left in Kitling's plugin folder with no receipt (a new
-/// Library on a machine an earlier one delivered to), holds nothing of the user's own: it is
-/// that member, never a second Resource of the same name.
 #[test]
 fn a_receiptless_copy_of_a_member_differing_only_by_invocation_policy_is_not_adopted()
 -> Result<(), Box<dyn Error>> {
@@ -367,7 +353,6 @@ fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), 
         skill_input("Agent browser", "# Drive a browser\n"),
     )?;
     let delivered = home.join(".agents/skills/agent-browser");
-    // The echo, as the loop adopted it: Cursor's view of the Codex copy, under a free name.
     let echo = authoring.adopt_native_resource(
         fixture.library.path(),
         storage::authoring::AdoptedResourceInput {
@@ -491,7 +476,6 @@ fn deleting_through_a_link_outside_kitlings_folders_removes_only_the_link()
     Ok(())
 }
 
-/// Replace never removes the person's link: the review offers Keep yours only.
 #[test]
 fn a_resource_with_a_linked_copy_cannot_be_replaced() -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;
@@ -544,9 +528,6 @@ fn install_plugin_members(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(
     Ok(())
 }
 
-/// Fix 1: A receiptless copy of an upstream Command delivered as a Skill inside Kitling's Claude
-/// Code plugin folder must never be adopted back as a duplicate Skill, and must leave the
-/// upstream Command's sources empty.
 #[test]
 fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
 -> Result<(), Box<dyn Error>> {
@@ -556,8 +537,6 @@ fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
     let command = resource_named(&fixture, "test-cards")?;
     assert_eq!(command.kind, ResourceKind::Command);
 
-    // Render via a throwaway delivery, then place the exact delivered SKILL.md into Kitling's
-    // plugin folder without any receipt in this Library.
     let scratch = fixture_in(home_with_every_reader()?)?;
     install_plugin_members(&scratch, &[("commands/test-cards.md", command_doc)])?;
     let scratch_command = resource_named(&scratch, "test-cards")?;
@@ -610,9 +589,6 @@ fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
     Ok(())
 }
 
-/// Fix 2: A receiptless Codex Agent TOML (which renders `name = "{slug_snake}"` with underscores)
-/// matching an existing upstream hyphenated Agent is not adopted as an underscored duplicate.
-/// A user-edited TOML whose bytes differ IS still adopted.
 #[test]
 fn a_receiptless_rendered_codex_agent_is_not_adopted_as_an_underscored_duplicate()
 -> Result<(), Box<dyn Error>> {
@@ -659,7 +635,6 @@ fn a_receiptless_rendered_codex_agent_is_not_adopted_as_an_underscored_duplicate
     );
     assert!(all[0].sources.is_empty());
 
-    // Once the user edits the TOML copy, it no longer matches Kitling's render and IS adopted.
     fs::write(
         &target,
         codex_toml.replace(
@@ -692,7 +667,6 @@ fn seed_plugin_command_echo(
         .join(".claude/skills/kitling/skills/revise-claude-md");
     let skill_bytes = fs::read(plugin_copy.join("SKILL.md"))?;
 
-    // Seed the pre-fix echo Skill adopted from `~/.claude/skills/kitling/skills/revise-claude-md`.
     let echo = ResourceAuthoring::default().adopt_native_resource(
         fixture.library.path(),
         storage::authoring::AdoptedResourceInput {
@@ -741,16 +715,12 @@ fn seed_plugin_command_echo(
             return Err("expected turned off outcome".into());
         };
         assert!(refused.is_empty(), "{refused:?}");
-        // Simulate the orphaned file left behind (or re-delivered by the live Skill echo).
         fs::create_dir_all(&plugin_copy)?;
         fs::write(plugin_copy.join("SKILL.md"), &skill_bytes)?;
     }
     Ok((command, plugin_copy, codex_copy))
 }
 
-/// Fix 3a: When the original Command is Off (no active receipt), `remove_delivery_echoes` still
-/// removes the pre-existing Skill echo in `~/.claude/skills/kitling/skills/` AND cleans up both
-/// its orphaned plugin copy and its own delivered copies.
 #[test]
 fn a_plugin_command_echo_leaves_when_the_command_is_off_and_clears_its_orphaned_copy()
 -> Result<(), Box<dyn Error>> {
@@ -778,9 +748,6 @@ fn a_plugin_command_echo_leaves_when_the_command_is_off_and_clears_its_orphaned_
     Ok(())
 }
 
-/// Fix 3b: When the original Command is still On (owns the receipt in Kitling's plugin folder),
-/// `remove_delivery_echoes` removes the Skill echo and its other deliveries while keeping the
-/// Command's plugin file intact.
 #[test]
 fn a_plugin_command_echo_keeps_the_plugin_copy_while_the_command_is_on()
 -> Result<(), Box<dyn Error>> {
@@ -810,8 +777,6 @@ fn a_plugin_command_echo_keeps_the_plugin_copy_while_the_command_is_on()
     Ok(())
 }
 
-/// Fix 3c: If the user edited the echo's file on disk, automatic echo cleanup refuses to delete
-/// it so user work is never lost.
 #[test]
 fn an_edited_plugin_command_echo_is_not_deleted_automatically() -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;

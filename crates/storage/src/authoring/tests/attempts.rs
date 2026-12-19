@@ -83,7 +83,6 @@ fn an_attempt_is_a_revision_on_the_head_that_leaves_the_head_and_bundle_alone() 
     assert_eq!(current.entrypoint_content, "# Review\n");
     let canonical = crate::load_resource_files(root.path(), &current)?;
     assert_eq!(canonical.files()[0].content, b"# Review\n");
-    // History is the published versions unless the attempts are asked for.
     let history = store.resource_revisions(&created.id, 10)?;
     assert_eq!(
         history
@@ -183,7 +182,6 @@ fn publishing_fast_forwards_the_head_and_reads_as_the_agents_change() -> TestRes
     );
     assert_eq!(history[1].revision_id(), &head);
     assert_eq!(count_unpublished(&store)?, 0);
-    // The head's origin, read on its own, is what history shows for it.
     assert_eq!(
         store.revision_origin(attempt.revision_id())?,
         Some(RevisionOrigin::ChangedByAgent {
@@ -195,7 +193,6 @@ fn publishing_fast_forwards_the_head_and_reads_as_the_agents_change() -> TestRes
         Some(RevisionOrigin::EditedInKitling)
     );
 
-    // Publishing it again (a retried call) changes nothing.
     let again = service.publish_attempt(
         root.path(),
         &resource_id(&created)?,
@@ -230,7 +227,6 @@ fn publishing_after_the_head_moved_is_a_conflict_and_changes_nothing() -> TestRe
     )?;
     let head = head_revision_id(root.path(), &created.id)?;
 
-    // Even with the current etag, the attempt is not on the current head.
     let result = service.publish_attempt(
         root.path(),
         &resource_id(&created)?,
@@ -241,7 +237,6 @@ fn publishing_after_the_head_moved_is_a_conflict_and_changes_nothing() -> TestRe
         matches!(result, Err(AuthoringError::Conflict(_))),
         "{result:?}"
     );
-    // A stale etag is a conflict too.
     let stale = service.publish_attempt(
         root.path(),
         &resource_id(&created)?,

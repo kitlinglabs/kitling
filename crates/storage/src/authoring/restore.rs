@@ -24,13 +24,8 @@ where
     I: IdGenerator,
     C: Clock,
 {
-    /// Restores the content of `revision_id` as a new head revision of `resource_id`.
-    ///
-    /// History only moves forward: the restored content is appended through the ordinary
-    /// canonical commit as a new revision whose parent is the current head, with a
-    /// [`RevisionOrigin::Restored`] origin. Installs and receipts therefore see
-    /// the restore exactly like an editor save. A Resource that follows a source has its
-    /// updates paused in the same transaction.
+    /// History only moves forward: the content is appended as a new revision on the current
+    /// head, so installs and receipts see the restore exactly like an editor save.
     pub fn restore_revision(
         &self,
         data_root: &Path,
@@ -138,10 +133,7 @@ where
 
 type RestorableRevision = (ResourceRevision, Vec<(ResourceFile, Vec<u8>)>);
 
-/// Checks every restore precondition and reads the revision's verified bytes.
-///
-/// The caller holds the library write lock, so the checked head cannot move before the commit,
-/// which re-checks it inside the publication transaction anyway.
+/// The caller holds the library write lock, so the checked head cannot move before the commit.
 fn restorable_revision(
     store: &LibraryStore,
     resource_id: &ResourceId,

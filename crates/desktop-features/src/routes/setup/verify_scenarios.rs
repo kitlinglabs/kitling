@@ -5,7 +5,9 @@ use crate::features::harness_install::install_link_label;
 use crate::features::library_file::EXPORT_HINT;
 use crate::routes::settings::harness_presenters::SKILLS_ONLY;
 use crate::routes::setup::setup_sources::FIELD_LABEL;
-use crate::routes::setup::setup_view::{CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NONE_FOUND_HEADING};
+use crate::routes::setup::setup_view::{
+    CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NONE_FOUND_HEADING, SKIP_FOR_NOW,
+};
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use domain::harness::HarnessId;
 use gpui_verify::query::{Query, RoleName};
@@ -14,7 +16,7 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     // No harness installed: explains how to install built-ins and offers Library import.
     let mut first_run = Scenario::new(ScenarioRoute::Setup, "first-run", Seed::fixture())?
-        .expect(Expectation::Present(Query::button("Set up later")))
+        .expect(Expectation::Present(Query::button(SKIP_FOR_NOW)))
         .expect(Expectation::Absent(Query::button("Back")))
         .expect(Expectation::Absent(Query::button("Cancel")))
         .expect(Expectation::Present(Query::heading(NONE_FOUND_HEADING)))
@@ -48,7 +50,19 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         ))
         .expect(Expectation::Present(Query::name(CHOICES_SAVED)))
         .expect(Expectation::Present(Query::button("Back")))
-        .expect(Expectation::Absent(Query::button("Set up later")));
+        .expect(Expectation::Absent(Query::button(SKIP_FOR_NOW)));
 
-    Ok(vec![first_run, sources])
+    // Quit on Sources: Setup reopens there, the choice already saved.
+    let resume_sources = Scenario::new(
+        ScenarioRoute::Setup,
+        "resume-sources",
+        Seed::SetupLeftOnSources,
+    )?
+    .expect(Expectation::Present(
+        Query::id("setup-heading").named("Where do you get your plugins?"),
+    ))
+    .expect(Expectation::Present(Query::name(CHOICES_SAVED)))
+    .expect(Expectation::Absent(Query::button(SKIP_FOR_NOW)));
+
+    Ok(vec![first_run, sources, resume_sources])
 }

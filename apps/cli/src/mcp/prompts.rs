@@ -1,7 +1,6 @@
-//! Kitling's own MCP prompts: `save-context` and `save-prompt`.
-//!
-//! Each returns instructions for the agent in the session rather than Library text: what to
-//! write, how short to keep it, and which tool saves it under the user's agent write policy.
+//! Each of `save-context` and `save-prompt` returns instructions for the agent in the session
+//! rather than Library text: what to write, how short to keep it, and which tool saves it under
+//! the user's agent write policy.
 
 use runtime::preferences::AgentWritePolicy;
 use serde_json::{Value, json};

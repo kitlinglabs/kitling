@@ -281,16 +281,15 @@ pub fn first_failures<'a>(
 /// Builds the overview from storage's newest results.
 ///
 /// Also from each skill's loaded head (`loaded`, by skill; an untested skill's gives its Quality
-/// checks) and baseline (`versions`, by Revision; any other version may be left out), the
-/// baselines the person chose, and what a next run runs on (`context`). The Library's
-/// [`RecentLoads`] are the caller's to add.
+/// checks) and baseline (`versions`, by Revision; any other version may be left out), and
+/// what a next run runs on (`context`). The baseline is always the version before the head.
+/// The Library's [`RecentLoads`] are the caller's to add.
 #[must_use]
 pub fn build_overview(
     skills: &[EvalSkill],
     results: &LatestEvalResults,
     loaded: &BTreeMap<ResourceId, LoadedSkill>,
     versions: &BTreeMap<RevisionId, LoadedSkill>,
-    baselines: &BTreeMap<ResourceId, RevisionId>,
     context: &RunContext,
 ) -> EvalOverview {
     let mut latest: BTreeMap<&ResourceId, LatestArms<'_>> = BTreeMap::new();
@@ -316,7 +315,6 @@ pub fn build_overview(
                 arms,
                 loaded.get(&skill.resource_id),
                 versions,
-                baselines.get(&skill.resource_id),
                 context,
             );
             if let Some(newest) = card
@@ -751,38 +749,28 @@ fn head_runs(
     read
 }
 
-fn baseline_version(
-    skill: &EvalSkill,
-    versions: &[(RevisionId, u32)],
-    chosen: Option<&RevisionId>,
-) -> Option<(RevisionId, u32)> {
-    chosen
-        .and_then(|chosen| {
-            versions
-                .iter()
-                .skip(1)
-                .find(|(id, _)| id == chosen)
-                .cloned()
-        })
-        .or_else(|| {
-            skill
-                .previous()
-                .map(|version| (version.revision_id.clone(), version.number))
-        })
-}
-
 fn history(
     skill: &EvalSkill,
     latest: &LatestArms<'_>,
     delivered: &dyn Fn(&RevisionId) -> Option<DeliveredDigest>,
     head: Option<(u32, u32)>,
 ) -> Vec<(u32, u32)> {
-    let mut history: Vec<(u32, u32)> = skill
-        .versions
-        .iter()
+    // Newest first: a version delivering exactly what the version just newer than it delivers
+    // is the same skill to agents, so only the newer one counts.
+    let mut newer: Option<DeliveredDigest> = None;
+    let mut distinct = Vec::with_capacity(skill.versions.len());
+    for version in &skill.versions {
+        let digest = delivered(&version.revision_id);
+        if digest.is_none() || digest != newer {
+            distinct.push((version, digest.clone()));
+        }
+        newer = digest;
+    }
+    let mut history: Vec<(u32, u32)> = distinct
+        .into_iter()
         .rev()
-        .filter_map(|version| {
-            let recorded = latest.content(delivered(&version.revision_id).as_ref())?;
+        .filter_map(|(version, digest)| {
+            let recorded = latest.content(digest.as_ref())?;
             let measures = trial_measures(
                 recorded
                     .values()
@@ -845,7 +833,6 @@ fn card(
     arms: &[&LatestEvalArm],
     loaded: Option<&LoadedSkill>,
     loaded_versions: &BTreeMap<RevisionId, LoadedSkill>,
-    chosen_baseline: Option<&RevisionId>,
     context: &RunContext,
 ) -> EvalSkillCard {
     let head = skill
@@ -856,7 +843,9 @@ fn card(
         .iter()
         .map(|version| (version.revision_id.clone(), version.number))
         .collect();
-    let previous = baseline_version(skill, &versions, chosen_baseline);
+    let previous = skill
+        .previous()
+        .map(|version| (version.revision_id.clone(), version.number));
     let (loaded, suite_error) = match loaded {
         Some(Ok(loaded)) => (Some(loaded), loaded.suite_error.clone()),
         Some(Err(error)) => (None, Some(error.clone())),
@@ -899,20 +888,17 @@ fn card(
     });
     let no_pins = ModelPins::default();
     let run_on = context.run_on(suite.map_or(&no_pins, EvalSuite::pins));
-    // A baseline that delivers what the head does has nothing to compare.
-    let compared = previous_delivered
+    let baseline_delivering_other_files = previous_delivered
         .as_ref()
         .filter(|previous| Some(*previous) != delivered.as_ref());
     let read = head_runs(
         latest,
         delivered.as_ref(),
-        compared,
+        baseline_delivering_other_files,
         digests.as_ref(),
         suite,
         &run_on,
     );
-    // Each case's measure by the kind its trials were recorded as, the suite's own where it
-    // has the case.
     let mut measures = trial_measures(arms.iter().flat_map(|latest| latest.arm.trials.iter()));
     if let Some(suite) = suite {
         measures.extend(case_measures(suite.cases()));
@@ -1248,7 +1234,6 @@ mod tests {
             },
             &BTreeMap::new(),
             &BTreeMap::new(),
-            &BTreeMap::new(),
             &crate::eval_reuse::RunContext::default(),
         )
         .skills
@@ -1279,8 +1264,7 @@ mod tests {
         let alone = run(&resource, 3, vec![arm(&attempt, &six(8, true))]);
         assert_eq!(run_verdict(&alone, &attempt), None);
         assert_eq!(run_verdict(&better, &revision('c')), None);
-        // One case alone can't decide a measure.
-        let one = run(
+        let one_case = run(
             &resource,
             4,
             vec![
@@ -1288,7 +1272,11 @@ mod tests {
                 arm(&attempt, &[("asks", true); 8]),
             ],
         );
-        assert_eq!(run_verdict(&one, &attempt), Some(ChangeVerdict::TooClose));
+        assert_eq!(
+            run_verdict(&one_case, &attempt),
+            Some(ChangeVerdict::TooClose),
+            "one case alone can't decide a measure"
+        );
     }
 
     #[test]
@@ -1309,8 +1297,11 @@ mod tests {
                 .map(|compared| (compared.verdict, &compared.baseline)),
             Some((ChangeVerdict::Better, &published))
         );
-        // 47 of 48 task trials (98) against none.
-        assert_eq!(compared.and_then(|compared| compared.scores), Some((0, 98)));
+        let forty_seven_of_48_task_trials = 98;
+        assert_eq!(
+            compared.and_then(|compared| compared.scores),
+            Some((0, forty_seven_of_48_task_trials))
+        );
         let alone = run(&resource, 3, vec![arm(&attempt, &six(8, true))]);
         assert_eq!(run_comparison(&alone, &attempt), None);
     }
@@ -1399,29 +1390,21 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_baseline_replaces_the_version_before() {
-        let versions = [revision('c'), revision('b'), revision('a')];
-        let skill = skill("haiku", &versions);
-        let default = build_overview(
-            std::slice::from_ref(&skill),
-            &LatestEvalResults::default(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &crate::eval_reuse::RunContext::default(),
-        );
-        assert_eq!(default.skills[0].previous, Some((versions[1].clone(), 2)));
-        let chosen = BTreeMap::from([(skill.resource_id.clone(), versions[2].clone())]);
-        let overview = build_overview(
-            &[skill],
-            &LatestEvalResults::default(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &chosen,
-            &crate::eval_reuse::RunContext::default(),
-        );
-        assert_eq!(overview.skills[0].previous, Some((versions[2].clone(), 1)));
-        assert_eq!(overview.skills[0].versions.len(), 3);
+    fn a_version_delivering_the_same_skill_as_the_next_one_is_not_its_own_point() {
+        let (v1, v2, v3) = (revision('a'), revision('b'), revision('c'));
+        let skill = skill("haiku", &[v3.clone(), v2.clone(), v1.clone()]);
+        let mut v3_only_added_eval_files = arm(&v3, &six(3, false));
+        v3_only_added_eval_files.delivered_digest = delivered(&Arm::Revision(v2.clone()));
+        let runs = [
+            run(&skill.resource_id, 9, vec![v3_only_added_eval_files]),
+            run(
+                &skill.resource_id,
+                5,
+                vec![arm(&v2, &six(3, false)), arm(&v1, &six(3, true))],
+            ),
+        ];
+        let card = overview(&skill, &runs);
+        assert_eq!(card.history, [(1, 100), (3, 0)]);
     }
 
     #[test]
@@ -1441,8 +1424,11 @@ mod tests {
         for runs in [[newer.clone(), older.clone()], [older, newer]] {
             let card = overview(&skill, &runs);
             assert_eq!(card.ran_at_ms, Some(9));
-            // Every trial passed: 100, whatever Quality says (none was read).
-            assert_eq!(card.summary.score(), Some(100));
+            assert_eq!(
+                card.summary.score(),
+                Some(100),
+                "every trial passed: 100, whatever Quality says (none was read)"
+            );
             assert!(card.failures.is_empty());
             assert_eq!(card.head_regression_cases, [case_id("asks")]);
         }
@@ -1624,7 +1610,6 @@ mod tests {
             &LatestEvalResults::default(),
             &loaded,
             &BTreeMap::new(),
-            &BTreeMap::new(),
             &crate::eval_reuse::RunContext::default(),
         )
         .skills
@@ -1643,9 +1628,6 @@ mod tests {
         );
     }
 
-    /// An eval that can't be read in a skill from a source is not the person's to fix; the
-    /// same in their own skill needs them. Either way the head's
-    /// Quality and Security, read from the skill's files, still show.
     #[test]
     fn an_unreadable_eval_from_a_source_is_not_needs_you() {
         let head = revision('a');
@@ -1680,7 +1662,6 @@ mod tests {
                 &[skill],
                 &LatestEvalResults::default(),
                 &loaded,
-                &BTreeMap::new(),
                 &BTreeMap::new(),
                 &crate::eval_reuse::RunContext::default(),
             )
@@ -1732,7 +1713,6 @@ mod tests {
             &[read, untested("unread")],
             &LatestEvalResults::default(),
             &loaded,
-            &BTreeMap::new(),
             &BTreeMap::new(),
             &crate::eval_reuse::RunContext::default(),
         );

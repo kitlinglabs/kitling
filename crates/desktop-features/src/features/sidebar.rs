@@ -13,7 +13,7 @@ pub const PROMPTS_ICON_PATH: &str = "ui/message-square-text.svg";
 /// The Usage navigation icon, a Kitling-owned chart SVG; gpui-component's catalog has no chart.
 pub const USAGE_ICON_PATH: &str = "ui/chart-column.svg";
 pub const EVALS_ICON_PATH: &str = "ui/flask-conical.svg";
-/// A paused eval run's glyph (E7, E8): gpui-component's catalog has no pause.
+/// gpui-component's catalog has no pause glyph.
 pub const PAUSE_ICON_PATH: &str = "ui/pause.svg";
 pub const QUEUED_ICON_PATH: &str = "ui/clock.svg";
 

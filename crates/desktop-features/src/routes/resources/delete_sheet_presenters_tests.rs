@@ -251,8 +251,6 @@ fn blocked(mut artifact: DeletionArtifactPlan) -> DeletionArtifactPlan {
     artifact
 }
 
-/// A changed copy doesn't stop the delete: the sentence says it goes to the Trash, its row sits
-/// first saying so, and the button is Delete everywhere.
 #[test]
 fn a_changed_copy_goes_to_the_trash() {
     let members = [skill(
@@ -322,7 +320,6 @@ fn several_changed_copies_go_to_the_trash() {
     );
 }
 
-/// A changed copy beside a blocked one still can't go: Check again.
 #[test]
 fn a_changed_and_a_blocked_copy_still_block() {
     let members = [skill(
@@ -516,8 +513,6 @@ fn several_blocking_rows_each_say_why() {
     );
 }
 
-/// Each plugin is offered once, only when the harness's own command can uninstall it: a plain
-/// user-scope id in Claude Code or Codex.
 #[test]
 fn a_plugin_is_offered_for_uninstall_once_and_only_when_its_command_can_run() {
     let mut cursor = loaded_from(HarnessId::Cursor, "pstack");
@@ -563,9 +558,6 @@ fn switchable(plugin: &str, skill: &str, off: bool) -> PluginLoad {
     }
 }
 
-/// Codex turns the one skill off, so it is not left loading and its plugin is not offered for
-/// uninstall; Claude Code, which can't, still loads it. A name Codex can't be passed is left
-/// loading, and a skill Codex already turns off is neither.
 #[test]
 fn a_harness_that_turns_one_skill_off_stops_loading_it_and_needs_no_uninstall() {
     let members = [
@@ -656,7 +648,6 @@ fn a_failed_switch_says_what_the_harness_still_does() {
     );
 }
 
-/// Gemini CLI turns a skill off by its bare name.
 #[test]
 fn gemini_turns_an_extension_skill_off_by_its_bare_name() {
     let load = PluginLoad {
@@ -689,8 +680,6 @@ fn gemini_turns_an_extension_skill_off_by_its_bare_name() {
     );
 }
 
-/// Cursor loads Claude Code's plugins: its load is offered once, as Claude Code's uninstall,
-/// and the offer says Cursor stops loading it too.
 #[test]
 fn a_claude_code_plugin_cursor_loads_is_offered_once_as_claude_codes() {
     let in_cursor = PluginLoad {
@@ -726,8 +715,6 @@ fn a_claude_code_plugin_cursor_loads_is_offered_once_as_claude_codes() {
     );
 }
 
-/// Amp loads Claude Code's plugin skill from its cache: Kitling hides it there with a
-/// placeholder, so the sheet says Amp stops loading it, and offers no uninstall for Amp.
 #[test]
 fn amp_is_told_to_stop_loading_a_claude_code_plugin_skill() {
     let in_amp = PluginLoad {
@@ -760,8 +747,6 @@ fn amp_is_told_to_stop_loading_a_claude_code_plugin_skill() {
     );
 }
 
-/// A Cursor marketplace plugin may still give Cursor a skill of the name: said apart, never as
-/// "still loads", and never offered for uninstalling (only Cursor can).
 #[test]
 fn a_cursor_marketplace_plugin_is_said_to_maybe_load_it() {
     let maybe = PluginLoad {

@@ -1,19 +1,19 @@
 //! What the collection shows in place of its rows, or above them: the empty and no-results
-//! states, a failed load or refresh, the Off banner, and the harness line.
+//! states, a failed load or refresh, and the Off banner.
 
 use super::{CollectionEmitter, CreateIntent, ResourceCollectionEvent, ResourceCollectionView};
-use crate::features::harness_icons::icon as harness_icon;
+use crate::actions::ShowSetup;
 use crate::features::resource_components::{off_icon, resource_kind_icon};
 use crate::features::retry::{load_failed, refresh_failed};
-use crate::routes::library::harness_line::{
-    HarnessLine, NO_HARNESS_YET, SET_UP_HARNESSES, arrived_label,
+use crate::presenters::FINISH_SETUP;
+use crate::routes::library::library_presenters::{
+    SetupEmptyState, new_kind_label, setup_empty_state,
 };
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::library_status::RefreshFailureCopy;
 use desktop_app::library_status::LibraryDataErrorKind;
-use desktop_ui::primitives::button::{
-    ButtonRole, button as app_button, disclosure_button, icon_button, quiet_open_button,
-};
+use desktop_app::setup_stage::SetupStage;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
@@ -22,7 +22,7 @@ use domain::{harness::HarnessId, resource::ResourceKind};
 use gpui::{App, Context, IntoElement, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, h_flex,
+    ActiveTheme as _, IconName, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -161,60 +161,6 @@ impl ResourceCollectionView {
             .child(off_icon().size_3p5().flex_none())
             .child(div().min_w_0().child(OFF_BANNER))
             .into_any_element()
-    }
-
-    pub(super) fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let line = Self::notice_slot("library-harness-line", cx);
-        match &self.harness_line {
-            HarnessLine::Hidden => None,
-            HarnessLine::NoneActive => Some(
-                line.aria_label(NO_HARNESS_YET)
-                    .child(Icon::new(IconName::Info).size_4())
-                    .child(NO_HARNESS_YET)
-                    .child(
-                        // It leads to Settings' Harnesses page.
-                        quiet_open_button("library-set-up-harnesses", SET_UP_HARNESSES, cx)
-                            // Wrapped onto its own line, its words start at the gutter.
-                            .ml_neg_2()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(ResourceCollectionEvent::ManageHarnesses);
-                            })),
-                    )
-                    .into_any_element(),
-            ),
-            HarnessLine::Arrived(harnesses) => {
-                let label = arrived_label(harnesses);
-                let is_dark = cx.theme().mode.is_dark();
-                Some(
-                    line.aria_label(SharedString::from(label.clone()))
-                        .children(
-                            harnesses
-                                .first()
-                                .map(|harness| harness_icon(*harness, is_dark)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(cx.theme().foreground)
-                                .child(label),
-                        )
-                        .child(
-                            icon_button(
-                                "library-harness-line-dismiss",
-                                "Dismiss",
-                                IconName::Close,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.harness_line = HarnessLine::Hidden;
-                                cx.notify();
-                            })),
-                        )
-                        .into_any_element(),
-                )
-            }
-        }
     }
 
     fn render_add_resource_button(
@@ -393,6 +339,37 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
+    /// An empty page whose emptiness comes from where Setup is: Finish setup before it is
+    /// confirmed, and New … while no harness is chosen.
+    fn render_setup_empty_state(state: SetupEmptyState, cx: &Context<Self>) -> gpui::AnyElement {
+        let new_kind = |kind: ResourceKind, role| {
+            app_button("empty-add-resource", role)
+                .label(new_kind_label(kind))
+                .icon(IconName::Plus)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ResourceCollectionEvent::Create(CreateIntent::Resource(
+                        kind,
+                    )));
+                }))
+        };
+        let actions = match state {
+            SetupEmptyState::FinishSetup { new_kind: kind } => h_flex()
+                .gap_2()
+                .child(
+                    app_button("resource-finish-setup", ButtonRole::Primary)
+                        .label(FINISH_SETUP)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSetup), cx)),
+                )
+                .children(kind.map(|kind| new_kind(kind, ButtonRole::Neutral))),
+            SetupEmptyState::LibraryOnly { kind } => {
+                h_flex().gap_2().child(new_kind(kind, ButtonRole::Primary))
+            }
+        };
+        EmptyState::new("resource-empty-state", state.title(), state.description())
+            .action(actions)
+            .into_any_element()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_empty_state(
         page_kind: Option<ResourceKind>,
@@ -401,8 +378,13 @@ impl ResourceCollectionView {
         other_filters: bool,
         harness: Option<HarnessId>,
         criteria: &NoResultsCriteria,
+        stage: SetupStage,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        if let Some(state) = setup_empty_state(stage, page_kind, library_is_empty, on_project_page)
+        {
+            return Self::render_setup_empty_state(state, cx);
+        }
         let (description, clear_label) = criteria.copy();
         // A Project page with nothing of its own: its header already says everything in Resources
         // works there, so the empty state says only where its own files come from.

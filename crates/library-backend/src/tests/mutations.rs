@@ -203,8 +203,7 @@ fn project_mutation_publishes_bounded_catalogue_entry_and_refresh_tracks_availab
         Ok(read_model.projects[0].folder)
     };
 
-    // A folder Kitling may not list (as macOS privacy settings leave `~/Documents`) is there,
-    // not missing.
+    // A folder Kitling may not list (as macOS privacy leaves `~/Documents`) is there, not missing.
     #[cfg(unix)]
     {
         let permissions = lock_unreadable(project.path())?;
@@ -353,8 +352,6 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A detail read checks the canonical files on every open: damage after an earlier read of
-/// the same Resource still fails the next one.
 #[test]
 fn a_second_detail_read_still_finds_damage_to_the_canonical_files() -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;
@@ -436,9 +433,9 @@ fn a_tag_change_is_one_operation_and_makes_no_version() -> Result<(), Box<dyn Er
     };
     let operations_before = LibraryStore::open(root.path())?.operations(None)?.len();
 
-    // As typed: "Code Review" is the tag the second already carries.
+    let tag_the_second_already_carries_as_typed = "Code Review";
     let (changed, tags, untagged) = change(TagChange::Add {
-        tag: "Code Review".into(),
+        tag: tag_the_second_already_carries_as_typed.into(),
         resource_ids: vec![first.id.clone(), second.id.clone()],
     })?;
     assert_eq!(changed, std::slice::from_ref(&first.id));

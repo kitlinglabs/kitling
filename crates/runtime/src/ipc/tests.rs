@@ -63,9 +63,16 @@ fn a_too_long_support_path_falls_back_to_a_short_private_path() {
         "{name}"
     );
     assert!(fallback.as_os_str().len() < 104);
-    // Stable for one support directory, distinct for another.
-    assert_eq!(fallback, super::socket_path_for(&long, temp));
-    assert_ne!(fallback, super::socket_path_for(&long.join("other"), temp));
+    assert_eq!(
+        fallback,
+        super::socket_path_for(&long, temp),
+        "stable for one support directory"
+    );
+    assert_ne!(
+        fallback,
+        super::socket_path_for(&long.join("other"), temp),
+        "distinct for another support directory"
+    );
 }
 
 #[test]
@@ -159,8 +166,8 @@ fn a_stale_socket_is_replaced_but_a_live_one_is_not() -> TestResult {
         socket.parent().ok_or("run dir")?,
         std::fs::Permissions::from_mode(0o700),
     )?;
-    // A socket file nobody listens on, as a crashed host leaves behind.
-    drop(std::os::unix::net::UnixListener::bind(&socket)?);
+    let left_by_a_crashed_host = std::os::unix::net::UnixListener::bind(&socket)?;
+    drop(left_by_a_crashed_host);
     assert!(socket.exists());
 
     let server = IpcServer::start(ServerConfig::new(socket.clone()), Arc::new(Echo))?;
@@ -237,8 +244,10 @@ fn an_oversized_frame_is_refused_and_ends_the_session() -> TestResult {
     );
     let after: Option<Response> = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES)?;
     assert_eq!(after, None, "the host closes the session");
-    // Only that session ends.
-    assert!(IpcClient::connect(&socket, &Hello::new(None)).is_ok());
+    assert!(
+        IpcClient::connect(&socket, &Hello::new(None)).is_ok(),
+        "only that session ends"
+    );
     server.shutdown(Duration::from_secs(2));
     Ok(())
 }
@@ -423,8 +432,6 @@ fn shutdown_interrupts_and_joins_a_session_stuck_in_a_request() -> TestResult {
     Ok(())
 }
 
-/// A socket directory the host did not create is never re-permissioned: one others can reach is
-/// refused, one that is already private is used as is.
 #[test]
 fn an_existing_socket_directory_must_already_be_private() -> TestResult {
     let directory = tempfile::tempdir()?;

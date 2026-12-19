@@ -1,7 +1,4 @@
-//! The window's Library session as its own GPUI entity: the supervisor subscription and the
-//! mailbox task that drains it, opening and watching the Library, resource paging, debounced
-//! refresh, folder picking, project adding, Setup's source checks and automatic adoption, and the
-//! sync status copy derived from them.
+//! The window's Library session as its own GPUI entity.
 //!
 //! Views that render the session's state observe it; every state change here that a view
 //! renders notifies this entity. Entities that follow the subscription itself (the Prompts and
@@ -317,7 +314,15 @@ impl LibrarySessionController {
         let search = cx.new(|cx| InputState::new(window, cx));
         let library_route = cx.new(|cx| LibraryRoute::new(search, cx));
         let global_search_route = cx.new(|_| GlobalSearchRoute::default());
-        let setup_route = cx.new(|cx| SetupRoute::new(true, false, window, cx));
+        let setup_route = cx.new(|cx| {
+            SetupRoute::new(
+                true,
+                false,
+                crate::routes::setup::setup_route::SetupStep::Tools,
+                window,
+                cx,
+            )
+        });
         let shell_state = cx.new(|cx| {
             ShellState::new(
                 desktop_app::navigation::Route::Skills,
@@ -357,7 +362,6 @@ impl LibrarySessionController {
         self.link.library_id(cx)
     }
 
-    /// Whether any sheet is open in the window.
     pub(crate) fn sheet_open(&self, cx: &App) -> bool {
         self.link.sheet_open(cx)
     }

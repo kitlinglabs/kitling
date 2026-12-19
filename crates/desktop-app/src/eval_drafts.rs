@@ -1,12 +1,7 @@
-//! Who drafts an eval's cases: one [`EvalDrafts`] per
-//! app, beside [`crate::eval_runs::EvalRuns`].
+//! Who drafts an eval's cases: one [`EvalDrafts`] per app.
 //!
-//! A draft is a read-only harness run with no tools (`runtime::evals::draft_cases`), on the
-//! harness and model Evals setup drafts with or the person switched to, that reads the skill's
-//! description, `SKILL.md` body and invocation policy. It blocks for up to a
-//! few minutes, so it runs on a thread of its own, never on an executor worker, and dropping its
-//! [`DraftCancel`] stops it. The verify sandbox and tests install another [`EvalDrafter`], so no
-//! process is ever spawned there.
+//! A draft is a read-only harness run with no tools that blocks for up to a few minutes, so it
+//! runs on a thread of its own, never on an executor worker.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,7 +15,6 @@ pub type DraftResult = Result<Vec<DraftCase>, String>;
 
 pub const NOT_SET_UP: &str = "evals aren't set up yet";
 
-/// The harness, model and effort a draft runs on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftTarget {
     pub harness: domain::harness::HarnessId,
@@ -29,7 +23,6 @@ pub struct DraftTarget {
 }
 
 impl DraftTarget {
-    /// The harness, model and effort Evals setup drafts with.
     #[must_use]
     pub fn of_setup(setup: &runtime::preferences::eval_setup::EvalSetup) -> Self {
         Self {
@@ -74,16 +67,13 @@ impl EvalDrafts {
         cx.set_global(Self::new(Rc::new(HarnessDrafter)));
     }
 
-    /// Installs the drafter a sandboxed process uses (`kitling-desktop verify`, the scenario
-    /// tests): it answers [`sandbox_cases`] without running anything, or the frame's
-    /// `draft_eval` fault.
+    /// Answers [`sandbox_cases`] without running anything, or the frame's `draft_eval` fault.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_sandbox(cx: &mut App) {
         cx.set_global(Self::new(Rc::new(SandboxDrafter)));
     }
 
-    /// Drafts `source`'s cases on `target`, or on Evals setup's drafter when `None`. `None` when
-    /// no drafter is installed.
+    /// `target: None` drafts on Evals setup's drafter.
     pub fn start(
         source: &DraftSource,
         target: Option<DraftTarget>,
@@ -169,10 +159,7 @@ impl EvalDrafter for SandboxDrafter {
     }
 }
 
-/// The cases the sandbox drafts for `name`, as Claude Code drafts them.
-///
-/// Five that should load it, five near misses and three tasks, each task with the files it
-/// starts from and a check on the files it leaves.
+/// Shaped as Claude Code drafts them.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn sandbox_cases(name: &str) -> Vec<DraftCase> {

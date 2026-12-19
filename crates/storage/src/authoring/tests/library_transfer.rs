@@ -1,6 +1,4 @@
-//! Export Library and Import Library: a Library moved through a package folder keeps every
-//! Resource, revision, head, and followed source at its Pin; older packages still import; newer
-//! ones and imports into a Library that is not empty are refused with nothing written.
+//! Export Library and Import Library through a package folder.
 
 use super::super::upstream::load_upstream_baseline;
 use super::upstream::{file, install_input};
@@ -161,7 +159,6 @@ fn a_version_5_package_imports_with_a_new_history_and_no_sources()
     let package_parent = tempdir()?;
     let package = package_parent.path().join("package");
     export_portable_package(source.path(), &package)?;
-    // What a version-5 export holds: Resources and their bundles only.
     let state_path = package.join(crate::STATE_FILE);
     let mut state: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
     let object = state.as_object_mut().ok_or("state is an object")?;

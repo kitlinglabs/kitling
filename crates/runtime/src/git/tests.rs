@@ -1,4 +1,4 @@
-//! Phase 5 tests against local fixture repositories built with git plumbing in temp
+//! Tests against local fixture repositories built with git plumbing in temp
 //! directories, and fake `git` and `ssh` scripts on isolated paths. Tests that need a real `git`
 //! skip with a message when none is installed. No test reaches the network or reads the user's
 //! git configuration (`HOME` is a temp directory).
@@ -286,8 +286,6 @@ fn paths(snapshot: &GitSnapshot) -> Vec<(&str, bool)> {
         .map(|file| (file.path.as_str(), file.executable))
         .collect()
 }
-
-// Fetching and reading
 
 #[test]
 fn a_folder_is_fetched_by_every_kind_of_reference() -> TestResult {
@@ -609,8 +607,6 @@ fn a_fetch_over_the_byte_cap_is_killed_with_no_partial_pack() -> TestResult {
     Ok(())
 }
 
-/// Paths are matched literally: a folder named `*` is that folder, never a glob, and a name
-/// with glob characters matches nothing else.
 #[test]
 fn pathspec_magic_is_matched_literally() -> TestResult {
     let Some(fixture) = Fixture::new("pathspec_magic_is_matched_literally")? else {
@@ -696,22 +692,23 @@ fn a_damaged_cache_heals_once_and_a_bad_pin_still_fails() -> TestResult {
             "the damaged object was replaced"
         );
     }
-    // A pin the remote's files never matched fails on both attempts.
-    let wrong = UpstreamPin {
+    let never_matched = UpstreamPin {
         commit: pin.commit.clone(),
         upstream_digest: UpstreamSnapshot::new(pin.commit.clone(), Vec::new())?.upstream_digest,
     };
-    assert_eq!(read_pin(&wrong), Err(GitError::DigestMismatch));
-    // An uncached pin is fetched by its commit.
+    assert_eq!(
+        read_pin(&never_matched),
+        Err(GitError::DigestMismatch),
+        "a pin the remote's files never matched fails on both attempts"
+    );
     fs::remove_dir_all(&repository)?;
-    assert!(read_pin(&pin).is_ok());
+    assert!(
+        read_pin(&pin).is_ok(),
+        "an uncached pin is fetched by its commit"
+    );
     Ok(())
 }
 
-// Hostile configuration, environment, and repository content
-
-/// A `.gitattributes` smudge filter and a `reference-transaction` hook, both configured in the
-/// user's own git configuration, never run during a fetch and read.
 #[test]
 fn smudge_filters_and_reference_transaction_hooks_never_run() -> TestResult {
     let Some(fixture) = Fixture::new("smudge_filters_and_reference_transaction_hooks_never_run")?
@@ -994,12 +991,11 @@ fn hostile_sources_are_refused_before_git_runs() -> TestResult {
         );
     }
     assert!(!marker.exists(), "git ran for a hostile source");
-    // Positive control: a valid source reaches git.
     let source = source("https://example.invalid/acme/skills", None, None)?;
     let fetched = git.fetch_source(&cache, &source, &never);
     assert!(
         matches!(fetched, Err(GitError::Failed { .. })),
-        "{fetched:?}"
+        "a valid source reaches git: {fetched:?}"
     );
     assert!(marker.exists(), "the marker mechanism works");
     Ok(())
@@ -1018,7 +1014,7 @@ fn hostile_stderr_is_sanitised_in_errors_and_logs() -> TestResult {
     let cache = GitCache::open(temp.path().join("cache"))?;
     let source = source("https://example.invalid/acme/skills", None, None)?;
 
-    let _second_dispatcher = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _second_dispatcher = crate::test_support::keep_callsite_interest_per_thread();
     let log = tempfile::NamedTempFile::new()?;
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
@@ -1037,17 +1033,14 @@ fn hostile_stderr_is_sanitised_in_errors_and_logs() -> TestResult {
             assert!(!text.contains(forbidden), "{forbidden:?} in {text}");
         }
     }
-    // Positive control: the stderr was captured, redacted, and logged.
     assert!(
         excerpt.contains("https://***@example.invalid/x"),
-        "{excerpt}"
+        "the stderr was captured, redacted, and logged: {excerpt}"
     );
     assert!(logs.contains("git fetch failed"), "{logs}");
     assert!(logs.contains("***@example.invalid"), "{logs}");
     Ok(())
 }
-
-// The git program
 
 #[test]
 fn a_missing_or_too_old_git_is_a_typed_error() -> TestResult {
@@ -1099,10 +1092,13 @@ fn a_missing_or_too_old_git_is_a_typed_error() -> TestResult {
         Some(GitError::TooOld { .. })
     ));
 
-    // Positive control: the same mechanism finds a current fake git.
     let current = fake_git(&temp.path().join("current"), "2.50.1", "exit 0")?;
     let git = fake_fetcher(&current, &home, GitLimits::STANDARD)?;
-    assert_eq!(git.program.path, current.join("git"));
+    assert_eq!(
+        git.program.path,
+        current.join("git"),
+        "the same mechanism finds a current fake git"
+    );
     assert_eq!(git.program.version.to_string(), "2.50.1");
     Ok(())
 }
@@ -1131,10 +1127,9 @@ fn a_slow_fetch_times_out_and_a_cancelled_one_stops() -> TestResult {
         git.fetch_source(&cache, &source, &AtomicBool::new(false)),
         Err(GitError::Timeout(timeout))
     );
-    // `sleep` holds stderr open: returning this soon means the whole group was killed.
     assert!(
         started.elapsed() < Duration::from_secs(10),
-        "{:?}",
+        "`sleep` holds stderr open, so returning this soon means the whole group was killed: {:?}",
         started.elapsed()
     );
 
@@ -1167,8 +1162,6 @@ fn a_slow_fetch_times_out_and_a_cancelled_one_stops() -> TestResult {
     );
     Ok(())
 }
-
-// The cache
 
 #[test]
 fn concurrent_fetches_of_one_url_serialise() -> TestResult {
@@ -1266,8 +1259,6 @@ fn collect_expecting(
     }
 }
 
-/// Unreferenced URLs are collected; then the least recently used, until the cache fits; a URL
-/// being fetched is never collected.
 #[test]
 fn collection_removes_unreferenced_then_least_recently_used() -> TestResult {
     let Some(fixture) = Fixture::new("collection_removes_unreferenced_then_least_recently_used")?
@@ -1299,10 +1290,12 @@ fn collection_removes_unreferenced_then_least_recently_used() -> TestResult {
     };
     let size = cache::directory_bytes(&repository(&urls[0]));
 
-    // Unreferenced: the third URL goes.
     let collected = collect_expecting(&cache, &urls[..2], MAX_CACHE_BYTES, 1)?;
     assert_eq!(collected, 1);
-    assert!(!repository(&urls[2]).exists());
+    assert!(
+        !repository(&urls[2]).exists(),
+        "the unreferenced third URL goes"
+    );
     assert!(repository(&urls[0]).exists() && repository(&urls[1]).exists());
 
     // Over the cap: the least recently used goes first.
@@ -1320,10 +1313,12 @@ fn collection_removes_unreferenced_then_least_recently_used() -> TestResult {
     assert!(!repository(&urls[0]).exists(), "the older URL is collected");
     assert!(repository(&urls[1]).exists());
 
-    // A URL being fetched (its lock held) is left alone.
     let held = cache.lock(&urls[1], &never, Duration::from_secs(1))?;
     let collected = cache.collect(std::iter::empty(), 0)?;
-    assert_eq!(collected, 0);
+    assert_eq!(
+        collected, 0,
+        "a URL being fetched (its lock held) is left alone"
+    );
     assert!(repository(&urls[1]).exists());
     drop(held);
     assert_eq!(collect_expecting(&cache, &[], 0, 1)?, 1);
@@ -1451,15 +1446,14 @@ fn an_anonymous_command_drops_the_users_authority() -> TestResult {
     ] {
         assert!(ssh.contains(option), "{option} missing: {ssh}");
     }
-    // Strict host key checking still reads the user's own known hosts.
     let known_hosts = format!("-o UserKnownHostsFile={}/.ssh/known_hosts", home.display());
-    assert!(ssh.contains(&known_hosts), "{known_hosts} missing: {ssh}");
+    assert!(
+        ssh.contains(&known_hosts),
+        "strict host key checking still reads the user's own known hosts: {known_hosts} missing: {ssh}"
+    );
     Ok(())
 }
 
-/// An anonymous fetch never reads the user's git configuration: a `url.<x>.insteadOf` rule in
-/// it (which could carry a token) rewrites the app's fetch but not an anonymous one, and ssh
-/// run anonymously gets no agent or key.
 #[test]
 fn an_anonymous_fetch_ignores_the_users_git_configuration() -> TestResult {
     let Some(fixture) = Fixture::new("an_anonymous_fetch_ignores_the_users_git_configuration")?
@@ -1475,9 +1469,12 @@ fn an_anonymous_fetch_ignores_the_users_git_configuration() -> TestResult {
     let git = fixture.fetcher(GitLimits::STANDARD)?;
     let cache = fixture.cache()?;
     let never = AtomicBool::new(false);
-    // Positive control: the app's fetch follows the user's rewrite to the fixture.
     let rewritten = git.fetch(&cache, &nowhere, None, None, &never)?;
-    assert_eq!(paths(&rewritten), [("SKILL.md", false)]);
+    assert_eq!(
+        paths(&rewritten),
+        [("SKILL.md", false)],
+        "the app's fetch follows the user's rewrite to the fixture"
+    );
     let empty_home = fixture.path("empty-home");
     fs::create_dir_all(&empty_home)?;
     let anonymous = git
@@ -1524,10 +1521,11 @@ fn an_anonymous_fetch_ignores_the_users_git_configuration() -> TestResult {
     Ok(())
 }
 
-/// The user's own git configuration cannot re-enable a transport through a more specific key
-/// and a URL rewrite, run a command through `ext::`, or turn object checks off.
 #[test]
-#[allow(clippy::too_many_lines)] // Three hostile settings, each with its positive control.
+#[expect(
+    clippy::too_many_lines,
+    reason = "three hostile settings, each with its positive control"
+)]
 fn hostile_user_config_cannot_reenable_transports_or_disable_checks() -> TestResult {
     let Some(fixture) =
         Fixture::new("hostile_user_config_cannot_reenable_transports_or_disable_checks")?
@@ -1654,7 +1652,6 @@ fn hostile_user_config_cannot_reenable_transports_or_disable_checks() -> TestRes
     Ok(())
 }
 
-/// A blob named where a commit belongs fails as git says, never as a missing folder.
 #[test]
 fn a_git_failure_is_classified_not_read_as_a_missing_path() -> TestResult {
     let Some(fixture) = Fixture::new("a_git_failure_is_classified_not_read_as_a_missing_path")?
@@ -1684,7 +1681,6 @@ fn a_git_failure_is_classified_not_read_as_a_missing_path() -> TestResult {
     Ok(())
 }
 
-/// A child of git that keeps stderr open after git exits cannot hang the call.
 #[test]
 fn a_lingering_child_cannot_hang_a_fetch() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1843,8 +1839,6 @@ fn a_full_commit_answered_with_another_commit_is_refused() -> TestResult {
     Ok(())
 }
 
-/// A failed fetch never heals: with the remote gone, an update check fails but the cache stays,
-/// a cached pin still reads, and an uncached pin fails without removing what was cached.
 #[test]
 fn an_offline_fetch_keeps_the_cache_and_its_pins() -> TestResult {
     let Some(fixture) = Fixture::new("an_offline_fetch_keeps_the_cache_and_its_pins")? else {
@@ -2044,10 +2038,9 @@ fn an_anonymous_preview_sends_no_netrc_credentials() -> TestResult {
         anonymous_requests.iter().all(String::is_empty),
         "an anonymous preview sent credentials: {anonymous_requests:?}"
     );
-    // Positive control: the app's fetch from the same HOME sends the netrc login.
     assert!(
         matches!(app, Err(GitError::RepositoryNotFound { .. })),
-        "{app:?}"
+        "the app's fetch from the same HOME sends the netrc login: {app:?}"
     );
     assert!(
         app_requests
@@ -2058,9 +2051,8 @@ fn an_anonymous_preview_sends_no_netrc_credentials() -> TestResult {
     Ok(())
 }
 
-/// The command line and agents fetch under a shorter timeout than the app, so a slow remote
-/// they chose cannot hold the one fetch slot for the app's full minute; the app keeps `git`'s
-/// own limit.
+/// A slow remote the command line or an agent chose must not hold the one fetch slot for the
+/// app's full minute.
 #[test]
 fn a_caller_other_than_the_app_fetches_under_a_shorter_timeout() -> TestResult {
     use sources::{CALLER_FETCH_TIMEOUT, Caller};
@@ -2080,8 +2072,14 @@ fn a_caller_other_than_the_app_fetches_under_a_shorter_timeout() -> TestResult {
     assert_eq!(Caller::of(&app, &never).fetch_timeout, None);
     assert_eq!(Caller::previewing(&app, &never).fetch_timeout, None);
     assert_eq!(Caller::app(&never).fetch_timeout, None);
+    Ok(())
+}
 
-    // The caller's timeout bounds a real fetch.
+#[test]
+fn the_callers_timeout_bounds_a_real_fetch() -> TestResult {
+    use sources::Caller;
+    let never = AtomicBool::new(false);
+    let agent = engine::operation::Actor::agent("codex")?;
     let temp = tempfile::tempdir()?;
     let bin = fake_git(
         &temp.path().join("bin"),

@@ -193,8 +193,6 @@ fn search_sources_busy_past_every_retry_fail_in_plain_words(cx: &mut gpui::TestA
     assert!(!route.read_with(cx, super::GlobalSearchRoute::searching));
 }
 
-/// A source answers only under the key it was asked with, and is loading, ready or failed,
-/// never two at once.
 #[test]
 fn a_source_answers_under_its_own_key_in_one_state() {
     use desktop_app::library_queries::LibraryQueryStore;
@@ -314,13 +312,19 @@ fn healthy_resource_results_remain_available_while_prompt_search_is_pending_or_f
         route.accept_page(resource_page("resource"));
         route.prompts.status = super::SourceStatus::Loading;
 
-        // Prompt search is still pending, but the completed Resource source is usable.
         assert_eq!(route.result_count(), Some(1));
-        assert_eq!(targets(route), [resource_target("resource")]);
+        assert_eq!(
+            targets(route),
+            [resource_target("resource")],
+            "Prompt search is still pending, but the completed Resource source is usable"
+        );
 
-        // A Prompt failure must leave the healthy Resource source usable.
         route.prompts.fail("Prompt search failed".into());
-        assert_eq!(targets(route), [resource_target("resource")]);
+        assert_eq!(
+            targets(route),
+            [resource_target("resource")],
+            "a Prompt failure leaves the healthy Resource source usable"
+        );
     });
 }
 
@@ -335,12 +339,18 @@ fn healthy_prompt_results_survive_resource_failure_and_resources_list_first(
         route.set_prompt_page(Some(prompt_page("prompt")));
         route.resources.status = super::SourceStatus::Loading;
 
-        // Prompt results are usable while the Resource source is still pending.
-        assert_eq!(targets(route), [prompt_target("prompt")]);
+        assert_eq!(
+            targets(route),
+            [prompt_target("prompt")],
+            "Prompt results are usable while the Resource source is still pending"
+        );
 
-        // A failed Resource source must preserve the healthy Prompt source.
         route.resources.fail("Resource search failed".into());
-        assert_eq!(targets(route), [prompt_target("prompt")]);
+        assert_eq!(
+            targets(route),
+            [prompt_target("prompt")],
+            "a failed Resource source preserves the healthy Prompt source"
+        );
 
         // Resource results arrive ahead of Prompt results. The palette tracks its highlight
         // by position, so a highlighted Prompt at row 0 becomes the Resource at row 0.
@@ -618,8 +628,6 @@ fn contexts_list_last_and_name_their_kind(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Global instructions live in their harness section, so search leaves them out as the Library
-/// list does; opening one from search would select a Resource the list never shows.
 #[gpui::test]
 fn search_leaves_out_global_instructions_as_the_library_list_does(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();

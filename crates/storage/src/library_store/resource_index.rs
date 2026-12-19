@@ -1,8 +1,4 @@
 //! Resource-list query and row decoding for the local library.
-//!
-//! The [`super::LibraryStore`] remains the owner of the connection and of the public query
-//! boundary. Keeping the page SQL here makes the filtering, pagination, and summary projection
-//! easier to inspect without adding another storage abstraction.
 
 use super::SqliteResultExt as _;
 use super::{

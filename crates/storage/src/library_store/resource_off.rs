@@ -9,10 +9,8 @@ use domain::{identifiers::ResourceId, resource::ResourceKind};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
 impl LibraryStore {
-    /// Turns each of `resource_ids` off, in one transaction. Turning off a Resource that is
-    /// already off changes nothing. Each Resource stands on its own: its result, in order, is
-    /// [`LibraryError::NotFound`] for an unknown Resource or [`LibraryError::Validation`] holding
-    /// [`engine::mutations::InstructionStaysOn`] for an Instruction, and the rest are off.
+    /// Each Resource stands on its own: an Instruction's result is
+    /// [`engine::mutations::InstructionStaysOn`], and the rest are off.
     pub fn turn_off(
         &mut self,
         resource_ids: &[ResourceId],
@@ -52,9 +50,7 @@ impl LibraryStore {
         Ok(results)
     }
 
-    /// Turns each of `resource_ids` on again, in one transaction. A Resource that is not off is
-    /// left as it is. Each result, in order, is [`LibraryError::NotFound`] for an unknown
-    /// Resource; the rest are on.
+    /// Each Resource stands on its own.
     pub fn turn_on(
         &mut self,
         resource_ids: &[ResourceId],

@@ -1,11 +1,6 @@
-//! The model picker: one button per harness,
-//! labelled with the model and effort it holds ("Opus 5.5 (High)"), that opens a popover with a
-//! search field over the harness's own models (each its name over its description, the current
-//! one checked), Other model ID…, and the reasoning efforts the chosen model takes.
+//! The model picker: a harness's model and reasoning effort, chosen from its own catalog.
 //!
-//! Set up evals, Settings › Evals, the eval sheet's "This eval runs on" and the Run popover's
-//! Run in rows all choose a harness's model and effort through it. Drafting and judging keeps
-//! its plain model menu: it takes no effort.
+//! Drafting and judging keeps its plain model menu: it takes no effort.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

@@ -26,8 +26,7 @@ impl std::fmt::Debug for LastBundleCache {
 }
 
 impl LastBundleCache {
-    /// The Resource with its verified bundle and head. The bundle and head are read and
-    /// verified again unless the last load was of the same head and the same indexed row: a
+    /// Verified again unless the last load was of the same head and the same indexed row: a
     /// revision id names its content, so the bytes verified then are the ones it names now.
     pub(crate) fn load(
         &self,
@@ -54,9 +53,7 @@ impl LastBundleCache {
         self.load_verified(store, resource_id, metadata)
     }
 
-    /// Reads and verifies the Resource's bundle and head now, whatever was cached, and keeps
-    /// them for the plans that follow. A detail read opens through this, so every open checks
-    /// the canonical files again and surfaces damage.
+    /// Whatever was cached. A detail read opens through this, so every open surfaces damage.
     pub(crate) fn load_verified(
         &self,
         store: &LibraryStore,

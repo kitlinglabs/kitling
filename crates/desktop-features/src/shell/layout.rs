@@ -134,7 +134,6 @@ fn content_titlebar(
         .children(accessory)
 }
 
-/// The height of a macOS traffic-light button.
 const TRAFFIC_LIGHT_HEIGHT: gpui::Pixels = px(14.);
 
 pub fn window_titlebar_options() -> gpui::TitlebarOptions {

@@ -84,14 +84,14 @@ fn confirms_skill_loads_from_meta_base_directory_records() -> Result<()> {
             other.display()
         )}
     });
+    let a_user_quoting_the_marker = skill_load("u-3", "2026-09-28T10:00:02Z", &directory, false);
     write_jsonl(
         temporary.path(),
         SESSION,
         &[
             skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true),
             string_content,
-            // A user quoting the marker is not a skill load.
-            skill_load("u-3", "2026-09-28T10:00:02Z", &directory, false),
+            a_user_quoting_the_marker,
         ],
     )?;
     let report = observe(
@@ -382,8 +382,7 @@ fn counts_a_session_without_resources_but_never_a_subagent_transcript() -> Resul
         temporary.path(),
         SESSION,
         &[
-            // An untimed record does not start the session; the first timed one does.
-            json!({"type": "summary", "summary": "untimed"}),
+            json!({"type": "summary", "summary": "untimed, so it does not start the session"}),
             plain_user("u-1", "2026-09-28T10:00:00Z"),
             plain_user("u-2", "2026-09-28T10:01:00Z"),
         ],
@@ -473,8 +472,10 @@ fn a_session_whose_first_record_is_unread_is_reported_on_a_later_scan() -> Resul
     };
     let first = changes(&[])?;
     assert!(first.sessions.is_empty());
-    // Until the start is read, the file resumes from its first byte.
-    assert_eq!(first.file_cursors[0].offset, 0);
+    assert_eq!(
+        first.file_cursors[0].offset, 0,
+        "until the start is read, the file resumes from its first byte"
+    );
 
     let path = temporary.path().join(SESSION);
     let mut content = fs::read(&path).map_err(io(&path))?;
@@ -534,7 +535,6 @@ fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
             ),
         ],
     )?;
-    // A subagent's transcript repeats the listing; it is not a session of its own.
     write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/subagents/agent-1.jsonl",
@@ -553,7 +553,6 @@ fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
             named_skill("docs-id", "docs"),
             named_skill("late-id", "late"),
             named_skill("subagent-id", "only-in-subagent"),
-            // Two Resources with one name: neither counts as offered.
             named_skill("dup-a", "dup"),
             named_skill("dup-b", "dup"),
         ],
@@ -569,7 +568,8 @@ fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
             (SESSION, "docs-id"),
             (SESSION, "late-id"),
             (SESSION, "review-id"),
-        ]
+        ],
+        "a subagent's repeated listing and a name two Resources share are not offers"
     );
     assert!(
         report.events.is_empty(),

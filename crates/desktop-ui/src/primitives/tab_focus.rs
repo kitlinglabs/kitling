@@ -1,5 +1,3 @@
-//! Tab and Shift-Tab that leave a multi-line field instead of indenting it.
-
 use gpui::InteractiveElement;
 use gpui_component::input::{IndentInline, OutdentInline};
 
@@ -48,8 +46,6 @@ mod tests {
         }
     }
 
-    /// Tab from the field reaches the next button and Shift-Tab the previous one, and neither
-    /// types into the field.
     #[gpui::test]
     fn tab_and_shift_tab_leave_a_multi_line_field(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);

@@ -1,9 +1,5 @@
-//! A small linear history abstraction for user-visible desktop navigation.
-//!
-//! This deliberately mirrors browser-style history: pushing a new location after going back
-//! drops the forward branch, while back/forward only move the current index. The payload is kept
-//! generic so the GPUI shell can store a complete restorable location without coupling this policy
-//! to route or view types.
+//! Browser-style linear history for desktop navigation: pushing after going back drops the
+//! forward branch.
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NavigationHistory<T> {
@@ -56,8 +52,7 @@ where
         self.entries[self.index] = entry;
     }
 
-    /// Replaces the current entry with `entry`, drops any forward branch, and collapses a
-    /// duplicate if the entry right before it already equals `entry`.
+    /// Collapses a duplicate if the entry right before it already equals `entry`.
     pub fn replace_and_truncate(&mut self, entry: T) {
         self.entries.truncate(self.index + 1);
         if self.index > 0 && self.entries[self.index - 1] == entry {
@@ -68,7 +63,6 @@ where
         }
     }
 
-    /// Moves back one entry and drops the entry being left (plus any forward branch).
     pub fn pop_current_and_go_back(&mut self) -> Option<T> {
         if !self.can_go_back() {
             return None;

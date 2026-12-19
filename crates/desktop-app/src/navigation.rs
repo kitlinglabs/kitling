@@ -1,16 +1,15 @@
-//! Where the person is in the app: the top-level destinations, as application state. The
-//! shell renders them; the words it shows live with it.
+//! The app's top-level destinations, as application state; the shell owns their words.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Route {
     Setup,
-    /// The Library's Skills page, where the app opens.
+    /// Where the app opens.
     Skills,
     Agents,
     Commands,
-    /// The user-wide instruction files (`CLAUDE.md`, `AGENTS.md`) and their editor.
+    /// The user-wide instruction files (`CLAUDE.md`, `AGENTS.md`).
     Instructions,
-    /// One Project's page; which Project is the Library's workspace selection.
+    /// Which Project is the Library's workspace selection.
     Project,
     Prompts,
     Contexts,
@@ -21,7 +20,6 @@ pub enum Route {
 }
 
 impl Route {
-    /// The pages that list the Library's Resources.
     #[must_use]
     pub const fn is_library(self) -> bool {
         matches!(

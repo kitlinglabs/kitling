@@ -1,5 +1,4 @@
-//! Remembered declines and the Library-wide approvals query: Don't allow is stored per file and
-//! digest, a declined file stops waiting until it changes, and only the user records one.
+//! Remembered declines and the Library-wide approvals query.
 
 use super::file_approvals::{
     Fixture, SKILL_WITH_TOOLS, answers, approvals, approve, deliver, delivered_dir, detail,
@@ -127,7 +126,6 @@ fn a_declined_file_stops_waiting_until_it_changes() -> Result<(), Box<dyn Error>
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
     assert_eq!(waiting(&fixture)?.count(), 0);
 
-    // A changed entrypoint is other bytes: its permissions wait again.
     agent_edit(&fixture, &resource_id)?;
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 1);
     let listed = waiting(&fixture)?;
@@ -141,8 +139,6 @@ fn a_declined_file_stops_waiting_until_it_changes() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Allow and Don't allow decide only the capability fields; the script is delivered `0755`
-/// whatever the answer.
 #[test]
 fn allowing_after_declining_delivers_and_declining_after_allowing_restricts()
 -> Result<(), Box<dyn Error>> {
@@ -195,7 +191,6 @@ fn only_current_files_are_declined() -> Result<(), Box<dyn Error>> {
         digest: harnesses::fingerprint::sha256(b"other bytes"),
         ..question(&questions, ApprovalKind::Permissions)?
     };
-    // A decline of other bytes is refused.
     assert_backend_refused(
         &decline_as(&fixture, &resource_id, vec![stale], Actor::app()),
         |error| {
@@ -327,8 +322,6 @@ fn the_detail_lists_declined_permissions_until_they_are_allowed() -> Result<(), 
     deliver(&fixture, &resource_id)?;
     assert!(fs::read_to_string(delivered.join("SKILL.md"))?.contains("allowed-tools"));
 
-    // Declined again, then the entrypoint changes: the decline names other bytes, so it is not
-    // listed, and the new bytes wait.
     let fixture = super::file_approvals::fixture()?;
     let (other, questions) = install_waiting(&fixture)?;
     decline_as(&fixture, &other, questions, Actor::app())?;
@@ -343,9 +336,6 @@ fn the_detail_lists_declined_permissions_until_they_are_allowed() -> Result<(), 
     Ok(())
 }
 
-/// Unreadable declined permissions surface via `permissions_unreadable` on the detail rather than
-/// emitting per-harness `TakenCopyReason::CouldntUpdate` rows; approving them clears the state
-/// and delivers normally.
 #[test]
 fn unreadable_declined_permissions_surface_cleanly_without_per_harness_errors()
 -> Result<(), Box<dyn Error>> {
@@ -362,7 +352,6 @@ fn unreadable_declined_permissions_surface_cleanly_without_per_harness_errors()
         Actor::app(),
     )?)?;
 
-    // Use `ReadResourceReview` (the app detail read that populates `taken_copies`).
     let CommandResult::Resource {
         detail: review_detail,
         ..
@@ -387,7 +376,6 @@ fn unreadable_declined_permissions_surface_cleanly_without_per_harness_errors()
         review_detail.taken_copies
     );
 
-    // Approving the declined permission clears `permissions_unreadable` and allows delivery.
     approve(
         &fixture,
         &resource_id,

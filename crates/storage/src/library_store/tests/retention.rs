@@ -134,8 +134,10 @@ fn pruning_keeps_rows_inside_retention_and_open_operations() -> TestResult {
     };
     assert_eq!(verified(&live_path)?, 1);
     assert_eq!(verified(&live_path.with_extension("gone"))?, 0);
-    // Records of the Resource's own canonical files exist on disk and stay.
-    assert!(count(&store, "SELECT COUNT(*) FROM file_verifications")? > 1);
+    assert!(
+        count(&store, "SELECT COUNT(*) FROM file_verifications")? > 1,
+        "records of the Resource's own canonical files stay"
+    );
     let mut remaining = store
         .connection
         .prepare("SELECT operation_id FROM operations ORDER BY operation_id")?
@@ -185,11 +187,10 @@ fn maintenance_runs_at_most_once_per_interval() -> TestResult {
         store.maintain(NOW + MAINTENANCE_INTERVAL_MS)?,
         StorageMaintenance::Ran(_)
     ));
-    // A clock set back before the last pass does not stall maintenance.
-    assert!(matches!(
-        store.maintain(NOW - DAY)?,
-        StorageMaintenance::Ran(_)
-    ));
+    assert!(
+        matches!(store.maintain(NOW - DAY)?, StorageMaintenance::Ran(_)),
+        "a clock set back before the last pass does not stall maintenance"
+    );
     Ok(())
 }
 
@@ -356,7 +357,6 @@ fn abandoned_attempts_are_pruned_with_their_files_after_seven_days() -> TestResu
         &authored(&resource),
     )?;
     let mut store = LibraryStore::open(root.path())?;
-    // A kept eval result names the scored attempt.
     store.connection.execute(
         "INSERT INTO eval_runs (run_id, resource_id, started_at_ms, finished_at_ms, trigger, status)
          VALUES ('run-1', ?1, 1, 2, 'manual', 'done')",
@@ -408,7 +408,6 @@ fn retention_never_prunes_a_revision_with_children() -> TestResult {
         &authored(&resource),
     )?;
     let mut store = LibraryStore::open(root.path())?;
-    // Even marked unpublished, a revision another one grows from stays.
     store.connection.execute(
         "INSERT INTO unpublished_revisions (revision_id, resource_id, actor, created_at_ms)
          VALUES (?1, ?2, 'agent:claude-code', 0)",
@@ -476,9 +475,6 @@ fn retention_keeps_saved_copies_and_their_files_past_seven_days() -> TestResult 
     Ok(())
 }
 
-/// A crash after an authoring transaction staged its bundle but before its journal reached the
-/// drive leaves stage folders no journal names; maintenance removes them and the Resource folder
-/// they alone held, and leaves every committed bundle alone.
 #[test]
 fn maintenance_sweeps_stages_a_crash_left_without_a_journal() -> TestResult {
     let root = tempdir()?;

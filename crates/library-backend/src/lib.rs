@@ -185,18 +185,15 @@ pub struct SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
-    /// Persists the source statuses one observation established: newly missing sources become
-    /// `Missing`, and `Missing` sources that reappeared are in sync again. Sources take the
-    /// ownership git now gives their files, and `forgotten` sources (gone from a folder a harness
-    /// manages itself, or beside another live copy) stop being tracked. Each `deselected`
-    /// Resource stops being sent to those Targets. Tracked sources record the bytes that
-    /// observation read there, so a restart never reads an edit adopted or left as the person's
-    /// own as new again. The delivered copies that observation re-checked take their reviewed
-    /// receipt status, so an edit made in the harness that was not adopted as the new head
-    /// ([`Self::adopt_edited_copies`], which runs first and refreshes the receipts it adopts, so
-    /// they no longer match) reads as the user's own copy, listed for them to choose what
-    /// becomes of it. A copy still `settling` keeps its receipt as it was.
-    #[allow(clippy::too_many_arguments)]
+    /// Persists the source statuses one observation established. Tracked sources record the
+    /// bytes read there, so a restart never reads an edit as new again. Re-checked delivered
+    /// copies take their reviewed receipt status, so an edit [`Self::adopt_edited_copies`] (which
+    /// runs first) did not adopt reads as the user's own copy. A copy still `settling` keeps its
+    /// receipt as it was.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is one part of a single observation's outcome"
+    )]
     fn persist_source_statuses(
         &self,
         missing_sources: &[MissingTrackedSource],
@@ -609,7 +606,6 @@ pub(crate) fn target_of<'a>(
     targets.iter().find(|target| target.id == receipt.target_id)
 }
 
-/// Errors produced by the `SQLite` backend.
 #[derive(Debug)]
 pub enum SqliteLibraryBackendError {
     Library(LibraryError),
@@ -947,7 +943,6 @@ impl SqliteLibraryBackend {
 
     /// Admits `mutation`, applies it, and records it as far as its last step before complete.
     /// The admission returned must stay alive until the operation is recorded complete.
-    #[allow(clippy::too_many_lines)] // One mutation's admission, ledger, and each way it ends.
     fn apply_admitted_mutation(
         &self,
         mutation: &LibraryMutation,
@@ -1028,11 +1023,8 @@ impl SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
-    /// The harness folders a delivery mutation (an install, restore, removal or delete) changes,
-    /// as [`LibraryMutation::planned_folders`] names them: every receipt's copy of its Resource
-    /// and the native paths its removal or deletion plan names. Read before and after it
-    /// applies, so copies it removes and copies it creates both count. `None` for a mutation
-    /// that never writes into a harness folder.
+    /// The harness folders [`LibraryMutation::planned_folders`] names. Read before and after the
+    /// mutation applies, so copies it removes and copies it creates both count.
     fn harness_folders_written_by(&self, mutation: &LibraryMutation) -> Option<Vec<PathBuf>> {
         match mutation.planned_folders() {
             PlannedFolders::None => None,
@@ -1127,8 +1119,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Checks an optimistic precondition against the Resource's current head and bundle.
-    ///
     /// Returns the current head so plans can pin exactly what was reviewed.
     fn check_resource_precondition(
         &self,
@@ -1413,8 +1403,6 @@ mod schema_tests {
             SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path()));
         let store = LibraryStore::open(root.path())?;
 
-        // All three previously mismatched pairs must inspect cleanly and resolve as Failed or
-        // Cancelled without locking the row.
         let valid_pairs = [
             (
                 "op-save-eval",
@@ -1452,8 +1440,6 @@ mod schema_tests {
             assert_eq!(resolved.state, OperationLedgerState::Failed);
         }
 
-        // Corrupt or kind-mismatched evidence must still allow Failed/Cancelled as the way out,
-        // while refusing Complete.
         for (op_id, details) in [
             ("op-corrupt-json", "{not-json"),
             (
@@ -1470,10 +1456,13 @@ mod schema_tests {
             )?;
             let complete =
                 backend.resolve_recovery(op_id, RecoveryResolution::Complete, "cannot prove");
-            assert!(matches!(
-                complete,
-                Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(_)))
-            ));
+            assert!(
+                matches!(
+                    complete,
+                    Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(_)))
+                ),
+                "{op_id}: unprovable evidence is never resolved as complete"
+            );
             backend.resolve_recovery(op_id, RecoveryResolution::Failed, "escape hatch")?;
             let resolved = store.operation(op_id)?.ok_or("missing resolved op")?;
             assert_eq!(resolved.state, OperationLedgerState::Failed);

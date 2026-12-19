@@ -1,8 +1,4 @@
 //! Activity and Usage persistence for one local Library.
-//!
-//! Activity observations, observer checkpoints, and rendered token footprints share one
-//! transaction and one set of validation rules. This module implements the
-//! [`super::LibraryStore`] activity entry points and owns their `SQLite` query shapes and decoders.
 
 use super::SqliteResultExt as _;
 use super::{
@@ -24,11 +20,8 @@ use engine::{
 use rusqlite::{OptionalExtension as _, params};
 
 impl LibraryStore {
-    /// Records a batch of deduplicated activity observations and, optionally, the observer cursor
-    /// that produced them in one `SQLite` transaction.
-    ///
-    /// Event keys are the idempotency boundary. Replaying a batch after a crash is safe: existing
-    /// keys are ignored and the cursor is advanced atomically with the inserts.
+    /// Event keys are the idempotency boundary: replaying a batch after a crash is safe, and the
+    /// cursor advances atomically with the inserts.
     pub fn record_activity_events(
         &mut self,
         events: &[ActivityObservation],
@@ -37,17 +30,13 @@ impl LibraryStore {
         self.record_activity_batch(events, &[], &[], cursor, &[])
     }
 
-    /// Records observations, the sessions they were read with, the Resources those sessions
-    /// offered, a source cursor, and its returned bounded file-state metadata atomically.
-    ///
-    /// An event without its own per-load token estimate takes the current footprint's
-    /// ([`load_tokens_for_event`]). Session keys are kept once, so a rescanned transcript never
-    /// counts twice; so are offers, per session and Resource. An offer of a Resource the Library
-    /// no longer holds is dropped, as is an offer of a session not recorded. Events and sessions
-    /// before the history baseline are skipped. A cursor whose observer version is newer than the
-    /// stored one first drops the source's recorded events: newer rules read its history again.
-    /// Returns how many events and sessions were newly recorded.
-    #[allow(clippy::too_many_lines)]
+    /// Records observations, sessions, offers and a source cursor atomically. Session keys are
+    /// kept once, so a rescanned transcript never counts twice. Events and sessions before the
+    /// history baseline are skipped. Returns how many events and sessions were newly recorded.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every table one observation batch writes, in one transaction"
+    )]
     pub fn record_activity_batch(
         &mut self,
         events: &[ActivityObservation],
@@ -254,14 +243,9 @@ impl LibraryStore {
         Ok(inserted)
     }
 
-    /// Clears all local activity history and establishes a monotonic collection baseline.
-    ///
-    /// The activity events, sessions with the Resources they offered and the models they ran on,
-    /// context snapshots, observer cursors, and baseline are committed in one transaction. Keep
-    /// decisions stay: they are decisions, not history. First-seen times stay too: they are facts
-    /// about the machine. A later clear cannot move the baseline backwards, which keeps a
-    /// replayed or retried clear idempotent and prevents an older observer scan from
-    /// repopulating deleted history.
+    /// Keep decisions and first-seen times stay: they are not history. A later clear cannot move
+    /// the baseline backwards, so a retried clear is idempotent and an older observer scan cannot
+    /// repopulate deleted history.
     pub fn clear_activity_history(
         &mut self,
         effective_at_ms: i64,
@@ -337,11 +321,8 @@ impl LibraryStore {
         Ok(written)
     }
 
-    /// Replaces all cached footprints for the current revision of each listed Resource.
-    ///
-    /// Unlike [`Self::upsert_token_footprints`], this removes rows for Targets that are no longer
-    /// available so a stale Target cannot inflate the current footprint projection. The delete
-    /// and upsert share one transaction.
+    /// Unlike [`Self::upsert_token_footprints`], this removes rows for Targets no longer
+    /// available, so a stale Target cannot inflate the current footprint projection.
     pub fn replace_current_token_footprints(
         &mut self,
         resource_bundles: &[(String, String)],
@@ -387,11 +368,8 @@ impl LibraryStore {
         Ok(written)
     }
 
-    /// Reads all cached footprints for the current canonical revision of one Resource.
-    ///
-    /// The caller can select an exact Target identity and renderer key without rendering the
-    /// canonical bundle again. Multiple rows are retained when a renderer changes its primary
-    /// path; callers should select the newest row for an exact Target identity.
+    /// A renderer that changed its primary path leaves several rows; callers select the newest
+    /// for an exact Target identity.
     pub fn current_token_footprints(
         &self,
         resource_id: &str,
@@ -478,11 +456,8 @@ impl LibraryStore {
             .context("check current token footprint coverage")
     }
 
-    /// Counts the sessions each harness started within `window`, evaluated at `now_ms`.
-    ///
-    /// Only harnesses with at least one session appear, ordered by harness wire value. A harness
-    /// absent from the result started none that were observed; whether that zero is complete
-    /// depends on its observer coverage, which the caller reads separately.
+    /// Only harnesses with at least one session appear, ordered by wire value. Whether an absent
+    /// harness's zero is complete depends on its observer coverage, read separately.
     pub fn usage_session_counts(
         &self,
         window: ActivityWindow,
@@ -535,7 +510,6 @@ impl LibraryStore {
             .find_map(|harness| HarnessId::parse(harness).ok()))
     }
 
-    /// Reads all observer statuses so callers can derive honest cross-harness coverage.
     pub fn activity_observer_statuses(
         &self,
     ) -> Result<Vec<(String, String, String)>, LibraryError> {
@@ -722,7 +696,6 @@ impl LibraryStore {
         Ok(Some(summary))
     }
 
-    /// Reads bounded metadata-only activity events for one Resource.
     pub fn resource_activity_events(
         &self,
         resource_id: &str,

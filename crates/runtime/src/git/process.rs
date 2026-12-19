@@ -17,7 +17,7 @@ use super::{GitError, Limit};
 pub(super) use crate::process::read_all;
 use crate::process::{kill_group, read_in_background};
 
-/// The oldest `git` Kitling runs, recorded in `harness-compatibility.md`.
+/// The oldest `git` Kitling runs.
 ///
 /// 2.48.1 fixes CVE-2024-52006 (a carriage return in a remote's credential request) and has
 /// `credential.interactive` (2.46), `GIT_NO_LAZY_FETCH` (2.45.1), and the May 2024 clone and
@@ -592,11 +592,15 @@ mod tests {
                 String::from_utf8_lossy(missing)
             );
         }
-        // A server cannot claim the repository is missing, or that the network is down.
-        assert!(matches!(
-            classify_failure(b"remote: Repository not found.\nremote: Could not resolve host\n"),
-            GitError::Failed { .. }
-        ));
+        assert!(
+            matches!(
+                classify_failure(
+                    b"remote: Repository not found.\nremote: Could not resolve host\n"
+                ),
+                GitError::Failed { .. }
+            ),
+            "a server cannot claim the repository is missing, or that the network is down"
+        );
     }
 
     #[test]
@@ -609,7 +613,6 @@ mod tests {
         ));
     }
 
-    /// A remote cannot steer the classification or the excerpt with `remote:` lines.
     #[test]
     fn remote_lines_neither_classify_nor_fill_the_excerpt() {
         let stderr = b"remote: fatal: Authentication failed\n\

@@ -1,6 +1,4 @@
-//! Kitling implementation of [`bombadil_gpui::app::BombadilApp`] with grey-box observations
-//! (`route`, `library_counts`, `rule_violations`, `logs`) and Kitling custom actions (`SetFault`,
-//! `ClearFaults`, `SetTheme`, `SetRoute`, `OpenUrl`).
+//! Kitling's [`bombadil_gpui::app::BombadilApp`], with grey-box observations and custom actions.
 
 use crate::sandbox::{BaseSeed, SandboxPaths};
 use anyhow::{Context as _, Result, bail};
@@ -62,26 +60,30 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// A width class's window size in points, as `(width, height)`.
 pub fn dimensions(width: WidthClass) -> (f32, f32) {
     let size = width.default_size();
     (size.width.into(), size.height.into())
 }
 
-/// Kitling-specific custom actions accepted by [`KitlingBombadil`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum KitlingAction {
-    /// Replace active [`VerifyFaults`] with `faults`.
-    SetFaults { faults: Vec<ReadFault> },
-    /// Clear all injected read/mutation faults.
+    /// Replaces the active [`VerifyFaults`].
+    SetFaults {
+        faults: Vec<ReadFault>,
+    },
     ClearFaults,
-    /// Switch between Light and Dark theme live without remounting.
-    SetTheme { theme: Appearance },
-    /// Navigate directly to a top-level route.
-    SetRoute { route: ScenarioRoute },
-    /// Open a Kitling URL (`kitling://...` approval/discover link).
-    OpenUrl { url: String },
+    /// Live, without remounting.
+    SetTheme {
+        theme: Appearance,
+    },
+    SetRoute {
+        route: ScenarioRoute,
+    },
+    /// A `kitling://` approval or discover link.
+    OpenUrl {
+        url: String,
+    },
 }
 
 /// The launch flags `serve`, `session start`, and the session daemon share.
@@ -102,7 +104,6 @@ pub struct LaunchArgs {
 }
 
 impl LaunchArgs {
-    /// The launch of a session in the admitted `sandbox`.
     #[must_use]
     pub const fn config(&self, sandbox: SandboxPaths) -> LaunchConfig {
         LaunchConfig {
@@ -114,9 +115,8 @@ impl LaunchArgs {
         }
     }
 
-    /// Appends these flags to `cmd`, spelled as clap parses them.
+    /// Spelled as clap parses them.
     pub fn forward(&self, cmd: &mut Command) {
-        // Every launch value has a spelling: none is skipped on the command line.
         if let Some(seed) = self.seed.to_possible_value() {
             cmd.arg("--seed").arg(seed.get_name());
         }
@@ -134,7 +134,6 @@ impl LaunchArgs {
     }
 }
 
-/// Launch options for [`KitlingBombadil`].
 #[derive(Clone, Debug)]
 pub struct LaunchConfig {
     pub sandbox: SandboxPaths,
@@ -144,15 +143,13 @@ pub struct LaunchConfig {
     pub width: WidthClass,
 }
 
-/// Kitling mounted inside `bombadil-gpui`.
 pub struct KitlingBombadil {
     config: LaunchConfig,
     shell: Option<Entity<KitlingDesktop>>,
     active_faults: Vec<ReadFault>,
     theme: Appearance,
     logs: Option<LogCapture>,
-    /// The sandbox's Library as `library_counts` reads it: opened once, on the first
-    /// observation that finds its database, or why it could not be.
+    /// Opened once, on the first observation that finds its database.
     counts: RefCell<Option<Result<LibraryStore, String>>>,
 }
 
@@ -175,8 +172,7 @@ impl KitlingBombadil {
         self.theme
     }
 
-    /// How many Resources, Prompts, and Contexts the sandbox's Library holds, or why they can't
-    /// be read; `None` when the seed opens no Library.
+    /// `None` when the seed opens no Library.
     fn library_counts(&self) -> Option<Value> {
         if self.config.seed == BaseSeed::Empty {
             return None;
@@ -368,9 +364,8 @@ fn is_empty_state(node: &FrameNode) -> bool {
         && (node.id == "empty" || node.id.ends_with("-empty") || node.id.ends_with("-empty-state"))
 }
 
-/// Captures a 2×2 contact sheet (`light/dark` × `regular/compact`) of the current live state,
-/// downscaled to 1× logical pixels, then restores the session's theme and viewport size, even
-/// when a capture failed. A failed restore is reported.
+/// Light/dark × regular/compact at 1× logical pixels. Restores the session's theme and viewport
+/// size even when a capture failed.
 pub fn capture_contact_sheet(session: &mut Session<KitlingBombadil>) -> Result<RgbaImage> {
     if !session.can_capture() {
         bail!("a contact sheet needs an offscreen GPU session; start one without --headless");
@@ -432,7 +427,6 @@ fn capture_variants(
     })
 }
 
-/// Resizes the root window to `width` × `height` unless it already is.
 fn resize_to(session: &mut Session<KitlingBombadil>, width: f32, height: f32) -> Result<()> {
     let [current_width, current_height] = session.root_viewport()?;
     if (current_width - width).abs() <= 0.5 && (current_height - height).abs() <= 0.5 {
@@ -448,7 +442,6 @@ fn resize_to(session: &mut Session<KitlingBombadil>, width: f32, height: f32) ->
     )
 }
 
-/// Steps `action`, failing when the session did not apply it.
 fn apply(session: &mut Session<KitlingBombadil>, action: Action<KitlingAction>) -> Result<()> {
     let described = format!("{action:?}");
     let output = session.step(action)?;
@@ -474,8 +467,6 @@ mod tests {
             .map(|parsed| parsed.launch)
     }
 
-    /// The session daemon starts with the flags its parent forwards: each launch value parses
-    /// back to itself, and the scenario files' `resources` still names Skills.
     #[test]
     fn launch_flags_survive_being_forwarded() -> Result<(), clap::Error> {
         let launch = parse(&[
@@ -488,7 +479,8 @@ mod tests {
         ])?;
         assert_eq!(
             (launch.route, launch.theme, launch.width),
-            (ScenarioRoute::Skills, Appearance::Dark, WidthClass::Compact)
+            (ScenarioRoute::Skills, Appearance::Dark, WidthClass::Compact),
+            "the scenario files' `resources` still names Skills"
         );
         let mut command = Command::new("kitling-bombadil");
         launch.forward(&mut command);
@@ -504,7 +496,6 @@ mod tests {
         Ok(())
     }
 
-    /// A mistyped value is refused with the values that would have been taken.
     #[test]
     fn an_unknown_theme_names_the_ones_there_are() {
         match parse(&["--theme", "sepia"]) {

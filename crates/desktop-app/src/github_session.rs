@@ -1,10 +1,7 @@
-//! The process-wide GitHub connection Setup and Settings → Sources share: whether Kitling is
-//! connected, the device-flow sign-in while it runs, and what it found.
+//! The process-wide GitHub connection Setup and Settings → Sources share.
 //!
-//! Nothing here starts on its own. Connecting begins only when the person presses Connect
-//! GitHub; the stored connection is read only when a screen that shows it opens; and what was
-//! found is checked again only when such a screen opens, when the person asks, or when they
-//! come back from choosing organizations on GitHub.
+//! Nothing here starts on its own: the stored connection is read, and what was found is checked
+//! again, only when a screen that shows it opens or the person asks.
 
 use crate::account::{CredentialStore, unix_now};
 use crate::github_connection::{
@@ -19,7 +16,7 @@ const SLOW_DOWN: Duration = Duration::from_secs(5);
 struct ProcessGitHub(Entity<GitHubSession>);
 impl Global for ProcessGitHub {}
 
-/// Opens a URL in the system browser. Tests replace it so they never launch one.
+/// Tests replace it so they never launch a browser.
 pub(crate) type OpenUrl = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,7 +41,7 @@ impl GitHubFailure {
         }
     }
 
-    /// Whether the person is still connected, so Try again searches rather than signs in.
+    /// Try again then searches rather than signs in.
     #[must_use]
     pub const fn still_connected(self) -> bool {
         matches!(
@@ -81,8 +78,6 @@ impl GitHubSession {
         if let Some(session) = cx.try_global::<ProcessGitHub>() {
             return session.0.clone();
         }
-        // The composition root decides what GitHub and the token store are: tests and the
-        // verify sandbox get none and an in-memory store.
         let host = crate::host::Host::get(cx);
         let open_browser = host.open_browser;
         let entity = cx.new(|cx| {

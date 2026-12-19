@@ -9,8 +9,8 @@ use super::{
 };
 use crate::features::menu::view_item;
 use crate::features::{harness_stack::HarnessAvatarStack, resource_components::kind_label};
+use crate::presenters::{CHOOSE_HARNESSES, FINISH_SETUP};
 use crate::routes::discover::sources::source_presenters::{SourceAction, SourceLine};
-use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, render_tag_picker_body,
 };
@@ -29,6 +29,7 @@ use crate::routes::resources::version_picker::{
     LOADING_VERSIONS, PickerList, SHOW_FULL_HISTORY, VERSIONS_LOAD_FAILED, VersionPicker,
     VersionPickerFact, trigger_accessible_name,
 };
+use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, quiet_open_button,
     tag_button,
@@ -100,7 +101,7 @@ pub(super) struct FactsStrip {
     pub(super) off_line: Option<OffLine>,
     /// Labels of the Targets deselected at install.
     pub(super) excluded_targets: Arc<[String]>,
-    /// Targets an enabled harness plugin provides (S4b): a line each only when it has something
+    /// Targets an enabled harness plugin provides: a line each only when it has something
     /// to say beyond "From plugin …" (a copy to remove, or what became of one).
     pub(super) plugin_lines: Vec<PluginLine>,
     /// "Claude Code already has a CLAUDE.md": Targets whose instruction file is taken.
@@ -155,7 +156,7 @@ impl RenderOnce for FactsStrip {
         // copies: these lines are for the rest.
         let attention = attention_locations(&facts, &taken_copies.targets, exception.as_ref());
         let built_in = built_in_locations(&facts);
-        // A harness that loads the Resource from a plugin has it (S4b). While no harness gets
+        // A harness that loads the Resource from a plugin has it. While no harness gets
         // the Library at all, the Library's own line says so once, not every Resource. When
         // delivery is held by unreadable permissions, the Permissions row or request banner
         // already explains why it is not sent.
@@ -198,7 +199,12 @@ impl RenderOnce for FactsStrip {
                     // A Target the user deselected offers its own Send below; otherwise no harness
                     // is enabled, and enabling one is the way on.
                     HarnessesDisplay::InstalledNowhere {
-                        set_up: excluded_targets.is_empty().then(|| view.clone()),
+                        set_up: excluded_targets.is_empty().then(|| {
+                            (
+                                view.clone(),
+                                set_up_action(SetupStageModel::get(cx).read(cx).stage()),
+                            )
+                        }),
                     }
                 } else {
                     HarnessesDisplay::None
@@ -612,7 +618,7 @@ fn tags_row(
 /// The Versions row. With one version: "1 version, added Jan 1 ›" (or "1 version and 1 saved
 /// copy, added Dec 7 ›" when pre-sync harness backups exist on the current head), one quiet
 /// button that opens Version history; its tooltip says so. With two or more: the picker,
-/// "Version 4 · Dec 12, 14:02 ⌄", whose menu lists the published versions.
+/// "Version 4 ⌄", whose menu lists the published versions.
 fn versions_row(
     versions: Option<String>,
     picker: Option<VersionPickerFact>,
@@ -695,7 +701,7 @@ fn version_menu_items(
         PickerList::Failed => menu.item(PopupMenuItem::new(VERSIONS_LOAD_FAILED).disabled(true)),
         PickerList::Loaded(versions) => versions.iter().fold(menu, |menu, version| {
             let title: SharedString = version.title().into();
-            let time: SharedString = version.time.clone().into();
+            let detail: SharedString = version.detail().into();
             let revision_id = version.revision_id.clone();
             let view = view.clone();
             menu.item(
@@ -704,16 +710,17 @@ fn version_menu_items(
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(time.clone()),
+                            .child(detail.clone()),
                     )
                 })
                 .accessibility_label(version.accessible_name())
                 .checked(version.is_current)
+                .disabled(!version.usable)
                 .on_click(move |_, window, cx| {
-                    let event = ResourceDetailEvent::PreviewVersion(revision_id.clone());
+                    let event = ResourceDetailEvent::ChooseVersion(revision_id.clone());
                     let _ = view.update(cx, |view, cx| {
-                        // Focus stays in the details, where Escape leaves the preview, even
-                        // when the menu was opened by a click from the list.
+                        // Focus stays in the details, even when the menu was opened by a click
+                        // from the list.
                         view.heading_focus.focus(window, cx);
                         cx.emit(event);
                     });
@@ -729,7 +736,7 @@ fn version_menu_items(
 /// See changes' glyph: a file with + and −.
 const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";
 
-/// The follow banner's See changes (L5): an icon button whose tooltip is its accessible name,
+/// The follow banner's See changes: an icon button whose tooltip is its accessible name,
 /// opening Version history on the waiting update.
 fn see_changes_button(view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
     icon_button(
@@ -806,7 +813,7 @@ pub(super) fn render_follow_banner(
         .into_any_element()
 }
 
-/// The banner over the facts while the skill's update waits on its eval check (E12): a spinner
+/// The banner over the facts while the skill's update waits on its eval check: a spinner
 /// while the check runs, what it runs or found, then its buttons (See cases, Run check again,
 /// Use the update anyway) as the state offers them.
 pub(super) fn render_update_check_banner(
@@ -970,13 +977,28 @@ fn type_row(kind: ResourceKind, labels: Pixels, cx: &App) -> impl IntoElement {
 enum HarnessesDisplay {
     Present(Arc<[HarnessId]>),
     InstalledNowhere {
-        set_up: Option<WeakEntity<ResourceDetailView>>,
+        set_up: Option<(
+            WeakEntity<ResourceDetailView>,
+            (&'static str, ResourceDetailEvent),
+        )>,
     },
     None,
 }
 
+/// The installed-nowhere line's way on: before Setup is confirmed, Finish setup opens Setup;
+/// after it, Choose harnesses opens Settings' Harnesses page.
+pub(crate) const fn set_up_action(stage: SetupStage) -> (&'static str, ResourceDetailEvent) {
+    match stage {
+        SetupStage::NotSetUp => (FINISH_SETUP, ResourceDetailEvent::FinishSetup),
+        SetupStage::LibraryOnly | SetupStage::Delivering => {
+            (CHOOSE_HARNESSES, ResourceDetailEvent::SetUpHarnesses)
+        }
+    }
+}
+
 /// The Harnesses row: an overlapping stack of harness brand marks when installed, or "None"
-/// (with Set up harnesses when the detail pane owns the empty-harness recovery action).
+/// (with Finish setup or Choose harnesses when the detail pane owns the empty-harness recovery
+/// action).
 fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement {
     let value = match display {
         HarnessesDisplay::Present(harnesses) => {
@@ -996,13 +1018,12 @@ fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement 
                     .aria_description(INSTALLED_NOWHERE)
                     .child("None"),
             )
-            .when_some(set_up, |this, view| {
+            .when_some(set_up, |this, (view, (label, event))| {
                 this.child(
-                    // It leads to Settings' Harnesses page.
                     app_button("resource-set-up-harnesses", ButtonRole::Neutral)
-                        .label(SET_UP_HARNESSES)
+                        .label(label)
                         .xsmall()
-                        .on_click(emit_on_click(view, ResourceDetailEvent::SetUpHarnesses)),
+                        .on_click(emit_on_click(view, event)),
                 )
             })
             .into_any_element(),
@@ -1017,11 +1038,14 @@ fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement 
     fact_row("resource-harnesses-fact-value", "Harnesses", labels, value)
 }
 
-/// The source line (S4a): "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills:
+/// The source line: "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills:
 /// Update available" with Update as the page's primary, "⚑ acme/skills: Unavailable" with Try
 /// again, "⚑ …: Folder moved" with Change source folder, "…: Offline, checked 2h ago", or "…:
 /// Checking".
-#[allow(clippy::too_many_lines)] // One line and its actions, read top to bottom.
+#[expect(
+    clippy::too_many_lines,
+    reason = "One line and its actions, read top to bottom"
+)]
 fn source_status_line(
     line: SourceLine,
     view: WeakEntity<ResourceDetailView>,
@@ -1446,7 +1470,7 @@ fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// "Claude Code plugin ⓘ" with Remove copy and Uninstall plugin (S4b): the harness loads the
+/// "Claude Code plugin ⓘ" with Remove copy and Uninstall plugin: the harness loads the
 /// Resource from its own plugin, and Kitling's copy there can go. The reason is the ⓘ tooltip,
 /// which keyboard users reach by focusing it. What follows replaces itself in place: Remove copy
 /// (asks first), busy while it runs, then "Copy removed", or why nothing was removed with Try

@@ -1,14 +1,8 @@
 //! Installing and resolving upstream sources through the canonical authoring journal.
 //!
-//! An install writes every member's canonical bytes (the upstream bytes verbatim, modes
-//! included), its baseline capsule (the same bytes, which are the upstream bundle at the pin),
-//! and the source and member rows in one authoring transaction. A resolve writes each member's
-//! resolved bytes, its new baseline capsule, and the new pin the same way, under a
-//! `HeadAndBundle` precondition per member. The journal recovers either to all of it or none, so
-//! neither needs ledger states or recovery code of its own.
-//!
-//! Baseline capsules live in the Library's capsule directory, named by source, Resource, and
-//! baseline digest, with a manifest that names their upstream owner.
+//! An install or resolve writes its bytes, baseline capsules and rows in one authoring
+//! transaction, so the journal recovers either all of it or none and neither needs recovery
+//! code of its own.
 
 use super::bundle_transaction::{
     CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream, commit_metadata,
@@ -356,13 +350,12 @@ where
     I: IdGenerator,
     C: Clock,
 {
-    /// Installs a reviewed upstream source as new Resources, one per member, in one authoring
-    /// transaction with their baselines and the source rows. A name already in use takes the
-    /// first free slug; a linked member joins its existing Resource, whose files stay, and a
-    /// replacing member joins its existing Resource with the member's files as its newest
-    /// revision (either joins the Project the source installs into). Returns the new and the
-    /// replaced Resources, whose files changed.
-    #[allow(clippy::too_many_lines)]
+    /// A name already in use takes the first free slug. Returns the new and the replaced
+    /// Resources, whose files changed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one transaction for every member, its baseline, and the source rows"
+    )]
     pub fn install_from_upstream(
         &self,
         data_root: &Path,
@@ -642,10 +635,12 @@ where
         Ok((resources, replaced_revisions))
     }
 
-    /// Resolves a reviewed update of a whole source: each member's bytes from its decisions,
-    /// its new baseline, and the new pin, in one authoring transaction. Every member must carry
-    /// a `HeadAndBundle` precondition that still holds and a decision for every plan row.
-    #[allow(clippy::too_many_lines)]
+    /// Every member must carry a `HeadAndBundle` precondition that still holds and a decision for
+    /// every plan row.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every member's bytes, baseline, and the pin move in one transaction"
+    )]
     pub fn resolve_upstream(
         &self,
         data_root: &Path,
@@ -904,10 +899,9 @@ where
     I: IdGenerator,
     C: Clock,
 {
-    /// Replaces `resource_id`'s content with its source's files at the pin (its baseline): the
-    /// update it did not take. The old content stays in its history, its updates resume, and a
-    /// permission of the new files is declined on a path the user never approved, as an
-    /// update's is. Returns the source and, when the content changed, the Resource.
+    /// Replaces `resource_id`'s content with its baseline: the update it did not take. A
+    /// permission of the new files is declined on a path the user never approved, as an update's
+    /// is. Returns the source and, when the content changed, the Resource.
     pub fn use_source_version(
         &self,
         rules: &dyn engine::ports::DeliveryRules,
@@ -1013,9 +1007,8 @@ where
     }
 }
 
-/// The permissions of `bundle` (with its `manifest`) as `current`'s new files, declined on every
-/// path the user never approved for the Resource: taking a source's files never grants trust,
-/// and a path they had approved waits for them again, as after an update.
+/// Taking a source's files never grants trust, and a path the user had approved waits for them
+/// again, as after an update.
 fn declined_on_new_paths(
     rules: &dyn engine::ports::DeliveryRules,
     approved: &domain::trust::ApprovedFiles,
@@ -1222,10 +1215,7 @@ pub fn remove_upstream_source(
     Ok(members)
 }
 
-/// Assigns every project-scoped member of `source_id` to `project_id`.
-///
-/// Global (user-scope) members are left untouched so assigning them never strips user-scope
-/// delivery. Returns the newly assigned Resource ids.
+/// Returns the newly assigned Resource ids.
 pub fn assign_upstream_source_to_project(
     data_root: &Path,
     source_id: &UpstreamSourceId,
@@ -1246,8 +1236,7 @@ pub fn assign_upstream_source_to_project(
     let mut assigned = Vec::new();
     for member in &stored.members {
         let resource_id = member.resource_id.as_str();
-        // Only share resources that are already project-scoped; a global resource already reaches
-        // every project via user scope and assigning it to a project would remove it from user scope.
+        // Assigning a global Resource to a Project would remove it from user scope.
         let already_project_scoped = snapshot
             .projects
             .iter()

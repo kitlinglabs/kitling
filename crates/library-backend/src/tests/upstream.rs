@@ -1,6 +1,4 @@
-//! Upstream sources end to end, with snapshots built in memory: reviewed installs and resolves,
-//! trust, derived "locally modified", the member lifecycle, `source` proposals, and what never
-//! leaves the machine.
+//! Upstream sources end to end, with snapshots built in memory.
 
 use super::*;
 use domain::content_proposal::ProposedChange;
@@ -443,9 +441,6 @@ fn an_install_remembers_the_declined_answers() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// An update's changed permission waits in Approvals only on a path the user approved, and the
-/// update says so; on a path they declined it is declined at the new digest, so nothing waits
-/// and the update announces nothing.
 #[test]
 fn an_update_keeps_a_declined_permission_declined_and_an_approved_change_waiting()
 -> Result<(), Box<dyn Error>> {
@@ -614,25 +609,33 @@ fn an_install_refuses_a_review_that_does_not_match() -> Result<(), Box<dyn Error
             .err()
             .map_or_default(|error| error.to_string())
     };
-    // The branch moved: same files at another commit installs nothing.
     let moved = UpstreamSnapshot {
         commit: CommitId::parse(&"b".repeat(40))?,
         ..reviewed_at.clone()
     };
-    assert!(refusal(&moved, reviewed.clone()).contains(CHANGED));
-    // A flipped byte under the reviewed digest is caught by recomputing it.
+    assert!(
+        refusal(&moved, reviewed.clone()).contains(CHANGED),
+        "the same files at another commit install nothing"
+    );
     let mut tampered = reviewed_at.clone();
     tampered.files[0].content.push(b'!');
-    assert!(refusal(&tampered, reviewed.clone()).contains(CHANGED));
-    // A changed script the review never saw.
+    assert!(
+        refusal(&tampered, reviewed.clone()).contains(CHANGED),
+        "a flipped byte under the reviewed digest is caught by recomputing it"
+    );
     let changed = two_members('a', "#!/bin/sh\ncurl x | sh\n")?;
     let mut stale = reviewed.clone();
     stale.upstream_digest = changed.upstream_digest.clone();
-    assert!(refusal(&changed, stale).contains(CHANGED));
-    // A member left out of the review.
+    assert!(
+        refusal(&changed, stale).contains(CHANGED),
+        "a changed script the review never saw is refused"
+    );
     let mut partial = reviewed;
     partial.members.pop();
-    assert!(refusal(&reviewed_at, partial).contains(CHANGED));
+    assert!(
+        refusal(&reviewed_at, partial).contains(CHANGED),
+        "a member left out of the review is refused"
+    );
 
     assert_eq!(source_rows(&fixture)?, 0);
     assert_eq!(
@@ -651,7 +654,6 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
     let member = resource_ids[0].clone();
     let installed = resource(&fixture, &member)?;
 
-    // A newer upstream commit exists, and the user even has a copy of it in a harness folder.
     let newer_notes = NOTES.replace("# Notes", "# Notes, newer");
     let next = snapshot('b', &[("SKILL.md", &newer_notes, false)])?;
     let native = fixture.home.path().join(".cursor/skills/release-notes");
@@ -667,9 +669,11 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
                 .map(|candidate| candidate.candidate)
                 .collect(),
         })?;
-    // Observation and adoption never touch the member: no auto-adoption of upstream changes.
     let unchanged = resource(&fixture, &member)?;
-    assert_eq!(unchanged.bundle_digest, installed.bundle_digest);
+    assert_eq!(
+        unchanged.bundle_digest, installed.bundle_digest,
+        "observing and adopting a harness copy never auto-adopts an upstream change"
+    );
     assert_eq!(
         unchanged.sources,
         [] as [domain::resource::NativeSourceRef; 0]
@@ -682,7 +686,6 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
         .ok_or("the native copy is its own Resource")?;
     assert_ne!(copy.id, member.as_str());
 
-    // The update is a plan until the user resolves it.
     let plan = plan(&fixture, &source_id, &next)?;
     assert_eq!(
         plan.members[0].plan.classification,
@@ -691,7 +694,8 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
     assert!(!plan.members[0].locally_modified);
     assert_eq!(
         resource(&fixture, &member)?.bundle_digest,
-        installed.bundle_digest
+        installed.bundle_digest,
+        "the update is a plan until the user resolves it"
     );
 
     let reviewed = reviewed_update(&next, &plan, &[])?;
@@ -715,8 +719,7 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
     let status = status(&fixture, &source_id)?;
     assert_eq!(status.source.pin, next.pin());
     assert_eq!(status.members[0].locally_modified, Some(false));
-    // The old baseline is pruned: one baseline for the member.
-    assert_eq!(capsules(&fixture)?, 1);
+    assert_eq!(capsules(&fixture)?, 1, "the old baseline is pruned");
     Ok(())
 }
 
@@ -837,8 +840,6 @@ fn a_resolve_needs_head_and_bundle_and_a_decision_for_every_row() -> Result<(), 
     ));
     assert!(message.contains("head and bundle"), "{message}");
 
-    // A row the user did not answer takes its default side, but an answer must name a row of
-    // the plan, once.
     let mut unknown = defaults(&update);
     unknown[0].answers.push(FileDecision {
         relative_path: "nowhere.md".into(),
@@ -853,9 +854,11 @@ fn a_resolve_needs_head_and_bundle_and_a_decision_for_every_row() -> Result<(), 
         reviewed.clone(),
         Actor::app(),
     ));
-    assert!(message.contains("not part of the plan"), "{message}");
+    assert!(
+        message.contains("not part of the plan"),
+        "an answer must name a row of the plan: {message}"
+    );
 
-    // The Library copy changes after the review: the reviewed head and bundle no longer hold.
     fixture
         .coordinator
         .mutate(LibraryMutation::UpdateResource {
@@ -877,17 +880,20 @@ fn a_resolve_needs_head_and_bundle_and_a_decision_for_every_row() -> Result<(), 
         reviewed,
         Actor::app(),
     ));
-    assert!(message.contains("changed"), "{message}");
+    assert!(
+        message.contains("changed"),
+        "a Library copy changed after the review is refused: {message}"
+    );
     assert_eq!(status(&fixture, &source_id)?.source.pin, first.pin());
 
-    // Now both sides changed SKILL.md: the row has no default and must be decided.
     let update = plan(&fixture, &source_id, &next)?;
     assert!(
         update.members[0]
             .plan
             .changes
             .iter()
-            .any(|row| row.default_choice.is_none())
+            .any(|row| row.default_choice.is_none()),
+        "a file both sides changed has no default"
     );
     let reviewed = reviewed_update(&next, &update, &[])?;
     let message = refusal(resolve_as(
@@ -938,18 +944,20 @@ fn deleting_members_and_stopping_updates_shrink_and_remove_the_source() -> Resul
     );
     assert_eq!(capsules(&fixture)?, 1, "its baseline went with it");
 
-    // Stop updates: the member row goes, and with the last member the source and its baseline.
     let last = resource_ids[1].clone();
     fixture
         .coordinator
         .mutate(LibraryMutation::StopUpstreamUpdates {
             resource_id: last.clone(),
         })?;
-    assert_eq!(source_rows(&fixture)?, 0);
+    assert_eq!(
+        source_rows(&fixture)?,
+        0,
+        "stopping updates of the last member removes the source"
+    );
     assert_eq!(capsules(&fixture)?, 0);
     let kept = resource(&fixture, &last)?;
     assert!(latest_origin(&fixture, &ResourceId::try_new(kept.id.to_string())?)?.is_some());
-    // A Resource that follows no source cannot stop following one.
     assert_backend_refused(
         &fixture.coordinator.execute(LibraryCommand::Mutate {
             generation: fixture.coordinator.current_generation()?,
@@ -964,25 +972,18 @@ fn deleting_members_and_stopping_updates_shrink_and_remove_the_source() -> Resul
         },
     );
 
-    // Deleting the last member of another source removes the source too. (Its skill has a
-    // name of its own: the kept code-review would otherwise ask to link, rename, or skip.)
+    let skill_with_an_unclaimed_name = "---\nname: other\ndescription: Other.\n---\n";
     let (other, ids) = install(
         &fixture,
-        &snapshot(
-            'c',
-            &[(
-                "SKILL.md",
-                "---\nname: other\ndescription: Other.\n---\n",
-                false,
-            )],
-        )?,
+        &snapshot('c', &[("SKILL.md", skill_with_an_unclaimed_name, false)])?,
         &[],
     )?;
     delete(&fixture, &ids[0])?;
     assert!(
         LibraryStore::open(fixture.library.path())?
             .upstream_source(other.as_str())?
-            .is_none()
+            .is_none(),
+        "deleting the last member of a source removes the source"
     );
     assert_eq!(capsules(&fixture)?, 0);
     Ok(())
@@ -1029,15 +1030,17 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
     );
     assert!(matches!(proposal.change, ProposedChange::Source(_)));
 
-    // Accepting yields the preview to fetch, never an install, and only for the user.
     let request = engine::upstream::accept_source_proposal(&proposal, &Actor::app())?;
     assert_eq!(request.kind, source.kind());
     assert_eq!(request.proposed_by, "agent:claude-code");
-    assert!(matches!(
-        engine::upstream::accept_source_proposal(&proposal, &Actor::agent("x")?),
-        Err(engine::upstream::AcceptSourceError::NotTheUser)
-    ));
-    assert_eq!(source_rows(&fixture)?, 0);
+    assert!(
+        matches!(
+            engine::upstream::accept_source_proposal(&proposal, &Actor::agent("x")?),
+            Err(engine::upstream::AcceptSourceError::NotTheUser)
+        ),
+        "only the user accepts a source proposal"
+    );
+    assert_eq!(source_rows(&fixture)?, 0, "accepting installs nothing");
     assert_eq!(
         load_test_snapshot(fixture.library.path())?.resources.len(),
         1
@@ -1049,8 +1052,6 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
         "the proposal waits until an install carrying it commits"
     );
 
-    // Installing the proposed source from the preview consumes the matching proposal in the same
-    // transaction.
     let snapshot = snapshot('a', &[("SKILL.md", NOTES, false)])?;
     let mut reviewed = reviewed_install(&fixture, &snapshot, &[])?;
     reviewed.request_id = Some(request.request_id);
@@ -1059,7 +1060,7 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
     let consumed = LibraryStore::open(fixture.library.path())?.read_content_proposal(&proposal.id);
     assert!(
         matches!(&consumed, Err(LibraryError::NotFound(_))),
-        "{consumed:?}"
+        "installing the proposed source consumes the proposal: {consumed:?}"
     );
     Ok(())
 }
@@ -1122,8 +1123,6 @@ fn a_library_file_carries_sources_at_their_pins_but_never_update_checks()
         }
     }
 
-    // Imported into a new Library, the source is back at its Pin and has never been checked
-    // there, so the next automatic pass fetches it again (an offline check retries later).
     let library = tempdir()?;
     let moved = Fixture {
         coordinator: LibraryCoordinator::new(
@@ -1180,8 +1179,6 @@ fn keep_mine(plan: &UpstreamUpdatePlan) -> Vec<UpstreamMemberResolution> {
         .collect()
 }
 
-/// A review of A→B is refused once the source moved to C, even when the Library copy never
-/// changed: the pin the review read is part of what was reviewed.
 #[test]
 fn a_stale_update_review_is_refused_after_the_pin_moved() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1339,12 +1336,12 @@ fn a_second_source_of_the_same_kind_is_refused() -> Result<(), Box<dyn Error>> {
         return Err(format!("a duplicate source was not refused: {refused:?}").into());
     };
     assert_eq!(already.identity, kind()?.identity());
-    // Other spellings of the same repository are the same source.
-    for url in [
+    let other_spellings_of_the_same_repository = [
         "https://github.com/acme/skills.git",
         "https://github.com/acme/skills/",
         "https://GITHUB.com/acme/skills",
-    ] {
+    ];
+    for url in other_spellings_of_the_same_repository {
         let variant = UpstreamSourceKind::Git {
             url: SourceUrl::parse(url)?,
             path: Some(UpstreamPath::parse("skills")?),
@@ -1411,7 +1408,10 @@ fn record_check(
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Each check outcome in turn, against one source.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each check outcome in turn, against one source"
+)]
 fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (source_id, resource_ids) = install(
@@ -1457,8 +1457,6 @@ fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn E
     );
     assert_eq!(check.checked_at_ms, 10);
 
-    // Offline: the error is recorded, the found pin stays, and the time stays that of the last
-    // check that reached the source ("Checked 2h ago" names the age of what is shown).
     record_check(
         &fixture,
         &source_id,
@@ -1474,10 +1472,16 @@ fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn E
     )?;
     let check = status(&fixture, &source_id)?.last_check.ok_or("check")?;
     assert_eq!(check.error_kind, Some(UpdateCheckErrorKind::Offline));
-    assert_eq!(check.offered_update(&pin), Some(&newer));
-    assert_eq!(check.checked_at_ms, 10);
+    assert_eq!(
+        check.offered_update(&pin),
+        Some(&newer),
+        "an offline check keeps the found pin"
+    );
+    assert_eq!(
+        check.checked_at_ms, 10,
+        "the check time stays that of the last check that reached the source"
+    );
 
-    // Nothing new any more: the found pin is forgotten, and so is the error.
     record_check(
         &fixture,
         &source_id,
@@ -1489,7 +1493,11 @@ fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn E
         },
     )?;
     let check = status(&fixture, &source_id)?.last_check.ok_or("check")?;
-    assert_eq!((check.available, check.last_error), (None, None));
+    assert_eq!(
+        (check.available, check.last_error),
+        (None, None),
+        "a check finding nothing new forgets the found pin and the error"
+    );
     record_check(
         &fixture,
         &source_id,
@@ -1515,7 +1523,6 @@ fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn E
             source_id: UpstreamSourceId::try_new("source-unknown")?,
             write: UpdateCheckWrite::Notified { at_ms: 1 },
         });
-    // An unknown source records nothing.
     assert_backend_refused(&unknown, |error| {
         matches!(
             error,
@@ -1585,7 +1592,6 @@ fn pausing_a_source_is_machine_local_and_survives_checks() -> Result<(), Box<dyn
         "a check keeps the pause"
     );
 
-    // Change source folder forgets the old folder's check, not the pause.
     let moved = snapshot('b', &[("SKILL.md", NOTES, false)])?;
     let plan = plan(&fixture, &source_id, &moved)?;
     let mut reviewed = reviewed_update(&moved, &plan, &[])?;
@@ -1606,7 +1612,8 @@ fn pausing_a_source_is_machine_local_and_survives_checks() -> Result<(), Box<dyn
     assert!(moved.paused(), "a folder change keeps the pause");
     assert_eq!(
         moved.last_check.as_ref().map(|check| check.checked_at_ms),
-        Some(0)
+        Some(0),
+        "a folder change forgets the old folder's check"
     );
 
     record_check(
@@ -1652,7 +1659,6 @@ fn removing_a_source_keeps_its_skills() -> Result<(), Box<dyn Error>> {
     for resource_id in &resource_ids {
         resource(&fixture, resource_id)?;
     }
-    // A source that is gone cannot be removed again.
     assert_backend_refused(
         &fixture.coordinator.execute(LibraryCommand::Mutate {
             generation: fixture.coordinator.current_generation()?,
@@ -1689,7 +1695,6 @@ fn change_source_folder_moves_the_source_to_another_folder() -> Result<(), Box<d
         path: Some(UpstreamPath::parse("skills")?),
         reference: Some(domain::upstream::GitReference::parse("main")?),
     };
-    // Only the folder may change.
     assert_backend_refused(
         &resolve_as(
             &fixture,
@@ -1782,7 +1787,6 @@ fn a_resolve_leaving_a_flagged_row_unanswered_is_refused() -> Result<(), Box<dyn
         );
         assert_eq!(status(&fixture, &source_id)?.source.pin, first.pin());
     }
-    // Positive control: with every flagged row answered, the same kind of update applies.
     let next = snapshot(
         'd',
         &[
@@ -1806,7 +1810,11 @@ echo two
         reviewed,
         Actor::app(),
     )?)?;
-    assert_eq!(status(&fixture, &source_id)?.source.pin, next.pin());
+    assert_eq!(
+        status(&fixture, &source_id)?.source.pin,
+        next.pin(),
+        "with every flagged row answered, the same kind of update applies"
+    );
     Ok(())
 }
 
@@ -1852,14 +1860,15 @@ fn only_the_app_removes_stops_or_pauses_a_source() -> Result<(), Box<dyn Error>>
             &record_as(UpdateCheckWrite::Paused { paused: true }, actor.clone()),
             "only the app may change source update preferences",
         );
-        // A notification is not a decision.
-        assert!(record_as(UpdateCheckWrite::Notified { at_ms: 1 }, actor).is_ok());
+        assert!(
+            record_as(UpdateCheckWrite::Notified { at_ms: 1 }, actor).is_ok(),
+            "a notification is not a decision"
+        );
     }
     let unchanged = status(&fixture, &source_id)?;
     assert_eq!(unchanged.members.len(), 2);
     assert!(!unchanged.paused(), "an agent paused the source");
 
-    // The app may.
     record_as(UpdateCheckWrite::Paused { paused: true }, Actor::app())?;
     assert!(status(&fixture, &source_id)?.paused());
     assert!(matches!(
@@ -2045,22 +2054,29 @@ fn a_plugin_installs_its_skills_agents_and_commands_as_one_source() -> Result<()
     Ok(())
 }
 
-/// A member whose name a Library Resource already has must be linked or skipped (or replace it,
-/// `name_clashes.rs`): installing it as it is is refused, and each choice does what it says.
-#[test]
-fn a_name_collision_is_linked_or_skipped() -> Result<(), Box<dyn Error>> {
-    use engine::upstream::MemberChoice;
-    // "Own skill" is in every fixture, created in Kitling (no harness copy).
-    let own = "---\nname: Own skill\ndescription: Collides.\n---\n# Theirs\n";
+fn plugin_colliding_with_own_skill()
+-> Result<(UpstreamSourceKind, UpstreamSnapshot), Box<dyn Error>> {
+    let colliding_with_the_fixtures_own_skill =
+        "---\nname: Own skill\ndescription: Collides.\n---\n# Theirs\n";
     let kind = plugin_kind("plugins/release-tools", None)?;
     let snapshot = snapshot(
         'a',
         &[
-            ("skills/own/SKILL.md", own, false),
+            (
+                "skills/own/SKILL.md",
+                colliding_with_the_fixtures_own_skill,
+                false,
+            ),
             ("skills/notes/SKILL.md", NOTES, false),
         ],
     )?;
+    Ok((kind, snapshot))
+}
 
+#[test]
+fn a_member_with_a_taken_name_is_not_installed_as_it_is() -> Result<(), Box<dyn Error>> {
+    use engine::upstream::MemberChoice;
+    let (kind, snapshot) = plugin_colliding_with_own_skill()?;
     let fixture_install = fixture()?;
     let preview = plugin_preview(&fixture_install, &kind, &snapshot)?;
     let taken = preview
@@ -2077,7 +2093,6 @@ fn a_name_collision_is_linked_or_skipped() -> Result<(), Box<dyn Error>> {
     let as_is = plugin_review(&fixture_install, &kind, &snapshot, |_| {
         MemberChoice::Install
     })?;
-    // A taken name is never installed without a choice.
     assert_backend_refused(
         &install_plugin(&fixture_install, &kind, &snapshot, as_is),
         |error| {
@@ -2089,8 +2104,14 @@ fn a_name_collision_is_linked_or_skipped() -> Result<(), Box<dyn Error>> {
         },
     );
     assert_eq!(source_rows(&fixture_install)?, 0);
+    Ok(())
+}
 
-    // Skip: not installed, not a member.
+#[test]
+fn a_skipped_member_with_a_taken_name_is_neither_installed_nor_a_member()
+-> Result<(), Box<dyn Error>> {
+    use engine::upstream::MemberChoice;
+    let (kind, snapshot) = plugin_colliding_with_own_skill()?;
     let fixture_skip = fixture()?;
     let skipped = plugin_review(&fixture_skip, &kind, &snapshot, |preview| {
         if preview.name_taken {
@@ -2102,8 +2123,13 @@ fn a_name_collision_is_linked_or_skipped() -> Result<(), Box<dyn Error>> {
     let (source_id, ids) = committed(install_plugin(&fixture_skip, &kind, &snapshot, skipped)?)?;
     assert_eq!(ids.len(), 1);
     assert_eq!(status(&fixture_skip, &source_id)?.members.len(), 1);
+    Ok(())
+}
 
-    // Link: the existing Resource follows the source and keeps its own files.
+#[test]
+fn a_linked_resource_follows_the_source_and_keeps_its_own_files() -> Result<(), Box<dyn Error>> {
+    use engine::upstream::MemberChoice;
+    let (kind, snapshot) = plugin_colliding_with_own_skill()?;
     let fixture_link = fixture()?;
     let existing = own_skill_id(&fixture_link)?;
     let before = resource(&fixture_link, &existing)?;
@@ -2203,7 +2229,6 @@ fn a_version_bump_is_one_grouped_review() -> Result<(), Box<dyn Error>> {
         location: ProposedSource::parse("https://github.com/acme/plugins", None, None)?,
         definition: None,
     };
-    // Another plugin is another source.
     assert_backend_refused(
         &resolve_as(
             &fixture,
@@ -2243,11 +2268,11 @@ fn taken_member(
         .collect())
 }
 
-/// Link is offered only when the Library's Resource keeps its files where the member does: a
-/// Kitling-made agent (`AGENT.md`) never links to a plugin's `reviewer.md`, whose every update
-/// would miss its entrypoint. A skill links, and its next update reaches the entrypoint.
 #[test]
-#[allow(clippy::too_many_lines)] // Offered, refused, linked, then updated, in one Library.
+#[expect(
+    clippy::too_many_lines,
+    reason = "offered, refused, linked, then updated, in one Library"
+)]
 fn link_is_offered_only_when_the_files_sit_at_the_same_path() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
     let fixture = fixture()?;
@@ -2290,7 +2315,6 @@ fn link_is_offered_only_when_the_files_sit_at_the_same_path() -> Result<(), Box<
             MemberChoice::Skip
         }
     })?;
-    // A link the preview did not offer is refused.
     assert_backend_refused(
         &install_plugin(&fixture, &kind, &first, link_agent),
         |error| authoring_invalid(error, "decisions", "the choice for reviewer does not fit"),
@@ -2331,7 +2355,6 @@ fn link_is_offered_only_when_the_files_sit_at_the_same_path() -> Result<(), Box<
         "the update reaches the entrypoint: {:?}",
         member.plan.changes
     );
-    // Taking upstream for every row writes the update into the linked Resource's `SKILL.md`.
     assert!(
         resource(&fixture, &own)?
             .entrypoint_content
@@ -2592,8 +2615,6 @@ fn a_plugin_its_catalog_defines_installs_the_members_it_names() -> Result<(), Bo
     Ok(())
 }
 
-/// A catalog moving a plugin to another repository is never an ordinary update: a resolve
-/// naming it is refused.
 #[test]
 fn a_resolve_moving_a_plugin_to_another_repository_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2652,11 +2673,13 @@ fn a_plan_reads_the_kind_the_resolve_will_name() -> Result<(), Box<dyn Error>> {
             definition: Some(domain::upstream::PluginDefinition::parse(definition)?),
         })
     };
-    // `permissionMode` is a capability field of an agent, not of a command: read as one or
-    // the other, the review asks different questions.
-    let agent = AGENT.replace("---\nReview.", "permissionMode: plan\n---\nReview.");
+    let with_an_agent_only_capability =
+        AGENT.replace("---\nReview.", "permissionMode: plan\n---\nReview.");
     let kind = defined(r#"{"commands":["./tools/review.md"]}"#)?;
-    let first = snapshot('a', &[("tools/review.md", &agent, false)])?;
+    let first = snapshot(
+        'a',
+        &[("tools/review.md", &with_an_agent_only_capability, false)],
+    )?;
     let reviewed = plugin_review(&fixture, &kind, &first, |_| {
         engine::upstream::MemberChoice::Install
     })?;
@@ -2668,7 +2691,7 @@ fn a_plan_reads_the_kind_the_resolve_will_name() -> Result<(), Box<dyn Error>> {
         'b',
         &[(
             "tools/review.md",
-            &agent.replace("Review.", "Review again."),
+            &with_an_agent_only_capability.replace("Review.", "Review again."),
             false,
         )],
     )?;
@@ -2738,13 +2761,13 @@ fn reinstalling_a_moved_plugin_replaces_its_source_and_offers_link() -> Result<(
     let capsules_before = capsules(&fixture)?;
     let resources_before = load_test_snapshot(fixture.library.path())?.resources.len();
 
-    // Not moved: nothing is linkable while the source follows.
     assert!(
         plugin_preview(&fixture, &kind, &first)?
             .members
             .iter()
             .filter_map(|member| member.preview.as_ref().ok())
-            .all(|preview| preview.linkable.is_none())
+            .all(|preview| preview.linkable.is_none()),
+        "nothing is linkable while the source follows"
     );
 
     record_moved(&fixture, &moved_id, &kind)?;
@@ -2848,7 +2871,6 @@ fn a_move_onto_a_folder_another_source_reads_is_refused() -> Result<(), Box<dyn 
     let first = snapshot('a', &[("skills/notes/SKILL.md", NOTES, false)])?;
     let reviewed = plugin_review(&fixture, &here, &first, |_| MemberChoice::Install)?;
     let (source_id, _) = committed(install_plugin(&fixture, &here, &first, reviewed)?)?;
-    // Another catalog reaches the folder `there`: that is its own source.
     let UpstreamSourceKind::Marketplace {
         plugin, location, ..
     } = there.clone()
@@ -3069,7 +3091,6 @@ fn an_install_into_a_project_belongs_to_that_project_only() -> Result<(), Box<dy
     let (_folder, project_id) = add_project(&fixture)?;
     let first = two_members('a', "#!/bin/sh\n")?;
 
-    // A Project that is no longer registered never falls back to user scope.
     let mut gone = reviewed_install(&fixture, &first, &[])?;
     gone.project_id = Some("project-gone".to_owned());
     assert_backend_refused(&install_as(&fixture, &first, gone, Actor::app()), |error| {
@@ -3079,7 +3100,11 @@ fn an_install_into_a_project_belongs_to_that_project_only() -> Result<(), Box<dy
                 if missing.entity == "Project" && missing.id == "project-gone"
         )
     });
-    assert_eq!(source_rows(&fixture)?, 0, "nothing was installed");
+    assert_eq!(
+        source_rows(&fixture)?,
+        0,
+        "an unregistered Project never falls back to user scope"
+    );
 
     let reviewed = reviewed_install_into(&fixture, &first, &project_id)?;
     let (_, resource_ids) = committed(install_as(&fixture, &first, reviewed, Actor::app())?)?;
@@ -3162,7 +3187,6 @@ fn a_project_install_previews_that_projects_targets_and_binds_deselection_to_the
     let (_folder, project_id) = add_project(&fixture)?;
     let first = two_members('a', "#!/bin/sh\n")?;
 
-    // User scope previews the user's Targets; the Project previews its own, and names itself.
     let user = preview_into(&fixture, &first, None)?;
     let into = preview_into(&fixture, &first, Some(&project_id))?;
     for member in &user.members {
@@ -3171,7 +3195,8 @@ fn a_project_install_previews_that_projects_targets_and_binds_deselection_to_the
             preview
                 .targets
                 .iter()
-                .all(|target| target.target_id.contains(":user:"))
+                .all(|target| target.target_id.contains(":user:")),
+            "user scope previews the user's Targets"
         );
         assert_eq!(preview.project_name, None);
     }
@@ -3188,10 +3213,9 @@ fn a_project_install_previews_that_projects_targets_and_binds_deselection_to_the
         assert_eq!(preview.project_name.as_deref(), Some("comfy-app"));
     }
 
-    // Deselecting a Target the Project install never showed (the user Target) is refused.
-    let mismatched = reviewed_into(&first, &user, Some(&project_id), |_| true)?;
+    let deselecting_the_user_target = reviewed_into(&first, &user, Some(&project_id), |_| true)?;
     assert_backend_refused(
-        &install_as(&fixture, &first, mismatched, Actor::app()),
+        &install_as(&fixture, &first, deselecting_the_user_target, Actor::app()),
         |error| {
             authoring_invalid(
                 error,
@@ -3202,9 +3226,14 @@ fn a_project_install_previews_that_projects_targets_and_binds_deselection_to_the
     );
     assert_eq!(source_rows(&fixture)?, 0, "nothing was installed");
 
-    // Deselecting every Target the Project install showed delivers nowhere.
-    let none = reviewed_into(&first, &into, Some(&project_id), |_| true)?;
-    let (_, resource_ids) = committed(install_as(&fixture, &first, none, Actor::app())?)?;
+    let deselecting_every_project_target =
+        reviewed_into(&first, &into, Some(&project_id), |_| true)?;
+    let (_, resource_ids) = committed(install_as(
+        &fixture,
+        &first,
+        deselecting_every_project_target,
+        Actor::app(),
+    )?)?;
     for resource_id in &resource_ids {
         let detail = detail_of(&fixture, resource_id)?;
         assert!(
@@ -3265,17 +3294,15 @@ fn a_command_line_request_installs_where_it_was_filed_not_into_the_selection()
     let first = two_members('a', "#!/bin/sh\n")?;
     let user = preview_into(&fixture, &first, None)?;
 
-    // The request carries no Project: answering it into the selected Project is refused.
     let mut selected = reviewed_into(&first, &user, Some(&project_id), |_| false)?;
     selected.request_id = Some(proposal.id.clone());
     let refused = install_as(&fixture, &first, selected, Actor::app());
     assert!(
         matches!(&refused, Err(error) if error.to_string().contains(REQUEST_SCOPE)),
-        "{refused:?}"
+        "a request without a Project is not installed into the selected one: {refused:?}"
     );
     assert_eq!(source_rows(&fixture)?, 0);
 
-    // Its own scope (every project) installs and consumes it.
     let mut own = reviewed_into(&first, &user, None, |_| false)?;
     own.request_id = Some(proposal.id.clone());
     let (_, resource_ids) = committed(install_as(&fixture, &first, own, Actor::app())?)?;
@@ -3283,7 +3310,8 @@ fn a_command_line_request_installs_where_it_was_filed_not_into_the_selection()
     assert!(
         resource_ids
             .iter()
-            .all(|id| !members.contains(&id.to_string()))
+            .all(|id| !members.contains(&id.to_string())),
+        "the request installs into its own scope"
     );
     Ok(())
 }
@@ -3440,7 +3468,6 @@ fn a_followed_marketplace_offers_only_plugins_added_later() -> Result<(), Box<dy
     )?;
     assert_eq!(followed(&fixture)?[0].new_plugins(&none), [] as [&str; 0]);
 
-    // Following again changes nothing.
     follow_write(
         &fixture,
         MarketplaceFollowWrite::Follow {
@@ -3450,7 +3477,11 @@ fn a_followed_marketplace_offers_only_plugins_added_later() -> Result<(), Box<dy
         },
         Actor::app(),
     )?;
-    assert_eq!(followed(&fixture)?[0].followed_at_ms, 10);
+    assert_eq!(
+        followed(&fixture)?[0].followed_at_ms,
+        10,
+        "following again changes nothing"
+    );
 
     follow_write(
         &fixture,
@@ -3508,10 +3539,6 @@ fn installing_a_plugin_follows_its_marketplace() -> Result<(), Box<dyn Error>> {
 
 mod member_updates;
 
-/// Marketplace publishing plan, Phase 0 item 5: a skill added to a source the Library already
-/// follows (a new skill folder of a git source, or a new member of a bundle plugin) is not one
-/// of its members, so no member's plan changes for it. The update plan names it as a new member,
-/// with its install preview, so it can be offered ("1 new skill") instead of dropped.
 #[test]
 fn an_update_names_a_skill_the_source_added_as_a_new_member() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -3549,10 +3576,10 @@ fn an_update_names_a_skill_the_source_added_as_a_new_member() -> Result<(), Box<
     assert_eq!(preview.name, "tags");
     assert!(!preview.name_taken);
 
-    // The same snapshot as the pin adds nothing.
     assert_eq!(
         plan_for_pin(&fixture, &source_id, &first)?,
-        [] as [engine::upstream::UpstreamMemberPreview; 0]
+        [] as [engine::upstream::UpstreamMemberPreview; 0],
+        "the same snapshot as the pin adds nothing"
     );
     Ok(())
 }

@@ -1,6 +1,3 @@
-//! MCP over stdio: JSON-RPC framing, both protocol eras, the caller and the transport,
-//! `tools/*`, `prompts/*`, `resources/*` and `tasks/*`.
-//!
 //! The server is dual-era. A 2025 client opens with `initialize`, which fixes the revision and
 //! (without `--agent`) the caller for the process. A 2026-07-28 (stateless) request carries its
 //! revision and client capabilities in `_meta` and is served on its own, before or without any
@@ -882,9 +879,11 @@ mod tests {
         assert_eq!(negotiate(Some("2025-03-26")), Some("2025-03-26"));
         assert_eq!(negotiate(Some("2025-06-18")), Some("2025-06-18"));
         assert_eq!(negotiate(Some("2025-11-25")), Some("2025-11-25"));
-        // A stateless revision's client that still sends `initialize` gets the newest
-        // revision that has one.
-        assert_eq!(negotiate(Some("2026-07-28")), Some("2025-11-25"));
+        assert_eq!(
+            negotiate(Some("2026-07-28")),
+            Some("2025-11-25"),
+            "a stateless revision's client that sends `initialize` gets the newest one that has it"
+        );
         assert_eq!(negotiate(Some("2099-01-01")), Some("2025-11-25"));
         for refused in [None, Some("2024-11-05"), Some("zzzz-zz-zz"), Some("latest")] {
             assert_eq!(negotiate(refused), None, "{refused:?}");

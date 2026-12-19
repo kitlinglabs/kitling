@@ -373,8 +373,18 @@ fn a_fence_refuses_a_sandbox_holding_the_real_home() {
     );
 }
 
-/// A Library folder with its database, files and a link, plus a database and a lock at the top
-/// and deeper down, as a person's Library can hold after an upgrade's backup.
+/// On macOS the temporary folder is under `/var`, itself a link.
+fn canonical_temporary_root() -> (tempfile::TempDir, PathBuf) {
+    let temporary = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let root = temporary
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("{error}"));
+    (temporary, root)
+}
+
+/// Holds a database and a lock at the top and deeper down, as a person's Library can after an
+/// upgrade's backup.
 fn library_folder(root: &Path) -> PathBuf {
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap_or_else(|error| panic!("{error}"));
@@ -397,16 +407,9 @@ fn library_folder(root: &Path) -> PathBuf {
     library
 }
 
-/// A copy takes the Library's files and links, but no database or lock at any depth: those
-/// are consistent only through the backup, and name paths the copy has to rewrite.
 #[test]
 fn a_library_copy_takes_files_and_links_but_no_database_or_lock() {
-    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
-    // Canonical: on macOS the temporary folder is under `/var`, itself a link.
-    let root = root
-        .path()
-        .canonicalize()
-        .unwrap_or_else(|error| panic!("{error}"));
+    let (_temporary, root) = canonical_temporary_root();
     let library = library_folder(&root);
     let copy = root.join("copy");
     copy_library(&library, &copy).unwrap_or_else(|error| panic!("copy: {error}"));
@@ -442,15 +445,9 @@ fn a_library_copy_takes_files_and_links_but_no_database_or_lock() {
         .unwrap_or_else(|error| panic!("the copied database opens: {error}"));
 }
 
-/// A copy never lands on something already there, or through a link someone placed on the way.
 #[test]
 fn a_clone_refuses_to_write_over_a_path_or_through_a_link() {
-    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
-    // Canonical: on macOS the temporary folder is under `/var`, itself a link.
-    let root = root
-        .path()
-        .canonicalize()
-        .unwrap_or_else(|error| panic!("{error}"));
+    let (_temporary, root) = canonical_temporary_root();
     let from = root.join("from.txt");
     std::fs::write(&from, "text").unwrap_or_else(|error| panic!("{error}"));
     let taken = root.join("taken.txt");
@@ -475,15 +472,9 @@ fn a_clone_refuses_to_write_over_a_path_or_through_a_link() {
     assert!(std::fs::read_dir(&elsewhere).is_ok_and(|mut entries| entries.next().is_none()));
 }
 
-/// Where the volume makes no clones, the byte copy keeps links as links, never following one.
 #[test]
 fn the_byte_copy_keeps_links_as_links() {
-    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
-    // Canonical: on macOS the temporary folder is under `/var`, itself a link.
-    let root = root
-        .path()
-        .canonicalize()
-        .unwrap_or_else(|error| panic!("{error}"));
+    let (_temporary, root) = canonical_temporary_root();
     let library = library_folder(&root);
     let copy = root.join("bytes");
     copy_bytes(&library, &copy).unwrap_or_else(|error| panic!("copy: {error}"));
@@ -499,8 +490,7 @@ fn the_byte_copy_keeps_links_as_links() {
     );
 }
 
-/// The scan reads one database; any other in the copy (an upgrade's backup, a cache) could name
-/// the real home unread, so it refuses the copy. The scanned database's own side files pass.
+/// Any other database in the copy could name the real home unread.
 #[test]
 fn the_scan_refuses_a_database_it_does_not_read() {
     let library = synthetic();

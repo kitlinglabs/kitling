@@ -1,9 +1,7 @@
 //! Privacy-safe lifecycle milestones used by local performance profiles.
 //!
-//! These events intentionally contain only bounded enum names, phase, duration, and a
-//! process-local sequence number. They never carry Library paths, resource identifiers, prompts,
-//! file contents, or account data. The events are diagnostic evidence; native xctrace remains the
-//! source of truth for device-level timing when its templates are available.
+//! Events carry only bounded names and timings, never Library paths, resource identifiers,
+//! prompts, file contents, or account data.
 
 use serde::Serialize;
 use std::{
@@ -67,10 +65,7 @@ struct LedgerEvent {
     resident_bytes: Option<u64>,
 }
 
-/// Enables the opt-in application ledger used by the native performance runner.
-///
-/// The output path is used only as a destination. It is never written into the ledger, and all
-/// event fields are bounded lifecycle names or monotonic process-relative timestamps.
+/// The output path is never written into the ledger.
 pub fn initialize(output: Option<&Path>) {
     let _ = PROCESS_STARTED.set(Instant::now());
     let ledger = output.and_then(|path| match Ledger::open(path) {
@@ -154,8 +149,7 @@ fn record_ledger_sample(
     }
 }
 
-/// Records the process's resident memory in the ledger as a `resident_memory` event, off the
-/// main thread: reading it runs `ps`, which must not delay the frame being measured.
+/// Off the main thread: reading it runs `ps`, which must not delay the frame being measured.
 fn sample_resident_memory() {
     if !enabled() {
         return;

@@ -5,7 +5,8 @@
 //! harness's own files when the harness records the commit it installed. A plugin from a git
 //! marketplace whose harness records none (Claude Code installs without `gitCommitSha`, every
 //! Codex plugin) is brought in here instead, from its marketplace, once per check pass, and only
-//! with Harness checks on: it is the one part of adoption that reaches the network.
+//! with Harness checks on: it is the one part of adoption that reaches the network. Like the
+//! adoption run, it waits for the person to confirm Setup.
 
 use domain::identifiers::UpstreamSourceId;
 use domain::trust::remote_text;
@@ -51,8 +52,9 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
 /// Each is read from its marketplace (one catalog read per marketplace, one fetch per plugin)
 /// and installed through `submit` (the app's write path) with permissions allowed and its
 /// marketplace not followed, as the adoption run installs one, and counts as checked now.
-/// Nothing happens unless bringing in plugins and Harness checks are both on. A plugin that
-/// fails is logged and tried again on the next pass; a cancelled pass stops between plugins.
+/// Nothing happens until Setup is confirmed, nor unless bringing in plugins and Harness checks
+/// are both on. A plugin that fails is logged and tried again on the next pass; a cancelled pass
+/// stops between plugins.
 pub fn adopt_awaiting_plugins(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -61,7 +63,10 @@ pub fn adopt_awaiting_plugins(
     submit: impl Fn(LibraryMutation) -> Result<MutationOutcome, CommandFailure>,
 ) -> Result<usize, CommandFailure> {
     let settings = adoption_settings(runtime.harness_environment().home_dir());
-    if !settings.adopt || !settings.automatic_checks {
+    if !runtime.harness_configuration().is_confirmed()
+        || !settings.adopt
+        || !settings.automatic_checks
+    {
         return Ok(0);
     }
     let report = harness_plugins(runtime)?;

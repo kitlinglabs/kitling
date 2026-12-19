@@ -1,7 +1,7 @@
 //! Deleting Resources from the Resources route and Usage, and removing Kitling's own copy at
 //! a Target a harness plugin provides. Delete reads each Resource's deletion plan first,
-//! then shows the Delete sheet naming where it removes from (architecture docs,
-//! Phase 2); Remove copy asks, plans, and submits. Each is checked against the version it
+//! then shows the Delete sheet naming where it removes from;
+//! Remove copy asks, plans, and submits. Each is checked against the version it
 //! started from.
 
 use crate::presenters::user_operation_error;

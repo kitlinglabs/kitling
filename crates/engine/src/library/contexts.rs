@@ -70,7 +70,10 @@ pub enum ProjectChange {
     Set(String),
 }
 
-#[allow(clippy::large_enum_variant)] // One mutation at a time, moved once; boxing buys nothing.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one mutation at a time, moved once; boxing buys nothing"
+)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextMutation {
     CreateCollection {

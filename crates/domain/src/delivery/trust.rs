@@ -1,5 +1,3 @@
-//! Trust flags and file approvals.
-//!
 //! A *trust flag* is a heuristic that points a reviewer at something worth reading. A file with
 //! no flags is not safe: flags are hints.
 //!
@@ -383,13 +381,21 @@ mod tests {
             remote_text("a\u{1b}]0;title\u{7}b\u{1b}]8;;https://x\u{1b}\\c\u{1b}[1;2Hd\u{1b}"),
             "abcd"
         );
-        // A sequence never runs past a line break or a byte outside its grammar.
         assert_eq!(
             remote_text("a\u{1b}]0;never closed\nfatal: shown"),
-            "a⟦U+000A⟧fatal: shown"
+            "a⟦U+000A⟧fatal: shown",
+            "a sequence never runs past a line break"
         );
-        assert_eq!(remote_text("a\u{1b}[12\u{e9}b"), "a\u{e9}b");
-        assert_eq!(remote_text("a\u{1b}[31\nb"), "a⟦U+000A⟧b");
+        assert_eq!(
+            remote_text("a\u{1b}[12\u{e9}b"),
+            "a\u{e9}b",
+            "a sequence ends at a byte outside its grammar"
+        );
+        assert_eq!(
+            remote_text("a\u{1b}[31\nb"),
+            "a⟦U+000A⟧b",
+            "a sequence never runs past a line break"
+        );
         assert!(clean.contains("⟦U+202E⟧"), "{clean}");
         assert_eq!(
             remote_text("plain https://github.com/a/b"),

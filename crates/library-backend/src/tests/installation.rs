@@ -223,7 +223,6 @@ fn check_linked_group_recovery(
         return Err("injected failure should interrupt publication".into());
     };
     assert!(error.to_string().contains("injected"), "{error}");
-    // The user delivers the Resource elsewhere while the pair waits for review.
     if elsewhere {
         let cursor = snapshot
             .targets
@@ -264,7 +263,6 @@ fn check_linked_group_recovery(
         RecoveryRecommendation::Complete
     );
     let repairing = test_coordinator(reopened);
-    // A status read observes the pending recovery but never completes it or touches the ledger.
     let ledger_before = LibraryStore::open(library.path())?.operations(None)?;
     let CommandResult::Completed { read_model, .. } =
         repairing.execute(LibraryCommand::ReadStatus {
@@ -399,8 +397,10 @@ fn project_instruction_delivers_regular_files_instead_of_links() -> Result<(), B
     let owner = project.path().join("AGENTS.md");
     let alias = project.path().join("CLAUDE.md");
     assert!(fs::symlink_metadata(&owner)?.is_file());
-    // Project links would be committed into shared repositories, so each harness gets a file.
-    assert!(fs::symlink_metadata(&alias)?.is_file());
+    assert!(
+        fs::symlink_metadata(&alias)?.is_file(),
+        "a Project link would be committed into a shared repository"
+    );
     assert_eq!(fs::read(&owner)?, fs::read(&alias)?);
     Ok(())
 }
@@ -858,7 +858,6 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
             .attention_count,
         1
     );
-    // The install finished (target, receipt, no journal): no resolution may record it failed.
     let reviewing = SqliteLibraryBackend::new(library.path(), environment.clone());
     assert_eq!(
         reviewing
@@ -1023,7 +1022,6 @@ fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Erro
         }),
         |error| injected(error, FailurePoint::TargetWritten),
     );
-    // The owner's swap committed; a crash left its journal behind.
     let codex = home.path().join(".codex");
     assert!(codex.join("AGENTS.md").is_file());
     let id = "6a1f7a9e-0c1d-4b8e-9f00-000000000001";
@@ -1160,8 +1158,6 @@ fn plan_first_of_two(
     ))
 }
 
-/// Planning one Resource reads only that Resource's canonical files, so another Resource's
-/// damaged file never stops it.
 #[test]
 fn prepare_install_plan_reads_only_its_own_canonical_files() -> Result<(), Box<dyn Error>> {
     for harness in [HarnessId::ClaudeCode, HarnessId::Cursor] {
@@ -1182,10 +1178,9 @@ fn one_install_plan_verifies_at_most_one_bundle() -> Result<(), Box<dyn Error>> 
             matches!(result, Ok(CommandResult::TargetInstallPlan { .. })),
             "{harness:?}: {result:?}"
         );
-        // The detail read just before verified it, so the plan may reuse that bundle.
         assert!(
             verified.len() <= 1 && verified.iter().all(|id| *id == planned),
-            "{harness:?}: {verified:?}"
+            "{harness:?} may reuse the bundle the detail read verified: {verified:?}"
         );
     }
     Ok(())

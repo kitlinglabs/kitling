@@ -1,5 +1,3 @@
-//! Shared action-button appearance. Feature views own labels and behavior.
-
 use gpui::{
     Action, App, AsKeystroke as _, ElementId, Hsla, InteractiveElement as _, KeyBinding,
     KeyContext, Keystroke, NoAction, ParentElement as _, SharedString, Styled as _, div,
@@ -64,8 +62,7 @@ pub fn button(id: impl Into<ElementId>, role: ButtonRole) -> Button {
 }
 
 /// A borderless toolbar button: transparent at rest, the neutral secondary fill on hover (as the
-/// segmented layout toggle uses), and the selected
-/// fill the stock ghost variant uses.
+/// segmented layout toggle uses), and the selected fill the stock ghost variant uses.
 ///
 /// The stock ghost hover tints the glyph with the accent and fills with half the accent tint,
 /// which reads as a glyph color change with no hover shape in the dark theme. Orange stays

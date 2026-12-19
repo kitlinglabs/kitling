@@ -190,13 +190,21 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let bin = folder.path().join("bin");
         executable(&bin, "kitling-test-tool")?;
-        // The same folder, spelled relative to the current one: it would resolve, but a
-        // relative entry is never tried.
         let depth = std::env::current_dir()?.components().count() - 1;
-        let relative = Path::new(&"../".repeat(depth)).join(bin.strip_prefix("/").unwrap_or(&bin));
-        assert!(relative.join("kitling-test-tool").is_file(), "{relative:?}");
+        let same_folder_spelled_relative =
+            Path::new(&"../".repeat(depth)).join(bin.strip_prefix("/").unwrap_or(&bin));
+        assert!(
+            same_folder_spelled_relative
+                .join("kitling-test-tool")
+                .is_file(),
+            "it would resolve: {same_folder_spelled_relative:?}"
+        );
         assert_eq!(
-            find_command("kitling-test-tool", Some(relative.as_os_str()), None),
+            find_command(
+                "kitling-test-tool",
+                Some(same_folder_spelled_relative.as_os_str()),
+                None
+            ),
             None
         );
         assert!(find_command("kitling-test-tool", Some(bin.as_os_str()), None).is_some());

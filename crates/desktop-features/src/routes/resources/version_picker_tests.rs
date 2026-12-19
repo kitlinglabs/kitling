@@ -10,7 +10,6 @@ use chrono::TimeZone as _;
 use domain::identifiers::ResourceId;
 use gpui::VisualTestContext;
 use gpui_base::test_support::ElementSnapshot;
-use gpui_component::text::TextViewState;
 
 type OpenSkill<'a> = (
     TempLibrary,
@@ -76,7 +75,6 @@ fn menu_labels(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
-/// Clicks the menu item whose name starts with `prefix`.
 fn choose(prefix: &str, cx: &mut VisualTestContext) {
     choose_where(|label| label.starts_with(prefix), cx);
 }
@@ -90,7 +88,6 @@ fn choose_where(matches: impl Fn(&str) -> bool, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// The picker's listed versions, newest first.
 fn listed(view: &gpui::Entity<KitlingDesktop>, cx: &VisualTestContext) -> Rc<[PickerVersion]> {
     view.read_with(cx, |view, cx| {
         match view
@@ -106,34 +103,11 @@ fn listed(view: &gpui::Entity<KitlingDesktop>, cx: &VisualTestContext) -> Rc<[Pi
     })
 }
 
-/// The previewed version's content as the details render it.
-fn previewed_text(view: &gpui::Entity<KitlingDesktop>, cx: &mut VisualTestContext) -> String {
-    let content = view.read_with(cx, |view, cx| {
-        let route = view.resource_route.read(cx);
-        match route
-            .version_picker()
-            .read(cx)
-            .preview()
-            .map(|p| p.content.clone())
-        {
-            Some(PreviewContent::Loaded(content)) => content,
-            _ => panic!("the previewed version's content is read"),
-        }
-    });
-    cx.update(|_, cx| {
-        content.update(cx, TextViewState::select_all);
-        content.read(cx).selected_text()
-    })
-}
-
-fn previewing(view: &gpui::Entity<KitlingDesktop>, cx: &VisualTestContext) -> bool {
-    view.read_with(cx, |view, cx| {
-        view.resource_route
-            .read(cx)
-            .version_picker()
-            .read(cx)
-            .preview()
-            .is_some()
+fn notified(text: &str, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .iter()
+            .any(|node| node.label() == Some(text))
     })
 }
 
@@ -197,7 +171,7 @@ fn the_picker_names_the_version_in_use_and_lists_published_versions_newest_first
         let versions = listed(&view, cx);
         assert_eq!(
             label_of("resource-versions-fact", cx).as_deref(),
-            Some(format!("Version 3 · {}, choose a version", versions[0].time).as_str()),
+            Some("Version 3, choose a version"),
         );
         let items = menu_items(cx);
         let labels: Vec<&str> = items.iter().filter_map(ElementSnapshot::label).collect();
@@ -205,12 +179,12 @@ fn the_picker_names_the_version_in_use_and_lists_published_versions_newest_first
             labels,
             [
                 format!(
-                    "Version 3 · Edited in Kitling, {}, current version",
+                    "Version 3, Edited in Kitling on {}, current version",
                     versions[0].time
                 )
                 .as_str(),
-                format!("Version 2 · Edited in Kitling, {}", versions[1].time).as_str(),
-                format!("Version 1 · {}, {}", versions[2].label, versions[2].time).as_str(),
+                format!("Version 2, Edited in Kitling on {}", versions[1].time).as_str(),
+                format!("Version 1, {} on {}", versions[2].label, versions[2].time).as_str(),
                 SHOW_FULL_HISTORY,
             ]
         );
@@ -238,7 +212,7 @@ fn the_picker_names_the_version_in_use_and_lists_published_versions_newest_first
 #[gpui::test]
 fn one_version_keeps_the_button_that_opens_version_history(cx: &mut gpui::TestAppContext) {
     check((|| -> TestResult {
-        let (_library, _resource_id, view, cx) = open_skill(1, cx)?;
+        let (_library, _resource_id, _view, cx) = open_skill(1, cx)?;
         let fact =
             cx.update(|window, _| desktop_ui::rendered_node(window, "resource-versions-fact"));
         assert_eq!(fact.role(), Some(gpui::Role::Button));
@@ -253,13 +227,13 @@ fn one_version_keeps_the_button_that_opens_version_history(cx: &mut gpui::TestAp
         settle_library(cx);
         assert!(menu_labels(cx).is_empty(), "no menu opens");
         assert!(rendered("version-history", cx));
-        assert!(!previewing(&view, cx));
+        assert!(!rendered("restore-undo", cx), "nothing switched");
         Ok(())
     })());
 }
 
 #[gpui::test]
-fn choosing_an_earlier_version_previews_it_without_changing_anything(
+fn choosing_an_earlier_version_switches_to_it_and_undo_switches_back(
     cx: &mut gpui::TestAppContext,
 ) {
     check((|| -> TestResult {
@@ -267,105 +241,152 @@ fn choosing_an_earlier_version_previews_it_without_changing_anything(
         let before = library.revision_digests(&resource_id)?;
         open_menu(cx);
         let versions = listed(&view, cx);
-        choose("Version 1 · ", cx);
-
-        assert_eq!(
-            label_of("resource-version-preview-bar", cx),
-            Some(format!(
-                "Viewing version 1 · {}. Agents still get version 3 until you restore.",
-                versions[2].time
-            ))
-        );
-        assert_eq!(
-            label_of("resource-versions-fact", cx),
-            Some(format!(
-                "Version 1 · {}, choose a version",
-                versions[2].time
-            )),
-            "the picker names the version shown"
-        );
-        assert!(rendered("resource-version-preview", cx));
-        assert_eq!(
-            previewed_text(&view, cx),
-            "The words of version 1.\n",
-            "the body is version 1's"
-        );
-        assert_eq!(
-            label_of("resource-description-summary", cx).as_deref(),
-            Some("Reviews changes."),
-            "and so is its description"
-        );
-        assert!(!rendered("resource-edit-toggle", cx), "Edit is unavailable");
-        assert_eq!(
-            library.revision_digests(&resource_id)?,
-            before,
-            "choosing a version changes nothing"
-        );
-        Ok(())
-    })());
-}
-
-#[gpui::test]
-fn restore_from_the_preview_restores_that_version_over_the_one_in_use(
-    cx: &mut gpui::TestAppContext,
-) {
-    check((|| -> TestResult {
-        let (library, resource_id, view, cx) = open_skill(3, cx)?;
-        let before = library.revision_digests(&resource_id)?;
-        open_menu(cx);
-        choose("Version 1 · ", cx);
-        assert!(previewing(&view, cx));
-
-        click("resource-version-preview-restore", cx);
+        choose("Version 1, ", cx);
         settle_library(cx);
+
         let after = library.revision_digests(&resource_id)?;
-        assert_eq!(after.len(), 4, "one new version");
+        assert_eq!(after.len(), 4, "history moves forward");
         assert_eq!(after[0], before[2], "with version 1's content");
         assert_eq!(after[1..], before[..], "over the version in use");
-        assert!(!previewing(&view, cx), "the preview ends");
-        assert!(!rendered("resource-version-preview-bar", cx));
+        assert!(
+            rendered("resource-edit-toggle", cx),
+            "the details stay editable"
+        );
         assert_eq!(label_of("restore-undo", cx).as_deref(), Some("Undo"));
         assert!(
-            label_of("resource-versions-fact", cx)
-                .is_some_and(|label| label.starts_with("Version 4 · ")),
-            "the restored version is in use"
+            notified("Now using version 1 of Review", cx),
+            "the notice names the version now in use"
+        );
+        assert_eq!(
+            label_of("resource-versions-fact", cx).as_deref(),
+            Some("Version 1, choose a version"),
+            "version 1 is in use again, not a new version 4"
+        );
+        open_menu(cx);
+        assert_eq!(
+            menu_labels(cx),
+            [
+                format!("Version 3, Edited in Kitling on {}", versions[0].time),
+                format!("Version 2, Edited in Kitling on {}", versions[1].time),
+                format!(
+                    "Version 1, {} on {}, current version",
+                    versions[2].label, versions[2].time
+                ),
+                SHOW_FULL_HISTORY.to_owned(),
+            ],
+            "the restore is not a version of its own"
+        );
+        cx.simulate_keystrokes("escape");
+        settle_library(cx);
+
+        click("restore-undo", cx);
+        settle_library(cx);
+        assert_eq!(
+            label_of("resource-versions-fact", cx).as_deref(),
+            Some("Version 3, choose a version"),
+            "Undo puts version 3 back in use"
         );
         Ok(())
     })());
 }
 
 #[gpui::test]
-fn back_to_current_escape_and_another_selection_end_the_preview(cx: &mut gpui::TestAppContext) {
+fn an_edit_after_going_back_is_the_next_version(cx: &mut gpui::TestAppContext) {
+    check((|| -> TestResult {
+        let library = TempLibrary::new()?;
+        let resource_id =
+            library.create_described_skill("Review", "Reviews changes.", &body_of_version(1))?;
+        for version in 2..=3 {
+            let head = library.head(&resource_id)?;
+            library.update_skill(&resource_id, "Review", &body_of_version(version), &head)?;
+        }
+        let first = storage::library_store::LibraryStore::open(library.path())?
+            .resource_revisions(resource_id.as_str(), 100)?
+            .last()
+            .ok_or("no versions")?
+            .revision_id()
+            .clone();
+        storage::authoring::ResourceAuthoring::default().restore_revision(
+            library.path(),
+            &resource_id,
+            &first,
+            &library.head(&resource_id)?,
+        )?;
+        let head = library.head(&resource_id)?;
+        library.update_skill(&resource_id, "Review", &body_of_version(4), &head)?;
+        let (view, cx) = open_library(cx, &library);
+        select(&view, &resource_id, cx);
+
+        open_menu(cx);
+        assert_eq!(
+            label_of("resource-versions-fact", cx).as_deref(),
+            Some("Version 4, choose a version"),
+        );
+        let labels = menu_labels(cx);
+        assert_eq!(
+            labels
+                .iter()
+                .map(|label| label.split(", ").next().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            [
+                "Version 4",
+                "Version 3",
+                "Version 2",
+                "Version 1",
+                SHOW_FULL_HISTORY
+            ],
+            "numbers run on without a gap for the restore: {labels:?}"
+        );
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn switching_a_skill_that_follows_its_source_offers_undo(cx: &mut gpui::TestAppContext) {
     check((|| -> TestResult {
         let (library, resource_id, view, cx) = open_skill(2, cx)?;
-        let other = library.create_skill("Deploy", "# Deploy")?;
+        let mut status = crate::routes::discover::sources::sources_state::tests::status(None);
+        status.members[0].resource_id = resource_id.clone();
+        status.members[0].updates = engine::upstream::FollowState::Following;
+        status.source.members[0].resource_id = resource_id.clone();
+        let sources = view.read_with(cx, |view, cx| view.library.read(cx).sources().clone());
+        sources.update(cx, |sources, cx| sources.receive(Ok(vec![status]), cx));
+        settle_library(cx);
+        let before = library.revision_digests(&resource_id)?;
 
         open_menu(cx);
-        choose("Version 1 · ", cx);
-        assert!(previewing(&view, cx));
-        click("resource-version-preview-back", cx);
+        choose("Version 1, ", cx);
         settle_library(cx);
-        assert!(!previewing(&view, cx), "Back to current ends it");
-        assert!(rendered("resource-edit-toggle", cx), "Edit is back");
-
-        open_menu(cx);
-        choose("Version 1 · ", cx);
-        assert!(previewing(&view, cx));
-        cx.simulate_keystrokes("escape");
-        settle_library(cx);
-        assert!(!previewing(&view, cx), "Escape ends it");
-        assert!(
-            rendered("resource-more-actions", cx),
-            "and the details stay open"
+        assert!(notified(
+            "Now using version 1 of Review, updates paused",
+            cx
+        ));
+        assert_eq!(
+            label_of("restore-undo", cx).as_deref(),
+            Some("Undo"),
+            "a wrong choice is one click from undone"
         );
+        assert!(!rendered("restore-resume-updates", cx));
+        crate::test_harness::redraw(cx);
+        click("restore-undo", cx);
+        settle_library(cx);
+        let after = library.revision_digests(&resource_id)?;
+        assert_eq!(after.len(), before.len() + 2);
+        assert_eq!(after[0], before[0], "Undo puts the version back");
+        Ok(())
+    })());
+}
 
+#[gpui::test]
+fn choosing_the_version_in_use_changes_nothing(cx: &mut gpui::TestAppContext) {
+    check((|| -> TestResult {
+        let (library, resource_id, _view, cx) = open_skill(2, cx)?;
+        let before = library.revision_digests(&resource_id)?;
         open_menu(cx);
-        choose("Version 1 · ", cx);
-        assert!(previewing(&view, cx));
-        select(&view, &other, cx);
-        assert!(!previewing(&view, cx), "another selection ends it");
-        select(&view, &resource_id, cx);
-        assert!(!rendered("resource-version-preview-bar", cx));
+        choose("Version 2, ", cx);
+        settle_library(cx);
+        assert_eq!(library.revision_digests(&resource_id)?, before);
+        assert!(!rendered("restore-undo", cx), "nothing to undo");
         Ok(())
     })());
 }
@@ -392,45 +413,44 @@ fn a_history_longer_than_one_read_labels_versions_by_date(cx: &mut gpui::TestApp
         );
         let earlier = format!("Edited in Kitling, {}", versions[1].time);
         choose_where(|label| label == earlier, cx);
+        settle_library(cx);
         assert_eq!(
-            label_of("resource-version-preview-bar", cx),
-            Some(format!(
-                "Viewing the {} version. Agents still get the current version until you \
-                 restore.",
-                versions[1].time
-            ))
+            label_of("resource-versions-fact", cx),
+            Some(format!("{}, choose a version", versions[1].time)),
+            "the version chosen is in use, named by its date"
         );
+        assert!(notified("Restored Review", cx));
         Ok(())
     })());
 }
 
 #[test]
-fn unnumbered_previews_name_the_date_and_the_current_version() {
+fn a_version_in_another_format_says_why_it_cannot_be_chosen() {
     let version = PickerVersion {
         revision_id: desktop_app::test_id("sha256:old".to_owned()),
-        number: None,
+        number: Some(2),
         label: "Edited in Kitling".into(),
         time: "Dec 12, 09:41".into(),
         is_current: false,
-        description: String::new(),
+        usable: true,
     };
-    assert_eq!(preview_title(&version), "Viewing the Dec 12, 09:41 version");
+    assert_eq!(version.title(), "Version 2");
+    assert_eq!(version.detail(), "Edited in Kitling on Dec 12, 09:41");
     assert_eq!(
-        preview_body(None),
-        "Agents still get the current version until you restore."
+        version.accessible_name(),
+        "Version 2, Edited in Kitling on Dec 12, 09:41"
     );
-    assert_eq!(version.short_label(), "Dec 12, 09:41");
-    let numbered = PickerVersion {
-        number: Some(3),
+    let other_format = PickerVersion {
+        usable: false,
         ..version
     };
     assert_eq!(
-        preview_title(&numbered),
-        "Viewing version 3 · Dec 12, 09:41"
+        other_format.detail(),
+        "Edited in Kitling on Dec 12, 09:41 (in another format)"
     );
     assert_eq!(
-        preview_body(Some(4)),
-        "Agents still get version 4 until you restore."
+        other_format.accessible_name(),
+        "Version 2, Edited in Kitling on Dec 12, 09:41 (in another format)"
     );
 }
 

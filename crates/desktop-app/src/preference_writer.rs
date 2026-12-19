@@ -29,10 +29,7 @@ pub enum PreferenceError {
 
 type WriteResult = Result<(), PreferenceError>;
 
-/// Every stored preference, read once at startup.
-///
-/// [`Self::load`] reads the store, so the composition root runs it off the main thread and
-/// [`install`]s the writer from the result; nothing reads the store for a preference after that.
+/// Read once at startup; nothing reads the store for a preference after that.
 #[derive(Clone, Debug)]
 pub struct StoredPreferences {
     appearance: AppearancePreferences,
@@ -49,8 +46,7 @@ pub struct StoredPreferences {
 }
 
 impl StoredPreferences {
-    /// Reads every preference from `store`. It touches the filesystem, so it never runs on the
-    /// main thread.
+    /// Touches the filesystem, so it never runs on the main thread.
     #[must_use]
     pub fn load(store: &dyn PreferenceStore) -> Self {
         let (appearance, appearance_error) = store.load_appearance();
@@ -130,8 +126,7 @@ impl<T: Clone> Slot<T> {
     }
 }
 
-/// Which preference a write carries and its generation; only the key is kept, so the value
-/// itself is never copied again.
+/// Only the key is kept, so the value itself is never copied again.
 #[derive(Clone, Copy)]
 struct WriteRequest {
     kind: WriteKey,
@@ -165,9 +160,8 @@ struct WriteQueue {
 }
 
 impl WriteQueue {
-    /// Queues `persist` for `key`. A write of the same preference that has not started is
-    /// replaced and never runs, and its callers settle with this one: the newest value always
-    /// waits, however many writes came before it.
+    /// A write of the same preference that has not started is replaced, and its callers settle
+    /// with this one.
     fn push(
         &self,
         key: WriteKey,
@@ -281,9 +275,7 @@ async fn persist_preferences(pending: PendingWrites, wake: Receiver<()>) {
     }
 }
 
-/// Installs the preference writer over `stored`, the preferences read at startup, and starts
-/// its background writer. Install it before anything reads a preference; later calls change
-/// nothing.
+/// Install it before anything reads a preference; later calls change nothing.
 pub fn install(stored: StoredPreferences, cx: &mut App) {
     if cx.has_global::<PreferenceWriter>() {
         return;
@@ -450,10 +442,7 @@ pub fn set_update_automatically(enabled: bool, cx: &mut App) {
     );
 }
 
-/// The desired agent write policy and its last failure.
-///
-/// The CLI host re-reads the stored file per request, so a saved change applies
-/// to the next agent request.
+/// The CLI host re-reads the stored file per request, so a saved change applies at once.
 pub fn current_agent_writes(cx: &App) -> (AgentWritePolicy, Option<PreferenceError>) {
     cx.try_global::<PreferenceWriter>().map_or_else(
         || (StoredPreferences::unset().agent_writes, None),
@@ -475,7 +464,6 @@ pub fn set_theme(theme: ThemePreference, cx: &mut App) {
     ));
 }
 
-/// How the Library pages lay out their Resources.
 pub fn library_layout(cx: &App) -> LibraryLayout {
     current_appearance(cx).0.library_layout
 }
@@ -534,10 +522,7 @@ pub fn set_agent_writes_with(
     .1
 }
 
-/// The desired agent eval settings and their last failure.
-///
-/// The CLI host re-reads the stored file per request, so a saved change applies
-/// to the next agent request.
+/// The CLI host re-reads the stored file per request, so a saved change applies at once.
 pub fn current_agent_evals(cx: &App) -> (AgentEvalSettings, Option<PreferenceError>) {
     cx.try_global::<PreferenceWriter>().map_or_else(
         || (StoredPreferences::unset().agent_evals, None),
@@ -563,15 +548,26 @@ pub fn set_agent_evals_with(
     .1
 }
 
-/// Set up evals as desired, and its last failure to save; `None` until evals are set up.
-///
-/// The CLI host re-reads the stored file per request, so a saved setup applies to the next
-/// agent request.
+/// `None` until evals are set up. The CLI host re-reads the stored file per request.
 pub fn current_eval_setup(cx: &App) -> (Option<EvalSetup>, Option<PreferenceError>) {
     cx.try_global::<PreferenceWriter>().map_or_else(
         || (StoredPreferences::unset().eval_setup, None),
         |writer| writer.eval_setup.current(),
     )
+}
+
+/// None until Setup is confirmed.
+#[must_use]
+pub fn turned_on_harnesses(cx: &App) -> Vec<domain::harness::HarnessId> {
+    let Some(writer) = cx.try_global::<PreferenceWriter>() else {
+        return Vec::new();
+    };
+    let (setup, _) = writer.setup.current();
+    if setup.harness_configuration_confirmed {
+        engine::harness_catalog::harnesses_from_mask(setup.enabled_harnesses_mask)
+    } else {
+        Vec::new()
+    }
 }
 
 pub fn evals_set_up(cx: &App) -> bool {
@@ -628,11 +624,7 @@ pub fn reload_eval_setup(cx: &mut App) {
     }
 }
 
-/// Stops suggesting `path` as a Project ("Don't suggest").
-///
-/// It leaves the suggestions at once and the whole list is persisted through the background
-/// writer, so the latest dismissal is the one stored. The task resolves to the write's
-/// result; dropping it leaves the write running.
+/// Dropping the task leaves the write running.
 pub fn dismiss_project_suggestion(path: PathBuf, cx: &mut App) -> Task<WriteResult> {
     let mut dismissed = dismissed_project_suggestions(cx);
     if dismissed.contains(&path) {
@@ -712,8 +704,17 @@ pub enum SetupPreferenceChange {
     Completed,
     AutomaticSourceChecks(bool),
     AdoptHarnessPlugins(bool),
-    Harnesses { confirmed: bool, enabled_mask: u16 },
+    /// When `confirmed`, the harnesses in `offered_mask` are added to those offered.
+    Harnesses {
+        confirmed: bool,
+        enabled_mask: u16,
+        offered_mask: u16,
+    },
     LaunchAtLogin(bool),
+    /// Never offered again.
+    HarnessesOffered(u16),
+    /// Where an unfinished Setup reopens.
+    Step(runtime::preferences::SavedSetupStep),
 }
 
 impl SetupPreferenceChange {
@@ -730,8 +731,18 @@ impl SetupPreferenceChange {
             Self::Harnesses {
                 confirmed,
                 enabled_mask,
-            } => preferences.set_harness_configuration(confirmed, enabled_mask),
+                offered_mask,
+            } => {
+                preferences.set_harness_configuration(confirmed, enabled_mask);
+                if confirmed {
+                    preferences.record_offered_harnesses(offered_mask);
+                }
+            }
             Self::LaunchAtLogin(enabled) => preferences.set_launch_at_login(enabled),
+            Self::HarnessesOffered(offered_mask) => {
+                preferences.record_offered_harnesses(offered_mask);
+            }
+            Self::Step(step) => preferences.set_setup_step(step),
         }
     }
 }
@@ -741,16 +752,10 @@ pub fn load_setup(cx: &mut App) -> (SetupPreferences, Option<PreferenceError>) {
     cx.global::<PreferenceWriter>().setup.current()
 }
 
-/// Applies `change` to the desired setup preferences at once and persists them.
+/// The preference file and the login item's plist are never written on the foreground.
 ///
-/// Any login-item change is persisted with them through the background writer: the
-/// preference file and the login item's plist are never written on the foreground.
-///
-/// The returned task resolves to the write's result once it settles; dropping it leaves the
-/// write and its side effects running. By then a failed write that
-/// is still the latest has restored the desired preferences to what is applied, and a
-/// successful one has applied its supervisor side effects (source checking and Harness
-/// configuration).
+/// A failed write that is still the latest restores the desired preferences to what is applied.
+/// Dropping the task leaves the write and its side effects running.
 pub fn change_setup(change: SetupPreferenceChange, cx: &mut App) -> Task<WriteResult> {
     let store = Host::get(cx).preferences;
     let login = Arc::clone(&store);
@@ -760,6 +765,32 @@ pub fn change_setup(change: SetupPreferenceChange, cx: &mut App) -> Task<WriteRe
         move |preferences| store.save_setup(preferences),
         move |enabled| login.reconcile_launch_at_login(enabled),
     )
+}
+
+/// Offers included, which no [`SetupPreferenceChange`] can shrink.
+#[cfg(any(test, feature = "test-support"))]
+pub fn restore_setup(preferences: SetupPreferences, cx: &mut App) -> Task<WriteResult> {
+    let store = Host::get(cx).preferences;
+    let login = Arc::clone(&store);
+    ensure_writer(cx);
+    let applied = Arc::clone(&cx.global::<PreferenceWriter>().applied_setup);
+    let (_, saved) = save_with(
+        cx,
+        PreferenceKind::Setup(preferences),
+        move || {
+            let mut applied = applied.lock().unwrap_or_else(PoisonError::into_inner);
+            let (held, result) = persist_setup(
+                *applied,
+                preferences,
+                move |preferences| store.save_setup(preferences),
+                move |enabled| login.reconcile_launch_at_login(enabled),
+            );
+            *applied = held;
+            result
+        },
+        settle_setup,
+    );
+    saved
 }
 
 fn change_setup_with(
@@ -830,6 +861,7 @@ fn apply_setup_side_effects(change: SetupPreferenceChange, cx: &mut App) {
         SetupPreferenceChange::Harnesses {
             confirmed,
             enabled_mask,
+            ..
         } => {
             handle.configure_harnesses(
                 cx,

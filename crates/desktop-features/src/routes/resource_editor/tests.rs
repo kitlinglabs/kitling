@@ -1,5 +1,3 @@
-//! Tests for `mod.rs`: the editor body and footers.
-
 use super::fields::{description_tab_navigation, draft_status, tags_tab_navigation};
 use super::*;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
@@ -86,8 +84,6 @@ fn description_tab_moves_focus_without_editing_multiline_text(cx: &mut gpui::Tes
     }
 }
 
-/// Tab and Shift-Tab in a Settings harness's instructions move focus on instead of indenting
-/// them, as in the Prompt editor, so the keyboard is never trapped in the box.
 #[gpui::test]
 fn tab_leaves_the_harness_instructions_without_editing_them(cx: &mut gpui::TestAppContext) {
     use crate::actions::ShowSettings;
@@ -275,11 +271,8 @@ impl Render for BodyHost {
     }
 }
 
-/// The body observes the editor state, so its draft badge follows the edits while it shows the
-/// preview rather than the input typed into: the first edit shows unsaved changes, further edits
-/// keep them, and returning to the saved text tries to settle the local draft again.
 #[gpui::test]
-fn content_edits_update_the_editor_body_draft_status(cx: &mut gpui::TestAppContext) {
+fn the_draft_badge_follows_content_edits_made_while_previewing(cx: &mut gpui::TestAppContext) {
     use crate::routes::resource_editor::state::{EditorDraft, EditorSurface};
     use gpui_component::input::InputEvent;
 
@@ -343,10 +336,10 @@ fn content_edits_update_the_editor_body_draft_status(cx: &mut gpui::TestAppConte
                 .map(str::to_owned)
         })
     };
-    // This test has no Library, so settling the stored draft fails and says so.
     assert_eq!(
         edit_content("# Review").as_deref(),
-        Some("Draft save failed")
+        Some("Draft save failed"),
+        "with no Library, settling the stored draft fails and says so"
     );
     assert_eq!(
         edit_content("# Review!").as_deref(),
@@ -522,8 +515,6 @@ fn new_resource_sheet_tab_leaves_instructions_to_cancel(cx: &mut gpui::TestAppCo
     );
 }
 
-/// Arrow keys move between the create sheet's four kinds only: Prompt and Context, which leave
-/// the sheet for their own pages, are never reached by arrowing.
 #[gpui::test]
 fn arrowing_past_instruction_stays_among_the_four_kinds(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, click, open_library, settle_library};
@@ -541,8 +532,7 @@ fn arrowing_past_instruction_stays_among_the_four_kinds(cx: &mut gpui::TestAppCo
         cx,
         crate::shell::desktop_shell::KitlingDesktop::resource_editor,
     );
-    // Whether the sheet is still open without asking anything, and its kind.
-    let kind = |cx: &mut gpui::VisualTestContext| {
+    let open_without_asking_and_kind = |cx: &mut gpui::VisualTestContext| {
         let asking = cx.has_pending_prompt();
         editor.read_with(cx, |editor, cx| {
             (
@@ -551,7 +541,10 @@ fn arrowing_past_instruction_stays_among_the_four_kinds(cx: &mut gpui::TestAppCo
             )
         })
     };
-    assert_eq!(kind(cx), (true, ResourceKind::Instruction));
+    assert_eq!(
+        open_without_asking_and_kind(cx),
+        (true, ResourceKind::Instruction)
+    );
     let route = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route)
     };
@@ -564,7 +557,7 @@ fn arrowing_past_instruction_stays_among_the_four_kinds(cx: &mut gpui::TestAppCo
     );
     settle_library(cx);
     assert_eq!(
-        kind(cx),
+        open_without_asking_and_kind(cx),
         (true, ResourceKind::Skill),
         "Right wraps to the first kind; the sheet stays open"
     );

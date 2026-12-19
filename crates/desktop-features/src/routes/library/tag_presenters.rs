@@ -1,6 +1,6 @@
-//! Tags in words: the details' Tags row, Filters › Tag
-//! and its chip, the sidebar's Tags, a tag's page, and the selection's Tag popover. A tag is a
-//! label across the whole Library; acting on one acts once, on what carries it now.
+//! Tags in words.
+//!
+//! A tag is a label across the whole Library; acting on one acts once, on what carries it now.
 
 use crate::routes::library::library_presenters::resource_count_label;
 use crate::routes::usage::usage_presenters::tokens_label;

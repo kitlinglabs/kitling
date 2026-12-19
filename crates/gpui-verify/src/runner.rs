@@ -159,7 +159,6 @@ fn run<A: VerifyApp>(options: &RunOptions, schema: &'static str, program: &str) 
             return EXIT_RUNTIME;
         }
     };
-    // Every frame starts from this: what one frame changes never reaches the next.
     let pristine = match Pristine::capture(&sandbox.root, &sandbox.home, &sandbox.data_dir) {
         Ok(pristine) => pristine,
         Err(error) => {
@@ -437,6 +436,8 @@ impl<R, S, F> Frame<'_, R, S, F> {
     }
 }
 
+const MACOS_DIMMED_PARENT_BRIGHTNESS: f32 = 0.75;
+
 /// Composites an offscreen native sheet capture centered over its dimmed parent window.
 ///
 /// Screenshots then show both the parent context and the floating macOS sheet. `sheet` is a
@@ -456,11 +457,10 @@ pub fn composite_sheet_over_parent(parent: &mut RgbaImage, sheet: &RgbaImage, sc
         return;
     }
 
-    // Soft macOS parent dimming (~25%).
     for pixel in parent.pixels_mut() {
-        pixel[0] = (f32::from(pixel[0]) * 0.75).round() as u8;
-        pixel[1] = (f32::from(pixel[1]) * 0.75).round() as u8;
-        pixel[2] = (f32::from(pixel[2]) * 0.75).round() as u8;
+        for channel in &mut pixel.0[..3] {
+            *channel = (f32::from(*channel) * MACOS_DIMMED_PARENT_BRIGHTNESS).round() as u8;
+        }
     }
 
     let ox = (pw - sw) / 2;
@@ -688,33 +688,50 @@ mod tests {
         assert!(fingerprint.ends_with("/2x"), "{fingerprint}");
     }
 
-    #[test]
-    fn compositing_sheet_dims_parent_and_centers_sheet() {
-        let mut parent = RgbaImage::from_pixel(120, 120, image::Rgba([200, 200, 200, 255]));
+    fn grey_parent() -> RgbaImage {
+        RgbaImage::from_pixel(120, 120, image::Rgba([200, 200, 200, 255]))
+    }
+
+    fn parent_with_opaque_sheet() -> RgbaImage {
+        let mut parent = grey_parent();
         let sheet = RgbaImage::from_pixel(40, 40, image::Rgba([40, 80, 120, 255]));
         composite_sheet_over_parent(&mut parent, &sheet, 1.0);
-        // Corner far from the sheet is dimmed to ~75%.
-        assert_eq!(parent.get_pixel(0, 0)[0], 150);
-        // Center inside the sheet carries the sheet's exact color.
+        parent
+    }
+
+    #[test]
+    fn compositing_sheet_dims_parent_and_centers_sheet() {
+        let parent = parent_with_opaque_sheet();
+        let far_corner = parent.get_pixel(0, 0)[0];
+        assert_eq!(far_corner, 150, "dimmed to 75%");
         assert_eq!(*parent.get_pixel(60, 60), image::Rgba([40, 80, 120, 255]));
-        // Immediately beneath the sheet's bottom edge (y = 80), the drop shadow is continuous
-        // (no bright gap between the sheet edge and the offset shadow).
+    }
+
+    #[test]
+    fn the_shadow_starts_right_beneath_the_sheet_edge() {
+        let parent = parent_with_opaque_sheet();
+        let below_bottom_edge = parent.get_pixel(60, 81);
         assert!(
-            parent.get_pixel(60, 81)[0] < 100,
-            "expected shadow beneath sheet edge, got {:?}",
-            parent.get_pixel(60, 81)
+            below_bottom_edge[0] < 100,
+            "expected shadow beneath sheet edge, got {below_bottom_edge:?}"
         );
-        // Premultiplied translucent sheet pixels composite without double-darkening.
-        let mut translucent_parent =
-            RgbaImage::from_pixel(120, 120, image::Rgba([200, 200, 200, 255]));
+    }
+
+    #[test]
+    fn a_premultiplied_translucent_sheet_is_not_darkened_twice() {
+        let mut parent = grey_parent();
         let translucent_sheet = RgbaImage::from_pixel(40, 40, image::Rgba([240, 240, 240, 240]));
-        composite_sheet_over_parent(&mut translucent_parent, &translucent_sheet, 1.0);
+        composite_sheet_over_parent(&mut parent, &translucent_sheet, 1.0);
         assert!(
-            translucent_parent.get_pixel(60, 60)[0] >= 245,
+            parent.get_pixel(60, 60)[0] >= 245,
             "expected premultiplied light sheet near 249, got {:?}",
-            translucent_parent.get_pixel(60, 60)
+            parent.get_pixel(60, 60)
         );
-        // Larger-than-parent sheet clips cleanly without panicking.
+    }
+
+    #[test]
+    fn a_sheet_larger_than_its_parent_is_clipped() {
+        let mut parent = grey_parent();
         let huge = RgbaImage::from_pixel(160, 160, image::Rgba([10, 20, 30, 255]));
         composite_sheet_over_parent(&mut parent, &huge, 1.0);
         assert_eq!(*parent.get_pixel(60, 60), image::Rgba([10, 20, 30, 255]));

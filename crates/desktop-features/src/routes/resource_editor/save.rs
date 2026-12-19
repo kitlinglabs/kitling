@@ -1,8 +1,4 @@
 //! Saving the resource editor: create, update, and instruction writes plus their completion.
-//!
-//! A save runs in three steps on the editor controller: `admit_save` checks the editor can save
-//! and builds the mutation, `submit_save` sends it and clears the recovery draft once it
-//! commits, and `complete_save` applies the committed or failed result to the editor.
 
 use super::instruction_history::InstructionChange;
 use crate::presenters::{ResourceSaveFailure, resource_save_failure, submission_error_message};
@@ -245,7 +241,10 @@ impl ResourceEditorController {
         });
     }
 
-    #[allow(clippy::too_many_lines)] // Save completion branches (failure, newer edits, instructions, resource).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Save completion branches (failure, newer edits, instructions, resource)"
+    )]
     fn complete_save(
         &mut self,
         save: AdmittedSave,
@@ -327,9 +326,7 @@ impl ResourceEditorController {
         }
         if save.instructions {
             LibraryRoute::mutate(&self.library_route, cx, |r| r.accept_status(read_model));
-            // Closes the sheet when they were edited in one; the Instructions page stays open.
             self.close_editor(cx);
-            // An update can be undone: Undo restores the version it replaced.
             match (save.previous_head, new_head) {
                 (Some(previous_head), Some(new_head)) => self.notify_instruction_change(
                     false,
@@ -429,6 +426,16 @@ impl ResourceEditorController {
                     cx,
                 );
             }
+            // A new Resource before Setup is confirmed reaches no harness.
+            Some(SaveCompletionNotice::Success(_))
+                if create_context.is_some()
+                    && desktop_app::setup_stage::SetupStageModel::get(cx)
+                        .read(cx)
+                        .stage()
+                        == desktop_app::setup_stage::SetupStage::NotSetUp =>
+            {
+                crate::shell::setup_toasts::show_not_delivered(window, cx);
+            }
             Some(SaveCompletionNotice::Success(message)) => {
                 crate::shell::native_sheet::push_host_notification(
                     window,
@@ -438,7 +445,6 @@ impl ResourceEditorController {
             }
             None => {}
         }
-        // The shell shows the saved Resource and records the navigation.
         cx.emit(ResourceEditorEvent::Saved {
             resource_id: saved.resource_id,
             created,

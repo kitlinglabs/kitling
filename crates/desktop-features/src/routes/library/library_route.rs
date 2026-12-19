@@ -144,7 +144,6 @@ pub(crate) enum AutoTrust {
 /// What to do with a Project's trust summary once its read answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AutoTrustRead {
-    /// Decide from it.
     Use,
     /// Drop it and read again: a check settled while it was read.
     Again,
@@ -441,7 +440,6 @@ impl LibraryRoute {
         reads
     }
 
-    /// Takes the answer of `project_id`'s summary read.
     pub(crate) fn finish_auto_trust_read(&mut self, project_id: &str) -> AutoTrustRead {
         match self.auto_trust.get_mut(project_id) {
             Some(state @ AutoTrust::Reading { rerun: true }) => {

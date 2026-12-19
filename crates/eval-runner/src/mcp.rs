@@ -1,8 +1,9 @@
 //! MCP eval trials.
 //!
-//! One trial is Claude Code answering a case prompt headless with exactly one MCP server, named
-//! in a `--mcp-config` file in the trial folder. Everything else is an ordinary trial: the
-//! temporary home, the allowlisted environment, the deadline, and the normalized events.
+//! One MCP eval trial is Claude Code answering a case prompt headless with exactly one MCP
+//! server, named in a `--mcp-config` file in the trial folder. Everything else is an ordinary
+//! trial: the temporary home, the allowlisted environment, the deadline, and the normalized
+//! events.
 //!
 //! The caller grades the trial (the final answer, or the state the server's Library was left in)
 //! and owns the server's sandbox; this module only runs it and measures it: calls to the

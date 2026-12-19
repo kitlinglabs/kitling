@@ -2,6 +2,7 @@
 //! and skills-only alike, each with the same switch), those not installed, and the harnesses the
 //! person added.
 
+use crate::actions::ShowSetup;
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
 use crate::features::menu::{more_actions_button, view_item};
@@ -25,6 +26,7 @@ use desktop_ui::primitives::button::{
 };
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
+use desktop_ui::primitives::notice::Notice;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, status_line};
 use domain::harness::HarnessId;
@@ -97,7 +99,6 @@ pub(crate) struct HarnessesView {
     removed: Vec<HarnessId>,
     sheet: Option<(Entity<AddHarnessSheet>, Subscription)>,
     sheet_dialog: Option<crate::shell::native_sheet::NativeSheetHandle>,
-    /// Whether the harnesses not on this Mac are shown.
     others_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -388,9 +389,12 @@ impl HarnessesView {
             .find(|observation| observation.harness == harness)
     }
 
+    /// Saves a confirmed choice of `enabled_harnesses`, with every harness in `detected_mask` (the
+    /// ones listed on this Mac) recorded as offered.
     fn apply_harness_configuration(
         &self,
         enabled_harnesses: &[HarnessId],
+        detected_mask: u16,
         notification: String,
         window: &Window,
         cx: &mut Context<Self>,
@@ -400,6 +404,7 @@ impl HarnessesView {
             enabled_mask: engine::harness_catalog::harnesses_to_mask(
                 enabled_harnesses.iter().copied(),
             ),
+            offered_mask: detected_mask,
         };
         let saved = self
             .settings_route
@@ -439,7 +444,7 @@ impl HarnessesView {
             .0
             .harness_configuration()
             .snapshot();
-        let (detected, mut enabled_harnesses) = {
+        let (detected, detected_mask, mut enabled_harnesses) = {
             let read_model = cx
                 .global::<ApplicationSupervisor>()
                 .harness_availability()
@@ -448,6 +453,13 @@ impl HarnessesView {
             (
                 Self::harness_observation(harness, read_model)
                     .is_some_and(|observation| observation.detected),
+                engine::harness_catalog::harnesses_to_mask(
+                    read_model
+                        .harnesses
+                        .iter()
+                        .filter(|observation| observation.detected)
+                        .map(|observation| observation.harness),
+                ),
                 read_model
                     .harnesses
                     .iter()
@@ -458,6 +470,8 @@ impl HarnessesView {
                     .collect::<Vec<_>>(),
             )
         };
+        // Turned on before Setup was confirmed, the harness finishes Setup.
+        let finishes_setup = enabled && !desired.confirmed;
         if enabled && !detected {
             window.push_notification(
                 Notification::info(format!(
@@ -481,6 +495,7 @@ impl HarnessesView {
         let harness_name = runtime::harness_catalog::display_name(harness);
         self.apply_harness_configuration(
             &enabled_harnesses,
+            detected_mask,
             if enabled {
                 format!("{harness_name} enabled. Library Resources will stay available there.")
             } else {
@@ -489,6 +504,27 @@ impl HarnessesView {
             window,
             cx,
         );
+        if finishes_setup {
+            drop(self.settings_route.update(cx, |settings, cx| {
+                settings.change_setup(
+                    desktop_app::preference_writer::SetupPreferenceChange::Completed,
+                    cx,
+                )
+            }));
+            self.library
+                .update(cx, |library, cx| library.finish_setup_outside(window, cx));
+        }
+    }
+
+    /// Until Setup is confirmed: no harness is chosen yet, and Finish setup opens Setup.
+    fn render_setup_notice() -> AnyElement {
+        Notice::new("harness-setup-notice", copy::NO_HARNESSES_CHOSEN)
+            .action(
+                app_button("harness-finish-setup", ButtonRole::Primary)
+                    .label(copy::FINISH_SETUP)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSetup), cx)),
+            )
+            .into_any_element()
     }
 
     /// The instructions file the harness reads, by name, opening it on the Instructions page.
@@ -523,7 +559,7 @@ impl HarnessesView {
         if !harness.is_built_in() {
             Some(spec_status(detected, enabled).to_owned())
         } else if detected {
-            copy::installed_status(enabled, folder, skills_only)
+            Some(copy::installed_status(enabled, folder, skills_only))
         } else if enabled {
             None
         } else {
@@ -1103,7 +1139,6 @@ impl HarnessesView {
         (on_this_mac, not_installed)
     }
 
-    /// The name of the instructions file `harness` reads.
     fn instruction_file(&self, harness: HarnessId) -> Option<String> {
         self.instruction_files
             .iter()
@@ -1111,7 +1146,6 @@ impl HarnessesView {
             .map(|(_, file)| file.clone())
     }
 
-    /// Each harness's instructions file name, from the Library's status.
     fn read_instruction_files(
         library: &Entity<LibrarySessionController>,
         cx: &App,
@@ -1181,8 +1215,15 @@ impl HarnessesView {
         let broken_links = self.library.read(cx).broken_link_folders(cx);
         let (on_this_mac, not_installed) =
             self.render_installation_groups(availability, &broken_links, cx);
+        let set_up = self
+            .settings_route
+            .read(cx)
+            .preferences()
+            .setup
+            .harness_configuration_confirmed;
         v_flex()
             .gap_6()
+            .when(!set_up, |this| this.child(Self::render_setup_notice()))
             .children(root_changes)
             .children(on_this_mac)
             .children(not_installed)
@@ -1289,8 +1330,6 @@ mod tests {
         }
     }
 
-    /// The Library's status, which the harnesses are listed from, failed to load: the page says
-    /// so with a retry instead of loading forever.
     #[gpui::test]
     fn a_status_that_fails_to_load_offers_a_retry(cx: &mut TestAppContext) {
         cx.update(ApplicationSupervisor::install_for_test);
@@ -1451,6 +1490,165 @@ mod tests {
             .is_some()
     }
 
+    fn click(id: &str, cx: &mut gpui::VisualTestContext) {
+        let bounds = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            rendered_node(window, SharedString::from(id.to_owned())).bounds()
+        });
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        settle(cx);
+    }
+
+    /// The app showing Settings › Harnesses with Claude Code found on this Mac, enabled as the
+    /// supervisor's configuration says; the saved Setup choice is `confirmed`.
+    fn claude_code_found(
+        cx: &mut TestAppContext,
+        confirmed: bool,
+    ) -> (Entity<KitlingDesktop>, &mut gpui::VisualTestContext) {
+        let handle = cx.update(|app| {
+            ApplicationSupervisor::install_for_test(app);
+            app.global::<ApplicationSupervisor>().handle()
+        });
+        cx.run_until_parked();
+        handle.set_harness_detector_for_test(|host| {
+            let enabled = host
+                .configuration()
+                .snapshot()
+                .is_enabled_for_detection(HarnessId::ClaudeCode, true);
+            HarnessConfigurationReadModel {
+                confirmed: host.is_confirmed(),
+                harnesses: vec![DeviceHarnessState {
+                    harness: HarnessId::ClaudeCode,
+                    detected: true,
+                    enabled,
+                    active: enabled,
+                    folder: None,
+                    folder_from_env: None,
+                }],
+            }
+        });
+        let (shell, cx) = crate::test_harness::root_shell_window(cx);
+        shell.update_in(cx, |shell, window, cx| {
+            crate::routes::library::library_route::LibraryRoute::mutate(
+                &shell.library_route,
+                cx,
+                |route| {
+                    route.accept_status(engine::read_models::LibraryStatusReadModel::empty(
+                        engine::ids::LibraryId::from_u128(1),
+                    ));
+                },
+            );
+            shell.show_settings(&crate::actions::ShowSettings, window, cx);
+            shell.set_settings_page(
+                crate::shell::navigation::SettingsPage::Harnesses,
+                window,
+                cx,
+            );
+        });
+        if confirmed {
+            cx.update(|_, cx| {
+                drop(desktop_app::preference_writer::change_setup(
+                    desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+                        confirmed: true,
+                        enabled_mask: 0,
+                        offered_mask: 0,
+                    },
+                    cx,
+                ));
+            });
+        }
+        // The supervisor starts confirmed with nothing chosen; a detection pass lands either way.
+        cx.update(|_, app| {
+            if !handle.configure_harnesses(app, confirmed, []) {
+                handle.detect_harnesses_for_test(app);
+            }
+        });
+        settle(cx);
+        (shell, cx)
+    }
+
+    #[gpui::test]
+    fn until_setup_is_confirmed_the_page_offers_to_finish_it(cx: &mut TestAppContext) {
+        let (shell, cx) = claude_code_found(cx, false);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let notice = rendered_node(window, "harness-setup-notice");
+            assert_eq!(notice.role(), Some(Role::Status));
+            assert_eq!(notice.label(), Some(copy::NO_HARNESSES_CHOSEN));
+            assert_eq!(
+                rendered_node(window, "harness-finish-setup").label(),
+                Some(copy::FINISH_SETUP)
+            );
+            assert!(
+                !present(window, "open-harness-instructions-claude-code"),
+                "an off harness has no instructions link"
+            );
+        });
+        click("harness-finish-setup", cx);
+        assert_eq!(shell.read_with(cx, KitlingDesktop::route), Route::Setup);
+    }
+
+    #[gpui::test]
+    fn once_setup_is_confirmed_the_page_does_not_offer_it(cx: &mut TestAppContext) {
+        let (_, cx) = claude_code_found(cx, true);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(!present(window, "harness-setup-notice"));
+            assert!(!present(window, "harness-finish-setup"));
+        });
+    }
+
+    /// The saved lifecycle and the Setup session after turning Claude Code on from a skipped
+    /// Setup, with the harness choice saved `confirmed` before.
+    fn turn_claude_code_on_after_a_skip(
+        cx: &mut TestAppContext,
+        confirmed: bool,
+    ) -> (bool, bool, desktop_app::setup::SetupState) {
+        let (shell, cx) = claude_code_found(cx, confirmed);
+        shell.update(cx, |shell, cx| {
+            shell.setup_route.update(cx, |route, cx| {
+                route.update_session(
+                    |session| {
+                        // A confirmed choice no longer waits; an unconfirmed first run still does.
+                        if confirmed {
+                            session.confirm_choices();
+                        }
+                        session.skip();
+                    },
+                    cx,
+                );
+            });
+        });
+        click("enable-harness-ClaudeCode", cx);
+        let saved = cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0);
+        assert!(saved.harness_configuration_confirmed);
+        assert_eq!(
+            engine::harness_catalog::harnesses_from_mask(saved.enabled_harnesses_mask),
+            [HarnessId::ClaudeCode]
+        );
+        let (awaiting, state) = shell.read_with(cx, |shell, cx| {
+            let session = shell.setup_route.read(cx).session();
+            (session.awaiting_choices(), session.state())
+        });
+        (saved.is_completed(), awaiting, state)
+    }
+
+    #[gpui::test]
+    fn turning_a_harness_on_before_setup_finishes_it(cx: &mut TestAppContext) {
+        let (completed, awaiting, state) = turn_claude_code_on_after_a_skip(cx, false);
+        assert!(completed);
+        assert!(!awaiting);
+        assert_ne!(state, desktop_app::setup::SetupState::Skipped);
+    }
+
+    #[gpui::test]
+    fn turning_a_harness_on_after_setup_leaves_setup_alone(cx: &mut TestAppContext) {
+        let (completed, awaiting, state) = turn_claude_code_on_after_a_skip(cx, true);
+        assert!(!completed);
+        assert!(!awaiting);
+        assert_eq!(state, desktop_app::setup::SetupState::Skipped);
+    }
+
     /// Every harness on this Mac, full or skills-only, is under On this Mac with the same
     /// switch: a skills-only one found but never turned on is off until the person turns it on.
     /// Every one not installed waits behind Other supported harnesses, with its maker's page.
@@ -1519,8 +1717,8 @@ mod tests {
             );
             assert_eq!(
                 description("gemini").description(),
-                Some("Skills only"),
-                "its switch says it is off"
+                Some("Found on this Mac, skills only"),
+                "off, it says only that it was found"
             );
             assert_eq!(
                 description("kiro").description(),
@@ -1579,8 +1777,6 @@ mod tests {
         });
     }
 
-    /// A harness still on but gone from this Mac sits last under On this Mac with a warning and
-    /// Turn off in place of its switch.
     #[gpui::test]
     fn a_missing_harness_that_is_still_on_offers_turn_off(cx: &mut TestAppContext) {
         let handle = cx.update(|app| {
@@ -1628,8 +1824,6 @@ mod tests {
         });
     }
 
-    /// A harness the person added shows under Your own with ⋯, and Restart now while the
-    /// registry, read at launch, doesn't have it yet.
     #[gpui::test]
     fn a_harness_the_person_added_waits_for_a_restart(cx: &mut TestAppContext) {
         let home = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -1692,8 +1886,6 @@ mod tests {
         })
     }
 
-    /// Opening a harness's plugin details shows one explanation per reason with plugins grouped
-    /// by marketplace, and offers Turn on Check automatically when git plugins are waiting on it.
     #[gpui::test]
     fn plugin_details_group_by_reason_and_turn_on_automatic_checks(cx: &mut TestAppContext) {
         let handle = cx.update(|app| {

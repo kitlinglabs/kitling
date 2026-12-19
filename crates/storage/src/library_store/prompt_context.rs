@@ -1,7 +1,4 @@
 //! Native `Prompt` and `Context` persistence for one local Library.
-//!
-//! This module owns the `Prompt`- and `Context`-shaped `SQLite` queries, decoders, digests, and search
-//! maintenance while [`super::LibraryStore`] remains the sole owner of the connection.
 
 use super::SqliteResultExt as _;
 use super::timestamps::{expected_timestamp_ms, row_timestamp, timestamp_ms};

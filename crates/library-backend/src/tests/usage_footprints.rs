@@ -452,9 +452,6 @@ fn token_footprint_scan_reuses_the_current_target_cache_key() -> Result<(), Box<
             .all(|footprint| !footprint.primary_relative_path.is_empty())
     );
 
-    // A stale row with the same revision/Target identity but a moved primary file must not
-    // satisfy the cache lookup. The next scan renders the current path, then its atomic
-    // upsert removes the obsolete path row.
     let mut stale = first
         .iter()
         .find(|footprint| footprint.harness == "cursor")
@@ -467,10 +464,13 @@ fn token_footprint_scan_reuses_the_current_target_cache_key() -> Result<(), Box<
     backend.with_index_store(|store| store.upsert_token_footprints(&[stale]))?;
     let recomputed = backend.compute_current_token_footprints(&snapshot)?;
     assert_eq!(recomputed.len(), first.len());
-    assert!(recomputed.iter().any(|footprint| {
-        footprint.target_identity == stale_target_identity
-            && footprint.primary_relative_path == current_primary_path
-    }));
+    assert!(
+        recomputed.iter().any(|footprint| {
+            footprint.target_identity == stale_target_identity
+                && footprint.primary_relative_path == current_primary_path
+        }),
+        "a cached row at a moved primary path does not satisfy the lookup"
+    );
     backend.with_index_store(|store| store.upsert_token_footprints(&recomputed))?;
     let retained = backend.with_index_store(|store| {
         store.current_token_footprints(&resource.id, &resource.bundle_digest)
@@ -596,7 +596,6 @@ fn committed_claude_skill_load_carries_its_current_footprint_tokens() -> Result<
     assert_eq!(summary.total_context_tokens, 321);
     assert_eq!(summary.average_tokens_per_load, Some(321));
 
-    // A Resource without a footprint stays unknown, never zero.
     let events = store.resource_activity_events_at(
         &unmeasured.id,
         ActivityWindow::Lifetime,
@@ -627,7 +626,6 @@ fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn E
 
     let mut backend =
         SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
-    // Small is loaded more often but costs less in total (3 x 10 < 1 x 900).
     backend.commit_usage_batch(&claude_skill_load_batch(&[
         (small.id.as_str(), "small-1", 1_000),
         (small.id.as_str(), "small-2", 1_001),
@@ -699,14 +697,14 @@ fn sessions_are_counted_once_per_window_and_cleared_with_history() -> Result<(),
         )?)?,
         2
     );
-    // A rescan of the same transcripts records nothing new.
     assert_eq!(
         backend.commit_usage_batch(&session_batch(
             HarnessId::ClaudeCode,
             "projects-jsonl-v1",
             &claude
         )?)?,
-        0
+        0,
+        "a rescan of the same transcripts records nothing new"
     );
     backend.commit_usage_batch(&session_batch(
         HarnessId::Codex,
@@ -742,7 +740,6 @@ fn sessions_are_counted_once_per_window_and_cleared_with_history() -> Result<(),
         [] as [engine::insights::activity::HarnessSessionCount; 0]
     );
     drop(store);
-    // A session that started before the history baseline is not recorded again.
     assert_eq!(
         backend.commit_usage_batch(&session_batch(
             HarnessId::ClaudeCode,
@@ -752,7 +749,8 @@ fn sessions_are_counted_once_per_window_and_cleared_with_history() -> Result<(),
                 (session_key('d'), now + 1)
             ]
         )?)?,
-        1
+        1,
+        "a session that started before the history baseline is not recorded again"
     );
     assert_eq!(
         LibraryStore::open(root.path())?.usage_session_counts(ActivityWindow::Lifetime, now + 1)?,
@@ -765,6 +763,10 @@ fn sessions_are_counted_once_per_window_and_cleared_with_history() -> Result<(),
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each kind's listing and per-use cost, rendered from one Library"
+)]
 fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
 -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;
@@ -841,21 +843,23 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
     };
     assert!(long_listing > short_listing);
     assert!(long.listing_chars > short.listing_chars);
-    // The listing is only the name and description: far less than the file a load reads.
-    assert!(short_listing < short.instruction_tokens);
-    // A longer body is per-use cost only. (The description is rendered into the primary file's
-    // frontmatter, so it also adds to the per-use estimate.)
+    assert!(
+        short_listing < short.instruction_tokens,
+        "the listing holds only the name and description"
+    );
     assert!(long_body.instruction_tokens > short.instruction_tokens);
-    assert_eq!(long_body.listing_tokens, short.listing_tokens);
+    assert_eq!(
+        long_body.listing_tokens, short.listing_tokens,
+        "a longer body is per-use cost only"
+    );
     assert_eq!(long_body.listing_chars, short.listing_chars);
-    // An Instruction is always loaded: its listing is its whole file.
     assert_eq!(
         instruction.listing_tokens,
-        Some(instruction.instruction_tokens)
+        Some(instruction.instruction_tokens),
+        "an Instruction is always loaded: its listing is its whole file"
     );
     assert!(instruction.listing_chars.is_some_and(|chars| chars > 0));
 
-    // The evidence carries an Instruction's length in lines; other kinds have none.
     let evidence = backend.usage_evidence_set(
         &engine::insights::usage_overview::UsageOverviewRequest::new(ActivityWindow::Days30, 1),
     )?;
@@ -871,10 +875,6 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
     Ok(())
 }
 
-/// A Skill the model may not invoke on its own is left out of the list a harness gives the model
-/// at session start (Claude Code's `disable-model-invocation`, Codex's
-/// `policy.allow_implicit_invocation`), so it costs nothing there until it is asked for. A harness
-/// that can't be told still lists it.
 #[test]
 fn a_skill_the_model_may_not_invoke_has_no_listing_cost_where_the_harness_hides_it()
 -> Result<(), Box<dyn Error>> {
@@ -918,14 +918,15 @@ fn a_skill_the_model_may_not_invoke_has_no_listing_cost_where_the_harness_hides_
             return Err(format!("{harness} footprint was not rendered").into());
         };
         assert_eq!((tokens, chars), (Some(0), Some(0)), "{harness}");
-        // Asked for by name, it still loads in full.
-        assert!(per_use > 0, "{harness}");
+        assert!(
+            per_use > 0,
+            "{harness}: asked for by name, it still loads in full"
+        );
     }
     let Some((Some(gemini_tokens), _, _)) = listing("gemini") else {
         return Err("Gemini CLI footprint has no listing".into());
     };
     assert!(gemini_tokens > 0);
-    // Usage knows its automatic invocation is off.
     let evidence = backend.usage_evidence_set(
         &engine::insights::usage_overview::UsageOverviewRequest::new(ActivityWindow::Days30, 1),
     )?;
@@ -968,10 +969,15 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
         return Err("usage overview did not complete".into());
     };
     assert_eq!(overview.window, ActivityWindow::Days30);
-    // Neither Resource is delivered anywhere, so neither can be judged unused.
-    assert_eq!(overview.candidate_count, 0);
-    // Both Skills are listed, used or not.
-    assert_eq!(overview.listed.len(), 2);
+    assert_eq!(
+        overview.candidate_count, 0,
+        "an undelivered Resource cannot be judged unused"
+    );
+    assert_eq!(
+        overview.listed.len(),
+        2,
+        "both Skills are listed, used or not"
+    );
     let row = overview
         .listed
         .iter()
@@ -987,8 +993,7 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
             last_at_ms: now - DAY_MS,
         }
     );
-    // Its listing is unknown, so it adds no idle cost, but it is still listed.
-    assert_eq!(row.idle_tokens, 0);
+    assert_eq!(row.idle_tokens, 0, "an unknown listing adds no idle cost");
 
     let invalid = coordinator.execute(LibraryCommand::ReadUsageOverview {
         generation: coordinator.current_generation()?,
@@ -1082,22 +1087,23 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
     use domain::resource::Scope;
     use engine::insights::activity::ActivityCoverageStatus;
     use engine::insights::usage_overview::{
-        DeletionCandidate, HarnessEvidence, HeldBack, MIN_SESSIONS_FOR_VERDICT, ResourceDelivery,
-        UsageOverviewRequest, UsageVerdict, classify,
+        DeletionCandidate, HarnessEvidence, HeldBack, ResourceDelivery, UsageOverviewRequest,
+        UsageVerdict, classify,
     };
     const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
     let (library, _home, resource, _target, coordinator) = setup_installed_cursor_resource()?;
     let resource_id = storage::test_support::test_id::<ResourceId>(resource.id.clone());
-    // A month and more after the Resource was added, in a harness with enough sessions.
+    let two_months_after_the_resource_was_added =
+        chrono::Utc::now().timestamp_millis() + 60 * DAY_MS;
     let request = UsageOverviewRequest::new(
         ActivityWindow::Days30,
-        chrono::Utc::now().timestamp_millis() + 60 * DAY_MS,
+        two_months_after_the_resource_was_added,
     );
     let harnesses = [HarnessEvidence {
         harness: HarnessId::ClaudeCode,
         support: engine::usage::UsageSupport::Supported,
         coverage: ActivityCoverageStatus::Complete,
-        sessions: MIN_SESSIONS_FOR_VERDICT,
+        sessions: 10,
         first_session_at_ms: Some(0),
         listing_budget_chars: None,
         records_offered_skills: false,
@@ -1116,8 +1122,6 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
             scope: Scope::User,
             since_ms: None,
         }];
-        // The fixture's Skill leaves model invocation at its default (off); this is about Keep,
-        // so it is judged as one the model may use.
         evidence.automatic_invocation_off = false;
         Ok(classify(&evidence, &harnesses, None, &request))
     };
@@ -1148,7 +1152,6 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
     ));
     assert_eq!(verdict()?, UsageVerdict::HeldBack(HeldBack::Kept));
 
-    // Undo restores the candidate; keeping again holds it back again.
     let unkept = mutate(LibraryMutation::UnkeepResources {
         resource_ids: vec![resource_id.clone()],
     })?;
@@ -1159,28 +1162,29 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
             ..
         }
     ));
-    assert_eq!(verdict()?, never_used);
+    assert_eq!(verdict()?, never_used, "undo restores the candidate");
     mutate(keep(digest.clone()))?;
 
-    // Clear history leaves Keep decisions.
     mutate(LibraryMutation::ClearActivityHistory {
         effective_at_ms: chrono::Utc::now().timestamp_millis(),
     })?;
-    assert_eq!(verdict()?, UsageVerdict::HeldBack(HeldBack::Kept));
+    assert_eq!(
+        verdict()?,
+        UsageVerdict::HeldBack(HeldBack::Kept),
+        "clearing history leaves Keep decisions"
+    );
 
-    // New content is judged again, and a Keep of content that has since changed is refused.
     mutate(LibraryMutation::UpdateResource {
         input: UpdateResourceInput::of(&resource, "# Changed after Keep\n"),
         precondition: head,
     })?;
-    assert_eq!(verdict()?, never_used);
+    assert_eq!(verdict()?, never_used, "new content is judged again");
     let kept = mutate(keep(digest));
     assert!(
         matches!(&kept, Err(error) if error.to_string().ends_with("changed since it was shown")),
         "a Keep of changed content is refused: {kept:?}"
     );
 
-    // Deleting the Resource takes its Keep with it.
     let head = current_precondition(&coordinator, &resource_id)?;
     mutate(keep(head.bundle_digest().cloned().ok_or("no head digest")?))?;
     let CommandResult::ResourceDeletionPlan { plan, .. } =
@@ -1197,7 +1201,7 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
     })?;
     let keeps: i64 = rusqlite::Connection::open(LibraryStore::database_path(library.path()))?
         .query_row("SELECT count(*) FROM usage_keeps", [], |row| row.get(0))?;
-    assert_eq!(keeps, 0);
+    assert_eq!(keeps, 0, "deleting the Resource takes its Keep with it");
     Ok(())
 }
 
@@ -1229,7 +1233,6 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
         Ok(rows)
     };
 
-    // Several scans on one day leave one row per harness, holding the latest scan's value.
     for idle in [300, 250, 180] {
         store.record_context_snapshots(&[
             snapshot(HarnessId::ClaudeCode, 400, idle),
@@ -1241,10 +1244,10 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
         [
             ("claude-code".to_owned(), 400 * DAY_MS, 180),
             ("codex".to_owned(), 400 * DAY_MS, 40),
-        ]
+        ],
+        "several scans on one day leave one row per harness, holding the latest"
     );
 
-    // The baseline for a window is the earliest snapshot from its start day on.
     store.record_context_snapshots(&[snapshot(HarnessId::ClaudeCode, 430, 120)])?;
     let now = 430 * DAY_MS + 5;
     let baselines = |store: &LibraryStore, window| -> Result<Vec<u64>, Box<dyn Error>> {
@@ -1255,7 +1258,11 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
             .map(|baseline| baseline.idle_tokens)
             .collect())
     };
-    assert_eq!(baselines(&store, ActivityWindow::Days30)?, [180, 40]);
+    assert_eq!(
+        baselines(&store, ActivityWindow::Days30)?,
+        [180, 40],
+        "a window's baseline is the earliest snapshot from its start day on"
+    );
     assert_eq!(baselines(&store, ActivityWindow::Days7)?, [120]);
     assert_eq!(baselines(&store, ActivityWindow::Lifetime)?, [180, 40]);
     assert_eq!(
@@ -1263,7 +1270,6 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
         Some(400 * DAY_MS)
     );
 
-    // Each harness keeps only its newest MAX_ACTIVITY_DAY_BUCKETS days.
     let days = i64::try_from(MAX_ACTIVITY_DAY_BUCKETS)?;
     let many = (0..days + 3)
         .map(|day| snapshot(HarnessId::ClaudeCode, 1_000 + day, 10))
@@ -1292,8 +1298,6 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
     Ok(())
 }
 
-/// An activity scan records today's snapshot by the overview's own rule, and a scan later the
-/// same day replaces it rather than adding a row.
 #[test]
 fn activity_observation_records_todays_context_snapshot() -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;
@@ -1322,8 +1326,10 @@ fn activity_observation_records_todays_context_snapshot() -> Result<(), Box<dyn 
     }
     let (rows, days) = count()?;
     assert!(rows > 0, "the reporting harnesses have a row");
-    // Two scans straddling midnight could fairly write two days; never more rows than that.
-    assert!(days <= 2);
+    assert!(
+        days <= 2,
+        "two scans straddling midnight write at most two days"
+    );
     let CommandResult::UsageOverview { overview } =
         coordinator.execute(LibraryCommand::ReadUsageOverview {
             generation: coordinator.current_generation()?,
@@ -1339,12 +1345,12 @@ fn activity_observation_records_todays_context_snapshot() -> Result<(), Box<dyn 
         usize::try_from(rows)?,
         overview.harnesses.len() * usize::try_from(days)?
     );
-    // All time compares with the oldest snapshot: here, today's, so no change.
     assert!(
         overview
             .harnesses
             .iter()
-            .all(|context| { context.idle_tokens_at_window_start == Some(context.idle_tokens) })
+            .all(|context| { context.idle_tokens_at_window_start == Some(context.idle_tokens) }),
+        "all time compares with the oldest snapshot: here, today's"
     );
     Ok(())
 }

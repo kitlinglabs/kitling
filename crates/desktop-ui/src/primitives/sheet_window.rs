@@ -14,15 +14,10 @@ use gpui_component::{ActiveTheme as _, StyledExt as _, scroll::ScrollableElement
 
 /// Uniform horizontal inset for native sheet headers, bodies, and footers.
 pub const SHEET_INSET_X: f32 = 20.;
-/// Vertical padding for a native sheet's header bar.
 pub const SHEET_HEADER_PADDING_Y: f32 = 14.;
-/// Vertical padding for a native sheet's body region.
 pub const SHEET_BODY_PADDING_Y: f32 = 16.;
-/// Vertical padding for a native sheet's footer action bar.
 pub const SHEET_FOOTER_PADDING_Y: f32 = 12.;
-/// Inner horizontal inset for rows inside a macOS grouped form section.
 pub const GROUPED_ROW_INSET_X: f32 = 14.;
-/// Inner vertical padding for rows inside a macOS grouped form section.
 pub const GROUPED_ROW_INSET_Y: f32 = 10.;
 /// Corner radius for grouped sections nested concentrically inside a native sheet.
 pub const GROUPED_SECTION_RADIUS: f32 = 10.;
@@ -55,9 +50,8 @@ impl SheetSurfaceMode {
         matches!(self, Self::Native)
     }
 
-    /// Returns the interior surface color for a sheet: subtly translucent over macOS's native sheet
-    /// material while preserving Kitling's warm tone and WCAG AA text contrast, or solid when
-    /// opaque.
+    /// Subtly translucent over macOS's native sheet material while preserving Kitling's warm
+    /// tone and WCAG AA text contrast, or solid when opaque.
     #[must_use]
     pub fn surface_background(self, popover: Hsla, is_dark: bool) -> Hsla {
         if self.is_native() {
@@ -93,7 +87,6 @@ pub fn grouped_form_divider(cx: &App) -> Div {
         .bg(cx.theme().border)
 }
 
-/// Standard padded row container inside a [`grouped_form_section`].
 #[must_use]
 pub fn grouped_form_row(id: impl Into<SharedString>) -> gpui::Stateful<Div> {
     v_flex()
@@ -158,7 +151,6 @@ impl SheetWindowChrome {
         self
     }
 
-    /// Sets the sheet's main content element.
     #[must_use]
     pub fn body(mut self, body: impl IntoElement) -> Self {
         self.body = Some(body.into_any_element());
@@ -322,7 +314,6 @@ mod tests {
         }
     }
 
-    /// Guards the vendored `gpui-pre` sheet backdrop patch.
     #[test]
     fn vendored_gpui_pre_patch_provides_the_sheet_backdrop() {
         assert_eq!(

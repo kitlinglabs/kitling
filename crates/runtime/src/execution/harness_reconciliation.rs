@@ -223,9 +223,9 @@ pub(crate) fn execute_harness_reconciliation(
         if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
             continue;
         }
-        // Found in sync before, and nothing its plan would read has changed since.
         let inputs = plan_inputs.digest(&target);
-        if memo.holds(&target, inputs.as_deref()) {
+        let in_sync_and_unchanged_since = memo.holds(&target, inputs.as_deref());
+        if in_sync_and_unchanged_since {
             continue;
         }
         match reconcile_target(

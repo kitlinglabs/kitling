@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::actions::ShowEvals;
 use crate::routes::evals::evals_presenters::tests::{
@@ -25,7 +27,11 @@ fn evals_view(shell: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Entity<
     })
 }
 
+/// Evals, delivering to Claude Code and Codex, the harnesses its runs use.
 fn show_evals(shell: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) -> Entity<EvalsView> {
+    cx.update(|_, cx| {
+        crate::test_harness::deliver_to(&[HarnessId::ClaudeCode, HarnessId::Codex], cx);
+    });
     shell.update_in(cx, |shell, window, cx| {
         shell.show_evals(&ShowEvals, window, cx);
     });
@@ -869,6 +875,7 @@ fn set_up_evals_shows_what_it_knows_before_the_probe_answers(cx: &mut gpui::Test
     use super::super::eval_setup::SetupMode;
     let (_, cx) = shell_window(cx);
     cx.update(|_, cx| {
+        crate::test_harness::deliver_to(&[HarnessId::ClaudeCode, HarnessId::Codex], cx);
         cx.set_global(desktop_app::eval_harnesses::EvalHarnesses::new(Rc::new(
             NeverAnswers,
         )));
@@ -1073,6 +1080,7 @@ fn using_an_attempt_from_evals_names_the_attempt_s_skill(cx: &mut gpui::TestAppC
             "Beta",
             crate::routes::resources::resource_route::version_restore::AfterRestore::Undo,
             Some(&agent),
+            None,
         );
         crate::test_harness::redraw(cx);
         let alerts = cx.update(|window, _| {
@@ -1085,4 +1093,105 @@ fn using_an_attempt_from_evals_names_the_attempt_s_skill(cx: &mut gpui::TestAppC
         assert_eq!(alerts, [expected]);
         Ok(())
     })());
+}
+
+/// Set up evals, and its harness list, never shows without a harness turned on and a skill: the
+/// empty state comes first, before Setup, while no harness is chosen, and with no skill.
+#[gpui::test]
+fn the_empty_state_comes_before_set_up_evals(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![(HarnessId::ClaudeCode, "2.1.330")],
+            cx,
+        );
+    });
+    let view = show_evals(&shell, cx);
+    let shown = |cx: &mut VisualTestContext| {
+        let title = cx.update(|window, cx| {
+            _ = window.draw(cx);
+            gpui_base::test_support::find(window, &[], &"evals-empty-state-title".into())
+                .and_then(|node| node.label().map(str::to_owned))
+        });
+        let form = view.read_with(cx, |view, _| view.setup.is_some());
+        (title, form)
+    };
+    // (confirmed, turned on, overview) => (empty state's title, Set up evals shown)
+    for ((confirmed, turned_on, overview), expected) in [
+        (
+            (false, vec![], three_skills()),
+            (Some("Choose your AI harnesses"), false),
+        ),
+        (
+            (true, vec![], three_skills()),
+            (Some("No AI harness chosen"), false),
+        ),
+        (
+            (true, vec![HarnessId::ClaudeCode], EvalOverview::default()),
+            (Some("No skills to evaluate yet"), false),
+        ),
+        (
+            (true, vec![HarnessId::ClaudeCode], three_skills()),
+            (None, true),
+        ),
+    ] {
+        cx.update(|_, cx| {
+            drop(preference_writer::change_setup(
+                preference_writer::SetupPreferenceChange::Harnesses {
+                    confirmed,
+                    enabled_mask: engine::harness_catalog::harnesses_to_mask(
+                        turned_on.iter().copied(),
+                    ),
+                    offered_mask: 0,
+                },
+                cx,
+            ));
+        });
+        view.update(cx, |view, cx| {
+            view.show_overview_for_test(overview, 0, cx);
+        });
+        settle(cx);
+        assert_eq!(
+            shown(cx),
+            (expected.0.map(str::to_owned), expected.1),
+            "confirmed {confirmed}, turned on {turned_on:?}"
+        );
+        if expected.0.is_some() {
+            // It fills the page under the toolbar, so its content centres there.
+            cx.update(|window, _| {
+                let page = rendered_node(window, "evals-route").bounds();
+                let empty = rendered_node(window, "evals-empty-state").bounds();
+                assert_eq!(empty.bottom(), page.bottom(), "{confirmed}, {turned_on:?}");
+            });
+        }
+    }
+}
+
+/// Set up evals offers only the harnesses turned on: Codex, installed but off, is not listed.
+#[gpui::test]
+fn set_up_evals_lists_only_harnesses_turned_on(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![
+                (HarnessId::ClaudeCode, "2.1.330"),
+                (HarnessId::Codex, "0.98"),
+            ],
+            cx,
+        );
+    });
+    let view = show_evals(&shell, cx);
+    cx.update(|_, cx| crate::test_harness::deliver_to(&[HarnessId::ClaudeCode], cx));
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    settle(cx);
+    let setup = setup_view(&view, cx).unwrap_or_else(|| panic!("Set up evals shows"));
+    let listed = setup.read_with(cx, |setup, _| match &setup.page {
+        super::super::eval_setup::SetupPage::Form(form) => {
+            form.rows.iter().map(|row| row.harness).collect::<Vec<_>>()
+        }
+        other => panic!("the form shows, not {other:?}"),
+    });
+    assert_eq!(listed, [HarnessId::ClaudeCode]);
 }

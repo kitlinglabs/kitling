@@ -1092,7 +1092,7 @@ pub(crate) enum PluginCopyPhase {
 }
 
 /// What a plugin line says or offers after its label and reason. Each state replaces the one
-/// before it in place (Density rule 7).
+/// before it in place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PluginLineState {
     /// Nothing of Kitling's there to act on.
@@ -1183,7 +1183,7 @@ pub(crate) fn plugin_uninstall_failed(reason: &str) -> String {
     }
 }
 
-/// One Target an enabled harness plugin provides the Resource to (S4b), as the Source row names
+/// One Target an enabled harness plugin provides the Resource to, as the Source row names
 /// it: "Claude Code plugin", or "Claude Code plugin in comfy-app" for a Project.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginLine {
@@ -1511,7 +1511,7 @@ pub(crate) fn not_installed_anywhere(
 
 /// [`not_installed_anywhere`] for a loaded Resource detail.
 ///
-/// A harness that loads the Resource from a plugin has it (S4b), so such a Resource is
+/// A harness that loads the Resource from a plugin has it, so such a Resource is
 /// installed somewhere even with no copy of Kitling's left.
 pub(crate) fn resource_detail_not_installed_anywhere(
     detail: &engine::read_models::ResourceDetail,

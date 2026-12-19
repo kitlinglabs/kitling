@@ -1,5 +1,3 @@
-//! What each tool call sends to the Library, and what it refuses before sending anything.
-
 use super::{Failure, Library, call, window};
 
 use crate::mcp::tools::TOOLS;
@@ -490,8 +488,6 @@ impl Library for Answering {
     }
 }
 
-/// The tools send exactly the ops exposed to MCP (`Exposure::Mcp`): an op exposed to MCP
-/// without a tool, or a tool sending an op not exposed to MCP, fails here.
 #[test]
 fn the_tools_send_exactly_the_ops_exposed_to_mcp() {
     let skill = |fields: Value| {

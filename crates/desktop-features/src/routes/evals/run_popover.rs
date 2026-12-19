@@ -1,6 +1,4 @@
-//! The Run popover (E5; architecture docs, "Run popover"): what the person chooses before a
-//! run, every word the popover shows, and the run its choices start, as pure functions of the
-//! card, so the copy is tested without a window.
+//! The Run popover's choices, words, and the run they start, as pure functions of the card.
 //!
 //! Run eval and ⌘R open it; it never starts a run alone. The footer's "Next run" and the
 //! result page's stale line estimate the run the popover opens with, so every estimate on the

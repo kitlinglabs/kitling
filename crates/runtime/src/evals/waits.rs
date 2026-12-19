@@ -279,10 +279,10 @@ mod tests {
 
     #[test]
     fn a_sign_out_checks_at_a_slow_interval_until_signed_in() {
-        // Signed in again 5 minutes after the run paused.
+        let signed_in_again_at = START_MS + 5 * 60 * 1000;
         let (seams, clock) = seams(
-            |now| {
-                if now >= START_MS + 5 * 60 * 1000 {
+            move |now| {
+                if now >= signed_in_again_at {
                     SignIn::SignedIn
                 } else {
                     SignIn::SignedOut
@@ -297,19 +297,22 @@ mod tests {
             },
             &AtomicBool::new(false),
         );
-        // Checked at 0, 2 and 4 minutes (signed out), then at 6 (signed in).
-        assert_eq!(clock.now(), START_MS + 3 * millis(SIGN_IN_CHECK_EVERY));
+        assert_eq!(
+            clock.now(),
+            START_MS + 3 * millis(SIGN_IN_CHECK_EVERY),
+            "checked at 0, 2 and 4 minutes (signed out), then at 6 (signed in)"
+        );
     }
 
     #[test]
     fn the_budget_waits_until_it_is_raised_past_what_the_run_used() {
         let budget = RunBudget::new(NonZeroU64::new(100));
         let raised = budget.clone();
-        // Settings raises it 3 seconds into the pause.
+        let settings_raises_it_at = START_MS + 3_000;
         let (seams, clock) = seams(
             |_| SignIn::SignedIn,
             move |now| {
-                if now >= START_MS + 3_000 {
+                if now >= settings_raises_it_at {
                     raised.set(NonZeroU64::new(500));
                 }
             },

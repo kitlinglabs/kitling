@@ -23,25 +23,22 @@ struct DiscSize {
     icon: f32,
 }
 
-/// The detail pane's `Harnesses` fact.
-const REGULAR: DiscSize = DiscSize {
+const DETAIL_FACT_DISCS: DiscSize = DiscSize {
     disc: 24.,
     overlap: 6.,
     icon: 12.,
 };
 
-/// The sidebar footer's harnesses button, at the scale of the sidebar's 13 px labels.
-const SMALL: DiscSize = DiscSize {
+/// At the scale of the sidebar's 13 px labels.
+const SIDEBAR_FOOTER_DISCS: DiscSize = DiscSize {
     disc: 20.,
     overlap: 5.,
     icon: 10.,
 };
-/// Font size of the `+N` label inside the overflow disc.
 const OVERFLOW_TEXT_SIZE_PX: f32 = 10.;
-/// Default maximum number of visible harness discs before collapsing the remainder into `+N`.
 pub const DEFAULT_LIMIT: usize = 6;
 
-/// Horizontal overlapping avatar stack displaying the AI harnesses a Resource is available in.
+/// One accessible group naming every harness.
 ///
 /// The group itself carries the comma-joined accessible name of every harness (including any
 /// collapsed into the `+N` overflow disc), while each individual disc is `aria_hidden` and
@@ -57,23 +54,21 @@ pub struct HarnessAvatarStack {
 }
 
 impl HarnessAvatarStack {
-    /// Creates an avatar stack for `harnesses` with the default visible disc limit.
     #[must_use]
     pub fn new(id: impl Into<ElementId>, harnesses: impl Into<Arc<[HarnessId]>>) -> Self {
         Self {
             id: id.into(),
             harnesses: harnesses.into(),
             limit: DEFAULT_LIMIT,
-            size: REGULAR,
+            size: DETAIL_FACT_DISCS,
             cutout: None,
             style: StyleRefinement::default(),
         }
     }
 
-    /// Smaller discs, for the sidebar footer.
     #[must_use]
     pub const fn small(mut self) -> Self {
-        self.size = SMALL;
+        self.size = SIDEBAR_FOOTER_DISCS;
         self
     }
 
@@ -86,7 +81,6 @@ impl HarnessAvatarStack {
         self
     }
 
-    /// Sets the maximum number of visible harness discs before showing a `+N` overflow disc.
     #[must_use]
     pub const fn limit(mut self, limit: usize) -> Self {
         self.limit = limit;
@@ -174,7 +168,6 @@ fn joined_names(harnesses: &[HarnessId]) -> SharedString {
     joined.into()
 }
 
-/// One disc's size and the surface its ring cuts out.
 #[derive(Clone, Copy)]
 struct Disc {
     size: DiscSize,

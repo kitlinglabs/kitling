@@ -64,13 +64,7 @@ pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
         .parents(false)
         .sort_by_file_path(Ord::cmp)
         .build();
-    // Count what the walk leaves out by walking again without filters.
-    let everything = ignore::WalkBuilder::new(folder)
-        .standard_filters(false)
-        .build()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-        .count();
+    let everything = count_files_without_filters(folder);
     let mut seen = 0;
     for entry in walk {
         let entry = entry.map_err(|error| std::io::Error::other(error.to_string()))?;
@@ -112,6 +106,15 @@ pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
     }
     import.ignored_count = everything.saturating_sub(seen);
     Ok(import)
+}
+
+fn count_files_without_filters(folder: &Path) -> usize {
+    ignore::WalkBuilder::new(folder)
+        .standard_filters(false)
+        .build()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+        .count()
 }
 
 #[must_use]

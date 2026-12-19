@@ -18,11 +18,7 @@ use std::collections::{BTreeSet, HashSet};
 use uuid::Uuid;
 
 impl LibraryStore {
-    /// Loads one durable resource detail and re-verifies its canonical bundle.
-    ///
-    /// The `SQLite` payload contains only bounded metadata and the canonical manifest. Entrypoint
-    /// content is always read from the canonical files after confinement, size, and digest checks;
-    /// bundle bytes are never stored in the database.
+    /// Re-verifies the canonical bundle; bundle bytes are never stored in the database.
     pub fn resource(&self, resource_id: &str) -> Result<Option<Resource>, LibraryError> {
         let Some((resource, _)) = self.resource_with_files(resource_id)? else {
             return Ok(None);
@@ -30,12 +26,7 @@ impl LibraryStore {
         Ok(Some(resource))
     }
 
-    /// Reconstructs the authoritative typed library snapshot from `SQLite` and canonical files.
-    ///
-    /// The authority tables supply projects, targets, installation receipts, and history. Resource
-    /// details are loaded from their durable payloads and every canonical bundle is re-verified.
-    /// Harness summaries are intentionally ephemeral and therefore returned empty. Ignored source
-    /// paths are not library authority and are therefore omitted.
+    /// Every canonical bundle is re-verified. Harness summaries are ephemeral and returned empty.
     pub fn authoritative_snapshot(&mut self) -> Result<LibrarySnapshot, LibraryError> {
         if self.resource_authority_is_empty()? {
             return Ok(empty_library_snapshot());
@@ -45,11 +36,8 @@ impl LibraryStore {
         self.snapshot_with(resources)
     }
 
-    /// Reconstructs the authoritative library metadata without opening canonical bundle files.
-    ///
-    /// This is intended for discovery and list-refresh workflows that need manifests and source
-    /// tracking but not entrypoint bytes. Mutating and explicit full-snapshot paths continue to
-    /// use [`Self::authoritative_snapshot`] so canonical files are verified before publication.
+    /// Without opening canonical bundle files. Mutating paths use
+    /// [`Self::authoritative_snapshot`], so canonical files are verified before publication.
     pub fn authoritative_metadata_snapshot(&self) -> Result<LibrarySnapshot, LibraryError> {
         if self.resource_authority_is_empty()? {
             return Ok(empty_library_snapshot());
@@ -72,11 +60,7 @@ impl LibraryStore {
         })
     }
 
-    /// Publishes a completed installation receipt directly to authoritative `SQLite` metadata.
-    ///
-    /// The caller must already hold the library write lock. Canonical bundle bytes remain in
-    /// their resource directories; this method re-verifies only the receipt's Resource. A
-    /// currently observed target is recorded with its first receipt.
+    /// The caller must hold the library write lock. Re-verifies only the receipt's Resource.
     pub fn record_installation_authoritative(
         &mut self,
         installation: InstallationReceipt,
@@ -90,11 +74,8 @@ impl LibraryStore {
         )])
     }
 
-    /// Publishes verified installation receipts in one authoritative metadata transaction.
-    ///
     /// The caller holds the Library write lock through native publication and this call. Only
-    /// the group's rows are written: each receipt's Target and receipt, and one history entry per
-    /// receipt. A receipt replaces the stored one for the same Resource and Target.
+    /// the group's rows are written.
     pub fn record_installations_authoritative(
         &mut self,
         installations: Vec<(InstallationReceipt, HarnessTarget, InstallationPrecondition)>,
@@ -181,10 +162,8 @@ impl LibraryStore {
             .map_err(|source| commit_error("commit authoritative receipt publication", source))
     }
 
-    /// Returns the operation identity of the last complete authoritative publication.
-    ///
-    /// This marker lets the canonical-bundle journal distinguish a committed `SQLite` publication
-    /// from a crash between the filesystem swap and the metadata transaction.
+    /// Lets the canonical-bundle journal tell a committed publication from a crash between the
+    /// filesystem swap and the metadata transaction.
     pub fn authoritative_operation_id(&self) -> Result<Option<String>, LibraryError> {
         super::meta_get(&self.connection, AUTHORITY_OPERATION_KEY)
             .context("read authoritative publication operation")

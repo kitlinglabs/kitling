@@ -443,9 +443,6 @@ mod tests {
         row
     }
 
-    /// While it installs, a row says what it adds; once added, how many items and which of the
-    /// person's own Replace replaced, with Undo replace. Each status is words with an icon,
-    /// never colour alone.
     #[test]
     fn an_install_shows_its_result_on_the_row() {
         let adding = row(SourceState::Installing(Adding::Plugins(1)));

@@ -175,9 +175,6 @@ impl DeliveredSkill {
     }
 }
 
-/// The user's report: saving an eval for a delivered skill raised "needs a fix", yet Needs
-/// attention was empty by the time they opened it, because the queued delivery had already
-/// updated the copies.
 #[test]
 fn saving_an_eval_raises_no_attention_while_its_delivery_waits() -> TestResult {
     no_attention_while_delivery_waits(DeliveredSkill::save_eval)
@@ -221,16 +218,16 @@ fn no_attention_while_delivery_waits(
 
 #[cfg(unix)]
 #[test]
-fn a_copy_still_outdated_after_its_delivery_needs_attention() -> TestResult {
+fn a_copy_still_outdated_after_a_failed_delivery_needs_attention() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
 
     let skill = DeliveredSkill::new()?;
-    // Codex's shared copy can't be written, so its delivery fails and the copy stays Outdated.
     let shared = skill.home.join(".agents/skills");
     let copy = shared.join("instant-skill");
     assert!(copy.join("SKILL.md").is_file(), "Codex holds a copy");
+    let read_only = std::fs::Permissions::from_mode(0o555);
     for folder in [&copy, &shared] {
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555))?;
+        std::fs::set_permissions(folder, read_only.clone())?;
     }
 
     skill.save_edit()?;

@@ -236,12 +236,12 @@ fn usage_listing_budget_is_optional_and_unset_in_builtin_specs() {
     let spec = HarnessSpec::from_toml(&with, "test")
         .unwrap_or_else(|error| panic!("a positive listing budget validates: {error}"));
     assert_eq!(spec.usage[0].listing_budget_chars, Some(15_000));
-    // No built-in budget is verified yet.
     assert!(
         builtin_specs()
             .iter()
             .flat_map(|spec| &spec.usage)
-            .all(|source| source.listing_budget_chars.is_none())
+            .all(|source| source.listing_budget_chars.is_none()),
+        "no built-in budget is verified yet"
     );
 }
 
@@ -527,12 +527,11 @@ fn headless_sections_never_bypass_approvals() {
     }
 }
 
-/// No trial loads an MCP server, so a trial can never reach Kitling's own server and start evals
-/// of its own. Each harness drops them its own way: Claude Code
-/// with `--strict-mcp-config` and no `--mcp-config`; Codex by setting `mcp_servers` empty; Pi
-/// loads MCP only through extensions, which it turns off; an ACP agent (Cursor, `OpenCode`) gets
-/// `mcpServers: []` in `session/new` (`trial::acp`'s handshake test) and a trial `HOME`, so no
-/// user configuration names any. A spec with no headless section runs no trials.
+/// A trial must never reach Kitling's own server and start evals of its own. Each harness drops
+/// MCP servers its own way: Claude Code with `--strict-mcp-config` and no `--mcp-config`; Codex
+/// by setting `mcp_servers` empty; Pi loads MCP only through extensions, which it turns off; an
+/// ACP agent (Cursor, `OpenCode`) gets `mcpServers: []` in `session/new` (`trial::acp`'s
+/// handshake test) and a trial `HOME`, so no user configuration names any.
 #[test]
 fn every_headless_spec_drops_mcp_servers() {
     use crate::spec::{HeadlessTransport, IsolatedPath};
@@ -822,8 +821,6 @@ fn validation_rejects_unsafe_headless_sections() {
     }
 }
 
-/// A prompt placement on an ACP transport, a login's fields on the wrong kind, or an isolated
-/// variable pointing somewhere unnamed can't be written: each fails to parse.
 #[test]
 fn mismatched_headless_shapes_do_not_parse() {
     for (from, to) in [
@@ -875,9 +872,9 @@ fn headless_arguments_fill_each_placeholder_once_and_drop_a_group_without_its_va
     let headless = spec
         .headless
         .unwrap_or_else(|| panic!("the section has a headless spec"));
-    // The workspace's own text holds placeholders; they stay as written.
+    let workspace_holding_placeholders_kept_as_written = "/w/{model}/{budget_usd}";
     let arguments = headless.trial_arguments(&|name| match name {
-        "workspace" => Some("/w/{model}/{budget_usd}"),
+        "workspace" => Some(workspace_holding_placeholders_kept_as_written),
         "model" => Some("haiku"),
         "plugin" => Some("/p"),
         _ => None,
@@ -1150,8 +1147,6 @@ fn a_link_owner_must_name_another_real_harness() {
     assert!(HarnessSpec::from_toml(&valid, "test").is_ok());
 }
 
-/// An `[mcp_client]` section's mistakes are refused when the spec loads, before Settings ›
-/// Agents could write a settings file Kitling can't read back or run a command it can't fill.
 #[test]
 fn validation_refuses_an_mcp_client_kitling_cannot_set_up() {
     let with = |section: &str| format!("{MINIMAL}\n[mcp_client]\n{section}\n");
@@ -1226,8 +1221,6 @@ prompt_command = "/kitling""#,
     }
 }
 
-/// The snippet a person pastes carries the same entry Kitling writes, so either way the server
-/// starts as that harness with the fields the harness requires.
 #[test]
 fn an_mcp_setup_snippet_is_the_entry_kitling_writes() {
     let spec = HarnessSpec::from_toml(

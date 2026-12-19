@@ -1,6 +1,4 @@
-//! The Resource editor: the sheet and create dialog that author one Resource, their
-//! state and local drafts, and the save workflow. This module renders the editor body and
-//! footers; the submodules hold the rest.
+//! The Resource editor: the sheet and create dialog that author one Resource.
 
 pub(crate) mod controller;
 pub(crate) mod drafts;
@@ -91,10 +89,8 @@ impl ResourceEditorBodyView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subscriptions = vec![cx.observe(resource_editor_state, |_, _, cx| cx.notify())];
-        // The page's Versions fact reads the shown detail and the loaded history.
-        if host == ResourceEditorHost::InlinePage
-            && let Some(controller) = view.upgrade()
-        {
+        let page_shows_versions_fact = host == ResourceEditorHost::InlinePage;
+        if page_shows_versions_fact && let Some(controller) = view.upgrade() {
             let (route, history) = {
                 let controller = controller.read(cx);
                 (
@@ -238,8 +234,7 @@ fn render_instruction_editor(
         .map(tab_moves_focus)
         .map(|this| {
             if !inline {
-                // The sheet's own header names the file and offers Version history, and its
-                // footer holds Cancel and Save: the body is the text alone.
+                // The sheet's own header and footer hold the actions: the body is the text alone.
                 return this.map(|this| match editor.surface {
                     EditorSurface::Markdown => this.child(textarea.flex_1()),
                     EditorSurface::Preview => {
@@ -247,9 +242,8 @@ fn render_instruction_editor(
                     }
                 });
             }
-            // As a Resource's details: the header, the summary band, then the text in the
-            // reading column. Reading, the band scrolls with the text; editing, it stays above
-            // the field, which scrolls itself.
+            // Reading, the summary band scrolls with the text; editing, it stays above the
+            // field, which scrolls itself.
             let this = this.child(render_instruction_header(
                 view,
                 editor,
@@ -307,8 +301,6 @@ fn render_instruction_editor(
         .into_any_element()
 }
 
-/// Save from the keyboard does what the Save button shows: only once there is something to
-/// save, and on the page only while editing.
 fn instruction_save_key(
     controller: &ResourceEditorController,
     host: ResourceEditorHost,
@@ -324,7 +316,6 @@ fn instruction_save_key(
     }
 }
 
-/// Escape: on the page, back to reading, as its Cancel does; in the sheet, closing it.
 fn instruction_cancel_key(
     controller: &mut ResourceEditorController,
     host: ResourceEditorHost,
@@ -337,7 +328,6 @@ fn instruction_cancel_key(
     }
 }
 
-/// The file's name, or what a file not created yet is for.
 fn instruction_title(context: &state::InstructionEditorContext) -> SharedString {
     context.file_name.clone().map_or_else(
         || {
@@ -369,8 +359,6 @@ pub(crate) fn instruction_open_in_editor_button(
 
 const UNSAVED_CHANGES: &str = "Unsaved changes";
 
-/// The Instructions page's header, as a Resource's details have it: the kind tile and the
-/// file's name, then whether it has unsaved changes, the edit actions, and More actions.
 fn render_instruction_header(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
@@ -378,7 +366,6 @@ fn render_instruction_header(
     window_drag: Option<&WindowDrag>,
     cx: &App,
 ) -> gpui::AnyElement {
-    // Compared in full once per draw: the status and Save both follow it.
     let changed =
         matches!(editor.intent(), Some(ResourceAuthoringIntent::Create)) || editor.is_dirty(cx);
     let unsaved = editor.is_saving() || changed;
@@ -419,7 +406,6 @@ fn render_instruction_header(
     }
 }
 
-/// More actions for a file on disk: Show in Finder, and Open in the person's editor.
 fn instruction_more_actions(
     context: &state::InstructionEditorContext,
     cx: &App,
@@ -444,8 +430,6 @@ fn instruction_more_actions(
     )
 }
 
-/// The summary band over the text, as a Resource's facts: the harnesses that read the file,
-/// where it is, its versions, and its size (every session loads the whole file).
 fn render_instruction_summary(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
@@ -525,8 +509,7 @@ fn render_instruction_summary(
         .into_any_element()
 }
 
-/// The Versions fact of saved instructions, as a Resource's: "3 versions, changed 2m ago",
-/// which opens Version history while there is an earlier version to use.
+/// "3 versions, changed 2m ago", which opens Version history while there is an earlier version.
 fn instruction_versions_fact(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
@@ -573,9 +556,7 @@ fn instruction_versions_fact(
     Some(fact_row("instruction-versions-fact-value", "Versions", labels, value).into_any_element())
 }
 
-/// As a Resource's details do: reading offers Edit; editing, Cancel (read again, asking first
-/// when something changed) and Save, which waits for a change (`changed`: a new file, or text
-/// that differs from the saved).
+/// `changed`: a new file, or text that differs from the saved.
 fn instruction_edit_actions(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
@@ -619,8 +600,6 @@ fn instruction_edit_actions(
     ]
 }
 
-/// The file as it reads, drawn like a Resource's content in the Library. On the page it sits
-/// in the scroll under the summary band; in the sheet it scrolls itself.
 fn render_instruction_reading(
     editor: &state::ResourceEditorState,
     inline: bool,
@@ -657,8 +636,7 @@ fn render_instruction_reading(
         .into_any_element()
 }
 
-/// "111 lines, ~1.4k idle tokens": every session loads the whole file, so its size is its
-/// cost. Past the guidance, a warning says why it matters.
+/// "111 lines, ~1.4k idle tokens": every session loads the whole file, so its size is its cost.
 pub(crate) fn instruction_length_label(lines: u64, tokens: u64) -> String {
     let tokens = crate::presenters::token_label(tokens);
     let tokens = tokens.strip_suffix(" tokens").unwrap_or(&tokens);
@@ -674,8 +652,6 @@ pub(crate) fn instruction_length_label(lines: u64, tokens: u64) -> String {
     }
 }
 
-/// The instruction editor's version history, in place of the text: Back (or Escape) returns to
-/// the text.
 fn render_instruction_history(
     view: &Entity<ResourceEditorController>,
     host: ResourceEditorHost,
@@ -736,8 +712,7 @@ fn render_instruction_history(
 
 const INSTRUCTION_HISTORY_LABEL: &str = "Version history";
 
-/// Version history for saved instructions that have an earlier version, while their text
-/// shows; `None` otherwise, since a history of one version offers nothing to use.
+/// `None` unless there is an earlier version: a history of one version offers nothing to use.
 pub(crate) fn instruction_history_button(
     view: &Entity<ResourceEditorController>,
     cx: &App,
@@ -780,19 +755,16 @@ pub(crate) fn instruction_used_by(context: &state::InstructionEditorContext) -> 
 
 const SHEET_CONTENT_HEIGHT: f32 = 440.;
 
-/// The create sheet's Markdown: room for a real first draft.
 const CREATE_CONTENT_MIN_HEIGHT: f32 = 200.;
 
-/// The Instructions section: its heading and surface tabs, then the Markdown editor or the
-/// preview. Tab and Shift-Tab move focus on from the Markdown instead of indenting it, as in the
-/// Prompt editor, so the keyboard is never trapped there.
+/// Tab and Shift-Tab move focus on from the Markdown instead of indenting it, so the keyboard
+/// is never trapped there.
 fn render_editor_content(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
     create_dialog: bool,
     cx: &App,
 ) -> impl IntoElement {
-    // The create sheet is flat: a label row, then the bordered text. Editing keeps its card.
     let container = if create_dialog {
         v_flex()
             .id("resource-editor-instructions-group")

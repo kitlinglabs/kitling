@@ -1,6 +1,7 @@
-//! Copy for the Discover page (design spec S7a). Catalog names and summaries are display text
-//! from the network: they go through the sanitiser and are never rendered as Markdown. Nothing
-//! here calls a pick safe, verified, or official.
+//! Copy for the Discover page.
+//!
+//! Catalog names and summaries are display text from the network: they go through the sanitiser
+//! and are never rendered as Markdown. Nothing here calls a pick safe, verified, or official.
 
 use domain::catalog::CatalogEntry;
 use domain::harness::HarnessId;
@@ -149,7 +150,7 @@ pub(crate) fn plugin_kind(
 }
 
 /// The plugin's source address, one muted line on its detail, when its files live in another
-/// repository than its marketplace's (design S7b note 3); `None` otherwise.
+/// repository than its marketplace's; `None` otherwise.
 pub(crate) fn plugin_address(marketplace: &Marketplace, plugin: &CatalogPlugin) -> Option<String> {
     match &plugin.source {
         PluginSource::Repository(location)
@@ -312,7 +313,7 @@ impl PluginOffer {
         if self.declared_by.is_empty() {
             repo
         } else {
-            format!("{repo} · {}", harness_names(&self.declared_by))
+            format!("{repo} ({})", harness_names(&self.declared_by))
         }
     }
 
@@ -448,8 +449,6 @@ fn reviewed_day(reviewed: &str) -> String {
 pub(crate) fn install_label(entry: &CatalogEntry) -> String {
     format!("{INSTALL} {}", pick_name(entry))
 }
-
-// Search (design spec S7b)
 
 pub(crate) const SEARCH_LABEL: &str = "Search Discover";
 pub(crate) const SEARCH_PLACEHOLDER: &str = "Search skills";
@@ -799,10 +798,8 @@ mod popular_tests {
     use super::*;
     use crate::routes::discover::discover_search::tests::repository;
 
-    /// A skill links to its own folder; a repository, or a path a URL would have to escape, to the
-    /// repository's page.
     #[test]
-    fn the_source_link_goes_to_the_skills_own_folder() {
+    fn the_source_link_goes_to_the_skill_folder_else_the_repository() {
         let mut entry = repository("acme", "skills", "");
         assert_eq!(source_page(&entry.source), "https://github.com/acme/skills");
         entry.source.path = Some(
@@ -820,9 +817,8 @@ mod popular_tests {
         assert_eq!(source_page(&entry.source), "https://github.com/acme/skills");
     }
 
-    /// A bundle's row names what it holds and its best skill's number, never a sum.
     #[test]
-    fn a_bundle_says_what_it_holds() {
+    fn a_bundle_says_what_it_holds_and_its_best_skills_number() {
         let skill = |name: &str, installs: u64| {
             let mut entry = repository("acme", "kit", "");
             entry.kind = EntryKind::Skill;
@@ -984,9 +980,6 @@ mod popular_tests {
         }
     }
 
-    /// The row is short; `VoiceOver` hears the numbers in words, and names where they came from.
-    /// A row shows only the number its list sorts by; the detail shows them all, and the spoken
-    /// name says them in words.
     #[test]
     fn a_row_shows_the_number_it_sorts_by() {
         let mut entry = repository("acme", "kit", "");
@@ -1063,9 +1056,8 @@ mod popular_tests {
         assert!(popular_label(&entry).contains("acme/kit, 1 skill, "));
     }
 
-    /// An entry with no count says nothing about installs, and doesn't credit skills.sh.
     #[test]
-    fn no_install_count_is_never_shown_as_zero() {
+    fn no_install_count_is_never_shown_as_zero_or_credited() {
         let entry = repository("acme", "kit", "");
         assert_eq!(
             sort_number(&entry, PopularSort::MostInstalls).stat,

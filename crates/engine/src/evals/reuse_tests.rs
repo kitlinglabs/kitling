@@ -213,7 +213,6 @@ impl Skill<'_> {
                 revision('a'),
                 loaded(self.previous_suite, &self.previous_delivers),
             )]),
-            &BTreeMap::new(),
             context,
         )
         .skills
@@ -222,9 +221,8 @@ impl Skill<'_> {
 }
 
 fn next_run(card: &EvalSkillCard) -> (Option<RevisionId>, Vec<(Arm, String, u32)>) {
-    // Three per case, as the stored runs above ran.
-    let depth = RunDepth::Trials(NonZeroU32::new(3).unwrap_or(NonZeroU32::MIN));
-    let start = manual_run(card, &[HarnessId::ClaudeCode], depth)
+    let three_per_case_as_stored = RunDepth::Trials(NonZeroU32::new(3).unwrap_or(NonZeroU32::MIN));
+    let start = manual_run(card, &[HarnessId::ClaudeCode], three_per_case_as_stored)
         .unwrap_or_else(|| panic!("the skill has a head"));
     let cells = cells_to_run(card, &start)
         .into_iter()
@@ -514,8 +512,6 @@ fn reused_cell(arm: &Arm, case: &str, trial_no: u32) -> EvalCell {
     }
 }
 
-/// A run's reused cells come back as the trials the earlier run stored for them, under the
-/// digest the arm delivers, and each names the run it came from.
 #[test]
 fn reused_trials_are_put_back_from_the_run_that_stored_them() {
     let suite = suite("Write it");
@@ -563,8 +559,6 @@ fn reused_trials_are_put_back_from_the_run_that_stored_them() {
     );
 }
 
-/// A stored trial is reused only from what this run ran on and from before it started, under
-/// the digest the arm delivers; a cell with nothing matching is left out.
 #[test]
 fn a_reused_cell_without_a_matching_stored_trial_is_left_out() {
     let suite = suite("Write it");
@@ -585,11 +579,8 @@ fn a_reused_cell_without_a_matching_stored_trial_is_left_out() {
         .arm()
     };
     let stored = vec![
-        // Another harness version than this run's own arm ran on.
         stored_on("older-version", 10, "2.0.0", delivered('e')),
-        // Started after this run.
         stored_on("later", 40, VERSION, delivered('e')),
-        // Another delivered digest.
         stored_on("other-digest", 10, VERSION, delivered('f')),
     ];
     let own = Stored {

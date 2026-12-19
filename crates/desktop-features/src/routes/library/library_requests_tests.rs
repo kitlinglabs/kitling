@@ -144,8 +144,6 @@ fn a_request_is_announced_once(cx: &mut TestAppContext) {
     assert_eq!(*arrived.borrow(), ["source", "trust"]);
 }
 
-/// Saving runs beside other Library jobs, so the request read can find the Library's job
-/// admission full. The read is tried again shortly rather than waiting for the next change.
 #[gpui::test]
 fn a_request_read_refused_while_the_library_is_busy_is_retried(cx: &mut TestAppContext) {
     let requests = requests(cx);

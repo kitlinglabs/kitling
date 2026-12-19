@@ -6,11 +6,8 @@ use domain::identifiers::RevisionId;
 use engine::read_models::ResourceDetail;
 use std::sync::Arc;
 
-/// Window-local application state for the Resource detail inspector.
-///
-/// Presentation state such as the Markdown entity is kept by the presentation seam, and the
-/// selected identity by the selection of the Library pages (`Route::is_library`), which pass it
-/// in. This session only owns request admission, the route, and the verified detail payload.
+/// Window-local request admission and verified detail for the Resource detail inspector; the
+/// Library pages own the selection and pass it in.
 pub struct ResourceInspectorSession {
     request_route: Route,
     workspace_selection: WorkspaceSelection,
@@ -87,12 +84,8 @@ impl ResourceInspectorSession {
         }
     }
 
-    /// Starts a detail request for `selected_id` and returns the validated identity to send to
-    /// the supervisor.
-    ///
-    /// A loaded detail remains available while it is revalidated. Selection, route, and Library
-    /// changes clear the detail before reaching this method, so retaining it here cannot display a
-    /// different Resource under the new identity.
+    /// A loaded detail stays while it is revalidated: selection, route, and Library changes clear
+    /// it before reaching this method, so it cannot show another Resource under the new identity.
     pub fn begin_request(&mut self, route: Route, selected_id: Option<&str>) -> Option<ResourceId> {
         self.request_route = route;
         self.loading = true;
@@ -129,12 +122,8 @@ impl ResourceInspectorSession {
         self.error = None;
     }
 
-    /// Applies a committed edit to the verified detail already shown in the inspector.
-    ///
-    /// Save completion must not clear the detail and start a second read. That would briefly
-    /// replace a stable editor with the loading state, and it would also risk resetting focus and
-    /// undo state in the presentation entity. The canonical save has already returned the new
-    /// head identity, so update only the Resource payload in place.
+    /// Updates in place: clearing the detail for a second read would flash the loading state and
+    /// risk resetting the editor's focus and undo state.
     pub fn replace_committed_resource(
         &mut self,
         resource_id: &str,
@@ -201,9 +190,7 @@ impl ResourceInspectorSession {
         self.invalidate_request();
     }
 
-    /// The selection moved to another Resource: like [`Self::clear_detail`], but the detail
-    /// being left stays as the outgoing stand-in. Leaving one that never answered keeps the
-    /// stand-in it already had.
+    /// Like [`Self::clear_detail`], but the detail being left stays as the outgoing stand-in.
     pub fn move_to_next(&mut self) {
         let outgoing = self.detail.take().or_else(|| self.outgoing.take());
         self.invalidate_request();
@@ -236,7 +223,6 @@ mod tests {
         assert!(!session.accepts_result("one", Route::Skills, Some("one")));
         assert!(!session.loading());
         session.begin_request(Route::Skills, Some("one"));
-        // Closing the inspector clears the selection and the detail.
         session.clear_detail();
         assert!(!session.loading());
         assert!(!session.accepts_result("one", Route::Skills, Some("one")));
@@ -247,7 +233,6 @@ mod tests {
     fn selection_reset_invalidates_stale_detail() {
         let mut session = ResourceInspectorSession::new(Route::Skills);
         session.begin_request(Route::Skills, Some("one"));
-        // A new selection clears the request in flight.
         session.clear_detail();
         assert!(!session.accepts_result("one", Route::Skills, Some("two")));
         session.begin_request(Route::Skills, Some("two"));

@@ -1,5 +1,4 @@
-//! A trial's normalized events: the plumbing every transport
-//! shares, and the print-mode parsers.
+//! A trial's normalized events: the plumbing every transport shares, and the print-mode parsers.
 //!
 //! [`EventSink`] holds the rules every transport follows: one skill load per trial, every text
 //! bounded, and written paths relative to the workspace. Skill-load evidence uses the same rules
@@ -769,10 +768,10 @@ mod tests {
             codex_retry_at(said, &at(10, 0)),
             Some(at(15, 4).timestamp_millis())
         );
-        // Past that time today: tomorrow's.
         assert_eq!(
             codex_retry_at(said, &at(16, 0)),
-            Some((at(15, 4) + chrono::Duration::days(1)).timestamp_millis())
+            Some((at(15, 4) + chrono::Duration::days(1)).timestamp_millis()),
+            "past that time today: tomorrow's"
         );
         assert_eq!(
             codex_retry_at("You've hit your usage limit.", &at(10, 0)),
@@ -799,8 +798,11 @@ mod tests {
             let metrics = observation.metrics(0);
             (metrics.input_tokens, metrics.output_tokens)
         };
-        // Stopped before the result: msg_1's last report (1003 in, 40 out) plus msg_2's.
-        assert_eq!(tokens(CLAUDE_TWO_MESSAGES), (Some(2_108), Some(52)));
+        assert_eq!(
+            tokens(CLAUDE_TWO_MESSAGES),
+            (Some(2_108), Some(52)),
+            "stopped before the result: msg_1's last report (1003 in, 40 out) plus msg_2's"
+        );
         let mut finished = CLAUDE_TWO_MESSAGES.to_vec();
         finished.push(
             r#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","usage":{"input_tokens":8,"cache_creation_input_tokens":100,"cache_read_input_tokens":2000,"output_tokens":52}}"#,

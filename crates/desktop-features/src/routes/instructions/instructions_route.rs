@@ -43,7 +43,6 @@ pub(crate) enum InstructionState {
     /// Chosen, and waiting for its details (or for a change still writing to it) before the
     /// editor opens it.
     Opening(InstructionFile),
-    /// Open in the editor.
     Open(InstructionFile),
     /// Its details failed to load: the page says so, with Retry.
     Failed(InstructionFile),
@@ -107,7 +106,6 @@ impl InstructionsRoute {
         }
     }
 
-    /// The details of the file still opening failed to load.
     pub(crate) fn detail_failed(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
         if let InstructionState::Opening(file) = &self.state
             && file.resource_id == *resource_id
@@ -122,7 +120,6 @@ impl InstructionsRoute {
         self.set(InstructionState::New(harness), cx);
     }
 
-    /// The editor closed, or the page went away.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.set(InstructionState::Closed, cx);
     }

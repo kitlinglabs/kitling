@@ -157,9 +157,7 @@ where
         )
     }
 
-    /// Updates a resource only when its immutable head still matches `precondition`.
-    ///
-    /// The precondition is required: a blind overwrite of a Resource is not representable.
+    /// A blind overwrite of a Resource is not representable.
     pub fn update_resource(
         &self,
         data_root: &Path,
@@ -385,10 +383,8 @@ where
         )
     }
 
-    /// Adds an existing directory as a project root and persists it atomically.
-    ///
-    /// Adding the same canonical folder again, including through a filesystem alias, is
-    /// idempotent and returns the unchanged snapshot.
+    /// Adding the same canonical folder again, even through an alias, returns the unchanged
+    /// snapshot.
     pub fn add_project(
         &self,
         data_root: &Path,
@@ -559,7 +555,6 @@ where
     }
 }
 
-/// What an idempotent create did.
 #[derive(Debug)]
 pub enum IdempotentCreate {
     Created(Box<Resource>),

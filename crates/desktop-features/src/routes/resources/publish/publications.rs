@@ -1,7 +1,8 @@
-//! A Skill's publications as its details show them (architecture docs,
-//! Desktop): the Marketplace row under Versions, one per marketplace clone it was added to, and
-//! the changed-there dialog that Replace with yours opens. States are read when a Skill's
-//! details open and after each publish; nothing polls git.
+//! A Skill's publications as its details show them.
+//!
+//! One Marketplace row per marketplace clone the Skill was added to, and the changed-there
+//! dialog that Replace with yours opens. States are read when a Skill's details open and after
+//! each publish; nothing polls git.
 
 use super::share_sheet::{FilesPreview, ShareRequest};
 use domain::identifiers::ResourceId;
@@ -262,8 +263,6 @@ mod tests {
     use super::*;
     use gpui::{AppContext as _, TestAppContext};
 
-    /// Each state's row says where the Skill is and offers its one way on; a folder that needs
-    /// the user is flagged (in words, never colour alone).
     #[test]
     fn each_state_has_its_row() {
         let cases = [
@@ -313,8 +312,6 @@ mod tests {
         assert_eq!(PublicationAction::ShowInFinder.label(), "Show in Finder");
     }
 
-    /// Only the newest read fills the rows, another Skill's rows never show, and a row's
-    /// failure stays under that row until the next action.
     #[gpui::test]
     fn only_the_current_read_fills_the_rows(cx: &mut TestAppContext) {
         let one: ResourceId = desktop_app::test_id("one");
@@ -342,8 +339,6 @@ mod tests {
         });
     }
 
-    /// What differs lists only files in the Skill's own folder, never the manifests whose
-    /// version a publish raises.
     #[gpui::test]
     fn what_differs_is_inside_the_skill_folder(cx: &mut TestAppContext) {
         let dialog = cx.new(|_| ReplaceDialog::default());

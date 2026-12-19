@@ -1,5 +1,3 @@
-//! Native preflight: what the host and the app target support before xctrace records.
-
 use std::{
     fs,
     path::{Component, Path, PathBuf},

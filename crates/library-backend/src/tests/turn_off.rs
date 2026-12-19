@@ -1,6 +1,4 @@
-//! Turn off's removals in runs: each copy still its own journaled removal, the run's folders
-//! flushed once and its receipts published once, and recovery reading each removal as a lone
-//! one after a crash at any point of the run.
+//! Turn off's removals in runs.
 
 use super::*;
 use engine::mutations::TurnedOffResource;

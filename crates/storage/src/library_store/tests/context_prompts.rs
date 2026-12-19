@@ -139,7 +139,6 @@ fn context_collection_page_does_not_hydrate_unbounded_document_summaries()
     );
     assert!(bounded_document_page.entries.len() <= bounded_document_page.limit);
 
-    // A detail read remains the authoritative path for the complete collection aggregate.
     assert_eq!(
         store
             .read_context_collection(&collection.id)?
@@ -519,8 +518,6 @@ fn colliding_long_titles_get_slugs_within_the_limit() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-/// A slug is a prompt's address in the CLI and MCP, so renaming never changes it, and a later
-/// prompt with the old name gets a different slug.
 #[test]
 fn renaming_a_prompt_keeps_its_slug() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

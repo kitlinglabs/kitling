@@ -202,7 +202,7 @@ impl DeleteSheetView {
         )
     }
 
-    #[allow(clippy::too_many_lines)] // One sheet body, read top to bottom.
+    #[expect(clippy::too_many_lines, reason = "One sheet body, read top to bottom")]
     fn render_body(&self, cx: &App) -> AnyElement {
         let sheet = self.sheet.read(cx);
         let changed = sheet.changed();

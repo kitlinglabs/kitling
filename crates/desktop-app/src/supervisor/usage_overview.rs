@@ -1,6 +1,4 @@
-//! The Usage page's reads, run off the foreground on the registered runtime: the overview, an
-//! interactive read beside the query store the Usage view asks again whenever it may have
-//! changed, and one Resource's details, which a change made from the page starts from.
+//! The Usage page's reads, off the foreground on the registered runtime.
 
 use super::LibraryRequestHandle;
 use super::proposals::execute_direct;

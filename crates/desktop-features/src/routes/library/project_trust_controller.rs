@@ -1,6 +1,7 @@
-//! Drives the Review and sync sheet: opens from a Project page's banner, reads the
-//! summary off the foreground, and submits the trust grant through the write FIFO. Adding a
-//! Project never opens it: the Project's page says what waits and offers it.
+//! Drives the Review and sync sheet, and syncs clean Projects on their own.
+//!
+//! The summary is read off the foreground and the trust grant submitted through the write
+//! FIFO. Adding a Project never opens the sheet: the Project's page says what waits.
 
 use super::super::project_trust::{ProjectTrustSheet, TrustProjectRef};
 use super::super::project_trust_presenters::trust_project_title;
@@ -137,7 +138,6 @@ impl LibrarySessionController {
                     .footer(move |_, cx| ProjectTrustSheetView::footer_element(&footer_body, cx))
                     .initial_focus(move |_, _| Some(focus.clone()))
                     .on_ok(|_, _| false)
-                    // Escape cancels, except while a trust grant is in flight.
                     .on_cancel(move |_, cx| {
                         controller.update(cx, |this, cx| {
                             let Some(sheet) = this.project_trust.existing() else {
@@ -317,9 +317,8 @@ impl LibrarySessionController {
             self.finish_auto_trust_project(&project_id, cx);
             return;
         };
-        // Wait if the refresh queued for this Project is still pending and no resources have
-        // been adopted yet.
-        if !summary.needs_trust {
+        let nothing_adopted_yet = !summary.needs_trust;
+        if nothing_adopted_yet {
             let scan_pending = self.source_scan_wanted
                 || self
                     .session
@@ -335,8 +334,7 @@ impl LibrarySessionController {
             });
             return;
         }
-        // Clean projects (no scripts, capability fields, or unreadable files) sync
-        // automatically; flagged ones stay withheld for explicit review.
+        // Flagged projects stay withheld for explicit review.
         if !summary.is_clean() {
             self.finish_auto_trust_project(&project_id, cx);
             return;

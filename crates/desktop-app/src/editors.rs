@@ -1,10 +1,8 @@
 //! Which app "Open in" hands a file to.
 //!
 //! macOS's own choice for a file type is no guide: installing Xcode makes it the default for
-//! Markdown, JSON and Python whether or not the person writes in it, a shell script's default is
-//! often a terminal, which would run it, and a folder's is Finder. So Kitling picks the editor:
-//! the one chosen in Settings, else the one the person already opens source files with, else one
-//! that is installed. Plain text goes to the Mac's text editor.
+//! Markdown, JSON and Python, and a shell script's default is often a terminal, which would run
+//! it.
 
 use std::path::Path;
 
@@ -13,7 +11,7 @@ use gpui::App;
 use crate::host::Host;
 use crate::preference_writer;
 
-/// A code editor Kitling can open files in, in the order Automatic prefers them.
+/// In the order Automatic prefers them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Editor {
     Cursor,
@@ -101,7 +99,7 @@ pub enum OpenWith {
 }
 
 impl OpenWith {
-    /// The button's words: they name the app, so where the file goes is never a surprise.
+    /// Names the app, so where the file goes is never a surprise.
     #[must_use]
     pub fn label(self) -> String {
         match self {
@@ -111,26 +109,22 @@ impl OpenWith {
     }
 }
 
-/// The editors on this Mac.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EditorsFound {
     pub installed: Vec<Editor>,
-    /// The editor macOS opens source files with, when it is one Kitling knows.
+    /// When it is one Kitling knows.
     pub source_default: Option<Editor>,
 }
 
-/// Finds the editors on this Mac and opens files in them. Both are called from the main thread.
+/// Called from the main thread.
 pub trait Editors: Send + Sync {
-    /// The editors found, read on every render of an "Open in" label, so it must not block:
-    /// after the first look it answers from the last one and refreshes a stale answer in the
-    /// background, at most one refresh at a time. An editor installed meanwhile shows up on a
-    /// later read.
+    /// Read on every render, so it must not block: it answers from the last look and refreshes
+    /// a stale one in the background.
     fn found(&self) -> EditorsFound;
-    /// Opens `path` with `with`, off the calling thread.
+    /// Off the calling thread.
     fn open(&self, path: &Path, with: OpenWith);
 }
 
-/// Finds no editor and opens nothing.
 pub struct InertEditors;
 
 impl Editors for InertEditors {
@@ -143,7 +137,7 @@ impl Editors for InertEditors {
     }
 }
 
-/// The app `path` opens in. `chosen` is Settings' editor, `None` for Automatic.
+/// `chosen: None` is Automatic.
 #[must_use]
 pub fn choose(path: &Path, chosen: Option<Editor>, found: &EditorsFound) -> OpenWith {
     if let Some(chosen) = chosen.filter(|editor| found.installed.contains(editor)) {
@@ -155,7 +149,6 @@ pub fn choose(path: &Path, chosen: Option<Editor>, found: &EditorsFound) -> Open
     automatic_editor(found).map_or(OpenWith::TextEditor, OpenWith::Editor)
 }
 
-/// The editor Automatic opens source files in.
 #[must_use]
 pub fn automatic_editor(found: &EditorsFound) -> Option<Editor> {
     found
@@ -176,7 +169,6 @@ fn is_plain_text(path: &Path) -> bool {
     })
 }
 
-/// The app `path` opens in on this Mac, as Settings has it now.
 #[must_use]
 pub fn open_with(path: &Path, cx: &App) -> OpenWith {
     choose(
@@ -205,8 +197,6 @@ mod tests {
         choose(Path::new(path), None, found)
     }
 
-    /// Xcode is the default for Markdown, JSON and Python on a Mac that has it; the person's
-    /// editor still wins, and a script is never handed to a terminal.
     #[test]
     fn automatic_opens_source_files_in_the_persons_editor_not_xcode() {
         let found = found(
@@ -264,8 +254,6 @@ mod tests {
         assert_eq!(Editor::from_key("emacs"), None);
     }
 
-    /// The choice covers plain text too, and one that was since uninstalled falls back to
-    /// Automatic.
     #[test]
     fn the_editor_chosen_in_settings_opens_every_file_while_it_is_installed() {
         let path = |name| Path::new(name);

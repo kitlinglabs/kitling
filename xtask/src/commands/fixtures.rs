@@ -106,7 +106,6 @@ pub fn regenerate_library(source: &Path, output: &Path) -> Result<usize> {
     Ok(count)
 }
 
-/// Checks that the library at `library` opens with the current schema.
 pub fn validate_library(library: &Path) -> Result<()> {
     LibraryStore::open(library)?.validate_current_schema()?;
     Ok(())

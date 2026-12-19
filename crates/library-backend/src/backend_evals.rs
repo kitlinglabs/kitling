@@ -57,6 +57,18 @@ impl LibraryEvalPort for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
+    fn read_eval_revisions(
+        &mut self,
+        revisions: &[(
+            domain::identifiers::ResourceId,
+            domain::identifiers::RevisionId,
+        )],
+        _operation: &OperationContext,
+    ) -> Result<OperationResult<engine::eval_records::EvalRevisionBatch>, Self::Error> {
+        self.with_index_store(|store| Ok(store.eval_revisions(revisions)))
+            .map(OperationResult::Completed)
+    }
+
     fn read_eval_incoming(
         &mut self,
         resource_id: &domain::identifiers::ResourceId,

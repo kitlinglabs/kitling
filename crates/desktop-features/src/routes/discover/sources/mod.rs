@@ -1,6 +1,4 @@
-//! Finding and following sources: Discover's picks and searches, marketplace follows, the
-//! Library's sources and their checks, Add from git, and a source's folder
-//! ([`sources_controller::DiscoverFlow`]).
+//! Finding and following sources ([`sources_controller::DiscoverFlow`]).
 
 pub(crate) mod add_from_git;
 pub(crate) mod add_from_git_view;

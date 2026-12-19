@@ -18,7 +18,7 @@ pub fn loading_panel(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let message = message.into();
-    // Full width, as the `GroupBox` is, so the wrapper sits where it did.
+    // Full width, as the `GroupBox` is.
     div()
         .id(id)
         .test_support()

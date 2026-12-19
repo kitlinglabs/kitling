@@ -337,9 +337,8 @@ mod tests {
     use super::*;
     use desktop_app::account_session::AccountRuntime;
 
-    /// Nothing is checked until the view is drawn: not when it is built (the shell builds it at
-    /// launch), and not when General is chosen while Settings is not shown. The view is never
-    /// drawn here, so the tools' real settings are never read.
+    /// The shell builds this view at launch; the view is never drawn here, so the tools' real
+    /// settings are never read.
     #[gpui::test]
     fn nothing_is_checked_before_the_view_is_drawn(cx: &mut gpui::TestAppContext) {
         let (route, view) = cx.update(|cx| {
@@ -364,8 +363,6 @@ mod tests {
         });
     }
 
-    /// Agent access offers Connect for a harness that isn't connected, as Setup does, rather
-    /// than only the command to run.
     #[gpui::test]
     fn settings_offers_connect_while_not_connected(cx: &mut gpui::TestAppContext) {
         use crate::test_harness::{TempLibrary, open_library, settle_library};

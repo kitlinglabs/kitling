@@ -182,10 +182,13 @@ fn setup_changes_apply_at_once_and_a_failed_write_restores_the_previous_value(
             |_| Err("disk full".into()),
             |_| panic!("login is unrelated"),
         );
-        // The desired value is visible before the background write settles.
         let mut desired = previous;
         desired.set_automatic_source_checks(!previous.automatic_source_checks);
-        assert_eq!(load_setup(cx), (desired, None));
+        assert_eq!(
+            load_setup(cx),
+            (desired, None),
+            "the desired value is visible before the background write settles"
+        );
         (previous, saved)
     });
     cx.run_until_parked();
@@ -333,7 +336,6 @@ fn a_replacing_setup_write_leaves_the_login_item_as_last_asked(cx: &mut TestAppC
         });
         cx.run_until_parked();
     };
-    // On, then off again before either was written: the login item is never touched.
     queue(
         [
             SetupPreferenceChange::LaunchAtLogin(true),
@@ -341,8 +343,11 @@ fn a_replacing_setup_write_leaves_the_login_item_as_last_asked(cx: &mut TestAppC
         ],
         cx,
     );
-    assert_eq!(taken(&login), Vec::<bool>::new());
-    // On, then another change: the one write still turns the login item on.
+    assert_eq!(
+        taken(&login),
+        Vec::<bool>::new(),
+        "on then off before either was written never touches the login item"
+    );
     queue(
         [
             SetupPreferenceChange::LaunchAtLogin(true),
@@ -350,7 +355,11 @@ fn a_replacing_setup_write_leaves_the_login_item_as_last_asked(cx: &mut TestAppC
         ],
         cx,
     );
-    assert_eq!(taken(&login), [true]);
+    assert_eq!(
+        taken(&login),
+        [true],
+        "a later change's write still turns the login item on"
+    );
     let saved = taken(&saved);
     assert_eq!(saved.len(), 2);
     assert!(!saved[0].launch_at_login);
@@ -421,8 +430,7 @@ fn desired_value_and_failure_survive_the_originating_window(cx: &mut TestAppCont
     });
 }
 
-/// A store that keeps the dismissed folders and the What's new version seen in memory,
-/// counts the times any preference is read, and otherwise stores the defaults.
+/// Counts the times any preference is read.
 #[derive(Default)]
 struct DismissalStore {
     dismissed: Mutex<Vec<PathBuf>>,
@@ -567,8 +575,6 @@ fn installed_preferences_are_read_without_the_store(cx: &mut TestAppContext) {
     assert_eq!(store.loads.load(Ordering::SeqCst), loads);
 }
 
-/// "Don't suggest" adds the folder to the stored list once, keeping what was dismissed
-/// before, and the list reads back at once, before the write lands.
 #[gpui::test]
 fn dismissing_a_suggestion_persists_the_whole_list(cx: &mut TestAppContext) {
     let earlier = PathBuf::from("/work/old");
@@ -591,4 +597,171 @@ fn dismissing_a_suggestion_persists_the_whole_list(cx: &mut TestAppContext) {
         store.load_dismissed_project_suggestions(),
         vec![earlier, comfy]
     );
+}
+
+fn write_file(path: &std::path::Path, text: &str) {
+    let parent = path
+        .parent()
+        .unwrap_or_else(|| panic!("{} has no parent", path.display()));
+    std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{}: {error}", parent.display()));
+    std::fs::write(path, text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+}
+
+/// Recorded at the commit it was installed from, so adopting it reads only these files.
+fn install_claude_code_with_a_plugin(home: &std::path::Path) {
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt as _;
+    let claude = home.join(".claude");
+    let stub = home.join(".local/bin/claude");
+    write_file(&stub, "#!/bin/sh\n");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|error| panic!("chmod claude: {error}"));
+    let commit = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
+    let cache = claude.join("plugins/cache/acme/release-tools/f8c5e7a");
+    write_file(
+        &cache.join(".claude-plugin/plugin.json"),
+        r#"{"name": "release-tools"}"#,
+    );
+    write_file(
+        &cache.join("skills/release-notes/SKILL.md"),
+        "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Notes\n",
+    );
+    let clone = claude.join("plugins/marketplaces/acme");
+    write_file(
+        &clone.join(".claude-plugin/marketplace.json"),
+        &json!({
+            "name": "acme",
+            "plugins": [{ "name": "release-tools", "source": "./plugins/release-tools" }],
+        })
+        .to_string(),
+    );
+    write_file(
+        &claude.join("plugins/installed_plugins.json"),
+        &json!({
+            "version": 2,
+            "plugins": {
+                "release-tools@acme": [{
+                    "scope": "user",
+                    "installPath": cache,
+                    "version": "f8c5e7a",
+                    "gitCommitSha": commit,
+                }],
+            },
+        })
+        .to_string(),
+    );
+    write_file(
+        &claude.join("plugins/known_marketplaces.json"),
+        &json!({
+            "acme": {
+                "source": { "source": "github", "repo": "acme/tools" },
+                "installLocation": clone,
+            },
+        })
+        .to_string(),
+    );
+    write_file(
+        &claude.join("settings.json"),
+        &json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+    );
+}
+
+#[gpui::test]
+fn confirming_setup_brings_in_the_enabled_harness_plugins(cx: &mut TestAppContext) {
+    let settle = |cx: &TestAppContext| {
+        for _ in 0..5 {
+            cx.run_until_parked();
+            cx.executor().run_until_parked();
+        }
+    };
+    let library = tempfile::tempdir().unwrap_or_else(|error| panic!("library: {error}"));
+    let home = tempfile::tempdir().unwrap_or_else(|error| panic!("home: {error}"));
+    install_claude_code_with_a_plugin(home.path());
+    let subscription = cx.update(|cx| {
+        crate::supervisor::ApplicationSupervisor::install_for_test(cx);
+        let handle = cx
+            .global::<crate::supervisor::ApplicationSupervisor>()
+            .handle();
+        handle.use_scratch_home_for_test(home.path());
+        handle
+            .register_library_blocking(cx, library.path())
+            .unwrap_or_else(|error| panic!("library registration: {error}"))
+    });
+    settle(cx);
+    let sources = || {
+        storage::library_store::LibraryStore::open(library.path())
+            .and_then(|store| store.upstream_sources(100, 0))
+            .unwrap_or_else(|error| panic!("upstream sources: {error}"))
+    };
+    assert_eq!(
+        sources().len(),
+        0,
+        "a plugin came in before Setup was confirmed"
+    );
+
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    cx.update(|cx| {
+        drop(change_setup_with(
+            SetupPreferenceChange::Harnesses {
+                confirmed: true,
+                enabled_mask: engine::harness_catalog::harnesses_to_mask([
+                    domain::harness::HarnessId::ClaudeCode,
+                ]),
+                offered_mask: engine::harness_catalog::harnesses_to_mask([
+                    domain::harness::HarnessId::ClaudeCode,
+                ]),
+            },
+            cx,
+            recorder(&saved, Ok(())),
+            |_| panic!("login is unrelated"),
+        ));
+    });
+    settle(cx);
+
+    let names = sources()
+        .into_iter()
+        .map(|source| match source.kind {
+            domain::upstream::UpstreamSourceKind::Marketplace { plugin, .. } => {
+                plugin.as_str().to_owned()
+            }
+            other => panic!("not a marketplace plugin: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["release-tools"]);
+    subscription.unregister();
+}
+
+#[test]
+fn confirmed_harness_choices_add_to_the_offered_harnesses() {
+    let mut preferences = SetupPreferences::default();
+    for ((confirmed, offered_now), offered_so_far) in [
+        ((true, 0b0001), 0b0001),
+        ((true, 0b0110), 0b0111),
+        ((false, 0b1000), 0b0111),
+        ((true, 0), 0b0111),
+    ] {
+        SetupPreferenceChange::Harnesses {
+            confirmed,
+            enabled_mask: 0b0001,
+            offered_mask: offered_now,
+        }
+        .apply(&mut preferences);
+        assert_eq!(
+            preferences.offered_harnesses_mask(),
+            offered_so_far,
+            "confirmed {confirmed}, offered now {offered_now:#06b}"
+        );
+    }
+}
+
+#[test]
+fn offering_harnesses_adds_to_the_offered_ones() {
+    let mut preferences = SetupPreferences::default();
+    preferences.set_harness_configuration(true, 0b0001);
+    for (offered_now, offered_so_far) in [(0b0010, 0b0010), (0b0100, 0b0110), (0b0010, 0b0110)] {
+        SetupPreferenceChange::HarnessesOffered(offered_now).apply(&mut preferences);
+        assert_eq!(preferences.offered_harnesses_mask(), offered_so_far);
+    }
+    assert!(preferences.harness_configuration_confirmed);
+    assert_eq!(preferences.enabled_harnesses_mask, 0b0001);
 }

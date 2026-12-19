@@ -37,7 +37,6 @@ pub(crate) enum SourceCondition {
     },
     Paused,
     UpToDate,
-    /// Never checked.
     NotChecked,
 }
 
@@ -660,8 +659,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// An update that only brings new skills offers Add and Skip, never Update (which would
-    /// change nothing); one that also changes files is an update first.
     #[test]
     fn new_skills_alone_are_offered_as_new_skills() {
         let new = || {
@@ -767,8 +764,10 @@ pub(crate) mod tests {
                 .begin_check(None, cx)
                 .unwrap_or_else(|| panic!("the check did not start"));
             assert!(!sources.check_failed(), "a new check clears it");
-            // The first check's timer, late: it does not reveal the second.
-            assert!(!sources.reveal_check(run, None, cx));
+            assert!(
+                !sources.reveal_check(run, None, cx),
+                "the first check's late timer does not reveal the second"
+            );
             assert!(!sources.shows_checking_all());
             sources.finish_check(run, None, Err("late".into()), cx);
             assert!(
@@ -776,12 +775,14 @@ pub(crate) mod tests {
                 "an old answer ended the new check"
             );
             sources.finish_check(again, None, Ok(()), cx);
-            // One source: revealed late too, and a reveal after it finished does nothing.
             let one = sources
                 .begin_check(Some(&source_id), cx)
                 .unwrap_or_else(|| panic!("the check did not start"));
             sources.finish_check(one, Some(&source_id), Ok(()), cx);
-            assert!(!sources.reveal_check(one, Some(&source_id), cx));
+            assert!(
+                !sources.reveal_check(one, Some(&source_id), cx),
+                "a reveal after the check finished does nothing"
+            );
             assert!(!sources.shows_checking(&source_id));
         });
     }
@@ -843,7 +844,6 @@ pub(crate) mod tests {
             let old_run = sources
                 .begin_check(None, cx)
                 .unwrap_or_else(|| panic!("the check did not start"));
-            // A switch: the checks end, then the new Library attaches.
             sources.library_switched(cx);
             sources.reset(cx);
             sources.receive(Ok(vec![status(None)]), cx);

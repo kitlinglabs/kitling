@@ -335,8 +335,7 @@ impl ResourceAuthoringSession {
         })
     }
 
-    /// Edits one field straight from its input text, allocating only when the value changed and
-    /// leaving the other fields shared.
+    /// Allocates only when the value changed, leaving the other fields shared.
     pub fn edit_field(
         &mut self,
         field: DraftField,

@@ -1,5 +1,3 @@
-//! Value and placeholder setters for any Kit input state.
-
 use gpui::{App, SharedString, Window};
 use gpui_component::input::AnyInputState;
 

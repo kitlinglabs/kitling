@@ -1,5 +1,3 @@
-//! Command inputs for creating and updating Resources, Projects, and Prompts.
-
 use crate::identifiers::{PromptId, ResourceId};
 use crate::prompt_context::ContentFormat;
 use crate::resource::{InvocationPolicy, Resource, ResourceKind};

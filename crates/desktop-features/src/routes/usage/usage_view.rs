@@ -1,7 +1,7 @@
-//! The Usage page's entity: the period, the overview read, and the page's own choices (the
-//! groups opened or shown whole, the selection, the row whose question is open). The overview
-//! is an interactive read beside the query store, so the view asks again on every visit, on a
-//! new period, and whenever the Library's status changes while it shows.
+//! The Usage page's entity: the period, the overview read, and the page's own choices.
+//!
+//! The overview is an interactive read beside the query store, so the view asks again on every
+//! visit, on a new period, and whenever the Library's status changes while it shows.
 
 use crate::busy_backoff::BusyRetry;
 use crate::routes::library::library_session_controller::{
@@ -18,7 +18,7 @@ use crate::routes::usage::usage_presenters::{
     UNDO, UNDO_FAILED, automatic_invocation_failed, automatic_invocation_off_description,
     automatic_invocation_off_notice, keep_failed, kept_description, kept_notice, not_kept_line,
 };
-use crate::routes::usage::usage_summary::Review;
+use crate::routes::usage::usage_summary::{Review, UsedSort};
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
 use desktop_app::pending_changes::Commits;
@@ -28,7 +28,7 @@ use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::inputs::UpdateResourceInput;
 use domain::lineage::Precondition;
-use domain::resource::InvocationPolicy;
+use domain::resource::{InvocationPolicy, ResourceKind};
 use engine::errors::FailureClass;
 use engine::insights::activity::ActivityWindow;
 use engine::insights::usage_overview::{HarnessReport, UsageRow, not_picked_up};
@@ -61,11 +61,10 @@ pub(crate) enum UsageViewEvent {
     ManageHarnesses,
 }
 
-/// A part of the page the person can fold or open: a group of the list, or Always loaded.
+/// A part of the page the person can fold or open: a group of the list.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Fold {
     Group(GroupKind),
-    AlwaysLoaded,
 }
 
 /// How wide the window was at the last frame: a narrow one leaves secondary columns out.
@@ -217,15 +216,18 @@ pub(crate) struct UsageView {
     pub(super) row_actions: Option<ResourceId>,
     /// The list the summary opened in its place, if any.
     pub(super) review: Option<Review>,
+    pub(super) review_kind: Option<ResourceKind>,
+    pub(super) used_sort: UsedSort,
+    pub(super) used_kind: Option<ResourceKind>,
     /// The groups shown whole rather than their first rows.
     pub(super) show_all: BTreeSet<GroupKind>,
     /// The parts of the page folded or opened against how they first show.
     pub(super) toggled: BTreeSet<Fold>,
-    /// The toolbar drags the window, as the titlebar it replaces would.
     pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
     /// A narrow window leaves out the rows' bars and Instructions' harnesses.
     pub(super) width: WindowWidth,
     page: Option<(UsageHistory, Arc<PendingResources>, Rc<UsagePage>)>,
+    pub(super) setup_stage: Entity<desktop_app::setup_stage::SetupStageModel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -279,6 +281,11 @@ impl UsageView {
                 cx.notify();
             }
         });
+        let setup_stage = desktop_app::setup_stage::SetupStageModel::get(cx);
+        let stage_changed = cx.observe(&setup_stage, |_, _, cx| cx.notify());
+        // Whether the Library has anything at all decides the empty Library's state.
+        let library_status = library.read(cx).library_route().read(cx).status().clone();
+        let status_changed = cx.observe(&library_status, |_, _, cx| cx.notify());
         Self {
             library: library.clone(),
             request_handle,
@@ -293,12 +300,16 @@ impl UsageView {
             selected: BTreeSet::new(),
             row_actions: None,
             review: None,
+            review_kind: None,
+            used_sort: UsedSort::default(),
+            used_kind: None,
             show_all: BTreeSet::new(),
             toggled: BTreeSet::new(),
             window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
             width: WindowWidth::Regular,
             page: None,
-            _subscriptions: vec![subscription, pending],
+            setup_stage,
+            _subscriptions: vec![subscription, pending, stage_changed, status_changed],
         }
     }
 
@@ -308,6 +319,29 @@ impl UsageView {
 
     pub(super) const fn has_library(&self) -> bool {
         self.has_library || self.request_handle.is_some()
+    }
+
+    /// The empty state in place of the page's body: until Setup delivers to a harness, or
+    /// while the Library has nothing at all (once it is known; a window without a Library has
+    /// nothing).
+    pub(super) fn empty_state(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<crate::presenters::HarnessPageEmpty> {
+        let library_empty = self
+            .library
+            .read(cx)
+            .library_route()
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_deref()
+            .map_or_else(|| !self.has_library(), |status| status.resource_count == 0);
+        crate::presenters::harness_page_empty(
+            crate::presenters::HarnessPage::Usage,
+            self.setup_stage.read(cx).stage(),
+            library_empty,
+        )
     }
 
     pub(crate) const fn restore_period(&mut self, period: ActivityWindow) {
@@ -493,13 +527,10 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Whether `fold` shows open: how it first shows (`open_at_first`), unless the person
-    /// toggled it.
     pub(super) fn is_open(&self, fold: Fold, open_at_first: bool) -> bool {
         open_at_first != self.toggled.contains(&fold)
     }
 
-    /// Opens a row's question or actions on the line under it, or closes them.
     pub(super) fn open_row(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
         self.row_actions = if self.row_actions.as_ref() == Some(resource_id) {
             None
@@ -509,13 +540,32 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Opens `review` in place of the summary, or goes back to the summary with `None`. The
-    /// selection and an open row belong to the list they were made in, so they end with it.
+    /// The selection and an open row belong to the list they were made in, so they end with it.
     pub(super) fn open_review(&mut self, review: Option<Review>, cx: &mut Context<Self>) {
         self.review = review;
+        self.review_kind = None;
         self.selected.clear();
         self.row_actions = None;
         self.scroll.set_offset(gpui::Point::default());
+        cx.notify();
+    }
+
+    /// What was selected is let go, so the selection's actions never reach a row out of sight.
+    pub(super) fn filter_review(&mut self, kind: Option<ResourceKind>, cx: &mut Context<Self>) {
+        self.review_kind = kind;
+        self.selected.clear();
+        self.row_actions = None;
+        cx.notify();
+    }
+
+    pub(super) fn sort_used(&mut self, sort: UsedSort, cx: &mut Context<Self>) {
+        self.used_sort = sort;
+        cx.notify();
+    }
+
+    pub(super) fn filter_used(&mut self, kind: Option<ResourceKind>, cx: &mut Context<Self>) {
+        self.used_kind = kind;
+        self.row_actions = None;
         cx.notify();
     }
 
@@ -593,6 +643,67 @@ impl UsageView {
         if !targets.is_empty() {
             cx.emit(UsageViewEvent::TurnOffResources { targets, turn_on });
         }
+    }
+
+    pub(super) fn reveal_in_finder(path: &str, cx: &Context<Self>) {
+        desktop_app::host::Host::get(cx)
+            .help
+            .show_in_finder(std::path::Path::new(path));
+    }
+
+    pub(super) fn trash_off_copies(
+        &mut self,
+        ids: &BTreeSet<ResourceId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.listed_among(ids);
+        let resource_ids = rows
+            .iter()
+            .map(|row| row.resource_id.clone())
+            .collect::<Vec<_>>();
+        if resource_ids.is_empty() {
+            return;
+        }
+        let names = rows
+            .iter()
+            .map(|row| (row.resource_id.clone(), row.name.clone()))
+            .collect::<Vec<_>>();
+        let count = names.len();
+        let mutation = LibraryMutation::TrashOffCopies { resource_ids };
+        self.submit_usage_mutation(mutation, window, cx, move |view, outcome, window, cx| {
+            let Some(MutationOutcome::OffCopiesTrashed { trashed, refused }) = outcome else {
+                window.push_notification(
+                    Notification::error(super::usage_presenters::trash_off_copies_failed(count)),
+                    cx,
+                );
+                return;
+            };
+            for id in &trashed {
+                view.selected.remove(id);
+            }
+            let name_of = |id: &ResourceId| {
+                names
+                    .iter()
+                    .find(|(named, _)| named == id)
+                    .map_or("", |(_, name)| name.as_str())
+            };
+            let trashed_names = trashed.iter().map(name_of).collect::<Vec<_>>();
+            let refused_names = refused
+                .iter()
+                .map(|refused| name_of(&refused.resource_id))
+                .collect::<Vec<_>>();
+            let message =
+                super::usage_presenters::trash_off_copies_notice(&trashed_names, &refused_names);
+            let notification = if trashed.is_empty() {
+                Notification::error(message)
+            } else if refused.is_empty() {
+                Notification::success(message)
+            } else {
+                Notification::warning(message)
+            };
+            window.push_notification(notification, cx);
+        });
     }
 
     pub(super) fn keep(

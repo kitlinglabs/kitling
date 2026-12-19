@@ -1,4 +1,4 @@
-//! The Kitling directory: public skills and marketplaces Discover lists (sources plan, Phase 11).
+//! The Kitling directory: public skills and marketplaces Discover lists.
 //!
 //! The directory is one JSON file in this repository, compiled into the app, so it needs no host,
 //! key, or request and reaches people with each release. Listing is not a review: every entry
@@ -210,8 +210,8 @@ pub fn sorted_directory(
     sorted
 }
 
-/// A repository with several skills of its own in the directory, listed as one row (design spec
-/// S7c). Its numbers are never summed: its best skill's stand for it.
+/// A repository with several skills of its own in the directory, listed as one row. Its numbers
+/// are never summed: its best skill's stand for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
     pub owner: String,
@@ -760,7 +760,6 @@ mod tests {
         );
     }
 
-    /// With every number equal, the key decides, so the order never depends on the file's.
     #[test]
     fn a_tie_is_broken_by_the_entry_not_the_file_order() {
         let forward = parse_directory(&file(
@@ -846,9 +845,8 @@ mod tests {
         );
     }
 
-    /// An entry whose folder could climb out of its repository never becomes an install.
     #[test]
-    fn an_entry_the_source_rules_refuse_is_left_out() {
+    fn an_entry_whose_folder_climbs_out_of_its_repository_is_left_out() {
         let entries = parse_directory(&file(
             r#"{"name":"bad","owner":"acme","repository":"bad","path":"../../etc","description":"",
                 "licence":null,"installs":1,"stars":1,"active_weeks":1,"updated":null,"created":null}"#,
@@ -856,7 +854,6 @@ mod tests {
         assert!(entries.is_empty());
     }
 
-    /// Weeks can't exceed the window, whatever a file says.
     #[test]
     fn active_weeks_stay_within_the_window() {
         let entries = parse_directory(&file(&entry("a", "1", 1, 200)));

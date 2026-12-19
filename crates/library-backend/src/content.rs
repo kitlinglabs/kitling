@@ -1,9 +1,7 @@
 //! Context collection, context document, and native prompt ports.
 //!
-//! Every Prompt and Context mutation is admitted through the durable operation ledger with its
-//! own kind and actor, exactly like Library mutations, so it is auditable and never runs while
-//! interrupted-operation recovery is pending. A precondition conflict writes nothing and closes
-//! its ledger row as failed.
+//! Every Prompt and Context mutation goes through the operation ledger, so it is auditable and
+//! never runs while interrupted-operation recovery is pending.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, operation_kinds};
 use engine::{
@@ -18,7 +16,6 @@ use engine::{
 use storage::library_store::{OperationLedgerState, OptimisticDelete, OptimisticUpdate};
 use storage::{LibraryError, library_store::LibraryStore};
 
-/// Ledger message recorded when a guarded mutation found newer durable state.
 const PRECONDITION_CONFLICT: &str = "precondition conflict: the entity changed after it was read";
 
 impl SqliteLibraryBackend {
@@ -121,7 +118,10 @@ fn prompt_mutation_subject(mutation: &PromptMutation) -> Option<&str> {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One flat arm per mutation reads best in one place.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat arm per mutation reads best in one place"
+)]
 fn apply_context_mutation(
     store: &mut LibraryStore,
     mutation: &ContextMutation,

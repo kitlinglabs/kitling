@@ -272,6 +272,9 @@ impl SettingsRoute {
 }
 
 #[cfg(test)]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` passes `&mut TestAppContext`.
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 #[path = "settings_route_tests.rs"]
 mod tests;

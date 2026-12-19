@@ -1,6 +1,5 @@
-//! Publishing Skills into marketplace clones, off the foreground
-//!. States are read on demand:
-//! when a Skill's details open and after each publish. Nothing polls git.
+//! Publishing Skills into marketplace clones, off the foreground. Nothing polls git: states are
+//! read when a Skill's details open and after each publish.
 
 use super::{SupervisorHandle, SupervisorRequestError};
 use domain::identifiers::ResourceId;
@@ -18,9 +17,7 @@ fn not_open() -> PublishFailure {
 }
 
 impl SupervisorHandle {
-    /// The folders the Add to a marketplace sheet offers, most recent first: clones with a
-    /// publication, Projects (added, or suggested from agent history) with a plugin catalog,
-    /// and Projects whose `origin` is a followed marketplace.
+    /// Most recent first.
     pub fn publish_candidates(
         &self,
         library: &LibraryId,
@@ -37,9 +34,7 @@ impl SupervisorHandle {
         })
     }
 
-    /// Publishes the Skill's head into `destination` and records the publication. A folder
-    /// changed outside Kitling is refused ([`PublishFailure::ChangedThere`]) unless
-    /// `on_changed` is Replace with yours.
+    /// A folder changed outside Kitling is refused unless `on_changed` is Replace with yours.
     pub fn publish_skill(
         &self,
         library: &LibraryId,
@@ -132,7 +127,7 @@ impl SupervisorHandle {
         })
     }
 
-    /// Forgets a publication whose folder is gone. The clone is never touched.
+    /// The clone is never touched.
     pub fn forget_publication(
         &self,
         library: &LibraryId,

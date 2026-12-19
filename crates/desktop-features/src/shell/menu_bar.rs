@@ -16,9 +16,10 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use crate::actions::{NewResource, Quit, RefreshStatus, ShowSettings, ShowSkills};
+use crate::actions::{NewResource, Quit, RefreshStatus, ShowSettings, ShowSetup, ShowSkills};
 use crate::features::library_unavailable::UnavailableScreen;
 use crate::shell::desktop_shell::LibraryFreshness;
+use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::{LibrarySubscription, LibrarySubscriptionInterest};
 use runtime::errors::SupervisorError;
@@ -41,6 +42,7 @@ const NEW_RESOURCE_ID: &str = "kitling.menu.new-resource";
 const REFRESH_ID: &str = "kitling.menu.refresh";
 const SETTINGS_ID: &str = "kitling.menu.settings";
 const QUIT_ID: &str = "kitling.menu.quit";
+const FINISH_SETUP_ID: &str = "kitling.menu.finish-setup";
 
 fn ensure_window(data_root: Option<&Path>, freshness: LibraryFreshness, cx: &mut App) -> bool {
     if !cx.windows().is_empty() {
@@ -67,6 +69,34 @@ enum MenuBarAction {
     Refresh,
     Settings,
     Quit,
+    FinishSetup,
+}
+
+/// A native menu item: Title Case, and no ellipsis since it opens a window.
+const FINISH_SETUP_ITEM: (MenuBarAction, &str) = (MenuBarAction::FinishSetup, "Finish Setup");
+
+/// Whether the status menu says Finish Setup, following the Setup stage.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct FinishSetupEntry {
+    shown: bool,
+}
+
+impl FinishSetupEntry {
+    /// Follows `stage`: `Some(true)` to insert the item, `Some(false)` to remove it, `None` when
+    /// the menu already says what it should.
+    fn follow(&mut self, stage: SetupStage) -> Option<bool> {
+        let shown = stage == SetupStage::NotSetUp;
+        (shown != self.shown).then(|| {
+            self.shown = shown;
+            shown
+        })
+    }
+
+    /// Right after Open Kitling, which follows the unavailable line and its separator when they
+    /// show.
+    const fn position(unavailable_shown: bool) -> usize {
+        if unavailable_shown { 3 } else { 1 }
+    }
 }
 
 /// Small host-level state used to gate notifications. A refresh that leaves the same problem in
@@ -118,6 +148,17 @@ impl MenuBarAction {
             Self::Refresh => REFRESH_ID,
             Self::Settings => SETTINGS_ID,
             Self::Quit => QUIT_ID,
+            Self::FinishSetup => FINISH_SETUP_ID,
+        }
+    }
+
+    /// What an item that opens a window shows in it.
+    fn shown_in_window(self) -> Option<&'static dyn gpui::Action> {
+        match self {
+            Self::NewResource => Some(&NewResource),
+            Self::Settings => Some(&ShowSettings),
+            Self::FinishSetup => Some(&ShowSetup),
+            Self::Open | Self::Refresh | Self::Quit => None,
         }
     }
 
@@ -128,6 +169,7 @@ impl MenuBarAction {
             REFRESH_ID => Some(Self::Refresh),
             SETTINGS_ID => Some(Self::Settings),
             QUIT_ID => Some(Self::Quit),
+            FINISH_SETUP_ID => Some(Self::FinishSetup),
             _ => None,
         }
     }
@@ -144,6 +186,10 @@ pub struct MenuBarHost {
     unavailable_separator: PredefinedMenuItem,
     /// Why the Library can't be opened, once the last open failed.
     unavailable: Option<UnavailableScreen>,
+    /// Finish Setup, in the menu while Setup is not confirmed.
+    finish_setup_item: MenuItem,
+    finish_setup: FinishSetupEntry,
+    setup_stage_subscription: Option<Subscription>,
     library: Option<PathBuf>,
     fresh_library: LibraryFreshness,
     status_subscription: Option<LibrarySubscription>,
@@ -243,6 +289,12 @@ impl MenuBarHost {
         });
 
         let thermal_subscription = Self::follow_thermal_state(cx);
+        let stage = SetupStageModel::get(cx);
+        let setup_stage_subscription = cx.observe(&stage, |stage, cx| {
+            let stage = stage.read(cx).stage();
+            cx.update_global::<Self, _>(|host, _| host.follow_setup_stage(stage));
+        });
+        let (action, label) = FINISH_SETUP_ITEM;
 
         cx.set_global(Self {
             tray_icon,
@@ -251,6 +303,9 @@ impl MenuBarHost {
             unavailable_item: MenuItem::new("", false, None),
             unavailable_separator: PredefinedMenuItem::separator(),
             unavailable: None,
+            finish_setup_item: MenuItem::with_id(action.id(), label, true, None),
+            finish_setup: FinishSetupEntry::default(),
+            setup_stage_subscription: Some(setup_stage_subscription),
             library: None,
             status_subscription: None,
             status_task: None,
@@ -259,6 +314,8 @@ impl MenuBarHost {
             fresh_library,
             _event_task: event_task,
         });
+        let stage = stage.read(cx).stage();
+        cx.update_global::<Self, _>(|host, _| host.follow_setup_stage(stage));
         if data_root.is_none() {
             cx.global::<Self>().refresh_item.set_enabled(false);
         }
@@ -309,9 +366,13 @@ impl MenuBarHost {
                     MenuBarAction::Open => {
                         Self::ensure_host_window(cx);
                     }
-                    MenuBarAction::NewResource => {
-                        if Self::ensure_host_window(cx) {
-                            cx.dispatch_action(&NewResource);
+                    MenuBarAction::NewResource
+                    | MenuBarAction::Settings
+                    | MenuBarAction::FinishSetup => {
+                        if let Some(shown) = action.shown_in_window()
+                            && Self::ensure_host_window(cx)
+                        {
+                            cx.dispatch_action(shown);
                         }
                     }
                     MenuBarAction::Refresh => {
@@ -327,11 +388,6 @@ impl MenuBarHost {
                                 .request_refresh(&library);
                         }
                         cx.dispatch_action(&RefreshStatus);
-                    }
-                    MenuBarAction::Settings => {
-                        if Self::ensure_host_window(cx) {
-                            cx.dispatch_action(&ShowSettings);
-                        }
                     }
                     MenuBarAction::Quit => cx.dispatch_action(&Quit),
                 });
@@ -368,6 +424,7 @@ impl MenuBarHost {
                 host.status_subscription = None;
                 host.status_task = None;
                 host.thermal_subscription = None;
+                host.setup_stage_subscription = None;
             });
         }
     }
@@ -497,6 +554,20 @@ impl MenuBarHost {
         }
     }
 
+    fn follow_setup_stage(&mut self, stage: SetupStage) {
+        let edited = match self.finish_setup.follow(stage) {
+            None => return,
+            Some(true) => self.menu.insert(
+                &self.finish_setup_item,
+                FinishSetupEntry::position(self.unavailable.is_some()),
+            ),
+            Some(false) => self.menu.remove(&self.finish_setup_item),
+        };
+        if let Err(error) = edited {
+            tracing::warn!(%error, "could not change Finish Setup in the menu bar");
+        }
+    }
+
     fn apply_read_model_update(
         &mut self,
         update: &LibraryStatusUpdate,
@@ -616,7 +687,6 @@ fn mark_icon(rgba: &mut [u8], width: u32, height: u32) {
     }
 }
 
-/// The tag of the notification that says the Library can't be opened.
 const LIBRARY_UNAVAILABLE_TAG: &str = "kitling-library-unavailable";
 
 /// The one notification a Library that can't be opened posts, with Open; none while another
@@ -747,48 +817,55 @@ mod tests {
     #[test]
     fn status_icon_is_a_2x_template_glyph() -> Result<(), super::MenuBarError> {
         let (rgba, width, height) = super::decode_status_icon()?;
-        // 18pt tall at 2x, so macOS draws it pixel for pixel.
-        assert_eq!((width, height), (40, 36));
-        // A template image carries its shape in alpha only: every visible pixel is black.
+        assert_eq!(
+            (width, height),
+            (40, 36),
+            "18pt tall at 2x, so macOS draws it pixel for pixel"
+        );
         let (pixels, rest) = rgba.as_chunks::<4>();
         assert!(rest.is_empty());
         assert!(
             pixels
                 .iter()
                 .filter(|pixel| pixel[3] > 0)
-                .all(|pixel| pixel[..3] == [0, 0, 0])
+                .all(|pixel| pixel[..3] == [0, 0, 0]),
+            "a template image carries its shape in alpha only: every visible pixel is black"
         );
         assert!(pixels.iter().any(|pixel| pixel[3] == 0));
         Ok(())
     }
 
-    /// While the Library can't be opened the icon carries a dot at its top right, cut out from
-    /// the glyph by a clear ring, and stays a template macOS tints.
     #[test]
     fn the_unavailable_mark_is_a_template_dot_at_the_top_right() -> Result<(), super::MenuBarError>
     {
         let (mut rgba, width, height) = super::decode_status_icon()?;
         super::mark_icon(&mut rgba, width, height);
         let alpha = |x: u32, y: u32| rgba[((y * width + x) * 4 + 3) as usize];
-        // 40 by 36: the dot's radius is 6 and its ring 2 more, so its centre is at (32, 8).
-        assert_eq!(alpha(32, 8), 255, "the dot is drawn");
-        assert_eq!(alpha(39, 8), 0, "the ring clears the glyph around it");
+        let (dot_centre_x, dot_centre_y) = (32, 8);
+        assert_eq!(alpha(dot_centre_x, dot_centre_y), 255, "the dot is drawn");
+        assert_eq!(
+            alpha(39, dot_centre_y),
+            0,
+            "the ring clears the glyph around it"
+        );
         let (pixels, _) = rgba.as_chunks::<4>();
         assert!(
             pixels
                 .iter()
                 .filter(|pixel| pixel[3] > 0)
-                .all(|pixel| pixel[..3] == [0, 0, 0])
+                .all(|pixel| pixel[..3] == [0, 0, 0]),
+            "the marked icon stays a template macOS tints"
         );
         Ok(())
     }
 
-    /// A Library owned elsewhere waits quietly; any other reason it can't be opened posts one
-    /// notification whose Open shows the window.
     #[test]
     fn only_a_library_that_needs_the_person_notifies() {
         use crate::features::library_unavailable::UnavailableScreen;
-        assert!(super::unavailable_notification(UnavailableScreen::InUse).is_none());
+        assert!(
+            super::unavailable_notification(UnavailableScreen::InUse).is_none(),
+            "a Library owned elsewhere waits quietly"
+        );
         assert!(super::unavailable_notification(UnavailableScreen::Opening).is_none());
         let notification = super::unavailable_notification(UnavailableScreen::CouldNotOpen)
             .unwrap_or_else(|| panic!("a Library that couldn't open notifies"));
@@ -800,10 +877,70 @@ mod tests {
     fn every_status_menu_item_comes_back_as_its_own_action() {
         let clicked =
             |id: &str| MenuBarAction::from_menu_event(&super::MenuEvent { id: id.into() });
-        for (action, label) in super::STATUS_MENU.into_iter().flatten() {
+        for (action, label) in super::STATUS_MENU
+            .into_iter()
+            .flatten()
+            .chain([super::FINISH_SETUP_ITEM])
+        {
             assert_eq!(clicked(action.id()), Some(action), "{label}");
         }
         assert_eq!(clicked("another.menu.item"), None);
+    }
+
+    #[test]
+    fn finish_setup_is_in_the_menu_only_while_setup_is_not_confirmed() {
+        use desktop_app::setup_stage::SetupStage::{Delivering, LibraryOnly, NotSetUp};
+        let mut entry = super::FinishSetupEntry::default();
+        for (stage, edit) in [
+            (NotSetUp, Some(true)),
+            (NotSetUp, None),
+            (LibraryOnly, Some(false)),
+            (Delivering, None),
+            (NotSetUp, Some(true)),
+            (Delivering, Some(false)),
+        ] {
+            assert_eq!(entry.follow(stage), edit, "{stage:?}");
+        }
+    }
+
+    #[test]
+    fn finish_setup_comes_right_after_open_kitling() {
+        for unavailable in [false, true] {
+            let mut labels: Vec<&str> = super::STATUS_MENU
+                .iter()
+                .map(|entry| entry.map_or("—", |(_, label)| label))
+                .collect();
+            if unavailable {
+                labels.splice(0..0, ["Library in use", "—"]);
+            }
+            labels.insert(
+                super::FinishSetupEntry::position(unavailable),
+                super::FINISH_SETUP_ITEM.1,
+            );
+            let open = labels
+                .iter()
+                .position(|label| *label == "Open Kitling")
+                .unwrap_or_else(|| panic!("no Open Kitling"));
+            assert_eq!(
+                labels[open..open + 2],
+                ["Open Kitling", "Finish Setup"],
+                "unavailable: {unavailable}"
+            );
+        }
+    }
+
+    #[test]
+    fn finish_setup_opens_a_window_on_setup_as_settings_does_on_settings() {
+        let shown = |action: MenuBarAction| action.shown_in_window().map(gpui::Action::name);
+        assert_eq!(
+            shown(MenuBarAction::FinishSetup),
+            Some(gpui::Action::name(&crate::actions::ShowSetup))
+        );
+        assert_eq!(
+            shown(MenuBarAction::Settings),
+            Some(gpui::Action::name(&crate::actions::ShowSettings))
+        );
+        assert_eq!(shown(MenuBarAction::Open), None);
     }
 
     #[test]
@@ -834,7 +971,6 @@ mod tests {
     fn only_a_change_into_attention_or_error_notifies() {
         let attention = |count| Some(SparseNotification::AttentionRaised(snapshot(count, false)));
         let error = Some(SparseNotification::HostErrorRaised);
-        // (attention items, host error) before and after.
         for (before, after, raised) in [
             (None, (0, false), None),
             (None, (2, false), None),

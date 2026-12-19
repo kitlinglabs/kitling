@@ -1,7 +1,4 @@
 //! Side-effect-free shell builders shared by the presentation tests and both verify executors.
-//!
-//! They build the shell without preferences, update check, or account restore; the one-time app setup;
-//! seeded Resource pages; and a window root that shows a scenario's route and Library.
 
 use crate::routes::library::library_route::ResourcePageAcceptance;
 use crate::shell::app_window::AppFrame;
@@ -40,7 +37,8 @@ pub(crate) fn test_shell(
 ) -> impl FnOnce(&mut Window, &mut Context<KitlingDesktop>) -> KitlingDesktop {
     move |window, cx| {
         let without_library = data_root.is_none();
-        let mut setup_preferences = runtime::preferences::SetupPreferences::default();
+        // The frame's saved choice and step, so a Setup left halfway reopens where it was left.
+        let mut setup_preferences = desktop_app::preference_writer::load_setup(cx).0;
         setup_preferences.lifecycle = setup_lifecycle;
         let shell = KitlingDesktop::from_startup(
             ShellStartup {
@@ -82,12 +80,9 @@ pub(crate) fn init(cx: &mut App) {
 
 /// The app setup a scenario window needs, shared by both executors.
 ///
-/// It installs components with motion
-/// reduced, the Kitling themes, key bindings, the sandbox's ports (credentials in memory, no
-/// hosted service, no other program run: `host`, which the verify binary composes), the
-/// preferences its store holds, a supervisor confined to `home` (no CLI socket, no native watch
-/// loop, Harness folders only under `home`), an offline catalog, and in-window confirmations
-/// ([`crate::shell::prompt`], the same ones the app installs).
+/// The sandbox's ports keep credentials in memory, reach no hosted service and run no other
+/// program; the supervisor is confined to `home` (no CLI socket, no native watch loop, Harness
+/// folders only under `home`).
 pub fn prepare_app(
     host: desktop_app::host::Host,
     home: &std::path::Path,
@@ -248,12 +243,11 @@ pub struct MountPlan {
 /// Builds a window root composed as the app composes its main window around a shell that
 /// shows `plan`.
 ///
-/// The root is `Root` over the app frame with its dialog, sheet, and notification layers.
-/// The plan's read faults and catalog replace any earlier frame's before anything reads. Seeding and
-/// Library registration start inside the window's build, before its first effects
-/// flush, as the presentation tests' `mount` does; if seeding fails, the root is still returned
-/// (the window must have one) with the error beside it. On [`Route::Setup`] the shell starts as
-/// a first run, so Setup opens on its first step; every other route starts with setup complete.
+/// The plan's read faults and catalog replace any earlier frame's before anything reads. Seeding
+/// and Library registration start inside the window's build, before its first effects flush; if
+/// seeding fails, the root is still returned (the window must have one) with the error beside
+/// it. On [`Route::Setup`] the shell starts as a first run; every other route starts with setup
+/// complete.
 pub fn app_root(
     plan: &MountPlan,
     window: &mut Window,
@@ -354,13 +348,11 @@ pub fn set_theme(preference: ThemePreference, window: &mut Window, cx: &mut App)
     crate::routes::settings::settings_route::SettingsRoute::apply_theme(preference, window, cx);
 }
 
-/// Returns the active route currently displayed by `shell`.
 #[must_use]
 pub fn current_route(shell: &Entity<KitlingDesktop>, cx: &App) -> Route {
     shell.read(cx).route(cx)
 }
 
-/// Switches `shell` to `route`, updating the active view and navigation state.
 pub fn set_route(shell: &Entity<KitlingDesktop>, route: Route, window: &mut Window, cx: &mut App) {
     shell.update(cx, |view, cx| view.set_route(route, window, cx));
 }

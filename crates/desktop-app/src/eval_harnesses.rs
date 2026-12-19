@@ -1,16 +1,9 @@
 //! Which AI harnesses Set up evals offers.
 //!
-//! It lists every harness with a headless mode, each probed for whether it is installed, its
-//! version, and the models it lists itself (`runtime::evals::eval_harnesses`).
-//!
 //! A probe starts each harness's version and model-list commands, so it runs on a thread of its
-//! own, never on the foreground. Its answer is kept ([`PROBE_FRESH_FOR`]): Settings › Evals and
-//! the Evals page draw the last answer at once and probe again only once it is stale
-//! (stale-while-revalidate), callers asking while a probe runs share it, and the app warms it
-//! on start ([`EvalHarnesses::warm`]). Refresh ([`EvalHarnesses::refresh`]) forgets it, and the
-//! runtime's own probe answers with it, so an install shows at once. The verify sandbox and
-//! tests install fixed answers (`fixed_harnesses`), so no process is ever spawned there; with
-//! nothing installed, no harness is found.
+//! own, never on the foreground. Its answer is served stale-while-revalidate
+//! ([`PROBE_FRESH_FOR`]). The verify sandbox and tests install fixed answers, so no process is
+//! ever spawned there.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -33,9 +26,9 @@ pub trait HarnessProbe {
 #[derive(Default)]
 struct Probed {
     answer: Option<(Instant, Vec<EvalHarness>)>,
-    /// The probe running now; callers asking meanwhile wait for it rather than start another.
+    /// Callers asking meanwhile wait for it rather than start another.
     running: Option<Shared<Task<Vec<EvalHarness>>>>,
-    /// Counts probes started, so a probe Refresh replaced never overwrites a newer answer.
+    /// A probe Refresh replaced never overwrites a newer answer.
     started: u64,
 }
 

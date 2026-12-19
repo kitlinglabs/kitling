@@ -1,5 +1,5 @@
-//! Where deleting a copy that changed in a harness puts it: the Trash, so a wrong click can
-//! still be undone. Kitling never removes such a copy outright.
+//! Deleting a copy that changed in a harness puts it in the Trash, so a wrong click can still be
+//! undone.
 
 use std::ffi::OsString;
 use std::fs;
@@ -113,8 +113,6 @@ mod tests {
     use std::error::Error;
     use std::fs;
 
-    /// A Trash folder never overwrites what it already holds: a second item of one name is
-    /// numbered, a file before its extension.
     #[test]
     fn a_trash_folder_numbers_a_taken_name() -> Result<(), Box<dyn Error>> {
         let home = tempfile::tempdir()?;

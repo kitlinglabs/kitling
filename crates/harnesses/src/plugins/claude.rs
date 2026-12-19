@@ -1,4 +1,4 @@
-//! Claude Code's plugin records (checked 2026-11-03, `harness-compatibility.md`).
+//! Claude Code's plugin records (format checked 2026-11-03).
 //!
 //! - `plugins/installed_plugins.json`: `{ "version": 2, "plugins": { "<name>@<marketplace>":
 //!   [ { "scope": "user" | "project" | "local" | "managed", "installPath": "…",

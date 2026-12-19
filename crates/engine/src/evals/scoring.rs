@@ -272,7 +272,6 @@ impl PassRate {
     #[must_use]
     pub const fn pct(self) -> u32 {
         let (passes, tries) = (self.passes as u64, self.tries as u64);
-        // At most 100, so it fits.
         #[expect(clippy::cast_possible_truncation, reason = "0..=100")]
         let pct = ((200 * passes + tries) / (2 * tries)) as u32;
         pct
@@ -367,22 +366,56 @@ mod tests {
     #[test]
     fn the_score_is_triggers_and_task_half_each() {
         let table = [
-            // The wireframe's E10: 27 of 30 (90%) and 8 of 9 (88.9%) make 89.4.
-            (rate(27, 30), rate(8, 9), Some((89, ScoreFrom::Both))),
-            (rate(30, 30), rate(0, 9), Some((50, ScoreFrom::Both))),
-            // 0.5 × 1/3 + 0.5 × 2/3 = 50 exactly.
-            (rate(1, 3), rate(2, 3), Some((50, ScoreFrom::Both))),
-            // 0.5 × 1/2 + 0.5 × 2/3 = 58.33.
-            (rate(1, 2), rate(2, 3), Some((58, ScoreFrom::Both))),
-            // 0.5 × 1/8 + 0.5 × 0 = 6.25.
-            (rate(1, 8), rate(0, 4), Some((6, ScoreFrom::Both))),
-            (rate(9, 10), None, Some((90, ScoreFrom::TriggersOnly))),
-            // 2 of 3 is 66.7: rounds up.
-            (None, rate(2, 3), Some((67, ScoreFrom::TaskOnly))),
-            (None, None, None),
+            (
+                "90% and 88.9% make 89.4",
+                rate(27, 30),
+                rate(8, 9),
+                Some((89, ScoreFrom::Both)),
+            ),
+            (
+                "all and none",
+                rate(30, 30),
+                rate(0, 9),
+                Some((50, ScoreFrom::Both)),
+            ),
+            (
+                "1/3 and 2/3 make 50 exactly",
+                rate(1, 3),
+                rate(2, 3),
+                Some((50, ScoreFrom::Both)),
+            ),
+            (
+                "1/2 and 2/3 make 58.33",
+                rate(1, 2),
+                rate(2, 3),
+                Some((58, ScoreFrom::Both)),
+            ),
+            (
+                "1/8 and 0 make 6.25",
+                rate(1, 8),
+                rate(0, 4),
+                Some((6, ScoreFrom::Both)),
+            ),
+            (
+                "triggers only",
+                rate(9, 10),
+                None,
+                Some((90, ScoreFrom::TriggersOnly)),
+            ),
+            (
+                "66.7 rounds up",
+                None,
+                rate(2, 3),
+                Some((67, ScoreFrom::TaskOnly)),
+            ),
+            ("nothing graded", None, None, None),
         ];
-        for (triggers, task, want) in table {
-            assert_eq!(score(triggers, task), want, "{triggers:?} {task:?}");
+        for (label, triggers, task, want) in table {
+            assert_eq!(
+                score(triggers, task),
+                want,
+                "{label}: {triggers:?} {task:?}"
+            );
         }
         assert_eq!(PassRate::of(1, 0), None);
         assert_eq!(rate(1, 2).map(PassRate::pct), Some(50));
@@ -399,8 +432,11 @@ mod tests {
         assert_eq!(Uplift::of(80, 0), Uplift::NewAbility);
         assert_eq!(Uplift::of(80, 0).ratio_tenths(), None);
         assert_eq!(Uplift::of(96, 40).ratio_tenths(), Some(24));
-        // 2.46× rounds to 2.5×, not down to 2.4×.
-        assert_eq!(Uplift::of(123, 50).ratio_tenths(), Some(25));
+        assert_eq!(
+            Uplift::of(123, 50).ratio_tenths(),
+            Some(25),
+            "2.46× rounds to 2.5×, not down to 2.4×"
+        );
         assert!(Uplift::of(30, 60).makes_worse());
         assert!(!Uplift::of(60, 60).makes_worse());
         assert_eq!(normalized_gain_pct(80, 50), Some(60));

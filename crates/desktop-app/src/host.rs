@@ -106,13 +106,16 @@ mod tests {
             assert!(Host::get(cx).browser_sign_in.is_none());
             assert_eq!(account.load(), Ok(None));
             assert_eq!(account.save("token"), Ok(()));
-            // Every read of the installed host shares its stores.
             assert_eq!(
                 Host::get(cx).account_credentials.load(),
-                Ok(Some("token".to_owned()))
+                Ok(Some("token".to_owned())),
+                "every read of the installed host shares its stores"
             );
-            // Each credential has its own store, as each has its own Keychain item.
-            assert_eq!(github.load(), Ok(None));
+            assert_eq!(
+                github.load(),
+                Ok(None),
+                "each credential has its own store, as each has its own Keychain item"
+            );
             assert_eq!(account.clear(), Ok(()));
             assert_eq!(account.load(), Ok(None));
         });

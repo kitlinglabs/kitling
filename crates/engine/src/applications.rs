@@ -211,6 +211,24 @@ pub trait LibraryEvalPort: LibraryBackendError {
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::eval_records::EvalRevision>, Self::Error>;
 
+    fn read_eval_revisions(
+        &mut self,
+        revisions: &[(ResourceId, domain::identifiers::RevisionId)],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::eval_records::EvalRevisionBatch>, Self::Error> {
+        let mut results = Vec::with_capacity(revisions.len());
+        for (resource_id, revision_id) in revisions {
+            match self.read_eval_revision(resource_id, revision_id, operation) {
+                Ok(OperationResult::Completed(revision)) => {
+                    results.push((revision_id.clone(), Ok(revision)));
+                }
+                Ok(OperationResult::Cancelled) => return Ok(OperationResult::Cancelled),
+                Err(error) => results.push((revision_id.clone(), Err(error.to_string()))),
+            }
+        }
+        Ok(OperationResult::Completed(results))
+    }
+
     fn read_eval_incoming(
         &mut self,
         resource_id: &ResourceId,

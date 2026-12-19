@@ -45,9 +45,8 @@ impl SupervisorHandle {
         })
     }
 
-    /// Downloads a Kitling pick (an HTTPS archive, never `git`) and reads what installing it
-    /// would do, or why it cannot be installed. A download that fails or does not match the
-    /// reviewed digest is a refusal: nothing is installed.
+    /// An HTTPS archive, never `git`. A download that fails or does not match the reviewed
+    /// digest is a refusal: nothing is installed.
     pub fn preview_pick(
         &self,
         library: &LibraryId,

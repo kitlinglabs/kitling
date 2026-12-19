@@ -1,9 +1,7 @@
-//! The Add from Git sheet's body (design spec S3; S6a for a proposed source). It observes
-//! [`AddFromGitSheet`] and renders the URL field and "Branch and folder" (or, for a proposed
-//! source, what was proposed, read-only, with who asked and "⚑ New host"), the error under the
-//! field with its one recovery, and the footer. Continue only fetches, so a bare Return may press
-//! it; what it fetched then installs in one click, granting nothing. Escape cancels, a fetch
-//! included.
+//! The Add from Git sheet's body, observing [`AddFromGitSheet`].
+//!
+//! Continue only fetches, so a bare Return may press it; what it fetched then installs in one
+//! click, granting nothing.
 
 use super::add_from_git::{
     ADD_TITLE, AddFromGitSheet, BRANCH_AND_FOLDER, BRANCH_LABEL, CANCEL, CONTINUE, DECLINE,
@@ -44,7 +42,6 @@ pub(crate) struct AddFromGitView {
     _url_changed: Subscription,
 }
 
-/// A click handler that runs `choice` on `controller`, the flow that owns the sheet.
 pub(crate) fn on_controller<T: 'static>(
     controller: &WeakEntity<T>,
     choice: fn(&mut T, &mut Window, &mut Context<T>),

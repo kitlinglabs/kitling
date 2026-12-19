@@ -1,5 +1,4 @@
-//! A skill's eval suite: the cases in its Revision's `evals/` folder and the suite digest that
-//! decides which results can be compared.
+//! A skill's eval suite and the digest that decides which results compare.
 //!
 //! A suite is read from a Revision's files, so changing a case is a new Revision. Results are
 //! comparable only when they share a [`SuiteDigest`]; the digest is the SHA-256 of the cases'

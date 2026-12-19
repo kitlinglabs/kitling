@@ -1,8 +1,4 @@
-//! Pure planning for canonical Resource authoring.
-//!
-//! The planner owns input validation, slug uniqueness, bundle construction, and domain
-//! transitions. It deliberately returns data for the existing journaled publication path; it does
-//! not acquire locks or write SQLite/filesystem state.
+//! Pure planning for canonical Resource authoring: no locks, no writes.
 
 use super::BundleContent;
 use domain::{
@@ -223,12 +219,8 @@ fn description_or_declared(
     }
 }
 
-/// Plans a Resource whose content, metadata, and bundle equal an earlier revision.
-///
-/// Machine-local state (native sources, origin, format) and tags, which no version holds, are
-/// kept from the current Resource, so the restore behaves like any other canonical edit for
-/// installs. An unchanged
-/// manifest keeps the revision's (possibly legacy) bundle digest.
+/// Machine-local state and tags, which no version holds, are kept from the current Resource. An
+/// unchanged manifest keeps the revision's (possibly legacy) bundle digest.
 pub(super) fn plan_restore<C>(
     snapshot: &LibrarySnapshot,
     current_index: usize,
@@ -338,11 +330,15 @@ mod tests {
 
         assert_eq!(plan.resource.id, "resource-fixed");
         assert_eq!(plan.bundle.len(), 1);
-        // A blank body stays blank; delivery adds the name's heading.
-        assert_eq!(plan.resource.entrypoint_content, "");
+        assert_eq!(
+            plan.resource.entrypoint_content, "",
+            "a blank body stays blank; delivery adds the name's heading"
+        );
         assert!(plan.bundle[0].content.is_empty());
-        // No description is made up from the name.
-        assert_eq!(plan.resource.description, "");
+        assert_eq!(
+            plan.resource.description, "",
+            "no description is made up from the name"
+        );
         assert_eq!(plan.resource.slug.as_str(), "a-skill");
         assert!(plan.resource.sources.is_empty());
     }
@@ -389,8 +385,6 @@ mod tests {
         assert_eq!(plan.resource.description, "Reviews a pull request.");
     }
 
-    /// A Skill created whole without a Description keeps the description its frontmatter
-    /// declares, and its bytes, rather than having the rebuild blank it.
     #[test]
     fn a_skill_without_a_description_takes_its_frontmatters() {
         let content = "---\nname: review\ndescription: Reviews a screen.\n---\n# Review\n";

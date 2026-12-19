@@ -76,8 +76,6 @@ fn assert_not_busy(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) {
     );
 }
 
-// Item 1: the editor sheet.
-
 #[gpui::test]
 fn a_save_answered_after_a_reopen_commits_and_clears_its_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -244,9 +242,11 @@ fn a_save_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::
         assert_eq!(state.read_with(cx, |state, _| state.error.clone()), None);
         assert_eq!(shown_resource_count(&view, cx), Some(0));
         assert!(listed_names(&view, cx).is_empty());
-        // The switch in the same turn abandons the save before it is written: the old Library
-        // keeps only the Resource's first revision.
-        assert_eq!(library.revision_count(&resource_id)?, 1);
+        assert_eq!(
+            library.revision_count(&resource_id)?,
+            1,
+            "the switch in the same turn abandons the save before it is written"
+        );
         Ok(())
     })());
 }
@@ -315,8 +315,6 @@ fn switch_at_each_step_of_a_save(first: usize, cx: &mut gpui::TestAppContext) {
         Err("the save never answered".into())
     })());
 }
-
-// Item 2: Use this version.
 
 #[gpui::test]
 fn a_restore_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
@@ -393,8 +391,6 @@ fn a_restore_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpu
         Ok(())
     })());
 }
-
-// Item 5: the work committed, and the epoch moved before its answer.
 
 fn project_folder(
     root: &tempfile::TempDir,
@@ -700,8 +696,6 @@ fn a_project_added_just_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui
     })());
 }
 
-// Item 6: the inspector's inline save.
-
 #[gpui::test]
 fn an_inline_save_answered_after_a_reopen_commits_and_clears_its_draft(
     cx: &mut gpui::TestAppContext,
@@ -868,9 +862,6 @@ fn an_inline_save_answered_after_a_switch_does_not_reach_the_new_library(
     })());
 }
 
-/// Discard on closing is refused when the drafts cannot be cleared, here because the window is
-/// re-opening its Library. The sheet stays open with its edit, and autosave carries on: the
-/// latest text is written as the recovery draft again.
 #[gpui::test]
 fn a_refused_discard_leaves_sheet_autosave_on(cx: &mut gpui::TestAppContext) {
     use std::{cell::Cell, rc::Rc};

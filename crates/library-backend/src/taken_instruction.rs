@@ -1,14 +1,8 @@
-//! Copies the user keeps where Kitling would deliver: a global instruction file taken by
-//! content Kitling did not write for an Instruction, and any other Resource's own copy in a
-//! harness folder (edited since it was adopted, a delivered copy edited in its harness that
-//! Kitling did not adopt on its own, beside Kitling's plugin, or one Kitling could not update).
+//! Copies the user keeps where Kitling would deliver.
 //!
-//! Nothing records a taken copy: the app's detail read derives it from the Target's plan (no
-//! receipt of this Instruction there, and a plain write would replace a file Kitling did not
-//! write for it; a copy the plan refuses to write over) and from a receipt observation found
-//! `Modified`. Keep records a delivery exclusion, as a Target deselected at install, and
-//! forgets an edited copy's receipt. Replace, Use Kitling's version, and Use the copy's version
-//! are planned here and applied as ordinary `Install`s, so the ledger and recovery see the same
+//! Nothing records a taken copy: the app's detail read derives it from the Target's plan and
+//! from a receipt observation found `Modified`. Replace, Use Kitling's version, and Use the
+//! copy's version are applied as ordinary `Install`s, so the ledger and recovery see the same
 //! operation as any install.
 
 #[cfg(test)]
@@ -104,11 +98,10 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Replace, planned now and applied as the one `Install` it is, so the ledger records the
-    /// exact plan recovery needs. When the Library does not already hold the taken file's bytes,
-    /// they are saved as a saved copy of this Instruction first, matched against the plan's
-    /// fingerprint so unsaved edits are never overwritten. The copies it replaced stop being
-    /// delivered there, so two Instructions never write the file in turn.
+    /// Applied as one `Install`, so the ledger records the exact plan recovery needs. Bytes the
+    /// Library does not hold are saved first, matched against the plan's fingerprint so unsaved
+    /// edits are never overwritten. The copies it replaced stop being delivered there, so two
+    /// Instructions never write the file in turn.
     pub(super) fn replace_instruction_file(
         &mut self,
         library: &LibraryId,
@@ -387,11 +380,8 @@ pub(super) fn instruction_overrides(
 }
 
 impl SqliteLibraryBackend {
-    /// Residual copies of `detail`'s Resource that automatic sync left alone (errors, fight-guard
-    /// holds, another Resource's name, unreadable frontmatter, or untrusted Projects). Differing
-    /// user/harness copies that automatic sync backs up and overwrites are no longer listed here.
-    /// Targets that write one folder share one entry. Inspects the files on disk, so only the
-    /// app's detail read asks.
+    /// Copies of `detail`'s Resource that automatic sync left alone. Targets that write one
+    /// folder share one entry. Inspects the files on disk, so only the app's detail read asks.
     pub(super) fn taken_copies(
         &self,
         detail: &ResourceDetail,
@@ -672,9 +662,8 @@ impl SqliteLibraryBackend {
         self.other_holder_for_paths(resource_id, target_id, &paths)
     }
 
-    /// Another Resource whose copy at `receipt.target_id` holds `receipt`'s `artifact_root` or
-    /// any of its delivered files: two Resources that point at the same path must never overwrite
-    /// each other during automatic sync.
+    /// Two Resources that point at the same path must never overwrite each other during
+    /// automatic sync.
     pub(super) fn other_holder_for_receipt(
         &self,
         resource_id: &ResourceId,
@@ -799,10 +788,7 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Refuses automatic sync for any copy that must never be backed up or overwritten:
-    /// another Resource's name (`NameInUse`), untrusted Projects, unreadable frontmatter
-    ///, planning errors (symlinks, special files, committed files, I/O errors), or Targets
-    /// held back by the fight guard.
+    /// Refuses automatic sync for any copy that must never be backed up or overwritten.
     fn refuse_non_syncable_copies(
         &self,
         detail: &ResourceDetail,
@@ -843,7 +829,7 @@ impl SqliteLibraryBackend {
     }
 
     /// Automatic backup-and-sync for user-scope global instruction files held by the user's own
-    /// content (never another Instruction's copy, D8).
+    /// content (never another Instruction's copy).
     fn auto_sync_instruction_targets(
         &mut self,
         library: &LibraryId,
@@ -906,10 +892,8 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Use Kitling's version for one taken copy: saves its bytes as a saved copy without moving
-    /// the head, matched against the install plan's fingerprint so unsaved edits are never
-    /// overwritten, then applies the planned install (or removes a copy beside Kitling's plugin
-    /// before delivering into the plugin).
+    /// Use Kitling's version: the copy's bytes are saved without moving the head, matched
+    /// against the install plan's fingerprint so unsaved edits are never overwritten.
     fn take_over_copy(
         &mut self,
         library: &LibraryId,
@@ -1582,7 +1566,6 @@ fn name_taken(other: &OtherResource) -> SqliteLibraryBackendError {
     ))
 }
 
-/// Reads the raw copy at `path` before any Library-form conversion. Refused when it cannot be read.
 fn read_raw_copy(path: &Path) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
     let single_file = path.is_file();
     let files = harnesses::folder_import::read_copy(path)
@@ -1626,7 +1609,6 @@ fn read_verified_copy(
     Ok(raw)
 }
 
-/// Reads the copy at `path` as `resource` would keep it. Refused when it cannot be read.
 pub(super) fn read_copy_files(
     path: &Path,
     resource: &Resource,

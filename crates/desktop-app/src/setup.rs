@@ -214,9 +214,7 @@ struct Adoption {
     batch: HashMap<String, String>,
 }
 
-/// One automatic adoption batch's identity. Only the answer carrying the current batch's
-/// identity applies, so a batch left behind by Skip or a retry never settles a newer batch over
-/// the same copies.
+/// A batch left behind by Skip or a retry never settles a newer batch over the same copies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AdoptionBatch(u64);
 
@@ -279,9 +277,19 @@ impl SetupSession {
         self.awaiting_choices = false;
     }
 
-    /// Setup resumes after a skip, so adding waits for the choices again.
     pub const fn await_choices(&mut self) {
         self.awaiting_choices = true;
+    }
+
+    /// A skipped Setup scans again, so the person's own files are brought in; returns whether the
+    /// caller starts that scan.
+    pub fn confirm_outside_setup(&mut self) -> bool {
+        self.awaiting_choices = false;
+        let skipped = self.phase == SetupPhase::Skipped;
+        if skipped {
+            self.begin_scan();
+        }
+        skipped
     }
 
     #[must_use]
@@ -351,8 +359,7 @@ impl SetupSession {
         folders.into_iter().collect()
     }
 
-    /// A skill the last scan found that is in the Library or being added, for Setup's
-    /// "Try it" line: the first by slug, so it stays the same between renders.
+    /// The first by slug, so it stays the same between renders.
     #[must_use]
     pub fn sample_skill(&self) -> Option<&str> {
         self.scan
@@ -383,9 +390,7 @@ impl SetupSession {
         self.auto_adoption_failures.clear();
     }
 
-    /// The Library is being left. Its scan, counts, check time, errors and adoption go with it,
-    /// so nothing of them reaches the next Library. `Complete` and `Skipped` hold; any other
-    /// phase waits for the next Library's scan.
+    /// `Complete` and `Skipped` hold; any other phase waits for the next Library's scan.
     pub fn switch_library(&mut self) {
         if !matches!(self.phase, SetupPhase::Complete | SetupPhase::Skipped) {
             self.phase = SetupPhase::Scanning;
@@ -432,8 +437,8 @@ impl SetupSession {
                             });
                     }
                     let suppressed_failure = self.suppress_auto_adoption_failures(&mut scan);
-                    // Skipped items (an untracked broken link, a special file) are not a failed
-                    // check and are not shown: the scan still ran, and the log names them.
+                    // Skipped items are not a failed check: the scan still ran, and the log names
+                    // them.
                     let mut unobserved = Vec::<UnreadableHarnessFolder>::new();
                     for diagnostic in &scan.report.diagnostics {
                         if let DiscoveryDiagnosticKind::DiscoveryUnavailable {
@@ -449,8 +454,7 @@ impl SetupSession {
                             }
                         }
                     }
-                    // A Harness that could not be scanned at all is a failed refresh: the check
-                    // did not observe everything, so it is not recorded as the last check.
+                    // Not recorded as the last check: it did not observe everything.
                     unobserved_error = (!unobserved.is_empty())
                         .then_some(SetupError::HarnessUnavailable(unobserved));
                     if unobserved_error.is_none() {
@@ -495,9 +499,7 @@ impl SetupSession {
         matches!(&self.phase, SetupPhase::Adopting(adoption) if !adoption.batch.is_empty())
     }
 
-    /// Starts the next batch: from `Ready` with anything safe to add, or from `Adopting` between
-    /// batches. Any other phase, `Skipped` included, starts nothing, and so does a first run
-    /// still waiting for the person's choices.
+    /// Only from `Ready` or `Adopting`, and never while a first run awaits the person's choices.
     pub fn begin_auto_adoption(&mut self) -> Option<Vec<DiscoveryCandidate>> {
         if self.awaiting_choices {
             return None;
@@ -584,8 +586,7 @@ impl SetupSession {
         self.adoption_batch().unwrap_or(AdoptionBatch(0))
     }
 
-    /// `batch` was never submitted: adoption stops, with what is left to add still `Ready`.
-    /// Returns whether `batch` was the batch in flight; an older one changes nothing.
+    /// For a batch never submitted; an older batch than the one in flight changes nothing.
     pub fn cancel_auto_adoption(&mut self, batch: AdoptionBatch) -> bool {
         if self.adoption_batch() != Some(batch) {
             return false;
@@ -610,8 +611,7 @@ impl SetupSession {
         candidate_ids: &[String],
         result: Result<SetupAdoptionOutcome, SetupError>,
     ) {
-        // Only the batch in flight answers, by its identity; one left behind by Skip, a retry
-        // or a switch moves nothing, even when a newer batch holds the same copies.
+        // A batch left behind moves nothing, even when a newer batch holds the same copies.
         let SetupPhase::Adopting(adoption) = &mut self.phase else {
             return;
         };

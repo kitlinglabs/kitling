@@ -63,8 +63,6 @@ fn a_fresh_library_offers_to_remove_identical_numbered_copies() -> Result<(), Bo
     assert!(!skills.join("impact-2").exists());
     assert!(!skills.join("impact-3").exists());
     assert!(offered(&coordinator)?.is_empty(), "the review runs once");
-    // Kitling removed them, so nothing is missing: their records go with them, and the Skill
-    // needs no attention.
     let paths = load_test_snapshot(library.path())?.resources[0]
         .sources
         .iter()

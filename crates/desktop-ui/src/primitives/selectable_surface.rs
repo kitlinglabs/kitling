@@ -1,5 +1,3 @@
-//! Kitling's selectable tile treatment, shared by option tiles and grid cards.
-
 use gpui::{App, StatefulInteractiveElement, Styled, prelude::FluentBuilder};
 use gpui_component::ActiveTheme as _;
 

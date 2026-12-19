@@ -1,5 +1,3 @@
-//! Resource validation, lifecycle transitions, and source-tracking behaviour.
-
 use crate::errors::ValidationError;
 use crate::identifiers::{
     BundleDigest, CanonicalRelativePath, ResourceName, ResourceSlug, SourceId, TagSet,

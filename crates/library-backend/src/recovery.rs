@@ -103,7 +103,6 @@ struct RemovalEvidence {
     artifacts: Vec<RemovalArtifact>,
 }
 
-/// Current removal evidence schema version.
 const REMOVAL_EVIDENCE_VERSION: u8 = 2;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

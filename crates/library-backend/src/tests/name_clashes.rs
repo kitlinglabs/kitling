@@ -1,8 +1,4 @@
-//! One-click installs and taken names: an install answers every permission one way (Allow, or
-//! Don't allow by default), so nothing waits (scripts are delivered as they are); a taken name
-//! links to the same files, is skipped when the person keeps theirs, and replaces theirs as its
-//! newest version when they choose Replace. Nothing installs under another name, so no clash is
-//! left to answer later.
+//! One-click installs and taken names.
 
 use super::upstream::{
     Fixture, committed, fixture, install_plugin, latest_origin, own_skill_id, plugin_kind,
@@ -588,7 +584,6 @@ fn replace_never_leaves_an_agent_half_replaced() -> Result<(), Box<dyn Error>> {
 
     let edited = format!("{REVIEWER}Also check the tests.\n");
     fs::write(&opencode, &edited)?;
-    // The copy changed since the review, so its Replace no longer fits and the install refuses.
     assert_backend_refused(
         &install_plugin(&fixture, &kind, &snapshot, reviewed),
         |error| authoring_invalid(error, "decisions", "the choice for reviewer does not fit"),
@@ -626,8 +621,6 @@ fn replace_never_leaves_an_agent_half_replaced() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A Replace whose install fails after the skill's harness copy left puts the copy back as it
-/// was: the skill is never left without its copy and without the new files.
 #[test]
 fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

@@ -111,8 +111,11 @@ mod tests {
             adoption_progress_percent(SetupAdoptionProgress { completed, total })
         };
         assert_eq!(percent(0, 0), None);
-        // Nothing finished yet: an empty, still bar reads as stalled, so stay indeterminate.
-        assert_eq!(percent(0, 4), None);
+        assert_eq!(
+            percent(0, 4),
+            None,
+            "an empty, still bar reads as stalled, so it stays indeterminate"
+        );
         assert_eq!(percent(1, 4), Some(25.));
         assert_eq!(percent(9, 4), Some(100.));
     }

@@ -1,9 +1,7 @@
-//! The Trust project sheet's body (design spec S1). It observes [`ProjectTrustSheet`] and
-//! renders one heading's worth of content: a line, the counts, Show details, and the footer.
+//! The Trust project sheet's body, observing [`ProjectTrustSheet`].
 //!
 //! Copying is a trust grant, so it activates by click, Space on the focused button, or
-//! ⌘Return (named in the Copy button's tooltip). A bare Return reaches the dialog's confirm handler, which does nothing; Escape
-//! cancels.
+//! ⌘Return. A bare Return reaches the dialog's confirm handler, which does nothing.
 
 use super::library_session_controller::LibrarySessionController;
 use super::project_trust::{ProjectTrustPhase, ProjectTrustSheet, can_trust};

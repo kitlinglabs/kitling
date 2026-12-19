@@ -1,4 +1,4 @@
-//! Discover's search (sources plan Phase 9, design spec S7b): what a query finds, local first.
+//! Discover's search: what a query finds, local first.
 //!
 //! - **Picks first.** Matching Kitling picks always lead, ranked among themselves by
 //!   `domain::text_relevance` (the Prompt search ranking; catalogs are bounded, so no search

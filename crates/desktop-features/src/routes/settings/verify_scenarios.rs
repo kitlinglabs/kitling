@@ -1,7 +1,9 @@
 //! Lean smoke scenarios for the Settings route (docs/agent-verification.md). The sandbox has no
 //! AI harness installed and no account signed in.
 
-use crate::routes::settings::harness_presenters::{NOT_INSTALLED, ON_THIS_MAC};
+use crate::routes::settings::harness_presenters::{
+    FINISH_SETUP, NO_HARNESSES_CHOSEN, NOT_INSTALLED, ON_THIS_MAC,
+};
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use gpui_verify::query::{Query, RoleName};
@@ -50,7 +52,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 count: 1,
             }),
         // With Claude Code installed, it is the one row on this Mac, and the harnesses not on
-        // this Mac wait behind one disclosure.
+        // this Mac wait behind one disclosure. Setup is not confirmed, so the page offers to
+        // finish it.
         Scenario::new(
             ScenarioRoute::Settings,
             "harnesses-installed",
@@ -63,7 +66,19 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "Instructions for Claude Code",
         )))
         .expect(Expectation::Absent(Query::heading(NOT_INSTALLED)))
-        .expect(Expectation::Present(Query::id("harness-others-disclosure"))),
+        .expect(Expectation::Present(Query::id("harness-others-disclosure")))
+        .expect(Expectation::Present(Query::status(NO_HARNESSES_CHOSEN)))
+        .expect(Expectation::Present(Query::button(FINISH_SETUP))),
+        // Chosen in a confirmed Setup, there is nothing left to finish.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "harnesses-set-up",
+            Seed::ClaudeCodeChosen,
+        )?
+        .act(Act::Click(tree_item("Harnesses")))
+        .expect(Expectation::Present(Query::heading(ON_THIS_MAC)))
+        .expect(Expectation::Absent(Query::status(NO_HARNESSES_CHOSEN)))
+        .expect(Expectation::Absent(Query::button(FINISH_SETUP))),
         // Opening the disclosure lists the harnesses not on this Mac.
         Scenario::new(
             ScenarioRoute::Settings,

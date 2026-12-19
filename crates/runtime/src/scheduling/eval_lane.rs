@@ -500,8 +500,6 @@ mod tests {
         drop(next);
     }
 
-    /// Queued runs take the lane in the order they queued, each as the one before ends; an
-    /// agent's run asking meanwhile is refused rather than jumping the queue.
     #[test]
     fn queued_runs_start_in_order_and_nothing_jumps_the_queue() {
         let lane = EvalLane::default();

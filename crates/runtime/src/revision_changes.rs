@@ -1,7 +1,7 @@
 //! What a version changed, for Version history.
 //!
-//! L5 in `design/library-control/wireframes.html`: one Revision against the one before it, and
-//! a source's waiting update against the current version before it applies. Both compare
+//! One Revision against the one before it, and a source's waiting update against the current
+//! version before it applies. Both compare
 //! pinned or fetched bytes in a read; nothing is stored.
 
 use domain::identifiers::{ResourceId, RevisionId};

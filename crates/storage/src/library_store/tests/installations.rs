@@ -58,8 +58,6 @@ fn installation_count(store: &LibraryStore) -> rusqlite::Result<i64> {
         .query_row("SELECT COUNT(*) FROM installations", [], |row| row.get(0))
 }
 
-/// A Resource cannot be removed while a receipt for it remains: the deferred key refuses the
-/// publication at commit, as an invalid publication rather than a bare `SQLite` error.
 #[test]
 fn a_publication_that_removes_a_resource_but_keeps_its_receipt_is_refused_at_commit()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -138,8 +136,6 @@ fn two_receipts_for_one_resource_and_target_are_refused() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// A receipt write changes only its own receipt (and the Target only when it differs); other
-/// receipts and authority tables are not rewritten.
 #[test]
 fn a_receipt_write_touches_only_its_rows() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -167,8 +163,7 @@ fn a_receipt_write_touches_only_its_rows() -> Result<(), Box<dyn std::error::Err
         &target,
         receipt(&second, &target, "installation-2"),
     )?;
-    // Every authority row the write must leave alone: history is still rewritten as a JSON
-    // section until it has its own table.
+    // History is still rewritten as a JSON section until it has its own table.
     let untouched = |store: &LibraryStore| -> rusqlite::Result<Vec<String>> {
         store
             .connection

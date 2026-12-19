@@ -70,12 +70,13 @@ pub(crate) struct InstructionsView {
     panel_sizes: Entity<ResizableState>,
     window_drag: WindowDrag,
     focus_handle: FocusHandle,
+    /// Where Setup is: before it is confirmed no harness's instructions come in.
+    setup_stage: Entity<desktop_app::setup_stage::SetupStageModel>,
     _subscriptions: Vec<Subscription>,
     /// Follows the attached editor's state; replaced when another editor is attached.
     editor_observer: Option<Subscription>,
 }
 
-/// The harness an entry opens for: the first that reads it.
 fn entry_harness(entry: &GlobalInstructionSummary) -> Option<HarnessId> {
     entry.harnesses.first().copied()
 }
@@ -135,7 +136,9 @@ impl InstructionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let panel_sizes = cx.new(|_| ResizableState::default());
+        let setup_stage = desktop_app::setup_stage::SetupStageModel::get(cx);
         let subscriptions = vec![
+            cx.observe(&setup_stage, |_, _, cx| cx.notify()),
             cx.observe_in(&library_route, window, |this, _, window, cx| {
                 this.ensure_open(window, cx);
                 cx.notify();
@@ -164,6 +167,7 @@ impl InstructionsView {
             panel_sizes,
             window_drag: WindowDrag::default(),
             focus_handle: cx.focus_handle(),
+            setup_stage,
             _subscriptions: subscriptions,
             editor_observer: None,
         }
@@ -590,34 +594,49 @@ impl InstructionsView {
             })
     }
 
-    fn render_empty(missing: &[HarnessId], cx: &Context<Self>) -> impl IntoElement {
+    fn render_empty(&self, missing: &[HarnessId], cx: &Context<Self>) -> impl IntoElement {
         let first = missing.first().copied();
-        div()
+        let page = div()
             .flex_1()
             .min_h_0()
             .flex()
             .items_center()
             .justify_center()
-            .p_6()
-            .child(
-                EmptyState::new(
-                    "instructions-empty",
-                    "No global instructions yet",
-                    "Global instructions load at the start of every session, in every project.",
-                )
-                .when_some(first, |this, harness| {
-                    this.action(
-                        app_button("new-instructions", ButtonRole::Primary)
-                            .label(format!(
-                                "New for {}",
-                                runtime::harness_catalog::display_name(harness)
-                            ))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.create(harness, window, cx);
-                            })),
-                    )
-                }),
+            .p_6();
+        // Before Setup is confirmed no harness's instructions came in, and a global one is made
+        // for a harness: only finishing Setup helps.
+        if let Some((title, description)) =
+            crate::presenters::setup_empty_copy(self.setup_stage.read(cx).stage(), true)
+        {
+            return page.child(
+                EmptyState::new("instructions-empty", title, description).action(
+                    app_button("instructions-finish-setup", ButtonRole::Primary)
+                        .label(crate::presenters::FINISH_SETUP)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::actions::ShowSetup), cx);
+                        }),
+                ),
+            );
+        }
+        page.child(
+            EmptyState::new(
+                "instructions-empty",
+                "No global instructions yet",
+                "Global instructions load at the start of every session, in every project.",
             )
+            .when_some(first, |this, harness| {
+                this.action(
+                    app_button("new-instructions", ButtonRole::Primary)
+                        .label(format!(
+                            "New for {}",
+                            runtime::harness_catalog::display_name(harness)
+                        ))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.create(harness, window, cx);
+                        })),
+                )
+            }),
+        )
     }
 }
 
@@ -651,10 +670,9 @@ impl Render for InstructionsView {
                     .border_b_1()
                     .border_color(cx.theme().border),
                 )
-                .child(Self::render_empty(&missing, cx))
+                .child(self.render_empty(&missing, cx))
                 .into_any_element();
         }
-        // A new file with nothing to list yet stands alone.
         if entries.is_empty() {
             return route
                 .child(self.render_editor_pane(&entries, cx))

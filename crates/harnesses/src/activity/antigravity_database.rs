@@ -39,7 +39,7 @@ use crate::fingerprint::sha256;
 pub const ANTIGRAVITY_SUMMARIES_FILE: &str = "conversation_summaries.db";
 const CONVERSATIONS_DIR: &str = "conversations";
 /// `CORTEX_STEP_STATUS_DONE` in Antigravity's `steps.status` column.
-const STEP_STATUS_DONE: i64 = 3;
+pub(super) const STEP_STATUS_DONE: i64 = 3;
 const MAX_CONVERSATION_ID_BYTES: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,7 +189,6 @@ fn is_safe_conversation_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// How each conversation's steps are read and matched.
 struct StepReader<'a> {
     history_start_ms: i64,
     limits: AntigravityLimits,
@@ -300,7 +299,6 @@ impl StepReader<'_> {
     }
 }
 
-/// The timestamp of a conversation's first readable step.
 fn first_step_ms(connection: &Connection, limits: AntigravityLimits) -> Option<i64> {
     connection
         .query_row(

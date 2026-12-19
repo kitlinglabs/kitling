@@ -1,5 +1,3 @@
-//! Tests for `paged_query_collection.rs`.
-
 use super::*;
 use desktop_app::library_queries::LibraryQueryStore;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -102,8 +100,7 @@ fn an_update_for_a_query_the_collection_does_not_observe_changes_nothing() {
     assert_eq!(prompts.error(), None);
 }
 
-/// Weakest first.
-const ACCEPTANCES: [Option<PageAcceptance>; 5] = [
+const ACCEPTANCES_WEAKEST_FIRST: [Option<PageAcceptance>; 5] = [
     None,
     Some(PageAcceptance::Rejected),
     Some(PageAcceptance::Revalidating),
@@ -113,22 +110,20 @@ const ACCEPTANCES: [Option<PageAcceptance>; 5] = [
 
 fn page_updates() -> impl Strategy<Value = PageUpdate> {
     (
-        0..ACCEPTANCES.len(),
+        0..ACCEPTANCES_WEAKEST_FIRST.len(),
         any::<bool>(),
         prop::option::of((0_u64..4).prop_map(Duration::from_secs)),
     )
         .prop_map(|(strength, notify, retry_after)| PageUpdate {
-            acceptance: ACCEPTANCES[strength],
+            acceptance: ACCEPTANCES_WEAKEST_FIRST[strength],
             notify,
             retry_after,
         })
 }
 
 proptest! {
-    /// Updates folded over one call read as one update: the strongest acceptance, a render if
-    /// any asked for one, and the latest retry.
     #[test]
-    fn folded_updates_keep_the_strongest(
+    fn folded_updates_keep_the_strongest_acceptance_any_render_and_last_retry(
         first in page_updates(),
         second in page_updates(),
         third in page_updates(),
@@ -139,7 +134,7 @@ proptest! {
         prop_assert_eq!(first.then(second).then(third), first.then(second.then(third)));
 
         let strength = |update: PageUpdate| {
-            ACCEPTANCES
+            ACCEPTANCES_WEAKEST_FIRST
                 .iter()
                 .position(|acceptance| *acceptance == update.acceptance)
         };
@@ -204,15 +199,14 @@ fn a_busy_read_waits_out_every_pause_before_it_is_an_error(cx: &TestAppContext) 
     assert!(!prompts.is_loading());
     assert!(prompts.error().is_some());
 
-    // Asking again by hand starts over, and a page that loads clears it all.
     crate::test_harness::fault(&[], cx);
     prompts.retry();
-    assert!(prompts.is_loading());
-    assert_eq!(prompts.error(), None);
+    assert!(prompts.is_loading(), "retrying by hand starts over");
+    assert_eq!(prompts.error(), None, "retrying by hand clears the error");
     settle(cx);
     let update = prompts.receive_update(&first_prompt_page());
     assert_eq!(update.acceptance(), Some(PageAcceptance::Replaced));
-    assert!(!prompts.is_loading());
+    assert!(!prompts.is_loading(), "a page that loads ends the read");
 
     prompts.set_request_handle(None);
     drop(subscription);
@@ -266,9 +260,6 @@ fn a_refresh_reads_once_and_reuses_the_published_page(cx: &TestAppContext) {
     drop(subscription);
 }
 
-/// A Prompt change that lands while a page read runs retires that read, so its answer is never
-/// published. The collection waits for that read rather than starting a second one beside it,
-/// then asks again once its dropped answer returns.
 #[gpui::test]
 fn a_read_retired_by_a_change_while_it_runs_is_asked_again(cx: &TestAppContext) {
     let (_root, subscription) = open_library(cx);
@@ -288,17 +279,13 @@ fn a_read_retired_by_a_change_while_it_runs_is_asked_again(cx: &TestAppContext) 
     assert!(!prompts.is_loading());
 
     for steps in 0.. {
-        // The retained page goes stale, so the collection reads it again.
         invalidate(cx);
         prompts.receive_update(&key);
         assert!(prompts.is_loading(), "a stale page is read again");
-        // Past the last task of the read there is no new point to interrupt it at.
         let read_finished = !(0..steps).all(|_| cx.executor().tick());
-        // A change lands while that read may be running.
         invalidate(cx);
         prompts.receive_update(&key);
         settle(cx);
-        // A retired read returns no page: the collection asks again, and that read settles.
         prompts.receive_update(&key);
         settle(cx);
         prompts.receive_update(&key);

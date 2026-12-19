@@ -1,5 +1,3 @@
-//! Fixture-only performance commands.
-//!
 //! A performance run never opens a Kitling Library database. It owns a generated fixture root
 //! and records enough provenance to make a result useful without leaking the root path or file
 //! contents.

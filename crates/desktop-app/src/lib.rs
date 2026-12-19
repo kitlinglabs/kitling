@@ -1,6 +1,4 @@
-//! The desktop's application layer: sessions, query state, the supervisor that owns each
-//! Library runtime on behalf of the GPUI windows, and the ports (`host`) the composition root
-//! fills with adapters. It never renders and never names presentation or an adapter.
+//! The desktop's application layer. It never renders and never names presentation or an adapter.
 
 pub mod account;
 pub mod account_session;
@@ -35,6 +33,7 @@ pub mod resource_inspector_session;
 pub mod resource_test_support;
 pub mod save_admission;
 pub mod setup;
+pub mod setup_stage;
 pub mod shutdown;
 pub mod supervisor;
 pub mod updater;

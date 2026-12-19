@@ -50,8 +50,6 @@ fn controller(
     (controller, cx)
 }
 
-/// A build with no catalog keys asks no host, so the page never calls a placeholder host
-/// "Offline".
 #[gpui::test]
 fn a_build_with_no_keys_never_says_offline(cx: &mut TestAppContext) {
     let transport = Arc::new(Counting::default());
@@ -443,9 +441,6 @@ fn a_repository_fetch_answered_after_a_switch_does_not_reach_the_new_library(
     );
 }
 
-/// Without a catalog service (none installed, or it could not start), Discover never waits
-/// forever: the first load fails at once with Retry, and Retry loads the picks once a service
-/// is there.
 #[gpui::test]
 fn without_a_catalog_service_the_first_load_fails_with_retry(cx: &mut TestAppContext) {
     let (controller, cx) = controller(cx);

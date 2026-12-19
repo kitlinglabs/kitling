@@ -11,6 +11,12 @@ use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError};
 
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const TRY_AGAIN: &str = "Try again";
+pub(crate) const FINISH_SETUP: &str = "Finish setup";
+pub(crate) const CHOOSE_HARNESSES: &str = "Choose harnesses";
+/// A page empty because Setup is not confirmed, whose content comes from the AI harnesses.
+pub(crate) const CHOOSE_YOUR_HARNESSES: &str = "Choose your AI harnesses";
+pub(crate) const CHOOSE_YOUR_HARNESSES_DETAIL: &str =
+    "Kitling brings in your skills, agents and instructions from them.";
 /// An Undo or restore refused because the skill changed after the change it would undo.
 pub(crate) const CHANGED_SINCE: &str = "This skill changed since. Use Version history to go back.";
 
@@ -177,9 +183,7 @@ pub(crate) fn still_gets_skills_line(
     if !reader.detected || (reader.enabled && !harness.is_skills_only()) {
         return None;
     }
-    // Every active writer whose folder this harness reads: Claude Code's and Codex's can both
-    // reach one reader. The harnesses are named, not their folders.
-    let writers: Vec<&str> = catalog
+    let active_writers_into_its_folder: Vec<&str> = catalog
         .harnesses
         .iter()
         .filter_map(|writer| {
@@ -190,10 +194,11 @@ pub(crate) fn still_gets_skills_line(
             .then_some(writer.display_name)
         })
         .collect();
-    if writers.is_empty() {
+    if active_writers_into_its_folder.is_empty() {
         return None;
     }
-    let writers = crate::routes::usage::usage_presenters::join_names(&writers);
+    let writers =
+        crate::routes::usage::usage_presenters::join_names(&active_writers_into_its_folder);
     Some(if reader.enabled {
         format!("Also gets skills via {writers}")
     } else {
@@ -447,8 +452,6 @@ pub(crate) fn created_resource_delivery_warning(
             "Resource saved to Library. Enable a compatible Harness in Settings > Harnesses to make it available."
                 .to_owned(),
         ),
-        // Nothing went wrong: the create confirms with [`CREATED_PROVIDED_BY_PLUGIN`] or
-        // [`CREATED_AWAITING_PLUGIN_CHECK`].
         CreatedResourceDelivery::ProvidedByPlugin
         | CreatedResourceDelivery::AwaitingPluginCheck => None,
         CreatedResourceDelivery::Attempted(outcome) => {
@@ -470,9 +473,193 @@ pub(crate) fn created_resource_delivery_warning(
     }
 }
 
+/// A page whose content comes from the AI harnesses Kitling delivers to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HarnessPage {
+    Usage,
+    Evals,
+}
+
+/// What a [`HarnessPage`]'s empty state's one button does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EmptyStateAction {
+    FinishSetup,
+    ChooseHarnesses,
+    NewSkill,
+}
+
+impl EmptyStateAction {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::FinishSetup => FINISH_SETUP,
+            Self::ChooseHarnesses => CHOOSE_HARNESSES,
+            Self::NewSkill => NEW_SKILL,
+        }
+    }
+}
+
+/// The centred empty state a [`HarnessPage`] shows in place of its body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct HarnessPageEmpty {
+    pub(crate) title: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) action: EmptyStateAction,
+}
+
+pub(crate) const NEW_SKILL: &str = "New skill";
+const NO_HARNESS_CHOSEN: &str = "No AI harness chosen";
+const USAGE_FROM_HARNESSES: &str = "Usage comes from the AI harnesses Kitling delivers to.";
+const EVALS_RUN_IN_A_HARNESS: &str = "Evals run your skills in an AI harness you’ve chosen.";
+
+/// What `page` shows instead of its body for `stage`: until Setup delivers anywhere, that a
+/// harness is needed; once it does, that there is nothing yet when `nothing_yet` (for Usage, an
+/// empty Library; for Evals, no skill). `None` when the page shows as usual.
+pub(crate) const fn harness_page_empty(
+    page: HarnessPage,
+    stage: desktop_app::setup_stage::SetupStage,
+    nothing_yet: bool,
+) -> Option<HarnessPageEmpty> {
+    use desktop_app::setup_stage::SetupStage;
+    let description = match page {
+        HarnessPage::Usage => USAGE_FROM_HARNESSES,
+        HarnessPage::Evals => EVALS_RUN_IN_A_HARNESS,
+    };
+    match stage {
+        SetupStage::NotSetUp => Some(HarnessPageEmpty {
+            title: CHOOSE_YOUR_HARNESSES,
+            description,
+            action: EmptyStateAction::FinishSetup,
+        }),
+        SetupStage::LibraryOnly => Some(HarnessPageEmpty {
+            title: NO_HARNESS_CHOSEN,
+            description,
+            action: EmptyStateAction::ChooseHarnesses,
+        }),
+        SetupStage::Delivering if !nothing_yet => None,
+        SetupStage::Delivering => Some(match page {
+            HarnessPage::Usage => HarnessPageEmpty {
+                title: "No usage yet",
+                description: "Add skills, agents or commands to your Library and Kitling shows \
+                              how often your AI harnesses use them.",
+                action: EmptyStateAction::NewSkill,
+            },
+            HarnessPage::Evals => HarnessPageEmpty {
+                title: "No skills to evaluate yet",
+                description: "Evals test your skills in your AI harnesses. Add a skill and \
+                              Kitling drafts an eval for it.",
+                action: EmptyStateAction::NewSkill,
+            },
+        }),
+    }
+}
+
+/// What a page empty for want of what the harnesses bring in (Instructions, or a Project's
+/// page) says before Setup is confirmed: its heading and line, with Finish setup. `None` once
+/// Setup is confirmed, and while the page has anything on it.
+pub(crate) fn setup_empty_copy(
+    stage: desktop_app::setup_stage::SetupStage,
+    page_is_empty: bool,
+) -> Option<(&'static str, &'static str)> {
+    (page_is_empty && stage == desktop_app::setup_stage::SetupStage::NotSetUp)
+        .then_some((CHOOSE_YOUR_HARNESSES, CHOOSE_YOUR_HARNESSES_DETAIL))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_page_offers_to_finish_setup_only_before_it_is_confirmed() {
+        use desktop_app::setup_stage::SetupStage::{Delivering, LibraryOnly, NotSetUp};
+        let copy = Some((
+            "Choose your AI harnesses",
+            "Kitling brings in your skills, agents and instructions from them.",
+        ));
+        for ((stage, empty), expected) in [
+            ((NotSetUp, true), copy),
+            ((NotSetUp, false), None),
+            ((LibraryOnly, true), None),
+            ((Delivering, true), None),
+        ] {
+            assert_eq!(
+                setup_empty_copy(stage, empty),
+                expected,
+                "{stage:?}, empty {empty}"
+            );
+        }
+    }
+
+    #[test]
+    fn usage_and_evals_say_what_they_need_by_stage() {
+        use EmptyStateAction::{ChooseHarnesses, FinishSetup, NewSkill};
+        use HarnessPage::{Evals, Usage};
+        use desktop_app::setup_stage::SetupStage::{Delivering, LibraryOnly, NotSetUp};
+        let usage = "Usage comes from the AI harnesses Kitling delivers to.";
+        let evals = "Evals run your skills in an AI harness you’ve chosen.";
+        let shown = |title, description, action: EmptyStateAction| {
+            Some((title, description, action.label()))
+        };
+        for ((page, stage, nothing_yet), expected) in [
+            (
+                (Usage, NotSetUp, false),
+                shown("Choose your AI harnesses", usage, FinishSetup),
+            ),
+            (
+                (Usage, NotSetUp, true),
+                shown("Choose your AI harnesses", usage, FinishSetup),
+            ),
+            (
+                (Usage, LibraryOnly, false),
+                shown("No AI harness chosen", usage, ChooseHarnesses),
+            ),
+            (
+                (Usage, Delivering, true),
+                shown(
+                    "No usage yet",
+                    "Add skills, agents or commands to your Library and Kitling shows how often \
+                     your AI harnesses use them.",
+                    NewSkill,
+                ),
+            ),
+            ((Usage, Delivering, false), None),
+            (
+                (Evals, NotSetUp, false),
+                shown("Choose your AI harnesses", evals, FinishSetup),
+            ),
+            (
+                (Evals, LibraryOnly, true),
+                shown("No AI harness chosen", evals, ChooseHarnesses),
+            ),
+            (
+                (Evals, Delivering, true),
+                shown(
+                    "No skills to evaluate yet",
+                    "Evals test your skills in your AI harnesses. Add a skill and Kitling \
+                     drafts an eval for it.",
+                    NewSkill,
+                ),
+            ),
+            ((Evals, Delivering, false), None),
+        ] {
+            assert_eq!(
+                harness_page_empty(page, stage, nothing_yet).map(|empty| (
+                    empty.title,
+                    empty.description,
+                    empty.action.label()
+                )),
+                expected,
+                "{page:?}, {stage:?}, nothing yet {nothing_yet}"
+            );
+        }
+        assert_eq!(
+            [
+                FinishSetup.label(),
+                ChooseHarnesses.label(),
+                NewSkill.label()
+            ],
+            ["Finish setup", "Choose harnesses", "New skill"]
+        );
+    }
 
     #[test]
     fn scan_timestamps_are_readable_without_changing_the_scan_identity() {
@@ -610,23 +797,31 @@ mod tests {
             line(HarnessId::Cursor, &codex_on).as_deref(),
             Some("Gets skills via Codex")
         );
-        // The writer, a reader that is on, and a reader not installed say nothing.
         for harness in [HarnessId::Codex, HarnessId::DeepSeek, HarnessId::Pi] {
-            assert_eq!(line(harness, &codex_on), None, "{harness:?}");
+            assert_eq!(
+                line(harness, &codex_on),
+                None,
+                "the writer, a reader that is on, and a reader not installed say nothing: \
+                 {harness:?}"
+            );
         }
-        // A skills-only reader that is on gets them there, with no copy of its own.
         assert_eq!(
             line(HarnessId::Gemini, &codex_on).as_deref(),
-            Some("Also gets skills via Codex")
+            Some("Also gets skills via Codex"),
+            "a skills-only reader that is on gets them there too"
         );
-        // Nothing is written there while the writer is off.
         let codex_off = read_model(&[
             (HarnessId::Codex, true, false),
             (HarnessId::Cursor, true, false),
             (HarnessId::Gemini, true, true),
         ]);
-        assert_eq!(line(HarnessId::Cursor, &codex_off), None);
-        assert_eq!(line(HarnessId::Gemini, &codex_off), None);
+        for harness in [HarnessId::Cursor, HarnessId::Gemini] {
+            assert_eq!(
+                line(harness, &codex_off),
+                None,
+                "nothing is written there while the writer is off: {harness:?}"
+            );
+        }
     }
 
     #[test]
@@ -690,14 +885,14 @@ mod tests {
             resource_save_failure(&LibraryMutationError::rejected("disk full"), None, "Review"),
             ResourceSaveFailure::Other("Couldn’t save this item. Try again.".into())
         );
-        // The wording alone no longer counts: only the typed refusal names the clash.
         assert_eq!(
             resource_save_failure(
                 &LibraryMutationError::rejected("A resource with this name already exists"),
                 None,
                 "Review"
             ),
-            ResourceSaveFailure::Other("Couldn’t save this item. Try again.".into())
+            ResourceSaveFailure::Other("Couldn’t save this item. Try again.".into()),
+            "only the typed refusal names the clash"
         );
         assert_eq!(
             resource_save_failure(&taken, None, "Review").message(),

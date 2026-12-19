@@ -346,10 +346,9 @@ impl RunPause {
 /// The trials numbered `first..=last` of every case in every arm on `harnesses`, of those
 /// `cells` includes.
 ///
-/// They interleave case, then trial, then arm, then harness (architecture docs, Engine: time
-/// 3), so a run cut short holds each case's versions and harnesses side by side and its partial
-/// results compare like with like. A trigger case never runs without the skill: nothing can
-/// load there, so it says nothing.
+/// They interleave case, then trial, then arm, then harness, so a run cut short holds each
+/// case's versions and harnesses side by side and its partial results compare like with like.
+/// A trigger case never runs without the skill: nothing can load there, so it says nothing.
 #[must_use]
 pub fn plan<'a>(
     harnesses: &[HarnessId],
@@ -391,7 +390,7 @@ pub fn plan<'a>(
 /// Those whose rate moved between the two compared versions ([`compared_arms`]) on any of
 /// `harnesses` with room for more trials, in a measure (Triggers or Task) whose decision those
 /// trials could still flip ([`crate::eval_statistics::can_still_flip`]). A measure already
-/// decided either way, or one whose cases are too few for any split to count, gets none
+/// decided either way, or one whose cases are too few for any split to count, gets none.
 #[must_use]
 pub fn changed_cases<'a>(
     cases: &[&'a EvalCase],
@@ -581,12 +580,13 @@ mod tests {
             case_id: case_id(case),
             trial_no,
         };
+        let trigger_case_without_the_skill = cell(&Arm::NoSkill, HarnessId::Codex, "asks", 1);
+        let trial_past_the_last = cell(&head, HarnessId::Codex, "writes", 4);
         let only = RunCells::Only(BTreeSet::from([
             cell(&head, HarnessId::Codex, "asks", 3),
             cell(&Arm::NoSkill, HarnessId::ClaudeCode, "writes", 1),
-            // Never planned: a trigger case without the skill, and a trial past the last.
-            cell(&Arm::NoSkill, HarnessId::Codex, "asks", 1),
-            cell(&head, HarnessId::Codex, "writes", 4),
+            trigger_case_without_the_skill,
+            trial_past_the_last,
         ]));
         let planned: Vec<EvalCell> = plan(&harnesses, &arms, &[&asks, &writes], 1, 3, &only)
             .iter()
@@ -601,9 +601,6 @@ mod tests {
         );
     }
 
-    /// Confirm trials go to the moved cases of a measure whose answer they could still flip:
-    /// Task, where five cases fell and one rose (six all one way would be worse), never to
-    /// Triggers, where one moved case among ties can't change the answer.
     #[test]
     fn confirm_trials_go_only_where_the_measure_can_still_flip() {
         let (old, new) = (revision('a'), revision('b'));
@@ -643,13 +640,16 @@ mod tests {
             Vec::<&str>::new(),
             "one version compares with nothing"
         );
-        // Once every moved case holds its confirm trials, nothing can flip it.
         let mut confirmed = report.clone();
         for id in fell.into_iter().chain(["rose"]) {
             confirmed.trials.extend(trials(&old, id, 5, 0));
             confirmed.trials.extend(trials(&new, id, 5, 0));
         }
-        assert_eq!(changed(&arms, &confirmed), Vec::<&str>::new());
+        assert_eq!(
+            changed(&arms, &confirmed),
+            Vec::<&str>::new(),
+            "once every moved case holds its confirm trials, nothing can flip it"
+        );
     }
 
     #[test]
@@ -744,8 +744,11 @@ mod tests {
             )
             .len()
         };
-        // A trigger case never runs without the skill: 3 cells per trial number.
-        assert_eq!(first(RunDepth::QuickCheck), 3);
+        assert_eq!(
+            first(RunDepth::QuickCheck),
+            3,
+            "a trigger case never runs without the skill"
+        );
         assert_eq!(first(RunDepth::Standard), 6);
         assert_eq!(
             first(RunDepth::Trials(
@@ -797,10 +800,12 @@ mod tests {
         );
         assert_eq!(third.len(), 1);
 
-        // Once the third trial is held (ran, or reused) it isn't asked for again.
         report
             .trials
             .extend(numbered(trials(&head, "asks", 1, 2)).into_iter().skip(2));
-        assert!(tie_breaks(&report).is_empty());
+        assert!(
+            tie_breaks(&report).is_empty(),
+            "once the third trial is held (ran, or reused) it isn't asked for again"
+        );
     }
 }

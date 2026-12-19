@@ -16,7 +16,6 @@ use clap::{Parser, Subcommand};
 pub const EXIT_USAGE: u8 = 2;
 /// The artifacts cannot be compared.
 pub const EXIT_INCOMPATIBLE: u8 = 3;
-/// A measured regression.
 pub const EXIT_REGRESSION: u8 = 4;
 pub const EXIT_TOOL_UNAVAILABLE: u8 = 5;
 pub const EXIT_INVALID_ARTIFACT: u8 = 6;

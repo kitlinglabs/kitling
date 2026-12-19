@@ -117,8 +117,7 @@ fn write(path: &Path, preferences: AppearancePreferences) -> io::Result<()> {
     fs::write(path, lines)
 }
 
-/// The preference file in the per-user support directory. Desktop unit tests have none, so they
-/// load defaults and never read or write the real user's appearance preferences.
+/// Desktop unit tests have none, so they never read or write the real user's preferences.
 fn file_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;

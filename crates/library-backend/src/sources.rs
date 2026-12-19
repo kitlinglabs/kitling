@@ -19,9 +19,8 @@ fn log_adoption_failure(candidate: &DiscoveryCandidate, error: &dyn fmt::Display
     );
 }
 
-/// The candidate as it still stands on disk: only the locations whose file or folder is still
-/// there, or `None` when none is. A scan's candidates are adopted after the scan ended, so a copy
-/// Kitling deleted in between (or the user removed) must not come back as a new Resource.
+/// A scan's candidates are adopted after the scan ended, so a copy deleted in between must not
+/// come back as a new Resource.
 fn still_on_disk(candidate: &DiscoveryCandidate) -> Option<Cow<'_, DiscoveryCandidate>> {
     let present = |location: &&domain::discovery::DiscoveryLocation| {
         !matches!(
@@ -48,12 +47,9 @@ fn still_on_disk(candidate: &DiscoveryCandidate) -> Option<Cow<'_, DiscoveryCand
 }
 
 impl SqliteLibraryBackend {
-    /// Restores Library files deleted from disk (for example, by an OS cleaner emptying a Library
-    /// kept under `/tmp`) from tracked native copies that still match their manifests exactly.
-    ///
-    /// Silent and best effort: nothing reaches attention or the read model, and a failure is
-    /// logged without failing the observation. Missing files are found with metadata reads
-    /// only, so the write session is taken only when some Resource lost files.
+    /// Restores Library files deleted from disk (macOS empties a Library kept under `/tmp`) from
+    /// tracked native copies that still match their manifests exactly. Best effort: a failure is
+    /// logged without failing the observation.
     pub(super) fn restore_missing_library_files(&self, resources: &[domain::resource::Resource]) {
         let missing = self.with_index_store(|store| {
             Ok(resources

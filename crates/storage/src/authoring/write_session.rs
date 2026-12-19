@@ -158,16 +158,13 @@ impl LibraryLock {
 
 const FOREIGN_HOLDER_WAIT: Duration = Duration::from_secs(2);
 
-/// What a writer is waiting for while it cannot take the lock.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LockWait {
-    /// Another writer thread of this process holds it.
     InProcessHolder,
-    /// A holder that is no writer of this process: another process, or a spawned child's copy.
+    /// Another process, or a spawned child's copy of the descriptor.
     ForeignHolder,
 }
 
-/// Told each time a writer waits for the lock.
 #[cfg(test)]
 pub(super) type OnWait = Box<dyn FnMut(LockWait)>;
 
@@ -177,7 +174,6 @@ thread_local! {
     /// [`FOREIGN_HOLDER_WAIT`].
     pub(super) static FOREIGN_WAIT: std::cell::Cell<Option<Duration>> =
         const { std::cell::Cell::new(None) };
-    /// Told each time a writer on this thread waits for the lock.
     pub(super) static ON_WAIT: std::cell::RefCell<Option<OnWait>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -301,7 +297,6 @@ impl LibraryWriteSession {
         Ok((&self.data_root, self.store.insert(store)))
     }
 
-    /// The session's authoritative store, unless the library database does not exist yet.
     /// Never creates the database.
     pub(super) fn existing_store(&mut self) -> Result<Option<&mut LibraryStore>, AuthoringError> {
         if self.store.is_none() {
@@ -316,8 +311,6 @@ impl LibraryWriteSession {
         self.store().map(Some)
     }
 
-    /// Reports whether any process currently holds an [`OperationAdmission`].
-    ///
     /// Operations record their ledger `begin` under this session, so while the session is held a
     /// `false` result proves no operation is between `begin` and its terminal state.
     pub fn has_live_operations(&self) -> Result<bool, AuthoringError> {
@@ -331,10 +324,9 @@ impl LibraryWriteSession {
         }
     }
 
-    /// Prunes Library history past its retention, removes revision files left without a
-    /// Resource, and reclaims free space, at most once per
-    /// [`MAINTENANCE_INTERVAL_MS`](crate::library_store::retention::MAINTENANCE_INTERVAL_MS). Waits for a later call while any operation is
-    /// live, since recovery reads the ledger such an operation writes.
+    /// At most once per
+    /// [`MAINTENANCE_INTERVAL_MS`](crate::library_store::retention::MAINTENANCE_INTERVAL_MS).
+    /// Waits for a later call while any operation is live, since recovery reads its ledger rows.
     pub fn maintain_storage(&mut self, now_ms: i64) -> Result<StorageMaintenance, AuthoringError> {
         if self.has_live_operations()? {
             return Ok(StorageMaintenance::OperationsLive);
@@ -354,11 +346,9 @@ impl LibraryWriteSession {
         record_installation_locked(self, installation, precondition)
     }
 
-    /// Records rendered bytes delivered to one exact group of tracked native sources.
-    ///
-    /// The caller must have rendered and verified `files` against the canonical Resource before
-    /// calling this method. Each source's baseline digest, and the digest Kitling last read
-    /// there, move to the delivered bytes, so the next observation sees Kitling's own write.
+    /// The caller must have rendered and verified `files` against the canonical Resource. Each
+    /// source's baseline moves to the delivered bytes, so the next observation sees Kitling's own
+    /// write.
     pub fn record_source_delivery(
         &mut self,
         resource_id: &str,
@@ -469,11 +459,9 @@ impl LibraryWriteSession {
         Ok(())
     }
 
-    /// Take over: the user's copy tracked as `source_ids` becomes Kitling's to update. Its
-    /// current bytes, `copy_digest`, become the baseline delivery checks before writing over
-    /// it and the bytes Kitling last read there, and it holds no delivered Library version.
-    /// The caller keeps those bytes in the Library first, so writing over the copy loses
-    /// nothing; when they are the head, a later edit to the copy is an edit to that version.
+    /// Take over: the user's copy becomes Kitling's to update, with `copy_digest` as its
+    /// baseline. The caller keeps those bytes in the Library first, so writing over the copy
+    /// loses nothing.
     pub fn record_source_take_over(
         &mut self,
         resource_id: &str,
@@ -531,10 +519,51 @@ impl LibraryWriteSession {
         record_installation_removal_locked(self, expected)
     }
 
-    /// Removes one verified canonical Resource bundle and publishes the matching metadata
-    /// snapshot through the authoring journal. Native harness artifacts are deliberately not
-    /// guessed here; callers must remove their reviewed harness artifacts before invoking this
-    /// operation.
+    /// Marks matching native sources as `Missing` and drops matching installation receipts while
+    /// keeping each Resource Off in the Library.
+    pub fn record_off_copies_trashed(
+        &mut self,
+        trashed_paths: &[(&str, &[String])],
+    ) -> Result<LibrarySnapshot, AuthoringError> {
+        let mut snapshot = load_for_write(self, false)?;
+        let mut changed = false;
+        for &(resource_id, paths) in trashed_paths {
+            if let Some(index) = snapshot
+                .resources
+                .iter()
+                .position(|resource| resource.id == resource_id)
+            {
+                let mut resource = snapshot.resources[index].clone();
+                let mut sources = resource.sources.clone();
+                for source in &mut sources {
+                    if paths.iter().any(|path| path == &source.real_path)
+                        && source.status != SourceStatus::Missing
+                    {
+                        source.status = SourceStatus::Missing;
+                        changed = true;
+                    }
+                }
+                if sources != resource.sources {
+                    resource.replace_sources(sources)?;
+                    snapshot.resources[index] = resource;
+                }
+            }
+            let before = snapshot.installation_receipts.len();
+            snapshot.installation_receipts.retain(|receipt| {
+                !(receipt.resource_id == resource_id
+                    && paths.iter().any(|path| path == &receipt.artifact_root))
+            });
+            if snapshot.installation_receipts.len() != before {
+                changed = true;
+            }
+        }
+        if changed {
+            commit_metadata(self, &snapshot, &RevisionOrigins::default())?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Callers must remove their reviewed harness artifacts first; none are guessed here.
     pub fn remove_canonical_resource(
         &mut self,
         resource_id: &str,
@@ -583,20 +612,15 @@ impl LibraryWriteSession {
             )
             .collect::<Vec<_>>();
         commit_authority_with_removals(self, &snapshot, &bundles, &SystemDependencies, true)?;
-        // The publication replaces source and installation authority from `snapshot`, so the
-        // removed Resources' rows leave in the same transaction as their canonical bytes.
-        // Pruning is idempotent and only removes baseline capsules no upstream member refers to.
         prune_capsules(self)?;
         Ok(snapshot)
     }
 }
 
 impl LibraryWriteSession {
-    /// Removes Project `project_id` from the Library: the Project, the receipts of its Targets
-    /// (`target_ids`; their files were removed before), its sources, and each Resource that
-    /// came only from its repository and has no copy elsewhere, since the repository keeps its
-    /// own files. A Resource also installed outside the Project stays, with its receipts, so
-    /// no copy is left without one. Returns the removed Resources' ids.
+    /// Removes each Resource that came only from the Project's repository and has no copy
+    /// elsewhere, since the repository keeps its own files. `target_ids`' files were removed
+    /// before. Returns the removed Resources' ids.
     pub fn remove_project(
         &mut self,
         project_id: &str,

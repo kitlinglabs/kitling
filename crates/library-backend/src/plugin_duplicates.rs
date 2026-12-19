@@ -1,17 +1,8 @@
 //! Removing Kitling's own copy where another harness's plugin already gives the same Skill.
 //!
-//! Cursor loads Claude Code's plugins. Before Kitling read them for Cursor it delivered its own
-//! copy of a Skill such a plugin holds into `~/.cursor/skills`, so Cursor saw the Skill twice.
-//! Now such a Target is provided and gets no copy, and on any refresh Kitling removes the copy it
-//! left there, through the reviewed, receipt-checked availability removal, when all of these hold:
-//! the copy is Kitling's and in sync, it is at user scope, and the plugin's member has exactly the
-//! Resource's bytes. A copy the user changed, or one whose plugin holds other bytes, stays, and
-//! its detail offers Remove copy. When the plugin stops giving the Skill (uninstalled, turned
-//! off, or Cursor's third-party setting off), the Target is no longer provided and automatic
-//! delivery writes Kitling's copy again.
-//!
-//! Only another harness's plugin counts ([`engine::plugin_provision::PluginMember::from`]): a
-//! harness's own plugin keeps the rule that Kitling's copy beside it is never removed on its own.
+//! Cursor loads Claude Code's plugins, so Kitling's own copy there made Cursor see the Skill
+//! twice. Only another harness's plugin counts: Kitling's copy beside a harness's own plugin is
+//! never removed on its own.
 
 use super::SqliteLibraryBackend;
 use domain::identifiers::ResourceId;
@@ -23,9 +14,6 @@ use engine::mutations::LibraryMutation;
 use engine::operation::OperationContext;
 
 impl SqliteLibraryBackend {
-    /// Removes each of Kitling's in-sync user-scope copies that another harness's plugin gives
-    /// with the Resource's exact bytes.
-    ///
     /// Never fails the refresh that runs it: a failure is logged and the next refresh tries
     /// again, since each candidate is found afresh.
     pub(super) fn remove_copies_another_plugin_gives(

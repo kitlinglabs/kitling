@@ -1,6 +1,4 @@
-//! Resource paging for the Library route: starting, finishing, and accepting page requests, and
-//! the memo of the shown page with the changes in flight overlaid. The pure request transitions these
-//! apply live in `library_route_page_transitions.rs`.
+//! Resource paging for the Library route, and the memo of the shown page with changes overlaid.
 
 use std::borrow::Cow;
 use std::rc::Rc;

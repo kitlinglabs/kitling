@@ -1,5 +1,4 @@
-//! Project trust: machine-local trust records, the trust summary, the trust grant's actor rule,
-//! and Project removal.
+//! Project trust and Project removal.
 
 use super::*;
 use domain::inputs::AddProjectInput;
@@ -14,7 +13,6 @@ struct ProjectFixture {
     project_id: String,
 }
 
-/// A Deploy skill in `project`, with a script at `scripts/run.sh` when `script` is given.
 fn write_deploy_skill(
     project: &Path,
     name: &str,
@@ -77,7 +75,6 @@ fn project_fixture() -> Result<ProjectFixture, Box<dyn Error>> {
         "deploy",
         Some("#!/bin/sh\necho deploy\n"),
     )?;
-    // Projects are added to an initialized Library, as after setup.
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
@@ -214,7 +211,6 @@ fn trusting_records_the_reviewed_scripts_and_a_new_script_needs_trust_again()
     assert!(!trusted.needs_trust);
     assert!(!project_needs_trust(&fixture)?);
 
-    // A new skill with a script comes into the Library from the Project.
     write_deploy_skill(
         fixture.project_root.path(),
         "release",
@@ -293,8 +289,6 @@ fn a_projects_native_edit_is_not_adopted() -> Result<(), Box<dyn Error>> {
 fn a_grant_for_files_that_changed_since_review_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = project_fixture()?;
     let reviewed = summary(&fixture)?;
-    // Change only the instructions in the Library: the scripts stay the same, the bundle does
-    // not.
     let skill = project_skill(&fixture)?;
     ResourceAuthoring::default().update_resource_at_current_head(
         fixture.library.path(),
@@ -305,7 +299,6 @@ fn a_grant_for_files_that_changed_since_review_is_refused() -> Result<(), Box<dy
     assert_ne!(current.resources, reviewed.resources);
     let before = LibraryStore::open(fixture.library.path())?.project_trust_records(None)?;
     let refused = trust_as(&fixture, &reviewed, Actor::app());
-    // A grant for other bytes is never recorded.
     assert_backend_refused(&refused, |error| {
         index_conflict(
             error,

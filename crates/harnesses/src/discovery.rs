@@ -1,8 +1,9 @@
 //! Read-only discovery of supported native harness resources.
 
-// Child modules expose crate-internal helpers as `pub(crate)` so sibling Modules import them
-// from their owning file; the nursery lint misreads those as redundant.
-#![allow(clippy::redundant_pub_crate)]
+#![allow(
+    clippy::redundant_pub_crate,
+    reason = "child modules expose crate-internal helpers as `pub(crate)` for sibling modules"
+)]
 
 use std::{
     collections::{BTreeMap, BTreeSet},

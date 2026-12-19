@@ -51,7 +51,6 @@ fn the_entry_past_the_cap_removes_the_oldest() -> Result<(), Box<dyn std::error:
     assert_eq!(ids.first().map(String::as_str), Some("entry-newest"));
     assert_eq!(ids.last().map(String::as_str), Some("entry-1"));
     assert!(!ids.iter().any(|id| id == "entry-0"));
-    // Reads are capped too, so count what is stored.
     let stored: usize =
         store
             .connection

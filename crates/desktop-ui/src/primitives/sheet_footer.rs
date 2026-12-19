@@ -1,5 +1,3 @@
-//! The button row at the foot of a sheet or dialog.
-
 use gpui::{Div, Styled as _};
 use gpui_component::h_flex;
 
@@ -33,7 +31,6 @@ mod tests {
         }
     }
 
-    /// The buttons sit at the row's end in reading order, and Tab reaches Cancel before Save.
     #[gpui::test]
     fn footer_buttons_end_the_row_in_tab_order(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);

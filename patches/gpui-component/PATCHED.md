@@ -62,7 +62,8 @@ descriptions in `test_support` snapshots.
   body under the toolbar row instead of being moved up over it. Centered dialogs keep upstream's
   edge margins.
 - `src/notification.rs`: `Notification::close_button_inline`, the close button is named
-  "Dismiss notification", and the alert is named by its title, else its message.
+  "Dismiss notification" (or by `Notification::close_label`, for a close that means something
+  else, such as "Not now"), and the alert is named by its title, else its message.
 - `src/sidebar/menu.rs`, `src/sidebar/group.rs`: `SidebarMenuItem::id` (a stable element ID in
   place of the positional one), `SidebarGroup::show_label(bool)`, and a softer `SidebarMenuItem`
   hover fill (`sidebar_accent.opacity(0.5)`) so hovered rows stay clearly subordinate to the

@@ -30,8 +30,6 @@ fn tools() -> ProposedChange {
     })
 }
 
-/// A permissions link opens the details of the Resource the waiting request is about, where
-/// its banner asks Allow or Don't allow.
 #[test]
 fn a_waiting_permission_request_opens_its_resource() {
     let requests = [

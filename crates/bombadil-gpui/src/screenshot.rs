@@ -1,13 +1,6 @@
-//! Offscreen PNG encoding and 2×2 contact-sheet stitching.
-
 use crate::error::DriverError;
 use image::{ImageEncoder as _, Rgba, RgbaImage, codecs::png::PngEncoder, imageops};
 
-/// Encodes `image` as PNG bytes in memory.
-///
-/// # Errors
-///
-/// Returns [`DriverError::EncodeImage`] if PNG encoding fails.
 pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, DriverError> {
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes)

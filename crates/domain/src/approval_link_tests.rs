@@ -89,28 +89,59 @@ fn a_kitling_link_to_anything_but_an_approval_is_refused() {
     }
 }
 
+#[track_caller]
+fn assert_malformed(urls: &[&str]) {
+    for url in urls {
+        assert_eq!(
+            ApprovalLink::parse(url),
+            Err(ApprovalLinkError::Malformed),
+            "{url}"
+        );
+    }
+}
+
 #[test]
-fn an_id_is_one_plain_segment() {
-    for url in [
-        // No id, or more path than one id.
+fn a_link_needs_exactly_one_path_segment() {
+    assert_malformed(&[
         "kitling://approval/",
         "kitling://approval/eval-budget/",
         "kitling://approval/eval-budget/allow",
         "kitling://approval/permissions.proposal-1/allow",
         "kitling://approval//eval-budget",
         "kitling://approval/../eval-budget",
-        // Queries and fragments carry nothing a decision needs, and could carry a crafted one.
+    ]);
+}
+
+/// They carry nothing a decision needs, and could carry a crafted one.
+#[test]
+fn a_link_with_a_query_or_fragment_is_malformed() {
+    assert_malformed(&[
         "kitling://approval/eval-budget?allow=true",
         "kitling://approval/eval-budget#allow",
-        // Encoded characters are never decoded.
+    ]);
+}
+
+#[test]
+fn percent_encoded_characters_are_never_decoded() {
+    assert_malformed(&[
         "kitling://approval/eval%2Dbudget",
         "kitling://approval/permissions.proposal%2F1",
         "kitling://approval/permissions.proposal-1%00",
-        // Spaces, and characters outside the id alphabet.
+    ]);
+}
+
+#[test]
+fn spaces_and_characters_outside_the_id_alphabet_are_malformed() {
+    assert_malformed(&[
         "kitling://approval/eval budget",
         "kitling://approval/permissions.proposal 1",
         "kitling://approval/model-invocation.résumé",
-        // Unknown kinds, and kinds without or with a stray id.
+    ]);
+}
+
+#[test]
+fn unknown_kinds_and_missing_or_stray_ids_are_malformed() {
+    assert_malformed(&[
         "kitling://approval/allow-everything",
         "kitling://approval/trust.proposal-1",
         "kitling://approval/permissions",
@@ -118,13 +149,7 @@ fn an_id_is_one_plain_segment() {
         "kitling://approval/model-invocation.",
         "kitling://approval/eval-budget.today",
         "kitling://approval/permissions.a.b",
-    ] {
-        assert_eq!(
-            ApprovalLink::parse(url),
-            Err(ApprovalLinkError::Malformed),
-            "{url}"
-        );
-    }
+    ]);
 }
 
 #[test]

@@ -1,5 +1,3 @@
-//! A visible heading that assistive technology can name.
-
 use gpui::{Div, ElementId, Role, SharedString, Stateful, div, prelude::*};
 use gpui_base::{ObservedElement, TestSupportExt as _};
 

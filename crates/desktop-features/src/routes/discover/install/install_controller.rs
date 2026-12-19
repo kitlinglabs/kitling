@@ -1,8 +1,7 @@
-//! Drives the Install sheet (design spec S2) for a skill folder, and a command-line trust request
-//!, which reopens it bound to what it asked for: an install, or the permission review of a
-//! Resource's waiting files. Reads run off the foreground; the decision is submitted
-//! through the write FIFO as the app, never optimistically. Every other install is one click
-//! (`one_click_install.rs`).
+//! Drives the Install sheet for a skill folder and for a command-line trust request.
+//!
+//! Reads run off the foreground; the decision is submitted through the write FIFO as the app,
+//! never optimistically. Every other install is one click (`one_click_install.rs`).
 
 use super::harness_plugins_controller::PluginQueue;
 use super::install_sheet::{
@@ -180,7 +179,6 @@ impl InstallFlow {
         self.link.close_sheet(sheet, cx);
     }
 
-    /// The Library's status as last read.
     pub(crate) fn library_status(
         &self,
         cx: &gpui::App,
@@ -472,7 +470,6 @@ impl InstallFlow {
                     .initial_focus(move |_, _| Some(focus.clone()))
                     // A bare Return never grants: the primary takes a click, Space, or ⌘Return.
                     .on_ok(|_, _| false)
-                    // Escape cancels, except while a decision is in flight.
                     .on_cancel(move |_, cx| {
                         controller.update(cx, |this, cx| this.cancel_install(cx))
                     });
@@ -533,6 +530,8 @@ impl InstallFlow {
             } => sheet.read(cx).name_of_install(),
             _ => None,
         };
+        // A new install, not a replace of something already in the Library.
+        let installs = matches!(confirm, SheetConfirm::Install { replace: None, .. });
         let mutation = confirm_mutation(confirm);
         let operation = match self.link.session().read(cx).submit_mutation(mutation) {
             Ok(operation) => operation,
@@ -564,6 +563,9 @@ impl InstallFlow {
                         this.link.close_sheet(Sheet::Install, cx);
                         if let Some(replaced) = replaced_by(&outcome, replacing.as_deref()) {
                             Self::notify_replaced(replaced, window, cx);
+                        }
+                        if installs {
+                            crate::shell::setup_toasts::show_not_delivered(window, cx);
                         }
                         if answers_request && let Some(handle) = &handle {
                             handle.proposals_changed();

@@ -177,7 +177,8 @@ fn pending_change(mutation: &LibraryMutation) -> Option<(Vec<ResourceId>, Expect
         LibraryMutation::UnkeepResources { resource_ids } => {
             Some((resource_ids.clone(), Expected::Kept(false)))
         }
-        LibraryMutation::CreateHarnessInstruction { .. }
+        LibraryMutation::TrashOffCopies { .. }
+        | LibraryMutation::CreateHarnessInstruction { .. }
         | LibraryMutation::SaveAttempt { .. }
         | LibraryMutation::PublishAttempt { .. }
         | LibraryMutation::SaveEvalSuite { .. }

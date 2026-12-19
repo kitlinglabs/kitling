@@ -44,6 +44,8 @@ pub enum SandboxError {
     #[error(transparent)]
     Generation(#[from] engine::errors::CoordinatorStateError),
     #[error(transparent)]
+    Preferences(#[from] runtime::preferences::PreferenceError),
+    #[error(transparent)]
     Actor(#[from] engine::operation::ActorError),
     #[error("{0}")]
     Command(String),
@@ -144,11 +146,11 @@ impl Sandbox {
     pub fn open(&self) -> Result<SandboxLibrary, SandboxError> {
         let library = self.library();
         let OwnedLibrary { location, owner } = RuntimeOwner::open(&library)?;
-        // No saved preference in a fresh HOME: harnesses whose folders exist are enabled, as the
-        // server in the same HOME will find them.
+        // The person confirmed Setup with the harnesses the seed made: the same choice the
+        // server in this HOME reads from its saved preference.
         let runtime = LibraryRuntime::open(
             location,
-            HarnessConfiguration::default(),
+            confirm_setup(&self.home())?,
             HarnessEnvironment::for_home(self.home()),
         )?;
         let git =
@@ -307,6 +309,7 @@ fn run_step(sandbox: &Sandbox, step: &SeedStep) -> Result<(), SandboxError> {
         std::fs::write(&path, content).map_err(io("write", &path))?;
     }
     install_harness_stubs_for_home(&home)?;
+    confirm_setup(&home)?;
     if !step.adopt && step.requests.is_empty() && step.uninstall.is_empty() {
         return Ok(());
     }
@@ -339,6 +342,23 @@ fn run_step(sandbox: &Sandbox, step: &SeedStep) -> Result<(), SandboxError> {
         library.uninstall(removal)?;
     }
     Ok(())
+}
+
+/// Saves under `home` a Setup the person confirmed, choosing what Setup suggests for the
+/// harnesses installed there, so the `kitling mcp` server in this HOME delivers to them; returns
+/// that configuration for the in-process host.
+fn confirm_setup(home: &Path) -> Result<HarnessConfiguration, SandboxError> {
+    let environment = HarnessEnvironment::for_home(home);
+    let chosen = domain::harness::HarnessId::BUILT_IN
+        .into_iter()
+        .filter(|&harness| {
+            engine::harness_catalog::suggested_for_setup(harness, environment.is_installed(harness))
+        });
+    let mut preferences = runtime::preferences::SetupPreferences::default();
+    preferences.mark_completed();
+    preferences.set_harness_configuration(true, engine::harness_catalog::harnesses_to_mask(chosen));
+    runtime::preferences::save_in(home, preferences)?;
+    Ok(preferences.harness_configuration())
 }
 
 /// Stubs the `[detect]` commands of every harness whose primary config folder the seed made,

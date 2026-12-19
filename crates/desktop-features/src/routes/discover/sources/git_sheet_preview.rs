@@ -1,6 +1,4 @@
-//! What a one-click install of a git source or plugin carries: the
-//! plugin of a marketplace it reads, a repository discovery found, and the `source` proposal it
-//! answers.
+//! What a one-click install of a git source or plugin carries.
 
 use desktop_app::supervisor::sources::FetchAuthority;
 use domain::upstream::UpstreamName;

@@ -49,7 +49,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         Just(UserWrite::Prompt),
         Just(UserWrite::Context)
     ];
-    // Too few to fill a lane, so every request before the close is admitted.
+    let too_few_to_fill_a_lane = 0..MAX_PENDING_MUTATIONS;
     proptest::collection::vec(
         prop_oneof![
             20 => user.prop_map(Step::User),
@@ -59,7 +59,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
             8 => Just(Step::TakeMaintenance),
             1 => Just(Step::Close),
         ],
-        0..MAX_PENDING_MUTATIONS,
+        too_few_to_fill_a_lane,
     )
 }
 
@@ -98,7 +98,6 @@ impl Pass {
     }
 }
 
-/// A user's write of any kind, named `name`.
 fn user_write(kind: UserWrite, name: String) -> MutationRequest {
     match kind {
         UserWrite::Library => MutationRequest::Library {
@@ -132,7 +131,6 @@ fn user_write(kind: UserWrite, name: String) -> MutationRequest {
     }
 }
 
-/// The name a write was queued under.
 fn written_name(work: &ScheduledLibraryWork) -> Option<String> {
     match work {
         ScheduledLibraryWork::AutomaticHarnessMutation(automatic) => {
@@ -159,7 +157,6 @@ fn written_name(work: &ScheduledLibraryWork) -> Option<String> {
     }
 }
 
-/// What is waiting, as the callers see it.
 #[derive(Default)]
 struct Model {
     user: VecDeque<String>,
@@ -171,7 +168,6 @@ struct Model {
 }
 
 impl Model {
-    /// User writes go first, but a waiting automatic one takes the turn after four in a row.
     fn next_write(&mut self) -> Option<String> {
         let automatic_turn = self.user.is_empty()
             || self.user_turns_in_a_row >= pending::MAX_CONSECUTIVE_PRIMARY_TURNS;

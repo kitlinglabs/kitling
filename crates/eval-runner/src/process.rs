@@ -1,9 +1,7 @@
-//! Runs one child for a trial, a judge or a probe.
-//!
-//! The child gets its own process group; stdout is read line by line under a deadline, a cancel
-//! flag, and an early stop the caller decides. However the run ends (an exit, a stop, or a
-//! panic in the caller), the whole group is killed before its leader is reaped, so no tool the
-//! agent started outlives the trial.
+//! A trial's, judge's or probe's child gets its own process group; stdout is read line by line
+//! under a deadline, a cancel flag, and an early stop the caller decides. However the run ends
+//! (an exit, a stop, or a panic in the caller), the whole group is killed before its leader is
+//! reaped, so no tool the agent started outlives the trial.
 
 use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};

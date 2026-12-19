@@ -1,9 +1,9 @@
-//! The local-draft and save-result workflow both Resource editors drive: the editor sheet
-//! ([`ResourceEditorState`]) and the inline inspector edit on the Resources route. Each editor
-//! implements [`ResourceDraftHost`] to say which draft state a completion still belongs to and
-//! how a recovered draft is applied; persisting, clearing, recovering, and classifying save
-//! results is written once here. Each editor sends its draft requests straight to the window's
-//! Library session. The GPUI-free state lives in [`desktop_app::resource_edit_session::drafts`].
+//! The local-draft and save-result workflow both Resource editors drive.
+//!
+//! The editor sheet ([`ResourceEditorState`]) and the inline inspector edit each implement
+//! [`ResourceDraftHost`] to say which draft state a completion still belongs to and how a
+//! recovered draft is applied. The GPUI-free state lives in
+//! [`desktop_app::resource_edit_session::drafts`].
 
 use super::state::{EditorDraft, ResourceEditorState};
 use crate::presenters::{created_resource_delivery_warning, request_error_message};
@@ -453,8 +453,6 @@ mod save_failure_tests {
         assert_eq!(save_completion_notice(None, false, None), None);
     }
 
-    /// Every active Harness loads the new Resource from a plugin: the create confirms, saying
-    /// so in plain words, rather than warning.
     #[test]
     fn a_create_every_harness_loads_from_a_plugin_confirms_in_plain_words() {
         assert_eq!(
@@ -492,13 +490,15 @@ mod save_failure_tests {
             ),
             AuthoringSaveOutcome::Conflict { .. }
         ));
-        // Copy that merely mentions a change is not a conflict; the failure kind decides.
-        assert!(matches!(
-            save_failure_outcome(
-                &LibraryMutationError::rejected("The Resource changed since it was opened."),
-                "rejected".into()
+        assert!(
+            matches!(
+                save_failure_outcome(
+                    &LibraryMutationError::rejected("The Resource changed since it was opened."),
+                    "rejected".into()
+                ),
+                AuthoringSaveOutcome::Failed { .. }
             ),
-            AuthoringSaveOutcome::Failed { .. }
-        ));
+            "copy that merely mentions a change is not a conflict"
+        );
     }
 }

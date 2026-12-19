@@ -26,7 +26,6 @@ pub struct HarnessSetup {
     pub user_configuration: Option<PathBuf>,
 }
 
-/// Why a harness can't run trials.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum ProbeError {
     #[error("{} has no headless mode Kitling runs yet", display_name(*.harness))]

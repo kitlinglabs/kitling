@@ -6,8 +6,10 @@ use crate::routes::resources::resource_presenters::{
     resource_description_summary, turn_off_label,
 };
 use desktop_app::preferences::LibraryLayout;
+use desktop_app::setup_stage::SetupStage;
 use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
 use domain::harness::HarnessId;
+use domain::resource::ResourceKind;
 use engine::{
     insights::{
         activity::{ActivityWindow, ResourceInsightSummary},
@@ -540,6 +542,80 @@ pub(crate) fn selection_bar_labels(
         } else {
             crate::routes::resources::delete_sheet_presenters::delete_count_label(&kinds)
         },
+    }
+}
+
+/// What an empty Library page says about Setup, when the page is empty because of where Setup
+/// is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SetupEmptyState {
+    /// Setup is not confirmed, so nothing came in from the harnesses: Finish setup leads, with
+    /// New `new_kind` beside it on a kind's page.
+    FinishSetup { new_kind: Option<ResourceKind> },
+    /// No harness is chosen: the kind's page says its items stay in the Library, with New
+    /// `kind`.
+    LibraryOnly { kind: ResourceKind },
+}
+
+impl SetupEmptyState {
+    pub(crate) fn title(self) -> String {
+        match self {
+            Self::FinishSetup { .. } => crate::presenters::CHOOSE_YOUR_HARNESSES.to_owned(),
+            Self::LibraryOnly { kind } => format!("No {}s yet", kind_label(kind).to_lowercase()),
+        }
+    }
+
+    pub(crate) fn description(self) -> String {
+        match self {
+            Self::FinishSetup { .. } => crate::presenters::CHOOSE_YOUR_HARNESSES_DETAIL.to_owned(),
+            Self::LibraryOnly { kind } => library_only_detail(kind),
+        }
+    }
+}
+
+/// "Skills you create or install stay in your Library until you choose an AI harness."
+pub(crate) fn library_only_detail(kind: ResourceKind) -> String {
+    format!(
+        "{}s you create or install stay in your Library until you choose an AI harness.",
+        kind_label(kind)
+    )
+}
+
+/// "New skill".
+pub(crate) fn new_kind_label(kind: ResourceKind) -> String {
+    format!("New {}", kind_label(kind).to_lowercase())
+}
+
+/// What an empty page shows for `stage`, or `None` when it shows its usual empty state.
+///
+/// Only a page filled from the harnesses' folders (a skill, agent or command page, or a
+/// Project's) is empty because Setup is not confirmed; only a kind's page says it stays in the
+/// Library while no harness is chosen. A page with anything on it says nothing about Setup.
+pub(crate) fn setup_empty_state(
+    stage: SetupStage,
+    page_kind: Option<ResourceKind>,
+    page_is_empty: bool,
+    on_project_page: bool,
+) -> Option<SetupEmptyState> {
+    if !page_is_empty {
+        return None;
+    }
+    if on_project_page {
+        return (stage == SetupStage::NotSetUp)
+            .then_some(SetupEmptyState::FinishSetup { new_kind: None });
+    }
+    let kind = page_kind.filter(|kind| {
+        matches!(
+            kind,
+            ResourceKind::Skill | ResourceKind::Agent | ResourceKind::Command
+        )
+    })?;
+    match stage {
+        SetupStage::NotSetUp => Some(SetupEmptyState::FinishSetup {
+            new_kind: Some(kind),
+        }),
+        SetupStage::LibraryOnly => Some(SetupEmptyState::LibraryOnly { kind }),
+        SetupStage::Delivering => None,
     }
 }
 

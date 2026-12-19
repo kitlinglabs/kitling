@@ -139,8 +139,6 @@ fn git_status(url: &str, path: Option<&str>) -> UpstreamSourceStatus {
     followed
 }
 
-/// Adding one skill of a repository doesn't mark its other skills as added; adding the whole
-/// repository does.
 #[test]
 fn a_skill_is_added_only_by_its_own_folder_or_the_whole_repository() {
     let tdd = skill("acme", "skills", "skills/tdd");

@@ -1,8 +1,5 @@
 use super::confirm_mutation;
 
-/// The install lands in the Project its preview was read for: the confirm carries that
-/// scope, and the mutation submits exactly it, never the sidebar's selection at confirm
-/// time (which the sheet does not read).
 #[gpui::test]
 fn the_install_lands_in_the_previewed_project(cx: &mut gpui::TestAppContext) {
     use crate::routes::discover::install::install_sheet::tests::{preview, question};
@@ -201,8 +198,6 @@ fn an_install_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestAppCon
     assert_eq!(resource_count(&view, cx), Some(1));
 }
 
-/// The files changed since review, and the answer says so after a re-open: the sheet reads
-/// them again rather than staying Busy.
 #[gpui::test]
 fn an_install_refused_after_a_reopen_reads_the_files_again(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -264,8 +259,6 @@ fn an_install_answered_after_a_switch_does_not_reach_the_new_library(
     assert_eq!(crate::test_harness::dialog_layers(cx), 0);
     assert_eq!(resource_count(&view, cx), Some(0));
 }
-
-// A switch with the sheet open or its read in flight.
 
 fn sheet_shown(
     view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
@@ -412,8 +405,6 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
     );
 }
 
-/// Escape stops a git source's fetch, and the sheet opens again on the same source. The
-/// stopped fetch's answer lands while the new read runs: it must not fail the new sheet.
 #[gpui::test]
 fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::TestAppContext) {
     use crate::routes::discover::install::install_sheet::{InstallPhase, SheetSource};
@@ -424,7 +415,6 @@ fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::
     cx.update(|_, cx| {
         desktop_app::supervisor::sources::GitService::install(Some(cache.path()), cx);
     });
-    // Escape stops the read before its answer can fill the sheet.
     let source = SheetSource::Folder(cache.path().join("missing").display().to_string());
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
@@ -436,7 +426,6 @@ fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::
                 .install()
                 .clone()
                 .update(cx, |flow, cx| flow.dismiss_install(window, cx));
-            // The sheet open again on the same source, its own read not yet asked.
             library
                 .install()
                 .clone()
@@ -482,7 +471,6 @@ fn an_install_sheet_ended_under_another_dialog_leaves_no_empty_dialog(
         window.focused(cx)
     });
     settle_library(cx);
-    // Focus is in the dialog on top, as when the user works in it.
     cx.update(|window, cx| {
         if let Some(focus) = &focus_in_other {
             focus.focus(window, cx);
@@ -504,7 +492,6 @@ fn an_install_sheet_ended_under_another_dialog_leaves_no_empty_dialog(
         1,
         "the switch did not end the Install sheet"
     );
-    // The other dialog's own Cancel.
     cx.update(gpui_component::WindowExt::close_dialog);
     settle_library(cx);
     assert_eq!(dialog_layers(cx), 0, "an empty Install dialog stayed");
@@ -616,7 +603,6 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     use crate::routes::discover::install::install_sheet::InstallPlace;
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    // Projects are added to an initialized Library, as after setup.
     library
         .create_skill("Review", "# Review")
         .unwrap_or_else(|error| panic!("{error}"));
@@ -661,7 +647,6 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(5));
     settle_library(cx);
-    // Discover and folders install Library-wide; the page left the Project.
     view.update_in(cx, |view, window, cx| {
         view.show_skills(&crate::actions::ShowSkills, window, cx);
         view.library.update(cx, |library, cx| {
@@ -698,8 +683,6 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     assert_eq!(previewed_project(&view, cx), None);
 }
 
-/// A command-line install request whose reviewed digest does not parse fails closed: it opens
-/// nothing, rather than a sheet with no digest that could never tell the folder changed.
 #[test]
 fn a_trust_request_with_a_malformed_digest_opens_nothing() {
     use super::trust_request_opening;
@@ -732,8 +715,6 @@ fn a_trust_request_with_a_malformed_digest_opens_nothing() {
     );
 }
 
-/// A delivery choice the Library refuses tells the person: Use Kitling's version on a copy no
-/// longer listed ends in one error notification, never only a log line.
 #[gpui::test]
 fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -762,8 +743,6 @@ fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppC
     assert_eq!(notices(cx), before + 1, "the refusal is shown");
 }
 
-/// A zip that launched the app before its Library attached waits for it, then opens once: the
-/// first zip waiting is the one the Install sheet reads, and nothing is left waiting.
 #[gpui::test]
 fn a_launched_archive_opens_once_the_library_attaches(cx: &mut gpui::TestAppContext) {
     use crate::routes::discover::install::install_sheet::SheetSource;

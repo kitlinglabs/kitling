@@ -320,11 +320,13 @@ mod tests {
             refusal(fixture.env().with("HOME", None), fixture.paths()),
             Some(SandboxRefusal::HomeMissing)
         ));
-        // The real home, or any other folder, is outside.
-        assert!(matches!(
-            refusal(fixture.env().with("HOME", outside()), fixture.paths()),
-            Some(SandboxRefusal::Outside { what: "HOME", .. })
-        ));
+        assert!(
+            matches!(
+                refusal(fixture.env().with("HOME", outside()), fixture.paths()),
+                Some(SandboxRefusal::Outside { what: "HOME", .. })
+            ),
+            "the real home, or any other folder, is outside"
+        );
         let mut paths = fixture.paths();
         paths.data_dir = elsewhere.path().to_path_buf();
         assert!(matches!(
@@ -334,13 +336,15 @@ mod tests {
                 ..
             })
         ));
-        // `..` cannot climb out once resolved.
         let mut paths = fixture.paths();
         paths.out = fixture.path("out/../..");
-        assert!(matches!(
-            refusal(fixture.env(), paths),
-            Some(SandboxRefusal::Outside { what: "--out", .. })
-        ));
+        assert!(
+            matches!(
+                refusal(fixture.env(), paths),
+                Some(SandboxRefusal::Outside { what: "--out", .. })
+            ),
+            "`..` cannot climb out once resolved"
+        );
         let mut paths = fixture.paths();
         paths.data_dir = fixture.path("missing");
         assert!(matches!(
@@ -390,25 +394,22 @@ mod tests {
                 other => panic!("{name} outside the sandbox: {other:?}"),
             }
         }
-        // A folder that does not exist yet, below one outside.
-        let env = fixture.env().with(
+        let not_yet_created_outside = fixture.env().with(
             "APP_HOME",
             Some(OsString::from(elsewhere.path().join("not/yet"))),
         );
         assert!(matches!(
-            admit(env.lookup(), &fixture.paths()),
+            admit(not_yet_created_outside.lookup(), &fixture.paths()),
             Err(SandboxRefusal::VariableOutside { .. })
         ));
-        // A missing tail that climbs out.
-        let env = fixture.env().with(
+        let missing_tail_climbing_out = fixture.env().with(
             "AGENT_CONFIG_DIR",
             Some(OsString::from(fixture.path("home/missing/../../.."))),
         );
         assert!(matches!(
-            admit(env.lookup(), &fixture.paths()),
+            admit(missing_tail_climbing_out.lookup(), &fixture.paths()),
             Err(SandboxRefusal::VariableOutside { .. })
         ));
-        // Relative and empty values resolve against wherever the process runs.
         for value in ["relative/dir", ""] {
             let env = fixture
                 .env()
@@ -445,7 +446,6 @@ mod tests {
         let env = fixture
             .env()
             .with("APP_HOME", Some(OsString::from(fixture.path("home"))))
-            // Created on first use, so it need not exist yet.
             .with(
                 "AGENT_CONFIG_DIR",
                 Some(OsString::from(fixture.path("home/.claude"))),

@@ -167,19 +167,19 @@ mod tests {
     fn a_failure_lasts_until_a_refresh_ends_without_one() {
         let mut state = LibraryDataErrorBanner::default();
         state.observe(Some(LibraryDataErrorKind::Refresh), false);
-        // A background refresh does not end it; one that succeeds does.
         state.observe(None, true);
         assert_eq!(
             state.view(),
-            Some(banner(LibraryDataErrorKind::Refresh, true))
+            Some(banner(LibraryDataErrorKind::Refresh, true)),
+            "a background refresh does not end it"
         );
         state.observe(None, false);
-        assert_eq!(state.view(), None);
-        // A later failure shows again, as whichever kind it is.
+        assert_eq!(state.view(), None, "a refresh that succeeds ends it");
         state.observe(Some(LibraryDataErrorKind::Items), false);
         assert_eq!(
             state.view(),
-            Some(banner(LibraryDataErrorKind::Items, false))
+            Some(banner(LibraryDataErrorKind::Items, false)),
+            "a later failure shows again, as whichever kind it is"
         );
     }
 
@@ -193,25 +193,24 @@ mod tests {
             state.view(),
             Some(banner(LibraryDataErrorKind::Refresh, true))
         );
-        // The retry clears the error while it runs; the failure stays, retrying.
         state.observe(None, true);
         assert_eq!(
             state.view(),
-            Some(banner(LibraryDataErrorKind::Refresh, true))
+            Some(banner(LibraryDataErrorKind::Refresh, true)),
+            "the failure stays, retrying, while the retry runs"
         );
 
-        // The retry failed again: ready for another attempt.
         state.observe(Some(LibraryDataErrorKind::Refresh), false);
         assert_eq!(
             state.view(),
-            Some(banner(LibraryDataErrorKind::Refresh, false))
+            Some(banner(LibraryDataErrorKind::Refresh, false)),
+            "a failed retry is ready for another attempt"
         );
 
-        // The next retry succeeds: the failure ends.
         state.retry();
         state.observe(None, true);
         state.observe(None, false);
-        assert_eq!(state.view(), None);
+        assert_eq!(state.view(), None, "a retry that succeeds ends the failure");
     }
 
     #[test]

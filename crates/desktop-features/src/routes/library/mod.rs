@@ -1,6 +1,5 @@
 //! The Library route: resource collection state, projections, and its session controller.
 
-pub(crate) mod harness_line;
 pub(crate) mod library_changes;
 #[cfg(test)]
 mod library_collection_tests;

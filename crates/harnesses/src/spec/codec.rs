@@ -414,18 +414,23 @@ mod tests {
             Toml.metadata_values(document, "name"),
             vec!["reviewer".to_owned()]
         );
-        // A missing key, a non-string value, or malformed TOML fall back to the trimmed document.
-        assert_eq!(Toml.parse_body(document, Some("absent")), document.trim());
+        assert_eq!(
+            Toml.parse_body(document, Some("absent")),
+            document.trim(),
+            "a missing key falls back to the trimmed document"
+        );
         assert_eq!(
             Toml.parse_body(
                 "developer_instructions = 3\n",
                 Some("developer_instructions")
             ),
-            "developer_instructions = 3"
+            "developer_instructions = 3",
+            "a non-string value falls back to the trimmed document"
         );
         assert_eq!(
             Toml.parse_body("not toml = = \n", Some("developer_instructions")),
-            "not toml = ="
+            "not toml = =",
+            "malformed TOML falls back to the trimmed document"
         );
         assert!(Toml.metadata_values("not toml = =", "name").is_empty());
     }

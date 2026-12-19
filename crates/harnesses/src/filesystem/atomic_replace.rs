@@ -530,7 +530,7 @@ pub(super) fn commit_and_finalize(
     }
     confined_unlink(root, &transaction.journal, false)?;
     // Ordered, not flushed to the device: a power loss may undo the newest commits whole,
-    // never part of one (architecture docs, durability).
+    // never part of one.
     sync_parent(root, &transaction.journal)?;
     Ok(installed)
 }

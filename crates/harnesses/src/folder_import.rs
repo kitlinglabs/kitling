@@ -44,7 +44,6 @@ pub struct FolderBundle {
     pub licence: Option<String>,
 }
 
-/// Why a folder cannot be imported.
 #[derive(Debug, thiserror::Error)]
 pub enum FolderImportError {
     #[error("the path is not a folder")]

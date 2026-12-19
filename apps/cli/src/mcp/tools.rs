@@ -1364,7 +1364,6 @@ mod tests {
         }
     }
 
-    /// Every output schema is an object that admits a success and a failure.
     #[test]
     fn every_tool_declares_an_object_output_schema_that_admits_a_failure() {
         for tool in TOOLS.iter() {

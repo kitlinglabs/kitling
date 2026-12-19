@@ -1,5 +1,4 @@
-//! A user's own Claude Code copy stays theirs beside Kitling's plugin until they take it over,
-//! which moves it into the plugin; Kitling's own copies in a former plugin folder move on their own.
+//! A user's own Claude Code copy beside Kitling's plugin, and Kitling's copies in a former one.
 
 use super::*;
 use engine::commands::{CommandResult, LibraryCommand};
@@ -113,8 +112,6 @@ impl MoveFixture {
     }
 }
 
-/// The user's own copy never moves on its own, even once the plugin holds the skill: Kitling
-/// lists the Target as theirs and delivers nothing there automatically.
 #[test]
 fn a_users_own_copy_never_moves_on_its_own() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted()?;
@@ -185,9 +182,6 @@ fn a_copy_of_an_older_revision_stays_the_users_own() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// The person's own link (`~/.claude/skills/socratic-reasoning`, into a marketplace plugin)
-/// stays where they made it and is never listed as their own copy; the ordinary copy beside it
-/// stays too, since it never moves on its own.
 #[cfg(unix)]
 #[test]
 fn a_linked_copy_and_an_ordinary_copy_both_stay() -> Result<(), Box<dyn Error>> {
@@ -278,9 +272,6 @@ fn kitling_manifest(name: &str) -> String {
     )
 }
 
-/// A plugin folder Kitling wrote under a former plugin name (`moonpay`, before the name went
-/// back to `kitling`) is Kitling's own: a fresh Library merges it into the active plugin and
-/// retires it, so Claude Code never loads `moonpay:pr-review` beside `kitling:pr-review`.
 #[test]
 fn a_former_kitling_plugin_folder_merges_into_the_active_one() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
@@ -453,9 +444,6 @@ impl MoveFixture {
     }
 }
 
-/// Claude manages `~/.claude/skills/synced` (its manifest lists what it synced). Kitling never
-/// adopts it now; a Library that adopted it earlier still never moves, removes, or writes into
-/// it, and a synced skill Claude drops is forgotten rather than flagged.
 #[test]
 fn synced_skills_are_never_moved_or_removed() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted_at(".claude/skills/pr-review", |home| {
@@ -487,7 +475,6 @@ fn synced_skills_are_never_moved_or_removed() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(fixture.attention_count()?, 0);
 
-    // Claude stops syncing xlsx and rewrites its manifest.
     fs::remove_dir_all(synced.join("xlsx"))?;
     fs::write(synced.join("manifest.json"), "[\"pdf\"]")?;
     let before = tree_bytes(&synced)?;

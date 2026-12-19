@@ -155,8 +155,6 @@ mod tests {
         structured_output(output).map_or(JudgeVerdict::Unknown, |answer| verdict(&answer))
     }
 
-    /// The judge reads the prompt, what the trial did, which files were fixtures, and the
-    /// trial's output fenced as untrusted; output can't close the fence early.
     #[test]
     fn the_judge_prompt_holds_the_evidence_with_the_output_fenced() {
         use domain::eval_suite::{CaseFixture, CaseId, CaseKind, CaseSplit, WorkspacePath};

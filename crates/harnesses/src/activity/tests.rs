@@ -702,8 +702,6 @@ fn empty_changed_files_do_not_starve_later_files_from_the_file_budget() -> Resul
     Ok(())
 }
 
-/// The byte bound stops a changed-file scan before the file that would pass it, but never before
-/// the first: one file larger than the whole bound is still read, or it would never be.
 #[test]
 fn changed_file_scan_stops_at_its_byte_bound_after_the_first_file() -> Result<()> {
     let temporary = temporary()?;
@@ -1062,9 +1060,11 @@ fn codex_rollout_reports_one_session_started_at_its_session_meta() -> Result<()>
     let first = observe(CODEX, temporary.path(), &[], None)?;
     assert!(first.events.is_empty());
     assert_eq!(first.sessions, expected);
-    // A full rescan reports each rollout once more under the same path; nothing is added.
     let again = observe(CODEX, temporary.path(), &[], None)?;
-    assert_eq!(again.sessions, expected);
+    assert_eq!(
+        again.sessions, expected,
+        "a full rescan reports each rollout once more under the same path"
+    );
     Ok(())
 }
 

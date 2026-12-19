@@ -153,8 +153,6 @@ pub fn agent_display_name(agent: &str) -> String {
     })
 }
 
-/// Why a Resource revision cannot be restored.
-///
 /// Every variant leaves the Resource head untouched.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RestoreRevisionError {
@@ -324,8 +322,6 @@ impl Serialize for ResourceRevision {
     }
 }
 
-/// A decoded but not yet verified revision record.
-///
 /// Storage and transports decode into this type, supply any normalized state kept outside the
 /// payload (such as parent edges), and then call [`Self::verify`].
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

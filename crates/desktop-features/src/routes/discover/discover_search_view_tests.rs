@@ -56,10 +56,12 @@ fn a_newer_query_supersedes_one_still_ranking(cx: &mut TestAppContext) {
     redraw(&view, cx);
     assert!(present(cx, "discover-result-pick-tags-open"));
     assert!(!present(cx, "discover-result-pick-drafts-open"));
-    // While the next query ranks, the last results stay rather than flash empty.
     picks.update(cx, |picks, cx| picks.set_query("email", cx));
     redraw(&view, cx);
-    assert!(present(cx, "discover-result-pick-tags-open"));
+    assert!(
+        present(cx, "discover-result-pick-tags-open"),
+        "the last results stay while the next query ranks"
+    );
     cx.run_until_parked();
     redraw(&view, cx);
     assert!(present(cx, "discover-result-pick-drafts-open"));
@@ -129,9 +131,6 @@ fn two_picks(picks: &mut DiscoverPicks, cx: &mut Context<DiscoverPicks>) {
     );
 }
 
-/// In a search ⟳ is hidden; Enter in the field moves to the first result, ← and → move between
-/// cards and ↑ and ↓ between rows of the grid (staying put at its edges), and Escape leaves the
-/// search for the picks with the field emptied.
 #[gpui::test]
 fn search_keys_move_through_results_and_escape_leaves(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -335,7 +334,6 @@ fn a_directory_result_is_flagged_detailed_and_installed(cx: &mut TestAppContext)
         !present(cx, "discover-details"),
         "a detail has no Show details"
     );
-    // The address opens the source's page, from the keyboard too.
     focus(&view, cx, "discover-detail-address");
     desktop_ui::press(cx, "enter");
     assert_eq!(
@@ -456,7 +454,6 @@ fn a_flagged_result_carries_its_flags_on(cx: &mut TestAppContext) {
     type_query(&view, cx, "acme-tools");
     let key = "discover-result-marketplace-github.com/anthrop1cs/plugins";
     focus(&view, cx, Box::leak(format!("{key}-open").into_boxed_str()));
-    // The card itself opens the marketplace's plugins.
     desktop_ui::press(cx, "enter");
     redraw(&view, cx);
     assert!(
@@ -560,7 +557,6 @@ fn marketplaces_read_or_followed_are_searched(cx: &mut TestAppContext) {
     )
     .unwrap_or_else(|| panic!("fetchable"));
     sources.update(cx, |sources, cx| sources.receive(Ok(vec![installed]), cx));
-    // The search ranks again in the background with the new sources.
     redraw(&view, cx);
     cx.run_until_parked();
     redraw(&view, cx);

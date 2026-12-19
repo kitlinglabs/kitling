@@ -40,10 +40,7 @@ impl ControllerLane {
         QueryAdmission::Proceed(Some(registration.queries.admit_read(key)))
     }
 
-    /// Answers a Resource page or detail, sources, Prompt, or Context read that a verify scenario
-    /// faults (`crate::verify_faults`) instead of running it: busy and failed reads settle with
-    /// that error, and a held read never settles. `None` when the read is not faulted and runs as
-    /// usual.
+    /// A held read never settles. `None` when the read is not faulted and runs as usual.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn fault_query(
         &self,
@@ -140,8 +137,6 @@ mod tests {
     use runtime::scheduling::LibraryExecutionClass;
     use std::{cell::RefCell, rc::Rc};
 
-    /// The Library's state, its interactive lane, the handle windows ask through, and the one
-    /// window's mailbox.
     fn interactive_lane() -> (
         Rc<RefCell<LibraryRegistry>>,
         ControllerLane,
@@ -167,7 +162,6 @@ mod tests {
         ContentPageRequest::new(0, 25, query)
     }
 
-    /// The window (subscriber 1) asks for the Prompt page answering `request`.
     fn ask(handle: &SupervisorHandle, request: &ContentPageRequest) -> bool {
         handle.request_content_query(
             &test_library(),
@@ -188,7 +182,6 @@ mod tests {
             .snapshot::<PromptPage>(&LibraryQueryStore::prompt_key(request))
     }
 
-    /// Takes the next queued read off the lane and admits it, as the lane's task does.
     fn admit(lane: &ControllerLane) -> QueryReadAdmission {
         let work = lane
             .runtime
@@ -213,7 +206,6 @@ mod tests {
         }
     }
 
-    /// Ends an admitted read with `page`, as the lane's task does once the read returns.
     fn finish(lane: &ControllerLane, admission: &QueryReadAdmission, page: PromptPage) {
         let outcome = ExecutionOutcome::Content(ContentOutcome::PromptCommand(Ok(
             PromptCommandResult::Page(page),
@@ -233,8 +225,11 @@ mod tests {
         assert!(ask(&handle, &first));
         assert!(ask(&handle, &newer));
 
-        // The scheduler dropped the queued "a" read for "ab", so nothing will finish "a".
-        assert_eq!(snapshot(&state, &first), QuerySnapshot::Unrequested);
+        assert_eq!(
+            snapshot(&state, &first),
+            QuerySnapshot::Unrequested,
+            "the scheduler dropped the older read, so nothing will finish it"
+        );
         let admission = admit(&lane);
         assert_eq!(admission.key(), &LibraryQueryStore::prompt_key(&newer));
         assert!(
@@ -281,11 +276,11 @@ mod tests {
         assert!(snapshot(&state, &request).is_loading());
         while receiver.try_recv().is_some() {}
 
-        // The read returns: its page predates the change, so it is dropped and the window told.
         finish(&lane, &admission, empty_page(&request));
         assert_eq!(
             snapshot(&state, &request),
-            QuerySnapshot::Stale { retained: None }
+            QuerySnapshot::Stale { retained: None },
+            "a page predating the change is dropped"
         );
         assert!(
             receiver
@@ -293,7 +288,6 @@ mod tests {
                 .is_some_and(|delivery| delivery.queries.contains(&key))
         );
 
-        // The window asks again, and the fresh read settles the page.
         assert!(ask(&handle, &request));
         let admission = admit(&lane);
         finish(&lane, &admission, empty_page(&request));

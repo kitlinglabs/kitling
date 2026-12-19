@@ -83,8 +83,6 @@ mod library_widget_tests {
             assert_eq!(row.role(), Some(Role::Group));
             assert_eq!(row.label(), Some("Application theme"));
 
-            // A field is a named group described by its helper text and error, and the
-            // error is announced as an alert.
             let field = rendered_node(window, "form-field-Name");
             assert_eq!(field.role(), Some(Role::Group));
             assert_eq!(field.label(), Some("Name"));
@@ -93,7 +91,11 @@ mod library_widget_tests {
                 Some("Shown in the Library. Name is required.")
             );
             let error = rendered_node(window, "error");
-            assert_eq!(error.role(), Some(Role::Alert));
+            assert_eq!(
+                error.role(),
+                Some(Role::Alert),
+                "the error is announced as an alert"
+            );
             assert_eq!(error.label(), Some("Name is required."));
         });
     }
@@ -140,9 +142,12 @@ mod keyboard_activation_tests {
 
         press(cx, "enter");
         press(cx, "space");
-        // A modified press is not an activation.
         press(cx, "shift-enter");
 
-        assert_eq!(*clicks.borrow(), [true, true]);
+        assert_eq!(
+            *clicks.borrow(),
+            [true, true],
+            "a modified press is not an activation"
+        );
     }
 }

@@ -8,7 +8,6 @@ fn failure(detail: &str) -> SupervisorError {
 use crate::resource_test_support::{test_list_entry, test_resource_page};
 use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
 
-/// The page answering `request` with a row per id in `ids`, out of `total_count`.
 fn listed_page(request: &ResourcePageRequest, total_count: usize, ids: &[&str]) -> ResourcePage {
     ResourcePage {
         total_count,
@@ -87,10 +86,10 @@ fn each_family_keeps_only_its_most_recently_requested_settled_key() {
     let mut details = store.keys_for_family(QueryFamily::PromptDetail);
     details.sort_by_key(|key| format!("{key:?}"));
     assert_eq!(details, [in_flight.clone(), second.clone()]);
-    // Another family is untouched.
     assert_eq!(
         store.keys_for_family(QueryFamily::PromptCollection),
-        [collection]
+        [collection],
+        "another family is untouched"
     );
     assert_eq!(store.snapshot::<Prompt>(&first), QuerySnapshot::Unrequested);
 
@@ -118,12 +117,12 @@ fn inflight_resource_pages_publish_one_prefix_to_independent_consumers() {
     let page = listed_page(&second, 4, &["c", "d"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     let snapshot = store.snapshot::<ResourcePage>(&key);
-    // Every reader of the key shares the one retained prefix.
     assert!(
         snapshot
             .data()
             .zip(store.snapshot::<ResourcePage>(&key).data())
-            .is_some_and(|(first, second)| Arc::ptr_eq(first, second))
+            .is_some_and(|(first, second)| Arc::ptr_eq(first, second)),
+        "every reader of the key shares the one retained prefix"
     );
     assert_eq!(
         snapshot
@@ -166,8 +165,11 @@ fn appended_pages_extend_the_retained_prefix_without_copying_it() {
     let before = retained_name(&store);
     let page = listed_page(&second, 2, &["b"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
-    // A continuation moves into the retained prefix; copying the prefix per page is O(N²).
-    assert_eq!(retained_name(&store), before);
+    assert_eq!(
+        retained_name(&store),
+        before,
+        "a continuation moves into the retained prefix; copying it per page is O(N²)"
+    );
 }
 
 #[test]
@@ -568,7 +570,6 @@ fn a_read_invalidated_in_flight_stays_loading_and_reruns_once_it_completes() {
         QuerySnapshot::Stale { retained: None }
     );
 
-    // The fresh attempt settles the key cleanly to `Ready`.
     let rerun = store.admit_read(key.clone());
     assert_eq!(
         store.complete_read(&rerun, Ok(CachedQueryValue::Sources(Arc::new(Vec::new())))),
@@ -592,7 +593,6 @@ fn a_request_superseded_before_it_runs_leaves_nothing_loading() {
         QuerySnapshot::Loading { retained: None }
     );
 
-    // The newer query replaces the queued one before any worker admits it.
     assert!(store.request_key(&newer));
     assert_eq!(
         store.snapshot::<PromptPage>(&first),
@@ -603,8 +603,10 @@ fn a_request_superseded_before_it_runs_leaves_nothing_loading() {
         std::slice::from_ref(&newer)
     );
 
-    // A request the scheduler dropped unrun is taken back, so whoever watches asks again.
-    assert!(store.withdraw_request(&newer));
+    assert!(
+        store.withdraw_request(&newer),
+        "a request the scheduler dropped unrun is taken back"
+    );
     assert_eq!(
         store.snapshot::<PromptPage>(&newer),
         QuerySnapshot::Stale { retained: None }

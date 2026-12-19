@@ -153,8 +153,6 @@ fn editing_keeps_the_prompt_toolbar_actions_visible(cx: &mut gpui::TestAppContex
     );
 }
 
-/// Cancel, like the Resource editor's, throws the edit away without asking: the saved text is
-/// back and nothing is unsaved. (Escape still asks first, in the window.)
 #[gpui::test]
 fn cancel_discards_the_edit_without_asking(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -191,8 +189,6 @@ fn cancel_discards_the_edit_without_asking(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Written text with no name cannot be saved, and the disabled Save says why; once named, Save
-/// enables and the reason goes. Save shows its ⌘S shortcut, as the Resource editor's does.
 #[gpui::test]
 fn a_disabled_save_explains_the_missing_name_and_shows_its_shortcut(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -299,7 +295,6 @@ fn body_focused(view: &Entity<PromptView>, cx: &mut gpui::VisualTestContext) -> 
     })
 }
 
-/// Opening Prompts shows the first prompt rather than an empty pane, without moving focus.
 #[gpui::test]
 fn opening_prompts_shows_the_first_prompt(cx: &mut gpui::TestAppContext) {
     let (_library, [alpha, _], view, cx) = open_prompts(cx);
@@ -649,8 +644,6 @@ fn a_prompt_save_answered_after_a_switch_does_not_reach_the_new_library(
     });
 }
 
-/// The delete committed across a re-open: the editor leaves the prompt, rather than offer a save
-/// over something that is gone.
 #[gpui::test]
 fn a_prompt_delete_answered_after_a_reopen_closes_the_editor(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -752,8 +745,6 @@ fn closed_prompt(
         .unwrap_or_else(|| panic!("one prompt is closed"))
 }
 
-/// The read of a chosen prompt went with the old subscription: the attach reads it again, rather
-/// than leave the pane loading with a row that does nothing when clicked.
 #[gpui::test]
 fn a_prompt_read_in_flight_at_a_reopen_still_opens(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -880,8 +871,6 @@ fn back_during_a_prompt_save_keeps_the_save(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Back to an entry naming another prompt, while this one holds edits: the edits stay open, and
-/// the history's entry names the prompt the view shows rather than the one it refused.
 #[gpui::test]
 fn back_to_another_prompt_over_a_draft_keeps_history_and_view_together(
     cx: &mut gpui::TestAppContext,
@@ -909,10 +898,6 @@ fn back_to_another_prompt_over_a_draft_keeps_history_and_view_together(
     });
 }
 
-/// Back onto a history entry naming a prompt deleted elsewhere (another window, an agent), so
-/// this view never saw it go: its read answering not found closes it, as an entry naming no
-/// prompt would, without showing it or an error for it, and the entry is rewritten to what the
-/// view shows.
 #[gpui::test]
 fn history_never_reopens_a_prompt_deleted_elsewhere(cx: &mut gpui::TestAppContext) {
     use engine::prompts::{PromptApplication as _, PromptMutation, PromptMutationOutcome};
@@ -1028,7 +1013,6 @@ const ITEM: ItemStates = ItemStates {
 
 item_state_tests!(ITEM);
 
-/// A request queue too full to take the read is busy too: retried quietly, never an error.
 #[gpui::test]
 fn a_full_prompt_queue_is_retried_quietly(cx: &mut gpui::TestAppContext) {
     let (_library, _, view, cx) = open_prompts(cx);

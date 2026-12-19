@@ -1,5 +1,4 @@
-//! A Skill entrypoint's `---` frontmatter: splitting it from the body, reading and editing
-//! single keys, and rendering and decoding YAML scalars.
+//! A Skill entrypoint's `---` frontmatter.
 //!
 //! A Skill's `name` (its slug) and `description` live in the Library's fields; the frontmatter
 //! repeats them for the harnesses. [`with_skill_identity`] rewrites those two keys from the

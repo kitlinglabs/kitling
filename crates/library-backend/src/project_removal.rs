@@ -1,10 +1,7 @@
 //! Removing a Project from the Library.
 //!
-//! Kitling's copies in the Project are removed through the verified removal, so a copy the
-//! user changed since Kitling wrote it stays as theirs. The Project, its receipts and sources,
-//! and the Resources that came only from its repository leave the Library; what this machine
-//! recorded about it (trust, manifest recording, delivery choices) is forgotten. Nothing the
-//! repository tracks is touched.
+//! Kitling's copies in the Project go through the verified removal, so a copy the user changed
+//! stays as theirs. Nothing the repository tracks is touched.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::identifiers::ResourceId;
@@ -91,7 +88,6 @@ impl SqliteLibraryBackend {
             }
         }
         let mut session = LibraryWriteSession::acquire(&self.data_root)?;
-        // Trust, reviewed files and delivery choices go with the Project in the same commit.
         let removed = session.remove_project(project_id, &target_ids)?;
         Ok(MutationOutcome::ProjectRemoved {
             project_id: project_id.to_owned(),

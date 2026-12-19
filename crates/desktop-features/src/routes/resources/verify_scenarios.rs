@@ -5,12 +5,13 @@
 //! widths. The fixture Library holds six skills, two agents, two commands and one instruction
 //! (`apps/desktop/tests/fixtures/library-source/fixture.json`).
 
+use crate::presenters::{CHOOSE_YOUR_HARNESSES, FINISH_SETUP};
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
-use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
+use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId, WidthClass};
 
 const FIXTURE_SKILLS: usize = 6;
 const FIXTURE_AGENTS: usize = 2;
@@ -108,16 +109,17 @@ fn new_sheet() -> Result<Scenario, InvalidScenarioId> {
     )
 }
 
-pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let page = |answer| ReadFault::new(OperationKind::ReadResourcePage, answer);
-    Ok(vec![
-        // Empty Library: search and creation stay available; Filter and Sort are disabled, and
-        // the empty page offers to create its own kind.
+/// Empty Library before Setup is confirmed: search and creation stay available; Filter and Sort
+/// are disabled, and the empty page offers to finish Setup, with New skill beside it.
+fn empty() -> Result<Scenario, InvalidScenarioId> {
+    Ok(
         Scenario::new(ScenarioRoute::Skills, "empty", Seed::EmptyLibrary)?
             .expect(Expectation::Present(search_box()))
             .expect(Expectation::Disabled(Query::button("Filter")))
             .expect(Expectation::Disabled(Query::button(SORT_NAME)))
-            .expect(Expectation::Present(Query::button("Create skill")))
+            .expect(Expectation::Present(Query::heading(CHOOSE_YOUR_HARNESSES)))
+            .expect(Expectation::Present(Query::id("resource-finish-setup")))
+            .expect(Expectation::Present(Query::button("New skill")))
             .expect(Expectation::Count {
                 query: Query::button("New"),
                 count: 1,
@@ -126,8 +128,115 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 query: Query::role(RoleName::Listitem),
                 count: 0,
             }),
+    )
+}
+
+/// Empty with Setup confirmed and no harness chosen: the page says its skills stay in the
+/// Library, and nothing offers to finish Setup.
+fn empty_library_only() -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(
+        ScenarioRoute::Skills,
+        "empty-library-only",
+        Seed::LibraryOnly,
+    )?
+    .expect(Expectation::Absent(Query::button(FINISH_SETUP)))
+    .expect(Expectation::Present(Query::heading("No skills yet")))
+    .expect(Expectation::Present(Query::button("New skill"))))
+}
+
+/// The Setup toasts: a harness found after a confirmed Setup is offered the Library, and a skill
+/// created before Setup is confirmed says it reaches no harness yet.
+fn setup_toasts() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::shell::setup_toasts::{DELIVER, NOT_NOW, SAVED_TO_LIBRARY, found_title};
+    Ok(vec![
+        Scenario::new(
+            ScenarioRoute::Skills,
+            "new-harness-toast",
+            Seed::ClaudeCodeFound,
+        )?
+        .expect(Expectation::Present(Query::name(found_title(&[
+            domain::harness::HarnessId::ClaudeCode,
+        ]))))
+        .expect(Expectation::Present(Query::button(DELIVER)))
+        .expect(Expectation::Present(Query::button(NOT_NOW))),
+        create_standup_summary("saved-not-delivered")?
+            .expect(Expectation::Present(Query::name(SAVED_TO_LIBRARY)))
+            .expect(Expectation::Present(Query::id(
+                "not-delivered-finish-setup",
+            ))),
+        // Alone in a compact window the details say no harness has it, and lead to Setup as the
+        // toast does (at regular width the sidebar's footer says it instead).
+        create_standup_summary("saved-not-delivered-details")?
+            .only_at(WidthClass::Compact)
+            .expect(Expectation::Present(
+                Query::id("resource-set-up-harnesses").named(FINISH_SETUP),
+            )),
+    ])
+}
+
+/// Creates the skill "Standup summary" from New, before Setup is confirmed.
+fn create_standup_summary(name: &str) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Skills, name, Seed::fixture())?
+        .act(Act::Click(Query::button("New")))
+        .act(Act::Type {
+            target: Query::role(RoleName::Textbox).named("Name"),
+            text: "Standup summary".to_owned(),
+        })
+        .act(Act::Type {
+            target: Query::role(RoleName::Textbox).named("Description"),
+            text: "Summarizes a standup.".to_owned(),
+        })
+        .act(Act::Click(Query::button("Create skill")))
+        .act(Act::WaitMs(1_000)))
+}
+
+/// The sidebar's footer, drawn only at regular width (compact collapses the sidebar): before
+/// Setup is confirmed it is Finish setup, beside the page's own on an empty Library and alone on
+/// a populated one; with no harness chosen it says Library only.
+fn footer() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        Scenario::new(
+            ScenarioRoute::Skills,
+            "footer-not-set-up",
+            Seed::EmptyLibrary,
+        )?
+        .only_at(WidthClass::Regular)
+        .expect(Expectation::Present(Query::id("primary-nav-finish-setup")))
+        .expect(Expectation::Count {
+            query: Query::button(FINISH_SETUP),
+            count: 2,
+        }),
+        Scenario::new(
+            ScenarioRoute::Skills,
+            "footer-not-set-up-populated",
+            Seed::fixture(),
+        )?
+        .only_at(WidthClass::Regular)
+        .expect(Expectation::Count {
+            query: Query::button(FINISH_SETUP),
+            count: 1,
+        }),
+        Scenario::new(
+            ScenarioRoute::Skills,
+            "footer-library-only",
+            Seed::LibraryOnly,
+        )?
+        .only_at(WidthClass::Regular)
+        .expect(Expectation::Present(Query::button("Library only")))
+        .expect(Expectation::Absent(Query::id("primary-nav-finish-setup"))),
+    ])
+}
+
+pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let page = |answer| ReadFault::new(OperationKind::ReadResourcePage, answer);
+    let mut scenarios = vec![
+        empty()?,
+        empty_library_only()?,
         // Populated fixture Library loaded through the real supervisor: Skills lists only skills.
+        // Setup is not confirmed, which only the sidebar's footer says (`footer`).
         Scenario::new(ScenarioRoute::Skills, "populated", Seed::fixture())?
+            .expect(Expectation::Absent(Query::heading(CHOOSE_YOUR_HARNESSES)))
+            .expect(Expectation::Absent(Query::id("resource-finish-setup")))
             .expect(Expectation::Present(search_box()))
             .expect(Expectation::Present(Query::button("Filter")))
             .expect(Expectation::Count {
@@ -204,5 +313,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button("Start a new Library")))
         .expect(Expectation::Present(Query::button("Show details")))
         .expect(Expectation::Absent(Query::button("Skills"))),
-    ])
+    ];
+    scenarios.extend(footer()?);
+    scenarios.extend(setup_toasts()?);
+    Ok(scenarios)
 }

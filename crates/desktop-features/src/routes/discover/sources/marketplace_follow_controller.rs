@@ -1,6 +1,4 @@
-//! Follow on a marketplace's Discover page: reads
-//! whether the marketplace shown is followed and which of its plugins are new, records them as
-//! seen, and follows or unfollows it. Nothing is installed.
+//! Follow on a marketplace's Discover page. Nothing is installed.
 
 use super::sources_controller::DiscoverFlow;
 use crate::routes::discover::discover_picks::{DiscoverPicks, MarketplaceFollow};

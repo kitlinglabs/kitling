@@ -1,12 +1,8 @@
-//! The session marker: written as Kitling starts and removed at the end of a clean shutdown, so
-//! the next launch knows the session before it didn't quit cleanly (a crash, a force quit, a
-//! power cut) and the Library can offer, once, to report it.
+//! The session marker: removed at the end of a clean shutdown, so the next launch knows the
+//! session before it didn't quit cleanly and can offer, once, to report it.
 //!
-//! Two sibling files live in Kitling's support folder, never in the Library:
-//! - `session`: holds the session id the session's logs start with (`logging::initialize`).
-//! - `session.panic`: written synchronously by the panic hook (location and thread name only,
-//!   never the panic payload) so a panic that aborts before the async log thread flushes is still
-//!   captured; removed on clean quit alongside `session`.
+//! `session.panic` is written synchronously by the panic hook, never with the panic payload, so a
+//! panic that aborts before the async log thread flushes is still captured.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -37,8 +33,7 @@ impl SessionMarker {
         self.path.with_file_name(PANIC_FILE)
     }
 
-    /// Marks `session_id` as running, and returns the session that was still marked: one that
-    /// never reached the end of its shutdown.
+    /// Returns the session that was still marked: one that never reached the end of its shutdown.
     pub(crate) fn begin(&self, session_id: &str) -> Option<UncleanExit> {
         let previous_id = fs::read_to_string(&self.path)
             .ok()
@@ -76,13 +71,9 @@ impl SessionMarker {
     }
 }
 
-/// Owns the session marker, signal listener, and logging guard for the process lifetime.
-///
-/// Once [`Self::mark_clean_quit`] is called at the start of GPUI's `on_app_quit`, dropping this
-/// guard removes the session marker unless the thread is actively panicking, then stops the signal
-/// listener and drops [`LoggingGuard`] last so shutdown logs flush completely. Even if a slow
-/// background drain hits `SHUTDOWN_TIMEOUT` and GPUI drops the quit future, the marker is still
-/// cleared instead of triggering a false crash report on the next launch.
+/// Drops [`LoggingGuard`] last so shutdown logs flush completely. Armed at the start of
+/// `on_app_quit`, so a quit future GPUI drops at `SHUTDOWN_TIMEOUT` still clears the marker
+/// instead of triggering a false crash report.
 pub(crate) struct CleanShutdownGuard {
     marker: Option<SessionMarker>,
     signals: Option<SignalGuard>,
@@ -122,12 +113,8 @@ impl Drop for CleanShutdownGuard {
     }
 }
 
-/// Synchronously records panic metadata (never the panic payload) from the panic hook.
-///
-/// Runs before the default panic hook so a panic that aborts or unwinds across FFI before the
-/// non-blocking log worker flushes still leaves structured context for the next launch. Only a
-/// session's first panic is kept: a follow-on panic (a poisoned lock, a panic while unwinding)
-/// would otherwise hide the root cause.
+/// Never records the panic payload. Only a session's first panic is kept: a follow-on panic (a
+/// poisoned lock, a panic while unwinding) would otherwise hide the root cause.
 pub(crate) fn record_panic(
     path: &Path,
     session_id: &str,
@@ -251,7 +238,6 @@ mod tests {
         assert_eq!(marker(&folder).begin("first"), None, "a first launch");
         marker(&folder).end();
         assert_eq!(marker(&folder).begin("second"), None, "after a clean quit");
-        // "second" never ends: it crashed.
         assert_eq!(
             marker(&folder).begin("third"),
             Some(UncleanExit {
@@ -269,8 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_panic_record_attaches_only_to_its_unclean_session_and_clears_on_clean_quit()
-    -> io::Result<()> {
+    fn a_clean_quit_clears_the_marker_and_the_panic_record() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let current = marker(&folder);
         assert_eq!(current.begin("s-1"), None);
@@ -282,13 +267,18 @@ mod tests {
         );
         assert!(current.panic_path().exists());
 
-        // Clean quit clears both the session marker and any caught-panic record.
         current.end();
         assert!(!current.path.exists());
         assert!(!current.panic_path().exists());
         assert_eq!(current.begin("s-2"), None);
+        Ok(())
+    }
 
-        // Unclean exit with matching panic record surfaces location and thread.
+    #[test]
+    fn an_unclean_exit_reports_its_own_panic_location_and_thread() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let current = marker(&folder);
+        assert_eq!(current.begin("s-2"), None);
         let location = Location::caller();
         record_panic(&current.panic_path(), "s-2", Some(location), "worker-1");
         let exit = current.begin("s-3");
@@ -308,9 +298,20 @@ mod tests {
             !current.panic_path().exists(),
             "panic record is cleared after reading"
         );
+        Ok(())
+    }
 
-        // A panic record from a mismatched session is ignored and removed.
-        record_panic(&current.panic_path(), "other", Some(location), "main");
+    #[test]
+    fn a_panic_record_from_another_session_is_ignored_and_removed() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let current = marker(&folder);
+        assert_eq!(current.begin("s-3"), None);
+        record_panic(
+            &current.panic_path(),
+            "other",
+            Some(Location::caller()),
+            "main",
+        );
         assert_eq!(
             current.begin("s-4"),
             Some(UncleanExit {
@@ -322,8 +323,6 @@ mod tests {
         Ok(())
     }
 
-    /// A panic that follows another in the same session (a poisoned lock, an abort while
-    /// unwinding) never hides the first, which is the root cause.
     #[test]
     fn a_follow_on_panic_keeps_the_first_record() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
@@ -350,10 +349,8 @@ mod tests {
     }
 
     #[test]
-    fn clean_shutdown_guard_removes_marker_only_when_armed_and_not_panicking() -> io::Result<()> {
+    fn a_clean_shutdown_guard_dropped_before_quit_keeps_the_marker() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-
-        // Unarmed drop (e.g. dropped before on_app_quit): marker stays.
         assert_eq!(marker(&folder).begin("unarmed"), None);
         drop(CleanShutdownGuard::new(
             Some(marker(&folder)),
@@ -361,14 +358,23 @@ mod tests {
             None,
         ));
         assert!(marker(&folder).path.exists());
+        Ok(())
+    }
 
-        // Armed normal drop (even after a shutdown timeout): marker is removed.
+    #[test]
+    fn a_clean_shutdown_guard_armed_by_quit_removes_the_marker() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        assert_eq!(marker(&folder).begin("armed"), None);
         let mut guard = CleanShutdownGuard::new(Some(marker(&folder)), LoggingGuard::inert(), None);
         guard.mark_clean_quit();
         drop(guard);
         assert!(!marker(&folder).path.exists());
+        Ok(())
+    }
 
-        // Armed drop while panicking: marker stays so the next launch reports the crash.
+    #[test]
+    fn a_clean_shutdown_guard_dropped_while_panicking_keeps_the_marker() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
         assert_eq!(marker(&folder).begin("panicking"), None);
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut guard =

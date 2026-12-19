@@ -1,13 +1,7 @@
 //! When file approvals are recorded and pruned around mutations, and the approval mutations.
 //!
-//! The user's own files are approved as they arrive: a native copy adopted from a harness folder
-//! (its executables and capability fields, since the user made them so), a Project's files when
-//! the user trusts it, what the user writes in the app (an edited entrypoint, a restored
-//! revision), what the user allows on review, and the permissions an agent asked for once the
-//! user allows them. Nothing an agent or the command line writes is approved anew here (an
-//! agent's edit only keeps the approval of values it left as they were). What the user declines is
-//! remembered the same way, so it stops waiting. Every Resource change prunes approvals and
-//! declines whose digest is no longer current.
+//! The user's own files are approved as they arrive. Nothing an agent or the command line writes
+//! is approved anew.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::{
@@ -33,9 +27,8 @@ fn entrypoint_values(resource: &domain::resource::Resource) -> Capabilities {
 }
 
 impl SqliteLibraryBackend {
-    /// Approves the files of `resource_id` that `candidate` (a native copy the user made) holds
-    /// at the same digest, executable natively for an executable. A Resource withheld by an
-    /// untrusted Project gets no approvals.
+    /// `candidate` is a native copy the user made. A Resource withheld by an untrusted Project
+    /// gets no approvals.
     pub(super) fn approve_native_files(
         &self,
         resource_id: &ResourceId,
@@ -134,16 +127,11 @@ impl SqliteLibraryBackend {
         .flatten()
     }
 
-    /// Records the approvals a committed mutation implies and prunes superseded ones, for the
-    /// Resources its outcome names (`effects.approvals`), as the mutation's
-    /// [`SettledApprovals`] says. A failure is logged, not returned: a missing approval only
-    /// withholds (fails closed), and a stale one names a digest that no longer exists.
+    /// A failure is logged, not returned: a missing approval only withholds (fails closed), and a
+    /// stale one names a digest that no longer exists.
     ///
     /// Nothing an edit or restore writes is approved anew, even in the app, because the app also
-    /// saves agent proposals and restores revisions an agent may have written. An app edit that
-    /// leaves already approved permission values as they were carries their approval to the new
-    /// entrypoint (`approved_before`); a restore keeps the approvals its files already had.
-    /// Everything else waits for the approval review on the Resource page.
+    /// saves agent proposals and restores revisions an agent may have written.
     pub(super) fn settle_file_approvals(
         &self,
         mutation: &LibraryMutation,
@@ -205,8 +193,7 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Remembers the user's Don't allow for files of one Resource at their current digests,
-    /// taking back any approval of the same files.
+    /// Takes back any approval of the same files.
     pub(super) fn decline_files(
         &self,
         resource_id: &ResourceId,

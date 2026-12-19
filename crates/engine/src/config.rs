@@ -71,7 +71,6 @@ impl Default for CoordinatorConfig {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ConfigError {
-    /// At least one job must be admitted.
     #[error("max admitted jobs must be non-zero")]
     ZeroMaxAdmittedJobs,
 }

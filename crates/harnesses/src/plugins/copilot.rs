@@ -23,8 +23,10 @@ use std::path::PathBuf;
 /// `installed-plugins/_direct/`; an id part starts with a letter or digit).
 const DIRECT: &str = "direct";
 
-// The reader signature is shared with readers whose format can be unreadable.
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the reader signature is shared with readers whose format can be unreadable"
+)]
 pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<PluginRecords> {
     let config = plugins
         .spec

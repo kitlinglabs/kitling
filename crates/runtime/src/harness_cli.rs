@@ -33,7 +33,6 @@ pub enum HarnessCommandError {
     /// The id or name is not plain (`name@marketplace`, `plugin:skill`).
     #[error("{0:?} is not a name Kitling passes to a harness")]
     NotPlain(String),
-    /// The harness's command was not found.
     #[error("the {0} command was not found")]
     NotFound(&'static str),
     /// The command ran and failed; its first line of output, sanitised.

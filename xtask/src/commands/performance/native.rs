@@ -1,5 +1,3 @@
-//! The native-startup scenario: an xctrace Time Profiler recording of an explicit app target.
-
 use std::{
     ffi::OsString,
     fs,

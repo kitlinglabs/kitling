@@ -1,9 +1,8 @@
-//! What waits for the user's yes in one Library, kept current so each request can show where it
-//! belongs. There is no page of them: a Resource's own requests (permissions left waiting, tools
-//! an agent's change asked for) show on its row ("Wants more tools") and as a banner in its
-//! details; a proposed source shows in Settings › Sources and a command-line trust request in
-//! Settings › Agents. Those two are not about a Resource, so each also raises one notification
-//! when it first arrives.
+//! What waits for the user's yes in one Library, kept current so each request shows where it
+//! belongs.
+//!
+//! A proposed source and a command-line trust request are not about a Resource, so each also
+//! raises one notification when it first arrives.
 
 use desktop_app::supervisor::{
     ApplicationSupervisor, SupervisorRequestError, approval_links::ApprovalPlace,

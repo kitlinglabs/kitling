@@ -647,17 +647,17 @@ mod tests {
             baseline: None,
             without_skill: Some(arm(&[("b", 1, 3)])),
         }]));
-        // Tasks only: 5 of 6 trials, 83.
-        assert_eq!(
-            summary.scored,
-            Some(Scored {
-                score: 83,
-                from: ScoreFrom::TaskOnly
-            })
-        );
+        let tasks_only_5_of_6_trials = Scored {
+            score: 83,
+            from: ScoreFrom::TaskOnly,
+        };
+        assert_eq!(summary.scored, Some(tasks_only_5_of_6_trials));
         assert_eq!(summary.rating(), Some(Rating::Band(ScoreBand::Good)));
-        // Uplift compares only the cases both arms ran: b, 2 of 3 (67%) against 1 of 3 (33%).
-        assert_eq!(summary.uplift, Some(Uplift::Ratio { hundredths: 203 }));
+        assert_eq!(
+            summary.uplift,
+            Some(Uplift::Ratio { hundredths: 203 }),
+            "uplift compares only the cases both arms ran: b, 67% against 33%"
+        );
         assert_eq!(summary.comparison, Comparison::NoBaseline);
         assert_eq!(summary.status(), SummaryStatus::FirstRun);
         assert_eq!(summary.cases[0].change, CaseChange::NoBaseline);
@@ -670,12 +670,10 @@ mod tests {
         );
     }
 
-    /// Quality is advice: it never moves the score, which is Triggers and Task, half each.
     #[test]
     fn the_score_is_triggers_and_task_half_each_and_quality_stays_out() {
         let run = || HarnessRun {
             key: key('a'),
-            // Triggers 27 of 30, Task 8 of 9: 89.
             current: arm(&[
                 ("load-a", 9, 10),
                 ("load-b", 9, 10),
@@ -711,7 +709,6 @@ mod tests {
         );
     }
 
-    /// One trial per case can't carry a score; a second trial on any case can.
     #[test]
     fn a_result_of_one_trial_per_case_is_a_quick_check_with_no_score() {
         let quick = summarize(&input(vec![HarnessRun {
@@ -769,8 +766,11 @@ mod tests {
             regressed.comparison,
             Comparison::Compared(ChangeVerdict::Worse)
         );
-        // 8 of 56 trials now (14), all 56 before (100).
-        assert_eq!(regressed.status(), SummaryStatus::Down { points: 86 });
+        assert_eq!(
+            regressed.status(),
+            SummaryStatus::Down { points: 86 },
+            "8 of 56 trials now (14), all 56 before (100)"
+        );
         assert_eq!(regressed.change_counts().worse, 6);
         let task = regressed.measure(Measure::Task).copied();
         assert_eq!(
@@ -832,8 +832,6 @@ mod tests {
         assert_eq!(summary.status(), SummaryStatus::NotRunYet);
     }
 
-    /// Whether the skill loaded is shown beside a task, never deciding it; a judge that
-    /// couldn't decide counts as not passed and is counted apart.
     #[test]
     fn a_case_reads_loaded_in_k_of_n_and_counts_the_judge_undecided() {
         use domain::eval_result::GraderFailure;

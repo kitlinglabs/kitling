@@ -1,5 +1,3 @@
-//! What a trial produced, and the portable, counts-only record of a run
-
 use std::collections::BTreeMap;
 use std::fmt;
 

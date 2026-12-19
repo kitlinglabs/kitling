@@ -1,9 +1,5 @@
-//! Machine-local Project trust: which Projects the user trusts on this machine and the scripts
-//! reviewed when trusting each one.
-//!
-//! These rows are outside the authority value, so they never reach a portable export or a sync
-//! payload. Removing a Project removes its trust and reviewed files through foreign keys. The
-//! engine decides what they withhold (`engine::project_trust`).
+//! Machine-local Project trust, outside the authority value. The engine decides what it
+//! withholds (`engine::project_trust`).
 
 use super::SqliteResultExt as _;
 use super::{LibraryError, LibraryStore};
@@ -121,9 +117,7 @@ impl LibraryStore {
         Ok(resources)
     }
 
-    /// The script files of `resource`'s canonical bundle, by the harness trust flags: executable,
-    /// a script extension, or a shebang. Files `reviewed` already covers are skipped unopened,
-    /// and only files that are scripts by neither mode nor name are opened, for their first two
+    /// Only files that are scripts by neither mode nor name are opened, for their first two
     /// bytes. `None` when such a file cannot be read.
     pub(crate) fn resource_scripts(
         &self,
@@ -258,12 +252,9 @@ impl LibraryStore {
         Ok(reviews)
     }
 
-    /// Records that the user trusts `project_id`, replacing any earlier record with every file
-    /// of the reviewed Resources.
-    ///
     /// The grant binds to what was reviewed: inside the write transaction, the Project's
-    /// Resources and bundle digests must equal `resources`, every one must be readable, and its
-    /// scripts must equal `scripts`. Anything else is a conflict and records nothing.
+    /// Resources, digests and scripts must equal what the user saw. Anything else is a conflict
+    /// and records nothing.
     pub fn trust_project(
         &mut self,
         rules: &dyn DeliveryRules,

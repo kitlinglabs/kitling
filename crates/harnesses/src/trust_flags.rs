@@ -1116,45 +1116,85 @@ mod tests {
 
     #[test]
     fn documented_lines_stay_quiet() {
-        for text in [
-            // Command substitution that only captures output.
-            "PR_NODE_ID=$(curl -s \\",
-            "node_modules/.bin/eslint $(git ls-files)",
-            // A fetch piped into an interpreter that reads its program from an argument.
-            "curl -s https://api.x.test/users | python -m json.tool",
-            "curl -s https://api.x.test/u | python3 -c \"import sys,json; print(json.load(sys.stdin))\"",
-            "wget -qO- https://api.x.test/u | node -e \"process.stdin.pipe(process.stdout)\"",
-            // Decoding to read, not to run.
-            "curl -s \"https://api.x.test/c\" | jq .content | base64 -d",
-            "with `write_file` or the terminal (`base64 -d`).",
-            // `eval` in prose about code.
-            "Inspect every `document.write`, `innerHTML`, `eval`, `setTimeout(string)`,",
-            "every `execute(`, `os.system(`, `eval(`,",
-            "We eval the model nightly.",
-            // Emoji with their presentation selector or joiner.
-            "### \u{26A0}\u{FE0F} Warnings",
-            "## \u{1F6E0}\u{FE0F} Analysis Summary",
-            "\u{1F469}\u{200D}\u{1F4BB} Developer notes",
-            "Step 1\u{FE0F}\u{20E3} first",
-            // Placeholders shaped like keys.
-            "OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-            "export ANTHROPIC_API_KEY=sk-ant-your-api-key-goes-here-replace-me",
-            "aws_access_key_id = AKIAIOSFODNN7EXAMPLE",
-            "GITHUB_TOKEN=ghp_************************************",
-            "token: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            // Key prefixes inside ordinary words and paths.
-            "shelf_life_of_products_in_the_warehouse_today_and_tomorrow",
-            "https://x.test/desk-setup/guides/installation-and-configuration-for-teams.html",
-            // Package runners and installs by name.
-            "npx create-next-app@latest my-app",
-            "npx -y @modelcontextprotocol/server-filesystem ~/notes",
-            "pip install requests",
-            // Ordinary link reference definitions.
-            "[docs]: https://x.test/docs",
-            "[top]: #top",
-        ] {
-            let flags = flags_of("notes.md", &format!("# Notes\n{text}\n"), false);
-            assert!(flags.is_empty(), "{text:?} raised {:?}", kinds(&flags));
+        let groups: [(&str, &[&str]); 9] = [
+            (
+                "command substitution that only captures output",
+                &[
+                    "PR_NODE_ID=$(curl -s \\",
+                    "node_modules/.bin/eslint $(git ls-files)",
+                ],
+            ),
+            (
+                "a fetch piped into an interpreter that reads its program from an argument",
+                &[
+                    "curl -s https://api.x.test/users | python -m json.tool",
+                    "curl -s https://api.x.test/u | python3 -c \"import sys,json; print(json.load(sys.stdin))\"",
+                    "wget -qO- https://api.x.test/u | node -e \"process.stdin.pipe(process.stdout)\"",
+                ],
+            ),
+            (
+                "decoding to read, not to run",
+                &[
+                    "curl -s \"https://api.x.test/c\" | jq .content | base64 -d",
+                    "with `write_file` or the terminal (`base64 -d`).",
+                ],
+            ),
+            (
+                "`eval` in prose about code",
+                &[
+                    "Inspect every `document.write`, `innerHTML`, `eval`, `setTimeout(string)`,",
+                    "every `execute(`, `os.system(`, `eval(`,",
+                    "We eval the model nightly.",
+                ],
+            ),
+            (
+                "emoji with their presentation selector or joiner",
+                &[
+                    "### \u{26A0}\u{FE0F} Warnings",
+                    "## \u{1F6E0}\u{FE0F} Analysis Summary",
+                    "\u{1F469}\u{200D}\u{1F4BB} Developer notes",
+                    "Step 1\u{FE0F}\u{20E3} first",
+                ],
+            ),
+            (
+                "placeholders shaped like keys",
+                &[
+                    "OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    "export ANTHROPIC_API_KEY=sk-ant-your-api-key-goes-here-replace-me",
+                    "aws_access_key_id = AKIAIOSFODNN7EXAMPLE",
+                    "GITHUB_TOKEN=ghp_************************************",
+                    "token: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                ],
+            ),
+            (
+                "key prefixes inside ordinary words and paths",
+                &[
+                    "shelf_life_of_products_in_the_warehouse_today_and_tomorrow",
+                    "https://x.test/desk-setup/guides/installation-and-configuration-for-teams.html",
+                ],
+            ),
+            (
+                "package runners and installs by name",
+                &[
+                    "npx create-next-app@latest my-app",
+                    "npx -y @modelcontextprotocol/server-filesystem ~/notes",
+                    "pip install requests",
+                ],
+            ),
+            (
+                "ordinary link reference definitions",
+                &["[docs]: https://x.test/docs", "[top]: #top"],
+            ),
+        ];
+        for (why_quiet, lines) in groups {
+            for text in lines {
+                let flags = flags_of("notes.md", &format!("# Notes\n{text}\n"), false);
+                assert!(
+                    flags.is_empty(),
+                    "{why_quiet}: {text:?} raised {:?}",
+                    kinds(&flags)
+                );
+            }
         }
     }
 

@@ -44,13 +44,9 @@ pub(super) struct InstallMetadata {
 }
 
 impl SqliteLibraryBackend {
-    /// The Target an install works against: the one recorded with the Library's receipts, with
-    /// the install folders the Harness environment gives it now, or the observed one when none
-    /// is recorded.
-    ///
     /// A recorded Target keeps its identity and root, but its install folders follow the
-    /// environment, so a renamed Kitling plugin is delivered
-    /// to its new folder rather than refused as a changed Target.
+    /// environment, so a renamed Kitling plugin is delivered to its new folder rather than
+    /// refused as a changed Target.
     pub(super) fn resolve_current_install_target(
         &self,
         target_id: &str,
@@ -704,12 +700,8 @@ impl SqliteLibraryBackend {
     }
 
     /// Refuses an install that would add a copy at a Target an enabled harness plugin already
-    /// provides, or whose plugins Kitling has not checked yet (sources plan, Phase 8), with a
-    /// typed reason the command line and agents show. Updating a copy already there (Kitling's
-    /// own, with a receipt at the Target whose copy is not missing, or an adopted native source
-    /// at that Target's location) is not a second copy, so it is not refused. Reads only the
-    /// plugin inventory as last observed, never a plugin record. `targets` are the Targets the
-    /// caller already discovered this step, if any.
+    /// provides, or whose plugins Kitling has not checked yet. Updating a copy already there is
+    /// not a second copy. Reads only the plugin inventory as last observed, never a record.
     pub(super) fn refuse_plugin_target(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -787,10 +779,7 @@ impl SqliteLibraryBackend {
         )))
     }
 
-    /// Whether installing at `target` would update a copy already there rather than add a
-    /// second one: Kitling's own, whose receipt is at the Target and whose copy is not missing,
-    /// or an adopted native source of the person's own at the Target's own location. The
-    /// team's files in a repository are never a copy Kitling updates.
+    /// The team's files in a repository are never a copy Kitling updates.
     fn copy_already_at_target(
         &self,
         resource: &domain::resource::Resource,

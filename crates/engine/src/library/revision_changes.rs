@@ -1,8 +1,7 @@
 //! What one version of a Resource changed from another, file by file.
 //!
-//! Version history (L5 in `design/library-control/wireframes.html`) lists the files added,
-//! removed, or changed, their line counts, whether a file became executable, and a bounded
-//! unified diff of each text file.
+//! Version history lists the files added, removed, or changed, their line counts, whether a file
+//! became executable, and a bounded unified diff of each text file.
 //!
 //! Pure: storage reads the pinned bytes of both sides (a Revision and the one before it, or a
 //! waiting update's baseline and the current head) and calls [`compare_files`]. Line diffs come

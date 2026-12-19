@@ -1,16 +1,8 @@
 //! Git sources and update checks for the app's windows.
 //!
-//! They run off the foreground on the registered runtime: the app's one `git`, adding a git source, reading and checking sources,
-//! reading an update or a moved folder for review, applying updates (Update automatically,
-//! Update, Use update), recording skips and notifications, the daily check, and collecting the
-//! git cache. Nothing here runs when a Library opens; `git` is looked
-//! for only by a fetch.
-//!
-//! **The app's `git`** ([`GitService`]) is shared by every window and the command-line host, so
-//! at most one fetch runs at a time. Its cache is machine-wide (`<support>/cache/git`), except
-//! when the app is started with `--data-dir`: a scratch build keeps its cache under that folder
-//! and never touches the real one. Views tested apart from the app have none, so no test starts
-//! `git`.
+//! Nothing here runs when a Library opens; `git` is looked for only by a fetch. The app's one
+//! [`GitService`] is shared with the command-line host, so at most one fetch runs at a time. A
+//! `--data-dir` build keeps its git cache under that folder, never the machine-wide one.
 
 use super::{SupervisorHandle, SupervisorRequestError};
 use crate::catalog::CatalogService;
@@ -83,15 +75,12 @@ impl SourceAccess {
     }
 }
 
-/// How long after a Library opens the first daily update check may run: never at open.
 pub(crate) const FIRST_CHECK_DELAY: Duration = Duration::from_mins(5);
 const CHECK_TICK: Duration = Duration::from_hours(1);
 const CATALOG_REFRESH_INTERVAL: Duration = Duration::from_hours(24);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
-/// When the daily pass refreshes the Kitling picks: at most once per
-/// [`CATALOG_REFRESH_INTERVAL`] after one completed. A refresh that did not complete (offline)
-/// is tried again at the next pass rather than a day later.
+/// A refresh that did not complete (offline) is tried again at the next pass, not a day later.
 #[derive(Default)]
 struct CatalogRefresh {
     completed_at: Option<std::time::Instant>,
@@ -264,8 +253,8 @@ fn daily_pass(
                 tracing::warn!(error = %failure.detail, "the daily update check failed");
             }
         }
-        // Followed marketplaces: sources the
-        // user chose, so their catalogs are read with the user's credentials.
+        // Followed marketplaces are the user's choice, so they are read with the user's
+        // credentials.
         if let Some(git) = &access.git {
             match runtime::marketplace_follows::check_followed(runtime, git, now, caller) {
                 Ok(offers) => new_plugins = offers,
@@ -273,8 +262,6 @@ fn daily_pass(
                     tracing::warn!(error = %failure.detail, "the followed marketplaces check failed");
                 }
             }
-            // Git plugins whose harness records no commit Kitling can read them at come in from
-            // their marketplaces (with bringing in plugins and Harness checks on).
             if let Err(failure) = runtime::sources::harness_plugins::adopt_awaiting_plugins(
                 runtime,
                 git,
@@ -299,12 +286,8 @@ fn daily_pass(
     }
 }
 
-/// The daily update check of one registered Library.
-///
-/// It waits [`FIRST_CHECK_DELAY`] (so opening a Library never starts `git`), then every
-/// [`CHECK_TICK`] runs [`daily_pass`] and wakes the windows that list sources. Missed checks
-/// merge into the next pass. Tearing the Library down cancels a pass in flight and ends the
-/// task.
+/// Waits [`FIRST_CHECK_DELAY`] first, so opening a Library never starts `git`. Missed checks
+/// merge into the next pass.
 pub(super) fn spawn_update_checks(
     cx: &App,
     state: std::rc::Weak<std::cell::RefCell<super::registry::LibraryRegistry>>,
@@ -318,7 +301,6 @@ pub(super) fn spawn_update_checks(
         let mut delay = FIRST_CHECK_DELAY;
         let mut catalog = CatalogRefresh::default();
         loop {
-            // The wait never outlives the Library's teardown.
             let timer = cx.background_executor().timer(delay);
             if runtime::scheduling::delay_unless_shutdown(&shutdown, timer).await
                 == runtime::scheduling::Delay::Shutdown
@@ -341,8 +323,7 @@ pub(super) fn spawn_update_checks(
                     SourceAccess::of_app(Some(data_root.clone()), cx),
                 )
             });
-            // Sources are checked whatever Update automatically says; it decides whether an
-            // update found applies or waits for Update.
+            // Checked whatever Update automatically says; it only decides whether updates apply.
             let checks = !paused;
             let started = std::time::Instant::now();
             let refresh_catalog = checks && catalog.begin(started);
@@ -362,8 +343,7 @@ pub(super) fn spawn_update_checks(
             let findings = match futures::future::select(pass, stopped).await {
                 futures::future::Either::Left((pass, _)) => pass,
                 futures::future::Either::Right((_, pass)) => {
-                    // Teardown: stop the fetch in flight and give its watchdog a moment to kill
-                    // the `git` process group.
+                    // Give the fetch's watchdog a moment to kill the `git` process group.
                     cancel.store(true, Ordering::Relaxed);
                     let timer = cx.background_executor().timer(SHUTDOWN_WAIT);
                     let _ = futures::future::select(pass, timer).await;
@@ -491,9 +471,8 @@ impl FetchControls {
 }
 
 impl SupervisorHandle {
-    /// Fetches `source` under `controls` and reads what installing it into `project_id` (user
-    /// scope when `None`) would do. With `skill` (`owner/repo@skill`), `source` is first
-    /// narrowed to that skill's folder (`runtime::sources::skill_source`).
+    /// `project_id: None` is user scope. With `skill` (`owner/repo@skill`), `source` is first
+    /// narrowed to that skill's folder.
     #[expect(
         clippy::too_many_arguments,
         reason = "the Library, its git, the source with its skill, the scope, and the fetch's controls"
@@ -561,9 +540,7 @@ impl SupervisorHandle {
         })
     }
 
-    /// Reads every source with its members and last update check into the Library's query
-    /// store, unless it holds them current or a read runs. Every window hears of the answer
-    /// through [`LibraryQueryKey::Sources`], and again whenever the sources change.
+    /// Every window hears of the answer through [`LibraryQueryKey::Sources`].
     pub fn request_sources(&self, library: &LibraryId, cx: &App) {
         self.request_store_read(
             library,
@@ -590,9 +567,7 @@ impl SupervisorHandle {
         );
     }
 
-    /// Reads what Kitling did with the plugins the harnesses load, from the last observation,
-    /// and what each plugin it brought in left out, from the harnesses' installed copies, as
-    /// [`Self::request_sources`] reads the sources ([`LibraryQueryKey::HarnessPlugins`]).
+    /// Answers through [`LibraryQueryKey::HarnessPlugins`].
     pub fn request_harness_plugins(&self, library: &LibraryId, cx: &App) {
         self.request_store_read(
             library,
@@ -613,9 +588,7 @@ impl SupervisorHandle {
         );
     }
 
-    /// [`Self::request_harness_plugins`], whatever the store holds: what the harnesses load and
-    /// the settings that bring their plugins in change without a commit, so opening Settings
-    /// reads them again.
+    /// Ignores the store: what the harnesses load changes without a commit.
     pub fn read_harness_plugins_again(&self, library: &LibraryId, cx: &App) {
         if let Some(registration) = self.state.borrow_mut().libraries.get_mut(library) {
             registration
@@ -733,7 +706,7 @@ impl SupervisorHandle {
             }
             let outcomes = apply_updates(&runtime, &access, caller);
             let applied = applied_updates(&runtime, &outcomes);
-            // Applied updates are published even when the statuses can't be read again.
+            // Published even when the statuses can't be read again.
             let statuses = runtime::sources::source_statuses(&runtime)
                 .map_err(SupervisorRequestError::Command);
             Ok((statuses, applied))
@@ -881,9 +854,7 @@ impl SupervisorHandle {
         })
     }
 
-    /// Add on a source's new skills: installs the new members at `paths` into `source_id`, taking
-    /// the update that brought them first, submitted as the app
-    /// (`runtime::sources::new_members::add_new_members`). Skip is
+    /// Takes the update that brought the new members first. Skip is
     /// [`Self::record_update_check`] with `UpdateCheckWrite::SkipNewMembers`.
     pub fn add_new_members(
         &self,

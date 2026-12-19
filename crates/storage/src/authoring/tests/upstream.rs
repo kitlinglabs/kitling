@@ -1,6 +1,4 @@
-//! Upstream installs and resolves through the authoring journal: a crash at every checkpoint
-//! recovers to all of the transaction or none of it, and a Resource with a native source never
-//! joins a source.
+//! Upstream installs and resolves through the authoring journal.
 
 use super::super::bundle_transaction::{CRASH_AFTER, is_simulated_crash};
 use super::super::folder_import::ImportedFolder;
@@ -103,7 +101,6 @@ fn capsule_dirs(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> 
 
 fn check_an_install_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
-    // A first Resource so the Library exists before the install.
     author(&["resource-0", "tx-0"]).create_resource(root.path(), skill_input("Own", "# Own\n"))?;
     let input = install_input(vec![
         file(
@@ -170,8 +167,6 @@ fn check_an_install_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn s
     Ok(())
 }
 
-/// A resolve interrupted at each checkpoint recovers to the old bytes, baseline, and pin, or to
-/// the new ones; never a mix.
 fn check_a_resolve_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let old = vec![file("SKILL.md", "---\nname: notes\n---\n# Old\n", false)];
@@ -299,8 +294,6 @@ interrupted_after! {
     ; not interrupted: FinalizingCommitted
 }
 
-/// A Resource with a native source cannot join an upstream source (detach first), and an
-/// upstream member never takes a native copy by name.
 #[test]
 fn a_native_resource_cannot_join_a_source_and_a_member_takes_no_native_copy()
 -> Result<(), Box<dyn std::error::Error>> {

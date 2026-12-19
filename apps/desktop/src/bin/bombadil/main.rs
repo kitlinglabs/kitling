@@ -1,9 +1,5 @@
 //! `kitling-bombadil`: Bombadil JSONL v0 external driver and interactive sandboxed agent session
-//! CLI for Kitling.
-//!
-//! Runs completely outside production startup (`apps/desktop/src/main.rs`) and outside
-//! `gpui-verify`'s scenario registry, always inside an ephemeral fail-closed sandbox
-//! ([`sandbox`]).
+//! CLI for Kitling, always inside an ephemeral fail-closed [`sandbox`].
 
 mod app;
 mod interactive;

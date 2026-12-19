@@ -1,18 +1,14 @@
-//! Coordinates asynchronous background drains during application quit.
+//! Coordinates asynchronous background drains during application quit, so logs stay open until
+//! every drain finishes without subsystems knowing about each other.
 //!
 //! GPUI runs every `on_app_quit` callback synchronously first, then polls all returned futures
-//! concurrently inside `block_with_timeout`. Subsystems that drain background work on quit
-//! claim a [`ShutdownToken`] synchronously via [`track`] and hold it inside their quit future.
-//! The composition root calls [`prepare_wait`] synchronously and awaits [`ShutdownWait::wait`]
-//! before flushing logs and clearing the session marker, so logs stay open until every
-//! background drain finishes without subsystems knowing about each other.
+//! concurrently inside `block_with_timeout`.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, Global};
 
-/// Process-wide barrier that settles once every subsystem's quit drain drops its [`ShutdownToken`].
 pub struct ShutdownDrain {
     master: Arc<Mutex<Option<Sender<()>>>>,
     done: Receiver<()>,
@@ -20,19 +16,17 @@ pub struct ShutdownDrain {
 
 impl Global for ShutdownDrain {}
 
-/// Held by a subsystem's `on_app_quit` future until its background drain finishes.
 pub struct ShutdownToken {
     _sender: Sender<()>,
 }
 
-/// Awaited by the composition root's `on_app_quit` future before flushing logs.
 pub struct ShutdownWait {
     master: Arc<Mutex<Option<Sender<()>>>>,
     done: Receiver<()>,
 }
 
 impl ShutdownDrain {
-    /// Installs the shutdown barrier for the process. Later calls change nothing.
+    /// Later calls change nothing.
     pub fn install(cx: &mut App) {
         if cx.has_global::<Self>() {
             return;
@@ -45,9 +39,7 @@ impl ShutdownDrain {
     }
 }
 
-/// Claims a drain token during the synchronous phase of `on_app_quit`.
-///
-/// Returns `None` when [`ShutdownDrain`] is not installed (for example in isolated unit tests).
+/// Call during the synchronous phase of `on_app_quit`.
 #[must_use]
 pub fn track(cx: &App) -> Option<ShutdownToken> {
     let drain = cx.try_global::<ShutdownDrain>()?;
@@ -60,13 +52,8 @@ pub fn track(cx: &App) -> Option<ShutdownToken> {
     Some(ShutdownToken { _sender: sender })
 }
 
-/// Prepares a handle that waits for every tracked drain to finish.
-///
-/// Call this synchronously inside the composition root's `on_app_quit` callback and await
-/// [`ShutdownWait::wait`] inside the returned future. Deferring master-sender release until
-/// [`ShutdownWait::wait`] is polled makes the barrier independent of `on_app_quit` registration
-/// order: every synchronous `on_app_quit` callback has already claimed its token before any quit
-/// future is polled.
+/// The master sender is released only when [`ShutdownWait::wait`] is polled, so the barrier is
+/// independent of `on_app_quit` registration order.
 #[must_use]
 pub fn prepare_wait(cx: &App) -> Option<ShutdownWait> {
     let drain = cx.try_global::<ShutdownDrain>()?;
@@ -77,7 +64,6 @@ pub fn prepare_wait(cx: &App) -> Option<ShutdownWait> {
 }
 
 impl ShutdownWait {
-    /// Releases the barrier's master sender and waits until all tracked [`ShutdownToken`]s drop.
     pub async fn wait(self) {
         self.master
             .lock()
@@ -103,8 +89,8 @@ mod tests {
 
         let wait_future = cx.update(|cx| {
             ShutdownDrain::install(cx);
-            // Composition root prepares its wait BEFORE subsystems claim tokens.
-            let wait = prepare_wait(cx).unwrap_or_else(|| panic!("missing shutdown wait"));
+            let wait_prepared_before_tokens =
+                prepare_wait(cx).unwrap_or_else(|| panic!("missing shutdown wait"));
             let first = track(cx).unwrap_or_else(|| panic!("missing first token"));
             let second = track(cx).unwrap_or_else(|| panic!("missing second token"));
 
@@ -120,7 +106,7 @@ mod tests {
             .detach();
 
             cx.background_spawn(async move {
-                wait.wait().await;
+                wait_prepared_before_tokens.wait().await;
             })
         });
 

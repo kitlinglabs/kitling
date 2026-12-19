@@ -40,6 +40,13 @@ impl Scratch {
         let (handle, subscription) = register_with(cx, library.path(), |handle| {
             handle.use_scratch_home_for_test(home.path());
         });
+        cx.update(|app| {
+            assert!(handle.configure_harnesses(
+                app,
+                true,
+                [domain::harness::HarnessId::ClaudeCode]
+            ));
+        });
         settle(cx);
         Self {
             _library: library,
@@ -51,8 +58,7 @@ impl Scratch {
 
     fn create_skill(&self, cx: &TestAppContext, name: &str) {
         let host = self.handle.command_line_host_for_test();
-        // The CLI host blocks its caller until the app's lanes answer, so the request is made
-        // from its own thread while this one runs the lanes.
+        // The CLI host blocks its caller until this thread runs the lanes.
         let (answered, response) = async_channel::bounded(1);
         let name = name.to_owned();
         std::thread::spawn(move || {

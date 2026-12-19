@@ -72,7 +72,7 @@ pub enum SettledApprovals {
 
 impl MutationOutcome {
     #[must_use]
-    #[allow(clippy::too_many_lines)] // One arm per outcome, by design.
+    #[expect(clippy::too_many_lines, reason = "one arm per outcome, by design")]
     pub fn effects(&self) -> MutationEffects {
         let one = |resource_id: &ResourceId| vec![resource_id.clone()];
         match self {
@@ -211,6 +211,7 @@ impl MutationOutcome {
             },
             Self::ResourcesKept { .. }
             | Self::ResourcesUnkept { .. }
+            | Self::OffCopiesTrashed { .. }
             | Self::PackageExported { .. }
             | Self::Completed => MutationEffects::default(),
         }
@@ -255,6 +256,7 @@ impl LibraryMutation {
             | Self::UnkeepResources { .. }
             | Self::TurnOff { .. }
             | Self::TurnOn { .. }
+            | Self::TrashOffCopies { .. }
             | Self::ImportFolder { .. }
             | Self::ReplaceWithFolder { .. }
             | Self::ApproveFiles { .. }
@@ -307,6 +309,7 @@ impl LibraryMutation {
             | Self::UnkeepResources { .. }
             | Self::TurnOff { .. }
             | Self::TurnOn { .. }
+            | Self::TrashOffCopies { .. }
             | Self::ImportFolder { .. }
             | Self::ReplaceWithFolder { .. }
             | Self::ApproveFiles { .. }

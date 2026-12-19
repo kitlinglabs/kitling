@@ -1,6 +1,4 @@
-//! A Harness copy joined to a Library Resource by name whose content differs:
-//! it stays the user's copy, compared with the Library
-//! version it joined, and Kitling lists the Target as theirs instead of delivering there.
+//! A Harness copy joined to a Library Resource by name whose content differs.
 
 use super::*;
 use domain::resource::{Resource, SourceStatus};
@@ -132,9 +130,6 @@ impl CopyFixture {
     }
 }
 
-/// The joined copy stays the user's: in sync, with the Library version it joined as its baseline,
-/// never adopted into the Library, never overwritten, and its Target listed as their own copy,
-/// across rescans and automatic delivery.
 #[test]
 fn a_same_name_copy_with_other_content_stays_and_is_listed_as_an_own_copy()
 -> Result<(), Box<dyn Error>> {
@@ -200,8 +195,6 @@ impl CopyFixture {
     }
 }
 
-/// The Library's skill and the user's `~/.agents` copy of it that sets Codex's own invocation
-/// policy (`agents/openai.yaml`) and is otherwise the same.
 const CODEX_COPY: &str = ".agents/skills/code-review";
 const CODEX_POLICY: &str = "policy:\n  allow_implicit_invocation: true\n";
 
@@ -232,9 +225,6 @@ fn a_copy_differing_only_by_invocation_keys_is_updated_after_an_edit() -> Result
     Ok(())
 }
 
-/// A copy with the user's own body edits is not listed in residual `taken_copies` (automatic
-/// reconciliation backs it up and syncs it via `TakeOverCopies`, never clobbering it via plain
-/// `Install` without saving a copy first).
 #[cfg(unix)]
 #[test]
 fn a_copy_with_body_edits_is_saved_and_synced_rather_than_asking() -> Result<(), Box<dyn Error>> {
@@ -242,8 +232,6 @@ fn a_copy_with_body_edits_is_saved_and_synced_rather_than_asking() -> Result<(),
     fixture.scan_and_adopt()?;
     fixture.deliver_automatically()?;
     fixture.edit_library(EDITED_SKILL)?;
-    // Plain Install refuses `SourceChanged` without backup; residual `taken_copies` is empty
-    // because automatic reconciliation backs up and syncs via `TakeOverCopies`.
     fixture.deliver_automatically()?;
     assert_eq!(
         fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
@@ -283,9 +271,6 @@ fn a_copy_with_body_edits_is_saved_and_synced_rather_than_asking() -> Result<(),
     Ok(())
 }
 
-/// A copy that joined by name with other content and is edited again later is never adopted as
-/// the head; instead observation saves the edit as a saved copy and writes Kitling's version
-/// over it, deduplicating across repeated passes.
 #[test]
 fn a_joined_copy_edited_again_is_saved_and_synced() -> Result<(), Box<dyn Error>> {
     let fixture = CopyFixture::new(CODEX_COPY, USER_SKILL)?;
@@ -445,7 +430,6 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
         fixture.detail()?.taken_copies,
         [] as [engine::read_models::TakenCopy; 0]
     );
-    // An excluded target is never overwritten.
     assert_backend_refused(
         &fixture.coordinator.execute(LibraryCommand::Mutate {
             generation: fixture.coordinator.current_generation()?,
@@ -516,8 +500,6 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     const USER_COMMAND: &str = "---\ndescription: Fix the lint findings\n---\n\nFix the lint findings reported for the current change.\n";
     let library = tempdir()?;
     let home = tempdir()?;
-    // Pi's prompt, stating the most about the Command, is the version the Library takes;
-    // OpenCode's file has other text, so it joins by name as the user's own copy.
     let prompts = home.path().join(".pi/agent/prompts");
     fs::create_dir_all(&prompts)?;
     fs::write(prompts.join("fix-lint.md"), LIBRARY_COMMAND)?;
@@ -668,10 +650,6 @@ fn command_and_skill_of_one_name(skill: &str) -> Result<ClaudeLibrary, Box<dyn E
     Ok((library, home, environment, coordinator))
 }
 
-/// A Command and a Skill share the name `fix-lint`, and Claude Code reads both from one folder in
-/// Kitling's plugin, which holds the Skill. The Command's detail names the Skill as the folder's
-/// holder, and Use Kitling's version there is refused without writing anything: one Resource's
-/// version never replaces another's copy.
 #[cfg(unix)]
 #[test]
 fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_over()
@@ -763,11 +741,6 @@ fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_o
     Ok(())
 }
 
-/// One Command delivered by Kitling to every tool, each in its own format: Codex's prompt has
-/// no frontmatter, so it carries neither the description nor "never run by the model", while
-/// `OpenCode`'s and Pi's copies carry both. A new Library over that home takes the fullest copy as
-/// its version, and every copy that is what Kitling writes for its tool stays Kitling's: none is
-/// listed as the person's own.
 #[cfg(unix)]
 #[test]
 fn copies_of_one_command_in_each_tools_format_are_all_kitlings() -> Result<(), Box<dyn Error>> {
@@ -831,9 +804,8 @@ fn a_codex_prompt_with_other_text_differs_from_library_and_is_not_residual()
 const FIX_LINT_BODY: &str = "Fix every lint finding reported for the current change. Do not silence a lint unless the\nfinding is a false positive, and explain each suppression in a comment.\n";
 const FIX_LINT_DESCRIPTION: &str = "Fix the lint findings reported for the current change.";
 
-/// Adopts `fix-lint` from Codex's prompt holding `codex`, and from `OpenCode`'s command and Pi's
-/// prompt as Kitling writes them for a Command whose body is [`FIX_LINT_BODY`] and which the
-/// model never runs. The one Resource and its detail.
+/// Adopts `fix-lint` from Codex's prompt holding `codex`, and from `OpenCode`'s and Pi's copies
+/// as Kitling writes a never-model-run Command whose body is [`FIX_LINT_BODY`].
 fn adopt_fix_lint_copies(
     codex: &str,
 ) -> Result<(Resource, engine::read_models::ResourceDetail), Box<dyn Error>> {

@@ -7,8 +7,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 impl SupervisorHandle {
-    /// The repositories agents ran in recently that are neither `projects` nor `dismissed`,
-    /// read from the agents' session history in the background. The sandboxed supervisor reads
+    /// Read from the agents' session history in the background; the sandboxed supervisor reads
     /// only the sandbox's home.
     pub fn project_suggestions(
         &self,

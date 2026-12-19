@@ -1,13 +1,9 @@
-//! Plugins from the GitHub organizations a person belongs to: what Kitling asks GitHub, what it
-//! keeps, and how it ranks what it finds.
+//! Plugins from the GitHub organizations a person belongs to.
 //!
-//! Kitling connects as a GitHub App with read-only Contents and Metadata, so it sees only the
-//! repositories an organization's admins allowed. The person signs in with GitHub's device flow:
-//! no client secret ships in the app and the app has no private key, so the strongest credential
-//! the app could hold does not exist. The user token expires (8 hours, with a 6-month refresh
-//! token that changes on every use), lives only in Keychain, and is never sent to Kitling's
-//! service. It is used only to find repositories; adding one still uses the person's own Git
-//! sign-in, exactly like a typed address.
+//! Kitling connects as a read-only GitHub App, so it sees only the repositories an
+//! organization's admins allowed. The device flow ships no client secret and the app has no
+//! private key. The expiring user token lives only in Keychain, is never sent to Kitling's
+//! service, and is used only to find repositories; adding one uses the person's own Git sign-in.
 
 use crate::account::{CredentialStore, CredentialStoreError, SecretString};
 use serde::{Deserialize, Serialize};
@@ -128,12 +124,8 @@ pub enum GitHubError {
     Credentials(#[from] CredentialStoreError),
 }
 
-/// What a repository holds, in the order Kitling suggests them.
-///
-/// A marketplace (any harness's
-/// catalog) lists many plugins, and a skills folder is loose skills. A lone plugin (any
-/// harness's plugin manifest) isn't suggested, since Kitling installs plugins only through a
-/// marketplace.
+/// In the order Kitling suggests them. A lone plugin isn't suggested, since Kitling installs
+/// plugins only through a marketplace.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum PluginLayout {
     Marketplace,

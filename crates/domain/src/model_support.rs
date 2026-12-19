@@ -1,5 +1,3 @@
-//! Shared serde and validation helpers for the domain model Modules.
-
 use serde::Deserialize;
 
 use crate::errors::ValidationError;

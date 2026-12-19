@@ -13,7 +13,7 @@ use domain::eval_result::{CaseCounts, TrialOutcome};
 use domain::eval_run::{EvalRunStatus, TryStepKind};
 use domain::eval_suite::{CaseId, TrialKind};
 use domain::harness::HarnessId;
-use domain::identifiers::{ResourceId, RevisionId};
+use domain::identifiers::ResourceId;
 use engine::eval_checks::{HowUnfinished, UnfinishedTrials, finish_run};
 use engine::eval_estimate::{self, CaseShape, PlannedWork, RunArms, TrialStats, WithoutSkill};
 use engine::eval_overview::{
@@ -45,8 +45,6 @@ use std::time::Duration;
 pub(super) const PAGE_TITLE: &str = "Evals";
 pub(super) const BACK_TO_EVALS: &str = "Back to Evals";
 pub(super) const EMPTY_TITLE: &str = "No skills have evals yet";
-pub(super) const EMPTY_DESCRIPTION: &str =
-    "Add a skill to your Library, then Kitling drafts an eval for it here.";
 pub(super) const SEARCH_SKILLS: &str = "Search skills";
 pub(super) const PICKER_LABEL: &str = "Skills without an eval";
 pub(super) const PICKER_SUGGESTED: &str = "Suggested";
@@ -88,7 +86,6 @@ pub(super) const RUNNING: &str = "Running";
 pub(super) const STARTING: &str = "Starting";
 pub(super) const STOPPING: &str = "Stopping the run";
 pub(super) const BY_HARNESS: &str = "By harness";
-pub(super) const COMPARE_WITH: &str = "Compare with";
 pub(super) const MORE: &str = "More";
 pub(super) const LESS: &str = "Less";
 pub(super) const NO_CASE_FAILED: &str = "Every case passed.";
@@ -113,7 +110,6 @@ pub(super) const QUALITY: &str = "Quality";
 pub(super) const TRIGGERS: &str = "Triggers";
 pub(super) const TASK: &str = "Task";
 pub(super) const SECURITY: &str = "Security";
-pub(super) const VERSIONS: &str = "Versions";
 pub(super) const UNPUBLISHED_VERSIONS: &str = "Unpublished versions";
 pub(super) const COMMITTED: &str = "Committed";
 pub(super) const HARNESSES: &str = "Harnesses";
@@ -383,19 +379,6 @@ fn measure_counts(card: &EvalSkillCard, measure: Measure) -> Option<(u32, u32)> 
     }
 }
 
-pub(super) fn result_in_short(card: &EvalSkillCard) -> String {
-    let mut parts: Vec<String> = score_tile(card)
-        .map(|(score, band)| format!("{score} {band}"))
-        .into_iter()
-        .collect();
-    for measure in [Measure::Triggers, Measure::Task] {
-        if let Some((passes, tries)) = measure_counts(card, measure) {
-            parts.push(format!("{} {passes}/{tries}", measure_name(measure)));
-        }
-    }
-    parts.join(", ")
-}
-
 fn quick_check_counts(card: &EvalSkillCard) -> String {
     let [triggers, task] = kind_counts(card).map(Option::unwrap_or_default);
     let parts: Vec<String> = [("triggers", triggers), ("task", task)]
@@ -436,9 +419,6 @@ fn quick_check(card: &EvalSkillCard, setup: &RunSetup, stats: &TrialStats) -> Op
         run_standard: run_popover::run_standard(card, &setup.harnesses(), setup, stats),
     })
 }
-
-/// A skill whose cases never ran: the inspector's headline starts with it.
-pub(super) const NOT_RUN_YET: &str = "Not run yet";
 
 fn not_run(card: &EvalSkillCard) -> bool {
     card.suite_error.is_none()
@@ -606,11 +586,11 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
                     .to_owned()
             };
         }
-        // Run eval in the toolbar is the next step; Quality sits in the stat bar below.
+        // Run eval in the toolbar is the next step; planned cases and counts sit below.
         return if card.cases.is_empty() {
-            "Add an eval for a score.".to_owned()
+            "No eval yet".to_owned()
         } else {
-            format!("{NOT_RUN_YET}, {}", tests(card.cases.len()))
+            "No results yet".to_owned()
         };
     }
     // The tile beside it shows the score and band; the headline gives the one verdict, with
@@ -711,25 +691,60 @@ pub(super) struct RunEnvItem {
     pub(super) label: SharedString,
 }
 
+fn run_env_item(
+    harness: HarnessId,
+    model_id: &str,
+    effort: Option<&str>,
+    catalogs: &ModelCatalogs,
+) -> RunEnvItem {
+    let name = catalogs.name(harness, model_id);
+    let label = effort.map_or_else(
+        || format!("{}, {name}", display_name(harness)),
+        |effort| format!("{}, {name}, {effort}", display_name(harness)),
+    );
+    RunEnvItem {
+        harness,
+        model: name.to_owned().into(),
+        effort: effort.map(|effort| effort.to_owned().into()),
+        label: label.into(),
+    }
+}
+
 pub(super) fn run_env(card: &EvalSkillCard, catalogs: &ModelCatalogs) -> Vec<RunEnvItem> {
+    if not_run(card) && !card.cases.is_empty() {
+        return card
+            .run_on
+            .iter()
+            .filter_map(|(harness, run)| {
+                let model = run
+                    .model
+                    .as_deref()
+                    .filter(|model| !model.trim().is_empty())?;
+                Some(run_env_item(
+                    *harness,
+                    model,
+                    run.effort
+                        .as_ref()
+                        .map(domain::eval_suite::EvalEffort::label),
+                    catalogs,
+                ))
+            })
+            .collect();
+    }
     if (card.summary.scored.is_none() && !is_quick_check(card)) || stopped_run(card).is_some() {
         return Vec::new();
     }
     card.ran_on
         .iter()
         .map(|ran| {
-            let name = catalogs.name(ran.harness, &ran.model);
-            let effort = ran.effort.as_ref().map(|effort| effort.label().to_owned());
-            let label = effort.as_deref().map_or_else(
-                || format!("{}, {name}", display_name(ran.harness)),
-                |effort| format!("{}, {name}, {effort}", display_name(ran.harness)),
-            );
-            RunEnvItem {
-                harness: ran.harness,
-                model: name.to_owned().into(),
-                effort: effort.map(Into::into),
-                label: label.into(),
-            }
+            run_env_item(
+                ran.harness,
+                &ran.model,
+                ran.effort
+                    .as_ref()
+                    .map(domain::eval_suite::EvalEffort::label),
+                catalogs,
+            )
         })
         .collect()
 }
@@ -779,7 +794,7 @@ pub(super) fn unfinished_line(card: &EvalSkillCard) -> Option<String> {
     })
 }
 
-fn tests(count: usize) -> String {
+pub(super) fn tests(count: usize) -> String {
     counted(count, "case", "cases")
 }
 
@@ -822,54 +837,6 @@ pub(super) const fn security_kind(level: SecurityLevel) -> StatusKind {
     }
 }
 
-pub(super) fn versions_value(card: &EvalSkillCard) -> Option<String> {
-    // One version's score is the tile's; the row only adds a trend. Without a tile (a quick
-    // check, a stopped run) there's no score to trend from, and a partial run's number would
-    // show where the page says there's none.
-    if card.history.len() < 2 || score_tile(card).is_none() {
-        return None;
-    }
-    let mut line = card
-        .history
-        .iter()
-        .map(|(version, score)| format!("v{version} {score}"))
-        .collect::<Vec<_>>()
-        .join(" → ");
-    if let Some(verdict) = card.summary.comparison.verdict() {
-        let _ = write!(line, ". {}", verdict_word(verdict));
-    }
-    Some(line)
-}
-
-const fn verdict_word(verdict: ChangeVerdict) -> &'static str {
-    match verdict {
-        ChangeVerdict::Same => "Same",
-        ChangeVerdict::Better => "Better",
-        ChangeVerdict::Worse => "Worse",
-        ChangeVerdict::TooClose => "Too close to call",
-        ChangeVerdict::Tradeoff(_) => "Tradeoff",
-    }
-}
-
-pub(super) fn version_lines(card: &EvalSkillCard) -> Vec<String> {
-    let baseline = baseline_label(card);
-    card.summary
-        .measures
-        .iter()
-        .filter_map(|measure| {
-            let before = measure.baseline?;
-            Some(format!(
-                "{} {} of {}, was {} of {} on {baseline}",
-                measure_name(measure.measure),
-                measure.head.passes(),
-                measure.head.tries(),
-                before.passes(),
-                before.tries()
-            ))
-        })
-        .collect()
-}
-
 pub(super) fn failed_checks(card: &EvalSkillCard) -> Vec<(QualityCheck, String, &'static str)> {
     let short_enough_failed = card
         .quality
@@ -901,7 +868,6 @@ pub(super) struct TestRow {
     pub(super) passed: bool,
     pub(super) change: Option<String>,
     pub(super) detail: String,
-    pub(super) summary: String,
     pub(super) label: String,
 }
 
@@ -961,7 +927,7 @@ pub(super) fn test_rows(card: &EvalSkillCard) -> Vec<TestRow> {
                     "failed".to_owned()
                 }
             } else {
-                summary.clone()
+                summary
             };
             TestRow {
                 label: format!("{name}, {spoken_summary}, {detail}"),
@@ -977,7 +943,6 @@ pub(super) fn test_rows(card: &EvalSkillCard) -> Vec<TestRow> {
                 passed: case.counts.passed_every_time(),
                 change,
                 detail,
-                summary,
             }
         })
         .collect()
@@ -1319,11 +1284,16 @@ pub(super) fn reason_groups(card: &EvalSkillCard) -> Vec<ReasonGroup> {
 pub(super) fn failure_reason(outcome: &domain::eval_result::TrialOutcome) -> String {
     use domain::eval_result::TrialOutcome;
     match outcome {
-        TrialOutcome::Fail { failed } => failed
-            .iter()
-            .map(|failure| sentence(&failure.observed))
-            .collect::<Vec<_>>()
-            .join(" "),
+        TrialOutcome::Fail { failed } => {
+            let mut unique: Vec<String> = Vec::new();
+            for failure in failed {
+                let text = sentence(&failure.observed);
+                if !unique.contains(&text) {
+                    unique.push(text);
+                }
+            }
+            unique.join(" ")
+        }
         TrialOutcome::Infrastructure { reason } => format!("Couldn't finish: {reason}."),
         TrialOutcome::Pass => String::new(),
     }
@@ -1355,14 +1325,16 @@ pub(super) fn try_outcome(outcome: &domain::eval_result::TrialOutcome) -> String
     use domain::eval_result::TrialOutcome;
     match outcome {
         TrialOutcome::Pass => "Passed".to_owned(),
-        TrialOutcome::Fail { failed } => format!(
-            "Failed: {}",
-            failed
-                .iter()
-                .map(|failure| failure.observed.clone())
-                .collect::<Vec<_>>()
-                .join("; ")
-        ),
+        TrialOutcome::Fail { failed } => {
+            let mut unique: Vec<&str> = Vec::new();
+            for failure in failed {
+                let text = failure.observed.as_str();
+                if !unique.contains(&text) {
+                    unique.push(text);
+                }
+            }
+            format!("Failed: {}", unique.join("; "))
+        }
         TrialOutcome::Infrastructure { reason } => format!("Couldn't finish: {reason}"),
     }
 }
@@ -1445,28 +1417,6 @@ pub(super) fn go_back_and_keep(card: &EvalSkillCard) -> Option<(String, String)>
     let ((_, head), (_, previous)) = (card.head.as_ref()?, card.previous.as_ref()?);
     card.awaiting_decision()
         .then(|| (format!("Go back to v{previous}"), format!("Keep v{head}")))
-}
-
-pub(super) fn compare_label(card: &EvalSkillCard) -> Option<String> {
-    let (_, number) = card.previous.as_ref()?;
-    Some(format!("Compared with v{number}"))
-}
-
-pub(super) fn compare_options(
-    card: &EvalSkillCard,
-) -> Vec<(domain::identifiers::RevisionId, String)> {
-    card.versions
-        .iter()
-        .skip(1)
-        .map(|(revision_id, number)| {
-            let score = card
-                .history
-                .iter()
-                .find(|(version, _)| version == number)
-                .map_or_default(|(_, score)| format!(" ({score})"));
-            (revision_id.clone(), format!("v{number}{score}"))
-        })
-        .collect()
 }
 
 /// Results committed to the skill's repository, each on its own line, never blended in.
@@ -1940,18 +1890,68 @@ pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
 pub(super) struct ScoreTile {
     pub(super) score: SharedString,
     pub(super) word: &'static str,
+    /// How far the score moved since the newest earlier version with a score ("+8 on v5"),
+    /// said in the tile in place of the word.
+    pub(super) change: Option<SharedString>,
     pub(super) band: Option<ScoreBand>,
     pub(super) label: SharedString,
 }
 
 fn score_tile_model(card: &EvalSkillCard) -> Option<ScoreTile> {
     let (score, word) = score_tile(card)?;
+    let change = score_change(card);
+    let label = change.as_ref().map_or_else(
+        || format!("Score {score} out of 100, {word}"),
+        |change| format!("Score {score} out of 100, {word}, {change}"),
+    );
     Some(ScoreTile {
-        label: format!("Score {score} out of 100, {word}").into(),
+        label: label.into(),
         score: score.into(),
         word,
+        change: change.map(Into::into),
         band: band(card),
     })
+}
+
+/// The score's move since the newest earlier version with a score: "+8 on v5", "−3 on v2".
+///
+/// Only when it moved, and only when the status line doesn't already compare with that
+/// version. A version that delivers what the one after it does has no point of its own in
+/// the history, so the move is never against the same skill.
+pub(super) fn score_change(card: &EvalSkillCard) -> Option<String> {
+    if stopped_run(card).is_some() {
+        return None;
+    }
+    let (_, head) = card.head.as_ref()?;
+    let score = card.summary.score()?;
+    let &(version, before) = card
+        .history
+        .iter()
+        .rev()
+        .find(|(version, _)| version < head)?;
+    let status_compares = matches!(
+        card.summary.status(),
+        SummaryStatus::OlderTests
+            | SummaryStatus::Same
+            | SummaryStatus::Up { .. }
+            | SummaryStatus::Better
+            | SummaryStatus::Down { .. }
+            | SummaryStatus::Worse
+            | SummaryStatus::Tradeoff
+    );
+    if status_compares
+        && card
+            .previous
+            .as_ref()
+            .is_some_and(|(_, number)| *number == version)
+    {
+        return None;
+    }
+    match score.cmp(&before) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(format!("+{} on v{version}", score - before)),
+        std::cmp::Ordering::Less => Some(format!("\u{2212}{} on v{version}", before - score)),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2052,23 +2052,9 @@ pub(super) struct Breakdown {
     pub(super) stats: Vec<Stat>,
     pub(super) see_checks: bool,
     pub(super) see_security: bool,
-    pub(super) versions: Option<Versions>,
     pub(super) committed: Vec<String>,
     /// The harnesses that ran, only when two or more did.
     pub(super) harnesses: Vec<HarnessId>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Versions {
-    pub(super) label: SharedString,
-    pub(super) lines: Vec<SharedString>,
-    pub(super) options: Rc<[(RevisionId, SharedString, bool)]>,
-}
-
-impl Versions {
-    pub(super) fn opens(&self) -> bool {
-        !self.lines.is_empty() || self.options.len() > 1
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2077,6 +2063,13 @@ pub(super) struct Tests {
     /// A harness mark says something only when more than one harness ran.
     pub(super) marks: bool,
     pub(super) undecided: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct PlannedCase {
+    pub(super) name: SharedString,
+    pub(super) tag: &'static str,
+    pub(super) label: SharedString,
 }
 
 /// Whether the skill loaded in a task's trials, beside it and never deciding it: "loaded in 2
@@ -2238,8 +2231,10 @@ pub(super) struct Inspector {
     pub(super) sheet_action: Option<SheetAction>,
     pub(super) tile: Option<ScoreTile>,
     pub(super) status: Option<SharedString>,
+    pub(super) kicker: Option<SharedString>,
     pub(super) kind: StatusKind,
     pub(super) headline: SharedString,
+    pub(super) headline_detail: Option<SharedString>,
     /// The mark beside the headline when it carries the verdict ("Worse than v2. …") in the
     /// status's place, so the change never rests on color alone.
     pub(super) headline_mark: Option<StatusKind>,
@@ -2249,6 +2244,8 @@ pub(super) struct Inspector {
     /// Offered only when the harnesses disagree on a test.
     pub(super) grid: Option<HarnessGrid>,
     pub(super) tests: Option<Tests>,
+    /// Suite cases shown before the first run so the person can see what will be tested.
+    pub(super) planned_cases: Vec<PlannedCase>,
     pub(super) quality_fixes: Vec<String>,
     pub(super) security_flags: Vec<String>,
     pub(super) checks: Checks,
@@ -2263,7 +2260,6 @@ pub(super) struct Inspector {
     /// The run strip while the person's run of it goes; `None` otherwise (an agent's run shows
     /// its progress line).
     pub(super) running: Option<RunningStrip>,
-    pub(super) last_result: Option<SharedString>,
     pub(super) queued: Option<QueuedLine>,
     pub(super) quick: Option<QuickCheck>,
     pub(super) run_env: Vec<RunEnvItem>,
@@ -2723,6 +2719,37 @@ fn footer(card: &EvalSkillCard, _now_ms: i64, _setup: &RunSetup) -> Vec<FooterLi
     lines
 }
 
+fn planned_measure_stats(card: &EvalSkillCard) -> Vec<Stat> {
+    let triggers = card
+        .cases
+        .iter()
+        .filter(|case| matches!(case.kind, TrialKind::ShouldLoad | TrialKind::ShouldNotLoad))
+        .count();
+    let tasks = card
+        .cases
+        .iter()
+        .filter(|case| case.kind == TrialKind::Task)
+        .count();
+    let mut stats = Vec::new();
+    for (id, label, count) in [
+        ("evals-triggers", TRIGGERS, triggers),
+        ("evals-task", TASK, tasks),
+    ] {
+        if count > 0 {
+            let value = count.to_string();
+            stats.push(Stat {
+                id,
+                label,
+                spoken: format!("{label} {value}").into(),
+                value: value.into(),
+                note: None,
+                kind: StatusKind::Neutral,
+            });
+        }
+    }
+    stats
+}
+
 fn breakdown(card: &EvalSkillCard) -> Breakdown {
     // A stopped run's partial pass rates aren't a result: its strip's counts say "so far".
     let result = stopped_run(card).is_none();
@@ -2730,26 +2757,32 @@ fn breakdown(card: &EvalSkillCard) -> Breakdown {
         let words = value.replacen('/', " of ", 1);
         format!("{label} {words}")
     };
-    let mut stats = Vec::new();
-    if let Some(value) = triggers_value(card).filter(|_| result) {
-        stats.push(Stat {
-            id: "evals-triggers",
-            label: TRIGGERS,
-            spoken: spoken(TRIGGERS, &value).into(),
-            value: value.into(),
-            note: None,
-            kind: StatusKind::Neutral,
-        });
-    }
-    if let Some(value) = task_value(card).filter(|_| result) {
-        stats.push(Stat {
-            id: "evals-task",
-            label: TASK,
-            spoken: spoken(TASK, &value).into(),
-            value: value.into(),
-            note: task_note(card).map(Into::into),
-            kind: StatusKind::Neutral,
-        });
+    let mut stats = if not_run(card) && !card.cases.is_empty() {
+        planned_measure_stats(card)
+    } else {
+        Vec::new()
+    };
+    if !not_run(card) || card.cases.is_empty() {
+        if let Some(value) = triggers_value(card).filter(|_| result) {
+            stats.push(Stat {
+                id: "evals-triggers",
+                label: TRIGGERS,
+                spoken: spoken(TRIGGERS, &value).into(),
+                value: value.into(),
+                note: None,
+                kind: StatusKind::Neutral,
+            });
+        }
+        if let Some(value) = task_value(card).filter(|_| result) {
+            stats.push(Stat {
+                id: "evals-task",
+                label: TASK,
+                spoken: spoken(TASK, &value).into(),
+                value: value.into(),
+                note: task_note(card).map(Into::into),
+                kind: StatusKind::Neutral,
+            });
+        }
     }
     let quality = quality_value(card);
     stats.push(Stat {
@@ -2769,28 +2802,10 @@ fn breakdown(card: &EvalSkillCard) -> Breakdown {
         note: None,
         kind: security_kind(card.summary.security),
     });
-    // Before a result there's nothing to compare: the line waits for one.
-    let label = versions_value(card)
-        .or_else(|| compare_label(card).filter(|_| card.summary.scored.is_some()));
-    let versions = label.map(|label| Versions {
-        label: label.into(),
-        lines: version_lines(card).into_iter().map(Into::into).collect(),
-        options: compare_options(card)
-            .into_iter()
-            .map(|(revision, label)| {
-                let baseline = card
-                    .previous
-                    .as_ref()
-                    .is_some_and(|(previous, _)| *previous == revision);
-                (revision, label.into(), baseline)
-            })
-            .collect(),
-    });
     Breakdown {
         stats,
         see_checks: card.quality.iter().any(|result| !result.passed),
         see_security: !card.security_flags.is_empty(),
-        versions,
         committed: repository_lines(card),
         harnesses: if card.ran_on.len() > 1 {
             card.ran_on.iter().map(|ran| ran.harness).collect()
@@ -2852,19 +2867,22 @@ fn result_and_took(card: &EvalSkillCard, now_ms: i64, catalogs: &ModelCatalogs) 
         took_raw.map(|run| crate::routes::usage::usage_presenters::short_count(run.tokens).into());
     let has_result =
         (card.summary.scored.is_some() || is_quick_check(card)) && stopped_run(card).is_none();
-    let version = has_result
+    let unrun_with_cases = not_run(card) && !card.cases.is_empty();
+    let version = (has_result || unrun_with_cases)
         .then(|| {
             card.head
                 .as_ref()
                 .map(|(_, number)| format!("v{number}").into())
         })
         .flatten();
-    let ran_at = has_result
-        .then(|| {
-            card.ran_at_ms
-                .map(|ms| ago(ms, now_ms, AgoStyle::Words).into())
-        })
-        .flatten();
+    let ran_at = if has_result {
+        card.ran_at_ms
+            .map(|ms| ago(ms, now_ms, AgoStyle::Words).into())
+    } else if unrun_with_cases {
+        Some("Not run".into())
+    } else {
+        None
+    };
     let label = result_label(card, catalogs).map(Into::into);
     RunMeta {
         has_result,
@@ -2875,6 +2893,55 @@ fn result_and_took(card: &EvalSkillCard, now_ms: i64, catalogs: &ModelCatalogs) 
         duration,
         tokens,
     }
+}
+
+fn planned_cases_of(card: &EvalSkillCard) -> Vec<PlannedCase> {
+    card.cases
+        .iter()
+        .map(|case| {
+            let name = case_prompt(card, &case.id);
+            let tag = case_tag(card, &case.id);
+            let label = format!("{name}, {tag}, not run yet");
+            PlannedCase {
+                name: name.into(),
+                tag,
+                label: label.into(),
+            }
+        })
+        .collect()
+}
+
+fn unrun_copy(card: &EvalSkillCard) -> (Option<SharedString>, Option<SharedString>) {
+    if !not_run(card) {
+        return (None, None);
+    }
+    if card.cases.is_empty() {
+        (
+            None,
+            Some(
+                "Add cases to test when this skill triggers and how well it completes tasks."
+                    .into(),
+            ),
+        )
+    } else {
+        (
+            Some("Ready to run".into()),
+            Some("Run the eval to measure trigger accuracy and task quality.".into()),
+        )
+    }
+}
+
+fn tries_of(card: &EvalSkillCard) -> Vec<TryModel> {
+    card.tries
+        .iter()
+        .map(|comparison| TryModel {
+            title: try_title(comparison.harness).into(),
+            prompt: comparison.prompt.clone().map(SharedString::from),
+            criterion: comparison.criterion.clone().map(SharedString::from),
+            current: comparison.current.iter().map(try_column).collect(),
+            baseline: comparison.baseline.iter().map(try_column).collect(),
+        })
+        .collect()
 }
 
 fn inspector_failures(card: &EvalSkillCard) -> Option<(&'static str, Vec<ReasonGroup>)> {
@@ -2899,17 +2966,7 @@ pub(super) fn inspector(
     let run = runs
         .current
         .filter(|run| run.resource_id == card.resource_id);
-    let mut tries: Vec<TryModel> = card
-        .tries
-        .iter()
-        .map(|comparison| TryModel {
-            title: try_title(comparison.harness).into(),
-            prompt: comparison.prompt.clone().map(SharedString::from),
-            criterion: comparison.criterion.clone().map(SharedString::from),
-            current: comparison.current.iter().map(try_column).collect(),
-            baseline: comparison.baseline.iter().map(try_column).collect(),
-        })
-        .collect();
+    let mut tries = tries_of(card);
     let running = run
         .and_then(|run| run_strip::running_strip(card, run, now_ms, runs.zone, tries.len()))
         .map(|(strip, live_tries)| {
@@ -2928,6 +2985,12 @@ pub(super) fn inspector(
         marks: card.ran_on.len() > 1,
         undecided: judge_undecided(card.summary.judge_undecided).map(Into::into),
     });
+    let planned_cases = if tests.is_none() && failures.is_none() && card.suite_error.is_none() {
+        planned_cases_of(card)
+    } else {
+        Vec::new()
+    };
+    let (kicker, headline_detail) = unrun_copy(card);
     let (callout, inspector_line) = callout_and_status(card, runs);
     let status_elsewhere = status_elsewhere(card);
     let meta = result_and_took(card, now_ms, &setup.catalogs);
@@ -2946,6 +3009,7 @@ pub(super) fn inspector(
         sheet_action: sheet_action(card),
         tile: score_tile_model(card),
         status: inspector_line,
+        kicker,
         quick: quick_check(card, setup, stats),
         run_env: run_env(card, &setup.catalogs),
         headline_mark: (status_elsewhere && meta.has_result)
@@ -2956,11 +3020,13 @@ pub(super) fn inspector(
         unfinished: unfinished_line(card).map(Into::into),
         kind,
         headline: headline(card).into(),
+        headline_detail,
         callout,
         breakdown: breakdown(card),
         failures,
         grid: harness_grid(card).filter(|grid| grid.disagree),
         tests,
+        planned_cases,
         quality_fixes: failed_checks(card)
             .into_iter()
             .map(|(check, _, _)| quality_fix_for(card, check))
@@ -2975,9 +3041,6 @@ pub(super) fn inspector(
         tokens: meta.tokens,
         stopped: stopped_strip(card),
         running,
-        last_result: run
-            .and_then(|_| run_strip::last_result(card, now_ms))
-            .map(SharedString::from),
         queued,
         stale: run_popover::stale(card, &setup.harnesses(), setup, stats),
         footer: footer(card, now_ms, setup),
@@ -3008,7 +3071,13 @@ pub(super) fn evals_page(
             .iter()
             .find(|card| &card.resource_id == selected)
     });
-    let picker = picker_of(overview, setup);
+    // Only build the Add eval picker when on the overview (or empty picker page), not on
+    // every skill detail selection.
+    let picker = if card.is_some() {
+        Picker::default()
+    } else {
+        picker_of(overview, setup)
+    };
 
     EvalsPage {
         inspector: card.map(|card| inspector(card, now_ms, setup, &overview.trial_stats, runs)),

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// A home that never exists, so test watchers cannot observe the real user's Harness folders.
+/// Never exists, so test watchers cannot observe the real user's Harness folders.
 const TEST_HOME: &str = "/nonexistent/kitling-unit-test-home";
 
 fn start(
@@ -113,9 +113,7 @@ fn plugin_root_events_ask_only_for_a_plugin_observation() -> TestResult {
     Ok(())
 }
 
-/// Waits, in real time, for the native watcher to report an invalidation that `wanted` accepts,
-/// coalescing everything it reported up to then. The watcher's thread delivers through a
-/// channel this cannot block on, so it polls.
+/// Polls in real time: the watcher's thread delivers through a channel this cannot block on.
 fn wait_for_invalidation(
     runtime: &LibraryWatchRuntime,
     wanted: impl Fn(&WatchInvalidation) -> bool,
@@ -1006,8 +1004,6 @@ fn presence_polling_reports_a_newly_installed_harness_once() -> TestResult {
     Ok(())
 }
 
-/// A Node version manager installs each version in a new folder no watched path names, so the
-/// folder holding the versions is polled for its entries.
 #[test]
 fn presence_polling_reports_a_node_version_installed_after_the_watch_started() -> TestResult {
     let temporary = tempfile::tempdir()?;
@@ -1081,10 +1077,12 @@ fn project_source_watches_are_bounded_and_leave_the_repo_instruction_files_alone
     );
 
     assert!(!roots.contains(&project_root));
-    // A Project's instruction files belong to the repository: Kitling neither adopts nor
-    // watches them.
-    assert!(!roots.contains(&project_root.join("AGENTS.md")));
-    assert!(!roots.contains(&project_root.join("CLAUDE.md")));
+    for instructions in ["AGENTS.md", "CLAUDE.md"] {
+        assert!(
+            !roots.contains(&project_root.join(instructions)),
+            "a Project's instruction files belong to the repository"
+        );
+    }
     assert!(roots.contains(&project_root.join(".claude/skills")));
     assert!(!roots.iter().any(|root| root.ends_with("src")));
     assert!(!roots.iter().any(|root| root.ends_with("Cargo.toml")));

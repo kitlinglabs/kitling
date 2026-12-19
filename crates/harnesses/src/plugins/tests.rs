@@ -240,14 +240,16 @@ fn an_unreadable_project_settings_file_provides_nothing_to_that_project() -> Tes
         &Path::new(&project.path).join(".claude/settings.json"),
         true,
     )?;
-    // The local file may say false; Kitling cannot read it, so it decides nothing.
     let elsewhere = fixture.home.join("elsewhere.json");
     enable(&elsewhere, true)?;
     symlink(
         &elsewhere,
         Path::new(&project.path).join(".claude/settings.local.json"),
     )?;
-    assert!(is_empty(&fixture.observe(std::slice::from_ref(&project)).1));
+    assert!(
+        is_empty(&fixture.observe(std::slice::from_ref(&project)).1),
+        "a linked local file may say false; Kitling cannot read it, so it decides nothing"
+    );
     Ok(())
 }
 
@@ -284,8 +286,6 @@ fn a_project_scope_install_covers_only_its_project() -> TestResult {
 #[test]
 fn a_project_enabling_a_plugin_that_is_not_installed_changes_nothing() -> TestResult {
     let fixture = Fixture::new()?;
-    // The cloned repository ships the plugin's files and enables it, but the user's own records
-    // install nothing.
     fixture.plugin(SKILL)?;
     fixture.records("{\"version\": 2, \"plugins\": {}}")?;
     let project = fixture.project("clone")?;
@@ -294,11 +294,16 @@ fn a_project_enabling_a_plugin_that_is_not_installed_changes_nothing() -> TestRe
         true,
     )?;
     let (_, inventory) = fixture.observe(std::slice::from_ref(&project));
-    assert!(is_empty(&inventory), "{inventory:?}");
+    assert!(
+        is_empty(&inventory),
+        "the clone enables it, but the user's own records install nothing: {inventory:?}"
+    );
 
-    // With no records file at all, nothing either.
     fs::remove_file(fixture.claude("plugins/installed_plugins.json"))?;
-    assert!(is_empty(&fixture.observe(std::slice::from_ref(&project)).1));
+    assert!(
+        is_empty(&fixture.observe(std::slice::from_ref(&project)).1),
+        "with no records file at all, nothing either"
+    );
     Ok(())
 }
 
@@ -351,8 +356,7 @@ fn the_plugin_a_resource_follows_is_matched_by_its_repository_and_member() -> Te
         true,
     )?;
     let (_, inventory) = fixture.observe(std::slice::from_ref(&project));
-    // The user changed their copy, so the bytes differ; the source still names this plugin.
-    let edited = digest_of("# Edited\n")?;
+    let users_edited_copy = digest_of("# Edited\n")?;
     let follows = |repository: &str, member_path: Option<&str>| UpstreamPlugin {
         repository: repository.to_owned(),
         plugin: "acme-tools".to_owned(),
@@ -366,7 +370,7 @@ fn the_plugin_a_resource_follows_is_matched_by_its_repository_and_member() -> Te
     assert_eq!(
         provided(
             &inventory,
-            &edited,
+            &users_edited_copy,
             Some(&follows(
                 "github.com/acme/marketplace",
                 Some("skills/release-notes")
@@ -384,7 +388,16 @@ fn the_plugin_a_resource_follows_is_matched_by_its_repository_and_member() -> Te
         ),
         follows("github.com/acme/marketplace", Some("skills/other")),
     ] {
-        assert!(provided(&inventory, &edited, Some(&upstream), &targets, projects).is_empty());
+        assert!(
+            provided(
+                &inventory,
+                &users_edited_copy,
+                Some(&upstream),
+                &targets,
+                projects
+            )
+            .is_empty()
+        );
     }
     Ok(())
 }
@@ -416,7 +429,6 @@ fn an_unreadable_record_format_changes_nothing() -> TestResult {
         );
     }
 
-    // A records file that is a symlink is not followed.
     let elsewhere = fixture.home.join("records.json");
     write(
         &elsewhere,
@@ -424,7 +436,10 @@ fn an_unreadable_record_format_changes_nothing() -> TestResult {
     )?;
     fs::remove_file(fixture.claude("plugins/installed_plugins.json"))?;
     symlink(&elsewhere, fixture.claude("plugins/installed_plugins.json"))?;
-    assert!(is_empty(&fixture.observe(&[]).1));
+    assert!(
+        is_empty(&fixture.observe(&[]).1),
+        "a records file that is a symlink is not followed"
+    );
     Ok(())
 }
 
@@ -433,18 +448,15 @@ fn a_record_path_outside_the_cache_or_through_a_symlink_is_ignored() -> TestResu
     let fixture = Fixture::new()?;
     enable(&fixture.claude("settings.json"), true)?;
 
-    // A plugin folder outside the cache.
     let outside = fixture.home.join("outside/acme-tools");
     write(&outside.join("skills/release-notes/SKILL.md"), SKILL)?;
     fixture.install(&outside, "user", None)?;
     assert!(is_empty(&fixture.observe(&[]).1), "outside the cache");
 
-    // Escaping the cache with `..`.
     let escaping = fixture.claude("plugins/cache/acme/../../../outside/acme-tools");
     fixture.install(&escaping, "user", None)?;
     assert!(is_empty(&fixture.observe(&[]).1), "escapes with ..");
 
-    // A folder inside the cache that is a symlink to the outside folder.
     let linked = fixture.claude("plugins/cache/acme/acme-tools");
     fs::create_dir_all(linked.parent().ok_or("no parent")?)?;
     symlink(&outside, &linked)?;
@@ -454,7 +466,6 @@ fn a_record_path_outside_the_cache_or_through_a_symlink_is_ignored() -> TestResu
         "through a symlinked folder"
     );
 
-    // A real plugin folder whose skill folder is a symlink, or holds a symlinked file.
     fs::remove_file(&linked)?;
     let folder = fixture.plugin(SKILL)?;
     fixture.install(&folder, "user", None)?;
@@ -531,8 +542,6 @@ fn codex_counts_one_cached_version_with_an_explicit_enablement() -> TestResult {
         ["codex-user"]
     );
 
-    // Two cached versions holding the same bytes still provide it; once they differ, Kitling
-    // cannot know which one Codex loads.
     codex_plugin(&fixture, "2.0.0")?;
     assert_eq!(
         provided(&fixture.observe(&[]).1, &digest, None, &targets, &[]),
@@ -552,8 +561,6 @@ fn codex_counts_one_cached_version_with_an_explicit_enablement() -> TestResult {
     Ok(())
 }
 
-/// Codex's bundled and runtime local marketplaces are marked `bundled` (while still providing
-/// their skills), whereas a user's own local marketplace and any git marketplace are not.
 #[test]
 fn codex_marks_bundled_local_marketplaces_only() -> TestResult {
     let fixture = Fixture::new()?;
@@ -623,8 +630,6 @@ fn codex_marks_bundled_local_marketplaces_only() -> TestResult {
     Ok(())
 }
 
-/// A local marketplace whose source only spells a path inside Codex's bundled folder, then
-/// leaves it through `..`, is the user's own: it is never marked `bundled`.
 #[test]
 fn codex_never_marks_a_marketplace_escaping_the_bundled_folder_as_bundled() -> TestResult {
     let fixture = Fixture::new()?;
@@ -691,7 +696,6 @@ fn a_managed_false_turns_the_plugin_off_over_a_user_true() -> TestResult {
     enable(&fixture.managed().join("managed-settings.json"), false)?;
     assert!(is_empty(&fixture.observe(&[]).1), "managed-settings.json");
 
-    // A drop-in later in name order wins over the file and earlier drop-ins.
     enable(&fixture.managed().join("managed-settings.json"), true)?;
     enable(
         &fixture.managed().join("managed-settings.d/10-on.json"),
@@ -730,7 +734,6 @@ fn unreadable_managed_settings_provide_nothing() -> TestResult {
         assert!(is_empty(&fixture.observe(&[]).1), "{path}");
     }
 
-    // A symlinked managed file, or a drop-in folder that is not a real folder.
     fs::remove_dir_all(fixture.managed())?;
     let elsewhere = fixture.home.join("elsewhere.json");
     enable(&elsewhere, true)?;
@@ -765,24 +768,28 @@ fn a_trusted_projects_false_or_unreadable_settings_keep_the_user_target() -> Tes
         ["claude-code-user"]
     );
 
-    // In that Project the harness does not load the plugin, so the user copy is still needed.
     enable(
         &Path::new(&project.path).join(".claude/settings.local.json"),
         false,
     )?;
-    assert!(provided(&fixture.observe(projects).1, &digest, None, &user, projects).is_empty());
+    assert!(
+        provided(&fixture.observe(projects).1, &digest, None, &user, projects).is_empty(),
+        "in that Project the harness does not load the plugin, so the user copy is still needed"
+    );
 
-    // Settings Kitling cannot read might say false.
     write(
         &Path::new(&project.path).join(".claude/settings.local.json"),
         "not json",
     )?;
-    assert!(provided(&fixture.observe(projects).1, &digest, None, &user, projects).is_empty());
+    assert!(
+        provided(&fixture.observe(projects).1, &digest, None, &user, projects).is_empty(),
+        "settings Kitling cannot read might say false"
+    );
 
-    // A Project the caller does not pass (not trusted) decides nothing.
     assert_eq!(
         provided(&fixture.observe(&[]).1, &digest, None, &user, &[]),
-        ["claude-code-user"]
+        ["claude-code-user"],
+        "a Project the caller does not pass (not trusted) decides nothing"
     );
     Ok(())
 }
@@ -795,8 +802,6 @@ fn a_symlinked_project_settings_folder_or_plugin_cache_is_not_read() -> TestResu
     let projects = std::slice::from_ref(&project);
     let digest = digest_of(SKILL)?;
 
-    // The Project's `.claude` is a link to a folder that enables the plugin: unreadable, so it
-    // enables nothing for the Project and keeps the user Target from counting.
     let elsewhere = fixture.home.join("elsewhere/.claude");
     enable(&elsewhere.join("settings.json"), true)?;
     symlink(&elsewhere, Path::new(&project.path).join(".claude"))?;
@@ -812,21 +817,24 @@ fn a_symlinked_project_settings_folder_or_plugin_cache_is_not_read() -> TestResu
             &targets,
             projects
         )
-        .is_empty()
+        .is_empty(),
+        "a Project `.claude` linked elsewhere is unreadable, so the user Target does not count"
     );
 
-    // A plugin cache that is a link is never read through.
     let cache = fixture.claude("plugins/cache");
     let moved = fixture.home.join("moved-cache");
     fs::rename(&cache, &moved)?;
     symlink(&moved, &cache)?;
     fixture.install(&folder, "user", None)?;
-    assert!(is_empty(&fixture.observe(&[]).1));
+    assert!(
+        is_empty(&fixture.observe(&[]).1),
+        "a plugin cache that is a link is never read through"
+    );
     Ok(())
 }
 
 #[test]
-fn manifest_declared_and_root_skill_plugins_are_read_by_the_marketplace_layout() -> TestResult {
+fn a_manifest_declared_skills_folder_is_read() -> TestResult {
     let fixture = Fixture::new()?;
     enable(&fixture.claude("settings.json"), true)?;
     let folder = fixture.claude("plugins/cache/acme/acme-tools/1.0.0");
@@ -848,14 +856,21 @@ fn manifest_declared_and_root_skill_plugins_are_read_by_the_marketplace_layout()
         provided(&inventory, &digest_of(SKILL)?, None, &user, &[]),
         ["claude-code-user"]
     );
+    Ok(())
+}
 
-    // A plugin that is one root SKILL.md: its manifest is not part of the skill.
-    fs::remove_dir_all(&folder)?;
+#[test]
+fn a_root_skill_plugins_manifest_is_not_part_of_the_skill() -> TestResult {
+    let fixture = Fixture::new()?;
+    enable(&fixture.claude("settings.json"), true)?;
+    let folder = fixture.claude("plugins/cache/acme/acme-tools/1.0.0");
     write(&folder.join("SKILL.md"), SKILL)?;
     write(
         &folder.join(".claude-plugin/plugin.json"),
         "{\"name\":\"acme-tools\"}",
     )?;
+    fixture.install(&folder, "user", None)?;
+    let user = [target(HarnessId::ClaudeCode, None)];
     let (_, inventory) = fixture.observe(&[]);
     let [skill] = inventory.members() else {
         return Err(format!("expected the root skill: {inventory:?}").into());
@@ -895,8 +910,6 @@ fn an_in_place_edit_of_any_skill_file_is_digested_again() -> TestResult {
     };
     let before = observe(None).ok_or("first read")?;
 
-    // A file other than SKILL.md changes in place; no record, settings, or cache folder above
-    // the version folder changes.
     write(&folder.join("skills/release-notes/reference.md"), "one")?;
     let added = observe(Some(&before.state)).ok_or("an added file is read")?;
     assert_ne!(
@@ -1040,8 +1053,6 @@ fn agents_and_commands_are_read_with_the_digest_an_install_keeps() -> TestResult
     Ok(())
 }
 
-/// Codex loads only skills from a plugin, so its plugin's agents are never read and its Agent
-/// Targets never wait for a plugin observation.
 #[test]
 fn codex_reads_only_the_skills_of_a_plugin() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1194,8 +1205,6 @@ fn harness_markers_in_a_plugin_folder_change_nothing() -> TestResult {
     );
     assert_eq!(plugin_file_reads::take(), 0, "only stamps were compared");
 
-    // A plugin that is one root skill never takes the markers into the skill, and a marker
-    // that is a link does not void it.
     fs::remove_dir_all(&folder)?;
     write(&folder.join("SKILL.md"), SKILL)?;
     write(&folder.join(".orphaned_at"), "1795210251199")?;
@@ -1203,10 +1212,16 @@ fn harness_markers_in_a_plugin_folder_change_nothing() -> TestResult {
     symlink(fixture.home.join("elsewhere"), folder.join(".in_use/4242"))?;
     let (_, inventory) = fixture.observe(&[]);
     let [skill] = inventory.members() else {
-        return Err(format!("expected the root skill: {inventory:?}").into());
+        return Err(
+            format!("a marker that is a link does not void a root skill: {inventory:?}").into(),
+        );
     };
     assert_eq!(skill.path, None);
-    assert_eq!(skill.digest, digest_of(SKILL)?);
+    assert_eq!(
+        skill.digest,
+        digest_of(SKILL)?,
+        "a root skill never takes the markers into the skill"
+    );
     Ok(())
 }
 
@@ -1246,17 +1261,28 @@ fn claude_code_install_facts_are_read_and_a_clone_is_confined() -> TestResult {
         Some("github.com/acme/tools")
     );
 
-    // A clone outside the marketplaces folder, or reached through a link, is not used.
     let outside = fixture.home.join("elsewhere/acme");
     fs::create_dir_all(&outside)?;
     known(&outside)?;
-    assert_eq!(fixture.observe(&[]).1.members()[0].marketplace_clone, None);
+    assert_eq!(
+        fixture.observe(&[]).1.members()[0].marketplace_clone,
+        None,
+        "a clone outside the marketplaces folder"
+    );
     let linked = fixture.claude("plugins/marketplaces/linked");
     symlink(&outside, &linked)?;
     known(&linked)?;
-    assert_eq!(fixture.observe(&[]).1.members()[0].marketplace_clone, None);
+    assert_eq!(
+        fixture.observe(&[]).1.members()[0].marketplace_clone,
+        None,
+        "a clone reached through a link"
+    );
     known(&fixture.claude("plugins/marketplaces/../cache"))?;
-    assert_eq!(fixture.observe(&[]).1.members()[0].marketplace_clone, None);
+    assert_eq!(
+        fixture.observe(&[]).1.members()[0].marketplace_clone,
+        None,
+        "a clone path leaving the marketplaces folder"
+    );
     Ok(())
 }
 
@@ -1292,17 +1318,19 @@ fn an_installed_plugin_that_loads_nowhere_is_reported_disabled() -> TestResult {
     assert_eq!(disabled(&inventory), claude, "managed off");
     fs::remove_file(fixture.managed().join("managed-settings.json"))?;
 
-    // Uninstalled: no record names it, so it is neither provided nor disabled.
     fixture.records("{\"version\": 2, \"plugins\": {}}")?;
     let (_, inventory) = fixture.observe(&[]);
     assert!(is_empty(&inventory));
-    assert!(disabled(&inventory).is_empty());
+    assert!(
+        disabled(&inventory).is_empty(),
+        "uninstalled: no record names it, so it is neither provided nor disabled"
+    );
 
-    // Codex: a cached plugin no config enables.
     codex_plugin(&fixture, "1.0.0")?;
     assert_eq!(
         disabled(&fixture.observe(&[]).1),
-        [(HarnessId::Codex, "acme-tools".to_owned())]
+        [(HarnessId::Codex, "acme-tools".to_owned())],
+        "Codex: a cached plugin no config enables"
     );
     Ok(())
 }
@@ -1311,20 +1339,22 @@ fn an_installed_plugin_that_loads_nowhere_is_reported_disabled() -> TestResult {
 fn a_plugin_over_the_bundle_limits_is_skipped_before_any_file_is_read() -> TestResult {
     let fixture = Fixture::new()?;
     let folder = enabled_user_plugin(&fixture)?;
-    // A sparse file larger than one bundle file may be: nothing is written to disk.
     fs::create_dir_all(folder.join("assets"))?;
-    fs::File::create(folder.join("assets/model.bin"))?
+    let sparse_so_nothing_is_written_to_disk = fs::File::create(folder.join("assets/model.bin"))?;
+    sparse_so_nothing_is_written_to_disk
         .set_len(crate::bundle_entries::MAX_BUNDLE_FILE_BYTES + 1)?;
     plugin_file_reads::reset();
     let (_, inventory) = fixture.observe(&[]);
     assert!(is_empty(&inventory));
     assert_eq!(plugin_file_reads::take(), 0, "no plugin file was read");
 
-    // A symlink anywhere in the plugin voids it the same way.
     fs::remove_dir_all(folder.join("assets"))?;
     symlink(fixture.home.join("elsewhere"), folder.join("link"))?;
     plugin_file_reads::reset();
-    assert!(is_empty(&fixture.observe(&[]).1));
+    assert!(
+        is_empty(&fixture.observe(&[]).1),
+        "a symlink anywhere in the plugin voids it the same way"
+    );
     assert_eq!(plugin_file_reads::take(), 0);
     Ok(())
 }
@@ -1341,11 +1371,11 @@ fn a_drop_in_folder_listing_stops_past_its_bound() -> TestResult {
         drop_in_files(&folder).map(|files| files.len()),
         Ok(MAX_DROP_INS)
     );
-    // Entries that are not drop-ins do not count.
     fs::write(folder.join("notes.txt"), "")?;
     assert_eq!(
         drop_in_files(&folder).map(|files| files.len()),
-        Ok(MAX_DROP_INS)
+        Ok(MAX_DROP_INS),
+        "entries that are not drop-ins do not count"
     );
     fs::write(folder.join("9999.json"), "{}")?;
     assert_eq!(drop_in_files(&folder), Err(()));
@@ -1386,19 +1416,19 @@ fn a_copy_linked_into_a_plugin_folder_is_that_plugins() -> TestResult {
         linked_plugin(&fixture.environment, &linked_source(&alias, &cached)).as_deref(),
         Some("acme-tools")
     );
-    // A link elsewhere (even into a harness's own skills), and a copy that is no link, are no
-    // plugin's.
     let own = fixture.claude("skills/socratic-reasoning");
     assert_eq!(
         linked_plugin(&fixture.environment, &linked_source(&alias, &own)),
-        None
+        None,
+        "a link into a harness's own skills is no plugin's"
     );
     assert_eq!(
         linked_plugin(
             &fixture.environment,
             &linked_source(&marketplace, &marketplace)
         ),
-        None
+        None,
+        "a copy that is no link is no plugin's"
     );
     Ok(())
 }
@@ -1515,7 +1545,6 @@ fn an_installed_copy_leaves_out_the_harness_markers() -> TestResult {
     Ok(())
 }
 
-/// A marketplace's catalog is read from the harness's clone of it, and never through a link.
 #[test]
 fn a_clone_catalog_is_read_locally_and_never_through_a_link() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1759,13 +1788,20 @@ fn cursor_loads_claude_codes_plugins_unless_its_third_party_setting_is_off() -> 
 fn amp_loads_every_cached_version_of_claude_codes_plugins_unless_a_placeholder_hides_it()
 -> TestResult {
     let fixture = Fixture::new()?;
-    // Turned off in Claude Code, and an older version Claude Code left behind.
     let current = fixture.plugin(SKILL)?;
     fixture.install(&current, "user", None)?;
-    enable(&fixture.claude("settings.json"), false)?;
-    let left = fixture.claude("plugins/cache/acme/acme-tools/0.9.0");
-    write(&left.join("skills/release-notes/SKILL.md"), SKILL)?;
-    write(&left.join(".orphaned_at"), "1796630430763")?;
+    let turned_off_in_claude_code = false;
+    enable(&fixture.claude("settings.json"), turned_off_in_claude_code)?;
+    let older_version_claude_code_left_behind =
+        fixture.claude("plugins/cache/acme/acme-tools/0.9.0");
+    write(
+        &older_version_claude_code_left_behind.join("skills/release-notes/SKILL.md"),
+        SKILL,
+    )?;
+    write(
+        &older_version_claude_code_left_behind.join(".orphaned_at"),
+        "1796630430763",
+    )?;
     let observe = || {
         let read = read_plugins(&fixture.environment, &[HarnessId::Amp], &[], None)
             .unwrap_or_else(|| panic!("a first observation always reads"));
@@ -1975,10 +2011,12 @@ fn antigravity_plugins_respect_config_json_enablement_and_fail_closed() -> TestR
     assert_eq!(first.plugins.disabled[0].plugin, "off-pack");
     assert!(read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none());
 
-    // Malformed config.json fails closed: yields no provided members.
     write(&fixture.home.join(".gemini/config/config.json"), "{broken")?;
     let broken = read_plugins(&fixture.environment, &active, &[], Some(&first.state))
         .ok_or("broken config is a change")?;
-    assert!(broken.plugins.members.is_empty());
+    assert!(
+        broken.plugins.members.is_empty(),
+        "a malformed config.json fails closed"
+    );
     Ok(())
 }

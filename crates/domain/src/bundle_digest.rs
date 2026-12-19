@@ -1,21 +1,18 @@
-//! Canonical content identity of a Resource bundle manifest.
+//! A bundle digest is `sha256:<64 lowercase hex>`. It hashes a domain-separated, length-prefixed
+//! encoding of the manifest entries sorted by the UTF-8 bytes of their relative paths:
 //!
-//! A digest is `sha256:<64 lowercase hex>`. It hashes a domain-separated, length-prefixed encoding of the manifest entries sorted by the
-//!   UTF-8 bytes of their relative paths:
+//! ```text
+//! "kitling-bundle-v1\n"
+//! u64be(entry count)
+//! for each entry in ascending path-byte order:
+//!     u64be(len(path))   path bytes
+//!     u64be(len(digest)) file digest bytes (the manifest's file digest string, verbatim)
+//!     u8 executable      (0 or 1)
+//! ```
 //!
-//!   ```text
-//!   "kitling-bundle-v1\n"
-//!   u64be(entry count)
-//!   for each entry in ascending path-byte order:
-//!       u64be(len(path))   path bytes
-//!       u64be(len(digest)) file digest bytes (the manifest's file digest string, verbatim)
-//!       u8 executable      (0 or 1)
-//!   ```
-//!
-//!   File sizes and media types are not part of bundle identity. Paths are unique within a
-//!   bundle; the encoding is still total for duplicate paths because ties are ordered by digest
-//!   and executable bit.
-//!
+//! File sizes and media types are not part of bundle identity. Paths are unique within a
+//! bundle; the encoding is still total for duplicate paths because ties are ordered by digest
+//! and executable bit.
 
 use sha2::{Digest as _, Sha256};
 

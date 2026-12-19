@@ -216,8 +216,7 @@ fn an_upgrade_that_breaks_a_foreign_key_is_rolled_back() -> TestResult {
     Ok(())
 }
 
-/// SQLite's create-copy-drop-rename rebuild of a parent table keeps its children's rows, because
-/// the upgrade runs with foreign keys off; with them on, dropping `projects` would cascade.
+/// With foreign keys on, dropping `projects` would cascade.
 #[test]
 fn a_step_can_rebuild_a_parent_table_without_cascading() -> TestResult {
     let root = tempdir()?;
@@ -322,8 +321,6 @@ fn release_fixtures() -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     Ok(fixtures)
 }
 
-/// Every Library a release created opens with this build, keeps its Resources and Revisions,
-/// and ends with the same schema as a new Library.
 #[test]
 fn every_release_fixture_opens_with_its_contents_and_the_current_schema() -> TestResult {
     let reference_root = tempdir()?;
@@ -357,10 +354,8 @@ fn every_release_fixture_opens_with_its_contents_and_the_current_schema() -> Tes
     Ok(())
 }
 
-/// The version 31 schema as it was frozen; see the file's header.
 const VERSION_31_SCHEMA: &str = include_str!("../../../tests/fixtures/schemas/v31.sql");
 
-/// Creates a version 31 Library at `root` from the frozen schema, with a new Library's identity.
 fn version_31_library(root: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
     let identity = tempdir()?;
     drop(current_library(identity.path())?);
@@ -378,8 +373,6 @@ fn version_31_library(root: &Path) -> Result<Connection, Box<dyn std::error::Err
     Ok(old)
 }
 
-/// The Library on a Mac that ran a version 31 build opens with this build and ends with a new
-/// Library's schema.
 #[test]
 fn a_version_31_library_opens_with_the_current_schema() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);
@@ -396,9 +389,7 @@ fn a_version_31_library_opens_with_the_current_schema() -> TestResult {
     Ok(())
 }
 
-/// Upgrading a version 31 Library keeps the rows of the tables it rebuilds, and the rebuilt
-/// tables take the values this build writes, which `schema_shape` can't show because it skips
-/// CHECK constraints.
+/// `schema_shape` skips CHECK constraints, so only rows show the rebuilt tables' new values.
 #[test]
 fn a_version_31_upgrade_keeps_rows_and_takes_new_values() -> TestResult {
     let root = tempdir()?;
@@ -527,8 +518,6 @@ fn a_version_32_upgrade_adds_harness_plugin_adoptions() -> TestResult {
     Ok(())
 }
 
-/// A version 33 Library gains `saved_copy_revisions` and its head-guard triggers; a saved copy
-/// cannot become the head and cascades away when its Resource is deleted.
 #[test]
 fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);
@@ -711,8 +700,6 @@ fn a_version_35_upgrade_adds_project_plugin_adoptions() -> TestResult {
     Ok(())
 }
 
-/// A version 36 Library gains `resources.slug`, filled from the payloads it already holds and
-/// kept by the triggers as rows are written.
 #[test]
 fn a_version_36_upgrade_fills_resource_slugs() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);
@@ -755,8 +742,6 @@ fn a_version_36_upgrade_fills_resource_slugs() -> TestResult {
     Ok(())
 }
 
-/// A version 37 Library gains the empty `delivery_in_sync` cache, which cascades with its
-/// Resource.
 #[test]
 fn a_version_37_upgrade_adds_the_delivery_in_sync_cache() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);

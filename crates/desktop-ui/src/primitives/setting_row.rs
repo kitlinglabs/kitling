@@ -1,6 +1,3 @@
-//! A settings row: a title and optional description beside (or above) a control, drawn the way
-//! Kit's `Settings` page draws a `SettingItem`, for settings outside a `Settings` page.
-
 use gpui::{
     AnyElement, App, Axis, ElementId, InteractiveElement as _, IntoElement, ParentElement,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
@@ -218,8 +215,6 @@ mod tests {
         }
     }
 
-    /// A row led by a picture is still one group, named by its accessible label rather than a
-    /// title carrying a mark, and its field stays the next Tab stop, activated by Enter.
     #[gpui::test]
     fn a_led_row_is_a_named_group_whose_field_takes_the_keyboard(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);

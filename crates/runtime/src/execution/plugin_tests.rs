@@ -1,4 +1,4 @@
-//! Harness plugins end to end (sources plan, Phase 8): fixture plugin records under an isolated
+//! Harness plugins end to end: fixture plugin records under an isolated
 //! harness home decide which Targets automatic delivery skips.
 
 use super::*;
@@ -250,9 +250,6 @@ fn an_enabled_plugin_skips_the_matching_target() -> TestResult {
     Ok(())
 }
 
-/// Deleting a Resource or turning it off leaves the plugin's own copy loading in its harness:
-/// the deletion plan and the Turn off outcome both name that harness and plugin, so the user is
-/// told it still loads there.
 #[test]
 fn delete_and_turn_off_say_which_plugin_still_loads_the_resource() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -289,9 +286,6 @@ fn delete_and_turn_off_say_which_plugin_still_loads_the_resource() -> TestResult
     Ok(())
 }
 
-/// Codex can turn the one skill off: a delete or Turn off says so through the load's switch,
-/// and once Codex's settings turn it off, a load is no longer a load and Turn on lists it to
-/// turn on again.
 #[test]
 fn codex_plugin_skills_carry_the_switch_codex_turns_them_off_by() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -356,9 +350,6 @@ fn codex_plugin_skills_carry_the_switch_codex_turns_them_off_by() -> TestResult 
     Ok(())
 }
 
-/// Cursor loads Claude Code's plugins. Once a Claude Code plugin gives Cursor the same Skill,
-/// a refresh removes the copy Kitling had delivered into `~/.cursor/skills`, unless it was
-/// edited there; when the plugin stops giving it, Kitling's copy comes back.
 #[test]
 fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
@@ -917,9 +908,11 @@ fn kitlings_copy_for_a_provided_target_is_removed_only_by_a_reviewed_removal() -
     let detail = fixture.detail(&resource_id)?;
     assert!(PluginFixture::claude_receipt(&detail).is_none());
 
-    // And it is not delivered again while the plugin provides it.
     fixture.add_project("later")?;
-    assert!(!fixture.has_claude_copy());
+    assert!(
+        !fixture.has_claude_copy(),
+        "not delivered again while the plugin provides it"
+    );
     Ok(())
 }
 
@@ -1011,10 +1004,12 @@ fn before_the_first_observation_nothing_is_delivered_to_plugin_harnesses() -> Te
     ];
     assert!(copies.iter().all(|copy| !copy.exists()));
 
-    // The observation finds no plugin and reconciles what waited.
     harness.runtime.request_plugin_observation();
     harness.runtime.run_until_idle();
-    assert!(copies.iter().all(|copy| copy.exists()));
+    assert!(
+        copies.iter().all(|copy| copy.exists()),
+        "the observation finds no plugin and reconciles what waited"
+    );
     Ok(())
 }
 
@@ -1046,9 +1041,6 @@ fn with_automatic_checks_off_startup_does_not_deliver_to_a_provided_target() -> 
     Ok(())
 }
 
-/// A plugin record is a plugin watch root, never a source root: its change asks only for the
-/// stamp-cached plugin observation, which reconciles every Resource when what plugins provide
-/// changed.
 #[test]
 fn a_changed_plugin_record_is_watched_observed_and_reconciled() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1105,14 +1097,14 @@ fn a_superseded_observations_change_is_reconciled_by_the_retry() -> TestResult {
         });
     assert!(!fixture.has_claude_copy());
 
-    // The retry finds nothing new to read, yet reconciles the change.
     fixture.observe();
-    assert!(fixture.has_claude_copy());
+    assert!(
+        fixture.has_claude_copy(),
+        "the retry finds nothing new to read, yet reconciles the change"
+    );
     Ok(())
 }
 
-/// A Project's settings count only once the user trusts it: an untrusted Project's `false` is
-/// ignored, a trusted one's keeps Kitling's user copy.
 #[test]
 fn only_a_trusted_projects_settings_decide() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1186,10 +1178,6 @@ fn a_modified_copy_at_a_provided_target_is_not_removable_and_stays_visible() -> 
     Ok(())
 }
 
-/// A plugin observation is not skipped because a source observation was asked for with it:
-/// when the source observation fails, the plugin one still runs. One that keeps failing is
-/// retried with backoff, and after a few failures the Library stops waiting for plugins, so
-/// what waited is delivered rather than deferred for the whole session.
 #[test]
 fn a_failing_observation_is_retried_and_then_stops_deferring_delivery() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -1287,7 +1275,6 @@ fn a_slow_retry_after_the_fallback_commits_the_real_inventory_and_reconciles() -
         None,
         "one slow retry at a time"
     );
-    // The slow retry's timer fires.
     requeue_plugin_fallback_retry(scheduler);
     fixture.harness.runtime.run_until_idle();
 
@@ -1358,16 +1345,13 @@ fn spans_opened(run: impl FnOnce()) -> Vec<String> {
             }
         }
     }
-    // A second dispatcher keeps callsite interest per thread (see the scheduler's span tests).
-    let _second_dispatcher = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _second_dispatcher = crate::test_support::keep_callsite_interest_per_thread();
     let names = Names::default();
     tracing::subscriber::with_default(tracing_subscriber::registry().with(names.clone()), run);
     names.0.lock().map_or_default(|names| names.clone())
 }
 
-/// Reconciliation and protocol reads never build a deletion plan (which inspects every copy
-/// and native source of the Resource); only the app's detail view reviews Kitling's copies at
-/// provided Targets.
+/// A deletion plan inspects every copy and native source of the Resource.
 #[test]
 fn reconciliation_and_plain_reads_build_no_deletion_plan() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
@@ -1452,8 +1436,6 @@ fn a_reverted_copy_at_a_provided_target_reads_in_sync_and_removable() -> TestRes
     Ok(())
 }
 
-/// A create says plugins provide it only when they account for every active Target; one the
-/// user excluded keeps the outcome it had without plugins.
 #[test]
 fn a_create_is_provided_by_plugin_only_when_every_active_target_is() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1630,8 +1612,6 @@ fn an_installed_plugin_is_brought_in_locally_and_delivered_elsewhere() -> TestRe
     Ok(())
 }
 
-/// With bringing in plugins turned off in Kitling's settings, an installed plugin stays out of
-/// the Library, and Claude Code's settings and files are never touched.
 #[test]
 fn turned_off_an_installed_plugin_stays_out() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1660,8 +1640,6 @@ fn turned_off_an_installed_plugin_stays_out() -> TestResult {
     Ok(())
 }
 
-/// Never-overwrite guard: a Target provided by an enabled harness plugin is never backed up or
-/// overwritten by automatic sync even if a copy exists at Kitling's plugin path or is edited.
 #[test]
 fn plugin_provided_target_is_left_alone_by_automatic_sync() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1671,7 +1649,6 @@ fn plugin_provided_target_is_left_alone_by_automatic_sync() -> TestResult {
     let resource_id = fixture.import(SKILL)?;
     fixture.observe();
 
-    // Write a differing file at Kitling's plugin path for Claude Code and reconcile.
     let kitling_copy = fixture
         .home
         .join(".claude/skills/kitling/skills/release-notes/SKILL.md");

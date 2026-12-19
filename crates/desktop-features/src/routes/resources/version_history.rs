@@ -1,13 +1,9 @@
-//! The inspector's version history (ADR 0002): the selected Resource's versions in one list,
-//! newest first. A version expands in place to show what it changed from the version before it
-//! (L5 in `design/library-control/wireframes.html`), an earlier one with Use this version.
-//! Opened from See changes on a waiting update, a row above the current version shows what
-//! that update would change before it applies.
+//! The inspector's version history: the selected Resource's versions, newest first.
 //!
-//! [`VersionHistory`] is the entity the detail pane observes and places while the history is
-//! open; `version_history_view.rs` renders it. The Resources route opens and closes it, and runs
-//! Use this version (`resource_version_restore.rs`), because the route owns the inspector edit a
-//! restore may have to discard first.
+//! Opened from See changes on a waiting update, a row above the current version shows what
+//! that update would change before it applies. The Resources route runs Use this version
+//! (`resource_version_restore.rs`), because the route owns the inspector edit a restore may have
+//! to discard first.
 //!
 //! The Version history lists published versions only ([`HistoryScope::Published`]). Versions an
 //! agent tried and left unpublished are reviewed on the Evals page, which shows the same entity
@@ -696,6 +692,8 @@ pub(crate) struct VersionRestoreRequest {
     pub(crate) revision_id: RevisionId,
     pub(crate) expected_head_revision_id: RevisionId,
     pub(crate) attempt_by: Option<String>,
+    /// The restored version's number, when the picker knows it, for the notice.
+    pub(crate) number: Option<usize>,
     session: u64,
 }
 
@@ -707,6 +705,7 @@ impl VersionRestoreRequest {
         resource_id: ResourceId,
         name: SharedString,
         revision_id: RevisionId,
+        number: Option<usize>,
         expected_head_revision_id: RevisionId,
         session: u64,
     ) -> Self {
@@ -716,6 +715,7 @@ impl VersionRestoreRequest {
             revision_id,
             expected_head_revision_id,
             attempt_by: None,
+            number,
             session,
         }
     }
@@ -776,7 +776,6 @@ pub(crate) struct VersionHistory {
     library: Entity<LibrarySessionController>,
     pub(super) focus_handle: FocusHandle,
     resource_id: Option<ResourceId>,
-    /// The open Resource's name.
     resource_name: SharedString,
     sources: Vec<NativeSourceRef>,
     session: u64,
@@ -1387,6 +1386,7 @@ impl VersionHistory {
                 .attempt
                 .as_ref()
                 .map(|attempt| attempt.agent.clone()),
+            number: None,
             session: self.session,
         };
         self.restore = RestoreState::Pending;

@@ -233,7 +233,7 @@ impl SourceUrl {
 
     /// Whether `other` is reached the same way (the same transport form, ssh user, host, and
     /// port) and under the same namespace: a repository a marketplace catalog names is fetched
-    /// with the user's credentials only then (sources plan, Decisions → Access).
+    /// with the user's credentials only then.
     ///
     /// The scp form (`git@h:acme/x`) is relative to the ssh user's home folder while
     /// `ssh://git@h/acme/x` is absolute, so the two can name different directories; they, an
@@ -1195,7 +1195,6 @@ mod tests {
         );
     }
 
-    /// Asserts `result` refuses `field` with `message`.
     #[track_caller]
     fn refuses_with<T: std::fmt::Debug>(
         result: &Result<T, ValidationError>,
@@ -1352,7 +1351,6 @@ mod tests {
         }
     }
 
-    /// Asserts decoding `json` as an [`UpstreamSourceKind`] fails with `message`.
     #[track_caller]
     fn decoding_refuses(json: serde_json::Value, message: &str) {
         let decoded = serde_json::from_value::<UpstreamSourceKind>(json);
@@ -1495,9 +1493,6 @@ mod tests {
         Ok(())
     }
 
-    /// a path segment is percent-decoded once and checked in its decoded form, so an
-    /// encoded backslash, a double-encoded dot, or a `;` cannot reach a server that decodes it.
-    /// The URL handed to git stays as written.
     #[test]
     fn decoded_path_segments_refuse_separators_and_double_encoding() -> Result<(), ValidationError>
     {
@@ -1577,8 +1572,6 @@ mod tests {
         Ok(())
     }
 
-    /// A plugin moved within its repository only when the location is reached the same way:
-    /// another port, user, or transport is another server, even with the same identity.
     #[test]
     fn a_move_within_a_repository_needs_the_same_server() -> Result<(), ValidationError> {
         let catalog = ProposedSource::parse("https://github.com/acme/plugins", None, None)?;
@@ -1636,7 +1629,6 @@ mod tests {
         ] {
             refuses(&PluginDefinition::parse(invalid), "definition");
         }
-        // A stored or received kind validates its definition on the way in.
         decoding_refuses(
             serde_json::json!({
                 "kind": "marketplace",
@@ -1877,8 +1869,8 @@ mod tests {
 
     #[test]
     fn a_cyrillic_homoglyph_host_is_refused() {
-        // "аpple.com" with a Cyrillic а (U+0430).
-        let error = SourceUrl::parse("https://\u{0430}pple.com/acme/skills");
+        let cyrillic_a_apple = "https://\u{0430}pple.com/acme/skills";
+        let error = SourceUrl::parse(cyrillic_a_apple);
         assert!(matches!(error, Err(error) if error.message.contains("ASCII")));
     }
 
@@ -2017,7 +2009,6 @@ mod tests {
             let encoded = serde_json::to_string(&kind)?;
             assert_eq!(serde_json::from_str::<UpstreamSourceKind>(&encoded)?, kind);
         }
-        // Validation runs on the way in, too.
         decoding_refuses(
             serde_json::json!({ "kind": "git", "url": "ssh://-oProxyCommand=x/y" }),
             "A source host may not begin with '-'",
@@ -2065,8 +2056,6 @@ mod tests {
         Ok(())
     }
 
-    /// A skill's own subfolder is part of it even when a sibling's name sorts between the two
-    /// (`-` sorts before `/`).
     #[test]
     fn a_skill_inside_another_is_not_a_member_of_its_own() -> Result<(), ValidationError> {
         let snapshot = UpstreamSnapshot::new(

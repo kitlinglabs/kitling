@@ -541,11 +541,13 @@ mod upstream_tests {
                 path: "SKILL.md".into()
             })
         );
-        // Answering only the other row still leaves the field unanswered.
-        assert!(matches!(
-            member_decisions(&member, &[take("notes.md", FileChoice::Observed)]),
-            Err(UpstreamResolveError::FlagUnanswered { .. })
-        ));
+        assert!(
+            matches!(
+                member_decisions(&member, &[take("notes.md", FileChoice::Observed)]),
+                Err(UpstreamResolveError::FlagUnanswered { .. })
+            ),
+            "answering only the other row still leaves the field unanswered"
+        );
         for choice in [FileChoice::Observed, FileChoice::Canonical] {
             let decided = member_decisions(&member, &[take("SKILL.md", choice)])
                 .unwrap_or_else(|error| panic!("{error}"));
@@ -645,7 +647,6 @@ mod upstream_tests {
         assert!(member_rows(&known).is_empty());
     }
 
-    /// A file changed on both sides has no default: it must be answered, either way.
     #[test]
     fn a_file_changed_on_both_sides_must_be_answered() {
         let base = [("SKILL.md", SKILL, false), ("notes.md", "a\n", false)];
@@ -673,10 +674,6 @@ mod upstream_tests {
         }
     }
 
-    /// An automatic update answers every flagged row with the update on its own, so the engine
-    /// accepts it, and says a new capability field on a path the person approved waits for
-    /// approval; on a path never approved it is declined and waits for nothing, and a changed
-    /// description alone leaves nothing waiting.
     #[test]
     fn an_automatic_update_takes_every_flagged_row() {
         let unapproved = capability_update();
@@ -754,9 +751,11 @@ mod upstream_tests {
         for (member, resolution) in [edited, other, clean].iter().zip(&automatic.resolutions) {
             assert!(member_decisions(member, &resolution.answers).is_ok());
         }
-        // An edit the update leaves alone keeps nothing back.
         let untouched = member("deploy", &base, &mine, &base, plain());
-        assert!(update_answers(&plan(vec![untouched])).kept.is_empty());
+        assert!(
+            update_answers(&plan(vec![untouched])).kept.is_empty(),
+            "an edit the update leaves alone keeps nothing back"
+        );
     }
 
     #[test]

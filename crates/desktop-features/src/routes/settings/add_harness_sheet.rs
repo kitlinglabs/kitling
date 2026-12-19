@@ -1,5 +1,4 @@
-//! The Add a harness sheet: a name, the
-//! app's skills folder (typed, or picked with Choose) and, optionally, the folder it reads
+//! The Add a harness sheet: a name, the app's skills folder, and optionally the folder it reads
 //! inside each Project.
 //!
 //! Kitling reads the skills folder once typing pauses and says what it found. Add harness is

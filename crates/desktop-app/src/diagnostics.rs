@@ -1,9 +1,7 @@
 //! The Diagnostics port: privacy-safe lifecycle milestones for local performance profiles.
 //!
-//! Application and presentation code mark milestones here; the composition root installs the
-//! sink (`infrastructure::performance` in the app). Without one (tests, the verify sandbox)
-//! milestones are dropped. Which milestones are once-only is decided here, so callers behave the
-//! same whether or not a sink is installed.
+//! Which milestones are once-only is decided here, so callers behave the same whether or not a
+//! sink is installed.
 
 use std::sync::{
     OnceLock,
@@ -66,7 +64,6 @@ pub enum Milestone {
     WindowRequested,
     WindowRendererReady,
     WindowOrderedFront,
-    /// The window's first display link started, so frames can be drawn.
     WindowDisplayLinkStarted,
     WindowPlatformReady,
     WindowRootCreated,
@@ -93,8 +90,7 @@ pub enum Milestone {
     SourcesCurrent,
     ChangeShown,
     DeleteSheetRequested,
-    /// Every member of the Delete sheet a window opened has its first plan answer, so Delete
-    /// can be pressed.
+    /// Every member has its first plan answer, so Delete can be pressed.
     DeleteSheetReady,
     ResourceRead,
     RevisionsRead,

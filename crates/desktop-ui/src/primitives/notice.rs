@@ -1,6 +1,3 @@
-//! A notice: a bordered banner over a page's content saying what happened, in a title and an
-//! optional line of body, with the actions it offers at its end.
-
 use gpui::{
     AnyElement, App, ElementId, IntoElement, RenderOnce, Role, SharedString, StyleRefinement,
     Styled, Window, div, prelude::*,
@@ -158,8 +155,6 @@ mod tests {
         }
     }
 
-    /// The banner is a status named by its title and body together, and its action is the next
-    /// Tab stop, activated by Enter.
     #[gpui::test]
     fn a_notice_is_a_named_status_whose_action_takes_the_keyboard(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);

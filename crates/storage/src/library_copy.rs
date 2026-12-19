@@ -1,8 +1,4 @@
-//! A copy of a person's Library inside the verify sandbox.
-//!
-//! For `cargo xtask verify --library-copy` (docs/agent-verification.md): the database
-//! snapshot, the rewrite that points every path the copy names at the sandbox, and the scan
-//! that refuses a copy still naming a place outside it.
+//! A copy of a person's Library inside the verify sandbox (`cargo xtask verify --library-copy`).
 //!
 //! The Library stores absolute paths into its person's home (Installation receipts, Targets'
 //! install roots, Native sources, Projects, a symlink a link-only source left). A frame that
@@ -189,16 +185,13 @@ pub struct NamedPaths {
     pub folders: BTreeSet<PathBuf>,
 }
 
-/// Maps an I/O error at `path` into a [`LibraryCopyError`].
 fn io_at(path: &Path) -> impl FnOnce(std::io::Error) -> LibraryCopyError {
     let path = path.to_path_buf();
     move |source| LibraryCopyError::Io { path, source }
 }
 
-/// Whether the file `name` is a SQLite database or one of its side files.
-///
-/// Side files are `-wal`, `-shm` and `-journal`. A copy never takes one as bytes: a database
-/// being written is not consistent, and it names paths a copy must rewrite.
+/// A copy never takes a database or its side files as bytes: a database being written is not
+/// consistent, and it names paths a copy must rewrite.
 #[must_use]
 pub fn is_database_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -209,15 +202,12 @@ pub fn is_database_file(name: &str) -> bool {
         || lower.contains(".sqlite-")
 }
 
-/// Whether the file `name` is a lock another process holds: a copy never takes one.
 fn is_lock_file(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".lock")
 }
 
-/// Copies the Library folder `source` into `destination`.
-///
-/// Every file is copied except databases and locks, at any depth (clones where the volume makes
-/// them, see [`clone_path`]); then the database comes through [`snapshot_database`].
+/// Every file is copied except databases and locks, at any depth; then the database comes
+/// through [`snapshot_database`].
 pub fn copy_library(source: &Path, destination: &Path) -> Result<(), LibraryCopyError> {
     std::fs::create_dir_all(destination).map_err(io_at(destination))?;
     for entry in std::fs::read_dir(source).map_err(io_at(source))? {
@@ -239,10 +229,8 @@ pub fn copy_library(source: &Path, destination: &Path) -> Result<(), LibraryCopy
     )
 }
 
-/// Copies `from` (a file, folder, or symlink, never followed) to `to`, whose parent is made.
-///
-/// It is an APFS clone (`cp -c`) where the volume makes one, a byte copy otherwise. Refuses to
-/// write over something at `to`, or through a symlink on the way to it.
+/// An APFS clone (`cp -c`) where the volume makes one, a byte copy otherwise; symlinks are never
+/// followed. Refuses to write over something at `to`, or through a symlink on the way to it.
 pub fn clone_path(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
     if let Some(link) = to.ancestors().skip(1).find(|ancestor| {
         std::fs::symlink_metadata(ancestor).is_ok_and(|metadata| metadata.is_symlink())
@@ -281,7 +269,6 @@ pub fn clone_path(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
     copy_bytes(from, to)
 }
 
-/// Copies `from` to `to` byte for byte, symlinks as symlinks (never followed).
 fn copy_bytes(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
     let kind = std::fs::symlink_metadata(from)
         .map_err(io_at(from))?
@@ -308,7 +295,7 @@ fn copy_bytes(from: &Path, to: &Path) -> Result<(), LibraryCopyError> {
     Ok(())
 }
 
-/// Removes every file below `root` whose name `matches`; symlinks are never followed.
+/// Symlinks are never followed.
 fn remove_matching(root: &Path, matches: &dyn Fn(&str) -> bool) -> Result<(), LibraryCopyError> {
     for entry in std::fs::read_dir(root).map_err(io_at(root))? {
         let entry = entry.map_err(io_at(root))?;
@@ -323,8 +310,7 @@ fn remove_matching(root: &Path, matches: &dyn Fn(&str) -> bool) -> Result<(), Li
     Ok(())
 }
 
-/// Snapshots the database at `source` into a new file at `destination` with SQLite's online
-/// backup, consistent while another process writes. `source` is opened read-only.
+/// SQLite's online backup is consistent while another process writes.
 pub fn snapshot_database(source: &Path, destination: &Path) -> Result<(), LibraryCopyError> {
     let at = |path: &Path| {
         let path = path.to_path_buf();
@@ -689,7 +675,6 @@ fn quoted(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
 }
 
-/// Every symlink under `root` (not followed), `root` included when it is one.
 fn symlinks(root: &Path) -> Result<Vec<PathBuf>, LibraryCopyError> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];

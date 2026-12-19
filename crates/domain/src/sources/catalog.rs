@@ -273,7 +273,6 @@ pub fn verify_catalog(bytes: &[u8], keys: &CatalogKeys) -> Result<Catalog, Catal
     Ok(catalog)
 }
 
-/// Why a catalog cannot be signed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CatalogSignError {
     #[error("the private key is not a 32-byte Ed25519 seed")]

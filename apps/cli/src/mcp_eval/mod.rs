@@ -1,18 +1,13 @@
-//! `kitling eval mcp <suite>`: the MCP eval suite.
-//!
-//! Every trial starts from a fresh sandbox: an empty HOME and Library, seeded from the suite's
-//! `library.json` through `kitling.cli/1`. Claude Code then answers the case prompt headless with
-//! only `kitling mcp` serving that Library, its HOME pointed into the sandbox, so installs land
-//! in the sandbox's harness folders. A read-only case is graded on its final answer, a write case
-//! on the Library state it left, read back in process; then the sandbox is deleted.
+//! Every `kitling eval mcp <suite>` trial starts from a fresh sandbox: an empty HOME and
+//! Library, seeded from the suite's `library.json` through `kitling.cli/1`. Claude Code then
+//! answers the case prompt headless with only `kitling mcp` serving that Library, its HOME
+//! pointed into the sandbox, so installs land in the sandbox's harness folders. A read-only case
+//! is graded on its final answer, a write case on the Library state it left, read back in
+//! process; then the sandbox is deleted.
 //!
 //! The report holds counts only: per case, passes, graded tries and infrastructure failures, and
 //! per trial, tool calls to the server, the ones that failed, tokens and wall time. Why a trial
 //! failed goes to stderr as the run goes, never into the report.
-//!
-//! - [`suite`]: the suite folder;
-//! - [`sandbox`]: one trial's HOME and Library, seeding them and the server that serves them;
-//! - [`grade`]: the answer and the Library state.
 
 pub mod grade;
 pub mod sandbox;
@@ -35,7 +30,6 @@ use crate::eval::{fail, interrupt_flag, lookup};
 use sandbox::Sandbox;
 use suite::{McpCase, McpGrader, McpSuite};
 
-/// The report's schema tag.
 pub const REPORT_SCHEMA: &str = "kitling.mcp-eval-report/1";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

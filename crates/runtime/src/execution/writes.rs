@@ -30,8 +30,10 @@ use engine::{
 };
 use library_backend::{SqliteLibraryBackend, SqliteLibraryBackendError};
 
-// Boxing the mutation would add an allocation per write; the outcome is moved once per job.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "boxing the mutation would add an allocation per write; the outcome is moved once per job"
+)]
 pub enum WriteOutcome {
     Response(OneShotResponse),
     Mutation {
@@ -281,9 +283,9 @@ fn await_committed_delivery(
     read_model: &mut LibraryStatusReadModel,
 ) {
     scheduler.hold_committed_delivery(reconciliation);
-    // With nothing counted, or no delivery to wait for (automatic work is paused), the count
-    // stands.
-    if read_model.attention_count == 0 || !scheduler.awaits_delivery() {
+    let nothing_counted = read_model.attention_count == 0;
+    let no_delivery_to_wait_for = !scheduler.awaits_delivery();
+    if nothing_counted || no_delivery_to_wait_for {
         return;
     }
     let attention = {

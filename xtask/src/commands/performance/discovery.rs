@@ -1,5 +1,3 @@
-//! Headless discovery scenarios: native harness traversal timed against a fixture.
-
 use std::{path::PathBuf, time::Instant};
 
 use anyhow::Result;

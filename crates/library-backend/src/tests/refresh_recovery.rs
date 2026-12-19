@@ -166,8 +166,6 @@ fn opening_another_backend_never_recovers_an_admitted_live_operation() -> Result
         &engine::operation::Actor::app(),
     )?;
 
-    // A second backend (desktop prompt reads, a CLI) opens its own index while the first
-    // mutation sits between `begin` and completion.
     let other = SqliteLibraryBackend::new(root.path(), environment.clone());
     other.with_index_store(|store| store.read_model(&AwaitedDelivery::Nothing, None))?;
     let state = |backend: &SqliteLibraryBackend| {
@@ -320,14 +318,10 @@ fn an_interrupted_harness_instruction_create_can_be_resolved() -> Result<(), Box
     Ok(())
 }
 
-/// A Library whose resource lost its canonical files (for example, macOS emptied a Library kept
-/// under `/tmp`) still lists every resource: the page reads metadata, not bundle bytes.
 #[test]
 fn a_resource_missing_its_files_does_not_fail_the_resource_page() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
-    // A user-scope Claude Code plugin with a Skill, so the page enriches Skills with plugin
-    // availability.
     let plugin = home
         .path()
         .join(".claude/plugins/cache/acme/acme-tools/1.0.0");

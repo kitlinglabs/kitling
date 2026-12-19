@@ -1,5 +1,3 @@
-//! The accessibility tree of a rendered Markdown document.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;

@@ -126,27 +126,25 @@ pub struct HarnessSpec {
     pub instruction: Option<InstructionSpec>,
     #[serde(default)]
     pub invocation: InvocationSpec,
-    /// Symlink and linked-delivery behaviour.
     #[serde(default)]
     pub delivery: DeliverySpec,
     #[serde(default)]
     pub runtime: Vec<RuntimeDescriptorSpec>,
     #[serde(default)]
     pub usage: Vec<UsageSourceSpec>,
-    /// Where the harness records its installed and enabled plugins, read by a registered
-    /// reader (sources plan, Phase 8). `None`: Kitling never treats a Target as provided by a
-    /// plugin.
+    /// Where the harness records its installed and enabled plugins, read by a registered reader.
+    /// `None`: Kitling never treats a Target as provided by a plugin.
     #[serde(default)]
     pub plugins: Option<PluginsSpec>,
-    /// How Kitling runs the harness headless for an eval trial.
-    /// `None`: the harness can't be evaluated.
+    /// How Kitling runs the harness headless for an eval trial. `None`: the harness can't be
+    /// evaluated.
     #[serde(default)]
     pub headless: Option<HeadlessSpec>,
     /// Plugins Kitling only counts. `None`: every plugin the harness has is read, or it has none.
     #[serde(default)]
     pub unread_plugins: Option<UnreadPluginsSpec>,
-    /// How Settings › Agents connects the harness to `kitling mcp`.
-    /// `None`: Kitling shows no MCP setup for it.
+    /// How Settings › Agents connects the harness to `kitling mcp`. `None`: Kitling shows no MCP
+    /// setup for it.
     #[serde(default)]
     pub mcp_client: Option<mcp_client::McpClientSpec>,
     /// How Kitling detects whether this harness is actually installed on this Mac (pure `stat`

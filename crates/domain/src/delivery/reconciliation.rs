@@ -1,5 +1,3 @@
-//! Pure comparison policy for resource bundle manifests.
-
 use std::path::Path;
 
 use crate::{installation::InstallationReceipt, resource::ResourceFile};
@@ -107,7 +105,6 @@ mod tests {
             file("agents/openai.yaml", "yaml", false, "text/yaml"),
             file("SKILL.md", "edited", false, "text/markdown"),
         ];
-        // The same bytes under another name are not what Kitling delivered.
         let renamed = vec![
             file("agents/openai.yaml", "yaml", false, "text/yaml"),
             file("README.md", "entry", false, "text/markdown"),

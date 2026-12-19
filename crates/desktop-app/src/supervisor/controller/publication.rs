@@ -1,8 +1,7 @@
 //! Foreground publication of runtime outcomes into the process registry.
 //!
-//! `Publisher::publish` delivers each outcome to the registry's query store and subscribers, then
-//! settles the scheduler follow-ups the runtime defines for it. Publication never waits; a
-//! reconciliation retry is handed back to the lane task so the wait can race supervisor shutdown.
+//! Publication never waits; a reconciliation retry is handed back to the lane task so the wait
+//! can race supervisor shutdown.
 
 use super::ControllerLane;
 use crate::library_queries::QueryReadAdmission;
@@ -206,7 +205,6 @@ impl Publisher<'_> {
         }
         // A commit whose delivery could not be queued leaves nothing for its status to wait on.
         self.with_registry(recount_attention_after_delivery);
-        // Write publication never stops the lane, even when the registry is gone.
         Publication::Delivered
     }
 
@@ -258,10 +256,8 @@ impl Publisher<'_> {
     }
 
     fn publish_maintenance(&self, outcome: MaintenanceOutcome) -> Publication {
-        // Changed harness plugins change which Targets any Resource is provided to; the first
-        // observation can also change what a list shown before it says, and plugins brought in
-        // add sources and Resources. What the harnesses' plugins came to is read again with the
-        // sources.
+        // Changed harness plugins change which Targets any Resource is provided to, and plugins
+        // brought in add sources and Resources.
         let lists_changed =
             runtime::execution::maintenance::reconcile_after_plugin_change(self.scheduler);
         let display_changed =
@@ -508,7 +504,6 @@ mod tests {
             query: None,
         };
 
-        // The pass goes on: the status still waits on it.
         let _ = publisher.publish(ExecutionOutcome::Reconciliation(
             ReconciliationOutcome::Step {
                 next: Some(step.after_automatic_target("codex".to_owned())),
@@ -520,7 +515,6 @@ mod tests {
             Some(ScheduledLibraryWork::HarnessReconciliation(_))
         ));
 
-        // The pass ends with nothing else to deliver.
         let _ = publisher.publish(ExecutionOutcome::Reconciliation(
             ReconciliationOutcome::Step { next: None },
         ));

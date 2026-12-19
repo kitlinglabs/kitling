@@ -964,3 +964,30 @@ fn the_session_keeps_bytes_only_for_copies_it_may_still_add() {
     );
     assert_eq!(session.state(), SetupState::Complete);
 }
+
+#[test]
+fn choosing_harnesses_outside_setup_stops_it_waiting_and_rescans_a_skipped_one() {
+    let skipped = || {
+        let mut session = SetupSession::first_run();
+        session.skip();
+        session
+    };
+    for (mut session, scans_again_and_state_after) in [
+        (SetupSession::first_run(), (false, SetupState::Scanning)),
+        (skipped(), (true, SetupState::Scanning)),
+        (
+            SetupSession::restored(false, true),
+            (true, SetupState::Scanning),
+        ),
+        (
+            SetupSession::restored(true, false),
+            (false, SetupState::Complete),
+        ),
+    ] {
+        assert_eq!(
+            (session.confirm_outside_setup(), session.state()),
+            scans_again_and_state_after
+        );
+        assert!(!session.awaiting_choices());
+    }
+}

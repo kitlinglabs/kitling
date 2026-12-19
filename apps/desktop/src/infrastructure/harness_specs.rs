@@ -1,12 +1,7 @@
 //! Loads user-defined Harness specs into the process Harness registry at startup.
 //!
-//! A user adds a Harness in Settings › Harnesses › Add a harness, or by dropping a spec file
-//! into the Kitling support folder (`~/Library/Application Support/Kitling/harnesses/<name>.toml`
-//! on macOS, [`runtime::custom_harness::spec_directory`]) whose `id` uses the `custom:`
-//! namespace, for example `id = "custom:my-harness"`. Every valid file becomes a Harness next to
-//! the built-ins; an invalid file is logged, shown as a warning in Settings > Harnesses, and
-//! otherwise ignored, so a bad spec never keeps Kitling from starting. The folder is read once,
-//! here, so a spec added or removed later takes effect when Kitling restarts.
+//! An invalid file is logged and otherwise ignored, so a bad spec never keeps Kitling from
+//! starting. The folder is read once, so a later change takes effect when Kitling restarts.
 
 use std::path::Path;
 

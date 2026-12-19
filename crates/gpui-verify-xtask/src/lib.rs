@@ -1064,8 +1064,6 @@ mod tests {
         assert_eq!(contents, b"runner with verify");
     }
 
-    /// A run keeps the newest runs (itself included) and never touches the stamp, the gate
-    /// cache, or a file named like a run.
     #[test]
     fn a_run_prunes_older_run_directories_and_nothing_else() {
         let verify = tempfile::tempdir().unwrap_or_else(|error| panic!("temp verify: {error}"));
@@ -1207,14 +1205,19 @@ mod tests {
             decide(changed, Coverage::Partial, Frames::Ran(4), &same),
             StampDecision::Skip(_)
         ));
-        // An edit while verification ran prevents stamping.
+        let edited_while_verifying = tree("2");
         assert!(matches!(
-            decide(changed, Coverage::Complete, Frames::Ran(4), &tree("2")),
+            decide(
+                changed,
+                Coverage::Complete,
+                Frames::Ran(4),
+                &edited_while_verifying
+            ),
             StampDecision::Skip(_)
         ));
-        // Scenarios were selected but no frame ran.
+        let no_frame_ran = Frames::Ran(0);
         assert!(matches!(
-            decide(changed, Coverage::Complete, Frames::Ran(0), &same),
+            decide(changed, Coverage::Complete, no_frame_ran, &same),
             StampDecision::Skip(_)
         ));
     }

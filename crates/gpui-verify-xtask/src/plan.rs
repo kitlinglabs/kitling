@@ -58,10 +58,11 @@ impl Step {
 
 const DENY_WARNINGS: [&str; 3] = ["--", "-D", "warnings"];
 
-/// The gate steps for `scope`, in order, failing fast: formatting, the app's `checks`, clippy over every target
-/// of the changed packages, clippy over the whole workspace's plain build (no test cfg, so it
-/// catches test-support-only code leaking into the build without code generation), then the
-/// selected tests. [`GateLevel::Full`] checks the whole workspace whatever the scope.
+/// The gate steps for `scope`, in order, failing fast: formatting, the app's `checks`, clippy
+/// over every target of the changed packages, clippy over the whole workspace's plain build (no
+/// test cfg, so it catches test-support-only code leaking into the build without code
+/// generation), then the selected tests. [`GateLevel::Full`] checks the whole workspace whatever
+/// the scope.
 #[must_use]
 pub fn plan(level: GateLevel, scope: &Scope, runner: TestRunner, checks: &[Check]) -> Vec<Step> {
     let full = Scope::Workspace {

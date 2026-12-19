@@ -110,8 +110,6 @@ fn a_trust_grant_answered_after_a_switch_does_not_reach_the_new_library(
     );
 }
 
-// A switch and the sheets: nothing of the old Library is asked over the new one.
-
 fn shown_project(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> TrustProjectRef {
     view.read_with(cx, |view, cx| {
         view.library
@@ -686,7 +684,6 @@ impl gpui::Render for Blank {
     }
 }
 
-/// A sheet that cannot open leaves nothing loading behind it: the next review opens it.
 #[gpui::test]
 fn a_trust_sheet_that_could_not_open_does_not_hold_the_next(cx: &mut gpui::TestAppContext) {
     let (_library, _root, view, cx) = ready_trust(cx);
@@ -722,7 +719,6 @@ fn a_trust_sheet_that_could_not_open_does_not_hold_the_next(cx: &mut gpui::TestA
     );
 }
 
-/// However the sheet closed (here its window went), the review ends with it.
 #[gpui::test]
 fn a_trust_sheet_closed_by_its_window_ends_the_review(cx: &mut gpui::TestAppContext) {
     let (_library, _root, view, cx) = ready_trust(cx);
@@ -752,8 +748,6 @@ fn project_summary(
     })
 }
 
-/// A settle that arrives while the Project's summary is still being read is not dropped: the
-/// read runs again once the first answers, so the Project is judged on what it holds now.
 #[gpui::test]
 fn a_settle_during_an_auto_trust_read_reads_again(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;

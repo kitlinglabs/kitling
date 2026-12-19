@@ -266,11 +266,13 @@ fn adoption_links_same_name_variants_without_replacing_canonical()
     let resource = &snapshot.resources[0];
     assert_eq!(resource.sources.len(), 2);
     assert_eq!(resource.entrypoint_content, "# First variant\n");
-    // The second copy joined by name with other bytes: it stays the user's, in sync, with the
-    // Library version it joined as its baseline, so no guard reads its difference as Kitling's.
     for source in &resource.sources {
         assert_eq!(source.status, SourceStatus::InSync);
-        assert_eq!(source.adopted_digest, resource.bundle_digest.as_str());
+        assert_eq!(
+            source.adopted_digest,
+            resource.bundle_digest.as_str(),
+            "a copy joined by name has the version it joined as its baseline"
+        );
     }
     let original = resource.clone();
     let repeated = service.adopt_native_resources(root.path(), inputs)?;
@@ -404,7 +406,6 @@ fn a_revision_with_its_parents_bytes_is_never_recorded_as_adopted()
         adopted_input("Kept", "# Kept\n", "kept-source"),
     )?;
     let mut snapshot = load_authority_snapshot(root.path())?;
-    // A content change that keeps the bytes; a touch alone appends no revision.
     let mut fields = snapshot.resources[0].clone().into_fields();
     fields.origin = domain::resource::ResourceOrigin::Created;
     snapshot.resources[0] = Resource::try_from_fields(fields)?;
@@ -591,8 +592,7 @@ fn a_copy_holding_kitlings_delivered_bytes_never_becomes_a_resource()
         &snapshot,
         &RevisionOrigins::default(),
     )?;
-    // Codex's render differs from the Library files: frontmatter and its own settings file.
-    let rendered = [
+    let codex_render_differing_from_the_library_files = [
         (
             "SKILL.md",
             b"---\nname: review\ndescription: Review\n---\n\n# Review\n".to_vec(),
@@ -615,7 +615,7 @@ fn a_copy_holding_kitlings_delivered_bytes_never_becomes_a_resource()
             absolute_path: artifact_root.display().to_string(),
             artifact_root: artifact_root.display().to_string(),
             digest: "receipt".to_owned(),
-            files: rendered
+            files: codex_render_differing_from_the_library_files
                 .iter()
                 .map(|(path, content)| domain::installation::ReceiptFile {
                     relative_path: (*path).to_owned(),
@@ -646,7 +646,7 @@ fn a_copy_holding_kitlings_delivered_bytes_never_becomes_a_resource()
             kind: ResourceKind::Skill,
             format: RepresentationFormat::AgentSkill,
             entrypoint_path: "SKILL.md".into(),
-            files: rendered
+            files: codex_render_differing_from_the_library_files
                 .iter()
                 .map(|(path, content)| AdoptedResourceFile {
                     relative_path: (*path).to_owned(),

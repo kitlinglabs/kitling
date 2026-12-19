@@ -52,7 +52,6 @@ fn ask(cx: &TestAppContext) {
 fn a_fresh_answer_serves_every_ask_without_probing_again(cx: &TestAppContext) {
     let counting = install(cx);
     assert_eq!(cached(cx), None);
-    // Two asks before the first answer lands share one probe.
     cx.update(|cx| {
         EvalHarnesses::probe(cx).detach();
         EvalHarnesses::probe(cx).detach();

@@ -339,8 +339,7 @@ mod tests {
             more_bytes in 0..10_u64,
         ) {
             let limits = BundleLimits { file_bytes: 6, total_bytes, files };
-            // The entries admitted before the first refusal, and the refusal.
-            let admit = |limits: BundleLimits| {
+            let admitted_until_the_first_refusal = |limits: BundleLimits| {
                 let mut checks = EntryChecks::new(limits, EntryOptions::default());
                 let mut admitted = Vec::new();
                 for (name, size) in &entries {
@@ -351,7 +350,7 @@ mod tests {
                 }
                 (admitted, None)
             };
-            let (admitted, refusal) = admit(limits);
+            let (admitted, refusal) = admitted_until_the_first_refusal(limits);
 
             let mut folded = HashMap::new();
             for (name, ..) in &admitted {
@@ -370,7 +369,7 @@ mod tests {
                 prop_assert_eq!(folded.get(&collision_key(second)), Some(&first));
             }
 
-            let (admitted_with_more, _) = admit(BundleLimits {
+            let (admitted_with_more, _) = admitted_until_the_first_refusal(BundleLimits {
                 file_bytes: 6,
                 total_bytes: total_bytes + more_bytes,
                 files: files + more_files,
@@ -506,10 +505,8 @@ mod tests {
         ));
     }
 
-    /// Repositories are found by their names, never their config text: a `.git` file or folder
-    /// anywhere, or HEAD beside objects, refs, or commondir (a repository split across folders).
     #[test]
-    fn repositories_are_refused_by_name() {
+    fn a_repository_is_found_by_its_entry_names_never_its_config_text() {
         let split = [
             (".git", &b"gitdir: g\n"[..]),
             ("g/HEAD", b"ref: refs/heads/main\n"),

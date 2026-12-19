@@ -11,7 +11,7 @@
 //!
 //! A run's cost is not known before it runs. The plan counts its first pass per harness, model
 //! and kind of trial with its judge calls (`EvalRunPlan::work`), and the engine's run estimate
-//! (`engine::eval_estimate::estimate`, architecture docs, "Estimating time and tokens") turns
+//! (`engine::eval_estimate::estimate`) turns
 //! that into tokens from the skill's measured trials, else the Library's, else
 //! [`FALLBACK_TOKENS_PER_TRIAL`] per trial and judge call (deliberately high, so an unmeasured
 //! run errs towards asking the user). The budget takes the estimate's own figure, before an

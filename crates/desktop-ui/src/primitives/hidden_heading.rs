@@ -1,5 +1,3 @@
-//! A heading that only assistive technology perceives.
-
 use gpui::{ElementId, Role, SharedString, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 

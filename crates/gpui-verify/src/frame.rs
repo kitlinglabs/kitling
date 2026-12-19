@@ -1,5 +1,3 @@
-//! What a settled frame exposes to accessibility, and the rules every frame must meet.
-//!
 //! The runner reads each node from gpui-base's accessibility snapshot into a [`FrameNode`], so
 //! the summary and rules here are plain functions over data.
 
@@ -67,7 +65,6 @@ pub enum Focus {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameNode {
-    /// The accesskit role.
     pub role: Option<gpui::Role>,
     pub label: Option<String>,
     /// The last element id of the node's path, as GPUI displays it (`resource-search-control`).
@@ -80,7 +77,6 @@ pub struct FrameNode {
 }
 
 impl FrameNode {
-    /// Reads one gpui-base snapshot.
     pub fn from_snapshot(node: &gpui_base::test_support::ElementSnapshot) -> Self {
         Self {
             role: node.role(),

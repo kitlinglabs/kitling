@@ -69,7 +69,6 @@ fn publishes_pinned_revisions_idempotently_and_retains_parented_history()
     store.publish_authoritative_snapshot(&snapshot, "test-revision-authority")?;
     let page = resource_page(&mut store, "revisioned", None, 0, 25)?;
     let resource_id = page.entries[0].id.clone();
-    // Linking a source is machine-local bookkeeping: the head stays the created revision.
     let revisions = store.resource_revisions(&resource_id, 10)?;
     assert_eq!(revisions.len(), 1);
     let first = revisions
@@ -113,8 +112,10 @@ fn publishes_pinned_revisions_idempotently_and_retains_parented_history()
         .filter(|revision| revision.name == "Revisioned Skill 2")
         .ok_or("updated revision was not materialized")?;
     assert!(newest.content_available);
-    // A content change records the sources linked since the previous version, portably.
-    assert_eq!(newest.provenance.sources[0].source_id, "source-1");
+    assert_eq!(
+        newest.provenance.sources[0].source_id, "source-1",
+        "a content change records the sources linked since the previous version"
+    );
     let revision_json = serde_json::to_value(newest)?;
     assert!(
         revision_json["provenance"]["sources"][0]
@@ -351,7 +352,6 @@ fn stored_revisions_are_verified_against_their_identity_on_read()
     assert!(head.as_str().starts_with("sha256:"));
     assert_eq!(store.resource_revision(&head)?.revision_id(), &head);
 
-    // Simulate out-of-band corruption that bypasses the immutability trigger.
     store
         .connection
         .execute("DROP TRIGGER resource_revisions_immutable_update", [])?;
@@ -381,7 +381,6 @@ fn deleting_a_resource_deletes_its_history_rows_and_revision_files()
     let root = tempdir()?;
     let removed = create_test_resource(root.path(), skill_input("Removed", "# One"))?;
     let kept = create_test_resource(root.path(), skill_input("Kept", "# Kept"))?;
-    // A second revision gives the removed Resource a parent edge.
     let updated = ResourceAuthoring::default().update_resource_at_current_head(
         root.path(),
         UpdateResourceInput {
@@ -419,8 +418,11 @@ fn deleting_a_resource_deletes_its_history_rows_and_revision_files()
         !removed_files.exists(),
         "revision files outlived their Resource"
     );
-    // The other Resource's history is untouched and still verifies.
-    assert_eq!(count(&store, REVISIONS, &kept.id)?, 1);
+    assert_eq!(
+        count(&store, REVISIONS, &kept.id)?,
+        1,
+        "the other Resource's history is untouched"
+    );
     assert!(kept_files.is_dir());
     let mut store = store;
     assert_eq!(store.resource_revisions(&kept.id, 10)?.len(), 1);
@@ -451,15 +453,19 @@ fn the_sweep_removes_revision_files_left_without_a_resource()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let kept = create_test_resource(root.path(), skill_input("Kept", "# Kept"))?;
-    // What a crash between a deleting commit and its file removal leaves behind.
-    let leftover = root.path().join(REVISIONS_DIR).join("resource-gone");
-    fs::create_dir_all(leftover.join("revision").join(REVISION_FILES_DIR))?;
+    let folder_a_crash_left_after_its_rows_were_deleted =
+        root.path().join(REVISIONS_DIR).join("resource-gone");
+    fs::create_dir_all(
+        folder_a_crash_left_after_its_rows_were_deleted
+            .join("revision")
+            .join(REVISION_FILES_DIR),
+    )?;
     let store = LibraryStore::open(root.path())?;
     assert_eq!(
         super::super::revisions::sweep_orphan_revision_files(root.path(), &store.connection)?,
         1
     );
-    assert!(!leftover.exists());
+    assert!(!folder_a_crash_left_after_its_rows_were_deleted.exists());
     assert!(root.path().join(REVISIONS_DIR).join(&kept.id).is_dir());
     Ok(())
 }

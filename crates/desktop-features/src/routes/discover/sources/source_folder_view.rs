@@ -1,8 +1,4 @@
-//! The Change source folder sheet's body (design spec S4c): a skeleton list while the folders
-//! load, up to five folders in a gpui-component `List` (nothing preselected; the arrow keys
-//! move, Return uses the selected one), "No other folders", or "Couldn't list folders" with
-//! Retry; and Cancel and Use folder (↩). The list takes focus when it
-//! arrives.
+//! The Change source folder sheet's body: the folders to choose from, nothing preselected.
 
 use super::source_folder::{
     COULDNT_LIST, FolderPhase, NO_OTHER_FOLDERS, SourceFolderSheet, USE_FOLDER, folder_label,

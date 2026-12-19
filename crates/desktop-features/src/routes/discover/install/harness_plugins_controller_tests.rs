@@ -134,7 +134,6 @@ fn a_marketplace_read_once_serves_each_of_its_plugins(cx: &mut gpui::TestAppCont
         });
     });
     settle_library(cx);
-    // Nothing came over, so the one summary sheet names each and why.
     let failed = (0..4usize)
         .map(|index| label_of(("queue-summary-failure", index), cx))
         .collect::<Vec<_>>();
@@ -167,7 +166,6 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
             });
         });
     });
-    // Before the read answers: the sheet is open, reading the first plugin.
     assert_eq!(dialog_layers(cx), 1, "the review sheet opened at once");
     assert_eq!(
         label_of("review-sheet-reading", cx).as_deref(),
@@ -235,8 +233,6 @@ fn the_reading_sheet_asks_in_place(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// The queue chosen in the old Library is reading a plugin when the window switches
-/// Library; the queue ends rather than installing the next plugin into the new Library.
 #[gpui::test]
 fn a_switch_ends_the_plugin_queue(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -280,8 +276,6 @@ fn a_switch_ends_the_plugin_queue(cx: &mut gpui::TestAppContext) {
     settle_library(cx);
 }
 
-/// The picker opened over the old Library's plugins ends at a switch, like the other Library
-/// sheets: its Add cannot start bringing them into the new Library.
 #[gpui::test]
 fn a_switch_ends_the_plugin_picker(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::dialog_layers;
@@ -384,9 +378,6 @@ fn queue_from(
     settle_library(cx);
 }
 
-/// A queue asks about a plugin's permission once, in the dialog adding opens, and waits
-/// for it; Return adds with Allow off, so the field is declined rather than left waiting on
-/// the skill. Once the queue ends it says so once, in one notification.
 #[gpui::test]
 fn the_queue_asks_once_then_says_how_it_went(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -437,9 +428,6 @@ fn the_queue_asks_once_then_says_how_it_went(cx: &mut gpui::TestAppContext) {
     assert!(!cx.has_pending_prompt(), "nothing asks to uninstall");
 }
 
-/// A queue of two where one plugin can't come over says so once, in one summary sheet
-/// naming it and why, never in a notification per plugin; Try again brings over only that
-/// one.
 #[gpui::test]
 fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
     cx: &mut gpui::TestAppContext,
@@ -487,11 +475,10 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
     );
     click("queue-summary-retry", cx);
     settle_library(cx);
-    // Only the failed plugin is tried again; it fails again at once, and the summary still
-    // counts the one that came over before.
     assert_eq!(
         label_of("queue-summary-line", cx).as_deref(),
-        Some("Added 1 of 2, 1 couldn't be added")
+        Some("Added 1 of 2, 1 couldn't be added"),
+        "only the failed plugin is tried again, and the summary keeps the one added before"
     );
     assert_eq!(
         label_of(("queue-summary-added-plugin", 0usize), cx).as_deref(),
@@ -817,8 +804,6 @@ fn the_summary_sheet_offers_undo_replace(cx: &mut gpui::TestAppContext) {
     assert!(!still_offered, "Undo replace is done");
 }
 
-/// A trusted Project whose committed settings declare unfollowed plugins shows a dismissible
-/// banner that opens the picker; a Project with none shows no banner.
 #[gpui::test]
 fn project_team_plugins_banner_shows_only_when_offers_exist_and_dismisses(
     cx: &mut gpui::TestAppContext,

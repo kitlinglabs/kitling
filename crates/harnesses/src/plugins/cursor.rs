@@ -102,7 +102,6 @@ fn own_installs(cache: &Path) -> Vec<RecordedInstall> {
     installs
 }
 
-/// Cursor's storage database below `home`.
 fn state_database(home: &Path) -> PathBuf {
     let folder = if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Cursor")

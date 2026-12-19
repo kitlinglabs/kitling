@@ -230,7 +230,6 @@ mod tests {
         let load = vec![started, loaded];
         let pass = TrialOutcome::Pass;
         let stopped = ChildEnding::StoppedEarly;
-        // (expectation, ending, stderr, events, outcome)
         let table: [(
             TriggerExpectation,
             ChildEnding,
@@ -238,16 +237,12 @@ mod tests {
             Vec<TrialEvent>,
             TrialOutcome,
         ); 12] = [
-            // Turn cap or turn end: the turn ended without the skill.
             (should, exited, "", ended.clone(), didnt_load.clone()),
             (should_not, exited, "", ended, pass.clone()),
-            // The 60 s timeout, mid-turn.
             (should, timed_out, "", mid_turn.clone(), didnt_load.clone()),
             (should_not, timed_out, "", mid_turn.clone(), pass.clone()),
-            // Exited mid-turn after starting.
             (should, exited, "killed", mid_turn.clone(), didnt_load),
             (should_not, exited, "killed", mid_turn.clone(), pass.clone()),
-            // Stopped once the skill loaded.
             (should, stopped, "", load.clone(), pass),
             (
                 should_not,
@@ -256,7 +251,6 @@ mod tests {
                 load,
                 failure(should_not, "the skill loaded"),
             ),
-            // Infrastructure: a crash or timeout before the harness started, a login, cancel.
             (
                 should_not,
                 exited,
@@ -320,7 +314,6 @@ mod tests {
                 Vec::new(),
                 Some(crashed(None, "no output")),
             ),
-            // A turn that ended, or a harness error, is graded even when the exit code isn't 0.
             (exited, "boom", vec![TrialEvent::TurnEnded], None),
             (exited, "boom", vec![error("rate limited")], None),
             (
@@ -346,7 +339,6 @@ mod tests {
                 }),
             ),
             (ChildEnding::StoppedEarly, "", Vec::new(), None),
-            // The login phrases are read from the harness's error and its stderr, any case.
             (
                 ChildEnding::Exited { exit_code: Some(0) },
                 "",
@@ -380,7 +372,6 @@ mod tests {
 
     #[test]
     fn a_turn_that_ended_normally_is_graded_even_when_its_output_names_a_login_error() {
-        // A stand-in or a tool printed the phrase; the harness itself finished its turn.
         let observation = observe(vec![
             TrialEvent::AssistantText {
                 text: "The API answered 401 Unauthorized, as the test expects.".to_owned(),
@@ -437,7 +428,6 @@ mod tests {
                 }
             })
         );
-        // A turn that ended normally and only quoted the phrase is graded.
         let quoted = observe(vec![
             TrialEvent::AssistantText {
                 text: said.to_owned(),
@@ -452,7 +442,8 @@ mod tests {
                 &quoted,
                 phrases
             ),
-            None
+            None,
+            "a turn that ended normally and only quoted the phrase is graded"
         );
     }
 
@@ -470,8 +461,9 @@ mod tests {
                 reason: InfrastructureReason::UsageLimit { resets_at_ms },
             })
         };
-        let cases: [(Vec<TrialEvent>, Option<TrialOutcome>); 5] = [
+        let cases: [(&str, Vec<TrialEvent>, Option<TrialOutcome>); 5] = [
             (
+                "the event with its reset",
                 vec![
                     TrialEvent::LimitReached {
                         resets_at_ms: Some(1_800_000_000_000),
@@ -481,18 +473,21 @@ mod tests {
                 ],
                 limited(Some(1_800_000_000_000)),
             ),
-            // The phrase alone: no reset known.
-            (vec![error(said), TrialEvent::TurnEnded], limited(None)),
-            // The event alone, with no reset in it.
             (
+                "the phrase alone: no reset known",
+                vec![error(said), TrialEvent::TurnEnded],
+                limited(None),
+            ),
+            (
+                "the event alone, with no reset in it",
                 vec![
                     TrialEvent::LimitReached { resets_at_ms: None },
                     error("refused"),
                 ],
                 limited(None),
             ),
-            // A turn that ended normally is graded: the limit didn't refuse it.
             (
+                "a turn that ended normally is graded: the limit didn't refuse it",
                 vec![
                     TrialEvent::LimitReached {
                         resets_at_ms: Some(1),
@@ -504,14 +499,14 @@ mod tests {
                 ],
                 None,
             ),
-            (vec![error("something else broke")], None),
+            ("another error", vec![error("something else broke")], None),
         ];
-        for (events, expected) in cases {
+        for (label, events, expected) in cases {
             let observation = observe(events.clone());
             assert_eq!(
                 classify(&task(), ended, "", &observation, phrases),
                 expected,
-                "{events:?}"
+                "{label}: {events:?}"
             );
         }
     }
@@ -540,8 +535,6 @@ mod tests {
         }
     }
 
-    /// The trial that started and didn't finish: graded as failed with its reason, so a hang
-    /// never passes. Before the harness started, the same endings say nothing about the skill.
     #[test]
     fn a_started_task_trial_that_doesnt_finish_fails_with_its_reason() {
         let started = || TrialObservation {

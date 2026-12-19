@@ -1,7 +1,7 @@
-//! Set up evals (E1; architecture docs, "What the person chooses"): the form's state and its
-//! copy. Nothing is drafted or run until it is saved: the AI harnesses evals run in, a model for
-//! each with no default (and the effort it runs at), and the model Claude Code drafts and judges
-//! on.
+//! Set up evals: the form's state and its copy.
+//!
+//! Nothing is drafted or run until it is saved: the AI harnesses evals run in, a model for each
+//! with no default (and the effort it runs at), and the model Claude Code drafts and judges on.
 //!
 //! [`super::eval_setup_view::EvalSetupView`] draws it; this module decides what it says.
 
@@ -32,7 +32,7 @@ pub(crate) fn no_harness() -> String {
         .map(runtime::harness_catalog::display_name)
         .collect();
     format!(
-        "No AI harness that can run evals is installed. Evals run in {}.",
+        "No AI harness that can run evals is turned on. Evals run in {}.",
         crate::routes::usage::usage_presenters::join_names(&names)
     )
 }

@@ -64,7 +64,10 @@ fn input_value(input: Option<&Entity<InputState>>, cx: &App) -> String {
     input.map_or_default(|input| input.read(cx).value().to_string())
 }
 
-#[allow(clippy::struct_excessive_bools)] // Independent view flags, not a state machine.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent view flags, not a state machine"
+)]
 pub(crate) struct SetupSourcesView {
     library: Entity<LibrarySessionController>,
     input: Option<Entity<InputState>>,
@@ -485,7 +488,10 @@ impl SetupSourcesView {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_lines)] // One row: its mark, status, action and Remove.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one row: its mark, status, action and Remove"
+    )]
     fn render_row(index: usize, row: &SourceRow, cx: &Context<Self>) -> AnyElement {
         let (status, tone) = row_status(row);
         let icon = tone.icon();
@@ -842,7 +848,10 @@ fn source_card(
 }
 
 impl Render for SetupSourcesView {
-    #[allow(clippy::too_many_lines)] // The step top to bottom: the field, then each group.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the step top to bottom: the field, then each group"
+    )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.suggest(window, cx);
         self.start_watching(window, cx);

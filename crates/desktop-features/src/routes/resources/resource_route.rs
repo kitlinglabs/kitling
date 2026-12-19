@@ -284,7 +284,13 @@ struct HeadOrigin {
     origin: Option<RevisionOrigin>,
     first_version: bool,
     created_at: Result<chrono::DateTime<chrono::FixedOffset>, String>,
+    /// Published revisions read, up to one read of the history.
     versions: usize,
+    /// Versions among them, each counted once ([`super::version_picker::name_versions`]).
+    distinct: usize,
+    /// The version in use as the picker names it: its number, and when it was made.
+    in_use_number: Option<usize>,
+    in_use_created_at: Result<chrono::DateTime<chrono::FixedOffset>, String>,
 }
 
 struct InspectorWorkflow {
@@ -641,7 +647,6 @@ impl ResourceRoute {
             | ResourceCollectionEvent::Navigate { .. }
             | ResourceCollectionEvent::KindFilter(_)
             | ResourceCollectionEvent::HarnessFilter(_)
-            | ResourceCollectionEvent::ManageHarnesses
             | ResourceCollectionEvent::Create(_) => {}
         }
     }
@@ -728,7 +733,6 @@ impl ResourceRoute {
             self.pending_row_open = None;
             self.set_inspector_visible(true, cx);
             self.close_version_history(cx);
-            self.leave_version_preview(cx);
             self.ensure_inspector_view(window, cx);
             self.update_resource_inspector(cx, |inspector, cx| {
                 inspector.start_editing(window, cx);
@@ -1008,7 +1012,6 @@ impl ResourceRoute {
                 &self.selection,
                 &self.library_route,
                 self.version_history.clone(),
-                self.version_picker.clone(),
                 &self.library,
                 cx,
             )
@@ -1284,18 +1287,6 @@ impl ResourceRoute {
         self.workflow.edit.notice_window = Some(window.window_handle());
         let (sync_inputs, should_restore_draft) = self.workflow.admit_detail(&detail);
         self.loading_delay.cancel();
-        // A preview is of one version in use: another Resource, or a new version, ends it.
-        let previewed = self.version_picker.read(cx).preview().map(|preview| {
-            (
-                preview.target.resource_id.clone(),
-                preview.target.head.clone(),
-            )
-        });
-        if previewed.is_some_and(|(resource_id, head)| {
-            resource_id != detail.resource.id || head != detail.head_revision_id
-        }) {
-            self.leave_version_preview(cx);
-        }
         // The inspector still renders the outgoing stand-in; it starts over for this detail.
         if self.workflow.inspector.outgoing().is_some() {
             self.update_resource_inspector(cx, ResourceInspectorView::clear_detail);
@@ -1374,26 +1365,39 @@ impl ResourceRoute {
                 return;
             };
             let versions = revisions.len();
-            let Some(revision) = revisions.into_iter().next() else {
+            let published: Vec<&domain::revision::ResourceRevision> = revisions.iter().collect();
+            let names = super::version_picker::name_versions(
+                &published,
+                super::version_picker::exact_count(versions).is_some(),
+            );
+            let (Some(revision), Some(in_use)) = (revisions.first(), names.first()) else {
                 return;
+            };
+            let parse = |created_at: &str| {
+                chrono::DateTime::parse_from_rfc3339(created_at).map_err(|_| created_at.to_owned())
+            };
+            let head_origin = HeadOrigin {
+                revision_id: head.clone(),
+                origin: revision.origin().cloned(),
+                first_version: revision.parents.is_empty(),
+                created_at: parse(&revision.content().created_at),
+                versions,
+                distinct: names
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, name)| name.shows_as == *index)
+                    .count(),
+                in_use_number: in_use.number,
+                in_use_created_at: parse(&published[in_use.shows_as].created_at),
             };
             let _ = route.update(cx, |route, cx| {
                 let current = route
                     .selected_detail()
                     .map(|detail| &detail.head_revision_id);
-                if current != Some(&head) || *revision.revision_id() != head {
+                if current != Some(&head) || head_origin.revision_id != *revision.revision_id() {
                     return;
                 }
-                route.workflow.head_origin = Some(HeadOrigin {
-                    revision_id: head,
-                    origin: revision.origin().cloned(),
-                    first_version: revision.parents.is_empty(),
-                    created_at: chrono::DateTime::parse_from_rfc3339(
-                        &revision.content().created_at,
-                    )
-                    .map_err(|_| revision.content().created_at.clone()),
-                    versions,
-                });
+                route.workflow.head_origin = Some(head_origin);
                 cx.notify();
             });
         })
@@ -1411,7 +1415,7 @@ impl ResourceRoute {
             Err(raw) => super::version_history::version_date_label(raw, now),
         };
         Some(super::resource_presenters::versions_fact(
-            head.versions,
+            head.distinct,
             head.versions >= super::version_history::VERSION_HISTORY_LIMIT,
             saved_copies,
             &when,
@@ -1419,37 +1423,18 @@ impl ResourceRoute {
     }
 
     /// The Versions fact as a picker, once the shown Resource has two or more published
-    /// versions: it names the version in use, or the one previewed.
-    pub(crate) fn version_picker_fact(&self, cx: &App) -> Option<VersionPickerFact> {
+    /// versions: it names the version in use.
+    pub(crate) fn version_picker_fact(&self) -> Option<VersionPickerFact> {
         let head = self.workflow.shown_head_origin()?;
-        if head.versions < 2 {
+        if head.distinct < 2 {
             return None;
         }
-        let shown = self
-            .workflow
-            .inspector
-            .shared_detail()
-            .or_else(|| self.workflow.inspector.outgoing())?;
-        let label = self
-            .version_picker
-            .read(cx)
-            .preview_of(&shown.resource.id, &shown.head_revision_id)
-            .map_or_else(
-                || {
-                    let now = chrono::Local::now();
-                    let time = match &head.created_at {
-                        Ok(created) => {
-                            super::version_history::parsed_version_time_label(*created, now)
-                        }
-                        Err(raw) => super::version_history::version_time_label(raw, now),
-                    };
-                    super::version_picker::trigger_label(
-                        super::version_picker::exact_count(head.versions),
-                        &time,
-                    )
-                },
-                |preview| preview.version.short_label(),
-            );
+        let now = chrono::Local::now();
+        let time = match &head.in_use_created_at {
+            Ok(created) => super::version_history::parsed_version_time_label(*created, now),
+            Err(raw) => super::version_history::version_time_label(raw, now),
+        };
+        let label = super::version_picker::trigger_label(head.in_use_number, &time);
         Some(VersionPickerFact {
             label: label.into(),
             picker: self.version_picker.clone(),

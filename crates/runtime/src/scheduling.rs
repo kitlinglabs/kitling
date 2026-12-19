@@ -865,7 +865,7 @@ impl LibraryScheduler {
             .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Admits a read of the harness plugin records (sources plan, Phase 8): at open, so
+    /// Admits a read of the harness plugin records: at open, so
     /// delivery to a harness that can load plugins never decides before the first observation.
     #[must_use]
     pub fn enqueue_plugin_observation(&self) -> bool {

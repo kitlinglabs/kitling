@@ -19,10 +19,10 @@ fn closing_the_scheduler_interrupts_a_pending_delay() {
 
     scheduler.close();
 
-    // The timer never completes, so only teardown can end the wait.
     assert_eq!(
         poll_delay(&shutdown, std::future::pending()),
-        Some(Delay::Shutdown)
+        Some(Delay::Shutdown),
+        "the timer never completes, so only teardown can end the wait"
     );
 }
 
@@ -105,10 +105,12 @@ fn a_reconciliation_pass_is_summarised_once_when_it_ends() {
     assert!(scheduler.harness_reconciliation_busy());
     scheduler.tally_reconciled_target(ReconciledTarget::Delivered);
     scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
-    // The step queued its continuation: the pass goes on.
-    assert!(scheduler.enqueue_harness_reconciliation_request(
-        crate::reconciliation_request::HarnessReconciliationRequest::all_active()
-    ));
+    assert!(
+        scheduler.enqueue_harness_reconciliation_request(
+            crate::reconciliation_request::HarnessReconciliationRequest::all_active()
+        ),
+        "the step queued its continuation: the pass goes on"
+    );
     assert_eq!(
         scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance),
         None
@@ -178,11 +180,11 @@ fn awaited_delivery_follows_a_pass_from_its_commit_until_it_ends() {
         Some(ScheduledLibraryWork::AutomaticHarnessMutation(_))
     ));
     assert_eq!(awaited.current(), only_resource, "while its install runs");
-    // Publishing the install queues the pass's continuation before settling.
     assert!(
         scheduler.enqueue_harness_reconciliation_request(
             step.after_automatic_target("codex".to_owned())
-        )
+        ),
+        "publishing the install queues the pass's continuation before settling"
     );
     let _ = scheduler.settle_harness_reconciliation(LibraryExecutionClass::SerializedWrite);
     assert_eq!(
@@ -233,7 +235,6 @@ fn awaited_delivery_covers_everything_for_a_full_pass_and_nothing_while_paused()
     assert_eq!(awaited.current(), AwaitedDelivery::Everything);
 }
 
-/// A commit whose job never settled (it panicked) holds nothing once the write lane moves on.
 #[test]
 fn the_write_lane_drops_a_commit_hold_its_job_left_behind() {
     let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
@@ -307,10 +308,7 @@ fn closing_stops_admission_and_releases_every_lane() {
 
 #[test]
 fn follow_up_batches_do_not_inherit_execution_ancestry() -> std::io::Result<()> {
-    // Keep a second dispatcher registered while capturing. With a single live dispatcher,
-    // tracing-core computes a new callsite's interest from the registering thread's default, so
-    // a callsite first hit by a concurrent test without a subscriber stays disabled here.
-    let _second_dispatcher = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _second_dispatcher = crate::test_support::keep_callsite_interest_per_thread();
     let output = tempfile::NamedTempFile::new()?;
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
@@ -362,10 +360,7 @@ fn queued_work_retains_request_context_after_admission_scope_ends() -> std::io::
             links.push((span.name().to_owned(), follows.name().to_owned()));
         }
     }
-    // Keep a second dispatcher registered while capturing. With a single live dispatcher,
-    // tracing-core computes a new callsite's interest from the registering thread's default, so
-    // a callsite first hit by a concurrent test without a subscriber stays disabled here.
-    let _second_dispatcher = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _second_dispatcher = crate::test_support::keep_callsite_interest_per_thread();
     let links = CausalLinks(Arc::default());
     let output = tempfile::NamedTempFile::new()?;
     let subscriber = tracing_subscriber::registry().with(links.clone()).with(
@@ -792,8 +787,6 @@ fn fresh_full_reconciliation_replaces_stale_inflight_continuation() {
     );
 }
 
-/// Only a fresh full pass replaces the one under way: one Resource's delivery queued meanwhile
-/// leaves the rest of the pass to run.
 #[test]
 fn a_resource_reconciliation_leaves_the_inflight_pass_to_continue() {
     let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();

@@ -1,6 +1,4 @@
-//! A Project whose `.claude/skills` is a committed link to `../.agents/skills`: Claude Code and
-//! Codex share one physical folder, which is Codex's. Kitling delivers once, into Codex's
-//! folder, and records Claude Code as reading that copy.
+//! A Project whose `.claude/skills` is a committed link to `../.agents/skills`.
 
 use super::*;
 use engine::ports::HarnessTargetGateway as _;
@@ -59,7 +57,6 @@ fn shared_folder(name: &str) -> Result<SharedFolder, Box<dyn Error>> {
     else {
         return Err("project Skill was not created".into());
     };
-    // Neither harness has a plugin here: delivery need not wait for the first check.
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
     })?;
@@ -266,7 +263,6 @@ fn removing_the_reader_keeps_the_owner_copy_and_the_owner_copy_is_kept_while_rea
     let receipts = fixture.receipts()?;
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].id, owner.id);
-    // With nothing reading it, the owner's copy is removable on its own again.
     assert!(
         fixture
             .deletion_plan()?
@@ -348,7 +344,6 @@ fn discovery_finds_one_copy_in_a_shared_project_folder() -> Result<(), Box<dyn E
 fn a_reader_that_needs_a_different_format_is_refused_with_its_reason() -> Result<(), Box<dyn Error>>
 {
     let fixture = shared_folder("Shared folder")?;
-    // Codex's copy as Codex alone renders it.
     let resource = load_test_snapshot(fixture.library.path())?
         .resources
         .into_iter()

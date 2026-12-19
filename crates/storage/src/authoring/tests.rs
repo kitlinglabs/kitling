@@ -123,8 +123,6 @@ fn library_write_session_holds_the_lock_until_drop() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// Writers on different threads of one process queue for the lock: a second writer waits for
-/// the first to finish instead of failing as if another process owned the Library.
 #[test]
 fn a_writer_on_another_thread_waits_for_the_in_process_holder()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -141,13 +139,11 @@ fn a_writer_on_another_thread_waits_for_the_in_process_holder()
         let _ = acquired_sender.send(());
         result
     });
-    // The second writer says it waits for this process's holder just before it blocks.
     assert_eq!(
         waiting.recv_timeout(Duration::from_secs(10))?,
-        LockWait::InProcessHolder
+        LockWait::InProcessHolder,
+        "the second writer waits for this process's holder"
     );
-    // While the first session is held the second writer is still waiting: it has neither
-    // acquired the lock nor given up with an error.
     assert_eq!(
         acquired.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Empty),
@@ -162,8 +158,6 @@ fn a_writer_on_another_thread_waits_for_the_in_process_holder()
     Ok(())
 }
 
-/// Re-entering the lock on the thread that holds it can never succeed by waiting, so it still
-/// fails at once.
 #[test]
 fn a_writer_reentering_its_own_lock_fails_at_once() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -177,19 +171,16 @@ fn a_writer_reentering_its_own_lock_fails_at_once() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// A child spawned by any thread briefly keeps a copy of every open descriptor, including the
-/// lock file's, until it execs; on macOS that copy keeps the `flock` held after this process
-/// released it. The next writer must wait that copy out instead of reporting another writer.
+/// A child spawned by any thread keeps a copy of every open descriptor until it execs; on macOS
+/// that copy keeps the `flock` held after this process released it.
 #[test]
 fn a_writer_waits_out_a_released_lock_a_spawning_child_still_holds()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     drop(LibraryWriteSession::acquire(root.path())?);
-    // The inherited copy: the same lock file locked through a description no writer owns.
     let inherited = fs::File::open(root.path().join(LOCK_FILE))?;
     inherited.try_lock()?;
-    // The copy goes away only once the writer is waiting for it, so the writer must wait it
-    // out rather than find the lock already free.
+    // Released only once the writer waits, so the writer cannot find the lock already free.
     let (polling, polled) = std::sync::mpsc::channel();
     let releaser = thread::spawn(move || {
         let waited = polled.recv().is_ok();

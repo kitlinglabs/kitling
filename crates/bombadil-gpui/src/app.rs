@@ -1,5 +1,3 @@
-//! Application seam for driving a GPUI app inside a [`crate::session::Session`].
-
 #![expect(
     clippy::empty_enums,
     reason = "`NoCustomAction` is an uninhabited serde marker; `!` cannot derive `Deserialize`"
@@ -22,7 +20,6 @@ pub enum ActionOutcome {
 }
 
 impl ActionOutcome {
-    /// Returns the rejection reason when [`Self::NotApplied`].
     #[must_use]
     pub fn not_applied_reason(&self) -> Option<&str> {
         match self {
@@ -48,7 +45,6 @@ pub struct Mounted<V, E> {
 }
 
 impl<V, E> Mounted<V, E> {
-    /// Constructs a successfully mounted root view.
     #[must_use]
     pub const fn ok(root: Entity<V>) -> Self {
         Self {
@@ -58,7 +54,6 @@ impl<V, E> Mounted<V, E> {
     }
 }
 
-/// An application that can be driven by `bombadil-gpui`.
 pub trait BombadilApp: Sized + 'static {
     type Root: Render + 'static;
     type CustomAction: DeserializeOwned + fmt::Debug;
@@ -67,10 +62,8 @@ pub trait BombadilApp: Sized + 'static {
     /// Driver name emitted in Bombadil's `initialized` handshake.
     fn name(&self) -> &str;
 
-    /// Asset source used when opening an offscreen platform window.
     fn assets(&self) -> Arc<dyn AssetSource>;
 
-    /// Initial logical window size.
     fn initial_size(&self) -> Size<Pixels>;
 
     /// One-time app initialization inside the GPUI `App` before opening the root window.

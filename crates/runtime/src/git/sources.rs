@@ -98,7 +98,7 @@ impl<'a> Caller<'a> {
 
     /// `actor` checking the source `kind` for updates: as [`Self::of`], except that anyone but
     /// the app checks a marketplace plugin anonymously, its catalog and its plugin alike, since
-    /// a catalog chooses where the plugin is (sources plan, Decisions → Access).
+    /// a catalog chooses where the plugin is.
     #[must_use]
     pub fn checking(actor: &Actor, kind: &UpstreamSourceKind, cancel: &'a AtomicBool) -> Self {
         if matches!(kind, UpstreamSourceKind::Marketplace { .. }) {
@@ -436,8 +436,7 @@ mod tests {
         )?)
     }
 
-    /// A `git` that could not be used is looked for once per session, so Apple's install
-    /// prompt cannot open on every check.
+    /// Apple's install prompt must not open on every check.
     #[test]
     fn a_failed_git_lookup_is_kept_for_the_session() -> TestResult {
         let temp = tempfile::tempdir()?;
@@ -505,22 +504,22 @@ mod tests {
                 CALLER_FETCH_WAIT
             );
             assert_eq!(Caller::of(&Actor::app(), &never).wait, APP_FETCH_WAIT);
-            // A cancelled caller stops waiting at once.
             let cancelled = AtomicBool::new(true);
             let started = Instant::now();
             assert_eq!(
                 sources.fetch(&source()?, Caller::app(&cancelled)),
                 Err(GitError::Cancelled)
             );
-            assert!(started.elapsed() < Duration::from_secs(1));
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "a cancelled caller stops waiting at once"
+            );
             release.wait();
             Ok(())
         })?;
         Ok(())
     }
 
-    /// Only the app previews with the user's authority; an anonymous caller may not reach a
-    /// private or shared address literal, and git never runs for it.
     #[test]
     fn an_anonymous_caller_may_not_reach_a_private_address() -> TestResult {
         let temp = tempfile::tempdir()?;
@@ -554,10 +553,13 @@ mod tests {
             assert!(!Caller::checking(&actor, &source()?.kind(), &never).anonymous);
         }
         assert!(!Caller::checking(&Actor::app(), &plugin, &never).anonymous);
-        // Anonymous for a catalog's other owners, the app keeps its own limits.
         let app = Caller::app(&never).anonymous();
         assert!(app.anonymous);
-        assert_eq!((app.wait, app.fetch_timeout), (APP_FETCH_WAIT, None));
+        assert_eq!(
+            (app.wait, app.fetch_timeout),
+            (APP_FETCH_WAIT, None),
+            "anonymous for a catalog's other owners, the app keeps its own limits"
+        );
         for url in [
             "https://10.1.2.3/acme/skills",
             "https://172.20.0.5/acme/skills",
@@ -578,18 +580,16 @@ mod tests {
             0,
             "git ran for a private address"
         );
-        // Positive control: the app's own preview of the same address reaches git.
         let private = ProposedSource::parse("https://10.1.2.3/acme/skills", None, None)?;
         assert_eq!(
             sources.fetch(&private, Caller::previewing(&Actor::app(), &never)),
-            Err(GitError::Missing)
+            Err(GitError::Missing),
+            "the app's own preview of the same address reaches git"
         );
         assert_eq!(looks.load(Ordering::Relaxed), 1);
         Ok(())
     }
 
-    /// The `referenced/` file is written owner-only and never through a link; collection reads
-    /// only regular files there, so a link or a folder planted beside them counts for nothing.
     #[test]
     fn referenced_files_are_private_and_links_are_skipped() -> TestResult {
         use std::os::unix::fs::PermissionsExt as _;

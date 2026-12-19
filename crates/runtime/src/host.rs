@@ -300,6 +300,9 @@ fn hide_trust_requests_from_agents(
     }
 }
 
+/// The folder name is the caller's; screens show it through the sanitiser.
+const MAX_CALLER_FOLDER_NAME_CHARS: usize = 60;
+
 fn trust_summary(request: &Request) -> String {
     match request {
         Request::ResourceFilesApprove { files, .. } => match files.len() {
@@ -310,9 +313,10 @@ fn trust_summary(request: &Request) -> String {
             let name = Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-            // The folder name is the caller's; keep it short. Screens show it through the
-            // sanitiser.
-            let name = name.chars().take(60).collect::<String>();
+            let name = name
+                .chars()
+                .take(MAX_CALLER_FOLDER_NAME_CHARS)
+                .collect::<String>();
             let allowed = review.as_ref().map_or(0, |review| review.allow.len());
             format!("Install {name} with {allowed} allowed")
         }

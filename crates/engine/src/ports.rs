@@ -89,8 +89,8 @@ pub struct BundleFileRef<'a> {
 /// The delivery rules the Harness specs define, for persistence decisions that depend on them.
 ///
 /// They say which files ask for permissions, what a Target receives without approval, and what
-/// a Harness is called. `harnesses` implements it; storage takes it where a decision needs it, so storage
-/// never depends on the Harness adapter.
+/// a Harness is called. `harnesses` implements it; storage takes it where a decision needs it,
+/// so storage never depends on the Harness adapter.
 pub trait DeliveryRules: Send + Sync {
     fn needs_approvals(&self, resource: &Resource) -> bool;
 

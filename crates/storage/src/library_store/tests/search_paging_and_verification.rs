@@ -53,8 +53,6 @@ fn search_follows_resource_rows_and_new_resources_are_listed_first()
     Ok(())
 }
 
-/// A search lists the closest matches first: the name itself, then names that start with the
-/// query, then the rest by relevance, rather than alphabetically.
 #[test]
 fn search_lists_exact_and_prefix_name_matches_first() -> TestResult {
     let root = tempdir()?;
@@ -156,10 +154,10 @@ fn contiguous_name_pages_match_offset_pages() -> Result<(), Box<dyn std::error::
         page_names(&resource_page(&mut fresh, "", None, 3, 2)?),
         ["delta", "echo"]
     );
-    // A non-contiguous request after a contiguous walk still uses the offset.
     assert_eq!(
         page_names(&resource_page(&mut store, "", None, 1, 1)?),
-        ["Bravo"]
+        ["Bravo"],
+        "a non-contiguous request after a contiguous walk still uses the offset"
     );
     Ok(())
 }
@@ -240,7 +238,6 @@ fn upserting_a_resource_keeps_its_machine_rows() -> TestResult {
     record_machine_rows(&mut store, resource.id.as_str())?;
     drop(store);
 
-    // An incremental publication upserts the Resource row.
     authoring.update_resource_at_current_head(
         root.path(),
         UpdateResourceInput {
@@ -255,7 +252,6 @@ fn upserting_a_resource_keeps_its_machine_rows() -> TestResult {
     let mut store = LibraryStore::open(root.path())?;
     assert_eq!(machine_rows(&store, resource.id.as_str())?, [1, 1, 1]);
 
-    // A full snapshot publication upserts every Resource row.
     let snapshot = store.authoritative_snapshot()?;
     store.publish_authoritative_snapshot(&snapshot, "republish")?;
     assert_eq!(machine_rows(&store, resource.id.as_str())?, [1, 1, 1]);

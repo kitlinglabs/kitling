@@ -1,11 +1,7 @@
 //! New members of a source: member folders a snapshot holds that the source does not follow.
 //!
-//! An update check records the ones it found (`upstream_check_new_members`), and the app offers
-//! them with Add and Skip. Every folder this machine has answered is known
-//! (`upstream_known_members`): installed or skipped at install, added, skipped when offered, or
-//! already at the pin of a source imported from a Library file (recorded by its first check).
-//! A known folder is never offered again, so a member the user deleted or stopped following
-//! does not come back as new. Both tables are machine-local: never authority, export, or sync.
+//! A folder this machine has answered is never offered again, so a member the user deleted or
+//! stopped following does not come back as new. Both tables are machine-local.
 
 use super::{
     LibraryError, LibraryStore, UpstreamMemberRow, decode_path, encode_path, insert_members,

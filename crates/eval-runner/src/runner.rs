@@ -1,15 +1,14 @@
 //! Runs a suite: every selected case, in every arm, on every harness.
 //!
-//! Harnesses run side by side: separate vendors, separate
-//! rate limits. Each harness has up to [`Parallelism::workers_per_harness`] trials going at once
-//! (one by default), taken in plan order, so its trials share the person's one login and rate
-//! limit for that harness. Progress is reported on the caller's thread only: whoever records the
-//! trials never sees two at once.
+//! Harnesses run side by side: separate vendors, separate rate limits. Each harness has up to
+//! [`Parallelism::workers_per_harness`] trials going at once (one by default), taken in plan
+//! order, so its trials share the person's one login and rate limit for that harness. Progress
+//! is reported on the caller's thread only: whoever records the trials never sees two at once.
 //!
-//! A run pauses (Engine: time 5, E7) when a harness's usage limit refuses a trial, when a
-//! harness signs out mid-run, or when the run used its token budget: the refused trial isn't a
-//! result, no trial starts while the run waits ([`RunWaits::wait`]), and the refused trial runs
-//! again once it goes on. Trials already going finish and are kept.
+//! A run pauses when a harness's usage limit refuses a trial, when a harness signs out mid-run,
+//! or when the run used its token budget: the refused trial isn't a result, no trial starts
+//! while the run waits ([`RunWaits::wait`]), and the refused trial runs again once it goes on.
+//! Trials already going finish and are kept.
 //!
 //! The budget counts every token a trial used, its model judges' included. Before a trial
 //! starts, the tokens it is expected to use are reserved: while trials go and the next would

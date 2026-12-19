@@ -56,6 +56,10 @@ fn assert_gate(command: &LibraryCommand, refused: Option<&str>) -> Result<(), Bo
     Ok(())
 }
 
+fn allowing_no_files_so_granting_no_trust() -> Box<ReviewedInstall> {
+    allowing(Vec::new())
+}
+
 fn allowing(allowed: Vec<FileApproval>) -> Box<ReviewedInstall> {
     Box::new(ReviewedInstall {
         bundle_digest: None,
@@ -219,11 +223,10 @@ fn any_writer_submits_what_is_not_the_users_own_decision() -> Result<(), Box<dyn
             resource_ids: vec![resource()],
         },
         LibraryMutation::ClearActivityHistory { effective_at_ms: 0 },
-        // Importing a folder grants trust only when the review allows files.
         LibraryMutation::ImportFolder {
             path: "/skill".to_owned(),
             project_id: None,
-            reviewed: allowing(Vec::new()),
+            reviewed: allowing_no_files_so_granting_no_trust(),
         },
     ] {
         let command = LibraryCommand::Mutate {

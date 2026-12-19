@@ -1,16 +1,8 @@
 //! Edits made in a harness to copies Kitling delivered or adopted.
 //!
-//! A copy Kitling delivered that someone edited (its files no longer match its receipt) settles
-//! first: it is taken in only once it held the same bytes for the quiet period
-//! (`crate::edit_flow`), so a burst of saves makes one version. Then `crate::edit_review`
-//! decides: the edit becomes the Resource's new head ("Edited in <harness>"), merged with what
-//! the copy can't hold and with what the head changed since, and automatic delivery takes it
-//! to every other Target; or it asks, and the copy is listed as the user's own
-//! (`taken_instruction`) with the question. A tracked copy Kitling adopted from that held
-//! exactly the head when it changed ([`NativeSourceRef::observed_digest`]) is a fast-forward
-//! adopted at once; any other edit to one waits as the user's own copy: one edited from an
-//! older version or joined by name with other bytes, copies edited differently, and an edit
-//! that adds or changes a script or raises a permission question.
+//! An edited delivered copy is taken in only once it held the same bytes for the quiet period
+//! (`crate::edit_flow`), so a burst of saves makes one version. A tracked copy that held exactly
+//! the head ([`NativeSourceRef::observed_digest`]) is a fast-forward adopted at once.
 
 use super::{
     SqliteLibraryBackend, SqliteLibraryBackendError,
@@ -451,10 +443,13 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Saves and overwrites edited tracked copies that did not fast-forward (for example, adding a
-    /// script or editing alongside a conflicting delivered copy). Never touches untrusted Project
-    /// copies, committed Project files, symlinks, excluded Targets, or plugin-provided Targets.
-    #[allow(clippy::too_many_arguments)]
+    /// Saves and overwrites edited tracked copies that did not fast-forward. Never touches
+    /// untrusted Project copies, committed Project files, symlinks, excluded Targets, or
+    /// plugin-provided Targets.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one observation's state, passed through from the pass that found the edits"
+    )]
     fn sync_edited_tracked_copies(
         &mut self,
         library: &LibraryId,

@@ -22,6 +22,7 @@ pub mod prompt;
 #[cfg(test)]
 mod responsive_layout_tests;
 pub(crate) mod route_events;
+pub(crate) mod setup_toasts;
 pub(crate) mod sheet_dialogs;
 pub(crate) mod shell_state;
 pub mod source_notifications;

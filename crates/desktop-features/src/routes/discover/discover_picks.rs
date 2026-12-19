@@ -1,22 +1,9 @@
-//! The Discover page's state (design spec S7a, S7b, and S7c): the Kitling picks shown, by category,
-//! how the last refresh went, and what the page is scoped to. Which picks the Library has comes
-//! from the window's sources
-//! ([`crate::routes::discover::sources::sources_state::SourcesState`]).
+//! The Discover page's state: the Kitling picks by category, the last refresh, and the [`Scope`].
 //!
-//! The view observes this entity; the Library session controller loads it (the catalog offline
-//! first, then a refresh). A failed refresh never blanks the page: the saved or bundled picks
-//! stay.
-//!
-//! The page shows one [`Scope`] at a time: the picks; a marketplace (Add from Git found one, or
-//! a search result opened it), whose plugins replace the picks [`MAX_CARDS`] at a time; or a
-//! search, whose results replace the cards. A marketplace has no screen of its own. Opening or
-//! leaving a scope asks the view to move focus ([`DiscoverFocus`]), so it never stays on a
-//! control that is gone.
-//!
-//! Search is local: nothing typed leaves the Mac. The directory's entries
-//! ([`DiscoverPicks::directory`]) are searched with the rest, and Popular lists them under the
-//! picks, on the same page. A bundle (several skills of one repository) opens as a scope of its
-//! own, whose skills replace the page.
+//! Which picks the Library has comes from the window's sources
+//! ([`crate::routes::discover::sources::sources_state::SourcesState`]). A failed refresh never
+//! blanks the page: the saved or bundled picks stay. Search is local: nothing typed leaves the
+//! Mac.
 
 use super::discover_search::{ResultFilter, directory_result_key, known_owners, owner_flags};
 use crate::routes::discover::sources::add_from_git::Recovery;
@@ -789,8 +776,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    // Search (design spec S7b)
-
     pub(crate) fn location(&self) -> DiscoverLocation {
         DiscoverLocation {
             scope: match &self.scope {
@@ -872,7 +857,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// Whether the page shows search results rather than cards.
     pub(crate) const fn searching(&self) -> bool {
         matches!(self.scope, Scope::Search { .. })
     }
@@ -985,8 +969,6 @@ impl DiscoverPicks {
     pub(crate) fn shared_catalog(&self) -> Option<Arc<Catalog>> {
         self.catalog.clone()
     }
-
-    // Install on a repository result
 
     pub(crate) const fn install(&self) -> Option<&ResultInstall> {
         self.install.as_ref()
@@ -1201,7 +1183,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// A link the directory doesn't list says so and leaves the page as it was.
     #[gpui::test]
     fn a_link_the_directory_does_not_list_leaves_the_page(cx: &mut TestAppContext) {
         let entries = directory(&[("skill", "acme", "kit", "one", 10)]);

@@ -63,7 +63,6 @@ pub(crate) enum UnavailableScreen {
     CouldNotOpen,
 }
 
-/// What the desktop shell renders for the Library's open state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LibraryGate {
     /// Registration is in flight within [`SLOW_OPEN`]: paint only the bare window canvas so fast
@@ -164,7 +163,6 @@ impl LibraryGateState {
     }
 }
 
-/// Why the Library could not open, its folder, and this Kitling's version: the screen's details.
 fn unavailable_detail(open: &LibraryOpen, data_root: Option<&Path>) -> String {
     let failure = match open.error_page() {
         Some(LibraryErrorCause::Registration(error)) => error.to_string(),
@@ -522,7 +520,6 @@ mod tests {
         );
     }
 
-    /// A failure that doesn't block the Library leaves the pages showing, with their banner.
     #[test]
     fn a_failure_that_does_not_block_shows_no_screen() {
         let open = failed(SupervisorError::CoordinatorUnavailable("busy".into()));

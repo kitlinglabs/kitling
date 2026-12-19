@@ -69,7 +69,6 @@ pub struct McpSettingsSpec {
 }
 
 impl McpSettingsSpec {
-    /// The file a new setup creates.
     #[must_use]
     pub fn new_file(&self) -> &str {
         self.new_file

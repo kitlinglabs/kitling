@@ -5,7 +5,10 @@
 //! word, and never names an adapter: `storage`, `harnesses`, and the desktop's infrastructure
 //! are the binary's.
 
-#![allow(clippy::redundant_pub_crate)] // `pub(crate)` documents sibling APIs inside the crate.
+#![allow(
+    clippy::redundant_pub_crate,
+    reason = "`pub(crate)` documents sibling APIs inside the crate"
+)]
 
 pub mod actions;
 mod busy_backoff;
@@ -17,10 +20,14 @@ pub mod routes;
 pub mod shell;
 #[cfg(test)]
 mod test_harness;
-// Without the feature only the presentation tests and the module's own unit tests use it; the
-// feature build (`cargo clippy --features verify`) checks the runner for dead code.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
-#[cfg_attr(not(feature = "verify"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "verify"),
+    allow(
+        dead_code,
+        reason = "only tests use it without the feature; `--features verify` checks the runner"
+    )
+)]
 pub mod verify;
 
 #[cfg(test)]

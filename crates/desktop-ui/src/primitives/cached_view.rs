@@ -1,5 +1,3 @@
-//! Cached route views that stay whole for assistive technology.
-
 use gpui::{
     AnyElement, Entity, IntoElement as _, Render, StyleRefinement, Styled as _, Window, div,
 };

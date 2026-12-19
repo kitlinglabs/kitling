@@ -347,6 +347,40 @@ fn completed_create_skips_disabled_harness() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn before_setup_is_confirmed_a_new_skill_reaches_no_harness_folder() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    let outcome = create_skill(
+        &home,
+        &library,
+        HarnessConfiguration::new(false, []),
+        domain::resource::InvocationPolicy::default(),
+    )?;
+    assert!(
+        matches!(
+            outcome,
+            ExecutionOutcome::Write(WriteOutcome::Mutation {
+                update: LibraryMutationUpdate::Completed { .. },
+                ..
+            })
+        ),
+        "the create itself completes"
+    );
+    assert!(!home.join(".claude/skills/kitling").exists());
+    assert!(!home.join(".agents/skills/instant-skill").exists());
+    let snapshot =
+        storage::library_store::LibraryStore::open(&library)?.authoritative_snapshot()?;
+    assert_eq!(snapshot.resources.len(), 1);
+    assert!(
+        snapshot.installation_receipts.is_empty(),
+        "{:?}",
+        snapshot.installation_receipts
+    );
+    Ok(())
+}
+
 /// Turn off removes only the copies still exactly as Kitling wrote them, leaves a copy changed
 /// in the harness, and no automatic delivery writes it back; Turn on redelivers. An
 /// Instruction can't be turned off.
@@ -768,9 +802,6 @@ fn transient_reconciliation_reads_retry_the_same_position_with_backoff() {
     assert!(delays.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
-/// A closed coordinator (a retired Library, the CLI's transport dropped) refuses every read as
-/// cancelled, and an unusable lane fails every read the same way, so the pass ends at once
-/// instead of sleeping through its retries.
 #[test]
 fn reconciliation_ends_at_once_when_no_read_can_succeed() -> TestResult {
     let home = tempfile::tempdir()?;
@@ -798,10 +829,8 @@ fn reconciliation_ends_at_once_when_no_read_can_succeed() -> TestResult {
     Ok(())
 }
 
-/// Stale reads retry quickly, but a Library written without pause cannot hold one position for
-/// ever: they fall back to the transient budget's backoff, then skip with a warning.
 #[test]
-fn stale_reads_are_bounded() {
+fn stale_reads_fall_back_to_the_transient_backoff_then_skip() {
     let request = HarnessReconciliationRequest::all_active();
     let skip_to = request.next_resource(test_id::<domain::identifiers::ResourceId>("next"));
     let mut current = request;
@@ -847,8 +876,6 @@ fn adoption_reconciles_only_committed_resources() {
     assert!(reconciliation_for_mutation(&empty).is_none());
 }
 
-/// A completed source observation reads the plugins too, but a failed one does not: a stale one
-/// that dropped its plugin half left delivery waiting on the first observation for ever.
 #[test]
 fn a_stale_combined_reconcile_readmits_each_observation_it_carried() {
     let sources = SourceRefreshRequest::dirty_roots([std::path::PathBuf::from("/library/.cursor")]);
@@ -1258,8 +1285,6 @@ fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit() -> TestResul
     Ok(())
 }
 
-/// An agent's edit is not the person's: it reaches the other harnesses' copies, never the
-/// committed files.
 #[test]
 fn an_agents_edit_never_rewrites_a_committed_skill() -> TestResult {
     let fixture = committed_trust_fixture()?;
@@ -1419,8 +1444,6 @@ fn a_committed_skill_with_tight_or_missing_frontmatter_is_never_dirtied_on_sync(
     Ok(())
 }
 
-/// The committed copy serves its own Harness until the person saves the Skill in Kitling, so a
-/// committed Skill whose render differs from its bytes is never planned (and refused) each pass.
 #[test]
 fn a_committed_skill_adopted_at_its_current_digest_is_served_by_the_committed_copy() -> TestResult {
     let bare = "# Bare Skill\n\nNo frontmatter committed in git.\n";
@@ -1797,14 +1820,13 @@ fn only_the_app_actor_can_trust_a_project() -> TestResult {
             },
             actor.clone(),
         );
-        // The engine refuses a trust grant from anyone but the app as a contract violation,
-        // not as a conflict or a storage failure the caller could retry past.
         assert!(
             matches!(
                 &refused,
                 Err(failure) if failure.class == engine::errors::FailureClass::Invalid
             ),
-            "{actor:?} trusted a Project: {refused:?}"
+            "a trust grant from {actor:?} is a contract violation, not a retryable conflict: \
+             {refused:?}"
         );
         assert!(!trust_summary(&fixture)?.trusted);
         assert!(project_skill_receipts(&fixture)?.is_empty());
@@ -2133,12 +2155,11 @@ fn a_panicked_reconciliation_step_resumes_past_its_position_and_ends() -> TestRe
             .enqueue_harness_reconciliation_request(request)
     );
 
-    // Every step panics, so the pass must still advance one position per step and end.
     let mut after = Vec::new();
     loop {
         let outcome = take_and_execute(&harness, LibraryExecutionClass::Maintenance);
         let ExecutionOutcome::Reconciliation(ReconciliationOutcome::Step { next }) = outcome else {
-            return Err("a panicked step must settle its pass".into());
+            return Err("a panicked step must still advance its pass one position".into());
         };
         let Some(next) = next else { break };
         after.push(next.after_resource_id.clone());
@@ -2418,9 +2439,6 @@ fn run_reconciliation_step(harness: &CreateHarness) -> ExecutionOutcome {
     }
 }
 
-/// A harness recheck admitted while a pass's install still waits on the write lane leaves that
-/// Target to the queued install. Planning it again against the not-yet-written folder queued a
-/// second install, which failed with "the target changed after the plan was created".
 #[test]
 fn an_overlapping_request_leaves_a_target_to_its_queued_install() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -2464,12 +2482,6 @@ fn an_overlapping_request_leaves_a_target_to_its_queued_install() -> TestResult 
     Ok(())
 }
 
-/// A Claude Code skill Kitling adopted stays a real folder at its own location. Once Codex
-/// holds the shared copy, planning Claude Code must not try to replace that folder with a link
-/// (which failed every launch with "the target changed after the plan was created"). The folder
-/// is the person's own copy beside the plugin, so nothing is delivered there on its own.
-/// Adopting a Claude Code user skill beside Kitling's plugin moves it into Kitling's plugin
-/// during automatic reconciliation while Codex also receives the skill in `~/.agents/skills`.
 #[test]
 fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -2614,10 +2626,6 @@ fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
     Ok(())
 }
 
-/// A rebuilt Library meets Kitling's own copy of an agent, byte for byte what it would write,
-/// left in Claude Code's plugin folder by the Library before it. Nothing would be overwritten,
-/// so delivery records the copy as installed instead of refusing it as a Restore; without the
-/// record, edits never reach Claude Code and its count misses the agent.
 #[test]
 fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -2850,8 +2858,6 @@ fn usage_reads_while_every_lane_is_busy<R: Send>(
     answers.map_err(|_| "a direct read panicked".into())
 }
 
-/// The production race (ui-states-plan Phase 2): with every lane busy, direct reads wait for
-/// their own budget instead of being refused at the lanes' limit.
 #[test]
 fn direct_reads_are_never_refused_while_every_lane_is_busy() -> TestResult {
     let answers = usage_reads_while_every_lane_is_busy(|runtime, command| {
@@ -2869,9 +2875,7 @@ fn direct_reads_are_never_refused_while_every_lane_is_busy() -> TestResult {
     Ok(())
 }
 
-/// The control that shows the test above reproduces the race: before Phase 2 a direct read was
-/// admitted from the lanes' shared budget of 3 with no wait (`coordinator.execute_as`), so with
-/// every lane busy each read was refused as at capacity, which hosts report as busy.
+/// Shows `direct_reads_are_never_refused_while_every_lane_is_busy` reproduces the race.
 #[test]
 fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy() -> TestResult {
     let answers = usage_reads_while_every_lane_is_busy(|runtime, command| {
@@ -3040,11 +3044,11 @@ fn permission_denied_target_is_left_alone_and_surfaces_error() -> TestResult {
     );
     assert!(detail.recent_saved_copies.is_empty());
 
-    // Restore permissions and verify the locked file was never modified.
     drop(restore_guard);
     assert_eq!(
         std::fs::read_to_string(blocked_dir.join("SKILL.md"))?,
-        original
+        original,
+        "the locked file was never modified"
     );
     let mut store = storage::library_store::LibraryStore::open(&library)?;
     assert_eq!(
@@ -3058,8 +3062,6 @@ fn permission_denied_target_is_left_alone_and_surfaces_error() -> TestResult {
     Ok(())
 }
 
-/// Never-overwrite guard: a symlink at a Target path is never clobbered by automatic sync and
-/// surfaces a residual `CouldntUpdate` error.
 #[cfg(unix)]
 #[test]
 fn symlink_at_target_is_left_alone_and_surfaces_error() -> TestResult {
@@ -3133,8 +3135,6 @@ fn symlink_at_target_is_left_alone_and_surfaces_error() -> TestResult {
     Ok(())
 }
 
-/// Never-overwrite guard: a git-committed Project file is never overwritten by automatic sync
-/// even when the Library moves to a different version via an agent edit.
 #[test]
 fn git_committed_project_file_is_left_alone_by_automatic_sync() -> TestResult {
     let fixture = committed_trust_fixture()?;
@@ -3289,8 +3289,6 @@ fn name_in_use_target_is_left_alone_by_automatic_sync() -> TestResult {
     Ok(())
 }
 
-/// Never-overwrite guard: a Target in `delivery_exclusions` is never backed up or overwritten by
-/// automatic reconciliation even when its files differ from Kitling's head.
 #[test]
 fn excluded_target_is_left_alone_by_automatic_sync() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -3371,8 +3369,6 @@ fn excluded_target_is_left_alone_by_automatic_sync() -> TestResult {
     Ok(())
 }
 
-/// A Target that stops taking a kind (Codex's user Target no longer takes Commands) never keeps
-/// the stale copy Kitling delivered there: reconciliation removes it with its receipt.
 #[test]
 fn a_copy_at_a_target_that_no_longer_takes_its_kind_is_removed() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -3508,7 +3504,6 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     };
     harness.runtime.run_until_idle();
 
-    // User's own unadopted CLAUDE.md was backed up and replaced automatically.
     assert!(
         std::fs::read_to_string(&claude_md)?.contains("# Team conventions"),
         "user CLAUDE.md replaced automatically"
@@ -3520,8 +3515,9 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     )?);
     drop(store);
 
-    // Now create a second Instruction: CLAUDE.md is held by the first Instruction, so D8 leaves
-    // it alone and keeps it in `taken_instruction_files`.
+    // Now create a second Instruction: CLAUDE.md is held by the first Instruction, so it is never
+    // replaced automatically: reconciliation leaves it alone and keeps it in
+    // `taken_instruction_files`.
     let engine::mutations::MutationOutcome::Resource {
         resource_id: second_id,
     } = mutate(
@@ -3551,7 +3547,7 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
 
     assert!(
         std::fs::read_to_string(&claude_md)?.contains("# Team conventions"),
-        "first Instruction's file must not be overwritten automatically by a second Instruction (D8)"
+        "a held file must not be replaced automatically by a second Instruction"
     );
     let Ok(CommandResult::Resource { detail, .. }) =
         harness.runtime.execute(LibraryCommand::ReadResourceReview {
@@ -3564,7 +3560,7 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     assert_eq!(
         detail.taken_instruction_files.len(),
         1,
-        "D8 keeps manual Replace/Keep line: {:?}",
+        "a held file keeps its manual Replace/Keep line: {:?}",
         detail.taken_instruction_files
     );
     assert!(detail.recent_saved_copies.is_empty());
@@ -3823,7 +3819,6 @@ impl InSyncFixture {
     }
 }
 
-/// A Target found in sync is not planned again while nothing its plan reads has changed.
 #[test]
 fn an_unchanged_target_is_not_planned_again() -> TestResult {
     let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
@@ -3836,7 +3831,6 @@ fn an_unchanged_target_is_not_planned_again() -> TestResult {
     Ok(())
 }
 
-/// A copy edited after a pass found it in sync is planned (and delivered over) again.
 #[test]
 fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult {
     let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
@@ -3851,7 +3845,6 @@ fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult 
     Ok(())
 }
 
-/// A change to the Resource itself after a remembered pass plans its Targets again.
 #[test]
 fn a_resource_changed_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult {
     let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
@@ -3877,7 +3870,7 @@ fn a_resource_changed_after_a_pass_found_it_in_sync_is_planned_again() -> TestRe
     Ok(())
 }
 
-/// A copy written moments ago is never remembered: its change time could still hide an edit.
+/// Its change time could still hide an edit.
 #[test]
 fn a_freshly_written_copy_is_not_remembered_in_sync() -> TestResult {
     let fixture = InSyncFixture::new(super::in_sync_memo::RACY_WINDOW)?;

@@ -1,11 +1,7 @@
-//! The Kitling catalog for the app's windows: one [`KitlingCatalog`] per Library data folder
-//! (opened off the foreground on first use) and the HTTPS transport that refreshes it and
-//! downloads picks.
+//! The Kitling catalog for the app's windows, one [`KitlingCatalog`] per Library data folder.
 //!
-//! A newer catalog is saved under the Library's data folder (`<data-dir>/catalog`), never in
-//! the per-user support directory, so `--data-dir` isolates it completely. The service is a GPUI
-//! global installed at startup; views tested apart from the app have none, so nothing in a test
-//! reaches the network.
+//! A newer catalog is saved under the Library's data folder, never the per-user support
+//! directory, so `--data-dir` isolates it completely.
 
 use domain::catalog::{Catalog, CatalogEntry};
 use domain::upstream::{UpstreamPath, UpstreamSnapshot};
@@ -63,10 +59,8 @@ impl CatalogService {
         ));
     }
 
-    /// Installs the service a sandboxed process uses (`kitling-desktop verify`, the scenario
-    /// tests): the production keys and bundled catalog, read as the app reads them, over a
-    /// transport that is always offline, so Discover shows its real offline state and nothing
-    /// reaches the network.
+    /// The production keys and bundled catalog over a transport that is always offline, so
+    /// Discover shows its real offline state.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_offline(cx: &mut App) {
         cx.set_global(Self::new(
@@ -75,9 +69,7 @@ impl CatalogService {
         ));
     }
 
-    /// [`Self::install_offline`], with a catalog that lists the sandbox's picks
-    /// ([`SANDBOX_PICKS`]) so a scenario can show them: signed here by a key only test and
-    /// verify builds hold, which no production key accepts.
+    /// Signed by a key only test and verify builds hold, which no production key accepts.
     #[cfg(any(test, feature = "test-support"))]
     pub fn install_offline_with_picks(
         cx: &mut App,
@@ -140,12 +132,10 @@ impl CatalogService {
         self.catalog(data_root).current()
     }
 
-    /// Fetches a newer catalog. Blocks on the network: call it off the foreground. A catalog
-    /// over the size cap, refused, or older is ignored and the current one kept, with no
-    /// failure; only a host that could not be reached or read in full fails.
+    /// Blocks on the network. Only a host that could not be reached or read in full fails; a
+    /// catalog refused or older is ignored and the current one kept.
     pub fn refresh(&self, data_root: Option<&Path>) -> Result<Arc<Catalog>, RefreshFailure> {
-        // A faulted refresh fails as a host answering with an error does, before the transport,
-        // which a build without the catalog keys never asks.
+        // Before the transport, which a build without the catalog keys never asks.
         #[cfg(any(test, feature = "test-support"))]
         if self.faults.as_ref().is_some_and(|faults| {
             faults
@@ -257,8 +247,6 @@ mod tests {
         assert_eq!(service.refresh(None).map(|c| c.sequence), Ok(2));
     }
 
-    /// A catalog over the size cap is ignored like a badly signed one: the current catalog stays
-    /// and the refresh does not fail ("Couldn't refresh" never shows for it).
     #[test]
     fn an_oversized_catalog_is_ignored_not_a_failure() {
         let service = CatalogService::new(

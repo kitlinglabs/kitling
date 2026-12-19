@@ -1,5 +1,4 @@
-//! Drafting cases from a skill (architecture docs, "Drafting reads SKILL.md and the invocation
-//! policy").
+//! Drafting cases from a skill.
 //!
 //! A read-only Claude Code run with no tools reads the skill's name, description, `SKILL.md`
 //! body and invocation policy, and writes prompts that should load it (explicit, implicit and

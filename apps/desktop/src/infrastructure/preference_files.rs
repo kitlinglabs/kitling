@@ -1,5 +1,5 @@
-//! The production preference port: the preference files in the per-user support directory and
-//! the login `LaunchAgent`, under whatever `HOME` the process has (the verify sandbox's own).
+//! The production preference port, under whatever `HOME` the process has (the verify sandbox's
+//! own).
 
 use runtime::preferences::eval_setup::EvalSetup;
 use runtime::preferences::{

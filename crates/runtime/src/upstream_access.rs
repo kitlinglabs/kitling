@@ -1,4 +1,4 @@
-//! Access to upstream sources, from the sources plan's Access table, and the rate limits on
+//! Access to upstream sources and the rate limits on
 //! update checks.
 //!
 //! | Operation | Access |
@@ -49,7 +49,7 @@ impl SourceOperation {
         match self {
             Self::Status => Access::Read,
             Self::UpdateCheck | Self::Propose => Access::Propose,
-            // A preview fetches a URL the caller chose (sources plan, Access table).
+            // A preview fetches a URL the caller chose.
             Self::AddFetchPreview => Access::Write,
         }
     }
@@ -302,7 +302,6 @@ mod tests {
                 );
             }
         }
-        // The rows themselves.
         assert_eq!(SourceOperation::Status.access(), Access::Read);
         assert_eq!(SourceOperation::UpdateCheck.access(), Access::Propose);
         assert_eq!(SourceOperation::Propose.access(), Access::Propose);
@@ -333,21 +332,23 @@ mod tests {
             limiter.admit(Some("d"), "agent", start + Duration::from_secs(1)),
             Err(RateLimited::Session { .. })
         ));
-        // The other session has its own budget; the window slides.
-        assert_eq!(limiter.admit(Some("d"), "cli", start), Ok(()));
+        assert_eq!(
+            limiter.admit(Some("d"), "cli", start),
+            Ok(()),
+            "the other session has its own budget"
+        );
         assert_eq!(
             limiter.admit(Some("e"), "agent", start + Duration::from_secs(3600)),
-            Ok(())
+            Ok(()),
+            "the window slides"
         );
         assert!(SourceOperation::UpdateCheck.is_rate_limited());
         assert!(SourceOperation::Status.is_rate_limited());
         assert!(!SourceOperation::Propose.is_rate_limited());
     }
 
-    /// A reservation is charged when admitted and returned in full by a refund; a refund never
-    /// returns budget a later request took.
     #[test]
-    fn a_failed_request_refunds_its_reservation() -> Result<(), RateLimited> {
+    fn a_failed_request_refunds_its_reservation_but_not_a_later_ones() -> Result<(), RateLimited> {
         let start = Instant::now();
         let mut limiter =
             UpdateCheckLimiter::new(Duration::from_secs(60), 2, Duration::from_secs(3600));
@@ -371,7 +372,6 @@ mod tests {
         Ok(())
     }
 
-    /// Concurrent requests cannot pass one check together: exactly the budget is admitted.
     #[test]
     fn concurrent_reservations_never_exceed_the_budget() {
         use std::sync::{Arc, Barrier, Mutex, PoisonError};
@@ -384,8 +384,10 @@ mod tests {
         )));
         let barrier = Arc::new(Barrier::new(CALLERS));
         let start = Instant::now();
-        // Collected so every thread is spawned before any is joined (the barrier needs all).
-        #[allow(clippy::needless_collect)]
+        #[expect(
+            clippy::needless_collect,
+            reason = "every thread is spawned before any is joined: the barrier needs all"
+        )]
         let handles = (0..CALLERS)
             .map(|index| {
                 let limiter = Arc::clone(&limiter);
@@ -409,7 +411,6 @@ mod tests {
         assert_eq!(admitted, BUDGET);
     }
 
-    /// The host's limited set is driven by the operation, never its own list of requests.
     #[test]
     fn requests_map_to_their_source_operation() {
         assert_eq!(
@@ -427,8 +428,7 @@ mod tests {
         assert_eq!(SourceOperation::of(&Request::LibraryStatus), None);
     }
 
-    /// Actor names are self-declared, so a new name shares its class's budget; the app is never
-    /// limited.
+    /// Actor names are self-declared.
     #[test]
     fn rotating_actor_names_share_one_budget() -> TestResult {
         let start = Instant::now();

@@ -15,8 +15,7 @@ fn signed_in(
     ready(Ok(authenticated()))
 }
 
-/// A browser sign-in whose browser never returns: it opens its authorize page, then waits
-/// until it is cancelled, as the hosted sign-in does.
+/// Waits until it is cancelled, as the hosted sign-in does.
 struct WaitingSignIn;
 
 impl BrowserSignIn for WaitingSignIn {
@@ -49,7 +48,6 @@ impl BrowserSignIn for WaitingSignIn {
     }
 }
 
-/// A runtime over fakes whose browser sign-in never completes, and whose browser never opens.
 fn runtime(client: &Arc<FakeClient>, credentials: &Arc<FakeCredentials>) -> AccountRuntime {
     AccountRuntime::new(
         client.clone(),
@@ -186,8 +184,7 @@ fn launch_without_a_stored_credential_stays_local_and_creates_no_guest(
     assert_eq!(credentials.saves(), 0);
 }
 
-/// A launch restore whose Keychain read is answered only when the test sends the answer, as a
-/// read waiting on an unanswered macOS dialog is.
+/// The Keychain answers only when the test sends the answer, like an unanswered macOS dialog.
 fn restore_waiting_on_keychain(
     runtime: &Entity<AccountRuntime>,
     cx: &mut gpui::TestAppContext,
@@ -540,10 +537,10 @@ fn expired_stored_session_restores_signed_out_and_keeps_the_credential(
         assert!(runtime.session_expired());
         assert!(runtime.auth_error().is_none());
     });
-    // No anonymous guest replaced the rejected identity.
     assert_eq!(
         credentials.load(),
-        Ok(Some("expired-credential".to_owned()))
+        Ok(Some("expired-credential".to_owned())),
+        "no anonymous guest replaced the rejected identity"
     );
     assert_eq!(credentials.saves(), 1);
 

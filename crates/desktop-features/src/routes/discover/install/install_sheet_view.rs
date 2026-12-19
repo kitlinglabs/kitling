@@ -1,8 +1,4 @@
-//! The Install sheet's body and footer (design spec S2, and the permission review that shares
-//! them), for a skill folder and a command-line trust request. Each observes [`InstallSheet`].
-//! The body renders the source line, where it goes, one row per file that needs decisions with a
-//! question for its script and one for its permissions (nothing preselected), and Show details
-//! for an install. The footer stays in view while the body scrolls.
+//! The Install sheet's body and footer, each observing [`InstallSheet`].
 //!
 //! Granting is a trust decision, so the primary activates by click, Space on the focused button,
 //! or ⌘Return. A bare Return reaches the dialog's confirm handler, which does nothing; Escape
@@ -155,7 +151,6 @@ impl InstallSheetView {
             .into_any_element()
     }
 
-    /// One question: its plain sentence and Allow / Don't allow.
     fn question(
         &self,
         id: usize,

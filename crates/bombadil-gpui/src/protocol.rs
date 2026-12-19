@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Wire protocol version implemented by this module.
 pub const PROTOCOL_VERSION: u32 = 0;
 
 #[derive(Debug, Deserialize)]
@@ -31,10 +30,6 @@ enum Request {
 /// Runs Bombadil's JSONL v0 session loop over `input` and `output` until `terminate` or EOF.
 ///
 /// Reserve `output` strictly for protocol messages; direct all application logs to `stderr`.
-///
-/// # Errors
-///
-/// Returns [`DriverError`] on I/O failure, malformed RPC request, or fatal GPUI window error.
 pub fn run_jsonl<A: BombadilApp>(
     session: &mut Session<A>,
     input: impl BufRead,

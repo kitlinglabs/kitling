@@ -203,9 +203,8 @@ pub struct AutomaticDeliveryOrder {
 /// Orders automatic delivery so Codex owns shared Skills and Instructions.
 ///
 /// Codex Targets are delivered first for those kinds. A Claude Code Target in the same scope
-/// links to Codex's Instruction; Claude Code's Skills are its own copies in Kitling's plugin
-///, so they are never paired. An Instruction restricted to one
-/// Harness is never linked.
+/// links to Codex's Instruction; Claude Code's Skills are its own copies in Kitling's plugin, so
+/// they are never paired. An Instruction restricted to one Harness is never linked.
 #[must_use]
 pub fn automatic_delivery_order(
     resource: &Resource,
@@ -326,9 +325,6 @@ pub fn served_through_a_reader(
     {
         return served_by_target;
     }
-    // A live Project copy already on disk at the Resource's current digest (for example, committed
-    // `.claude/skills/<slug>` even when Claude Code is not active on this Mac) already serves
-    // every harness that reads that folder.
     detail.resource.sources.iter().any(|source| {
         source.scope == Scope::Project
             && source.project_id == target.project_id
@@ -1715,10 +1711,11 @@ mod tests {
         detail.withheld_by_project = false;
         assert!(automatic_target_is_eligible(&detail, &target));
 
-        // A Target waiting for the first plugin observation, or one a plugin provides, is not
-        // delivered to automatically.
         detail.plugin_deferred = vec![target.id.to_string()];
-        assert!(!automatic_target_is_eligible(&detail, &target));
+        assert!(
+            !automatic_target_is_eligible(&detail, &target),
+            "a Target waiting for the first plugin observation is not delivered to automatically"
+        );
         detail.plugin_deferred.clear();
         detail.plugin_provided = vec![crate::read_models::PluginProvidedTarget {
             target_id: target.id.to_string(),
@@ -1728,14 +1725,17 @@ mod tests {
             switch: None,
             from: None,
         }];
-        assert!(!automatic_target_is_eligible(&detail, &target));
+        assert!(
+            !automatic_target_is_eligible(&detail, &target),
+            "a Target a plugin provides is not delivered to automatically"
+        );
         detail.plugin_provided.clear();
 
-        // A Target where the user has a copy beside Kitling's plugin is eligible for automatic
-        // reconciliation: reconciliation saves it in Version history and moves it into the
-        // plugin.
         detail.own_copy_targets = vec![target.id.to_string()];
-        assert!(automatic_target_is_eligible(&detail, &target));
+        assert!(
+            automatic_target_is_eligible(&detail, &target),
+            "a user's copy beside Kitling's plugin is reconciled into the plugin automatically"
+        );
         detail.own_copy_targets.clear();
         assert!(automatic_target_is_eligible(&detail, &target));
     }
@@ -1822,15 +1822,12 @@ mod tests {
             builtin_readers
         ));
 
-        // Codex delivers nothing when the Skill is excluded there, so Pi keeps its own copy.
         let mut excluded = detail;
         excluded.excluded_target_ids = vec![codex.id.to_string()];
-        assert!(!served_through_a_reader(
-            &excluded,
-            &pi,
-            &active,
-            builtin_readers
-        ));
+        assert!(
+            !served_through_a_reader(&excluded, &pi, &active, builtin_readers),
+            "Pi keeps its own copy when the Skill is excluded from Codex"
+        );
     }
 
     #[test]
@@ -1844,15 +1841,12 @@ mod tests {
             builtin_readers
         ));
 
-        // Cursor keeps its own copy beside Claude Code's and Codex's too.
         let all = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
         let detail = reader_detail(&all);
-        assert!(!served_through_a_reader(
-            &detail,
-            &cursor,
-            &all,
-            builtin_readers
-        ));
+        assert!(
+            !served_through_a_reader(&detail, &cursor, &all, builtin_readers),
+            "Cursor keeps its own copy beside Claude Code's and Codex's"
+        );
     }
 
     #[test]
@@ -1902,26 +1896,17 @@ mod tests {
             HarnessId::Copilot,
             HarnessId::OpenCode,
         ];
-        // Cursor, Pi, and Copilot step aside at project scope; Claude Code, Codex, and OpenCode
-        // keep their own project folders.
-        assert!(!served_through_a_reader(
-            &detail,
-            &target_of(&detail, HarnessId::ClaudeCode),
-            &active,
-            builtin_readers
-        ));
-        assert!(!served_through_a_reader(
-            &detail,
-            &target_of(&detail, HarnessId::Codex),
-            &active,
-            builtin_readers
-        ));
-        assert!(!served_through_a_reader(
-            &detail,
-            &target_of(&detail, HarnessId::OpenCode),
-            &active,
-            builtin_readers
-        ));
+        for owner in [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::OpenCode] {
+            assert!(
+                !served_through_a_reader(
+                    &detail,
+                    &target_of(&detail, owner),
+                    &active,
+                    builtin_readers
+                ),
+                "{owner:?} keeps its own project folder"
+            );
+        }
         for reader in [HarnessId::Cursor, HarnessId::Pi, HarnessId::Copilot] {
             assert!(
                 served_through_a_reader(
@@ -1934,8 +1919,6 @@ mod tests {
             );
         }
 
-        // Even when Claude Code is not active on this Mac, a live `.claude/skills` native copy at
-        // the Resource's current digest still serves Cursor and Copilot.
         let mut with_source = detail.clone();
         let mut fields = test_resource().into_fields();
         let digest = fields.bundle_digest.to_string();
@@ -1956,31 +1939,31 @@ mod tests {
         }];
         with_source.resource =
             Resource::try_from_fields(fields).unwrap_or_else(|error| panic!("{error}"));
-        let cursor_only = [HarnessId::Cursor, HarnessId::Copilot];
-        assert!(served_through_a_reader(
-            &with_source,
-            &target_of(&with_source, HarnessId::Cursor),
-            &cursor_only,
-            builtin_readers
-        ));
-        assert!(served_through_a_reader(
-            &with_source,
-            &target_of(&with_source, HarnessId::Copilot),
-            &cursor_only,
-            builtin_readers
-        ));
-        // Once the Resource moves past the on-disk copy (for example after an edit while Claude
-        // Code is inactive), Cursor gets its own updated copy.
+        let claude_code_inactive = [HarnessId::Cursor, HarnessId::Copilot];
+        for reader in claude_code_inactive {
+            assert!(
+                served_through_a_reader(
+                    &with_source,
+                    &target_of(&with_source, reader),
+                    &claude_code_inactive,
+                    builtin_readers
+                ),
+                "a live .claude/skills copy at the current digest serves {reader:?}"
+            );
+        }
         let mut stale_fields = with_source.resource.into_fields();
         stale_fields.sources[0].observed_digest = Some("older-digest".into());
         with_source.resource =
             Resource::try_from_fields(stale_fields).unwrap_or_else(|error| panic!("{error}"));
-        assert!(!served_through_a_reader(
-            &with_source,
-            &target_of(&with_source, HarnessId::Cursor),
-            &cursor_only,
-            builtin_readers
-        ));
+        assert!(
+            !served_through_a_reader(
+                &with_source,
+                &target_of(&with_source, HarnessId::Cursor),
+                &claude_code_inactive,
+                builtin_readers
+            ),
+            "Cursor gets its own copy once the Resource moves past the on-disk copy"
+        );
     }
 
     #[test]
@@ -2204,14 +2187,15 @@ mod tests {
             ..harness_target("claude-project", HarnessId::ClaudeCode, Some("project"))
         };
 
-        // A member of the Project.
         let mut member = project_detail(instruction_resource());
         member.projects[0]
             .resource_ids
             .push(member.resource.id.to_string());
-        assert!(!automatic_target_is_eligible(&member, &project_target));
+        assert!(
+            !automatic_target_is_eligible(&member, &project_target),
+            "a Project member Instruction"
+        );
 
-        // Adopted from the Project's own files.
         let mut fields = instruction_resource().into_fields();
         fields.sources = vec![domain::resource::NativeSourceRef {
             id: "source".into(),
@@ -2232,21 +2216,28 @@ mod tests {
             Resource::try_from_fields(fields)
                 .unwrap_or_else(|error| panic!("project instructions are valid: {error}")),
         );
-        assert!(!automatic_target_is_eligible(&sourced, &project_target));
+        assert!(
+            !automatic_target_is_eligible(&sourced, &project_target),
+            "an Instruction adopted from the Project's own files"
+        );
 
-        // A Skill in the same setup still reaches the Project.
         let mut skill = project_detail(test_resource());
         skill.projects[0]
             .resource_ids
             .push(skill.resource.id.to_string());
-        assert!(automatic_target_is_eligible(&skill, &project_target));
+        assert!(
+            automatic_target_is_eligible(&skill, &project_target),
+            "a Skill in the same setup still reaches the Project"
+        );
 
-        // A global Instruction still reaches the user Target.
         let global = project_detail(instruction_resource());
-        assert!(automatic_target_is_eligible(
-            &global,
-            &harness_target("claude-user", HarnessId::ClaudeCode, None)
-        ));
+        assert!(
+            automatic_target_is_eligible(
+                &global,
+                &harness_target("claude-user", HarnessId::ClaudeCode, None)
+            ),
+            "a global Instruction still reaches the user Target"
+        );
     }
 
     struct InstructionHarness;

@@ -1,10 +1,5 @@
-//! The preference port.
-//!
-//! It stores the device's appearance, the agent write policy, the agent eval settings, Set up
-//! evals, Update automatically, the setup preferences, the folders not to suggest as Projects,
-//! the main window's frame, the version whose What's new was seen, and the login item. The
-//! single ordered writer in
-//! [`crate::preference_writer`] is the only caller.
+//! The preference port; the single ordered writer in [`crate::preference_writer`] is its only
+//! caller.
 
 use crate::editors::Editor;
 use runtime::preferences::eval_setup::EvalSetup;
@@ -41,7 +36,6 @@ impl ThemePreference {
     }
 }
 
-/// How the Library pages lay out their Resources (Settings › Appearance).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum LibraryLayout {
     #[default]
@@ -71,7 +65,7 @@ impl LibraryLayout {
         }
     }
 
-    /// Whether this layout is the virtualized list (either density) rather than the grid.
+    /// The virtualized list, in either density.
     #[must_use]
     pub const fn is_list(self) -> bool {
         matches!(self, Self::List | Self::Compact)
@@ -82,7 +76,7 @@ impl LibraryLayout {
 pub struct AppearancePreferences {
     pub theme: ThemePreference,
     pub library_layout: LibraryLayout,
-    /// The app files open in (Settings › General); `None` is Automatic.
+    /// `None` is Automatic.
     pub editor: Option<Editor>,
 }
 
@@ -93,7 +87,7 @@ pub trait PreferenceStore: Send + Sync {
     fn save_agent_write_policy(&self, policy: AgentWritePolicy) -> Result<(), String>;
     fn load_agent_eval_settings(&self) -> AgentEvalSettings;
     fn save_agent_eval_settings(&self, settings: AgentEvalSettings) -> Result<(), String>;
-    /// Set up evals; `None` when evals aren't set up (no file, or one that can't be read).
+    /// `None` when there is no file, or one that can't be read.
     fn load_eval_setup(&self) -> Option<EvalSetup>;
     fn save_eval_setup(&self, setup: &EvalSetup) -> Result<(), String>;
     fn load_daily_update_checks(&self) -> bool;
@@ -109,8 +103,7 @@ pub trait PreferenceStore: Send + Sync {
     fn reconcile_launch_at_login(&self, enabled: bool) -> Result<(), String>;
 }
 
-/// Stores nothing: every load is the defaults (Update automatically on), every save succeeds,
-/// and the login item is never touched.
+/// Every load is the defaults and every save succeeds; the login item is never touched.
 pub struct InertPreferences;
 
 impl PreferenceStore for InertPreferences {

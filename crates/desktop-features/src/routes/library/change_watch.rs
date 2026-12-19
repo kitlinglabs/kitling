@@ -1,9 +1,8 @@
-//! Timing a change's feedback ([`Milestone::ChangeShown`]). With diagnostics on, the window
-//! remembers the change it last submitted and records when its views first hold the change's
-//! expected result, the frame that draws it following: its Resources gone from the Library
-//! list and from every source Settings › Sources lists (a Delete), or every one the list shows
-//! marked as the switch leaves it (Turn off, Turn on). Nothing is remembered while diagnostics
-//! are off.
+//! Timing a change's feedback ([`Milestone::ChangeShown`]).
+//!
+//! With diagnostics on, the window remembers the change it last submitted and records when its
+//! views first hold the change's expected result. Nothing is remembered while diagnostics are
+//! off.
 
 use super::LibrarySessionController;
 use desktop_app::diagnostics::{self, Milestone};

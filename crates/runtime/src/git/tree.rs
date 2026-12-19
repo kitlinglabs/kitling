@@ -275,9 +275,8 @@ mod tests {
         }
     }
 
-    /// A tree over the entry limit stops after the limit, never reading the rest.
     #[test]
-    fn an_endless_tree_stops_at_the_entry_limit() {
+    fn an_endless_tree_stops_at_the_entry_limit_without_reading_the_rest() {
         let served = std::rc::Rc::new(std::cell::Cell::new(0));
         let stream = BufReader::new(Endless {
             index: 0,
@@ -293,7 +292,11 @@ mod tests {
             result,
             Err(GitError::LimitExceeded(Limit::TreeEntries(50)))
         ));
-        assert!(served.get() <= 52, "read {} entries", served.get());
+        assert!(
+            served.get() <= 52,
+            "read {} entries past the limit",
+            served.get()
+        );
     }
 
     #[test]

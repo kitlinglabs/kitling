@@ -1,5 +1,3 @@
-//! Componentized executable and macOS bundle size reports.
-
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -1048,11 +1046,14 @@ mod tests {
         let mut measured = Measurements::default();
         let whole = measured.measure(root.path())?;
         assert_eq!((whole.bytes, whole.files), (7, 2));
-        // The root, `a`, `a/b.txt`, `a/c`, and `a/c/d.txt`.
-        assert_eq!(measured.0.len(), 5);
-        // A component inside the walked tree is answered from it, and matches a fresh walk.
+        let root_a_b_c_and_d = 5;
+        assert_eq!(measured.0.len(), root_a_b_c_and_d);
         let inner = measured.measure(&nested)?;
-        assert_eq!(measured.0.len(), 5);
+        assert_eq!(
+            measured.0.len(),
+            root_a_b_c_and_d,
+            "a component inside the walked tree is answered from it"
+        );
         assert_eq!(inner, Measurements::default().measure(&nested)?);
         Ok(())
     }

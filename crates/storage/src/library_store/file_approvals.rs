@@ -1,14 +1,7 @@
-//! Machine-local file approvals and declines: `(resource, path, file_digest, kind)` rows in
-//! `workspace.db`.
+//! Machine-local file approvals and declines, outside the authority value.
 //!
-//! A decline is the user's Don't allow: the file stays restricted, as without an approval, but
-//! it stops waiting until its digest changes. A file is approved or declined at one digest, never
-//! both: recording either removes the other.
-//!
-//! These rows are outside the authority value, so they never reach the authority digest, a
-//! revision, a portable export, or a sync payload. Delivery reads them through
-//! [`LibraryStore::delivery_resource_with_files`]: one indexed query, only for a Resource with an
-//! executable or a capability field (`harnesses::file_approvals`).
+//! A decline is the user's Don't allow: the file stays restricted but stops waiting until its
+//! digest changes.
 
 use super::SqliteResultExt as _;
 use super::{LibraryError, LibraryStore};
@@ -123,17 +116,11 @@ impl LibraryStore {
             .collect())
     }
 
-    /// Every Resource whose current files wait for the user, in Resource id order: one entry
-    /// each, with its waiting decisions ([`Self::awaiting_approval`]).
+    /// Only a Resource whose entrypoint asks for approvals has its whole bundle read. A Resource
+    /// whose files cannot be read is left out: it is not delivered, so nothing of it can wait.
     ///
-    /// Only a Resource whose metadata and entrypoint ask for approvals has its whole bundle read
-    /// and verified; for the rest that one file decides, so reading every Resource's files on
-    /// each change of the Library is avoided. A Resource whose files cannot be read or verified
-    /// is left out and logged: it is not delivered, so nothing of it can wait.
-    ///
-    /// The answer is kept until the database changes: a Resource's files and the approvals
-    /// recorded for them change only with a commit, and windows ask again on every change of
-    /// the Library, most often with nothing new.
+    /// The answer is kept until the database changes: windows ask again on every change of the
+    /// Library, most often with nothing new.
     pub fn waiting_approvals(
         &self,
         rules: &dyn DeliveryRules,
@@ -234,7 +221,6 @@ impl LibraryStore {
         )
     }
 
-    /// Records the user's Don't allow for files of one Resource ([`Self::decide_files`]).
     pub fn decline_files(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -256,12 +242,8 @@ impl LibraryStore {
         )
     }
 
-    /// Records what the user allowed and declined for one Resource in one transaction,
-    /// consuming the command-line trust request `request_id` when it answers one.
-    ///
-    /// Every answer must be a current approvable file of the Resource at its current digest for
-    /// that kind, answered once; anything else is a conflict and records nothing. An approval
-    /// removes a decline of the same file and digest, and a decline removes an approval.
+    /// Every answer must be a current approvable file at its current digest, answered once;
+    /// anything else is a conflict and records nothing.
     pub fn decide_files(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -362,9 +344,8 @@ impl LibraryStore {
         self.approve_files(rules, resource, bundle, &approvals, now_ms(), None)
     }
 
-    /// Removes the approvals and declines of `resource` whose path and digest are in neither its
-    /// current files nor any of its revisions. An answer never applies to other bytes; one kept
-    /// for a past revision applies again only when exactly those bytes are restored.
+    /// An answer never applies to other bytes; one kept for a past revision applies again only
+    /// when exactly those bytes are restored.
     pub fn prune_file_approvals(&mut self, resource: &Resource) -> Result<(), LibraryError> {
         let transaction = self
             .connection

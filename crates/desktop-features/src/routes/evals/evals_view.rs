@@ -7,7 +7,7 @@
 //! in place and never blocks the window.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::busy_backoff::BusyRetry;
@@ -26,7 +26,7 @@ use desktop_app::supervisor::SupervisorRequestError;
 use domain::eval_run::EvalTrigger;
 use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
-use domain::identifiers::{ResourceId, RevisionId};
+use domain::identifiers::ResourceId;
 use engine::errors::FailureClass;
 use engine::eval_checks::before_update_follows;
 use engine::eval_overview::{EvalOverview, EvalSkillCard};
@@ -79,6 +79,8 @@ pub(super) struct OpenRunPopover {
 pub(crate) enum EvalsViewEvent {
     OpenResource(ResourceId),
     ReturnToLibrary,
+    /// Choose harnesses: Settings › Harnesses.
+    ManageHarnesses,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -87,7 +89,6 @@ pub(crate) enum EvalsViewEvent {
     reason = "each disclosure opens and closes on its own; no state combines them"
 )]
 pub(super) struct Disclosures {
-    pub(super) versions: bool,
     /// User override for All vs Failed tab (`None` = All when 0 failed, Failed otherwise).
     pub(super) tests: Option<bool>,
     pub(super) details: bool,
@@ -118,7 +119,6 @@ pub(crate) struct EvalsView {
     /// frame derives it once, however many trial events landed meanwhile, and never while
     /// the page doesn't show.
     runs_moved: bool,
-    /// The last read of the overview failed.
     pub(super) read_failed: bool,
     read_task: Option<Task<()>>,
     busy: BusyRetry,
@@ -131,7 +131,6 @@ pub(crate) struct EvalsView {
     pub(super) overview_filter: OverviewFilter,
     pub(super) columns: Cell<u16>,
     pub(super) inspector_scroll: ScrollHandle,
-    baselines: BTreeMap<ResourceId, RevisionId>,
     notify_finished: Option<ResourceId>,
     pub(super) viewer: Option<TryViewer>,
     pub(super) viewer_focus: FocusHandle,
@@ -159,6 +158,8 @@ pub(crate) struct EvalsView {
     /// The Library's version history, shared: while this page shows, it lists the selected
     /// skill's unpublished attempts, and Use this version publishes one through the Library.
     pub(super) attempts: Entity<VersionHistory>,
+    /// Where Setup is: before it is confirmed no skill came in from the harnesses.
+    pub(super) setup_stage: Entity<desktop_app::setup_stage::SetupStageModel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -202,6 +203,8 @@ impl EvalsView {
             | LibrarySessionEvent::ResourcePageAccepted
             | LibrarySessionEvent::ProjectAdded(_) => {}
         });
+        let setup_stage = desktop_app::setup_stage::SetupStageModel::get(cx);
+        let stage_changed = cx.observe(&setup_stage, |_, _, cx| cx.notify());
         let mut view = Self {
             library: library.clone(),
             request_handle: None,
@@ -231,7 +234,6 @@ impl EvalsView {
             more: BTreeSet::new(),
             viewer: None,
             viewer_focus: cx.focus_handle(),
-            baselines: BTreeMap::new(),
             notify_finished: None,
             sheet: None,
             sheet_dialog: None,
@@ -250,8 +252,13 @@ impl EvalsView {
             asking: None,
             ask_focus: cx.focus_handle(),
             refused: None,
-            _subscriptions: vec![session, cx.observe(&attempts, |_, _, cx| cx.notify())],
+            _subscriptions: vec![
+                session,
+                cx.observe(&attempts, |_, _, cx| cx.notify()),
+                stage_changed,
+            ],
             attempts,
+            setup_stage,
         };
         if let Some(handle) = request_handle {
             view.attach_runs(&handle, cx);
@@ -373,7 +380,7 @@ impl EvalsView {
         let context = runtime::evals::run_context(setup.as_ref(), &self.probed);
         let generation = self.generation;
         let now_ms = crate::features::relative_time::now_ms(cx);
-        let read = handle.read_eval_overview(self.baselines.clone(), context, now_ms, cx);
+        let read = handle.read_eval_overview(context, now_ms, cx);
         self.read_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |view, cx| view.receive(generation, now_ms, result, cx));
@@ -831,8 +838,26 @@ impl EvalsView {
         })
     }
 
+    /// The empty state in place of the page, and of Set up evals: until Setup delivers to a
+    /// harness, and while the Library has no skill (once the page is read; a window without a
+    /// Library has none).
+    pub(super) fn empty_state(&self, cx: &App) -> Option<crate::presenters::HarnessPageEmpty> {
+        let no_skills = self.page.as_ref().map_or_else(
+            || !self.has_library(),
+            |page| page.groups.is_empty() && page.picker.is_empty(),
+        );
+        crate::presenters::harness_page_empty(
+            crate::presenters::HarnessPage::Evals,
+            self.setup_stage.read(cx).stage(),
+            no_skills,
+        )
+    }
+
     pub(super) fn sync_setup(&mut self, cx: &mut Context<Self>) {
-        let needed = self.has_library() && !preference_writer::evals_set_up(cx);
+        // Set up evals never shows without a skill and a harness that is turned on.
+        let needed = self.has_library()
+            && !preference_writer::evals_set_up(cx)
+            && self.empty_state(cx).is_none();
         if !needed {
             self.setup = None;
             return;
@@ -1290,17 +1315,6 @@ impl EvalsView {
             },
             cx,
         );
-    }
-
-    /// Compares the selected skill with `revision` instead of the version before.
-    pub(super) fn choose_baseline(
-        &mut self,
-        resource_id: ResourceId,
-        revision: RevisionId,
-        cx: &mut Context<Self>,
-    ) {
-        self.baselines.insert(resource_id, revision);
-        self.refresh(cx);
     }
 
     fn post_finish_notification(&self, resource_id: &ResourceId, cx: &Context<Self>) -> bool {

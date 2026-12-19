@@ -14,13 +14,12 @@ use std::sync::Arc;
 struct ProcessAccount(Entity<AccountRuntime>);
 impl Global for ProcessAccount {}
 
-/// Opens a URL in the system browser. Tests replace it so they never launch one.
+/// Tests replace it so they never launch a browser.
 pub type OpenBrowser = Arc<dyn Fn(&str) -> Result<(), AccountClientError> + Send + Sync>;
 
 pub trait BrowserSignIn: Send + Sync {
-    /// Runs one sign-in. It opens the authorize page with `open_browser`, sends each step it
-    /// reaches, must not block while waiting for the browser, and must end promptly once
-    /// `cancel` is raised.
+    /// Must not block while waiting for the browser, and must end promptly once `cancel` is
+    /// raised.
     fn sign_in(
         &self,
         mode: BrowserAuthMode,
@@ -41,17 +40,8 @@ pub struct AccountRuntime {
     restore_attempt: Option<RestoreAttempt>,
 }
 
-/// Where an in-flight browser sign-in is.
-///
-/// It starts at `OpeningBrowser`, moves to
-/// `WaitingForBrowser` once the authorize page was handed to the browser, and to `Exchanging`
-/// once the browser returned a code. It then ends, and the attempt is dropped, in one of:
-/// signed in (the session settles on the account); cancelled here (the session returns to where
-/// it started, with no error); or cancelled in the browser, timed out, or failed (the same, and
-/// `auth_error` says which: `AuthCanceled`, `AuthTimedOut`, or another error).
-///
-/// All transitions
-/// are in `impl AccountRuntime`.
+/// Any end but signing in returns the session to where it started; `auth_error` says why,
+/// unless it was cancelled here.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SignInStep {
     OpeningBrowser,
@@ -62,8 +52,7 @@ pub enum SignInStep {
     Exchanging,
 }
 
-/// The in-flight sign-in that `cancel_browser_auth` can abandon. It owns the task that awaits
-/// the sign-in, so dropping the attempt cancels the task and a late result is never applied.
+/// Dropping the attempt cancels its task, so a late result is never applied.
 struct BrowserAuthAttempt {
     request: AccountRequestId,
     cancel: BrowserAuthCancel,
@@ -179,10 +168,7 @@ impl AccountRuntime {
         cx.notify();
     }
 
-    /// Restores the stored session, once per process. A launch never creates a hosted guest:
-    /// with no stored credential the session stays local. A Keychain read that takes longer
-    /// than [`KEYCHAIN_WAIT`] (macOS is asking the person) is reported by
-    /// [`Self::waiting_for_keychain`], so the page can offer to go on without the account.
+    /// Once per process. A launch never creates a hosted guest.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
         let credentials = self.credentials.clone();
         let load = cx.background_spawn(async move { load_credential(credentials.as_ref()) });
@@ -252,8 +238,7 @@ impl AccountRuntime {
         cx.notify();
     }
 
-    /// Whether the restore has waited on the Keychain for longer than [`KEYCHAIN_WAIT`]: macOS
-    /// is probably showing a dialog the person has not answered.
+    /// macOS is probably showing a dialog the person has not answered.
     #[must_use]
     pub fn waiting_for_keychain(&self) -> bool {
         self.restore_attempt
@@ -297,9 +282,8 @@ impl AccountRuntime {
     fn begin_browser_auth_using<Authentication>(
         &mut self,
         mode: BrowserAuthMode,
-        // Polled on the background executor. It sends each step it reaches, must not block
-        // while waiting for the browser, and must end promptly once `cancel` is raised, as
-        // `BrowserAuthFlow::wait_for_code` does.
+        // Polled on the background executor: must not block, and must end promptly once
+        // `cancel` is raised.
         authenticate: impl FnOnce(
             BrowserAuthMode,
             BrowserAuthCancel,
@@ -336,7 +320,6 @@ impl AccountRuntime {
             store_account(account, credentials.as_ref()).map_err(AccountAuthError::from)
         });
         let task = cx.spawn(async move |runtime, cx| {
-            // The sender closes when the sign-in ends, whichever way.
             while let Ok(step) = steps.recv().await {
                 let _ = runtime.update(cx, |runtime, cx| {
                     runtime.advance_sign_in(step);
@@ -402,10 +385,8 @@ impl AccountRuntime {
         cx.notify();
     }
 
-    /// Abandons an in-flight browser sign-in: the session returns to its previous state, new
-    /// account operations are admitted again, and dropping the attempt's task drops the sign-in
-    /// before it can store a credential. Cancelling the attempt also wakes the loopback wait in
-    /// `BrowserAuthFlow::wait_for_code`, so its thread stops and releases the port promptly.
+    /// Drops the sign-in before it can store a credential, and wakes the loopback wait so it
+    /// releases the port promptly.
     pub fn cancel_browser_auth(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(attempt) = self.browser_auth.take() else {
             return false;
@@ -482,10 +463,7 @@ impl AccountClient for OfflineAccountClient {
     }
 }
 
-/// Why the last sign-in or session restore did not succeed. Presentation decides the copy.
-///
-/// Browser launch failures and hosted-service failures arrive as [`AccountClientError`] from
-/// the hosted adapter; keychain failures as [`CredentialStoreError`].
+/// Presentation decides the copy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccountAuthError {
     Hosted(AccountClientError),

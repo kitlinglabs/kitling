@@ -570,8 +570,6 @@ fn a_note_save_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut T
     });
 }
 
-/// The read of a chosen note went with the old subscription: the attach reads it again, rather
-/// than leave the note unopened with a row that does nothing when clicked.
 #[gpui::test]
 fn a_note_read_in_flight_at_a_reopen_still_opens(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -618,10 +616,8 @@ fn a_note_read_in_flight_at_a_reopen_still_opens(cx: &mut TestAppContext) {
     });
 }
 
-/// The editor is disabled while a Context change is in flight, so the keystrokes a rename's answer
-/// could overwrite never reach the note.
 #[gpui::test]
-fn a_note_being_renamed_takes_no_typing(cx: &mut TestAppContext) {
+fn the_note_editor_takes_no_typing_while_a_context_change_is_in_flight(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
     use gpui::EntityInputHandler as _;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
@@ -672,10 +668,8 @@ fn a_note_being_renamed_takes_no_typing(cx: &mut TestAppContext) {
     });
 }
 
-/// Deleting the open note committed across a re-open: the editor leaves it, rather than offer a
-/// save over something that is gone.
 #[gpui::test]
-fn a_context_mutation_answered_after_a_reopen_applies(cx: &mut TestAppContext) {
+fn a_note_delete_committed_across_a_reopen_closes_the_editor(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     let (shell, view, cx) = open_edited_note(cx, &library);
@@ -906,10 +900,6 @@ fn history_never_reopens_a_deleted_context(cx: &mut TestAppContext) {
     assert_eq!(entry, shown, "the history and the view disagree");
 }
 
-/// Back onto a history entry naming a Context deleted elsewhere (another window, an agent), so
-/// this view never saw it go: its read answering not found closes it, as an entry naming no
-/// Context would, without showing it or a refresh error for it, and the entry is rewritten to
-/// what the view shows.
 #[gpui::test]
 fn history_never_reopens_a_context_deleted_elsewhere(cx: &mut TestAppContext) {
     let library =
@@ -1061,8 +1051,6 @@ fn back_during_a_note_save_keeps_the_save(cx: &mut TestAppContext) {
     });
 }
 
-/// A name dialog left open across a Library switch: its Save never reaches the new Library,
-/// even when that Library holds the same Context (a twin).
 #[gpui::test]
 fn a_text_dialog_saved_after_a_switch_does_not_reach_the_new_library(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, dialog_layers, settle_library};
@@ -1124,8 +1112,6 @@ fn a_context_copy_waiting_at_a_reopen_still_copies(cx: &mut TestAppContext) {
     );
 }
 
-/// Copy of a Context whose render fails: the copy ends and says so, rather than wait for a later
-/// render to overwrite the clipboard unasked.
 #[gpui::test]
 fn a_context_copy_whose_render_fails_ends(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -1154,8 +1140,6 @@ fn a_context_copy_whose_render_fails_ends(cx: &mut TestAppContext) {
     });
 }
 
-/// A change asked for while the Library re-opens (a dismissal, an import) cannot be sent: the
-/// view says so rather than drop it silently.
 #[gpui::test]
 fn a_context_change_refused_while_detached_says_so(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -1268,8 +1252,6 @@ fn a_new_note_takes_the_keyboard(cx: &mut TestAppContext) {
     });
 }
 
-/// Tab and Shift-Tab in the note editor move focus on instead of indenting the note, as in the
-/// Prompt editor, so the keyboard is never trapped in the box.
 #[gpui::test]
 fn tab_leaves_the_note_editor_without_editing_it(cx: &mut TestAppContext) {
     let library = crate::test_harness::TempLibrary::new()
@@ -1372,8 +1354,6 @@ fn invalidate_contexts(view: &Entity<ContextView>, cx: &mut VisualTestContext) {
     crate::test_harness::settle_library(cx);
 }
 
-/// An open Context whose re-read fails stays shown, with "Couldn’t refresh" and Try again
-/// above it rather than an alert carrying the cause; a busy re-read says nothing.
 #[gpui::test]
 fn a_failed_re_read_keeps_the_open_context(cx: &mut TestAppContext) {
     let library =

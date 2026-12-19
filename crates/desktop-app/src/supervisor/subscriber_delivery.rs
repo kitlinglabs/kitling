@@ -180,11 +180,8 @@ pub(super) fn settle_caught_up_changes(state: &mut LibraryRegistry, library: &Li
     }
 }
 
-/// Whether every read a committed change waits for shows it: the Resource page each window
-/// shows and the details a window shows of one of its Resources, read again since the commit
-/// made them stale; and the sources, once read again. A read in flight or stale still answers
-/// for the Library before the change; one that failed is not waited for (it is never retried
-/// on its own).
+/// A read in flight or stale still answers for the Library before the change; one that failed
+/// is not waited for, since it is never retried on its own.
 fn reads_caught_up<'a>(
     queries: &crate::library_queries::LibraryQueryStore,
     mut subscribers: impl Iterator<Item = &'a super::subscriber_mailbox::SubscriberMailbox>,
@@ -274,6 +271,7 @@ fn done_resources(
         }
         MutationOutcome::TurnedOff { refused, .. }
         | MutationOutcome::TurnedOn { refused, .. }
+        | MutationOutcome::OffCopiesTrashed { refused, .. }
         | MutationOutcome::ResourcesKept { refused, .. } => refused.as_slice(),
         _ => &[],
     };
@@ -303,12 +301,9 @@ pub(super) fn invalidate_and_deliver(
     }
 }
 
-/// Reads the status again once automatic delivery has nothing queued or running, when the last
-/// one published left `Outdated` copies out of attention because that delivery was about to
-/// update them. A copy it could not update (the install failed, its harness is held, the copy was
-/// left alone) needs attention now: the fresh status tells the menu bar, and the Resource lists
-/// are read again. While automatic work is paused
-/// nothing is awaited either, so pausing it ends the wait the same way.
+/// The last status left `Outdated` copies out of attention because delivery was about to update
+/// them; a copy it could not update needs attention now. Pausing automatic work ends the wait
+/// the same way.
 pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, library: &LibraryId) {
     let Some(registration) = state.libraries.get(library) else {
         return;
@@ -329,9 +324,8 @@ pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, libr
     });
 }
 
-/// Advances every Resource-dependent query fence as one application-thread transition. The
-/// journal admission caller invokes this before releasing the registry borrow, so an accepted
-/// mutation cannot race a read publication that still represents the pre-admission epoch.
+/// Call before releasing the registry borrow, so an accepted mutation cannot race a read
+/// publication that still represents the pre-admission epoch.
 pub(super) fn invalidate_resource_mutation_queries(
     registration: &mut LibraryRegistration,
 ) -> Vec<LibraryQueryKey> {
@@ -498,10 +492,8 @@ fn invalidate_query_families(
     keys
 }
 
-/// The list family a not-found answer for `key` shows to be stale. The item was deleted by a
-/// writer this process never heard from (an agent, another app), so the list cached beside it
-/// still names it. Only the list is read again, never the item's own query, so a page that
-/// keeps a missing item open cannot read it in a loop.
+/// The item was deleted by a writer this process never heard from. Only the list is read again,
+/// never the item's own query, so a page that keeps a missing item open cannot read it in a loop.
 fn stale_list_after<T>(
     key: &LibraryQueryKey,
     result: &Result<T, SupervisorError>,
@@ -765,8 +757,11 @@ mod tests {
                 Some(&WatchInvalidation::continuity_lost()),
             );
         });
-        // One warning is recorded even though no window is registered to receive it.
-        assert_eq!(std::fs::read_to_string(capture.path())?.lines().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(capture.path())?.lines().count(),
+            1,
+            "one warning is recorded even though no window is registered to receive it"
+        );
         Ok(())
     }
 }

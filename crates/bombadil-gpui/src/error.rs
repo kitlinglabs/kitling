@@ -1,5 +1,3 @@
-//! Typed error types for `bombadil-gpui`.
-
 use std::fmt;
 
 /// Boxed app-supplied error returned from [`crate::app::BombadilApp`] hooks.
@@ -48,7 +46,6 @@ impl DriverError {
     }
 }
 
-/// Failure while reading or writing Bombadil's JSONL protocol stream.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProtocolError {

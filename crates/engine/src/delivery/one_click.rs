@@ -355,8 +355,6 @@ mod tests {
         }
     }
 
-    /// Every permission question is answered one way, so none waits; the review still matches
-    /// its preview.
     #[test]
     fn every_permission_is_answered_by_the_one_choice() {
         let incoming = preview(
@@ -413,11 +411,8 @@ mod tests {
         );
     }
 
-    /// Replace makes the Library's Resource of that name follow the source with the incoming
-    /// files; a taken name whose Resource cannot become this one keeps yours instead of
-    /// installing under another name, and a free name answered Replace still installs.
     #[test]
-    fn replace_makes_a_taken_name_replace_its_resource() {
+    fn replace_takes_over_a_replaceable_name_and_keeps_yours_otherwise() {
         let choices = InstallChoices {
             names: [
                 (path("notes"), NameAnswer::Replace),
@@ -472,8 +467,6 @@ mod tests {
         );
     }
 
-    /// A source whose only member's name is taken can still be added: the Add dialog asks Keep
-    /// yours or Replace, so reading it refuses only a member that cannot be installed.
     #[test]
     fn a_taken_name_is_asked_about_not_refused() {
         let notes = taken(preview("notes", Vec::new()), false);
@@ -530,9 +523,6 @@ mod tests {
         );
     }
 
-    /// The questions name each distinct permission once with how many members ask, and every
-    /// taken name, of which only those that do not link need an answer: keep yours or replace,
-    /// or only keep yours when the Library's Resource cannot become this one.
     #[test]
     fn the_questions_summarise_permissions_and_clashes() {
         let notes = preview(
@@ -606,8 +596,7 @@ mod tests {
             !install_questions(&source(vec![("x", preview("x", Vec::new()))])).asks_permissions()
         );
     }
-    /// A taken name whose Resource holds the same content but has harness copies (so it cannot
-    /// link) is taken over without asking: the install replaces it, which loses nothing.
+
     #[test]
     fn the_same_content_with_harness_copies_is_taken_over_without_asking() {
         let mut search = taken(preview("search", Vec::new()), true);
@@ -627,7 +616,7 @@ mod tests {
         );
         assert_eq!(questions.name_questions().count(), 0);
         let members = one_click_members(
-            &source(vec![("search", search.clone())]),
+            &source(vec![("search", search)]),
             &InstallChoices::default(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -635,8 +624,12 @@ mod tests {
             members[0].choice,
             MemberChoice::Replace(test_id("resource-mine"))
         );
+    }
 
-        // Other content, or a copy that cannot leave, is never taken over unasked.
+    #[test]
+    fn other_content_or_a_copy_that_cannot_leave_is_never_taken_over_unasked() {
+        let mut search = taken(preview("search", Vec::new()), true);
+        search.linkable = None;
         search.same_files = false;
         assert_eq!(MemberChoice::automatic(&search), MemberChoice::Skip);
         search.same_files = true;

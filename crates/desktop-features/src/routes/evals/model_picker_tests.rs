@@ -84,8 +84,6 @@ fn a_harness_without_effort_offers_none() {
     assert!(catalog.efforts(&ModelPick::Unchosen).is_empty());
 }
 
-/// The button names the catalog's model and the effort ("Opus 5.5 (High)"), only the model at
-/// Default, and the raw id of a model the catalog doesn't list.
 #[test]
 fn labels_name_the_catalog_model_and_its_effort() {
     let mut catalog = claude_code();

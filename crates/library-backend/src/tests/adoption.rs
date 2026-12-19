@@ -50,9 +50,6 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     Ok(())
 }
 
-/// A scan that saw a copy just before Kitling deleted it must not bring it back: adopting the
-/// scan's candidates after the folder is gone adopts nothing (the rust-skills skills returned
-/// as new Resources four seconds after their deletion).
 #[test]
 fn a_candidate_whose_folder_is_gone_is_not_adopted() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -123,8 +120,6 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
         "the plugin copy is one of the Command's sources: {:?}",
         adopted[0].sources
     );
-    // Kitling's delivered copy, not the user's own: nothing asks the user about it, and
-    // automatic delivery takes it over as Kitling's.
     let command = &adopted[0];
     let detail = fresh_coordinator.review(&command.id)?;
     assert!(
@@ -156,8 +151,6 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
     Ok(())
 }
 
-/// Only Kitling's own bytes join the Command: a copy in the plugin the user edited, or one moved
-/// out of the plugin, is kept as a Skill of its own rather than merged silently.
 #[test]
 fn a_changed_or_moved_command_skill_stays_a_skill() -> Result<(), Box<dyn Error>> {
     for moved in [false, true] {
@@ -213,8 +206,7 @@ fn deliver_command_to_claude_code(
     let environment = installed_home_environment(home);
 
     let coordinator = adopt_home(earlier, &environment)?;
-    // Claude Code loads Commands from plugins, so an install there waits for the first plugin
-    // observation, as the app's host runs it when a Library opens.
+    // An install into Claude Code's plugin waits for the first plugin observation.
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
     })?;
@@ -392,7 +384,6 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
         generation: reopened.current_generation()?,
     })?;
     let snapshot = load_test_snapshot(library.path())?;
-    // Scan every supported Harness again, including dormant Harness locations.
     eprintln!(
         "real-home canonical resource count: {}",
         snapshot.resources.len()

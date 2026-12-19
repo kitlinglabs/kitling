@@ -156,8 +156,6 @@ mod tests {
         );
     }
 
-    /// Reopening the Library moves the epoch while the mutation is in flight. The work still ends,
-    /// and a shell left busy can never close or quit.
     #[gpui::test]
     fn a_mutation_that_outlives_its_library_epoch_still_ends(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -237,8 +235,6 @@ mod tests {
         );
     }
 
-    /// While the window is detached nothing can be asked for a refresh, and the answer must not
-    /// add "still loading, try again" to a clear that worked.
     #[gpui::test]
     fn clearing_activity_answered_while_detached_gives_only_its_own_notice(
         cx: &mut gpui::TestAppContext,

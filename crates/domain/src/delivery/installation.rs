@@ -1,5 +1,3 @@
-//! Harness targets, install plans, installation receipts, and harness summaries.
-
 use crate::harness::HarnessId;
 use crate::identifiers::{BundleDigest, InstallationId, ResourceId, RevisionId, TargetId};
 use crate::model_support::deserialize_required_nullable;
@@ -96,8 +94,6 @@ impl HarnessTarget {
             .map_or_else(|| PathBuf::from(&self.root_path), PathBuf::from)
     }
 
-    /// Returns whether this target has an explicit install surface for the resource kind.
-    ///
     /// Empty roots are legacy wire data and retain their historical root-path fallback.
     #[must_use]
     pub fn supports_kind(&self, kind: ResourceKind) -> bool {

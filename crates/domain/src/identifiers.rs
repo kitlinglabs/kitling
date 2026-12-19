@@ -107,8 +107,6 @@ macro_rules! validated_id {
                 Ok(Self(value))
             }
 
-            /// Constructs an identifier from a test literal.
-            ///
             /// Test-only: production code parses with [`Self::try_new`] (or `TryFrom`/`FromStr`)
             /// so an invalid identity is a recoverable validation error instead of a panic.
             #[cfg(test)]
@@ -708,10 +706,15 @@ mod tests {
                 "{name:?}: {refused:?}"
             );
         }
-        // Surrounding whitespace, line breaks included, is trimmed before the check.
-        assert_eq!(ResourceName::for_authoring("Review\n")?.as_str(), "Review");
-        // Imported names keep the broader contract.
-        assert!(ResourceName::try_new("Two\nlines").is_ok());
+        assert_eq!(
+            ResourceName::for_authoring("Review\n")?.as_str(),
+            "Review",
+            "surrounding whitespace, line breaks included, is trimmed before the check"
+        );
+        assert!(
+            ResourceName::try_new("Two\nlines").is_ok(),
+            "imported names keep the broader contract"
+        );
         assert!(ResourceName::for_authoring(&"x".repeat(512)).is_ok());
         assert!(matches!(
             ResourceName::for_authoring(&"x".repeat(513)),
@@ -729,26 +732,28 @@ mod tests {
             ResourceSlug::for_invocation(name, ResourceKind::Skill).as_str(),
             "review-pull-requests-for-security-regressions-and-summarize-the"
         );
-        // A word ending exactly at the limit is kept whole.
-        let exact = format!("{} {}", "a".repeat(31), "b".repeat(32));
+        let word_ending_at_the_limit = format!("{} {}", "a".repeat(31), "b".repeat(32));
         assert_eq!(
-            ResourceSlug::for_invocation(&format!("{exact} more"), ResourceKind::Skill).as_str(),
+            ResourceSlug::for_invocation(
+                &format!("{word_ending_at_the_limit} more"),
+                ResourceKind::Skill
+            )
+            .as_str(),
             format!("{}-{}", "a".repeat(31), "b".repeat(32))
         );
-        // One word longer than the limit is cut at the limit.
         assert_eq!(
             ResourceSlug::for_invocation(&"a".repeat(80), ResourceKind::Skill).as_str(),
-            "a".repeat(64)
+            "a".repeat(64),
+            "one word longer than the limit is cut at the limit"
         );
         assert_eq!(
             ResourceSlug::for_invocation("  Review a PR!  ", ResourceKind::Skill).as_str(),
             "review-a-pr"
         );
-        // A name without an ASCII letter or digit falls back to a hash, which the create dialog
-        // refuses through `follows_name`.
         assert_eq!(
             ResourceSlug::for_invocation("你好", ResourceKind::Skill).as_str(),
-            "resource-670d9743"
+            "resource-670d9743",
+            "a name without an ASCII letter or digit falls back to a hash"
         );
         assert!(!ResourceSlug::follows_name("你好 — ✓"));
         assert!(ResourceSlug::follows_name("你好 2"));

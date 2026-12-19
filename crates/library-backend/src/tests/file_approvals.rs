@@ -1,6 +1,4 @@
-//! Folder installs and file approvals: the preview, decisions bound to digests, scripts
-//! delivered as they are, capability fields dropped without approval, adoption approvals, and
-//! the machine-local rule.
+//! Folder installs and file approvals.
 
 use super::*;
 use domain::trust::{ApprovalKind, FileApproval, TrustFlagKind};
@@ -368,7 +366,6 @@ fn capability_fields_left_unanswered_are_dropped_without_approval() -> Result<()
         Some(engine::install_preview::PermissionsAsk::Fields(fields))
             if fields.len() == 1 && fields[0].field == "allowed-tools" && fields[0].value == "Bash(git push:*)"
     )));
-    // A permission left unanswered installs, and waits for approval.
     let mut unanswered = answers(&preview, &[]);
     unanswered.declined.clear();
     let resource_id = imported_id(import_as(&fixture, &folder, unanswered, Actor::app())?)?;
@@ -382,12 +379,13 @@ fn capability_fields_left_unanswered_are_dropped_without_approval() -> Result<()
         domain::trust::WITHOUT_PERMISSIONS_NOTE
     );
     let delivered = fs::read_to_string(delivered_dir(&fixture, &resource_id)?.join("SKILL.md"))?;
-    assert!(!delivered.contains("allowed-tools"), "{delivered}");
+    assert!(
+        !delivered.contains("allowed-tools"),
+        "an unanswered permission is not delivered: {delivered}"
+    );
     let canonical = detail(&fixture, &resource_id)?.resource;
     assert!(canonical.entrypoint_content.contains("allowed-tools"));
 
-    // A command-line edit of the approved entrypoint changes its digest, so the approval is
-    // gone (an agent's edit keeps the tools it leaves as they were; see `agent_changes`).
     let entrypoint = preview
         .decisions
         .iter()
@@ -579,7 +577,6 @@ pub(super) fn approve(
     })
 }
 
-/// A command-line request is consumed with the grant that answers it, so it cannot be replayed.
 #[cfg(unix)]
 #[test]
 fn a_trust_request_is_consumed_with_its_grant() -> Result<(), Box<dyn Error>> {
@@ -619,9 +616,6 @@ fn a_trust_request_is_consumed_with_its_grant() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Only an approvable question of a current file is accepted: no file is approved to run (not
-/// even a script, which is delivered as it is), and a script without fields cannot be approved
-/// for permissions.
 #[cfg(unix)]
 #[test]
 fn only_approvable_questions_are_accepted() -> Result<(), Box<dyn Error>> {
@@ -640,7 +634,6 @@ fn only_approvable_questions_are_accepted() -> Result<(), Box<dyn Error>> {
         digest: harnesses::fingerprint::sha256(b"echo notes\n"),
         kind: ApprovalKind::Executable,
     };
-    // An answer to a question the Resource never asked is refused as stale, naming the file.
     let refused_as_unasked = |result: &Result<_, _>, path: &str| {
         matches!(
             result,
@@ -673,7 +666,6 @@ fn only_approvable_questions_are_accepted() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Permissions that cannot be read are never delivered without approval.
 #[cfg(unix)]
 #[test]
 fn unreadable_permissions_are_not_delivered_until_approved() -> Result<(), Box<dyn Error>> {
@@ -758,7 +750,6 @@ const PLAIN_SKILL: &str =
     "---\nname: release-notes\ndescription: Writes release notes.\n---\n# Notes\n";
 const PROPOSED_TOOLS: &str = "---\nname: release-notes\ndescription: Writes release notes.\nallowed-tools: Bash(*)\n---\n# Notes\n";
 
-/// Saving an agent's proposal in the app never approves the permissions it adds.
 #[cfg(unix)]
 #[test]
 fn an_agent_proposed_permission_saved_in_the_app_stays_unapproved() -> Result<(), Box<dyn Error>> {
@@ -856,10 +847,6 @@ fn approval_survives(before: &str, after: &str) -> Result<bool, Box<dyn Error>> 
     Ok(detail(&fixture, &resource_id)?.awaiting_approval == 0)
 }
 
-/// Approval carries forward only when every capability value is identical in full: nested
-/// commands count, display truncation does not hide a change, and unreadable never matches.
-/// (Folder installs are Skills; an Agent's nested `mcpServers` command is covered where
-/// capability values are read, in `harnesses::trust_flags`.)
 #[cfg(unix)]
 #[test]
 fn only_an_identical_capability_value_keeps_its_approval() -> Result<(), Box<dyn Error>> {
@@ -912,8 +899,6 @@ fn a_restore_keeps_only_the_approvals_its_bytes_had() -> Result<(), Box<dyn Erro
     let fixture = fixture()?;
     let folder = write_folder(&fixture, SKILL_WITH_TOOLS)?;
     let first = preview(&fixture, &folder)?;
-    // A command-line import answers nothing for the user, so its files are neither approved
-    // nor declined.
     let unapproved = imported_id(import_as(
         &fixture,
         &folder,
@@ -1086,9 +1071,10 @@ fn a_natively_adopted_script_is_delivered_0755_without_an_approval() -> Result<(
         "neither a script nor an entrypoint without capability fields has anything to approve"
     );
 
-    // Cursor shares the untouched ~/.claude/skills copy (no rewrite needed), while Codex gets a
-    // fresh copy whose script lands 0755 without an approval.
-    assert!(deliver(&fixture, &adopted.id)?.plan.changes.is_empty());
+    assert!(
+        deliver(&fixture, &adopted.id)?.plan.changes.is_empty(),
+        "Cursor shares the untouched ~/.claude/skills copy"
+    );
     let plan = deliver_to(&fixture, &adopted.id, HarnessId::Codex)?;
     let delivered = |name: &str| {
         plan.plan
@@ -1162,7 +1148,6 @@ fn an_adopted_resource_with_nothing_to_approve_skips_loading_its_bundle()
         "tampered\n",
     )?;
     let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
-    // Loading the bundle reads and verifies the canonical files.
     assert_refused(
         &backend.approve_native_files(&adopted.id, &candidate),
         canonical_size_mismatch,
@@ -1248,7 +1233,6 @@ fn a_folder_import_into_a_project_lands_only_in_that_trusted_project() -> Result
     let (_untrusted_folder, untrusted) = folder_project(&fixture, false)?;
     let (_project_folder, project_id) = folder_project(&fixture, true)?;
 
-    // An untrusted Project is refused, for the preview and the import alike.
     let refused = folder_preview_into(&fixture, &folder, &untrusted)?;
     assert!(
         refused
@@ -1264,7 +1248,6 @@ fn a_folder_import_into_a_project_lands_only_in_that_trusted_project() -> Result
         "{refused:?}"
     );
 
-    // The trusted Project previews its own Targets; a user Target deselected there is refused.
     let into = folder_preview_into(&fixture, &folder, &project_id)??;
     assert_eq!(into.project_name.as_deref(), Some("comfy-app"));
     assert_ne!(
@@ -1294,7 +1277,6 @@ fn a_folder_import_into_a_project_lands_only_in_that_trusted_project() -> Result
         "{refused:?}"
     );
 
-    // Deselecting all of its Targets imports into the Project and delivers nowhere.
     let mut none = answers(&into, &[]);
     none.excluded_target_ids = into
         .targets

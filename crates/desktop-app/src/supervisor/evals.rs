@@ -1,14 +1,8 @@
-//! The Evals page's reads and the Library side of its runs (architecture docs, Engine and
-//! Runtime).
+//! The Evals page's reads and the Library side of its runs.
 //!
-//! The overview is an interactive read beside the query store (`runtime::evals::read_overview`):
-//! storage lists the skills and each one's newest arms, each head Revision is read once for its
-//! suite, Quality checks and committed results, and the engine builds the cards
-//! (`engine::eval_overview`). A run is the runtime's eval service (`runtime::evals`): planned off
-//! the foreground, then run on its own thread in the Library's eval lane and recorded whole; the
-//! Library head never moves. Who runs what, and when, is `crate::eval_runs`.
-
-use std::collections::BTreeMap;
+//! The overview is an interactive read beside the query store. A run is planned off the
+//! foreground, then run on its own thread in the Library's eval lane and recorded whole; the
+//! Library head never moves.
 
 use super::proposals::execute_direct;
 use super::{LibraryRequestHandle, SupervisorRequestError};
@@ -38,7 +32,6 @@ use runtime::scheduling::eval_lane::RunningRun;
 
 pub struct StartedEvalRun {
     pub run_id: EvalRunId,
-    /// Chosen harnesses that can't run here, and why.
     pub skipped: Vec<SkippedHarness>,
     pub first_pass: PlannedWork,
     pub events: Receiver<EvalRunEvent>,
@@ -59,7 +52,6 @@ fn read_error(error: EvalError) -> SupervisorRequestError {
 impl LibraryRequestHandle {
     pub fn read_eval_overview(
         &self,
-        baselines: BTreeMap<ResourceId, RevisionId>,
         context: engine::eval_reuse::RunContext,
         now_ms: i64,
         cx: &App,
@@ -77,8 +69,7 @@ impl LibraryRequestHandle {
             {
                 return Err(read_error(answer.failure().await.into()));
             }
-            runtime::evals::read_overview(&reads.runtime, &baselines, &context, now_ms)
-                .map_err(read_error)
+            runtime::evals::read_overview(&reads.runtime, &context, now_ms).map_err(read_error)
         })
     }
 
@@ -96,10 +87,8 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Plans `start` off the foreground (reading its versions and probing its harnesses), then
-    /// starts it in the Library's eval lane, on a thread of its own, or queues it there behind
-    /// the run going. Each harness runs on the eval's model for it, else `setup`'s; `budget` is
-    /// the run's token budget, which may be raised while it goes.
+    /// Each harness runs on the eval's model for it, else `setup`'s; `budget` may be raised while
+    /// the run goes.
     pub fn start_eval_run(
         &self,
         start: EvalRunStart,
@@ -150,9 +139,8 @@ impl LibraryRequestHandle {
             .map(|runtime| runtime.scheduler().eval_lane().watch())
     }
 
-    /// Admits a stand-in run, labelled `label`, to the Library's eval lane, as if an agent's run
-    /// held it: verify scenarios show an agent's run in progress without running a harness.
-    /// The lane is held until the admission drops.
+    /// Holds the lane as an agent's run would, without running a harness, until the admission
+    /// drops.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn hold_eval_lane(

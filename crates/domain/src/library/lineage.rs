@@ -1,5 +1,3 @@
-//! Revision provenance, parent lineage, heads, and write preconditions.
-
 use crate::bundle_digest::{SHA256_PREFIX, is_prefixed_sha256};
 use crate::canonical_json::CanonicalValue;
 use crate::digest::sha256_hex;
@@ -398,7 +396,6 @@ mod tests {
             ),
             "AGENTS.md"
         );
-        // A user path is never read relative to a Project root, nor a Project path to home.
         assert_eq!(
             portable_source_path(
                 "/Users/ada/code/app/AGENTS.md",
@@ -406,7 +403,8 @@ mod tests {
                 Some(project()),
                 None
             ),
-            "AGENTS.md"
+            "AGENTS.md",
+            "a user path is never read relative to a Project root"
         );
     }
 

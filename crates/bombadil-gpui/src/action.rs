@@ -1,5 +1,3 @@
-//! Actions accepted by a GPUI [`crate::session::Session`], and the bounds on their numbers.
-
 use crate::app::NoCustomAction;
 use gpui_verify::driver::{MAX_SETTLE_ROUNDS, QUIET_PERIOD};
 use serde::{Deserialize, Serialize};
@@ -15,7 +13,6 @@ pub const MAX_QUIET_MS: u64 = 10_000;
 /// may ask for: twenty times the rounds `gpui-verify` allows a frame to settle in.
 pub const MAX_STEP_ROUNDS: usize = 20 * MAX_SETTLE_ROUNDS;
 
-/// Mouse button and click-count mode for pointer clicks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -100,14 +97,12 @@ pub struct TargetQuery {
 }
 
 impl TargetQuery {
-    /// Whether the query specifies at least one constraint.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.id.is_none() && self.role.is_none() && self.label.is_none()
     }
 }
 
-/// Input, timing, viewport, or custom app action applied to a [`crate::session::Session`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -193,7 +188,6 @@ pub enum Action<C = NoCustomAction> {
 }
 
 impl<C> Action<C> {
-    /// Returns the stepping mode requested by this action.
     #[must_use]
     pub const fn step_mode(&self) -> StepMode {
         match self {

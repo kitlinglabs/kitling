@@ -1,12 +1,7 @@
-//! One subscriber's pending deliveries behind a single wake channel.
+//! One subscriber's pending deliveries behind a single wake channel, coalesced so no
+//! invalidation is lost however many land between wake-ups.
 //!
-//! Publication merges into the mailbox and signals the wake channel without blocking; the
-//! subscriber's one receive loop drains everything pending per wake. Status and source updates are
-//! latest-wins slots, watch messages coalesce like the watcher's own mailbox, and changed query
-//! keys accumulate as a set, so no invalidation is lost however many land between wake-ups.
-//!
-//! Both sides live on the GPUI foreground: the registry posts while it publishes, and the
-//! subscriber drains from a foreground task, so the pending state needs no lock.
+//! Both sides live on the GPUI foreground, so the pending state needs no lock.
 
 use super::LibrarySubscriptionInterest;
 use crate::library_queries::LibraryQueryKey;
@@ -70,7 +65,7 @@ pub struct SubscriberMailboxReceiver {
 impl SubscriberMailbox {
     pub(super) fn new(interest: LibrarySubscriptionInterest) -> (Self, SubscriberMailboxReceiver) {
         let pending = Rc::new(RefCell::new(PendingDelivery::default()));
-        // One queued wake is enough: the receiver drains everything merged before it runs.
+        // The receiver drains everything merged before it runs.
         let (wake, woken) = async_channel::bounded(1);
         (
             Self {
@@ -134,9 +129,10 @@ impl SubscriberMailbox {
 }
 
 impl SubscriberMailboxReceiver {
-    // The mailbox is foreground-only (`Rc<RefCell>`); the receive task runs on the GPUI
-    // foreground executor, so the future need not be `Send`.
-    #[allow(clippy::future_not_send)]
+    #[expect(
+        clippy::future_not_send,
+        reason = "foreground-only `Rc<RefCell>` mailbox drained on the GPUI foreground executor"
+    )]
     pub async fn recv(&self) -> Option<SubscriberDelivery> {
         loop {
             self.wake.recv().await.ok()?;
@@ -180,7 +176,6 @@ mod tests {
     use engine::ids::LibraryId;
     use engine::read_models::LibraryStatusReadModel;
 
-    /// Usage history being read is a window's concern: a status-only subscriber never hears it.
     #[test]
     fn usage_history_read_reaches_only_window_subscribers() {
         let (window, receiver) = SubscriberMailbox::new(LibrarySubscriptionInterest::WINDOW);
@@ -258,8 +253,11 @@ mod tests {
         assert!(mailbox.post_status(Arc::new(latest.clone())));
         assert_eq!(mailbox.post_query(LibraryQueryKey::Status), Some(true));
         assert_eq!(mailbox.post_query(LibraryQueryKey::Status), Some(true));
-        // A saturated subscriber holds one wake and one coalesced delivery, never a backlog.
-        assert_eq!(receiver.pending_wakes(), 1);
+        assert_eq!(
+            receiver.pending_wakes(),
+            1,
+            "a saturated subscriber holds one wake, never a backlog"
+        );
         let delivery = receiver
             .try_recv()
             .unwrap_or_else(|| panic!("coalesced delivery"));

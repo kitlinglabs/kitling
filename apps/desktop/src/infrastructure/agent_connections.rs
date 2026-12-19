@@ -1,6 +1,5 @@
-//! How agents reach the Library from outside Kitling: the `kitling` command-line tool, which ships
-//! inside the app bundle and is linked onto the user's PATH on request, and the MCP settings of
-//! each [`McpClient`], read to show whether it is connected. The [`AgentSetup`] adapter.
+//! The machine's [`AgentSetup`] adapter: the bundled `kitling` command-line tool and each
+//! [`McpClient`]'s MCP settings.
 
 use desktop_app::agent_setup::{
     AgentSetup, CLI_LINK_PATH, CLI_NAME, CliInstall, CliInstallError, McpClient, McpConnectError,
@@ -171,9 +170,8 @@ fn bundled_cli_beside(executable: &Path) -> Option<PathBuf> {
     .find(|candidate| candidate.is_file())
 }
 
-/// The places a terminal finds `kitling` on macOS. Apps launched from the Dock get a minimal
-/// PATH, so the usual install locations are checked directly. A sandboxed process looks only
-/// under its own `home`, so what it shows never depends on the machine's system folders.
+/// Apps launched from the Dock get a minimal PATH, so the usual install locations are checked
+/// directly. A sandboxed process looks only under its own `home`.
 fn cli_candidates(home: Option<&Path>, access: Reach) -> Vec<PathBuf> {
     let mut candidates = match access {
         Reach::Machine => vec![
@@ -189,11 +187,8 @@ fn cli_candidates(home: Option<&Path>, access: Reach) -> Vec<PathBuf> {
     candidates
 }
 
-/// Where `kitling` is installed, if anywhere, given the install `candidates`, the bundled copy,
-/// and the folder Cargo installs development builds in. A link to a binary that no longer
-/// exists does not count. The first `kitling` found is what a terminal runs: it is this app's
-/// only when it resolves to the bundled copy; a link elsewhere or a development build is
-/// another copy of Kitling, and any other file is not Kitling's.
+/// The first `kitling` found is what a terminal runs. A link to a binary that no longer exists
+/// does not count.
 fn cli_install_among(
     candidates: &[PathBuf],
     bundled: Option<&Path>,
@@ -227,10 +222,8 @@ fn cli_install(access: Reach) -> CliInstall {
     )
 }
 
-/// Links the bundled `kitling` at [`CLI_LINK_PATH`], replacing an earlier link. When the
-/// folder needs administrator rights, macOS asks for them. A file that is not a link is left
-/// alone. This blocks until the link is made or the person cancels, so run it off the main
-/// thread. A sandboxed process links nothing and asks for nothing.
+/// A file that is not a link is left alone. Blocks while macOS asks for administrator rights,
+/// so run it off the main thread.
 fn install_cli(access: Reach) -> Result<PathBuf, CliInstallError> {
     if !access.permits("linking the kitling command") {
         return Err(CliInstallError::Sandboxed);
@@ -292,7 +285,6 @@ fn applescript_escape(value: &str) -> String {
     value.replace('\\', r"\\").replace('"', "\\\"")
 }
 
-/// `client`'s `[mcp_client]` spec; every [`McpClient`] has one.
 fn client_spec(client: McpClient) -> Option<&'static McpClientSpec> {
     harnesses::spec::spec(client.harness()).mcp_client.as_ref()
 }
@@ -372,9 +364,8 @@ fn codex_connection(contents: &str) -> McpConnection {
     }
 }
 
-/// Whether the `settings.json` beside the MCP settings file at `mcp_settings` lists the npm
-/// package `package` (Pi's convention); `None` when the file cannot be read or parsed. No
-/// settings file means no packages.
+/// Pi's convention: the `settings.json` beside the MCP settings lists npm packages. `None` when
+/// the file cannot be read or parsed.
 fn extension_installed(mcp_settings: &Path, package: &str) -> Option<bool> {
     let settings = mcp_settings.with_file_name("settings.json");
     match std::fs::read_to_string(settings) {
@@ -406,8 +397,7 @@ fn settings_list_package(contents: &str, wanted: &str) -> Option<bool> {
     }))
 }
 
-/// Reads a settings file's `mcpServers`, comments and trailing commas allowed (Gemini CLI's
-/// `settings.json` may hold them).
+/// Comments and trailing commas allowed: Gemini CLI's `settings.json` may hold them.
 fn mcp_servers_connection(contents: &str) -> McpConnection {
     if contents.trim().is_empty() {
         return McpConnection::NotConnected;
@@ -501,8 +491,7 @@ fn connect(client: McpClient, access: Reach) -> Result<(), McpConnectError> {
         if !access.permits(&format!("running {program} mcp add")) {
             return Err(McpConnectError::Sandboxed);
         }
-        // The harness's own command writes whichever config shape the installed version reads
-        // (and keeps the comments of JSONC settings); one already connected needs no run.
+        // The harness's own command writes whichever config shape the installed version reads.
         if connection(client) == McpConnection::Connected {
             return Ok(());
         }
@@ -737,8 +726,6 @@ mod tests {
 
     #[test]
     fn a_sandboxed_process_links_no_command_and_runs_no_program() {
-        // Refused before the bundled copy or the link is looked at, and before `claude` is
-        // looked for on the PATH.
         assert!(matches!(
             install_cli(Reach::Sandbox),
             Err(CliInstallError::Sandboxed)
@@ -753,12 +740,13 @@ mod tests {
                 Err(McpConnectError::Sandboxed)
             ));
         }
-        // Opening the file would start an editor; creating it would write outside the
-        // sandbox when the tool's folder variable points elsewhere.
-        assert!(matches!(
-            settings_file_to_open(of(HarnessId::Codex), Reach::Sandbox),
-            Ok(None)
-        ));
+        assert!(
+            matches!(
+                settings_file_to_open(of(HarnessId::Codex), Reach::Sandbox),
+                Ok(None)
+            ),
+            "creating the settings file could write outside the sandbox"
+        );
     }
 
     #[test]
@@ -991,7 +979,6 @@ mod tests {
     const NOT_PLAIN_JSON: &str = "its settings file isn’t plain JSON";
     const NOT_AN_OBJECT: &str = "its settings file isn’t a JSON object";
 
-    /// Asserts the settings file was refused for `reason`, not for some other failure.
     #[track_caller]
     fn assert_refused<T: std::fmt::Debug>(result: &Result<T, McpConnectError>, reason: &str) {
         assert!(
@@ -1000,10 +987,8 @@ mod tests {
         );
     }
 
-    /// A file Kitling cannot parse is left alone rather than replaced, so nothing the person
-    /// wrote is lost.
     #[test]
-    fn mcp_servers_with_kitling_refuses_a_file_it_cannot_read() -> std::io::Result<()> {
+    fn mcp_servers_with_kitling_leaves_a_file_it_cannot_read_alone() -> std::io::Result<()> {
         let add = |existing: &str| {
             mcp_servers_with_kitling(existing, kitling_server_entry(of(HarnessId::Cursor)))
         };
@@ -1020,8 +1005,6 @@ mod tests {
         Ok(())
     }
 
-    /// Each tool's own required fields come with the entry, and the entry reads back as
-    /// connected from the file it was written to.
     #[test]
     fn adding_kitling_writes_each_tools_entry_into_its_own_file() -> std::io::Result<()> {
         let home = tempfile::tempdir()?;
@@ -1057,7 +1040,6 @@ mod tests {
         Ok(())
     }
 
-    /// Gemini CLI keeps every setting in one file: adding Kitling keeps the others in place.
     #[test]
     fn adding_kitling_to_gemini_keeps_its_other_settings_in_order() {
         let existing = r#"{"theme":"Dracula","mcpServers":{"context7":{"command":"npx"}},"general":{"vimMode":true}}"#;
@@ -1071,7 +1053,10 @@ mod tests {
                 .map_or_default(|settings| settings.keys().cloned().collect());
         assert_eq!(keys, ["theme", "mcpServers", "general"]);
         assert_eq!(mcp_servers_connection(&updated), McpConnection::Connected);
-        // A file with comments is refused, not rewritten without them.
+    }
+
+    #[test]
+    fn a_gemini_file_with_comments_is_refused_rather_than_rewritten() {
         assert_refused(
             &mcp_servers_with_kitling(
                 "{\n  // mine\n  \"theme\": \"Dracula\"\n}",
@@ -1287,14 +1272,12 @@ mod tests {
         std::fs::create_dir_all(&helpers)?;
         std::fs::write(&bundled, "")?;
 
-        // A plain file Kitling didn't put there.
         std::fs::write(&linked, "")?;
         assert_eq!(
             cli_install_among(&candidates, Some(&bundled), Some(&cargo_bin)),
             CliInstall::Foreign(linked.clone())
         );
 
-        // A link to this app's bundled copy.
         std::fs::remove_file(&linked)?;
         std::os::unix::fs::symlink(&bundled, &linked)?;
         assert_eq!(
@@ -1302,18 +1285,16 @@ mod tests {
             CliInstall::Installed(linked.clone())
         );
 
-        // A link to another Kitling.app's copy.
-        let other = root.path().join("Other.app/Contents/Helpers");
-        std::fs::create_dir_all(&other)?;
-        std::fs::write(other.join(CLI_NAME), "")?;
+        let other_app = root.path().join("Other.app/Contents/Helpers");
+        std::fs::create_dir_all(&other_app)?;
+        std::fs::write(other_app.join(CLI_NAME), "")?;
         std::fs::remove_file(&linked)?;
-        std::os::unix::fs::symlink(other.join(CLI_NAME), &linked)?;
+        std::os::unix::fs::symlink(other_app.join(CLI_NAME), &linked)?;
         assert_eq!(
             cli_install_among(&candidates, Some(&bundled), Some(&cargo_bin)),
             CliInstall::OtherCopy(linked)
         );
 
-        // A development build Cargo installed.
         std::fs::create_dir_all(&cargo_bin)?;
         let dev_build = cargo_bin.join(CLI_NAME);
         std::fs::write(&dev_build, "")?;

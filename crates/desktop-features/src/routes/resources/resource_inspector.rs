@@ -128,7 +128,6 @@ impl ResourceContentKind {
 ///
 /// The application session owns identity, admission, and the verified domain payload. This entity
 /// owns the `TextView` entity and all inspector presentation state.
-#[allow(clippy::struct_excessive_bools)] // Independent display facts, not a state machine.
 pub struct ResourceInspectorView {
     name: Entity<InputState>,
     description: Entity<TextareaState>,
@@ -215,7 +214,6 @@ impl ResourceInspectorView {
         self.invocation_copied.shows(&())
     }
 
-    /// Shows a short "Copied" confirmation on the invocation command's copy button.
     pub(crate) fn show_invocation_copied(&mut self, cx: &mut Context<Self>) {
         self.invocation_copied.show(
             (),

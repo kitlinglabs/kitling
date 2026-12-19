@@ -1,10 +1,6 @@
 //! Saved-copy revisions: harness copies backed up into Version history before Kitling writes its
-//! own version over them.
-//!
-//! A saved copy is an ordinary immutable revision whose parent was the head when it was saved,
-//! with a row in `saved_copy_revisions` marking it as never the head and excluded from published
-//! reads, eval versions, and portable export. Unlike an unpublished attempt, a saved copy is
-//! never pruned by retention and counts as recoverable.
+//! own version over them. Unlike an unpublished attempt, a saved copy is never pruned and counts
+//! as recoverable.
 
 use super::authority_metadata::revision_summary_from_resource;
 use super::revisions::{flush_revision_publication, insert_revision, pin_revision_bytes};
@@ -22,10 +18,6 @@ use engine::{canonical_bundle::CanonicalBundle, read_models::SavedCopyNote};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
 impl LibraryStore {
-    /// Records `resource` (the head's Resource with a harness copy's files, never written to the
-    /// canonical bundle) as a saved-copy revision on `expected_head`, pinning `bundle` as its
-    /// files. The head, the `resources` row and the canonical bundle are untouched.
-    ///
     /// Saving the exact same revision twice (same content, parent and time) returns the first.
     pub(crate) fn commit_saved_copy_revision(
         &mut self,

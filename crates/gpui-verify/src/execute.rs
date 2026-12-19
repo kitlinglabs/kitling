@@ -1,5 +1,3 @@
-//! Reading a drawn frame, applying acts as real input events, and evaluating expectations.
-//!
 //! [`crate::driver::check`] runs a whole scenario with these; [`apply`] takes the way to enter
 //! the window and settle it as its `step` closure, so a test can also drive one act directly.
 
@@ -71,9 +69,9 @@ pub type Input<'a> = dyn FnMut(&mut Window, &mut App) -> Result<(), ActError> + 
 
 /// Carries out `act` as input events.
 ///
-/// `step` runs one input inside the window, then runs every
-/// ready task and draws until settled, so each input sees the frame the previous one produced.
-/// The caller advances the clock by [`QUIET_PERIOD`] and settles again afterwards.
+/// `step` runs one input inside the window, then runs every ready task and draws until settled,
+/// so each input sees the frame the previous one produced. The caller advances the clock by
+/// [`QUIET_PERIOD`] and settles again afterwards.
 pub fn apply(
     act: &Act,
     mut step: impl FnMut(&mut Input<'_>) -> Result<(), ActError>,
@@ -489,8 +487,11 @@ mod tests {
         watch.observe(&flashed, Moment::After(0), 2);
         watch.observe(&flashed, Moment::After(1), 1);
         watch.observe(&content, Moment::After(1), 2);
-        // The final frame no longer shows it, so `Absent` passes and `evaluate` skips `Never`.
-        assert_eq!(actuals(&expectations, &content), Vec::<String>::new());
+        assert_eq!(
+            actuals(&expectations, &content),
+            Vec::<String>::new(),
+            "the final frame no longer shows it, so `Absent` passes and `evaluate` skips `Never`"
+        );
         assert_eq!(
             watch
                 .failures()
@@ -571,7 +572,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id} is not observed"))
         }
 
-        /// A disabled button tells assistive technology it cannot act, as it looks.
         #[gpui::test]
         fn a_disabled_button_is_disabled_for_assistive_technology(cx: &mut TestAppContext) {
             struct Buttons;

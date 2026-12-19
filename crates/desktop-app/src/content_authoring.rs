@@ -168,8 +168,7 @@ fn replace_if_changed(target: &mut String, value: &str) -> bool {
 
 const DERIVED_DESCRIPTION_CHARS: usize = 160;
 
-/// The whitespace-collapsed opening of `content`, used when a Prompt has no description. It
-/// stops reading `content` once it has enough, because the editor asks on every keystroke.
+/// Stops reading `content` once it has enough: the editor asks on every keystroke.
 fn derived_description(content: &str) -> String {
     let mut description = String::new();
     let mut remaining = DERIVED_DESCRIPTION_CHARS;
@@ -186,11 +185,7 @@ fn derived_description(content: &str) -> String {
     description
 }
 
-/// The description the editor shows for `prompt`.
-///
-/// It is blank when it was derived from the content,
-/// so the editor does not repeat the content's opening above it and a later save derives it
-/// again from the edited content.
+/// Blank when it was derived from the content, so a later save derives it again.
 #[must_use]
 pub fn editable_description(prompt: &Prompt) -> &str {
     if prompt.description == derived_description(&prompt.content) {

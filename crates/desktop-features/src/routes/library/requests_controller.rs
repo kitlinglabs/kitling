@@ -1,8 +1,7 @@
-//! Answers to what waits for the user's yes, from where each request shows: Allow and Don't allow
-//! on a Resource's banner (tools an agent's change asked for, or permissions left waiting on its
-//! files), and Review and Dismiss on a proposed source or a command-line trust request. Answers
-//! go through the write FIFO as the app, never optimistically; a request goes once the Library
-//! no longer lists it.
+//! Answers to what waits for the user's yes, from where each request shows.
+//!
+//! Answers go through the write FIFO as the app, never optimistically; a request goes once the
+//! Library no longer lists it.
 
 use super::LibrarySessionController;
 use crate::routes::discover::sources::git_sheet_preview::SourceRequestRef;

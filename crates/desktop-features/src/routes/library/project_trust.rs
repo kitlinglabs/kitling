@@ -1,9 +1,6 @@
-//! The Trust project sheet's state (design spec S1): which Project it asks about, whether its
-//! summary is loading, ready, or failed, and whether a trust grant is in flight.
+//! The Trust project sheet's state: its Project, its summary's read, and a grant in flight.
 //!
-//! The sheet's view observes this entity; the session controller drives it and owns the reads
-//! and the mutation. Trusting is never optimistic: the sheet stays busy until the mutation
-//! answers.
+//! Trusting is never optimistic: the sheet stays busy until the mutation answers.
 
 use domain::library::{ReviewedFile, ReviewedResource};
 use engine::project_trust::ProjectTrustSummary;

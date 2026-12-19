@@ -77,8 +77,7 @@ mod tests {
         asked: usize,
     }
 
-    /// Answers the reader's read busy; whether it will ask again.
-    fn answer_busy(reader: &Entity<Reader>, cx: &mut TestAppContext) -> bool {
+    fn asks_again_after_busy(reader: &Entity<Reader>, cx: &mut TestAppContext) -> bool {
         reader.update(cx, |reader, cx| {
             reader.retry.schedule(cx, |reader, _| reader.asked += 1)
         })
@@ -94,18 +93,18 @@ mod tests {
     fn a_busy_read_is_asked_again_after_each_pause_then_gives_up(cx: &mut TestAppContext) {
         let reader = cx.new(|_| Reader::default());
         for (asked, pause) in BUSY_BACKOFF.into_iter().enumerate() {
-            assert!(answer_busy(&reader, cx), "retry {asked}");
+            assert!(asks_again_after_busy(&reader, cx), "retry {asked}");
             assert_eq!(asked_after(pause / 2, &reader, cx), asked, "{pause:?}");
             assert_eq!(asked_after(pause / 2, &reader, cx), asked + 1, "{pause:?}");
         }
-        assert!(!answer_busy(&reader, cx), "every pause was used");
+        assert!(!asks_again_after_busy(&reader, cx), "every pause was used");
     }
 
     #[gpui::test]
     fn a_reset_drops_the_waiting_retry_and_starts_over(cx: &mut TestAppContext) {
         let reader = cx.new(|_| Reader::default());
-        answer_busy(&reader, cx);
-        answer_busy(&reader, cx);
+        asks_again_after_busy(&reader, cx);
+        asks_again_after_busy(&reader, cx);
         reader.update(cx, |reader, _| reader.retry.reset());
         assert_eq!(asked_after(Duration::from_secs(5), &reader, cx), 0);
         assert_eq!(

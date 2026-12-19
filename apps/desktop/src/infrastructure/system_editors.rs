@@ -12,10 +12,8 @@ use desktop_app::editors::{Editors, EditorsFound, OpenWith};
 /// Button labels read `found` on every render; an editor installed meanwhile shows up this soon.
 const FOUND_FRESH_FOR: Duration = Duration::from_secs(10);
 
-/// Looks for editors; asks `LaunchServices`, so it never runs on the main thread after the first
-/// look.
+/// Asks `LaunchServices`, so it never runs on the main thread after the first look.
 type Find = Arc<dyn Fn() -> EditorsFound + Send + Sync>;
-/// Runs a refresh off the calling thread.
 type Spawn = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()> + Send + Sync>;
 
 pub(crate) struct SystemEditors {
@@ -26,12 +24,11 @@ pub(crate) struct SystemEditors {
 
 #[derive(Default)]
 struct FoundCache {
-    /// The last look and when it finished; `None` before the first.
     found: Option<(Instant, EditorsFound)>,
     refresh: Refresh,
 }
 
-/// Whether a background look is under way, so stale reads start at most one.
+/// Stale reads start at most one look.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum Refresh {
     #[default]
@@ -55,7 +52,6 @@ impl Default for SystemEditors {
 }
 
 impl SystemEditors {
-    /// Looks again off the calling thread, unless a look is already running.
     fn refresh(&self, cache: &mut FoundCache) {
         if cache.refresh == Refresh::Running {
             return;
@@ -126,8 +122,8 @@ impl Editors for SystemEditors {
     }
 }
 
-/// `open`'s arguments, each tried when the one before fails: the editor, the Mac's text editor,
-/// then Finder, which can show anything (the text editor takes no folder).
+/// Each tried when the one before fails. Finder comes last: it can show anything, while the text
+/// editor takes no folder.
 fn attempts(path: &Path, with: OpenWith) -> Vec<Vec<OsString>> {
     let editor = match with {
         OpenWith::Editor(editor) => Some(vec!["-b", editor.bundle_id()]),
@@ -202,8 +198,6 @@ mod tests {
         }
     }
 
-    /// Only the first look runs on the calling thread; a stale read answers at once with the
-    /// last look and starts one refresh however often it is read meanwhile.
     #[test]
     fn a_stale_read_answers_with_the_last_look_and_starts_one_refresh() {
         let looks = Arc::new(AtomicUsize::new(0));

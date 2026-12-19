@@ -120,7 +120,7 @@ impl PrefixRevalidation {
     }
 }
 
-/// A browsed collection that shares the retained page it last accepted instead of copying it.
+/// Shares the retained page it last accepted instead of copying it.
 pub struct PagedCollection<P> {
     page_size: usize,
     query: String,

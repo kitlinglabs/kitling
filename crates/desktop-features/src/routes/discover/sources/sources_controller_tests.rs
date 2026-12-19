@@ -5,8 +5,6 @@ use crate::test_harness::{TempLibrary, dialog_layers, open_library, settle_libra
 use domain::identifiers::ResourceId;
 use gpui::{AppContext as _, Entity, VisualTestContext};
 
-/// The repository field is typed into inside the sheet: focused there, it has the caret and
-/// says so.
 #[gpui::test]
 fn add_from_gits_fields_have_the_caret_in_the_sheet(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -57,8 +55,6 @@ fn add_from_gits_fields_have_the_caret_in_the_sheet(cx: &mut gpui::TestAppContex
     );
 }
 
-/// A fetch in flight at a switch is cancelled with its sheet. Its answer lands while the same
-/// sheet, reopened in the new Library, gets other files, and must not end that fetch.
 #[gpui::test]
 fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
     cx: &mut gpui::TestAppContext,
@@ -262,7 +258,6 @@ fn a_switch_closes_a_sheet_under_another_dialog_by_identity(cx: &mut gpui::TestA
         "the switch closed the dialog on top, not Add from Git's"
     );
     assert_eq!(dialog_layers(cx), 1, "Add from Git's dialog stayed");
-    // The other dialog's own Cancel.
     cx.update(gpui_component::WindowExt::close_dialog);
     settle_library(cx);
     assert_eq!(dialog_layers(cx), 0);
@@ -289,8 +284,6 @@ fn folder_phase(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Folder
     })
 }
 
-/// The folder list read for one source lands after the sheet closed and opened for another
-/// source in the new Library: it must not fill that sheet.
 #[gpui::test]
 fn a_folder_list_answered_after_a_switch_does_not_fill_the_reopened_sheet(
     cx: &mut gpui::TestAppContext,
@@ -327,8 +320,6 @@ fn a_folder_list_answered_after_a_switch_does_not_fill_the_reopened_sheet(
     );
 }
 
-/// Without the app's git the folders cannot be listed: the sheet says so, with Try again,
-/// rather than loading for ever.
 #[gpui::test]
 fn without_git_the_folder_list_fails_rather_than_loading(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));

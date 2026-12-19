@@ -1,5 +1,3 @@
-//! Requests and their translation into engine commands.
-
 use domain::{
     content_proposal::{ContextSave, NoteChange, ProposedPrompt},
     identifiers::{BundleDigest, PromptId, RevisionId},

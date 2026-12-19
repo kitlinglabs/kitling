@@ -129,8 +129,8 @@ pub enum LibraryQueryKey {
     ContextCollectionDetail(String),
     ContextDocument(String),
     ContextRendered(String),
-    /// Every source with its members and last update check, oldest first. Each read builds every
-    /// member's three-way plan, so it is read again only when the sources change.
+    /// Each read builds every member's three-way plan, so it is read again only when the sources
+    /// change.
     Sources,
     HarnessPlugins,
     LibrarySkills,
@@ -203,7 +203,6 @@ impl CachedQueryValue {
     }
 }
 
-/// A payload retained in one [`CachedQueryValue`] variant, so snapshots can be read by type.
 pub trait CachedQuery: Sized {
     fn cached(value: &CachedQueryValue) -> Option<&Arc<Self>>;
     fn take_cached(value: CachedQueryValue) -> Result<Arc<Self>, CachedQueryValue>;
@@ -251,9 +250,8 @@ cached_query! {
     LibrarySkills => Vec<LibrarySkill>,
 }
 
-/// What Kitling did with the plugins the harnesses load at user scope, from the last
-/// observation, and what each plugin it brought in left out, from the harnesses' installed
-/// copies.
+/// What Kitling did with the plugins the harnesses load at user scope, and what each plugin it
+/// brought in left out.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HarnessPluginsRead {
     pub report: engine::plugin_provision::HarnessPluginsReport,
@@ -276,11 +274,8 @@ impl QueryReadAdmission {
     }
 }
 
-/// The single shared query owner attached to one registered Library.
-///
 /// Memory is bounded by key rather than by time: each family keeps only the key most recently
-/// requested, so a new search, filter, or selected detail drops the previous one unless a worker
-/// is reading it. Switching Library drops the registration and this store with it.
+/// requested, unless a worker is reading an older one.
 pub struct LibraryQueryStore {
     cache: QueryCache<LibraryQueryKey, CachedQueryValue>,
     registration: uuid::Uuid,
@@ -296,7 +291,6 @@ impl Default for LibraryQueryStore {
 }
 
 impl LibraryQueryStore {
-    /// The attempt a worker reads `key` under: a new one, or the one already running for it.
     fn attempt(&mut self, key: &LibraryQueryKey) -> QueryAttemptToken {
         match self.cache.begin_attempt(key.clone()) {
             Ok(attempt) => {
@@ -309,9 +303,8 @@ impl LibraryQueryStore {
         }
     }
 
-    /// Marks `key` requested before its read is queued, dropping every other key of its family
-    /// that no worker is reading, a read the scheduler superseded included. `false` when a read
-    /// is already pending for `key`.
+    /// Drops every other key of its family that no worker is reading. `false` when a read is
+    /// already pending for `key`.
     pub(crate) fn request_key(&mut self, key: &LibraryQueryKey) -> bool {
         let requested = self.cache.request(key.clone());
         let family = key.family();
@@ -320,8 +313,6 @@ impl LibraryQueryStore {
         requested
     }
 
-    /// Takes back the request for `key` whose queued read the scheduler dropped unrun. `false`
-    /// when `key` was not waiting on such a read.
     pub(crate) fn withdraw_request(&mut self, key: &LibraryQueryKey) -> bool {
         self.cache.withdraw(key)
     }
@@ -379,8 +370,7 @@ impl LibraryQueryStore {
         }
     }
 
-    /// The key a Prompt or Context read publishes through, or `None` for one answered to its
-    /// caller alone.
+    /// `None` for a read answered to its caller alone.
     pub(crate) fn content_read_key(request: &ContentReadRequest) -> Option<LibraryQueryKey> {
         Some(match request {
             ContentReadRequest::Prompt { command, .. } => match command {
@@ -415,7 +405,6 @@ impl LibraryQueryStore {
         key
     }
 
-    /// `key`'s state without its data, which every read decision goes by.
     pub(crate) fn phase(&self, key: &LibraryQueryKey) -> QueryPhase {
         self.cache.phase(key)
     }
@@ -495,7 +484,7 @@ impl LibraryQueryStore {
             .map(|page| page_for_request(page, request))
     }
 
-    /// The retained `T` for `key`, with its load state. The payload is shared, never copied.
+    /// The payload is shared, never copied.
     pub(crate) fn snapshot<T: CachedQuery>(&self, key: &LibraryQueryKey) -> QuerySnapshot<Arc<T>> {
         self.cache
             .snapshot(key)

@@ -1,5 +1,3 @@
-//! Kitling's modal dialog surface contract.
-
 use gpui::{App, Pixels, Styled as _, px};
 use gpui_component::{ActiveTheme as _, dialog::Dialog};
 

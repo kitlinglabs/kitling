@@ -28,8 +28,7 @@ pub const MAX_UPSTREAM_SOURCE_PAGE: usize = 100;
 /// What one member's review answered.
 ///
 /// It names the member folder, the install review of its incoming files (bundle digest, an
-/// answer for every permission, deselected Targets), and what to do when its name
-/// is taken.
+/// answer for every permission, deselected Targets), and what to do when its name is taken.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewedMember {
     pub upstream_path: Option<UpstreamPath>,
@@ -484,7 +483,10 @@ pub struct FoundUpdate {
     pub new_members: Vec<Option<UpstreamPath>>,
 }
 
-#[allow(clippy::large_enum_variant)] // One write at a time, moved once; boxing buys nothing.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one write at a time, moved once; boxing buys nothing"
+)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpdateCheckWrite {
     Checked {
@@ -513,8 +515,8 @@ pub enum UpdateCheckWrite {
 
 impl UpdateCheckWrite {
     /// Whether this write is the user's own decision (pausing or resuming a source), which the
-    /// engine accepts only from the app. A check's result and a
-    /// notification are recorded for every caller.
+    /// engine accepts only from the app. A check's result and a notification are recorded for
+    /// every caller.
     #[must_use]
     pub const fn is_users_decision(&self) -> bool {
         matches!(self, Self::Paused { .. } | Self::SkipNewMembers { .. })
@@ -645,7 +647,10 @@ pub enum UpstreamQuery {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[allow(clippy::large_enum_variant)] // One answer at a time, moved once; boxing buys nothing.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one answer at a time, moved once; boxing buys nothing"
+)]
 pub enum UpstreamAnswer {
     Sources(Vec<UpstreamSourceStatus>),
     Source(UpstreamSourceStatus),
@@ -972,8 +977,6 @@ mod tests {
         })
     }
 
-    /// A paused source is never checked automatically, and Check Sources for Updates skips it;
-    /// Check now on that one source still checks it.
     #[test]
     fn a_paused_source_is_checked_only_when_asked_for_by_name()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -992,7 +995,6 @@ mod tests {
         Ok(())
     }
 
-    /// A paused source with an update found before it was paused is never notified about.
     #[test]
     fn a_paused_source_is_never_notified_about() -> Result<(), Box<dyn std::error::Error>> {
         let with_update = |paused: bool| -> Result<_, Box<dyn std::error::Error>> {
@@ -1067,10 +1069,11 @@ mod tests {
         Ok(())
     }
 
-    /// A new source's member whose name is taken must be linked, replace that Resource, or be
-    /// skipped; an update (whose members always have their own names) never asks.
     #[test]
-    #[allow(clippy::too_many_lines)] // One collision, each choice and its binding in turn.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one collision, each choice and its binding in turn"
+    )]
     fn a_name_collision_asks_to_link_replace_or_skip() -> Result<(), Box<dyn std::error::Error>> {
         let digest = BundleDigest::try_new(format!("sha256:{}", "c".repeat(64)))?;
         let folder = UpstreamPath::parse("skills/notes")?;
@@ -1191,9 +1194,6 @@ mod tests {
             Err(InstallReviewError::SourceChanged),
             "an update chooses nothing"
         );
-        // One click chooses without asking only when the same content is taken over (linked, or
-        // replaced when it cannot follow the source as it is); any other taken name is the
-        // person's to answer, and unanswered it is skipped.
         let incoming = |preview: &UpstreamMemberPreview| {
             preview
                 .preview
@@ -1205,11 +1205,16 @@ mod tests {
             MemberChoice::Install
         );
         let mut different = incoming(&taken[0]);
-        assert_eq!(MemberChoice::automatic(&different), MemberChoice::Skip);
+        assert_eq!(
+            MemberChoice::automatic(&different),
+            MemberChoice::Skip,
+            "another taken name is the person's to answer, and unanswered it is skipped"
+        );
         different.same_files = true;
         assert_eq!(
             MemberChoice::automatic(&different),
-            MemberChoice::Link(linked.clone())
+            MemberChoice::Link(linked.clone()),
+            "the same content is taken over without asking"
         );
         different.linkable = None;
         assert_eq!(

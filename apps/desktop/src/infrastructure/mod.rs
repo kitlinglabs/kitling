@@ -1,5 +1,4 @@
-//! Infrastructure adapters: host preferences, credentials, filesystem watching, logging, and
-//! performance instrumentation.
+//! Infrastructure adapters for the ports `desktop_app::host` names.
 
 pub(crate) mod agent_connections;
 pub(crate) mod appearance_preferences;

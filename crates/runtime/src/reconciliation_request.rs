@@ -177,8 +177,8 @@ pub fn newly_active_harnesses(
 /// Active harnesses that read the skills folder of a harness just turned on or off, other than
 /// the newly active ones.
 ///
-/// Whether each keeps its own copy of a Skill depends on that harness (decision 1 of
-/// architecture docs), so its Targets are checked again.
+/// Whether each keeps its own copy of a Skill depends on that harness, so its Targets are
+/// checked again.
 #[must_use]
 pub fn readers_to_recheck(
     previous_active: &[HarnessId],

@@ -1,11 +1,7 @@
 //! The fail-closed sandbox and the base seeds of `kitling-bombadil`.
 //!
-//! The launching process (`serve` before it runs itself again, `session start` before it spawns
-//! the daemon) makes a fresh folder, seeds its home and Library, marks it, and starts the child
-//! with every path variable unset or naming a place inside it ([`apply_sandbox_env`]). The child
-//! admits itself with [`admit`], the check `kitling-desktop verify` runs (the marker, the
-//! resolved root, `HOME` and every path variable inside it), before it reads, writes, or deletes
-//! anything there.
+//! The child [`admit`]s itself, with the same check `kitling-desktop verify` runs, before it
+//! reads, writes, or deletes anything there.
 
 use crate::seeds::{self, path_variables};
 use anyhow::{Context as _, Result, bail};
@@ -18,20 +14,15 @@ use std::process::{Command, ExitCode, Stdio};
 use storage::library_copy::Rewrite;
 use storage::library_store::LibraryStore;
 
-/// Environment variable naming the sandbox's root in the sandboxed child process.
 pub const SANDBOX_ENV: &str = "KITLING_BOMBADIL_SANDBOX";
 
-/// The file only a sandbox this program made and seeded holds: [`admit`] refuses a root without
-/// it.
+/// [`admit`] refuses a root without it.
 const MARKER: &str = ".kitling-bombadil-sandbox";
 
-/// The sandbox's home, below its root.
 const HOME_DIR: &str = "home";
 
-/// The sandbox's Library, below its root.
 const LIBRARY_DIR: &str = "data/library";
 
-/// The generated fixture Library `kitling-desktop verify` copies for its `library` seed.
 const FIXTURE_LIBRARY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/library");
 
 /// Composable base starting states for fuzzing and interactive agent sessions.
@@ -52,7 +43,6 @@ pub enum BaseSeed {
     LibraryCopy,
 }
 
-/// The confined layout of an admitted sandbox.
 #[derive(Clone, Debug)]
 pub struct SandboxPaths {
     pub root: PathBuf,
@@ -70,9 +60,8 @@ impl SandboxPaths {
     }
 }
 
-/// Makes a sandbox in a new temporary folder whose name starts with `prefix`, seeds it with
-/// `seed`, and marks it. The folder is removed when the returned value drops, so a seed that
-/// fails (a copy naming a place outside the sandbox) leaves nothing to mount.
+/// The folder is removed when the returned value drops, so a seed that fails leaves nothing to
+/// mount.
 pub fn create(
     prefix: &str,
     seed: BaseSeed,
@@ -105,9 +94,7 @@ pub fn create(
     Ok(dir)
 }
 
-/// In the launching process (no [`SANDBOX_ENV`]): makes and seeds a sandbox, runs this program
-/// again inside it with the same arguments, removes the sandbox, and returns the child's exit
-/// code. In the sandboxed child returns `None`; the child must then [`admit`] itself.
+/// `None` in the sandboxed child, which must then [`admit`] itself.
 pub fn reexec_in_sandbox(seed: BaseSeed, library_copy: Option<&Path>) -> Result<Option<ExitCode>> {
     if std::env::var_os(SANDBOX_ENV).is_some() {
         return Ok(None);
@@ -131,9 +118,6 @@ pub fn reexec_in_sandbox(seed: BaseSeed, library_copy: Option<&Path>) -> Result<
     Ok(Some(ExitCode::from(code)))
 }
 
-/// Configures `cmd` to run inside the sandbox at `root`: every path variable
-/// ([`path_variables`]) unset, then `HOME`, the XDG folders, the log folder, and the CLI socket
-/// set to places inside it.
 pub fn apply_sandbox_env(cmd: &mut Command, root: &Path) {
     for name in path_variables() {
         cmd.env_remove(name);
@@ -147,8 +131,6 @@ pub fn apply_sandbox_env(cmd: &mut Command, root: &Path) {
         .env("HOME", home);
 }
 
-/// Admits this process into the sandbox [`SANDBOX_ENV`] names, refusing unless that folder holds
-/// the marker and `HOME` and every path variable name places inside it.
 pub fn admit() -> Result<SandboxPaths, SandboxRefusal> {
     admit_with(|name| std::env::var_os(name))
 }
@@ -200,7 +182,6 @@ fn seed_first_run_claude_skills(home: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Copies the generated fixture Library into `library` and checks this build opens it.
 fn copy_fixture(library: &Path) -> Result<()> {
     let fixture = Path::new(FIXTURE_LIBRARY);
     if !LibraryStore::database_path(fixture).is_file() {
@@ -220,10 +201,8 @@ fn copy_fixture(library: &Path) -> Result<()> {
         })
 }
 
-/// Copies the Library at `source` into the sandbox as `kitling-desktop verify --library-copy`
-/// does: its files but no database or lock, the database through SQLite's online backup, then
-/// every path it names under `source` or `real_home` pointed into the sandbox and the copy
-/// refused if it still names a place outside.
+/// As `kitling-desktop verify --library-copy` does: the copy is refused if, once rewritten, it
+/// still names a place outside the sandbox.
 fn copy_library(source: &Path, real_home: &Path, paths: &SandboxPaths) -> Result<()> {
     let source = source
         .canonicalize()
@@ -252,11 +231,8 @@ mod tests {
     use crate::seeds::CopyRefused;
     use std::collections::HashMap;
 
-    /// Whether a refusal is the one a case expects.
-    type Refusal = fn(&SandboxRefusal) -> bool;
+    type ExpectedRefusal = fn(&SandboxRefusal) -> bool;
 
-    /// The environment the child of the sandbox at `root` starts with, from the launching
-    /// process's `inherited` one.
     fn child_env(root: &Path, inherited: &[(&str, &Path)]) -> HashMap<String, OsString> {
         let mut env: HashMap<String, OsString> = inherited
             .iter()
@@ -302,7 +278,7 @@ mod tests {
         fs::create_dir_all(unmarked.path().join(HOME_DIR))?;
         fs::create_dir_all(unmarked.path().join(LIBRARY_DIR))?;
         let outside = || elsewhere.path().as_os_str().to_owned();
-        let cases: [(&str, HashMap<String, OsString>, Refusal); 4] = [
+        let cases: [(&str, HashMap<String, OsString>, ExpectedRefusal); 4] = [
             (
                 "a root without the marker",
                 child_env(unmarked.path(), &[]),
@@ -345,7 +321,6 @@ mod tests {
         Ok(())
     }
 
-    /// A person's Library at `real_home/Library` whose recorded Harness home is `harness_home`.
     fn real_library(real_home: &Path, harness_home: &Path) -> Result<PathBuf> {
         let library = real_home.join("Library");
         fs::create_dir_all(&library)?;
@@ -368,13 +343,13 @@ mod tests {
         let source = real_library(&real_home, &real_home)?;
         let (_dir, paths) = empty_sandbox()?;
         copy_library(&source, &real_home, &paths)?;
-        // Nothing the copy names lies outside the sandbox any more.
+        let nothing_left_to_rewrite = Rewrite::new([])?;
         seeds::confine_copy(
             &paths.library,
             &paths.home,
             &paths.root,
             &real_home,
-            &Rewrite::new([])?,
+            &nothing_left_to_rewrite,
         )?;
         Ok(())
     }

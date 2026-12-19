@@ -1,5 +1,3 @@
-//! The inline status a refresh leaves beside content that is already shown.
-
 use gpui::{App, ElementId, IntoElement, RenderOnce, Role, SharedString, Window, prelude::*};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{

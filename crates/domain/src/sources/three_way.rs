@@ -468,14 +468,14 @@ mod tests {
             summary(&resolve_three_way(files, &[], UndecidedRows::TakeDefault)?),
             [("a.md", "a1", false), ("b.md", "b1", false)]
         );
-        // An explicit decision overrides the default.
         assert_eq!(
             summary(&resolve_three_way(
                 files,
                 &[decide("b.md", FileAspect::Content, FileChoice::Canonical)],
                 UndecidedRows::TakeDefault,
             )?),
-            [("a.md", "a1", false), ("b.md", "b0", false)]
+            [("a.md", "a1", false), ("b.md", "b0", false)],
+            "an explicit decision overrides the default"
         );
         Ok(())
     }
@@ -554,12 +554,11 @@ mod tests {
             )?),
             [("SKILL.md", "s2", false), ("b.md", "b1", false)]
         );
-        // The same edit made on both sides is still a decision, not an automatic merge.
-        let same = [file("SKILL.md", "s1", false), file("b.md", "b0", false)];
+        let same_edit_on_both_sides = [file("SKILL.md", "s1", false), file("b.md", "b0", false)];
         assert_eq!(
             resolve_three_way(
                 ThreeWayFiles {
-                    observed: &same,
+                    observed: &same_edit_on_both_sides,
                     ..files
                 },
                 &[],
@@ -596,10 +595,10 @@ mod tests {
                 (FileAspect::Mode, ThreeWayClassification::ObservedOnly),
             ]
         );
-        // Canonical bytes with the observed executable bit.
         assert_eq!(
             summary(&resolve_three_way(files, &[], UndecidedRows::TakeDefault)?),
-            [("run.sh", "r1", true)]
+            [("run.sh", "r1", true)],
+            "canonical bytes with the observed executable bit"
         );
         assert_eq!(
             summary(&resolve_three_way(
@@ -740,14 +739,14 @@ mod tests {
                 aspect: FileAspect::Content,
             })
         );
-        // Either side resolves to the deletion.
         assert_eq!(
             summary(&resolve_three_way(
                 files,
                 &[decide("old.md", FileAspect::Content, FileChoice::Observed)],
                 UndecidedRows::Refuse
             )?),
-            [("SKILL.md", "s0", false)]
+            [("SKILL.md", "s0", false)],
+            "either side resolves to the deletion"
         );
         Ok(())
     }

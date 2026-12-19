@@ -13,10 +13,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Runs recovery without otherwise changing library state.
+/// Acquiring a session runs recovery.
 #[cfg(test)]
 pub(super) fn recover_authoring(data_root: &Path) -> Result<(), AuthoringError> {
-    // Acquiring a session runs recovery.
     LibraryWriteSession::acquire(data_root).map(drop)
 }
 
@@ -296,7 +295,7 @@ pub(super) fn write_journal(
     data_root: &Path,
     journal: &TransactionJournal,
 ) -> Result<(), AuthoringError> {
-    /// Builds before Phase 3 require a `phase` field, though they never act on it: a fixed valid
+    /// Older Kitling builds require a `phase` field, though they never act on it: a fixed valid
     /// value keeps a journal readable after a downgrade. Recovery here ignores it on read.
     #[derive(serde::Serialize)]
     struct Written<'a> {

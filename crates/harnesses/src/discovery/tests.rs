@@ -370,9 +370,10 @@ fn bounded_reads_include_only_one_probe_byte_beyond_the_limit() -> TestResult {
 
     let content = read_bounded(&file, 3, 10, false)?;
     assert_eq!(content, b"0123");
-    // The probe byte is part of the bounded read, so the reservation should be exactly the
-    // amount that can be consumed rather than a geometric-growth capacity.
-    assert!(content.capacity() <= 4);
+    assert!(
+        content.capacity() <= 4,
+        "the reservation is exactly what can be consumed, the probe byte included"
+    );
     Ok(())
 }
 
@@ -1801,12 +1802,10 @@ fn only_each_harness_global_instruction_file_is_discovered() -> TestResult {
     write_instruction_files(
         home.path(),
         &[
-            // One level above a config root.
             "CLAUDE.md",
             "AGENTS.md",
             "AGENTS.override.md",
             ".config/AGENTS.md",
-            // Names a Harness does not read globally.
             ".claude/AGENTS.md",
             ".claude/AGENTS.override.md",
             ".claude/CLAUDE.local.md",
@@ -1817,7 +1816,6 @@ fn only_each_harness_global_instruction_file_is_discovered() -> TestResult {
             ".config/opencode/AGENTS.override.md",
             ".dsh/CLAUDE.md",
             ".dsh/AGENTS.local.md",
-            // Shared roots and subfolders.
             ".agents/AGENTS.md",
             ".claude/notes/CLAUDE.md",
         ],
@@ -1941,9 +1939,12 @@ fn an_unreadable_bundle_is_reported_alone_and_keeps_its_last_reading() -> TestRe
         let one = scan.candidates.iter().find(|c| c.item.name == "one");
         assert_eq!(one.map(|c| c.item.status), Some(DiscoveryStatus::New));
     }
-    // With a last reading, the bundle stays, blocked, instead of reading as removed.
     let two = refreshed.candidates.iter().find(|c| c.item.name == "two");
-    assert_eq!(two.map(|c| c.item.status), Some(DiscoveryStatus::Blocked));
+    assert_eq!(
+        two.map(|c| c.item.status),
+        Some(DiscoveryStatus::Blocked),
+        "with a last reading, the bundle stays, blocked, instead of reading as removed"
+    );
     assert!(!fresh.candidates.iter().any(|c| c.item.name == "two"));
     Ok(())
 }
@@ -1965,7 +1966,6 @@ fn a_lasting_skipped_entry_does_not_turn_off_reuse() -> TestResult {
     assert_eq!((reuse.bundles_read, reuse.bundles_reused), (0, 2));
     assert_eq!(refreshed.report.diagnostics, previous.report.diagnostics);
 
-    // A Harness that couldn't be scanned is not reused from.
     let mut unavailable = previous.clone();
     unavailable
         .report
@@ -1973,7 +1973,11 @@ fn a_lasting_skipped_entry_does_not_turn_off_reuse() -> TestResult {
         .push(discovery_unavailable(HarnessId::Cursor, Scope::User));
     let mut reuse = DiscoveryReuse::new(Some(&unavailable), &[]);
     discover_with_reuse(&environment, &[], [HarnessId::Cursor], &mut reuse);
-    assert_eq!((reuse.bundles_read, reuse.bundles_reused), (2, 0));
+    assert_eq!(
+        (reuse.bundles_read, reuse.bundles_reused),
+        (2, 0),
+        "a Harness that couldn't be scanned is not reused from"
+    );
     Ok(())
 }
 

@@ -1,7 +1,6 @@
-//! The selection bar's Tag popover: one checkbox
-//! per tag in the Library, a dash and "2 of 3" for a tag only some of the selected Resources
-//! carry, and a New tag field that keeps to lowercase words and hyphens as it is typed. Each
-//! click applies at once.
+//! The selection bar's Tag popover: a checkbox per tag, and a New tag field.
+//!
+//! Each click applies at once.
 
 use super::{CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView};
 use crate::features::resource_components::tag_icon;

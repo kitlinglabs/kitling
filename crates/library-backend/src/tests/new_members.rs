@@ -1,5 +1,4 @@
-//! New members of a followed source (Add and Skip, and what is never offered again), and the
-//! author's own published skills in a marketplace they follow ("Yours").
+//! New members of a followed source, and the author's own skills in a marketplace they follow.
 
 use super::upstream::{Fixture, committed, defaults, delete, fixture, own_skill_id, snapshot};
 use super::*;
@@ -270,8 +269,6 @@ fn refusal(result: Result<CommandResult, CoordinatorError<SqliteLibraryBackendEr
     }
 }
 
-/// A skill added upstream is new; one the user deleted, stopped following, or skipped at
-/// install never is, whatever the update holds.
 #[test]
 fn only_a_folder_never_answered_is_new() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -308,8 +305,6 @@ fn only_a_folder_never_answered_is_new() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A check that finds only new members offers an update, which Update automatically never
-/// applies; Skip is the user's decision, remembered on this machine, and ends the offer.
 #[test]
 fn new_members_alone_offer_an_update_until_skipped() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -457,9 +452,6 @@ fn bundle(commit: char, own: &str) -> Result<UpstreamSnapshot, Box<dyn Error>> {
     )
 }
 
-/// Following a marketplace the Library published to never brings the author's skill back: its
-/// folder links to the publishing Resource, is never installed, and its updates are never
-/// offered. A teammate's skill installs as usual.
 #[test]
 fn following_your_own_marketplace_installs_only_the_others() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -512,8 +504,6 @@ fn following_your_own_marketplace_installs_only_the_others() -> Result<(), Box<d
         "the author's Resource follows no source"
     );
 
-    // The author edits their skill and publishes again: the marketplace changes it, and the
-    // update check sees nothing for the author to take.
     let changed = bundle('b', &skill("own-skill").replace("# own-skill", "# Changed"))?;
     let update = plan(&fixture, &source_id, &changed)?;
     assert!(update.new_members.is_empty(), "never offered as new");
@@ -527,7 +517,6 @@ fn following_your_own_marketplace_installs_only_the_others() -> Result<(), Box<d
     Ok(())
 }
 
-/// Deleting a Skill deletes its publications; the clone is never touched.
 #[test]
 fn deleting_a_skill_deletes_its_publications_and_leaves_the_clone() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -561,7 +550,6 @@ fn deleting_a_skill_deletes_its_publications_and_leaves_the_clone() -> Result<()
     Ok(())
 }
 
-/// Both ways a source gains members refuse the one past the cap, before reading any of them.
 #[test]
 fn a_source_never_holds_more_members_than_the_cap() -> Result<(), Box<dyn Error>> {
     use domain::upstream::MAX_UPSTREAM_MEMBERS;
@@ -600,10 +588,13 @@ fn a_source_never_holds_more_members_than_the_cap() -> Result<(), Box<dyn Error>
         }
         Ok(refusal(submit(&fixture, adding, Actor::app())))
     };
-    // It holds one already. Up to the cap, what refuses these is that the source lacks them.
-    let at_cap = adding(MAX_UPSTREAM_MEMBERS - 1)?;
-    assert!(!at_cap.contains(&over_cap), "{at_cap}");
-    let past_cap = adding(MAX_UPSTREAM_MEMBERS)?;
+    let already_held = 1;
+    let at_cap = adding(MAX_UPSTREAM_MEMBERS - already_held)?;
+    assert!(
+        !at_cap.contains(&over_cap),
+        "up to the cap, what refuses these is that the source lacks them: {at_cap}"
+    );
+    let past_cap = adding(MAX_UPSTREAM_MEMBERS - already_held + 1)?;
     assert!(past_cap.contains(&over_cap), "{past_cap}");
     assert_eq!(status(&fixture, &source_id)?.members.len(), 1);
     Ok(())

@@ -6,14 +6,8 @@ use engine::ids::LibraryLocation;
 
 use crate::{LibraryError, authoring::LibraryWriteSession, library_store::LibraryStore};
 
-/// Resolves the stable identity of the library at `data_root`.
-///
-/// This is the only path-to-identity boundary: composition roots that hold a directory call it
-/// once and then address the library by its [`LibraryId`](engine::ids::LibraryId). A current
-/// database is read without taking the write session; a missing database is created under the
-/// write session, which also assigns its identity. Because it can write, a
-/// caller must own the Library: production code reaches this through `runtime`'s
-/// `RuntimeOwner::open`, which takes that ownership first.
+/// The only path-to-identity boundary. A missing database is created, so the caller must own
+/// the Library: production code reaches this through `runtime`'s `RuntimeOwner::open`.
 pub fn resolve_library_location(data_root: &Path) -> Result<LibraryLocation, LibraryError> {
     let id = if let Ok(store) = LibraryStore::open_projection(data_root) {
         store.library_id()?

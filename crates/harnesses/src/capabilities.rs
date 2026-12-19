@@ -379,15 +379,15 @@ fn normalize_loose_frontmatter(yaml: &str, capability_keys: &[&str]) -> Option<S
         let content = &body[indent..];
         let rewrite = split_plain_entry(content)
             .filter(|(key, value)| {
+                let is_multiline = || has_indented_continuation(&lines[index + 1..], indent);
+                let fails_strict_single_line_yaml =
+                    || top_level_strict(&format!("{key}: {value}\n")).is_err();
                 !value.is_empty()
                     && is_loose_non_capability_key(key, capability_keys)
                     && !value.starts_with(['&', '*', '!', '|', '>'])
                     && !starts_unclosed_quote(value)
-                    // A key followed by indented lines is multiline (block/nested), not a
-                    // single-line scalar.
-                    && !has_indented_continuation(&lines[index + 1..], indent)
-                    // Only normalize values that fail strict single-line YAML parsing.
-                    && top_level_strict(&format!("{key}: {value}\n")).is_err()
+                    && !is_multiline()
+                    && fails_strict_single_line_yaml()
             })
             .and_then(|(key, value)| Some((key, yaml_double_quote(value)?)));
         if let Some((key, quoted)) = rewrite {
@@ -896,9 +896,6 @@ mod tests {
     }
 
     proptest! {
-        /// A file that names a capability is always flagged. Leaving the capabilities out yields a
-        /// file that names none, with every other field and its body as they were, or is refused
-        /// because the file, or a value in it, cannot be read.
         #[test]
         fn capabilities_are_flagged_and_left_out_or_the_file_is_unreadable(
             (names_one, yaml) in mappings(),
@@ -942,8 +939,6 @@ mod tests {
         }
     }
 
-    /// A value YAML cannot read (`!!int abc`) has no other spelling, so a file holding one is
-    /// never rewritten: it stays as it is, or is refused when a capability can't be cut out.
     #[test]
     fn a_value_that_cannot_be_read_is_never_emptied() {
         let harmless = "name: !!int abc\n? description\n: Bash(*)\n";
@@ -986,7 +981,6 @@ mod tests {
                 ("model", "opus")
             ]
         );
-        // The display value is shortened; the canonical value is whole and decides equality.
         let long = format!("---\nallowed-tools: {}\n---\n", "a".repeat(300));
         let longer = format!("---\nallowed-tools: {}b\n---\n", "a".repeat(300));
         let (Capabilities::Fields(long), Capabilities::Fields(longer)) = (
@@ -995,8 +989,14 @@ mod tests {
         ) else {
             panic!("fields were read");
         };
-        assert_eq!(long[0].value, longer[0].value);
-        assert_ne!(long, longer);
+        assert_eq!(
+            long[0].value, longer[0].value,
+            "the display value is shortened"
+        );
+        assert_ne!(
+            long, longer,
+            "the canonical value is whole and decides equality"
+        );
         let hooks = |command: &str| {
             read_capabilities(
                 &format!("---\nhooks:\n  PreToolUse:\n    - command: {command}\n---\n"),
@@ -1034,14 +1034,14 @@ mod tests {
             "{stripped:?}"
         );
         assert!(stripped.contains("name: x"));
-        // Quoted keys are cut out of the text too, so comments stay.
         assert_eq!(
             strip_capabilities(
                 "---\n# Why\n\"name\" : x # this\n'allowed-tools': Bash\n---\n",
                 YamlShape::Frontmatter,
                 &KEYS,
             )?,
-            "---\n# Why\n\"name\" : x # this\n---\n"
+            "---\n# Why\n\"name\" : x # this\n---\n",
+            "quoted keys are cut out of the text too, so comments stay"
         );
         Ok(())
     }
@@ -1064,13 +1064,17 @@ mod tests {
             "[".repeat(20_000),
             "]".repeat(20_000)
         );
-        // An apostrophe inside a plain scalar is not a quote, so it hides no brackets.
-        let apostrophe_flow = format!(
+        let apostrophe_in_a_plain_scalar_hides_no_brackets = format!(
             "---\nmodel: [it's, {}{}]\n---\n",
             "[".repeat(20_000),
             "]".repeat(20_000)
         );
-        for text in [&deep_sequence, &deep_blocks, &deep_flow, &apostrophe_flow] {
+        for text in [
+            &deep_sequence,
+            &deep_blocks,
+            &deep_flow,
+            &apostrophe_in_a_plain_scalar_hides_no_brackets,
+        ] {
             assert_eq!(
                 read_capabilities(text, YamlShape::Frontmatter, &KEYS),
                 Capabilities::Unreadable
@@ -1080,12 +1084,14 @@ mod tests {
                 Err(StripRefused)
             );
         }
-        // Brackets inside a quoted value are text and count toward no depth.
         let quoted = format!("---\nmodel: \"{}\"\n---\n", "[".repeat(100));
-        assert!(matches!(
-            read_capabilities(&quoted, YamlShape::Frontmatter, &KEYS),
-            Capabilities::Fields(_)
-        ));
+        assert!(
+            matches!(
+                read_capabilities(&quoted, YamlShape::Frontmatter, &KEYS),
+                Capabilities::Fields(_)
+            ),
+            "brackets inside a quoted value are text and count toward no depth"
+        );
         let large = format!("---\nname: {}\n---\n", "x".repeat(MAX_YAML_BYTES));
         assert_eq!(
             read_capabilities(&large, YamlShape::Frontmatter, &KEYS),
@@ -1194,29 +1200,33 @@ mod tests {
         let requested =
             "---\nname: x\nallowed-tools: Read, Grep, Bash\nmodel: opus\n---\n# Asked\n";
         let added = ["Bash".to_owned()];
-        // The user took Read out since: it stays out, and model was not asked for.
-        let current = "---\nname: x\nallowed-tools: Grep\nmodel: sonnet\n---\n# Now\n";
-        let result =
-            with_added_permissions(current, requested, &added, YamlShape::Frontmatter, &KEYS)?;
+        let read_taken_out_since = "---\nname: x\nallowed-tools: Grep\nmodel: sonnet\n---\n# Now\n";
+        let result = with_added_permissions(
+            read_taken_out_since,
+            requested,
+            &added,
+            YamlShape::Frontmatter,
+            &KEYS,
+        )?;
         assert_eq!(
             fields(&result),
-            fields("---\nallowed-tools: Grep, Bash\nmodel: sonnet\n---\n")
+            fields("---\nallowed-tools: Grep, Bash\nmodel: sonnet\n---\n"),
+            "Read stays out, and model was not asked for"
         );
         assert!(result.ends_with("# Now\n"), "{result}");
-        // When the current fields plus the added ones are what was asked, the asked lines are
-        // taken as they are.
         let current = "---\nname: x\nallowed-tools: Read, Grep\n---\n# Now\n";
         assert_eq!(
             with_added_permissions(current, requested, &added, YamlShape::Frontmatter, &KEYS)?,
-            "---\nname: x\nallowed-tools: Read, Grep, Bash\n---\n# Now\n"
+            "---\nname: x\nallowed-tools: Read, Grep, Bash\n---\n# Now\n",
+            "current plus added fields are what was asked, so the asked lines are taken as they are"
         );
-        // A list keeps being a list.
         let current = "---\nname: x\nallowed-tools:\n  - Grep\n---\n# Now\n";
         let result =
             with_added_permissions(current, requested, &added, YamlShape::Frontmatter, &KEYS)?;
         assert_eq!(
             fields(&result),
-            fields("---\nallowed-tools: [Grep, Bash]\n---\n")
+            fields("---\nallowed-tools: [Grep, Bash]\n---\n"),
+            "a list keeps being a list"
         );
         Ok(())
     }
@@ -1249,10 +1259,9 @@ mod tests {
         );
         assert!(stripped.contains("arguments:"));
 
-        // Complex mapping keys (a sequence or mapping used as a key) still fail closed.
-        let complex_key = "---\n? [a, b]\n: value\n---\n";
+        let sequence_used_as_a_key = "---\n? [a, b]\n: value\n---\n";
         assert_eq!(
-            read_capabilities(complex_key, YamlShape::Frontmatter, &KEYS),
+            read_capabilities(sequence_used_as_a_key, YamlShape::Frontmatter, &KEYS),
             Capabilities::Unreadable
         );
         Ok(())
@@ -1278,7 +1287,6 @@ mod tests {
         );
         assert!(frontmatter_reads(achievement));
 
-        // CRLF line endings and unquoted colons/brackets on non-capability keys.
         let crlf = "---\r\ndescription: Run: step 1\r\nargument-hint: [day|week|month] [--save [path]]\r\n---\r\n# Body\r\n";
         assert_eq!(
             read_capabilities(crlf, YamlShape::Frontmatter, &KEYS),
@@ -1304,10 +1312,12 @@ mod tests {
             Capabilities::None
         );
 
-        // `with_capabilities_of` and `with_added_permissions` also preserve loose non-capability lines.
         let source = "---\nname: old\nallowed-tools: Read\n---\n# Old\n";
         let taken = with_capabilities_of(text, source, YamlShape::Frontmatter, &KEYS)?;
-        assert!(taken.contains("argument-hint: [list|stats|reset] [--all]"));
+        assert!(
+            taken.contains("argument-hint: [list|stats|reset] [--all]"),
+            "with_capabilities_of keeps loose non-capability lines"
+        );
         assert_eq!(
             read_capabilities(&taken, YamlShape::Frontmatter, &KEYS),
             read_capabilities(source, YamlShape::Frontmatter, &KEYS)
@@ -1318,16 +1328,13 @@ mod tests {
     #[test]
     fn malformed_capability_keys_duplicates_and_aliases_still_fail_closed() {
         for unreadable in [
-            // Malformed capability keys must never be normalized.
             "---\ndescription: ok\nallowed-tools: [Bash, Read\n---\n# Body\n",
             "---\nargument-hint: [day|week|month] [--save [path]]\nallowed-tools: [Bash] [Read]\n---\n",
             "---\nargument-hint: [day|week|month] [--save [path]]\nALLOWED-TOOLS: [Bash] [Read]\n---\n",
             "---\nargument-hint: [day|week|month] [--save [path]]\nhooks:\n  PreToolUse: [broken\n---\n",
             "---\nargument-hint: [day|week|month] [--save [path]]\nmodel: [opus] [sonnet]\n---\n",
-            // Duplicate keys (capability or non-capability) must fail closed.
             "---\nargument-hint: [a] [b]\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\n",
             "---\nargument-hint: [a] [b]\nargument-hint: [c] [d]\n---\n",
-            // Anchors, aliases, merge keys, multi-document streams, and multiline continuations.
             "---\nbase: &b\n  allowed-tools: Bash(*)\nargument-hint: [a] [b]\n<<: *b\n---\n",
             "---\nargument-hint: &a [foo] [bar]\n---\n",
             "---\nargument-hint: *alias\n---\n",

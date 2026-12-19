@@ -125,8 +125,6 @@ fn the_folder_is_read_once_typing_pauses(cx: &mut TestAppContext) {
     );
 }
 
-/// Add harness is never disabled: pressed with no name and a folder outside the home folder,
-/// it names both problems under their fields and writes nothing.
 #[gpui::test]
 fn add_harness_names_each_problem_under_its_field(cx: &mut TestAppContext) {
     let home = home();

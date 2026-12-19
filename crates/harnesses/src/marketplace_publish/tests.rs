@@ -247,7 +247,6 @@ fn publishing_into_a_bundle_writes_the_skill_and_raises_every_version() -> TestR
         "only the version changes"
     );
 
-    // A second Skill changes only its own folder and the versions.
     let before = tree(&root)?;
     let _published = publish(&root, "notes", &skill("notes"))?;
     let after = tree(&root)?;
@@ -264,7 +263,8 @@ fn publishing_into_a_bundle_writes_the_skill_and_raises_every_version() -> TestR
             ".cursor-plugin/plugin.json",
             "package.json",
             "skills/notes/SKILL.md",
-        ]
+        ],
+        "a second Skill changes only its own folder and the versions"
     );
     assert_eq!(
         json_at(&root.join(".claude-plugin/plugin.json"))?["version"],
@@ -294,7 +294,6 @@ fn publishing_the_same_skill_again_writes_nothing() -> TestResult {
         OnChangedThere::Refuse,
     )?;
     assert!(again.is_empty(), "{again:?}");
-    // The same bytes count as published even with no record of it.
     let unrecorded = plan_publish(
         &root,
         &layout_of(&root)?,
@@ -303,7 +302,10 @@ fn publishing_the_same_skill_again_writes_nothing() -> TestResult {
         None,
         OnChangedThere::Refuse,
     )?;
-    assert!(unrecorded.is_empty());
+    assert!(
+        unrecorded.is_empty(),
+        "the same bytes count as published even with no record of it"
+    );
     Ok(())
 }
 
@@ -636,7 +638,6 @@ fn each_layout_is_detected() -> TestResult {
         );
     }
 
-    // Catalogs that disagree.
     let (_parent, root) = clone()?;
     write(
         &root.join(".claude-plugin/marketplace.json"),
@@ -646,14 +647,16 @@ fn each_layout_is_detected() -> TestResult {
         &root.join(".cursor-plugin/marketplace.json"),
         r#"{"name": "k", "plugins": [{"name": "other", "source": "./"}]}"#,
     )?;
-    assert!(matches!(layout_of(&root)?, Layout::Unsupported(_)));
+    assert!(
+        matches!(layout_of(&root)?, Layout::Unsupported(_)),
+        "catalogs that disagree"
+    );
 
-    // Over 1 MiB.
     let (_parent, root) = clone()?;
-    let mut big = String::from(r#"{"name": "k", "plugins": [], "pad": ""#);
-    big.push_str(&"x".repeat(1024 * 1024));
-    big.push_str("\"}");
-    write(&root.join(".claude-plugin/marketplace.json"), &big)?;
+    let mut over_one_mib = String::from(r#"{"name": "k", "plugins": [], "pad": ""#);
+    over_one_mib.push_str(&"x".repeat(1024 * 1024));
+    over_one_mib.push_str("\"}");
+    write(&root.join(".claude-plugin/marketplace.json"), &over_one_mib)?;
     assert!(matches!(layout_of(&root)?, Layout::Unsupported(_)));
     Ok(())
 }
@@ -718,7 +721,6 @@ fn a_plugin_per_folder_marketplace_gets_a_plugin_folder_and_catalog_entries() ->
         json!({"source": "local", "path": "./plugins/pr-review"})
     );
 
-    // An update raises the plugin's versions and lists it once.
     let mut updated = skill("pr-review");
     updated[0].content.extend_from_slice(b"\nMore.\n");
     let plan = plan_publish(
@@ -732,11 +734,13 @@ fn a_plugin_per_folder_marketplace_gets_a_plugin_folder_and_catalog_entries() ->
     apply(&plan)?;
     assert_eq!(
         json_at(&root.join("plugins/pr-review/.claude-plugin/plugin.json"))?["version"],
-        "1.0.1"
+        "1.0.1",
+        "an update raises the plugin's versions"
     );
     assert_eq!(
         json_at(&claude)?["plugins"].as_array().map(Vec::len),
-        Some(2)
+        Some(2),
+        "an update lists the plugin once"
     );
     Ok(())
 }

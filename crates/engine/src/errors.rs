@@ -290,8 +290,6 @@ mod tests {
     #[error("adapter failed")]
     struct AdapterError(#[source] TargetApplicationError);
 
-    /// A Target's failure keeps its meaning through the adapter's wrapping, and the adapter says
-    /// what class its own failures are.
     #[test]
     fn coordinator_failures_are_classified_by_type_not_by_message() {
         let backend = |source| CoordinatorError::Backend {

@@ -1,24 +1,7 @@
-//! The one dialog adding opens when it has something to decide, for one source or a batch of
-//! plugins (a team's plugins, Setup's chosen plugins).
+//! The one dialog adding opens when it has something to decide, for one source or a batch.
 //!
-//! One source: under the title, a line says where it comes from and how much it adds. "Tool
-//! access" names the tools its members want to run without asking (the first few, Show all for
-//! the rest) with one checkbox, off by default, to let them. "You already have skills with these
-//! names" asks Keep yours (the default) or Replace for each taken name; a name that cannot be
-//! replaced says it keeps yours and why.
-//!
-//! A batch: a line counts the plugins and how many have something to decide. A name more than
-//! one plugin brings is asked once ("From a" or "From b", or Keep yours). Then a section per
-//! plugin that asks something, under the plugin's name as a heading, with the same questions
-//! and, when it asks about several names, Keep all mine and Replace all. The plugins that ask
-//! nothing are one collapsed line.
-//!
-//! Cancel installs nothing; Add installs with the answers. Return adds and Escape cancels, as in
-//! the app's other dialogs. The questions scroll; Cancel and Add stay below them.
-//!
-//! A batch the person just chose (a team's plugins) opens this dialog before its plugins are
-//! read ([`ReviewSheet`]): it says "Reading 7 of 19 plugins…" with Add busy and Cancel live,
-//! then shows the questions in place.
+//! Cancel installs nothing; Add installs with the answers. A batch the person just chose opens
+//! this dialog before its plugins are read ([`ReviewSheet`]), then shows the questions in place.
 
 use super::install_questions_presenters::{
     ADD, BatchAnswers, BatchQuestions, BatchSection, KEEP_ALL_MINE, REPLACE, REPLACE_ALL,
@@ -802,9 +785,6 @@ mod tests {
         })
     }
 
-    /// A name that can be replaced offers Keep yours and Replace; one that cannot only says it
-    /// keeps yours. Show all opens the whole list of tools, says it is open, and closes it
-    /// again.
     #[gpui::test]
     fn keep_yours_only_offers_no_replace_and_show_all_lists_every_tool(
         cx: &mut gpui::TestAppContext,

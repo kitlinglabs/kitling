@@ -1,6 +1,5 @@
-//! Interactive Unix-socket session daemon & client so coding agents can drive a live sandboxed
-//! Kitling session step by step (`start`, `snapshot`, `click`, `hover`, `type`, `key`, `scroll`,
-//! `resize`, `theme`, `route`, `fault`, `clear-faults`, `clock`, `screenshot [--grid]`, `stop`).
+//! Interactive Unix-socket session daemon and client, so coding agents can drive a live sandboxed
+//! Kitling session step by step.
 
 use crate::app::{KitlingAction, KitlingBombadil, LaunchArgs, capture_contact_sheet, dimensions};
 use crate::sandbox;
@@ -25,11 +24,9 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// How long a client waits for the daemon's reply: a `--grid` screenshot renders and captures
-/// four frames, the slowest command.
+/// A `--grid` screenshot, the slowest command, renders and captures four frames.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How long the daemon waits for a connected client to send its command before dropping it.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Subcommand)]
@@ -466,8 +463,7 @@ fn start_session(args: &StartArgs) -> Result<()> {
 }
 
 fn run_daemon(args: &DaemonArgs) -> Result<()> {
-    // Before anything else: the sandbox this daemon removes when it stops must be one
-    // `session start` made.
+    // First: the sandbox this daemon removes when it stops must be one `session start` made.
     let sandbox =
         sandbox::admit().context("refusing to run a session outside a bombadil sandbox")?;
     let root = sandbox.root.clone();
@@ -509,8 +505,8 @@ fn run_daemon(args: &DaemonArgs) -> Result<()> {
     unlinked.and(removed)
 }
 
-/// Answers commands on `listener` until one asks to stop, or one loses the session's window
-/// (then with why); returns that connection, still waiting for its reply.
+/// Returns the connection that asked to stop, or lost the session's window, still waiting for its
+/// reply.
 fn serve_commands(
     listener: &UnixListener,
     session: &mut Session<KitlingBombadil>,

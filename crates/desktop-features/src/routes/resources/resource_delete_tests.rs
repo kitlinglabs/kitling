@@ -348,8 +348,6 @@ fn two_windows_removing_a_source_at_once_each_open_a_ready_sheet(cx: &mut gpui::
     }
 }
 
-/// Remove › Delete N everywhere pressed twice before the Library answers opens one sheet with
-/// every plan read, and no notice: the second press doesn't make the first one fail.
 #[gpui::test]
 fn pressing_remove_twice_at_once_opens_one_ready_sheet(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -712,8 +710,6 @@ fn a_delete_answered_while_detached_settles_on_the_next_page(cx: &mut gpui::Test
     assert_eq!(visible_rows(&view, cx), 0);
 }
 
-/// The delete itself answers after the re-open: it is pending no longer, and its row is gone
-/// because the Resource is.
 #[gpui::test]
 fn a_delete_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -841,8 +837,6 @@ fn review_row_drawn(cx: &mut gpui::VisualTestContext) -> bool {
         .any(|label| label.starts_with("Review, Skill"))
 }
 
-/// The frame after the click no longer draws the row, before the write has run; once the
-/// Resource is gone the row stays gone, never coming back for a frame.
 #[gpui::test]
 fn the_list_hides_a_deleted_row_before_the_write_commits(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -1146,9 +1140,6 @@ fn a_switch_ends_a_running_copy_removal_at_once(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A Resource a harness still loads from its own plugin: the sheet offers to uninstall that
-/// plugin too, unticked. Ticked, Delete also runs the harness's own uninstall, and its notice
-/// joins the delete's.
 #[gpui::test]
 fn a_ticked_plugin_uninstall_runs_with_the_delete(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);

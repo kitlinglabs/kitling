@@ -192,15 +192,14 @@ fn a_load_passes_a_should_load_case_and_the_sandbox_is_always_on() -> TestResult
                 || argument.contains("dangerously")),
         "{arguments:?}"
     );
-    // The prompt is the last argument, after `--`.
     assert_eq!(
         &arguments[arguments.len() - 2..],
         ["--", "Write a haiku about rain."]
     );
-    // No scratch folder outlives its trial.
     assert_eq!(
         fs::read_dir(fixture.folder.path().join("scratch"))?.count(),
-        0
+        0,
+        "no scratch folder outlives its trial"
     );
     Ok(())
 }
@@ -522,8 +521,11 @@ fn a_run_counts_every_case_and_records_counts_only() -> TestResult {
             }
         },
     );
-    // Both cases are trigger cases, so the no-skill arm runs none of them.
-    assert_eq!((report.trials.len(), started), (4, 4));
+    assert_eq!(
+        (report.trials.len(), started),
+        (4, 4),
+        "both cases are trigger cases, so the no-skill arm runs none of them"
+    );
     let results = report.results(suite.digest(), "2026-11-22T00:00:00Z", "0.1.0");
     assert_eq!(results.len(), 1, "only the Revision arm makes a record");
     let record = &results[0];
@@ -716,8 +718,7 @@ fn a_standard_run_adds_a_third_trial_only_where_two_disagree() -> TestResult {
     Ok(())
 }
 
-/// A model the harness doesn't know fails every trial alike: the run stops at the first, and
-/// says which harness refused which model.
+/// The run says which harness refused which model.
 #[test]
 fn a_model_the_harness_does_not_know_stops_the_run() -> TestResult {
     let fixture = skill()?;
@@ -881,7 +882,7 @@ fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again() -> TestResult
 }
 
 /// Signed out mid-run pauses too; a run whose waits don't pause keeps the trial as "not
-/// logged in", as before.
+/// logged in".
 #[test]
 fn a_sign_out_pauses_the_run_until_it_is_signed_in() -> TestResult {
     let fixture = skill()?;
@@ -1519,8 +1520,6 @@ fn panic_message<T>(caught: std::thread::Result<T>) -> Option<String> {
         .or_else(|| payload.downcast_ref::<String>().cloned())
 }
 
-/// A judge that can't answer (here, its command is gone) leaves the criterion ungraded rather
-/// than passing or failing the trial.
 #[test]
 fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> TestResult {
     let fixture = skill_with(&[
@@ -1572,8 +1571,6 @@ fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> TestResult {
     Ok(())
 }
 
-/// Judge last: a trial another grader already failed is never judged; one whose other graders
-/// all passed is, once per judge grader.
 #[test]
 fn the_judge_runs_only_when_every_other_grader_passed() -> TestResult {
     let fixture = skill_with(&[
@@ -1780,28 +1777,36 @@ fn an_mcp_trial_counts_the_servers_calls_and_errors_and_names_only_that_server()
         (Some(10), Some(5))
     );
 
-    // The config names exactly the one server, with its sandbox HOME, never the user's.
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(folder.path().join("mcp-config-copy.json"))?)?;
-    assert_eq!(config, server.config());
+    assert_eq!(
+        config,
+        server.config(),
+        "the config names exactly the one server"
+    );
     assert!(
         !config.to_string().contains("/nonexistent-home"),
-        "{config}"
+        "the server gets its sandbox HOME, never the user's: {config}"
     );
 
     let arguments = arguments(folder.path());
     let position = |flag: &str| arguments.iter().position(|argument| argument == flag);
     assert!(position("--strict-mcp-config").is_some(), "{arguments:?}");
-    // Only the server under eval is allowed, never every tool.
     let allowed = position("--allowedTools").ok_or("--allowedTools is passed")?;
-    assert_eq!(arguments[allowed + 1], "mcp__kitling");
+    assert_eq!(
+        arguments[allowed + 1],
+        "mcp__kitling",
+        "only the server under eval is allowed, never every tool"
+    );
     let config_flag = position("--mcp-config").ok_or("--mcp-config is passed")?;
     assert!(
         config_flag < position("--").ok_or("the prompt follows --")?,
         "{arguments:?}"
     );
-    // The config lived in the trial folder, which is gone.
-    assert!(!Path::new(&arguments[config_flag + 1]).exists());
+    assert!(
+        !Path::new(&arguments[config_flag + 1]).exists(),
+        "the config lived in the trial folder, which is gone"
+    );
     assert_eq!(fs::read_dir(&scratch)?.count(), 0);
     Ok(())
 }

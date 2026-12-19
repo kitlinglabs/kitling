@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// Why a removal recovery cannot be resolved as complete before its artifacts are inspected.
 const REMOVAL_NOT_PROVEN: &str =
     "removal completion is not proven; inspect native artifacts and metadata before resolving it";
 
@@ -119,9 +118,6 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     Ok(())
 }
 
-/// A harness copy that differs from the Library only by an invocation key (here Cursor's
-/// `disable-model-invocation: true`) is the copy adoption already treats as Kitling's to update,
-/// so deleting the Resource everywhere removes it too instead of waiting on it as a change.
 #[test]
 fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -175,10 +171,6 @@ fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dy
     Ok(())
 }
 
-/// A copy that changed in a harness holds content the Library can't give back, so a plain
-/// deletion plan waits on it. Once the person confirms deleting it anyway, the matching copies
-/// are removed as usual and the changed copy goes to the Trash with its bytes intact, so a wrong
-/// click can still be undone. An unconfirmed plan never touches it.
 #[test]
 fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -203,7 +195,6 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
             .candidates
             .into_boxed_slice(),
     })?;
-    // OpenCode's copy changes after adoption, as an older install or an edit would leave it.
     fs::write(opencode.join("SKILL.md"), changed_text)?;
     let snapshot = load_test_snapshot(library.path())?;
     let [resource] = snapshot.resources.as_slice() else {
@@ -317,8 +308,8 @@ fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dy
     Ok(())
 }
 
-/// The plan for the Cursor fixture's Resource once its delivered copy holds `edited` instead of
-/// what Kitling wrote, confirmed for the Trash; and that copy's folder.
+/// The plan, confirmed for the Trash, once the delivered Cursor copy holds `edited`; and the
+/// copy's folder.
 fn confirmed_edited_delivery(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource: &domain::resource::Resource,
@@ -350,9 +341,6 @@ fn confirmed_edited_delivery(
     Ok((plan, delivered))
 }
 
-/// A copy Kitling delivered and the person then edited is theirs too: confirmed, it goes to the
-/// Trash with their edit (a fixture home's own `.Trash`, never the person's), and the Resource
-/// and its receipt are deleted.
 #[test]
 fn a_confirmed_edited_delivery_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
     let (library, home, resource, _, coordinator) = setup_installed_cursor_resource()?;
@@ -669,7 +657,6 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     Ok(())
 }
 
-/// Recovery tells each checkpoint of a removal apart and never takes one for complete unproven.
 macro_rules! removal_recoveries {
     ($($name:ident: $availability:literal, $point:ident;)+) => {$(
         #[test]
@@ -735,13 +722,12 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
         SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
     let inspection = reopened.inspect_operation(&operation)?;
     let untouched = matches!(point, FailurePoint::TargetWritten);
-    // The metadata publication committed before the failure: the removal is done.
-    let committed = matches!(point, FailurePoint::ReceiptRecorded);
+    let publication_committed_before_the_failure = matches!(point, FailurePoint::ReceiptRecorded);
     assert_eq!(
         inspection.recommendation,
         if untouched {
             RecoveryRecommendation::Failed
-        } else if committed {
+        } else if publication_committed_before_the_failure {
             RecoveryRecommendation::Complete
         } else {
             RecoveryRecommendation::Review
@@ -749,8 +735,7 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
         "{availability}, {point:?}: {inspection:?}"
     );
     assert_ne!(inspection.target, RecoveryTargetObservation::NotApplicable);
-    if committed {
-        // A durable removal is never recorded as failed.
+    if publication_committed_before_the_failure {
         assert_refused(
             &reopened.resolve_recovery(
                 &operation.operation_id,
@@ -833,8 +818,6 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
     assert_refused(&reopened.inspect_operation(&mismatched), |error| {
         recovery_invalid(error, "operation kind disagrees with its evidence")
     });
-    // An inspection that cannot run (here a busy Library) never lets Failed through; the
-    // refusal is retryable once the Library is free.
     let busy = storage::authoring::LibraryWriteSession::acquire(library.path())?;
     assert_refused(
         &reopened.resolve_recovery(
@@ -1217,7 +1200,6 @@ fn delete_resource_removes_an_adopted_shared_skill_with_codex_openai_yaml()
     );
     assert!(plan.is_executable());
 
-    // The person's own setting in a harness-only file keeps that copy theirs.
     let edited = cursor_skill.join("agents/openai.yaml");
     fs::create_dir_all(cursor_skill.join("agents"))?;
     fs::write(
@@ -1378,8 +1360,6 @@ fn a_plan_names_a_changed_copy_and_no_project_for_a_user_copy() -> Result<(), Bo
     Ok(())
 }
 
-/// A deletion plan asked for with a precondition taken before the Resource changed (a Usage row
-/// read earlier) is stale, the kind the caller refreshes for, never a storage failure.
 #[test]
 fn a_deletion_plan_for_a_changed_resource_is_stale() -> Result<(), Box<dyn Error>> {
     let (_library, _home, resource, _target, coordinator) = setup_installed_cursor_resource()?;

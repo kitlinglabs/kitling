@@ -1,8 +1,5 @@
-//! Durable timestamps: RFC 3339 text in domain types, `INTEGER` milliseconds in `SQLite`.
-//!
-//! Every `*_ms` column stores milliseconds since the Unix epoch, so the database compares and
-//! orders instants numerically. Domain types and portable packages keep RFC 3339 strings;
-//! conversion happens only here, at the storage boundary.
+//! Durable timestamps: RFC 3339 text in domain types, `INTEGER` milliseconds in `SQLite`, so the
+//! database compares instants numerically.
 
 use crate::LibraryError;
 use chrono::{DateTime, Utc};

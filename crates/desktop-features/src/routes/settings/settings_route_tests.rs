@@ -162,8 +162,6 @@ fn agent_eval_settings_are_persisted_by_the_background_writer(cx: &mut TestAppCo
     });
 }
 
-/// The writer notifies for every preference it holds; a Settings route re-renders its views
-/// only when a value or failure it shows changed.
 #[gpui::test]
 fn an_unchanged_preference_does_not_notify_the_route(cx: &mut TestAppContext) {
     let account = cx.update(AccountRuntime::shared);
@@ -206,7 +204,6 @@ fn open_sources<'a>(
     cx
 }
 
-/// A busy Library is asked again quietly: the page goes on loading, then shows what it read.
 #[gpui::test]
 fn busy_sources_are_read_again_quietly(cx: &mut TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -218,7 +215,6 @@ fn busy_sources_are_read_again_quietly(cx: &mut TestAppContext) {
     assert!(drawn("sources-empty-text", cx), "the page shows");
 }
 
-/// Sources still busy after every quiet retry are a failure, and Try again starts over.
 #[gpui::test]
 fn sources_busy_past_every_retry_offer_try_again(cx: &mut TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -238,9 +234,6 @@ fn sources_busy_past_every_retry_offer_try_again(cx: &mut TestAppContext) {
     );
 }
 
-/// Sources that change while their read is in flight (for example from a startup maintenance
-/// observation or mutation) are read again once that read returns, instead of leaving Settings
-/// → Sources on its loading skeletons.
 #[gpui::test]
 fn sources_invalidated_while_loading_still_finish_loading(cx: &mut TestAppContext) {
     use desktop_app::library_queries::LibraryQueryKey;
@@ -294,8 +287,6 @@ fn sources_invalidated_while_loading_still_finish_loading(cx: &mut TestAppContex
     );
 }
 
-/// Settings › General › Open files in offers Automatic and the editors on this Mac, and the choice
-/// decides where every file opens; without a code editor there is nothing to choose.
 #[gpui::test]
 fn open_files_in_offers_the_installed_editors(cx: &mut TestAppContext) {
     use crate::test_harness::{RecordedEditors, redraw};

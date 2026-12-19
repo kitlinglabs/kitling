@@ -307,10 +307,8 @@ mod tests {
         assert!(line.cancel && !line.busy);
     }
 
-    /// Setup: every empty result offers Choose organizations; found plugins show under the
-    /// heading instead of this row.
     #[test]
-    fn setup_says_what_it_found() {
+    fn setup_offers_organizations_until_found_plugins_replace_the_row() {
         let none =
             github_line(&connected(&[]), Place::Setup, 0).unwrap_or_else(|| panic!("a line"));
         assert_eq!(none.title, "GitHub (@adamf)");
@@ -322,7 +320,11 @@ mod tests {
         let empty = github_line(&connected(&["acme", "globex"]), Place::Setup, 0)
             .unwrap_or_else(|| panic!("a line"));
         assert_eq!(empty.status, "No plugins found in acme or globex.");
-        assert_eq!(github_line(&connected(&["acme"]), Place::Setup, 2), None);
+        assert_eq!(
+            github_line(&connected(&["acme"]), Place::Setup, 2),
+            None,
+            "found plugins show under the heading instead of this row"
+        );
     }
 
     #[test]

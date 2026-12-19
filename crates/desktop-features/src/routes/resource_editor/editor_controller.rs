@@ -1,7 +1,6 @@
-//! The Resource editor controller: owns the editor state and its create flow, and runs the sheet,
-//! create dialog, import, save, and Instructions page workflows (in `controller.rs` and
-//! `save.rs`). It follows the Resources route for the detail a proposal review or an instruction
-//! file waits on. Routing and navigation history stay with the shell, which subscribes to
+//! The Resource editor controller: owns the editor state and runs its workflows.
+//!
+//! Routing and navigation history stay with the shell, which subscribes to
 //! [`ResourceEditorEvent`] for what a save, an import, or a discard leads to.
 
 use crate::routes::instructions::instructions_route::InstructionsRoute;
@@ -125,11 +124,8 @@ impl ResourceEditorController {
                 VersionHistoryEvent::AllowPermissions | VersionHistoryEvent::OpenInEvals => {}
             },
         ));
-        // The sheet's title and the Instructions page header show Version history once earlier
-        // versions load; neither observes the history, so the window redraws.
+        // Neither the sheet's title nor the Instructions page header observes the history.
         subscriptions.push(cx.observe(&instruction_history, |_, _, cx| cx.refresh_windows()));
-        // An instruction file waits on a change still writing to it, such as its own save: it
-        // opens once the Library settles that change.
         subscriptions.push(
             cx.observe_in(&library_route, window, |this, _, window, cx| {
                 this.finish_harness_instruction_open(window, cx);

@@ -14,8 +14,7 @@ use engine::insights::activity::{ActivityWindow, ResourceInsightSummary};
 use engine::queries::ResourcePageRequest;
 use engine::read_models::{ResourceDetail, ResourceListEntry, ResourcePage};
 
-/// A Skill list row named, and identified, by `id`: one file and defaults elsewhere. Override
-/// fields with struct update.
+/// Override fields with struct update.
 #[must_use]
 pub fn test_list_entry(id: &str) -> ResourceListEntry {
     ResourceListEntry {
@@ -39,7 +38,6 @@ pub fn test_list_entry(id: &str) -> ResourceListEntry {
     }
 }
 
-/// The page answering `request` in Library 1 at the default generation, holding `entries`.
 /// Its `total_count` stays the empty page's; set it with struct update.
 #[must_use]
 pub fn test_resource_page(
@@ -52,8 +50,6 @@ pub fn test_resource_page(
     }
 }
 
-/// An available user-scope Target `id` for `harness`, labelled "User" and rooted at
-/// `/installed`.
 #[must_use]
 pub fn test_target(id: &str, harness: HarnessId) -> HarnessTarget {
     HarnessTarget {
@@ -68,8 +64,6 @@ pub fn test_target(id: &str, harness: HarnessId) -> HarnessTarget {
     }
 }
 
-/// Installation `id` of `resource-1` through Target `target-{id}` (user scope, labelled "User"):
-/// a copy at `root` whose entrypoint is `root/SKILL.md`.
 #[must_use]
 pub fn test_receipt(
     id: &str,

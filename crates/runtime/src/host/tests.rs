@@ -20,7 +20,14 @@ struct Fixture {
 }
 
 fn fixture(policy: AgentWritePolicy) -> TestResult<Fixture> {
-    let (library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
+    configured_fixture(policy, HarnessConfiguration::default())
+}
+
+fn configured_fixture(
+    policy: AgentWritePolicy,
+    configuration: HarnessConfiguration,
+) -> TestResult<Fixture> {
+    let (library, runtime) = test_library(configuration, &[])?;
     let host = Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(move || policy);
     Ok(Fixture {
         root: library.folder,
@@ -537,9 +544,7 @@ fn agent_changes_are_reported_with_the_version_before_them() -> TestResult {
     Ok(())
 }
 
-/// The change reported is the one the agent's commit made, with the version it replaced, even
-/// when the skill changed again before the report: Undo then never targets someone else's
-/// version.
+/// Undo must never target a version someone else made since.
 #[test]
 fn an_agent_change_is_reported_from_its_own_commit() -> TestResult {
     use std::sync::Mutex;
@@ -707,7 +712,6 @@ fn an_agent_created_skill_says_model_invocation_waits_for_the_user() -> TestResu
     Ok(())
 }
 
-/// CLI and MCP reads never wait behind the writer gate, which a long scan or write holds.
 #[test]
 fn reads_do_not_wait_for_the_writer_gate() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -744,8 +748,6 @@ fn reads_do_not_wait_for_the_writer_gate() -> TestResult {
     Ok(())
 }
 
-/// The directory serves one host per Library identity: re-registering a moved Library replaces
-/// its host instead of leaving the old root served, and removal is by identity.
 #[test]
 fn the_host_directory_is_keyed_by_library_identity() -> TestResult {
     use crate::host::HostDirectory;
@@ -981,7 +983,10 @@ fn mode(path: &std::path::Path) -> TestResult<u32> {
 #[test]
 fn a_script_is_delivered_executable_and_approving_permissions_redelivers_the_fields() -> TestResult
 {
-    let fixture = fixture(AgentWritePolicy::On)?;
+    let fixture = configured_fixture(
+        AgentWritePolicy::On,
+        HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]),
+    )?;
     std::fs::create_dir_all(fixture.root.path().join("home/.cursor"))?;
     crate::test_support::install_test_harness_stub(&fixture.root.path().join("home"), ".cursor")?;
     let (path, preview) = previewed_folder(&fixture)?;
@@ -1014,7 +1019,6 @@ fn a_script_is_delivered_executable_and_approving_permissions_redelivers_the_fie
     Ok(())
 }
 
-/// Agents never see or decline a command-line trust request, even when agent writes are on.
 #[cfg(unix)]
 #[test]
 fn agents_cannot_see_a_trust_request() -> TestResult {
@@ -1117,9 +1121,6 @@ fn source_requests_follow_the_access_table() -> TestResult {
     Ok(())
 }
 
-/// Source reads by agents and the command line are rate-limited by caller class: a new actor
-/// name gets no fresh budget, a status of an unknown source costs nothing, and the app is never
-/// limited.
 #[test]
 fn source_requests_are_rate_limited_by_caller_class() -> TestResult {
     use crate::upstream_access::MAX_CHECKS_PER_SESSION;
@@ -1296,8 +1297,6 @@ fn a_cli_create_writes_no_copy_where_an_enabled_plugin_provides_it() -> TestResu
     Ok(())
 }
 
-/// An inline host reads no plugin record for a request that cannot deliver; a write
-/// observes the plugins first, so its delivery decision never waits on them.
 #[test]
 fn an_inline_host_observes_plugins_only_before_a_write() -> TestResult {
     let (_library, runtime) = test_library(claude_code_only(), &[".claude"])?;
@@ -1403,9 +1402,6 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     Ok(())
 }
 
-/// An agent restores an earlier version over the protocol: a stale etag, the current version,
-/// and an agent without write access are each refused with their own code, and a restore
-/// reaches the harness like any other change.
 #[test]
 fn an_agent_restores_an_earlier_version_and_it_is_delivered() -> TestResult {
     let (
@@ -1489,8 +1485,6 @@ fn an_agent_restores_an_earlier_version_and_it_is_delivered() -> TestResult {
     Ok(())
 }
 
-/// A file the user made at the Target is never replaced by a delivery: the user replaces or
-/// keeps it in the app, as for automatic delivery.
 #[test]
 fn a_delivery_never_replaces_a_file_kitling_did_not_write() -> TestResult {
     use domain::harness::HarnessId;
@@ -1542,8 +1536,6 @@ fn a_delivery_never_replaces_a_file_kitling_did_not_write() -> TestResult {
     Ok(())
 }
 
-/// The user's own instruction file is never replaced by an Instruction's delivery: like any
-/// file Kitling did not write, the user replaces or keeps it in the app.
 #[test]
 fn a_delivery_never_replaces_the_users_own_instruction_file() -> TestResult {
     use domain::harness::HarnessId;
@@ -1606,8 +1598,6 @@ fn a_delivery_never_replaces_the_users_own_instruction_file() -> TestResult {
     Ok(())
 }
 
-/// A delivery carrying a preview's fingerprint writes only while the target is as previewed,
-/// and answers with what it changed as well as its outcome.
 #[test]
 fn a_delivery_writes_only_the_target_its_preview_saw() -> TestResult {
     use domain::harness::HarnessId;
@@ -1909,7 +1899,6 @@ fn publishing_after_the_head_moved_is_a_conflict() -> TestResult {
     Ok(())
 }
 
-/// The history op lists published versions, and attempts too (marked) only when asked.
 #[test]
 fn resource_history_lists_attempts_only_when_asked() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -1960,9 +1949,6 @@ fn resource_history_lists_attempts_only_when_asked() -> TestResult {
     Ok(())
 }
 
-/// Spending and reading transcripts, for every setting and caller: only agents are held to the
-/// eval settings, a transcript needs both, the write policy never stands in for either, and
-/// each refusal names the setting to turn on.
 #[test]
 fn spending_and_transcripts_follow_their_own_settings() -> TestResult {
     use super::{AgentPolicy, EVALS_OFF, TRANSCRIPTS_OFF, admit};
@@ -2005,10 +1991,10 @@ fn spending_and_transcripts_follow_their_own_settings() -> TestResult {
                         );
                     }
                 }
-                // Trust is unchanged by the eval settings.
                 assert_eq!(
                     admit(Access::Trust, &agent, policy).map_err(|error| error.code),
-                    Err(ErrorCode::ApprovalRequired)
+                    Err(ErrorCode::ApprovalRequired),
+                    "trust is unchanged by the eval settings"
                 );
             }
         }

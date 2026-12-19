@@ -36,36 +36,17 @@
 //!
 //! ## Durability
 //!
-//! A lone deletion records its intent before it touches a copy, makes each copy's quarantine
-//! rename durable (its folder flushed) before it unlinks anything, and publishes only after
-//! every copy is gone. A run keeps that order for every Resource, as Turn off's runs do
-//! (`turn_off.rs`): every rename of a folder happens before that folder's one flush, and nothing
-//! is unlinked, deleted or published until every folder of the run is flushed and every copy
-//! checked again; so for each Resource it is intent journaled → renames durable → unlinks →
-//! publication. SQLite's commits are as they were (WAL, `synchronous = NORMAL`).
+//! For each Resource, as for a lone deletion: intent journaled → renames durable → unlinks →
+//! publication. Every rename of a folder happens before that folder's one flush, and nothing is
+//! unlinked, deleted or published until every folder of the run is flushed and every copy
+//! checked again.
 //!
-//! What recovery reads after a crash, for each Resource (each its own operation, inspected as a
-//! lone deletion is):
-//!
-//! - Before the flush, or between the flush and the second checks: the Resource is listed, its
-//!   operation `TargetWritten`, and each copy whole under its own or its quarantine name (a
-//!   rename not yet flushed may or may not have reached the disk). Inspection asks for review,
-//!   as for a lone deletion interrupted after its rename. A Resource after the crash point has
-//!   no operation and was never touched.
-//! - During the put-back: a skipped Resource's copies are renamed back but maybe not durably,
-//!   so each is whole under one name or the other, and its operation is still `TargetWritten`
-//!   (review), never `Failed`: `TargetWritten → Failed` is written only once the renames back
-//!   are flushed. That is what makes it safe: the flushed rename back proves its copies whole
-//!   under their own names, and its linked aliases were never touched (they leave only in
-//!   step 5), so the Resource is exactly as it was and "nothing was done" is true.
-//! - After the deletes, before the publication: the copies are gone and the Resources still
-//!   listed, each `TargetWritten`; inspection asks for review, as for a lone deletion
-//!   interrupted before its publication.
-//! - After the publication: each Resource is gone and no other operation deletes it, which
-//!   proves its deletion (Complete).
-//!
-//! A put-back that can't be proven (a rename back or its flush failed) leaves that Resource
-//! `RecoveryRequired`, as a lone deletion's failed restore does.
+//! After a crash, recovery inspects each Resource as a lone deletion. Up to the publication,
+//! every touched Resource is listed with its operation `TargetWritten` (review); one after the
+//! crash point has no operation. `TargetWritten → Failed` is written only once a put-back's
+//! renames are flushed: that proves its copies whole under their own names, and its linked
+//! aliases leave only in step 5. A put-back that can't be proven leaves the Resource
+//! `RecoveryRequired`.
 
 #[cfg(test)]
 use super::FailurePoint;
@@ -102,8 +83,7 @@ use storage::{
 };
 
 /// How much a review state stops a deletion: Blocked over Modified over Clean over Missing. A
-/// review never finds a confirmed changed copy (the person confirms a plan afterwards); it ranks
-/// as the change it was.
+/// confirmed changed copy ranks as the change it was.
 const fn deletion_state_rank(state: DeletionArtifactState) -> u8 {
     match state {
         DeletionArtifactState::Blocked => 3,
@@ -212,14 +192,9 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Reviews Kitling's copies at plugin-provided Targets as a deletion plan would, and returns
-    /// the Targets whose copy [`ResourceDeletionPlan::receipt_removal`] can remove now (the same
-    /// rule, over the same plan, that the removal is checked against). Each such receipt's status
-    /// is set from what the review found, in both directions: a copy the user changed is
-    /// `Modified`, one that matches again is `InSync`. Reconciliation skips a provided Target, so
-    /// its stored status is never refreshed there: an edit must stay visible, and a stale
-    /// `Modified` must not hide a copy that can be removed. The plan is built only when a
-    /// provided Target still has Kitling's copy, and only for the app's detail view.
+    /// Returns the plugin-provided Targets whose copy [`ResourceDeletionPlan::receipt_removal`]
+    /// can remove now, and sets each receipt's status from the review in both directions.
+    /// Reconciliation skips a provided Target, so nothing else refreshes its stored status.
     pub(super) fn review_provided_copies(
         &self,
         resource: &domain::resource::Resource,
@@ -934,22 +909,24 @@ impl SqliteLibraryBackend {
                 (source, allowed_roots, view)
             })
             .collect::<Vec<_>>();
-        // Receipts grouped by physical artifact root, in first-seen order.
-        let mut grouped = Vec::<(String, Vec<domain::installation::InstallationReceipt>)>::new();
+        let mut receipts_by_artifact_root =
+            Vec::<(String, Vec<domain::installation::InstallationReceipt>)>::new();
         let mut group_index = HashMap::<String, usize>::new();
         for installation in installations {
             let artifact_root = physical_path_or_original(Path::new(&installation.artifact_root))
                 .to_string_lossy()
                 .into_owned();
             match group_index.entry(artifact_root) {
-                Entry::Occupied(entry) => grouped[*entry.get()].1.push(installation),
+                Entry::Occupied(entry) => {
+                    receipts_by_artifact_root[*entry.get()].1.push(installation);
+                }
                 Entry::Vacant(entry) => {
-                    grouped.push((entry.key().clone(), vec![installation]));
-                    entry.insert(grouped.len() - 1);
+                    receipts_by_artifact_root.push((entry.key().clone(), vec![installation]));
+                    entry.insert(receipts_by_artifact_root.len() - 1);
                 }
             }
         }
-        let mut actual_roots = grouped
+        let mut actual_roots = receipts_by_artifact_root
             .iter()
             .map(|(artifact_root, _)| artifact_root.clone())
             .collect::<HashSet<_>>();
@@ -978,7 +955,7 @@ impl SqliteLibraryBackend {
         )>::new();
         let mut changed_copy_links =
             Vec::<(HarnessTarget, domain::installation::InstallationReceipt)>::new();
-        for (artifact_root, receipts) in &grouped {
+        for (artifact_root, receipts) in &receipts_by_artifact_root {
             let artifact_id = sha256(artifact_root.as_bytes());
             let planned = plan
                 .artifacts
@@ -1215,9 +1192,7 @@ impl SqliteLibraryBackend {
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
         let mut session = LibraryWriteSession::acquire(&self.data_root)?;
         let prepared = self.prepare_resource_deletion_locked(plan)?;
-        // Persist the external-effect intent before touching the first native root. If a later
-        // adapter call fails (or the process crashes), the mutation is already past the safe
-        // terminal-failure checkpoint and recovery can inspect the bounded operation details.
+        // The intent is durable before the first native root changes, so recovery can inspect it.
         self.checkpoint_external_effect(operation)?;
         self.remove_prepared_natives(&prepared)?;
         self.record_deletion_metadata(
@@ -1230,18 +1205,9 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// [`engine::mutations::LibraryMutation::DeleteResources`]: the Resources of `plans`, under
-    /// one admission and one write session, each recorded as its own `delete-resource`
-    /// operation so recovery reads it as a lone deletion, in the order the module docs give
-    /// (every Resource checked and its copies moved aside; each folder flushed once; every copy
-    /// checked again; the copies of Resources that changed put back; then the rest deleted and
-    /// published together). A failure that belongs to one Resource (it changed since its plan,
-    /// or its plan is too old) skips it, left as it was with its operation `Failed`; a failure
-    /// of the whole run (I/O, storage, recovery) stops it, and nothing is deleted after it. A
-    /// Resource with a changed copy the person confirmed (it goes to the Trash) is deleted on
-    /// its own after the rest. With none deleted, the stop's error, or else the first skip's,
-    /// is the mutation's. `written` are the harness folders its plans name, read before it
-    /// applies.
+    /// Runs [`engine::mutations::LibraryMutation::DeleteResources`] as the module docs order it.
+    /// With none deleted, the stop's error, or else the first skip's, is the mutation's.
+    /// `written` are the harness folders its plans name, read before it applies.
     pub(super) fn delete_resources(
         &mut self,
         library: &engine::ids::LibraryId,
@@ -1539,9 +1505,8 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Step 4: puts every copy of `aside` back under its own name (each renamed back, then each
-    /// folder flushed once) and records each Resource's deletion `Failed` with its message. A
-    /// Resource whose copies can't all be proven back is left for recovery and stops the run.
+    /// Step 4. A Resource whose copies can't all be proven back is left for recovery and stops
+    /// the run.
     fn put_back(&self, aside: Vec<Aside<'_>>, run: &mut RunEnd<'_>) {
         if aside.is_empty() {
             return;
@@ -1601,8 +1566,6 @@ impl SqliteLibraryBackend {
         self.put_back(aside, run);
     }
 
-    /// Records that the deletion `step` removed nothing: its copies are back under their own
-    /// names, flushed.
     fn record_put_back(&self, step: &OperationContext, message: &str) {
         if let Err(error) = self.with_index_store(|store| {
             store
@@ -1749,9 +1712,8 @@ fn goes_to_trash(plan: &ResourceDeletionPlan) -> bool {
         .any(|artifact| artifact.state == DeletionArtifactState::ConfirmedChanged)
 }
 
-/// Whether `error` belongs to one Resource of a Delete run, which the run skips (it changed
-/// since its plan, a copy changed in a harness, or its plan is too old), rather than to the
-/// whole run, which stops it (I/O, storage, recovery).
+/// Whether `error` belongs to one Resource of a Delete run, which the run skips, rather than to
+/// the whole run, which stops it.
 fn deletion_skip(error: &SqliteLibraryBackendError) -> Option<DeletionSkip> {
     use SqliteLibraryBackendError as Error;
     match error {
@@ -1794,7 +1756,6 @@ fn regroup<T>(items: Vec<T>, counts: &[usize]) -> Vec<Vec<T>> {
         .collect()
 }
 
-/// Flushed quarantines as they were before the flush, to be put back.
 fn unflushed(flushed: Vec<FlushedQuarantine>) -> Vec<QuarantinedArtifact> {
     flushed.into_iter().map(QuarantinedArtifact::from).collect()
 }
@@ -1807,9 +1768,8 @@ struct RunMember<'a> {
 }
 
 impl RunMember<'_> {
-    /// Step 5 for this Resource: its linked aliases unlinked first (each must still lead to its
-    /// owner, whose content steps 1 and 3 checked), then each copy, `flushed`, checked once
-    /// more and deleted.
+    /// Step 5 for this Resource. Each linked alias must still lead to its owner, whose content
+    /// steps 1 and 3 checked.
     fn finish(&self, flushed: Vec<FlushedQuarantine>) -> Result<(), SqliteLibraryBackendError> {
         for (target, receipt) in self.prepared.linked_aliases() {
             harnesses::linked_delivery::remove_link_to_changed_copy(target, receipt)?;
@@ -1841,8 +1801,6 @@ struct RunEnd<'a> {
 }
 
 impl RunEnd<'_> {
-    /// The Resource at `index` failed with `error`: skipped when the failure is its own, the
-    /// run's stop otherwise.
     fn fail(&mut self, index: usize, resource_id: &ResourceId, error: SqliteLibraryBackendError) {
         match deletion_skip(&error) {
             Some(reason) => self

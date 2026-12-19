@@ -6,7 +6,6 @@
 //! [`ResourceCollectionEvent`]. The list is virtualized, so re-rendering it on every Library
 //! route notification draws only the visible rows.
 
-use crate::routes::library::harness_line::HarnessLine;
 use crate::routes::library::library_presenters::{
     ResourceListPresentation, resource_grid_row_count, resource_list_label,
 };
@@ -30,8 +29,8 @@ use crate::{
     routes::resources::resource_route::should_render_resource_inspector,
 };
 use desktop_app::library_status::LibraryDataErrorKind;
-use desktop_app::navigation::Route;
 use desktop_app::preferences::LibraryLayout;
+use desktop_app::setup_stage::SetupStageModel;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button, keyshortcut};
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
@@ -123,7 +122,6 @@ pub(crate) enum ResourceCollectionEvent {
     LoadMore,
     RetryResourcePage,
     Reload,
-    ManageHarnesses,
     Create(CreateIntent),
     SelectingStarted,
     DeleteSelected,
@@ -229,7 +227,8 @@ pub(crate) struct ResourceCollectionView {
     search_open: bool,
     unreadable_folders_open: bool,
     window_drag: WindowDrag,
-    harness_line: HarnessLine,
+    /// Where Setup is, for what an empty page says.
+    setup_stage: Entity<SetupStageModel>,
     tag_popover: Option<tag_popover::TagPopover>,
     _subscriptions: Vec<Subscription>,
 }
@@ -265,12 +264,11 @@ impl ResourceCollectionView {
         ];
         if let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() {
             let availability = supervisor.harness_availability().clone();
-            subscriptions.push(cx.observe(&availability, |this, _, cx| {
-                this.follow_harnesses(cx);
-                cx.notify();
-            }));
+            subscriptions.push(cx.observe(&availability, |_, _, cx| cx.notify()));
         }
-        let mut view = Self {
+        let setup_stage = SetupStageModel::get(cx);
+        subscriptions.push(cx.observe(&setup_stage, |_, _, cx| cx.notify()));
+        Self {
             library_route,
             library,
             selection,
@@ -282,31 +280,9 @@ impl ResourceCollectionView {
             search_open: false,
             unreadable_folders_open: false,
             window_drag: WindowDrag::default(),
-            harness_line: HarnessLine::Hidden,
+            setup_stage,
             tag_popover: None,
             _subscriptions: subscriptions,
-        };
-        view.follow_harnesses(cx);
-        view
-    }
-
-    fn follow_harnesses(&mut self, cx: &mut Context<Self>) {
-        let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
-            return;
-        };
-        if !supervisor
-            .harness_availability()
-            .read(cx)
-            .detection_landed()
-        {
-            return;
-        }
-        let active = supervisor.active_harnesses(cx);
-        let during_setup = self.shell_state.read(cx).route() == Route::Setup;
-        let line = self.harness_line.follow(&active, during_setup);
-        if line != self.harness_line {
-            self.harness_line = line;
-            cx.notify();
         }
     }
 
@@ -530,7 +506,6 @@ impl ResourceCollectionView {
                     })),
             )
             .when_some(page_header, ParentElement::child)
-            .children(self.render_harness_line(cx))
             .when(only_off && rows_shown, |this| {
                 this.child(Self::render_off_banner(cx))
             })
@@ -626,6 +601,7 @@ impl ResourceCollectionView {
                                 other_filters,
                                 harness,
                                 &no_results_criteria,
+                                self.setup_stage.read(cx).stage(),
                                 cx,
                             ))
                         },

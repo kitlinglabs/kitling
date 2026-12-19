@@ -1,5 +1,4 @@
-//! Resource editor form fields, status badges, and surface tabs: the `RenderOnce` pieces of
-//! the editor body that `render_resource_editor_body` composes.
+//! The `RenderOnce` pieces of the Resource editor body.
 
 use crate::features::resource_components::kind_label;
 use crate::features::resource_components::resource_kind_icon;
@@ -151,7 +150,6 @@ pub(super) fn render_editor_kind(
     .child(label)
 }
 
-/// A saved Resource's type, which cannot change.
 fn render_locked_type_field(kind: ResourceKind, cx: &App) -> gpui::AnyElement {
     div()
         .flex()
@@ -188,10 +186,8 @@ fn render_locked_type_field(kind: ResourceKind, cx: &App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// The create sheet's kind: the Library's four kinds as one radio group, then Prompt and
-/// Context as buttons beside it, which hand over to their own pages' new drafts. They sit
-/// outside the group so its arrow keys, which choose as they move, never leave the sheet. A
-/// quiet badge names the Project it adds to.
+/// Prompt and Context sit outside the kinds' radio group so its arrow keys, which choose as
+/// they move, never leave the sheet.
 fn render_create_kind_switcher(
     view: &Entity<ResourceEditorController>,
     selected_kind: ResourceKind,
@@ -419,7 +415,6 @@ impl RenderOnce for EditorFields {
         let controller = view.read(cx);
         let editor = controller.state.read(cx);
         if create_dialog {
-            // The command Claude Code will call it by, as the name is typed.
             let invocation = invocation_line(
                 controller.creation().plugin_name(),
                 editor.kind(),
@@ -428,7 +423,6 @@ impl RenderOnce for EditorFields {
             .map(SharedString::from);
             return render_create_fields(&view, controller, editor, invocation, cx);
         }
-        // Only a saved Resource opens here, and its kind cannot change.
         let mutation_busy = editor.authoring.is_saving();
         let group = grouped_form_section("resource-editor-metadata-group", cx)
             .child(
@@ -474,8 +468,6 @@ impl RenderOnce for EditorFields {
     }
 }
 
-/// The create sheet's fields, flat: kind, name, description, then tags and automatic loading
-/// behind one disclosure.
 fn render_create_fields(
     view: &Entity<ResourceEditorController>,
     controller: &ResourceEditorController,

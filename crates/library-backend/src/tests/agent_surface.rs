@@ -1,5 +1,4 @@
-//! Agent-facing surface: selector resolution, idempotent creates, actors, proposals, and audited
-//! Prompt and Context mutations.
+//! Agent-facing surface.
 
 use super::*;
 use domain::{
@@ -145,7 +144,7 @@ fn a_selector_matching_several_resources_is_ambiguous() -> Result<(), Box<dyn Er
             Actor::app(),
         )?)?;
     }
-    // Authoring keeps names unique, so collide two index rows directly to exercise the tier.
+    // Authoring keeps names unique, so only a direct row write collides two names.
     rusqlite::Connection::open(root.path().join("workspace.db"))?.execute(
         "UPDATE resources SET name = 'LINT' WHERE name = 'Other'",
         [],

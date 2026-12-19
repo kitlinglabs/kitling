@@ -99,7 +99,8 @@ impl EvalSetupView {
         } else if self.mode == SetupMode::Settings
             && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
         {
-            self.page = SetupPage::saved(&setup);
+            let turned_on = preference_writer::turned_on_harnesses(cx);
+            self.page = SetupPage::saved(&setup.limited_to(|harness| turned_on.contains(&harness)));
         }
         self.load(false, cx);
     }
@@ -120,7 +121,14 @@ impl EvalSetupView {
         most_used: Option<HarnessId>,
         cx: &App,
     ) -> SetupPage {
-        let mut page = SetupPage::of(harnesses, most_used);
+        // Only a harness that is turned on is offered: one installed but off is not.
+        let turned_on = preference_writer::turned_on_harnesses(cx);
+        let harnesses: Vec<runtime::evals::EvalHarness> = harnesses
+            .iter()
+            .filter(|harness| turned_on.contains(&harness.harness))
+            .cloned()
+            .collect();
+        let mut page = SetupPage::of(&harnesses, most_used);
         if let SetupPage::Form(form) = &mut page {
             match &self.page {
                 SetupPage::Form(before) if self.touched => form.carry_over(before),

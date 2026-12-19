@@ -266,9 +266,8 @@ pub struct ResourceListEntry {
     pub source_count: usize,
     pub tags: Vec<String>,
     pub available_harnesses: Vec<HarnessId>,
-    /// Harnesses whose enabled plugin loads this Skill at user scope (sources plan, Phase 8),
-    /// from the plugin inventory as last observed: the Resource is available there though
-    /// Kitling keeps no copy.
+    /// Harnesses whose enabled plugin loads this Skill at user scope, from the plugin inventory
+    /// as last observed: the Resource is available there though Kitling keeps no copy.
     pub plugin_harnesses: Vec<HarnessId>,
     pub harness_source_status: Option<SourceStatus>,
     pub harness_installation_status: Option<InstallationStatus>,
@@ -394,8 +393,8 @@ pub struct ResourceDetail {
     /// whether they are on ([`PluginLoad::unconfirmed`]).
     pub plugin_may_load: Vec<PluginLoad>,
     /// User Targets where the user keeps their own copy of this Resource beside Kitling's
-    /// plugin folder, until they take it over: their copy wins,
-    /// so automatic delivery writes nothing there and the harness never loads both.
+    /// plugin folder, until they take it over: their copy wins, so automatic delivery writes
+    /// nothing there and the harness never loads both.
     pub own_copy_targets: Vec<String>,
     /// Plugin-provided Targets where Kitling's own copy can be removed on its own (Remove
     /// copy): the copy is unchanged, and removing it takes nothing else with it. Decided by
@@ -404,13 +403,13 @@ pub struct ResourceDetail {
     pub removable_copies: Vec<String>,
     /// Targets whose global instruction file already holds content Kitling did not write for
     /// this Instruction (the user's own file, or another Instruction's copy), so automatic
-    /// delivery writes nothing there (Rule 3). Decided
-    /// only by the app's detail read, which inspects the files on disk; empty otherwise.
+    /// delivery writes nothing there. Decided only by the app's detail read, which inspects the
+    /// files on disk; empty otherwise.
     pub taken_instruction_files: Vec<TakenInstructionFile>,
     /// User Targets this Instruction is delivered to whose Harness reads an override file
     /// instead of the instruction file, because the override exists and is not empty (Codex's
-    /// `AGENTS.override.md`, architecture docs section 1). Decided only by the app's
-    /// detail read, which inspects the files on disk; empty otherwise.
+    /// `AGENTS.override.md`). Decided only by the app's detail read, which inspects the files on
+    /// disk; empty otherwise.
     pub instruction_overrides: Vec<InstructionOverride>,
     /// Residual copies of this Resource that automatic sync left alone (error, another Resource's
     /// name, unreadable frontmatter, or untrusted Project). Decided only by the app's detail

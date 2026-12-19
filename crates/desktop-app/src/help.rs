@@ -1,9 +1,6 @@
-//! Help: what a problem report reads from the logs,
-//! Save logs, the notice after Kitling quit unexpectedly, and when What's new shows.
+//! Problem reports, Save logs, the crash notice, and when What's new shows.
 //!
-//! The log files and the Downloads folder are reached only through [`HelpFiles`], which the
-//! composition root installs on [`crate::host::Host`]; with none installed (tests) nothing is
-//! read or written. Everything a report or a saved zip carries passes through [`redact`] first.
+//! Everything a report or a saved zip carries passes through [`redact`] first.
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +21,6 @@ pub trait HelpFiles: Send + Sync {
     fn show_in_finder(&self, path: &Path);
 }
 
-/// Reads and writes nothing: there are no logs, and Save logs says it can't save here.
 pub struct InertHelpFiles;
 
 pub const SAVE_LOGS_UNAVAILABLE: &str = "Saving logs isn’t available here.";
@@ -49,33 +45,26 @@ impl HelpFiles for InertHelpFiles {
     fn show_in_finder(&self, _: &Path) {}
 }
 
-/// A session that didn't quit cleanly: it started and never reached the end of shutdown.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UncleanExit {
     pub session_id: String,
-    /// Location and thread captured synchronously by the panic hook if the session panicked,
-    /// never the panic payload message.
+    /// Location and thread only, never the panic payload.
     pub panic: Option<String>,
 }
 
-/// Whether a reported problem line came from an `ERROR` or a `WARN` record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProblemSeverity {
     Error,
     Warning,
 }
 
-/// The most relevant problem record from a session's log lines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LastProblem {
     pub severity: ProblemSeverity,
     pub message: String,
 }
-/// "Kitling quit unexpectedly last time": the session that didn't quit cleanly.
-///
-/// It waits until the notice is dismissed or reported. The composition root installs it once
-/// at launch, so a window that opens later (a launch at login that stays in the menu bar) still
-/// shows it.
+
+/// Installed once at launch, so a window that opens later still shows it.
 #[derive(Default)]
 pub struct CrashNotice(Option<UncleanExit>);
 
@@ -105,9 +94,7 @@ pub enum WhatsNewAtLaunch {
     Nothing,
 }
 
-/// What a window opening does about What's new, given the version whose notes were last seen
-/// (`None`: none ever was, so this is a first install), this build's version, and whether this
-/// version has notes.
+/// `seen: None` is a first install.
 #[must_use]
 pub fn whats_new_at_launch(seen: Option<&str>, current: &str, has_notes: bool) -> WhatsNewAtLaunch {
     match seen {
@@ -134,10 +121,7 @@ pub fn session_lines<'a>(lines: &'a [String], session: &str) -> &'a [String] {
     &lines[start..end]
 }
 
-/// `text` safe to hand to someone else.
-///
-/// The home folder is spelled `~`; URL userinfo, bearer tokens, GitHub tokens, and the values of
-/// `authorization`, `token`, `secret`, `password` and `api_key` fields become `***`.
+/// The home folder is spelled `~`; credentials and secret-named fields become `***`.
 #[must_use]
 pub fn redact(text: &str, home: Option<&Path>) -> String {
     let text = domain::trust::redact_userinfo(text);
@@ -196,8 +180,6 @@ fn redact_secrets(text: &str) -> String {
     out
 }
 
-/// The end of the value starting at `start`: a quote, an escape, a separator, a space, or a
-/// line break.
 fn value_end(lower: &str, start: usize) -> usize {
     lower[start..]
         .find(|character: char| {
@@ -435,16 +417,14 @@ mod tests {
             "2026-11-30T10:00:01Z INFO kitling: ready count=2"
         );
         assert_eq!(readable_log_line("not json\n"), "not json");
-        // An ERROR is surfaced even when a routine WARN appears later in the same session.
-        let mixed = vec![error.to_owned(), warn.to_owned(), info.to_owned()];
+        let error_then_later_warn = vec![error.to_owned(), warn.to_owned(), info.to_owned()];
         assert_eq!(
-            last_problem(&mixed),
+            last_problem(&error_then_later_warn),
             Some(LastProblem {
                 severity: ProblemSeverity::Error,
                 message: "Rust panic observed".to_owned(),
             })
         );
-        // Without an ERROR, the latest WARN is surfaced as a warning.
         let warn_only = vec![warn.to_owned(), info.to_owned()];
         assert_eq!(
             last_problem(&warn_only),

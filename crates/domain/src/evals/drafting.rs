@@ -1,5 +1,4 @@
-//! What drafting an eval reads of a skill, and the rules a draft is held to before the person
-//! sees it.
+//! What drafting an eval reads of a skill, and the rules a draft is held to.
 //!
 //! A draft is read from the whole skill: its name, description, `SKILL.md` body and invocation
 //! policy ([`DraftSource`]). Whatever the drafting model answers, [`tidy_drafts`] keeps only

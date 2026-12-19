@@ -1,12 +1,8 @@
-//! The Install sheet's state (design spec S2), for the trust decisions that still open a sheet:
-//! importing a skill folder, and a command-line trust request, which reopens an install or
-//! the review of a Resource's waiting files bound to what the command line asked for. Every
-//! other install is one click.
+//! The Install sheet's state: importing a skill folder, or a command-line trust request.
 //!
-//! The sheet's view observes this entity; the session controller drives it and owns the reads
-//! and the mutation. No access is preselected (a command-line request's own answers excepted,
-//! shown for review): the primary action stays disabled until every question of every file is
-//! answered, and it is never optimistic. Nothing is ever left out for what it contains.
+//! No access is preselected (a command-line request's own answers excepted, shown for review):
+//! the primary action stays disabled until every question of every file is answered, and it is
+//! never optimistic. Nothing is ever left out for what it contains.
 
 use desktop_app::catalog::ReadFailure;
 use domain::{

@@ -12,7 +12,12 @@ use std::collections::BTreeMap;
 pub(crate) const ON_THIS_MAC: &str = "On this Mac";
 /// Said once under "On this Mac", instead of on every row.
 pub(crate) const ON_THIS_MAC_DETAIL: &str =
-    "Toggle a harness on to sync your Library to its config folder.";
+    "Turn a harness on to deliver your Library to its config folder.";
+/// A harness on this Mac that is off.
+pub(crate) const FOUND_ON_THIS_MAC: &str = "Found on this Mac";
+/// The page's notice until the person confirms Setup, and its one action.
+pub(crate) const NO_HARNESSES_CHOSEN: &str = "No AI harnesses chosen yet";
+pub(crate) use crate::presenters::FINISH_SETUP;
 pub(crate) const NOT_INSTALLED: &str = "Not installed";
 pub(crate) const YOUR_OWN: &str = "Your own";
 
@@ -87,19 +92,18 @@ pub(crate) fn installation_groups(
     (on_this_mac, not_installed)
 }
 
-/// An installed built-in: its folder while it is on. Off, its switch says so, and only "Skills
-/// only" is left to say.
-pub(crate) fn installed_status(
-    enabled: bool,
-    folder: Option<&str>,
-    skills_only: bool,
-) -> Option<String> {
-    let state = enabled.then(|| folder.unwrap_or(ON));
-    match (state, skills_only) {
-        (Some(state), true) => Some(format!("{state}, skills only")),
-        (Some(state), false) => Some(state.to_owned()),
-        (None, true) => Some(SKILLS_ONLY.to_owned()),
-        (None, false) => None,
+/// An installed built-in: its folder while it is on, and that it was found while it is off;
+/// "skills only" after either when that is all it gets.
+pub(crate) fn installed_status(enabled: bool, folder: Option<&str>, skills_only: bool) -> String {
+    let state = if enabled {
+        folder.unwrap_or(ON)
+    } else {
+        FOUND_ON_THIS_MAC
+    };
+    if skills_only {
+        format!("{state}, skills only")
+    } else {
+        state.to_owned()
     }
 }
 
@@ -336,8 +340,6 @@ mod tests {
     use desktop_app::supervisor::{Detection, HarnessAvailability};
     use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
 
-    /// Pi, Kiro and Cline say how many plugins they have whose skills Kitling can't see, in
-    /// their own word for them, and nothing while they have none.
     #[test]
     fn unread_plugins_are_counted_in_each_harnesses_own_word() {
         assert_eq!(
@@ -368,8 +370,6 @@ mod tests {
         }
     }
 
-    /// The plugins line counts what is in the Library, what waits for automatic checks, and what
-    /// stays in the harness.
     #[test]
     fn the_plugins_line_counts_library_waiting_and_staying() {
         let summary = |in_library, unfollowable| HarnessPluginSummary {
@@ -426,7 +426,6 @@ mod tests {
         );
     }
 
-    /// Details group plugins under each reason (actionable waiting ones first) and marketplace.
     #[test]
     fn plugin_details_group_by_reason_and_marketplace() {
         let summary = HarnessPluginSummary {
@@ -453,8 +452,6 @@ mod tests {
         );
     }
 
-    /// Plugins waiting for a commit say what they wait for: the next check while Check
-    /// automatically is on, the setting while it is off.
     #[test]
     fn waiting_plugins_explain_what_they_wait_for() {
         assert_eq!(
@@ -568,24 +565,33 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_harness_says_its_folder_or_nothing_when_off() {
-        assert_eq!(
-            installed_status(true, Some("~/.claude (default)"), false).as_deref(),
-            Some("~/.claude (default)")
-        );
-        assert_eq!(
-            installed_status(false, Some("~/.claude (default)"), false),
-            None
-        );
-        assert_eq!(installed_status(true, None, false).as_deref(), Some("On"));
-        assert_eq!(
-            installed_status(true, Some("~/.gemini (default)"), true).as_deref(),
-            Some("~/.gemini (default), skills only")
-        );
-        assert_eq!(
-            installed_status(false, None, true).as_deref(),
-            Some("Skills only")
-        );
+    fn an_installed_harness_says_its_folder_when_on_and_that_it_was_found_when_off() {
+        for ((enabled, folder, skills_only), status) in [
+            (
+                (true, Some("~/.claude (default)"), false),
+                "~/.claude (default)",
+            ),
+            ((true, None, false), "On"),
+            (
+                (true, Some("~/.gemini (default)"), true),
+                "~/.gemini (default), skills only",
+            ),
+            (
+                (false, Some("~/.claude (default)"), false),
+                "Found on this Mac",
+            ),
+            ((false, None, false), "Found on this Mac"),
+            (
+                (false, Some("~/.gemini (default)"), true),
+                "Found on this Mac, skills only",
+            ),
+        ] {
+            assert_eq!(
+                installed_status(enabled, folder, skills_only),
+                status,
+                "enabled {enabled}, folder {folder:?}, skills only {skills_only}"
+            );
+        }
         assert_eq!(not_installed_status(false), None);
         assert_eq!(
             missing_status(true),

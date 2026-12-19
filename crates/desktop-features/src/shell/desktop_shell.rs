@@ -1,7 +1,8 @@
 //! The Kitling desktop shell.
 //!
 //! It builds the window's routes and panes, handles the root actions, and coordinates what spans
-//! several routes (navigation history, the editor sheet, global search). Each route owns its own behaviour; the shell's other `impl` blocks live beside this file.
+//! several routes (navigation history, the editor sheet, global search). Each route owns its own
+//! behaviour.
 
 use crate::features::collection_route::PaneLayout;
 use crate::features::library_unavailable::LibraryUnavailableView;
@@ -27,7 +28,7 @@ use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::{SettingsEvent, SettingsView};
-use crate::routes::setup::setup_route::SetupRoute;
+use crate::routes::setup::setup_route::{SetupRoute, SetupStep};
 use crate::routes::setup::setup_view::{SetupEvent, SetupView};
 use crate::routes::usage::usage_view::{UsageView, UsageViewEvent};
 use crate::shell::app_window::sidebar_surface_policy::SidebarSurfaceMode;
@@ -172,7 +173,6 @@ pub struct KitlingDesktop {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) primary_sidebar: Entity<PrimarySidebarView>,
     pub(crate) titlebar_controls: Entity<TitlebarControlsView>,
-    /// The screen shown in place of the sidebar and pages while the Library can't be opened.
     pub(crate) library_unavailable: Entity<LibraryUnavailableView>,
     subscriptions: Vec<Subscription>,
     pub(crate) discover_seen: DiscoverLocation,
@@ -182,6 +182,8 @@ pub struct KitlingDesktop {
     pub(super) held_discover_link: Option<domain::discover_link::DiscoverLink>,
     pub(super) numbered_copies_read: Option<engine::ids::LibraryId>,
     pub(super) root_changes_announced: Vec<engine::harness_catalog::TargetRootChange>,
+    /// The harnesses this window's new-harness toast offers, while it shows.
+    pub(super) new_harness_toast: Option<super::setup_toasts::ShownOffer>,
 }
 
 impl Focusable for KitlingDesktop {
@@ -275,6 +277,11 @@ impl KitlingDesktop {
             SetupRoute::new(
                 startup.setup_preferences.is_completed() && !freshness.is_fresh(),
                 startup.setup_preferences.is_skipped() && !freshness.is_fresh(),
+                if freshness.is_fresh() {
+                    SetupStep::Tools
+                } else {
+                    SetupStep::resumed(startup.setup_preferences)
+                },
                 window,
                 cx,
             )
@@ -360,6 +367,7 @@ impl KitlingDesktop {
             held_discover_link: None,
             numbered_copies_read: None,
             root_changes_announced: Vec::new(),
+            new_harness_toast: None,
         };
         this.shell_state.update(cx, |state, cx| {
             state.set_window_width(window.viewport_size().width, cx);
@@ -370,6 +378,8 @@ impl KitlingDesktop {
         let links = this.observe_discover_links(window, cx);
         this.subscriptions.push(links);
         this.observe_harnesses(window, cx);
+        let new_harnesses = Self::observe_new_harnesses(window, cx);
+        this.subscriptions.extend(new_harnesses);
         let unexpected_quit = Self::observe_unexpected_quit(window, cx);
         this.subscriptions.push(unexpected_quit);
         if initial_route == Route::Setup {
@@ -513,8 +523,6 @@ impl KitlingDesktop {
         ]
     }
 
-    /// Subscribes to the events that coordinate several routes or record navigation history.
-    /// Everything else a pane asks for goes straight to the entity that owns it.
     /// A Discover link the directory doesn't list says so; the page stays as it was.
     fn observe_discover_links(&self, window: &Window, cx: &mut Context<Self>) -> Subscription {
         cx.subscribe_in(
@@ -532,8 +540,6 @@ impl KitlingDesktop {
     fn observe_panes(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Subscription> {
         let collection = self.resource_route.read(cx).collection_view().clone();
         vec![
-            // A change that reached a Project's git is told once, where the person is. The
-            // Library's first status also starts its one-time review of copies made by mistake.
             cx.subscribe_in(&self.library, window, |this, _, event, window, cx| {
                 if matches!(event, LibrarySessionEvent::StatusUpdated) {
                     this.announce_changes_to_commit(window, cx);
@@ -559,7 +565,6 @@ impl KitlingDesktop {
                     this.announce_request(request.clone(), window, cx);
                 },
             ),
-            // An approval link the app was asked to open shows where its decision is made.
             cx.subscribe_in(
                 &self.library.read(cx).requests().clone(),
                 window,
@@ -567,7 +572,6 @@ impl KitlingDesktop {
                     this.show_approval_place(place, window, cx);
                 },
             ),
-            // A link to a request already answered opens the Resource it was about.
             cx.subscribe_in(
                 &self.library.read(cx).requests().clone(),
                 window,
@@ -575,7 +579,6 @@ impl KitlingDesktop {
                     this.show_decided_approval(resource_id, window, cx);
                 },
             ),
-            // A change an agent or an automatic update made is told once, with Undo.
             cx.subscribe_in(
                 &self.library.read(cx).changes().clone(),
                 window,
@@ -1077,6 +1080,13 @@ impl KitlingDesktop {
                 }
                 EvalsViewEvent::ReturnToLibrary => {
                     this.navigate_back(&crate::actions::NavigateBack, window, cx);
+                }
+                EvalsViewEvent::ManageHarnesses => {
+                    this.open_settings_page(
+                        crate::shell::navigation::SettingsPage::Harnesses,
+                        window,
+                        cx,
+                    );
                 }
             }),
         );

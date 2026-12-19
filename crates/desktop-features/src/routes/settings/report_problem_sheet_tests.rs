@@ -330,7 +330,6 @@ fn copy_report_says_copied_until_the_report_changes(cx: &mut TestAppContext) {
     assert!(labels(cx).iter().any(|label| label == COPY_REPORT));
 }
 
-/// The description is where a report starts: it has the caret, and says so, as the sheet opens.
 #[gpui::test]
 fn the_description_has_the_caret_as_the_sheet_opens(cx: &mut TestAppContext) {
     let help = Arc::new(FakeHelp {

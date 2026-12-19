@@ -1,7 +1,7 @@
 //! Shared-source delivery across harnesses that link to one native source.
 //!
-//! Claude Code is not among them: its user Skills are Kitling's plugin copies, so a user's
-//! Claude Code alias of a shared copy is their own.
+//! Claude Code's user Skills are Kitling's plugin copies, so its alias of a shared copy is the
+//! user's own.
 
 use super::*;
 use domain::{
@@ -289,8 +289,6 @@ fn shared_delivery_recovers_committed_bytes_before_baseline_publication()
     Ok(())
 }
 
-/// An edit made to a shared copy in the harness is the user's: shared delivery never writes the
-/// Library version over it, because the baseline that guards it no longer matches.
 #[test]
 fn shared_delivery_never_overwrites_a_native_edit() -> Result<(), Box<dyn Error>> {
     let fixture = SharedFixture::new()?;
@@ -303,8 +301,6 @@ fn shared_delivery_never_overwrites_a_native_edit() -> Result<(), Box<dyn Error>
     fs::write(&physical, native_edit)?;
     let coordinator = fixture.coordinator();
 
-    // Delivery of the Library version is planned as reconciliation would: the baseline that
-    // guards the edit refuses it, so nothing can be installed over the edit.
     let refused = fixture.plan(&coordinator, HarnessId::Cursor);
     let error = refused
         .err()
@@ -430,7 +426,6 @@ fn codex_folder_delivery_converges_beside_deepseek() -> Result<(), Box<dyn Error
             .contains("allow_implicit_invocation: false")
     );
 
-    // `DeepSeek` reads Codex's copy, which is Kitling's own delivery: discovery hides it.
     let result = observe_all(&coordinator)?;
     assert_eq!(candidate_locations(&result), Vec::new());
     let after = LibraryStore::open(library.path())?.authoritative_snapshot()?;

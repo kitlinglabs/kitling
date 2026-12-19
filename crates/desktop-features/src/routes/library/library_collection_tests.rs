@@ -136,7 +136,6 @@ fn grid_card_activation_selects_the_card_and_scrolls_the_grid_to_its_row(
     });
 }
 
-/// Settings › Appearance, Library layout, reaches an open Library without a restart.
 #[gpui::test]
 fn the_library_layout_setting_reaches_the_open_library(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
@@ -167,7 +166,6 @@ fn the_library_layout_setting_reaches_the_open_library(cx: &mut gpui::TestAppCon
     assert_eq!(cards, 3, "the Library draws its three Resources as cards");
 }
 
-/// Compact rows are shorter than list rows; the grid draws cards in a grid, not list options.
 #[gpui::test]
 fn each_layout_draws_its_own_rows(cx: &mut gpui::TestAppContext) {
     use gpui::Role;
@@ -210,8 +208,6 @@ fn each_layout_draws_its_own_rows(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A row's element identity belongs to its Resource, not its position: when the page shifts,
-/// element state (pressed, hovered, tooltip) stays with the Resource it was created for.
 fn collection_items_keep_their_element_identity_when_the_page_shifts(
     layout: LibraryLayout,
     cx: &mut gpui::TestAppContext,
@@ -269,8 +265,6 @@ fn collection_items_keep_their_element_identity_when_the_page_shifts(
     });
 }
 
-/// The result count belongs to the filter shown: choosing a harness never keeps the unfiltered
-/// count, and the filtered page's count replaces it.
 #[gpui::test]
 fn the_result_count_follows_the_harness_filter(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;
@@ -317,8 +311,6 @@ fn the_result_count_follows_the_harness_filter(cx: &mut gpui::TestAppContext) {
     assert_eq!(count(cx).as_deref(), Some("12 resources"));
 }
 
-/// At the default window size with the details closed, the list shows at least 15 rows (12
-/// with the previous 68 px rows).
 #[gpui::test]
 fn at_least_fifteen_rows_fit_at_the_default_window_size(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Skills, 40, ShellFrame::cached);
@@ -340,8 +332,6 @@ fn at_least_fifteen_rows_fit_at_the_default_window_size(cx: &mut gpui::TestAppCo
     assert!(visible_rows >= 15, "only {visible_rows} rows are visible");
 }
 
-/// A kind's page is titled by its kind and has no kind filter: one flat Filter, no Select, no
-/// view switcher, and no New on a populated page.
 #[gpui::test]
 fn a_kind_page_names_itself_and_offers_one_flat_filter(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
@@ -369,8 +359,6 @@ fn a_kind_page_names_itself_and_offers_one_flat_filter(cx: &mut gpui::TestAppCon
     }
 }
 
-/// A harness filter reads as one chip on the strip under the toolbar, with Clear all; Filter
-/// counts it.
 #[gpui::test]
 fn a_harness_filter_reads_as_one_chip_with_clear_all(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;
@@ -413,7 +401,6 @@ fn click_rendered_id(id: &'static str, cx: &mut gpui::VisualTestContext) {
     settle(cx);
 }
 
-/// The activity period is chosen in the sort menu, and the sort control names it.
 #[gpui::test]
 fn the_activity_period_is_part_of_the_sort_control(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
@@ -433,8 +420,6 @@ fn the_activity_period_is_part_of_the_sort_control(cx: &mut gpui::TestAppContext
     });
 }
 
-/// Beside the details the toolbar is one row: no On | Off choice, and the search field collapses to
-/// an icon that opens it.
 #[gpui::test]
 fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
@@ -454,8 +439,6 @@ fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
     assert!(rendered("resource-search-control", cx));
 }
 
-/// Beside the details the list pane is narrow however wide the window is: a usage sort drops its
-/// period there, so Sort keeps its room.
 #[gpui::test]
 fn a_usage_sort_drops_its_period_beside_the_details(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
@@ -497,10 +480,6 @@ fn a_usage_sort_drops_its_period_beside_the_details(cx: &mut gpui::TestAppContex
     });
 }
 
-/// A Library refresh that fails above items already shown: a quiet "Couldn’t refresh" status
-/// whose "Try again" emits one reload and then gives way to "Updating" while its retry runs.
-/// When the failure shows and when its retry does is covered by the `LibraryDataErrorBanner`
-/// tests.
 #[gpui::test]
 fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     use crate::routes::library::library_collection_view::ResourceCollectionEvent;
@@ -565,8 +544,6 @@ fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Home and End jump to the first and last Resource, as they do in the Prompts and Contexts
-/// lists.
 #[gpui::test]
 fn home_and_end_jump_to_either_end_of_the_resource_list(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 4, ShellFrame::uncached);
@@ -590,8 +567,6 @@ fn home_and_end_jump_to_either_end_of_the_resource_list(cx: &mut gpui::TestAppCo
     assert_eq!(press("home", cx).as_deref(), Some("resource-0"));
 }
 
-/// The Library's selection bar is a toolbar: once two Resources are selected, Left and Right
-/// move focus between its controls and stay inside it.
 #[gpui::test]
 fn the_library_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::uncached);
@@ -691,8 +666,6 @@ fn status_side(id: &'static str, cx: &mut gpui::VisualTestContext) -> (String, b
     })
 }
 
-/// On | Off beside the page's name: each side says how many it has whichever is listed, clicking
-/// one lists it, and the arrow keys move between them.
 #[gpui::test]
 fn the_status_choice_counts_both_sides_and_lists_the_one_chosen(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
@@ -735,8 +708,6 @@ fn listed_count(cx: &mut gpui::VisualTestContext) -> Option<String> {
     })
 }
 
-/// With nothing off there is nothing to choose, only the count; an Off side that emptied keeps
-/// the way back.
 #[gpui::test]
 fn the_status_choice_shows_only_while_there_is_something_to_choose(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
@@ -763,8 +734,6 @@ fn the_status_choice_shows_only_while_there_is_something_to_choose(cx: &mut gpui
     assert!(!view.read_with(cx, |view, cx| view.library_route.read(cx).model().only_off));
 }
 
-/// Filter does not count Off, which the choice beside the name owns, and a search keeps to the
-/// side chosen.
 #[gpui::test]
 fn off_is_a_side_of_the_page_not_a_filter(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
@@ -787,8 +756,6 @@ fn off_is_a_side_of_the_page_not_a_filter(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// The name and the choice (or the plain count) share one centre line, and at the narrowest
-/// width with the sidebar the choice leaves Sort whole.
 #[gpui::test]
 fn the_status_choice_sits_centred_and_clips_nothing(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Commands, 0, ShellFrame::uncached);
@@ -874,7 +841,6 @@ fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::T
     });
 }
 
-/// A search that only off ones match offers them, and the way out of the search.
 #[gpui::test]
 fn a_search_matching_only_off_ones_offers_show_off_and_clear_search(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
@@ -1086,8 +1052,6 @@ fn seed_tag_counts_wider_than_the_page(
     settle(cx);
 }
 
-/// The Filter menu lists only active harnesses (never inactive built-in ones) and shows tag
-/// and untagged counts from the current page rather than library-wide status totals.
 #[gpui::test]
 fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
     cx: &mut gpui::TestAppContext,

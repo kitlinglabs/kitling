@@ -467,7 +467,7 @@ impl LibraryRuntime {
                 pending_sources, ..
             } => continue_activity(&self.scheduler, pending_sources),
             MaintenanceOutcome::SourceObservationSuperseded(request) => {
-                // Backs off while writes keep superseding it (250 ms doubling to 2 s).
+                // Backs off while writes keep superseding it.
                 std::thread::sleep(crate::execution::maintenance::source_observation_retry(
                     &self.scheduler,
                 ));
@@ -490,8 +490,8 @@ impl LibraryRuntime {
                 }
             }
             ReconciliationOutcome::Retry { request, delay } => {
-                // Bounded per position: `MAX_STALE_READS` stale reads at 50 ms, then the transient
-                // budget's three backoffs (250 ms to 1 s), then the position is skipped.
+                // Bounded per position: `MAX_STALE_READS` stale reads, then the transient
+                // budget's backoffs, then the position is skipped.
                 std::thread::sleep(delay);
                 log_rejected_admission(
                     self.scheduler

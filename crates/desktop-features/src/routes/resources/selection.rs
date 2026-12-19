@@ -1,6 +1,6 @@
 //! The Resources route's selection: which Resource is selected, whether its details are shown,
 //! and whether the inspector is loading or showing it. While several are selected
-//! ([`ManySelection`], architecture docs Phase 5) no single Resource is: the details
+//! ([`ManySelection`]) no single Resource is: the details
 //! close, and reopen on the anchor when selecting ends. The route writes these facts here as they
 //! change; nothing else holds them. The collection, the detail pane, and the route layout observe
 //! this small entity instead of the whole route, so an inspector edit does not re-lay out the

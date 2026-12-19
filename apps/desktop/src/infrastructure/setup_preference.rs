@@ -15,9 +15,7 @@ const LAUNCH_AGENT_FILE_NAME: &str = "ai.kitling.desktop.plist";
 const LAUNCH_AGENT_EXECUTABLE_NAME: &str = "Kitling";
 pub(crate) const LAUNCHED_AT_LOGIN_ARG: &str = "--launched-at-login";
 
-/// The `LaunchAgent` is the only lifecycle artifact `Kitling` owns outside its
-/// application-support directory. It is deliberately not a `KeepAlive` service, so quitting
-/// `Kitling` stays a real quit while the opt-in plist is retained for the next user login.
+/// Deliberately not a `KeepAlive` service, so quitting Kitling stays a real quit.
 fn launch_agent_path_for_home(home: &Path) -> PathBuf {
     home.join("Library")
         .join("LaunchAgents")

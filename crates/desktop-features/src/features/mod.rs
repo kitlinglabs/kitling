@@ -3,6 +3,7 @@ pub mod collection_route;
 pub mod github_connection;
 pub mod harness_icons;
 pub mod harness_install;
+pub(crate) mod harness_page_empty;
 pub mod harness_stack;
 pub mod library_file;
 pub mod library_unavailable;

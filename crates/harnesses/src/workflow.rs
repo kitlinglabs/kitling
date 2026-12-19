@@ -689,9 +689,9 @@ pub fn apply_install(
     Ok(installation)
 }
 
-/// Lists a copy Kitling wrote into a Project in the repository's `info/exclude`, so it stays
-/// out of git for this clone. The copy stands either way: a
-/// failure is logged, and the next install of it tries again.
+/// Lists a copy Kitling wrote into a Project in the repository's `info/exclude`, so it stays out of
+/// git for this clone. The copy stands either way: a failure is logged, and the next install of it
+/// tries again.
 fn keep_out_of_git(
     target: &HarnessTarget,
     artifact_root: &Path,
@@ -874,9 +874,8 @@ pub fn quarantine_installation(
 /// accounts for.
 ///
 /// That is Kitling's copy or a native source the Library tracks: the copy is checked against its
-/// receipt and moved aside within its folder, unflushed
-/// ([`crate::filesystem::flush_quarantines`] flushes each folder of the run once, then
-/// [`remove_quarantined_installation`] finishes each).
+/// receipt and moved aside within its folder, unflushed ([`crate::filesystem::flush_quarantines`]
+/// flushes each folder of the run once, then [`remove_quarantined_installation`] finishes each).
 pub fn quarantine_copy(
     target: &HarnessTarget,
     installation: &InstallationReceipt,

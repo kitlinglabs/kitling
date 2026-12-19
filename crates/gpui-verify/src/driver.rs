@@ -45,7 +45,6 @@ pub trait Driver {
     /// The window the scenario mounted.
     fn root(&self) -> AnyWindowHandle;
 
-    /// Runs `update` in `window`.
     fn update_in<T>(
         &mut self,
         window: AnyWindowHandle,
@@ -401,8 +400,6 @@ mod tests {
         }
     }
 
-    /// A task parked forever (polled once, then waiting on a wake that never comes) is not
-    /// queued, so the frame settles: a read held by a fault leaves nothing runnable.
     #[gpui::test]
     fn a_task_parked_forever_counts_as_settled(cx: &mut TestAppContext) {
         use futures::StreamExt as _;
@@ -446,7 +443,6 @@ mod tests {
         }
     }
 
-    /// Without a wait the timers never fire; a wait act lets a chain of them fire in order.
     #[gpui::test]
     fn a_wait_lets_chained_timers_fire(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, cx| Retrying {

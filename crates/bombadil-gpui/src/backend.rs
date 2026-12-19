@@ -1,6 +1,3 @@
-//! Execution backends for [`crate::session::Session`]: headless `TestAppContext` and offscreen
-//! real-platform `VisualTestAppContext`, both driven as `gpui-verify`'s [`Driver`].
-
 use crate::app::{BombadilApp, Mounted};
 use crate::error::DriverError;
 use gpui::{
@@ -36,7 +33,6 @@ pub enum ScreenshotMode {
     OnDemand,
 }
 
-/// Execution backend chosen when opening a [`crate::session::Session`].
 #[non_exhaustive]
 pub enum Backend {
     /// Headless `TestAppContext`: no GPU, no display server, parallel-safe, deterministic clock.

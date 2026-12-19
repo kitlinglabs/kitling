@@ -1,7 +1,8 @@
-//! Settings → Harnesses, "Plugin name":
-//! the name Claude Code shows before each Kitling skill (`kitling:review`). Save checks the name,
-//! stores it and applies it at once: Kitling moves its skills into the renamed plugin. An empty
-//! name or `kitling` returns to the default.
+//! Settings → Harnesses, "Plugin name": the name Claude Code shows before each Kitling skill
+//! (`kitling:review`).
+//!
+//! Save checks the name, stores it and applies it at once: Kitling moves its skills into the
+//! renamed plugin. An empty name or `kitling` returns to the default.
 
 use crate::shell::shell_state::WindowWidth;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};

@@ -1,7 +1,5 @@
 //! Copies an older Kitling made by mistake: byte-equal `impact-2`, `impact-3` folders beside a
-//! Skill's own `impact` folder, adopted as extra sources of that one Skill and delivered into
-//! since. A one-time review lists them; the person removes them or keeps them, and the decision
-//! is recorded so the review never runs again.
+//! Skill's own `impact` folder. A one-time review lists them.
 
 use std::path::Path;
 
@@ -40,12 +38,9 @@ fn folder_name(source: &NativeSourceRef) -> Option<&str> {
     Path::new(&source.logical_path).file_name()?.to_str()
 }
 
-/// The sources of `resource` that are copies made by mistake: a live `<slug>-<n>` folder whose
-/// bytes on disk are the Skill's current ones, under the Skill's own frontmatter name (from its
-/// `entrypoint`), while a live folder named for the slug holds those same bytes. A folder several
-/// harnesses read is listed once. A copy with other bytes (even a version the Library holds)
-/// may be someone's edit, so it is never offered; nor is one whose own-named folder differs,
-/// since adoption may have taken the numbered copy's bytes as the Skill's.
+/// A copy with other bytes (even a version the Library holds) may be someone's edit, so it is
+/// never offered; nor is one whose own-named folder differs, since adoption may have taken the
+/// numbered copy's bytes as the Skill's.
 fn numbered_copy_sources<'a>(resource: &'a Resource, entrypoint: &str) -> Vec<&'a NativeSourceRef> {
     let slug = resource.slug.as_str();
     let live = |source: &&NativeSourceRef| source.status != SourceStatus::Missing;

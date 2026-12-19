@@ -163,7 +163,6 @@ fn removing_a_project_forgets_its_machine_records_in_the_same_transaction()
         id = resource.id
     ))?;
 
-    // The removal alone, without anything run after its commit.
     LibraryWriteSession::acquire(library.path())?
         .remove_project("project-1", std::slice::from_ref(&project_target))?;
 

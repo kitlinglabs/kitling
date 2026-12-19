@@ -1,7 +1,8 @@
-//! The Library route's Resource page request as one value: what was asked, and whether it is in
-//! flight, settled, or failed. A page or failure applies only to the request it answers, which
-//! the page's own filters and window identify (the query store delivers by collection key, so a
-//! later delivery of the same collection is the same data, never another request's).
+//! The Library route's Resource page request as one value: what was asked, and how it stands.
+//!
+//! A page or failure applies only to the request it answers, which the page's own filters and
+//! window identify (the query store delivers by collection key, so a later delivery of the same
+//! collection is the same data, never another request's).
 
 use super::{ResourcePageAcceptance, ResourcePageFailure};
 use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore, ResourceCollectionKey};

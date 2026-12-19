@@ -60,7 +60,7 @@ fn denied_skill() -> Result<domain::resource::Resource, Box<dyn std::error::Erro
     Ok(skill)
 }
 
-/// Phase 0 item 1: a Skill the user set to "don't use on its own" and delivered to Codex lands
+/// A Skill the user set to "don't use on its own" and delivered to Codex lands
 /// in `~/.agents/skills/<slug>`. Codex (from `agents/openai.yaml`) and every other harness that
 /// reads that folder (from `SKILL.md`) see it as model-invocation denied.
 #[test]

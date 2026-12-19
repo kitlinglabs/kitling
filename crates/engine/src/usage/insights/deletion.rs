@@ -492,9 +492,6 @@ mod tests {
         );
     }
 
-    /// One removable rule: a copy is removable on its own only when its receipt alone accounts
-    /// for it, or it is the link side of a linked pair; the copy a link points at is not, and a
-    /// modified copy never runs.
     #[test]
     fn receipt_removal_takes_a_sole_copy_or_a_link_never_the_copy_a_link_points_at() {
         let mut plan = executable_deletion_plan();
@@ -532,9 +529,6 @@ mod tests {
         assert!(shared.receipt_removal("installation").is_none());
     }
 
-    /// Confirming a deletion admits the copies that changed in a harness, for the Trash, and
-    /// nothing else: a blocked copy still stops it, and one copy's own removal never takes a
-    /// confirmed changed copy.
     #[test]
     fn confirming_admits_changed_copies_only_for_the_whole_deletion() {
         let mut plan = executable_deletion_plan();

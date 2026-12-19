@@ -1,8 +1,7 @@
 //! What a route's flow reads from the window's Library session.
 //!
-//! The open Library, the window's sheets, and from the Library route its status, selected
-//! Project, change notices and delivery-error toast. A flow holds a [`LibraryLink`] instead of
-//! the session, so it owns its own state and never reaches into the session's.
+//! A flow holds a [`LibraryLink`] instead of the session, so it owns its own state and never
+//! reaches into the session's.
 
 use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::discover::install::install_controller::InstallFlow;
@@ -124,7 +123,6 @@ impl LibraryLink {
         LibraryRoute::mutate(&self.library_route, cx, |route| route.accept_status(status));
     }
 
-    /// The Project selected in the Library, when one is.
     pub(crate) fn selected_project_id(&self, cx: &App) -> Option<String> {
         self.library_route
             .read(cx)
@@ -134,7 +132,6 @@ impl LibraryLink {
             .map(ToOwned::to_owned)
     }
 
-    /// The selected Project's summary, when one is selected and the status lists it.
     pub(crate) fn selected_project<'a>(&self, cx: &'a App) -> Option<&'a ProjectSummary> {
         let model = self.library_route.read(cx).model();
         crate::shell::project_menu::selected_project_summary(
@@ -162,7 +159,6 @@ impl LibraryLink {
         crate::shell::problem_toast::show_delivery_error(message, &self.library_route, window, cx);
     }
 
-    /// The open Library; `None` while none is open.
     pub(crate) fn library_id(&self, cx: &App) -> Option<LibraryId> {
         self.session
             .read(cx)
@@ -170,7 +166,6 @@ impl LibraryLink {
             .map(|subscription| subscription.library_id().clone())
     }
 
-    /// Where requests to the open Library go; `None` while none is open.
     pub(crate) fn request_handle(&self, cx: &App) -> Option<LibraryRequestHandle> {
         self.session
             .read(cx)

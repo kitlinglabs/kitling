@@ -1,5 +1,5 @@
 //! Text relevance, in memory: a simple ranking for lists that live in memory rather than in a
-//! search index (Discover's parsed catalogs, sources plan Phase 9).
+//! search index (Discover's parsed catalogs).
 //!
 //! It follows the shape of the Library's Prompt search (`storage`'s `prompt_page`, SQLite FTS5
 //! over a trigram index) and shares its field weights ([`FIELD_WEIGHTS`]) and its query rule

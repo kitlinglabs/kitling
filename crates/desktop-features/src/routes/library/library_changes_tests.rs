@@ -76,8 +76,6 @@ fn one_agent_change_offers_undo_to_the_version_before() {
     );
 }
 
-/// A skill an agent added has nothing to go back to: it offers Show, never Undo (Undo would
-/// have to delete it).
 #[test]
 fn an_added_skill_offers_no_undo() {
     let notice =

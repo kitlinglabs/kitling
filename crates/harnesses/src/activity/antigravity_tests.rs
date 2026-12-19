@@ -2,7 +2,7 @@
 //! Antigravity App 2.40.0 (`conversation_summaries.db` and `conversations/<id>.db`).
 
 use super::antigravity_database::{
-    ANTIGRAVITY_SUMMARIES_FILE, AntigravityLimits, observe_antigravity_database,
+    ANTIGRAVITY_SUMMARIES_FILE, AntigravityLimits, STEP_STATUS_DONE, observe_antigravity_database,
 };
 use super::*;
 use rusqlite::{Connection, params};
@@ -123,6 +123,8 @@ fn encode_metadata(seconds: u64, nanos: u64, tool_call: Option<(&str, &str, &Val
     meta
 }
 
+const STEP_STATUS_RUNNING: i64 = 7;
+
 fn insert_step(conn: &Connection, idx: i64, status: i64, metadata: &[u8]) {
     conn.execute(
         "INSERT INTO steps (idx, step_type, status, metadata, step_format) VALUES (?1, 132, ?2, ?3, 0)",
@@ -162,7 +164,6 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
         "2026-12-07 03:50:32.000000+00:00",
         "antigravity-cli",
     );
-    // Subagent conversation must not be counted as a top-level session.
     fixture.summary(
         "conv-child",
         "conv-main",
@@ -171,7 +172,6 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
         "2026-12-07 03:50:35.000000+00:00",
         "antigravity-cli",
     );
-    // Mirrored summary owned by the other Antigravity data folder must be skipped.
     fixture.summary(
         "conv-from-app",
         "",
@@ -185,7 +185,7 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
     insert_step(
         &conv,
         0,
-        3,
+        STEP_STATUS_DONE,
         &encode_metadata(
             1_796_615_430,
             250_000_000,
@@ -196,11 +196,10 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
             )),
         ),
     );
-    // Unfinished step (status != 3) must be ignored.
     insert_step(
         &conv,
         1,
-        7,
+        STEP_STATUS_RUNNING,
         &encode_metadata(
             1_796_615_432,
             0,
@@ -211,11 +210,10 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
             )),
         ),
     );
-    // Completed invoke_subagent matches agent name.
     insert_step(
         &conv,
         2,
-        3,
+        STEP_STATUS_DONE,
         &encode_metadata(
             1_796_615_435,
             500_000_000,
@@ -226,8 +224,8 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
             )),
         ),
     );
-    // Corrupt metadata blob is ignored safely without failing the scan.
-    insert_step(&conv, 3, 3, &[0xff, 0xff, 0xff, 0xff]);
+    let corrupt_metadata = [0xff, 0xff, 0xff, 0xff];
+    insert_step(&conv, 3, STEP_STATUS_DONE, &corrupt_metadata);
 
     let scan = observe_antigravity_database(
         &fixture.data_dir,
@@ -239,7 +237,11 @@ fn antigravity_database_reads_top_level_sessions_read_file_and_subagent_calls() 
     .unwrap_or_else(|error| panic!("scan: {error}"));
 
     assert!(scan.resume_from_ms.is_none());
-    assert_eq!(scan.report.sessions.len(), 1);
+    assert_eq!(
+        scan.report.sessions.len(),
+        1,
+        "a subagent conversation and the other data folder's mirrored summary are not sessions"
+    );
     assert_eq!(
         scan.report.sessions[0].relative_path,
         "conversation/conv-main"
@@ -368,8 +370,12 @@ fn a_step_that_finishes_after_a_scan_is_counted_by_the_next_scan() {
         "antigravity",
     );
     let conversation = fixture.conversation("conv-1");
-    // Still running (any status but done) when the first scan reads it.
-    insert_step(&conversation, 0, 7, &review_read("call_1", STEP_SECONDS));
+    insert_step(
+        &conversation,
+        0,
+        STEP_STATUS_RUNNING,
+        &review_read("call_1", STEP_SECONDS),
+    );
     let first = observe_antigravity_database(
         &fixture.data_dir,
         &resources,
@@ -380,7 +386,6 @@ fn a_step_that_finishes_after_a_scan_is_counted_by_the_next_scan() {
     .unwrap_or_else(|error| panic!("first scan: {error}"));
     assert_eq!(observed_times(&first), []);
 
-    // It finishes after the first scan; the step keeps its start time.
     conversation
         .execute("UPDATE steps SET status = 3 WHERE idx = 0", [])
         .unwrap_or_else(|error| panic!("finish step: {error}"));
@@ -418,9 +423,13 @@ fn a_resumed_scan_counts_steps_older_than_where_it_resumes() {
     ] {
         fixture.summary(id, "", 0, modified, modified, "antigravity");
     }
-    // The last conversation began before the first scan stopped, at 03:52.
-    let conversation = fixture.conversation("conv-3");
-    insert_step(&conversation, 0, 3, &review_read("call_1", STEP_SECONDS));
+    let began_before_the_first_scan_stopped = fixture.conversation("conv-3");
+    insert_step(
+        &began_before_the_first_scan_stopped,
+        0,
+        STEP_STATUS_DONE,
+        &review_read("call_1", STEP_SECONDS),
+    );
     let limits = AntigravityLimits {
         max_conversations: 2,
         ..AntigravityLimits::default()
@@ -534,8 +543,12 @@ fn a_long_conversation_reads_its_newest_steps_and_reports_the_rest_unread() {
         ]
     );
     assert!(scan.report.truncated);
-    // Reading again from a later time would read the same steps: nothing to resume.
-    assert_eq!(scan.resume_from_ms, None);
-    // The session still starts at its first step.
-    assert_eq!(scan.report.sessions[0].started_at_ms, 1_796_615_430_000);
+    assert_eq!(
+        scan.resume_from_ms, None,
+        "reading again from a later time would read the same steps"
+    );
+    assert_eq!(
+        scan.report.sessions[0].started_at_ms, 1_796_615_430_000,
+        "the session still starts at its first step"
+    );
 }

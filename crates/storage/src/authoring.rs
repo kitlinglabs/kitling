@@ -264,14 +264,8 @@ impl Default for ResourceAuthoring {
     }
 }
 
-/// Exports a verified portable package to a new directory.
-///
-/// The package contains `state.json`, every Resource's verified current bundle, each published
-/// revision's files with every Resource's head, and the sources Resources follow with their
-/// Pins and baselines, and the followed marketplaces. Machine-local Projects, Targets,
-/// installation receipts, approvals, Project trust, usage, eval runs, update checks, native
-/// source links, and `SQLite` metadata are left out. The destination is created atomically and
-/// must not exist.
+/// Exports a verified portable package to a new directory, which must not exist. Machine-local
+/// state is left out.
 pub fn export_portable_package(data_root: &Path, destination: &Path) -> Result<(), AuthoringError> {
     let mut session = LibraryWriteSession::acquire(data_root)?;
     reject_package_overlap(data_root, destination)?;
@@ -285,13 +279,8 @@ pub struct LibraryImport {
     pub marketplaces: usize,
 }
 
-/// Imports a verified portable package into the Library at `data_root`, which must have no
-/// Resources and no sources.
-///
-/// Every current bundle, revision, and baseline is verified against its manifest before anything
-/// is written, and the whole import commits in one authoring transaction. A version-5 package
-/// carries no history or sources: each Resource starts its history here. A package from a newer
-/// Kitling is refused.
+/// The Library at `data_root` must have no Resources and no sources. Everything is verified
+/// before anything is written, and the import commits in one authoring transaction.
 pub fn import_portable_package(
     data_root: &Path,
     package_root: &Path,
@@ -299,11 +288,7 @@ pub fn import_portable_package(
     library_transfer::import(data_root, package_root)
 }
 
-/// Records a completed tracked installation in the canonical library metadata.
-///
-/// The target bytes must already have been committed by the harness workflow. This function
-/// serializes metadata writers with resource authoring, re-reads the current library under the
-/// shared advisory lock, and atomically publishes the authoritative `SQLite` metadata.
+/// The target bytes must already have been committed by the harness workflow.
 pub fn record_installation(
     data_root: &Path,
     installation: InstallationReceipt,
@@ -313,9 +298,7 @@ pub fn record_installation(
     session.record_installation(installation, precondition)
 }
 
-/// Removes a completed tracked-installation receipt from canonical library metadata.
-///
-/// The harness artifact must already have been safely removed by the harness workflow.
+/// The harness artifact must already have been removed by the harness workflow.
 pub fn record_installation_removal(
     data_root: &Path,
     expected: &InstallationReceipt,
@@ -332,8 +315,7 @@ struct BundleContent {
     media_type: String,
 }
 
-/// Reads a capsule's files and checks them against its manifest: confined regular files whose
-/// bytes, sizes, and modes reproduce `manifest_files` exactly.
+/// Confined regular files whose bytes, sizes, and modes reproduce `manifest_files` exactly.
 fn verified_capsule_files(
     capsule_root: &Path,
     manifest_files: &[ResourceFile],
@@ -424,11 +406,8 @@ struct LibraryLock {
     acquired_at: std::time::Instant,
 }
 
-/// Shared cross-process admission held by one in-flight durable ledger operation.
-///
-/// Every mutation holds an admission from before its ledger `begin` until its terminal state.
-/// Interrupted-operation recovery runs only when no admission is held, so it can never promote a
-/// live operation in this or another process to recovery review.
+/// Held from before an operation's ledger `begin` until its terminal state. Recovery runs only
+/// when no admission is held, so it never promotes a live operation to recovery review.
 pub struct OperationAdmission {
     _file: File,
 }

@@ -14,7 +14,8 @@ use engine::insights::{
     activity::{ActivityWindow, HarnessSessionCount},
     usage_overview::{
         ContextSnapshot, HarnessAvailability, HarnessFootprint, HarnessLoads, LOAD_BUCKETS,
-        ResourceDelivery, ResourceEvidence, ResourceOrigin, UsageOverviewRequest,
+        OffCopy, OffCopyOrigin, ResourceDelivery, ResourceEvidence, ResourceOrigin,
+        UsageOverviewRequest,
     },
 };
 use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
@@ -34,16 +35,9 @@ pub struct StoredUsageEvidence {
 }
 
 impl LibraryStore {
-    /// Reads the Usage evidence for `window` ending at `now_ms`: each Resource's identity,
-    /// origin, head precondition, creation time, deliveries (present native sources and
-    /// installed receipts, with their scope and when Kitling first saw them there), loads per
-    /// harness, newest load, current rendered footprints, and the sessions that offered it or
-    /// started once Kitling first saw it, plus sessions per harness, each harness's first
-    /// recorded session, and the context snapshot nearest the window start. Nothing is
-    /// classified here.
-    ///
-    /// Reading records first-seen times ([`Self::record_usage_first_seen`]) before it reads
-    /// them back, so the first read after a file appears is the one that dates it.
+    /// Nothing is classified here. Reading records first-seen times
+    /// ([`Self::record_usage_first_seen`]) before it reads them back, so the first read after a
+    /// file appears is the one that dates it.
     pub fn usage_evidence(
         &self,
         window: ActivityWindow,
@@ -66,9 +60,8 @@ impl LibraryStore {
         })
     }
 
-    /// Records the day's idle context per harness, replacing an earlier scan's row for the same
-    /// day and harness, then keeps only each harness's newest [`MAX_ACTIVITY_DAY_BUCKETS`] days.
-    /// Machine-local history: never exported, and removed by Clear history.
+    /// Keeps each harness's newest [`MAX_ACTIVITY_DAY_BUCKETS`] days. Machine-local history:
+    /// never exported, and removed by Clear history.
     pub fn record_context_snapshots(
         &mut self,
         snapshots: &[ContextSnapshot],
@@ -177,13 +170,10 @@ impl LibraryStore {
         Ok(baselines)
     }
 
-    /// Keep: records that Usage stops suggesting each Resource of `kept` for deletion while its
-    /// head stays at the bundle digest given with it, replacing an earlier Keep, in one
-    /// transaction. Machine-local: never exported, and Clear history leaves it, since it is a
-    /// decision rather than history. Each Resource stands on its own: its result, in order, is
-    /// [`LibraryError::NotFound`] for an unknown Resource or [`LibraryError::Conflict`] when the
-    /// digest is no longer its head's (the user decided on content that has changed), and the
-    /// rest are kept.
+    /// Keep: Usage stops suggesting each Resource for deletion while its head stays at the given
+    /// digest. Machine-local, and Clear history leaves it, since it is a decision rather than
+    /// history. A digest no longer at the head is a [`LibraryError::Conflict`] for that Resource
+    /// alone: the user decided on content that has changed.
     pub fn keep_resources(
         &mut self,
         kept: &[engine::mutations::KeptResource],
@@ -362,6 +352,7 @@ impl LibraryStore {
                     .transpose()?,
                 off,
                 automatic_invocation_off,
+                off_copies: Vec::new(),
             };
             resources.insert(id, evidence);
         }
@@ -501,27 +492,22 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Where each Resource is delivered: present native sources and installed receipts, with
-    /// the scope of the source or the receipt's Target. Mirrors the Library list's availability.
-    /// One delivery per harness and scope; its `since_ms` is Kitling's first-seen time there,
-    /// recorded from the earliest birth time among the files delivered there (a source's real
-    /// path, a receipt's artifact root) and the earliest session that offered the Resource. A
-    /// file that cannot be read adds nothing; with nothing recorded it is unknown.
+    /// Mirrors the Library list's availability, one delivery per harness and scope.
     fn attach_usage_deliveries(
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
     ) -> Result<(), LibraryError> {
-        for (resource_id, harness, scope, path) in super::query_vec(
+        for (resource_id, harness, scope, path, is_install) in super::query_vec(
             &self.connection,
-            "SELECT source.resource_id, source.harness, source.scope, source.real_path
+            "SELECT source.resource_id, source.harness, source.scope, source.real_path, 0
              FROM native_sources AS source
              WHERE source.status != 'missing'
              UNION
              SELECT installation.resource_id, installation.harness, installation.scope,
-                    installation.artifact_root
+                    installation.artifact_root, 1
              FROM installations AS installation
              WHERE installation.status NOT IN ('missing', 'not-installed')
-             ORDER BY 1, 2, 3",
+             ORDER BY 1, 2, 3, 5",
             [],
             "query usage deliveries",
             |row| {
@@ -530,6 +516,7 @@ impl LibraryStore {
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
                 ))
             },
         )? {
@@ -542,6 +529,24 @@ impl LibraryStore {
             };
             let harness = stored_harness(&harness)?;
             let scope = stored_scope(&scope)?;
+            if resource.off {
+                let origin = if is_install {
+                    OffCopyOrigin::ModifiedCopy
+                } else {
+                    OffCopyOrigin::UserCopy
+                };
+                if !resource
+                    .off_copies
+                    .iter()
+                    .any(|known| known.harness == harness && known.path == path)
+                {
+                    resource.off_copies.push(OffCopy {
+                        harness,
+                        origin,
+                        path: path.clone(),
+                    });
+                }
+            }
             let since_ms = path.as_deref().and_then(file_birth_ms);
             // Rows arrive ordered by Resource, harness and scope, so a group is adjacent.
             match resource
@@ -621,11 +626,8 @@ impl LibraryStore {
 type FirstSeenTimes = HashMap<String, Vec<(HarnessId, Scope, i64)>>;
 
 impl LibraryStore {
-    /// Records when Kitling first saw each Resource in a harness: from `births` (Resource,
-    /// harness, scope, file birth time), and at user scope from the earliest recorded session
-    /// that offered it there. A time only ever moves earlier, so a file Kitling rewrites or
-    /// moves never makes a Resource new again. Machine-local and kept by Clear history. All of
-    /// it is one write transaction.
+    /// A time only ever moves earlier, so a file Kitling rewrites or moves never makes a Resource
+    /// new again. Machine-local and kept by Clear history.
     fn record_usage_first_seen(
         &self,
         births: &[(&str, HarnessId, Scope, i64)],

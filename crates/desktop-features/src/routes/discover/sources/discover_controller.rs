@@ -1,11 +1,7 @@
-//! Loads the Discover page's Kitling picks (design spec S7a) and installs a pick or plugin in one
-//! click. The catalog is read offline first (saved or bundled), then
-//! refreshed from the Kitling host; both run off the foreground, and a failed refresh keeps the
-//! picks shown.
+//! Loads the Discover page's Kitling picks and installs a pick, plugin, or result in one click.
 //!
-//! Search is local: the Library's own marketplace catalogs are read from the git cache for
-//! it, and Install on a repository result fetches the repository anonymously and installs it (or
-//! opens Discover scoped to it, for a marketplace).
+//! The catalog is read offline first (saved or bundled), then refreshed from the Kitling host;
+//! a failed refresh keeps the picks shown. Install on a repository result fetches it anonymously.
 
 use super::sources_controller::DiscoverFlow;
 use crate::routes::discover::discover_picks::{DiscoverPicks, ResultFetch};
@@ -31,8 +27,8 @@ const SPINNER_DELAY: Duration = Duration::from_millis(300);
 pub(crate) const NO_LIBRARY_TO_INSTALL: &str =
     "Your Library isn’t open yet. Try again in a moment.";
 
-/// How a repository discovery found is fetched: never with the user's credentials (sources
-/// plan, Decisions → Access), with the app's own wait and fetch limits.
+/// How a repository discovery found is fetched: never with the user's credentials, with the
+/// app's own wait and fetch limits.
 pub(crate) const DISCOVERED_FETCH: FetchAuthority = FetchAuthority::Anonymous;
 
 impl DiscoverFlow {

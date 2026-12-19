@@ -153,7 +153,6 @@ impl UsageChangedPath {
         Ok(Self(path))
     }
 
-    /// Returns the confined relative path.
     #[must_use]
     pub fn as_path(&self) -> &std::path::Path {
         &self.0
@@ -1040,9 +1039,12 @@ mod tests {
         };
         let mut request =
             ActivityScanRequest::dirty_sources(vec![change(0..MAX_USAGE_CHANGED_PATHS)]);
-        // Paths already selected keep the request exact.
         request.merge(ActivityScanRequest::dirty_sources(vec![change(0..1)]));
-        assert_eq!(request.changed_paths(&key).len(), MAX_USAGE_CHANGED_PATHS);
+        assert_eq!(
+            request.changed_paths(&key).len(),
+            MAX_USAGE_CHANGED_PATHS,
+            "paths already selected keep the request exact"
+        );
         request.merge(ActivityScanRequest::dirty_sources(vec![change(
             MAX_USAGE_CHANGED_PATHS..MAX_USAGE_CHANGED_PATHS + 1,
         )]));
@@ -1228,7 +1230,6 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         assert_eq!(commits.len(), 2);
-        // What the failed source keeps says why it has no coverage.
         assert_eq!(
             commits
                 .iter()
@@ -1238,7 +1239,7 @@ mod tests {
                     })
                 .count(),
             1,
-            "{commits:?}"
+            "what the failed source keeps says why it has no coverage: {commits:?}"
         );
     }
 
@@ -1395,9 +1396,9 @@ mod tests {
         );
     }
 
-    /// An offer names its session by the same digest, never by a path.
     #[test]
-    fn session_offers_are_validated() -> Result<(), UsageContractError> {
+    fn a_session_offer_names_its_session_by_digest_never_by_path() -> Result<(), UsageContractError>
+    {
         use crate::insights::activity::SessionOffer;
 
         let key = source(HarnessId::ClaudeCode, "projects");

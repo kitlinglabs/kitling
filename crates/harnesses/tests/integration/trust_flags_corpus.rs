@@ -232,8 +232,6 @@ fn every_malicious_fixture_raises_exactly_its_expected_flags() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Every kind is shown by at least one malicious fixture, so a detector cannot silently stop
-/// firing. A kind added by the plan arrives with its fixture.
 #[test]
 fn every_kind_has_a_malicious_fixture() {
     let mut named = Vec::new();
@@ -250,7 +248,10 @@ fn every_kind_has_a_malicious_fixture() {
         .map(kind_name)
         .filter(|kind| !named.contains(kind))
         .collect::<Vec<_>>();
-    assert!(missing.is_empty(), "no malicious fixture for {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "no malicious fixture for {missing:?}, so its detector could silently stop firing"
+    );
 }
 
 #[test]

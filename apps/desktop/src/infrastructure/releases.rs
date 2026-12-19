@@ -1,9 +1,8 @@
-//! Kitling's GitHub Release update source: the production release port.
+//! Kitling's GitHub Release update source.
 //!
-//! It reads the repository's latest release and picks the DMG by its exact name suffix.
-//! gpui-updater's `GitHubSource` matches assets by substring and takes the first match, which
-//! the DMG's own `.minisig` sidecar also satisfies, so it could hand the updater a signature
-//! file as the installer.
+//! It picks the DMG by its exact name suffix: gpui-updater's `GitHubSource` matches assets by
+//! substring, which the DMG's own `.minisig` sidecar also satisfies, so it could hand the updater
+//! a signature file as the installer.
 
 use std::time::Duration;
 
@@ -15,9 +14,8 @@ use ureq::tls::{RootCerts, TlsConfig};
 pub(crate) const RELEASE_OWNER: &str = "kitlinglabs";
 pub(crate) const RELEASE_REPOSITORY: &str = "kitling";
 
-/// How the release workflow names the DMG: `Kitling-<version>-macos-ARM64.dmg`.
+/// `Kitling-<version>-macos-ARM64.dmg`.
 const DMG_SUFFIX: &str = "-macos-ARM64.dmg";
-/// The DMG's detached minisign signature is published as `<dmg name>.minisig`.
 const SIGNATURE_SUFFIX: &str = ".minisig";
 /// `shasum -a 256` output covering the DMG.
 const CHECKSUMS_ASSET: &str = "SHA256SUMS";
@@ -105,8 +103,7 @@ impl GitHubRelease {
     }
 }
 
-/// The release as the updater sees it: the DMG (never one of its sidecars), its signature, and
-/// its SHA-256 from `checksums` when the release publishes them.
+/// The DMG, never one of its sidecars.
 fn release_for_this_mac(
     release: &GitHubRelease,
     checksums: Option<&str>,
@@ -142,7 +139,7 @@ fn release_for_this_mac(
     })
 }
 
-/// The lowercase SHA-256 `shasum -a 256` recorded for `file` (`<hex>  <name>` lines).
+/// Reads `<hex>  <name>` lines.
 fn sha256_for(checksums: &str, file: &str) -> Option<String> {
     checksums.lines().find_map(|line| {
         let (hash, name) = line.trim().split_once(char::is_whitespace)?;

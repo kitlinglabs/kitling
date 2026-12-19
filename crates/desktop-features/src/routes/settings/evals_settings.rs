@@ -1,8 +1,7 @@
-//! Settings › Evals (E13; architecture docs, "What the person chooses"): the Runs group's
-//! words and how its values read and write. The harness and drafting groups are Set up evals'
-//! own form ([`crate::routes::evals::eval_setup`]); this module adds what only Settings shows,
-//! and the setup a change saves. A change here applies to new evals and runs: an existing eval
-//! keeps the models in its own `evals/config.toml`.
+//! Settings › Evals: the Runs group's words and how its values read and write.
+//!
+//! A change here applies to new evals and runs: an existing eval keeps the models in its own
+//! `evals/config.toml`.
 
 use std::num::NonZeroU64;
 
@@ -180,7 +179,6 @@ mod tests {
         }
     }
 
-    /// A change keeps a harness the form doesn't list and carries the Runs group's values.
     #[test]
     fn a_settings_change_keeps_unlisted_harnesses_and_the_runs_values() {
         let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));

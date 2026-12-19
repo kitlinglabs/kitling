@@ -342,15 +342,16 @@ fn a_bundled_catalog_loads_offline() -> TestResult {
         vec!["Release notes"]
     );
 
-    // The catalog shipped in this repository is unsigned and the production keys are
-    // placeholders: the app shows an empty catalog and never fails.
     let shipped = KitlingCatalog::open(CatalogConfig::production(None));
-    assert!(shipped.current().entries.is_empty());
+    assert!(
+        shipped.current().entries.is_empty(),
+        "the shipped catalog is unsigned and the production keys are placeholders: \
+         the app shows an empty catalog and never fails"
+    );
     Ok(())
 }
 
-/// No key could accept an answer, so nothing is asked: the page never reports the placeholder
-/// host as "Offline".
+/// The page must never report the placeholder host as "Offline".
 #[test]
 fn a_catalog_with_no_keys_never_fetches() -> TestResult {
     let transport = FakeTransport::default();
@@ -705,8 +706,6 @@ fn installing_a_pick_never_starts_git() -> TestResult {
     std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
     std::fs::set_permissions(&fake_git, permissions)?;
 
-    // Negative control: the same harness running `git` leaves the marker, so its absence
-    // below means git never started.
     let control = scratch.path().join("control");
     assert!(
         run_child_with_fake_git(&bin, &control, true)?,
@@ -714,7 +713,7 @@ fn installing_a_pick_never_starts_git() -> TestResult {
     );
     assert!(
         control.exists(),
-        "the fake git reports a run through the harness"
+        "the fake git leaves the marker when it runs, so its absence below means git never started"
     );
 
     let marker = scratch.path().join("git-ran");
@@ -799,12 +798,11 @@ fn source_statuses_read_every_page() -> TestResult {
     Ok(())
 }
 
-/// A pick follows the same update path as a git source: a newer catalog moving its pin is
-/// offered by the update check (reading the catalog only, never the pick's repository), at
-/// most one notification a day; skipping stops the offer; taking it reads the pinned archive
-/// and moves the pin and the Library copy through `ResolveUpstream`.
 #[test]
-#[allow(clippy::too_many_lines)] // Offered, notified, skipped, then taken, in one Library.
+#[expect(
+    clippy::too_many_lines,
+    reason = "offered, notified, skipped, then taken, in one Library"
+)]
 fn a_moved_pick_is_offered_then_skipped_or_taken() -> TestResult {
     use crate::git::sources::Caller;
     use crate::sources::{
@@ -1050,8 +1048,6 @@ fn the_transport_sends_no_credentials() -> TestResult {
     Ok(())
 }
 
-/// A redirect is never followed, to another host or anywhere: the `3xx` is a failure, and the
-/// host it names gets no connection.
 #[test]
 fn the_transport_never_follows_a_redirect() -> TestResult {
     let elsewhere = TcpListener::bind("127.0.0.1:0")?;

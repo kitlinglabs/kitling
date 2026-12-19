@@ -4,8 +4,6 @@ use super::*;
 use crate::test_harness::{click, label_of};
 use gpui::TestAppContext;
 
-/// Typing a suggestion's address while its preview is still read makes it the person's own:
-/// the preview failing then says why on the row, rather than dropping it.
 #[gpui::test]
 fn typing_a_suggestion_being_read_keeps_it_when_the_read_fails(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);

@@ -202,7 +202,7 @@ fn needs_extension(client: McpClient) -> String {
             format!(
                 "Needs the {} extension: run {}, then restart {}.",
                 extension.package,
-                extension.install,
+                extension.install_command,
                 client.label()
             )
         },
@@ -414,8 +414,6 @@ mod tests {
         );
     }
 
-    /// A build without the command-line tool says so instead of pointing at an install that
-    /// cannot happen; a build that includes it asks for the install first.
     #[test]
     fn connecting_names_the_missing_command_line_tool_accurately() {
         assert_eq!(
@@ -432,8 +430,6 @@ mod tests {
         );
     }
 
-    /// Another copy of Kitling offers Reinstall; a file Kitling didn't put there is named and
-    /// never replaced, and connecting asks for it to go first.
     #[test]
     fn a_kitling_that_isnt_this_apps_says_whose_it_is() {
         let other = CliInstall::OtherCopy("/usr/local/bin/kitling".into());
@@ -629,8 +625,6 @@ mod tests {
         );
     }
 
-    /// Under the home folder the socket shows as `~/…`, as installed paths and the Library's
-    /// location do, so the label never spells out the home folder.
     #[test]
     fn socket_label_shows_the_home_folder_as_a_tilde() {
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {

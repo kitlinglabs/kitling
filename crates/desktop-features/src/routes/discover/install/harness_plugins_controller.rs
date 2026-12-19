@@ -1,11 +1,8 @@
-//! Reading what Kitling did with the harnesses' plugins, a Project's team plugins in the
-//! picker, and the queue that brings each chosen plugin over.
+//! The harnesses' plugins, a Project's team plugins, and the queue that brings plugins over.
 //!
-//! The queue works in three steps: it reads every chosen plugin (its marketplace, then its
-//! files), asks once about all of them in one sheet, then installs each with its answers. A
-//! plugin that could not be read, or whose install fails (the Library changed under an answer
-//! since the read, say), ends in the queue's one summary; nothing is asked twice. Setup's
-//! chosen plugins of a marketplace go through the same queue.
+//! The queue reads every chosen plugin, asks once about all of them in one sheet, then
+//! installs each with its answers. A plugin that could not be read, or whose install fails,
+//! ends in the queue's one summary; nothing is asked twice.
 
 use super::install_controller::InstallFlow;
 use super::one_click_install::{InstallEnd, ReadInstall, Replaced, UndoReplace, UnreadPlugin};

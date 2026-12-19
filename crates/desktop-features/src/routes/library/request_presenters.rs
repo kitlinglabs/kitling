@@ -1,7 +1,6 @@
-//! Copy for what waits for the user's yes: the "Wants more tools" row marker, the banner in a
-//! Resource's details, and the lines that name a proposed source or a command-line trust request
-//! (in a notification and in Settings). Every name an agent or a source chose is shown through
-//! the sanitiser.
+//! Copy for what waits for the user's yes.
+//!
+//! Every name an agent or a source chose is shown through the sanitiser.
 
 use super::library_requests::{LibraryRequests, RequestKey};
 use crate::routes::discover::install::install_sheet_presenters::permission_sentence;
@@ -187,7 +186,6 @@ mod tests {
         }
     }
 
-    /// A request names who filed it in plain words, never the raw actor id.
     #[test]
     fn requests_name_who_filed_them() {
         assert_eq!(requester("agent:claude-code"), "Claude");

@@ -1,5 +1,3 @@
-//! Tests for `state.rs`.
-
 use super::*;
 use crate::routes::resource_editor::drafts::ResourceDraftHost as _;
 use gpui::TestAppContext;
@@ -46,7 +44,10 @@ fn edited(content: &str) -> EditorDraft {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn a_newer_edit_makes_the_earlier_draft_write_and_recovery_stale(cx: &mut TestAppContext) {
     let (route, mut cx) = crate::test_harness::editor_window(cx);
     cx.update(|_, cx| {
@@ -81,7 +82,10 @@ fn a_newer_edit_makes_the_earlier_draft_write_and_recovery_stale(cx: &mut TestAp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn a_recovered_draft_applies_until_a_new_session_rejects_the_old_completions(
     cx: &mut TestAppContext,
 ) {
@@ -114,26 +118,31 @@ fn a_recovered_draft_applies_until_a_new_session_rejects_the_old_completions(
             assert_eq!(route.surface, EditorSurface::Markdown);
             assert!(route.track_input_changes);
 
-            // A new session rejects every completion started by the previous one.
             let next_session = route
                 .begin(
                     ResourceAuthoringIntent::Create,
                     &EditorDraft::empty(ResourceKind::Agent),
                 )
                 .unwrap_or_else(|error| panic!("second editor should start: {error}"));
-            assert!(!route.accepts_completion(session_generation, 7));
+            assert!(
+                !route.accepts_completion(session_generation, 7),
+                "a new session rejects every completion started by the previous one"
+            );
             assert!(route.accepts_completion(next_session, 0));
         });
     });
 }
 
-// Drift pins: the editor sheet and the inspector share one draft workflow, so the busy and
-// unreadable-draft cases below each have an inspector twin in `resource_edit_controller.rs`.
+// The busy and unreadable-draft cases below each have an inspector twin in
+// `resource_edit_controller.rs`: both editors share one draft workflow.
 
 const LIBRARY_BUSY_DRAFT: &str = "Your Library is busy. The draft was not saved.";
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn busy_library_reports_the_unsaved_sheet_draft(cx: &mut TestAppContext) {
     let (route, mut cx) = crate::test_harness::editor_window(cx);
     cx.update(|_, cx| {
@@ -158,7 +167,10 @@ fn busy_library_reports_the_unsaved_sheet_draft(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn unreadable_recovery_draft_is_reported_by_the_sheet(cx: &mut TestAppContext) {
     let (route, mut cx) = crate::test_harness::editor_window(cx);
     let (responder, response) = engine::responder::channel();
@@ -192,7 +204,10 @@ fn unreadable_recovery_draft_is_reported_by_the_sheet(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn changing_the_kind_is_one_edit_of_the_draft(cx: &mut TestAppContext) {
     let (route, mut cx) = crate::test_harness::editor_window(cx);
     cx.update(|window, cx| {
@@ -220,10 +235,8 @@ fn changing_the_kind_is_one_edit_of_the_draft(cx: &mut TestAppContext) {
     });
 }
 
-/// The create dialog shows the command Claude Code calls the new Resource by, from the derived
-/// identifier: capped at 64 bytes and cut where a word ends, never from a name that has none.
 #[test]
-fn the_invocation_line_shows_the_derived_command() {
+fn the_invocation_line_caps_the_command_at_64_bytes_on_a_word_end() {
     let long =
         "Review pull requests for security regressions and summarize the risky changes, thank you";
     assert_eq!(
@@ -254,7 +267,10 @@ fn the_invocation_line_shows_the_derived_command() {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn a_new_name_without_a_letter_or_digit_is_said_at_once(cx: &mut TestAppContext) {
     let (route, mut cx) = crate::test_harness::editor_window(cx);
     cx.update(|window, cx| {
@@ -291,7 +307,10 @@ fn a_new_name_without_a_letter_or_digit_is_said_at_once(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
 fn an_automatic_skill_without_a_description_is_refused_on_the_description(cx: &mut TestAppContext) {
     let (route, mut cx) = crate::test_harness::editor_window(cx);
     cx.update(|window, cx| {

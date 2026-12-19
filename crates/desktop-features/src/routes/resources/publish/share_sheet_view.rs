@@ -243,7 +243,7 @@ impl ShareSheetView {
         )
     }
 
-    #[allow(clippy::too_many_lines)] // One sheet step, read top to bottom.
+    #[expect(clippy::too_many_lines, reason = "One sheet step, read top to bottom")]
     fn marketplace(&self, step: &MarketplaceStep, cx: &App) -> (AnyElement, Vec<AnyElement>) {
         let none_listed = matches!(&step.candidates, Candidates::Ready(rows) if rows.is_empty());
         let list = match &step.candidates {

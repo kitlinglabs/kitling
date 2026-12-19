@@ -1,6 +1,7 @@
-// Child modules expose crate-internal helpers as `pub(crate)` so sibling Modules import them
-// from their owning file; the nursery lint misreads those as redundant.
-#![allow(clippy::redundant_pub_crate)]
+#![allow(
+    clippy::redundant_pub_crate,
+    reason = "child modules expose crate-internal helpers as `pub(crate)` for sibling modules"
+)]
 
 use std::collections::HashSet;
 use std::fs;
@@ -230,7 +231,6 @@ impl ReviewedArtifact {
         })
     }
 
-    /// Returns the confinement root used for the reviewed artifact.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root

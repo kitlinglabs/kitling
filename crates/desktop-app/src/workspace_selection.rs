@@ -1,9 +1,6 @@
 use domain::library::Project;
 
-/// The single workspace lens used by the Library sidebar and resource inspector.
-///
-/// A global selection is deliberately distinct from a project selection. This keeps operational
-/// harness locations honest: a project-scoped view must not silently fall back to a global target.
+/// A project-scoped view must never silently fall back to a global target.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum WorkspaceSelection {
     #[default]

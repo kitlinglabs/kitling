@@ -1,10 +1,8 @@
-//! The semantic executor: every registered scenario under `TestAppContext` (no Metal), light
-//! theme at regular width, with the same acts, expectations, and frame rules as the runner.
+//! The semantic executor: every registered scenario under `TestAppContext` (no Metal), with the
+//! same acts, expectations, and frame rules as the runner.
 //!
-//! The runner opens the sandbox's copy of the generated `apps/desktop/tests/fixtures/library`;
-//! that folder is not committed, so this executor authors an equivalent Library from the same
-//! sources (`library-source/fixture.json`) through the app's authoring path. Names, kinds,
-//! descriptions, and tags match; ids and timestamps differ, and no scenario depends on them.
+//! The generated fixture Library is not committed, so this executor authors an equivalent one
+//! from the same sources; ids and timestamps differ, and no scenario depends on them.
 
 use crate::verify_app::KitlingVerify;
 use desktop_features::verify::mount;
@@ -140,7 +138,6 @@ fn bench(cx: &TestAppContext) -> Bench {
     }
 }
 
-/// The scenarios of `route` that run at regular width, as the semantic executor runs them.
 fn route_scenarios(route: ScenarioRoute) -> Vec<Scenario> {
     let scenarios: Vec<Scenario> = registry::scenarios()
         .unwrap_or_else(|error| panic!("{error}"))
@@ -153,9 +150,7 @@ fn route_scenarios(route: ScenarioRoute) -> Vec<Scenario> {
     scenarios
 }
 
-/// Every `of`th scenario of `route` from the `part`th meets its expectations and ends on a frame
-/// whose headings outline the page: exactly one level 1 heading (the route's title, visible or
-/// not), and no skipped level below it.
+/// Also checks the headings outline the page: exactly one level 1 heading and no skipped level.
 fn route_scenarios_meet_their_expectations(
     route: ScenarioRoute,
     part: usize,
@@ -201,8 +196,7 @@ fn route_scenarios_meet_their_expectations(
     );
 }
 
-/// The tests of each route's scenarios, in as many parts as it lists, so a route with many does
-/// not hold up the rest of the suite.
+/// Split into parts, so a route with many scenarios does not hold up the rest of the suite.
 macro_rules! route_scenario_tests {
     (without scenarios: $($bare:ident)|*; $($route:ident in $of:tt: $($name:ident = $part:literal),+;)*) => {
         $($(
@@ -279,9 +273,8 @@ fn ask_to_delete_code_review(scenario: Scenario) -> Scenario {
         ))
 }
 
-/// Asserts that `scenario`'s acts and expectations pass. The frame rules are left to the
-/// per-route scenario tests ([`route_scenarios_meet_their_expectations`]): a notification's
-/// close button is unnamed (gpui-component), and these scenarios end with one.
+/// Skips the frame rules: a notification's close button is unnamed (gpui-component), and these
+/// scenarios end with one.
 fn assert_passes(scenario: &Scenario, pristine: &Pristine, cx: &TestAppContext) {
     let failures: Vec<Failure> = run_scenario(scenario, pristine, cx)
         .unwrap_or_else(|error| panic!("{error}"))
@@ -328,8 +321,6 @@ fn a_scenario_answers_the_delete_confirmation(cx: &TestAppContext) {
     assert_passes(&delete, &bench.pristine, cx);
 }
 
-/// Every scenario starts from the pristine fixture Library: what one scenario changes (here a
-/// new Resource) never reaches the next.
 #[gpui::test]
 fn scenarios_never_see_each_others_changes(cx: &TestAppContext) {
     let bench = bench(cx);
@@ -360,8 +351,6 @@ fn scenarios_never_see_each_others_changes(cx: &TestAppContext) {
     assert_passes(&untouched, &bench.pristine, cx);
 }
 
-/// Every scenario starts from the pristine home, where its seeds go and the app reads, as under
-/// the runner: Claude Code seeded for one scenario never leaks into the next frame's Setup.
 #[gpui::test]
 fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
     let bench = bench(cx);

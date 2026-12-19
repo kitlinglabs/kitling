@@ -1,14 +1,7 @@
 //! Native-source reconciliation policy for the `SQLite` backend.
 //!
-//! This module owns discovery classification, source identity matching, and watcher-root
-//! derivation. It is deliberately read-only; authoritative writes remain in the backend façade's
-//! mutation lane.
-//!
-//! A copy that held exactly a Library version and has since changed is an edit to that version,
-//! whether Kitling delivered it (its receipt) or adopted it (a tracked source, which records the
-//! bytes Kitling last read there). This module finds both; observation then adopts an edit to a
-//! copy that held the head as the new head when nothing else asks the person to choose
-//! (`SqliteLibraryBackend::adopt_edited_copies`).
+//! Read-only: authoritative writes stay in the backend's mutation lane. A copy that held exactly
+//! a Library version and has since changed, delivered or tracked, is an edit to that version.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -548,9 +541,8 @@ struct SourceMatch {
 
 /// Per-refresh lookup tables for source identity and canonical resource matching.
 ///
-/// Discovery has already paid the filesystem cost of reading and hashing each candidate. The
-/// reconciliation pass should therefore only perform in-memory identity lookups; in particular,
-/// it must not walk native source trees again to compare modification times.
+/// Discovery already read and hashed each candidate, so reconciliation never walks native
+/// source trees again.
 struct ReconciliationIndex {
     sources_by_location: HashMap<SourceLocationKey, Vec<SourceMatch>>,
     resources_by_kind_slug: HashMap<(domain::resource::ResourceKind, String), Vec<usize>>,
@@ -1173,11 +1165,8 @@ fn is_tracked_source_path(snapshot: &LibrarySnapshot, path: &Path) -> bool {
         })
 }
 
-/// Returns whether either recorded path still resolves to a file or directory.
-///
-/// Symbolic links are followed: a link whose target was deleted is missing, exactly like a
-/// deleted copy. Errors other than `NotFound` (for example permissions) are inconclusive and keep
-/// the source present rather than marking it missing on weak evidence.
+/// Follows links, so a link whose target was deleted is missing. Errors other than `NotFound`
+/// are inconclusive and keep the source present rather than marking it missing on weak evidence.
 fn source_path_exists(source: &NativeSourceRef) -> bool {
     [source.real_path.as_str(), source.logical_path.as_str()]
         .into_iter()
@@ -1200,11 +1189,9 @@ fn source_is_active(source: &NativeSourceRef, environment: &HarnessEnvironment) 
         })
 }
 
-/// Returns whether `path` lies strictly below `root`, textually or after canonicalizing both.
-///
 /// Unlike `harnesses::filesystem::inspection::path_belongs_to_root`, this resolves the path's
-/// final component too: a recorded Source whose symlink leaf points into a user discovery root
-/// is still active there, even when the link itself lives elsewhere.
+/// final component too: a recorded Source whose symlink leaf points into a discovery root is
+/// still active there.
 fn path_belongs_to_root(path: &Path, root: &Path) -> bool {
     if path != root && path.starts_with(root) {
         return true;
@@ -1291,8 +1278,11 @@ mod observation_tests {
                 .find(|candidate| candidate.item.name == name)
                 .cloned()
         };
-        // Only the unreadable bundle keeps its last reading; its sibling is read afresh.
-        assert_eq!(unavailable.candidates.len(), 2);
+        assert_eq!(
+            unavailable.candidates.len(),
+            2,
+            "only the unreadable bundle keeps its last reading"
+        );
         let retained = named(&unavailable, "retained").ok_or("retained is kept")?;
         let previous_retained = named(&previous, "retained").ok_or("retained was read")?;
         assert_eq!(retained.files, previous_retained.files);

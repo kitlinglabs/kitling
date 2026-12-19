@@ -772,7 +772,6 @@ fn a_project_whose_harness_folder_is_a_link_outside_it_receives_nothing()
     let files = files(&resource, false);
 
     let planned = plan_install(&resource, &files, &target, None);
-    // Planning through the link is refused.
     escapes_the_project(&planned);
     // Even a plan made before the link appeared is refused at apply.
     fs::remove_file(project.join(".claude"))?;
@@ -788,7 +787,6 @@ fn a_project_whose_harness_folder_is_a_link_outside_it_receives_nothing()
         None,
         "2026-11-06T00:00:00Z",
     );
-    // Applying through the link is refused.
     escapes_the_project(&applied);
     assert_eq!(
         fs::read_dir(outside.join("skills"))?.count(),
@@ -886,7 +884,6 @@ fn a_link_that_leaves_the_project_is_refused_for_delivery_inspection_and_removal
         let files = files(&resource, false);
 
         link_out(&project, &outside, how)?;
-        // Planning through the link is refused.
         escapes_the_project(&plan_install(&resource, &files, &target, None));
 
         fs::remove_file(project.join(".claude"))?;
@@ -902,7 +899,6 @@ fn a_link_that_leaves_the_project_is_refused_for_delivery_inspection_and_removal
         )?;
         fs::remove_dir_all(project.join(".claude"))?;
         link_out(&project, &outside, how)?;
-        // Inspection and removal through the link are refused.
         escapes_the_project(&inspect_installation(&target, &installed));
         escapes_the_project(&harnesses::workflow::remove_installation(
             &target, &installed,
@@ -1164,8 +1160,6 @@ fn a_project_copy_stays_out_of_git_for_this_clone_only() -> Result<(), Box<dyn s
     Ok(())
 }
 
-/// A skill's `evals/` folder is part of its Revision but never reaches a harness: delivering a
-/// skill with cases writes exactly the files of the same skill without them.
 #[test]
 fn eval_cases_are_never_delivered() -> Result<(), Box<dyn std::error::Error>> {
     for harness in HarnessId::BUILT_IN {

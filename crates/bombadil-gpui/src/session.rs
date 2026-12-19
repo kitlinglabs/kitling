@@ -1,5 +1,3 @@
-//! Stateful interactive GPUI session shared by the Bombadil JSONL driver and interactive CLIs.
-
 use crate::action::{Action, StepMode};
 use crate::app::{ActionOutcome, BombadilApp};
 use crate::backend::{Backend, LiveBackend, ScreenshotMode};
@@ -13,7 +11,6 @@ use gpui_verify::driver::{Driver as _, MAX_SETTLE_ROUNDS, queued_tasks};
 use image::RgbaImage;
 use std::time::Duration;
 
-/// Output of one [`Session::observe`] or [`Session::step`] call.
 #[derive(Clone, Debug)]
 pub struct StepOutput {
     pub observation: Observation,
@@ -34,11 +31,6 @@ pub struct Session<A: BombadilApp> {
 
 impl<A: BombadilApp> Session<A> {
     /// Prepares `app`, opens its root window on `backend`, and performs an initial settle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DriverError`] if app preparation, mounting, window creation, or initial settling
-    /// fails.
     pub fn open(mut app: A, backend: Backend) -> Result<Self, DriverError> {
         let mut live = LiveBackend::open(&mut app, backend)?;
         let _ = settle::step(&mut live, StepMode::default())?;
@@ -50,13 +42,11 @@ impl<A: BombadilApp> Session<A> {
         })
     }
 
-    /// Driver name reported in handshakes.
     #[must_use]
     pub fn name(&self) -> &str {
         self.app.name()
     }
 
-    /// Read-only access to the app instance.
     #[must_use]
     pub const fn app(&self) -> &A {
         &self.app
@@ -82,11 +72,7 @@ impl<A: BombadilApp> Session<A> {
         Ok(())
     }
 
-    /// Captures the current settled observation (and PNG bytes when [`ScreenshotMode::EveryState`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DriverError`] if the window closed or screenshot capture failed.
+    /// The settled observation, with PNG bytes when [`ScreenshotMode::EveryState`].
     pub fn observe(&mut self) -> Result<StepOutput, DriverError> {
         self.live()?;
         let settled = queued_tasks(&self.backend.executor()) == 0;
@@ -238,34 +224,21 @@ impl<A: BombadilApp> Session<A> {
         }
     }
 
-    /// Captures a raw RGBA screenshot of the current offscreen window (including any attached
-    /// native sheets). Returns `Ok(None)` on headless backends.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DriverError`] if redraw or Metal capture fails.
+    /// Includes any attached native sheets. Returns `Ok(None)` on headless backends.
     pub fn capture_rgba(&mut self) -> Result<Option<RgbaImage>, DriverError> {
         self.live()?;
         self.backend.draw_all()?;
         self.backend.capture_offscreen()
     }
 
-    /// Captures a PNG screenshot on demand. Returns `Ok(None)` on headless backends.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DriverError`] if capture or PNG encoding fails.
+    /// Returns `Ok(None)` on headless backends.
     pub fn capture_png(&mut self) -> Result<Option<Vec<u8>>, DriverError> {
         self.capture_rgba()?
             .map(|img| screenshot::encode_png(&img))
             .transpose()
     }
 
-    /// Logical display scale factor of the root window (`1.0` headless, typically `2.0` Retina).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DriverError::WindowGone`] if the root window is closed.
+    /// `1.0` headless, typically `2.0` Retina.
     pub fn scale_factor(&mut self) -> Result<f32, DriverError> {
         self.live()?;
         let root = self.backend.root();
@@ -274,11 +247,7 @@ impl<A: BombadilApp> Session<A> {
             .update_in(root, |window, _| window.scale_factor())?)
     }
 
-    /// Current logical viewport size `[width, height]` of the root window.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DriverError::WindowGone`] if the root window is closed.
+    /// Logical `[width, height]`.
     pub fn root_viewport(&mut self) -> Result<[f32; 2], DriverError> {
         self.live()?;
         let root = self.backend.root();
@@ -288,7 +257,6 @@ impl<A: BombadilApp> Session<A> {
         })?)
     }
 
-    /// Cleanly unmounts the app and closes its root window.
     pub fn close(mut self) {
         self.close_inner();
     }

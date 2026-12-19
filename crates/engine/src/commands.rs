@@ -334,6 +334,9 @@ library_commands! {
             resource_id: ResourceId,
             revision_id: RevisionId,
         } => InteractiveRead, EvalRevision;
+        ReadEvalRevisions {
+            revisions: Vec<(ResourceId, RevisionId)>,
+        } => InteractiveRead, EvalRevisions;
         ReadEvalIncoming { resource_id: ResourceId } => InteractiveRead, EvalIncoming;
         SetEvalChecks {
             resource_id: ResourceId,
@@ -404,6 +407,7 @@ library_commands! {
         PublicationRecorded {};
         EvalSkills { skills: Vec<crate::eval_records::EvalSkill> };
         EvalRevision { revision: Box<crate::eval_records::EvalRevision> };
+        EvalRevisions { revisions: crate::eval_records::EvalRevisionBatch };
         EvalIncoming { incoming: Option<Box<crate::eval_records::EvalIncoming>> };
         EvalChecksRecorded {};
         EvalRuns { runs: Vec<crate::eval_records::EvalRunRecord> };
@@ -897,6 +901,10 @@ fn execute_application<B: LibraryBackend>(
                 revision: Box::new(revision),
             },
         ),
+        LibraryCommand::ReadEvalRevisions { revisions, .. } => completed(
+            backend.read_eval_revisions(&revisions, operation),
+            |revisions| ExecutionResult::EvalRevisions { revisions },
+        ),
         LibraryCommand::ReadEvalIncoming { resource_id, .. } => completed(
             backend.read_eval_incoming(&resource_id, operation),
             |incoming| ExecutionResult::EvalIncoming {
@@ -974,6 +982,7 @@ fn execute_application<B: LibraryBackend>(
                 LibraryMutation::DeleteResources { plans } => deletion_batch_is_executable(plans),
                 LibraryMutation::TurnOff { resource_ids }
                 | LibraryMutation::TurnOn { resource_ids }
+                | LibraryMutation::TrashOffCopies { resource_ids }
                 | LibraryMutation::UnkeepResources { resource_ids } => {
                     resource_set_is_bounded(resource_ids.iter())
                 }
@@ -1144,6 +1153,7 @@ mod tests {
         OperationKind::ReadEvalStoredResults,
         OperationKind::ReadEvalSkills,
         OperationKind::ReadEvalRevision,
+        OperationKind::ReadEvalRevisions,
         OperationKind::ReadEvalIncoming,
         OperationKind::ReadAgentEvalSpend,
         OperationKind::ReadEvalTrialStats,

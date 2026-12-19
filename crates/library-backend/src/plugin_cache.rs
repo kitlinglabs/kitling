@@ -1,12 +1,8 @@
-//! The harness plugin inventory one Library keeps (sources plan, Phase 8), next to the source
-//! inventory.
+//! The harness plugin inventory one Library keeps, next to the source inventory.
 //!
-//! [`PluginCache::read`] reads the plugin records through [`harnesses::plugins::read_plugins`],
-//! comparing against the last committed observation so an unchanged one reads only stamps.
-//! [`PluginCache::snapshot`] reads nothing, so delivery decisions never touch a record;
-//! [`PluginCache::peek`] is its display-only twin.
-//! [`PluginCache::read`] and [`PluginCache::commit`] split an observation so a cancelled or failed
-//! operation commits nothing and its retry still reports the change.
+//! Delivery decisions never read a record. [`PluginCache::read`] and [`PluginCache::commit`]
+//! split an observation so a cancelled or failed operation commits nothing and its retry still
+//! reports the change.
 
 use engine::plugin_provision::{ObservedPlugins, PluginInventory};
 use harnesses::inventory::HarnessEnvironment;
@@ -51,7 +47,6 @@ impl PluginChanges {
         self.changed.swap(false, Ordering::AcqRel)
     }
 
-    /// Whether the change taken with [`Self::take`] can alter what a list shows, clearing it.
     #[must_use]
     pub fn take_lists(&self) -> bool {
         self.lists_changed.swap(false, Ordering::AcqRel)
@@ -62,7 +57,6 @@ impl PluginChanges {
         self.failures.load(Ordering::Acquire)
     }
 
-    /// Whether a display must be shown again though nothing reconciles, clearing it.
     #[must_use]
     pub fn take_display(&self) -> bool {
         self.display_changed.swap(false, Ordering::AcqRel)
@@ -160,10 +154,8 @@ impl PluginCache {
         *self.lock().inventory != PluginInventory::NotObserved
     }
 
-    /// Reads the plugin records of every harness in `active`, with the settings of `projects`
-    /// (only trusted Projects), unless nothing they name changed since the last committed
-    /// observation (`None`). Changes nothing until [`Self::commit`]. The lock is held only to
-    /// copy the last observation's state, never while the filesystem is read.
+    /// `None` when nothing the records name changed since the last committed observation.
+    /// `projects` must be trusted ones. The lock is never held while the filesystem is read.
     #[must_use]
     pub fn read(
         &self,
@@ -324,13 +316,11 @@ mod tests {
     fn an_unchanged_observation_reports_no_change() -> TestResult {
         let fixture = fixture()?;
         let cache = PluginCache::default();
-        // A delivery decision waited for the first observation, so it reports a change.
         assert_eq!(*cache.snapshot(), PluginInventory::NotObserved);
         assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
         assert!(cache.read(&fixture.environment, &ACTIVE, &[]).is_none());
         assert!(!cache.observe(&fixture.environment, &ACTIVE, &[]));
 
-        // The snapshot is what was observed, whatever the records say since.
         fixture.enable(false)?;
         assert!(
             !cache.snapshot().members().is_empty(),
@@ -377,8 +367,6 @@ mod tests {
         let _ = cache.snapshot();
         assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
 
-        // The operation was cancelled after reading: nothing is committed, so the retry still
-        // sees the change.
         fixture.enable(false)?;
         let cancelled = cache.read(&fixture.environment, &ACTIVE, &[]);
         assert!(cancelled.is_some());
@@ -437,13 +425,11 @@ mod tests {
         assert!(changes.take_display(), "the peeked list is shown again");
         assert!(!changes.take_display());
 
-        // A first observation that finds no plugin leaves the peeked list as it was.
         let empty = PluginCache::with_changes(PluginChanges::default());
         let _ = empty.peek();
         assert!(!empty.observe(&fixture.environment, &[], &[]));
         assert!(!empty.changes.take_display());
 
-        // Unpeeked, nothing asks for a refresh.
         let unpeeked = PluginCache::with_changes(PluginChanges::default());
         assert!(!unpeeked.observe(&fixture.environment, &ACTIVE, &[]));
         assert!(!unpeeked.changes.take_display());
@@ -472,18 +458,23 @@ mod tests {
         assert!(!changes.claim_fallback_retry(), "one slow retry at a time");
         changes.release_fallback_retry();
 
-        // A later observation reads everything and resets the count.
-        assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
+        assert!(
+            cache.observe(&fixture.environment, &ACTIVE, &[]),
+            "a later observation reads everything and resets the count"
+        );
         assert_eq!(changes.failures(), 0);
         assert!(!changes.in_fallback());
         assert!(!changes.claim_fallback_retry());
         assert_ne!(cache.snapshot().members(), []);
 
-        // Once observed, failures keep the last inventory.
         for _ in 0..MAX_PLUGIN_OBSERVATION_FAILURES {
             assert!(!cache.record_failure());
         }
-        assert_ne!(cache.snapshot().members(), []);
+        assert_ne!(
+            cache.snapshot().members(),
+            [],
+            "once observed, failures keep the last inventory"
+        );
         Ok(())
     }
 }

@@ -188,7 +188,6 @@ fn authority_tables_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         ["history-1"]
     );
 
-    // The foreign keys refuse a membership of a missing Resource or Project outright.
     for (project_id, resource_id) in [
         ("project-1", "resource-2"),
         ("missing-project", resource.id.as_str()),

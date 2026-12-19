@@ -30,9 +30,7 @@ fn authoritative_connections_cap_the_write_ahead_log() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A row written with foreign keys off (the `sqlite3` CLI default) that names a missing parent
-/// is refused when the Library is opened for writing, instead of being carried into the next
-/// publication.
+/// The `sqlite3` CLI writes with foreign keys off by default.
 #[test]
 fn opening_refuses_a_library_with_a_foreign_key_violation() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -177,8 +175,6 @@ fn projection_snapshot_does_not_tear_across_a_concurrent_commit()
     Ok(())
 }
 
-/// A panic inside a projection snapshot ends its read transaction, so the connection it leaves
-/// behind holds no snapshot that would block WAL checkpoints.
 #[test]
 fn a_panic_inside_a_projection_snapshot_ends_its_transaction()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -206,8 +202,6 @@ fn a_panic_inside_a_projection_snapshot_ends_its_transaction()
     Ok(())
 }
 
-/// A writer builds a new database in one transaction, so a reader meanwhile cannot take an
-/// identity from it that may never commit.
 #[test]
 fn a_database_being_created_cannot_be_read_until_it_commits()
 -> Result<(), Box<dyn std::error::Error>> {

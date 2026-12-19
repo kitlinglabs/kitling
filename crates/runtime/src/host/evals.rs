@@ -112,6 +112,9 @@ fn harness_name(harness: HarnessId) -> &'static str {
 pub const NOT_SET_UP: &str = "Set up evals in Kitling first: the user chooses the AI harnesses \
     evals run in and a model for each, in Kitling → Evals";
 
+pub const NONE_TURNED_ON: &str = "None of the AI harnesses evals run in is turned on: ask the \
+    user to turn one on in Kitling → Settings → Harnesses";
+
 fn refuse_not_set_up(requested: &[HarnessId], setup: &EvalSetup) -> Result<(), HostError> {
     let missing: Vec<&str> = requested
         .iter()
@@ -493,8 +496,17 @@ impl Host {
         })
     }
 
+    /// Set up evals as saved, limited to the harnesses turned on now: one turned off since is
+    /// not run, and with none left nothing runs.
     fn eval_setup(&self) -> Handled<EvalSetup> {
-        (self.eval_setup)().ok_or_else(|| failed(ErrorCode::SetupRequired, NOT_SET_UP))
+        let configuration = self.runtime.harness_configuration();
+        let setup = (self.eval_setup)()
+            .ok_or_else(|| failed(ErrorCode::SetupRequired, NOT_SET_UP))?
+            .limited_to(|harness| configuration.is_turned_on(harness));
+        if setup.harnesses().next().is_none() {
+            return Err(failed(ErrorCode::SetupRequired, NONE_TURNED_ON));
+        }
+        Ok(setup)
     }
 
     fn eval_error(error: EvalError) -> HostError {

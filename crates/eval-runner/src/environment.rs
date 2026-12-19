@@ -1,9 +1,8 @@
-//! The child environment of a trial: an allowlist, never the app's whole environment
-//!
-//! The child gets `PATH` (with the stand-ins first), `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `USER`
-//! and `LOGNAME`, every `isolate_env` variable pointing into the trial home, and the harness's
-//! auth variables. `HOME` is the trial home when the spec isolates it, else the user's own (a
-//! harness that inherits its login reads it from there).
+//! A trial's child gets only an allowlist of the app's environment: `PATH` (with the stand-ins
+//! first), `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `USER` and `LOGNAME`, every `isolate_env`
+//! variable pointing into the trial home, and the harness's auth variables. `HOME` is the trial
+//! home when the spec isolates it, else the user's own (a harness that inherits its login reads
+//! it from there).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

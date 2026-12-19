@@ -130,6 +130,7 @@ pub struct Notification {
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     close_inline: bool,
+    close_label: Option<SharedString>,
     transition_status: ToastTransitionStatus,
 }
 
@@ -191,6 +192,7 @@ impl Notification {
             on_click: None,
             on_close: None,
             close_inline: false,
+            close_label: None,
             transition_status: ToastTransitionStatus::Starting,
         }
     }
@@ -363,6 +365,13 @@ impl Notification {
         self
     }
 
+    /// Name the close button by what closing means here ("Not now"), instead of
+    /// "Dismiss notification".
+    pub fn close_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.close_label = Some(label.into());
+        self
+    }
+
     /// Dismiss the notification.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _ = window;
@@ -429,7 +438,11 @@ impl Render for Notification {
             });
         let close = Button::new("close")
             .icon(IconName::Close)
-            .accessibility_label("Dismiss notification")
+            .accessibility_label(
+                self.close_label
+                    .clone()
+                    .unwrap_or_else(|| "Dismiss notification".into()),
+            )
             .ghost()
             .xsmall()
             .on_click(cx.listener(|this, _, window, cx| {
@@ -1166,8 +1179,11 @@ mod tests {
             .with_type(NotificationType::Success)
             .placement(Anchor::BottomLeft)
             .delivery(NotificationDelivery::System)
-            .autohide(false);
+            .autohide(false)
+            .close_label("Not now");
         assert_eq!(note.title, Some("title".into()));
+        assert_eq!(note.close_label, Some("Not now".into()));
+        assert_eq!(Notification::new().close_label, None);
         assert_eq!(note.message, Some("message".into()));
         assert!(matches!(note.type_, Some(NotificationType::Success)));
         assert_eq!(note.placement, Some(Anchor::BottomLeft));

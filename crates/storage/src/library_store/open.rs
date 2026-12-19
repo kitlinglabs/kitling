@@ -27,29 +27,22 @@ impl LibraryStore {
         data_root.as_ref().join(DATABASE_FILE)
     }
 
-    /// Opens or creates the library metadata database.
-    ///
-    /// The database is app-owned metadata. Canonical resource bundles remain ordinary files and
-    /// are never copied into `SQLite`. Opening refuses a Library in which any row names a missing
-    /// parent (`PRAGMA foreign_key_check`), such as one edited with foreign keys off.
+    /// Opens or creates the library metadata database. Refuses a Library in which any row names
+    /// a missing parent, such as one edited with foreign keys off.
     pub fn open(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
         Self::open_checking(data_root.into(), ForeignKeyCheck::Always)
     }
 
-    /// [`Self::open`] for an authoring write session, which opens the Library again for every
-    /// write: the full foreign-key check, a scan of every reference in the Library, runs on the
-    /// first open of the Library in this process and not again on each write. Every connection
-    /// this process opens enforces foreign keys, so only an edit made outside the app could add
-    /// a violation, and the next launch's first open refuses it.
+    /// The full foreign-key check runs on the Library's first open in this process, not on each
+    /// write: every connection this process opens enforces foreign keys, so only an edit made
+    /// outside the app could add a violation, and the next launch's first open refuses it.
     pub(crate) fn open_for_write_session(
         data_root: impl Into<PathBuf>,
     ) -> Result<Self, LibraryError> {
         Self::open_checking(data_root.into(), ForeignKeyCheck::OncePerProcess)
     }
 
-    /// [`Self::open`] for one of the app's long-lived lane connections: as
-    /// [`Self::open_for_write_session`], the full foreign-key check runs on the Library's first
-    /// open in this process, not once more for every lane.
+    /// As [`Self::open_for_write_session`], the full foreign-key check runs once per process.
     pub fn open_for_lane(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
         Self::open_checking(data_root.into(), ForeignKeyCheck::OncePerProcess)
     }
@@ -146,11 +139,7 @@ impl LibraryStore {
         Ok(Self::from_connection(data_root, connection))
     }
 
-    /// Opens an existing library database for projection reads.
-    ///
-    /// This path never initializes or migrates a database. It validates the current physical
-    /// schema and leaves all mutation authority with [`Self::open`] callers operating under the
-    /// library write session.
+    /// Never initializes or migrates a database.
     pub fn open_projection(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
         let data_root = data_root.into();
         let database_path = Self::database_path(&data_root);
@@ -250,9 +239,6 @@ impl LibraryStore {
             .map_err(|error| LibraryError::Invalid(error.to_string()))
     }
 
-    /// Reports whether the database contains only its initialized schema and no library data.
-    ///
-    /// A new library has no durable resource, revision, or authority rows yet.
     pub fn is_uninitialized(&self) -> Result<bool, LibraryError> {
         let populated = self
             .connection
@@ -285,20 +271,14 @@ impl LibraryStore {
             .context("inspect Resource authority")
     }
 
-    /// Validates the rebuildable Resource, revision, and draft indexes in full.
-    ///
-    /// Opening a Library checks its schema and foreign keys, and the authority tables rest on
-    /// their constraints; this deeper check of derived rows is for tests and diagnostics. An
-    /// empty database is valid for the first authoring write.
+    /// Validates the rebuildable Resource, revision, and draft indexes in full, for tests and
+    /// diagnostics.
     pub fn validate_current_schema(&mut self) -> Result<(), LibraryError> {
         self.ensure_library_ready()?;
         validate_index_contents(&self.connection)
     }
 
-    /// Checks that the library still has the current schema marker.
-    ///
-    /// Reads and writes use this cheap guard; they do not re-validate the authority, which
-    /// rests on the schema's constraints and foreign keys, checked when the store was opened.
+    /// A cheap guard: the authority rests on the constraints checked when the store was opened.
     pub fn ensure_library_ready(&self) -> Result<(), LibraryError> {
         ensure_current_schema_marker(&self.connection)
     }
@@ -350,7 +330,6 @@ const PROJECTION_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_m
 /// import or adoption.
 const JOURNAL_SIZE_LIMIT_BYTES: u64 = 6_144_000;
 
-/// The purpose of one storage-owned `SQLite` connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ConnectionRole {
     Authoritative,
@@ -359,11 +338,9 @@ pub(super) enum ConnectionRole {
 
 const STATEMENT_CACHE_CAPACITY: usize = 256;
 
-/// Each connection's page cache bound, in KiB (SQLite's default is 2000).
+/// SQLite's default is 2000.
 const PAGE_CACHE_KIB: u32 = 1024;
 
-/// Applies the one connection policy used by every connection storage opens.
-///
 /// Authoritative connections always run in WAL mode, where `synchronous = NORMAL` is
 /// crash-consistent; publications additionally order their files with a barrier before commit.
 pub(super) fn configure_connection(
@@ -405,23 +382,17 @@ pub(super) fn configure_connection(
     Ok(())
 }
 
-/// Bounds an opened Library connection's page cache.
-///
-/// The app keeps several connections open for its lifetime, and each fills its page cache with
-/// whatever its largest scan read. A query's working set (index interior pages and the rows of
-/// one page of results) fits in 1 MiB; a miss is read from the system's file cache. Applied once
-/// the database is known to be a Library, since setting it reads the file.
+/// Long-lived connections otherwise fill their cache with their largest scan. A query's working
+/// set fits in 1 MiB; a miss is read from the system's file cache. Applied once the database is
+/// known to be a Library, since setting it reads the file.
 fn limit_page_cache(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch(&format!("PRAGMA cache_size = -{PAGE_CACHE_KIB};"))
         .context("bound library page cache")
 }
 
-/// Switches the connection to WAL, retrying while another connection holds the database.
-///
 /// SQLite answers a journal-mode change with `SQLITE_BUSY` at once rather than calling the busy
-/// handler, so a concurrent open (one migrating the schema, say) is waited out here, for at
-/// most the connection's own busy timeout.
+/// handler, so a concurrent open is waited out here, for at most the connection's busy timeout.
 fn enable_write_ahead_log(
     connection: &Connection,
     busy_timeout: std::time::Duration,
@@ -467,17 +438,11 @@ struct ValidatedSchema {
     cookie: i64,
 }
 
-/// Physical schemas validated by this process.
-///
-/// Every write session, projection, and backend lane opens its own store; the table, column,
-/// index, trigger, and foreign-key checks only need to run once per library and schema per
-/// process.
+/// Every write session, projection, and lane opens its own store; validation runs once per
+/// library and schema per process.
 static VALIDATED_SCHEMAS: OnceLock<Mutex<HashSet<ValidatedSchema>>> = OnceLock::new();
 
-/// Runs full physical schema validation unless this process already validated the same schema.
-///
-/// The schema marker is still checked on every open. A key that cannot be derived, or a
-/// poisoned cache, falls back to validating.
+/// A key that cannot be derived, or a poisoned cache, falls back to validating.
 fn validate_physical_schema(
     connection: &Connection,
     database_path: &Path,

@@ -1,8 +1,4 @@
-//! Importing a skill folder as a new Resource.
-//!
-//! The Library backend reads the files with the Harness folder reader; this builds the bundle the way adoption does
-//! ([`super::adoption::adopted_bundle`]) and commits it through the canonical authoring journal,
-//! but with no native source: the folder is copied, not tracked.
+//! Importing a skill folder as a new Resource: the folder is copied, not tracked.
 
 use super::adoption::{adopted_bundle, free_slug};
 use super::bundle_transaction::commit;
@@ -28,10 +24,8 @@ use domain::{
 };
 use std::path::Path;
 
-/// The slug a new Resource named `name` of `kind` takes in `snapshot`.
-///
-/// It is the name's own slug, or the first free `-2`, `-3`, … ([`free_slug`]). A folder import
-/// uses exactly this, so the Install sheet's "Adds it as …" can't disagree with what it installs.
+/// A folder import uses exactly this, so the Install sheet's "Adds it as …" can't disagree with
+/// what it installs.
 #[must_use]
 pub fn import_slug(snapshot: &LibrarySnapshot, name: &str, kind: ResourceKind) -> Option<String> {
     free_slug(snapshot, slugify(name), kind)
@@ -205,9 +199,7 @@ where
         Ok(resource)
     }
 
-    /// Replace yours: one read folder becomes the newest version of `resource_id`, the Library
-    /// Resource whose name it has. Its files, format, and entrypoint are the folder's; its name,
-    /// identity, sources, and earlier versions stay, so Undo can put the version before back.
+    /// Replace yours: earlier versions stay, so Undo can put the version before back.
     /// `expected_digest` is the bundle digest the user reviewed.
     pub fn replace_with_folder(
         &self,

@@ -1,6 +1,5 @@
-//! Sandbox pieces `kitling-desktop verify` and `kitling-bombadil` share: the path variables a
-//! sandbox must confine, the damaged-Library seed, and the check that confines a copy of a
-//! person's Library before it is opened. `kitling-bombadil` includes this file by path.
+//! Sandbox pieces `kitling-desktop verify` and `kitling-bombadil` share; `kitling-bombadil`
+//! includes this file by path.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,17 +16,13 @@ const KITLING_PATH_VARIABLES: &[&str] = &[
     // The agents' own folders, read by the agent setup beside the Harness specs.
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
-    // The `kitling.cli/1` socket.
     runtime::ipc::SOCKET_ENV,
-    // Log files.
     "KITLING_LOG_DIR",
-    // Preferences and the Library on this Mac.
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
 ];
 
-/// Every variable besides `HOME` whose value names a place Kitling or a Harness it reads would
-/// touch: a sandbox requires each to be unset or inside it.
+/// A sandbox requires each to be unset or inside it.
 pub(crate) fn path_variables() -> BTreeSet<String> {
     let mut names: BTreeSet<String> = KITLING_PATH_VARIABLES
         .iter()
@@ -45,8 +40,7 @@ pub(crate) fn path_variables() -> BTreeSet<String> {
     names
 }
 
-/// Replaces the Library's database and its write-ahead log with bytes that are not a database,
-/// as a disk error might: the Library can't be opened.
+/// As a disk error might, so the Library can't be opened.
 pub(crate) fn damage_library(library: &Path) -> std::io::Result<()> {
     let database = LibraryStore::database_path(library);
     for suffix in ["-wal", "-shm"] {
@@ -60,7 +54,6 @@ pub(crate) fn damage_library(library: &Path) -> std::io::Result<()> {
     std::fs::write(database, b"this is not a Kitling database")
 }
 
-/// Why a copy of a Library was not confined to its sandbox.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CopyRefused {
     #[error(transparent)]
@@ -69,9 +62,8 @@ pub(crate) enum CopyRefused {
     Escapes { count: usize, first: Escape },
 }
 
-/// Points every path the copied Library in `library` names through `rewrite` (its database and
-/// its symlinks), then scans it: any place it or `home` still names outside `sandbox` (the real
-/// home `real_home` included) refuses the copy, which must then never be opened.
+/// Any place the rewritten copy or `home` still names outside `sandbox` refuses the copy, which
+/// must then never be opened.
 pub(crate) fn confine_copy(
     library: &Path,
     home: &Path,

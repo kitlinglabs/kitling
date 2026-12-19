@@ -1,5 +1,3 @@
-//! Rendering responses: the JSON envelope, or human-readable text and tables.
-
 use protocol::response::Response;
 use serde_json::{Map, Value};
 use std::fmt::Write as _;

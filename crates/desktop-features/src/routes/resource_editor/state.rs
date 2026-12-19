@@ -1,4 +1,4 @@
-//! Resource editor inputs and authoring state. The `drafts` module adds its local-draft work.
+//! Resource editor inputs and authoring state.
 
 use crate::debounce::Debounced;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -145,15 +145,13 @@ fn on_input_event(
 ) {
     if matches!(event, InputEvent::Change) {
         if field == DraftField::Content && state.instruction_context.is_some() {
-            // The instruction editor shows the length as you type: counted once per edit, not
-            // on every draw. Settling the edit redraws.
+            // Counted once per edit, not on every draw.
             state.instruction_length = InstructionLength::of(&state.content.read(cx).value());
         }
         state.field_changed(field, cx);
     }
 }
 
-/// How long the text is, for the instruction editor's Size fact.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct InstructionLength {
     pub(crate) lines: u64,
@@ -172,7 +170,6 @@ impl InstructionLength {
 pub struct ResourceEditorState {
     pub(super) library: Entity<LibrarySessionController>,
     pub(crate) instruction_context: Option<InstructionEditorContext>,
-    /// The text's length, counted when the text is set or edited.
     pub(crate) instruction_length: InstructionLength,
     pub(crate) instruction_history_open: bool,
     pub(super) authoring: ResourceAuthoringSession,
@@ -722,7 +719,6 @@ impl ResourceEditorState {
         ]
     }
 
-    /// Placeholders for editing an existing Resource (the name never has one).
     pub(crate) fn set_edit_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
         let [name, description, tags, content] = self.inputs();
         for (input, placeholder) in [
@@ -735,7 +731,6 @@ impl ResourceEditorState {
         }
     }
 
-    /// Placeholders for creating a new Resource.
     pub(crate) fn set_create_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
         let [name, description, tags, content] = self.inputs();
         for (input, placeholder) in [

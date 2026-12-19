@@ -79,7 +79,6 @@ mod tests {
     #[test]
     fn each_style_words_its_boundaries() {
         let table: [(i64, &str, &str, &str); 14] = [
-            // minutes ago, Short, Words, Days
             (-5, "just now", "just now", "today"),
             (0, "just now", "just now", "today"),
             (1, "1m ago", "a minute ago", "today"),
@@ -103,8 +102,7 @@ mod tests {
         }
     }
 
-    /// The fewest minutes ago `text` can mean.
-    fn least_minutes(text: &str) -> Option<i64> {
+    fn fewest_minutes_ago_meant_by(text: &str) -> Option<i64> {
         let (count, unit) = match text {
             "just now" | "today" => return Some(0),
             "a minute ago" => return Some(1),
@@ -135,7 +133,7 @@ mod tests {
                 AgoStyle::Days,
             ]),
         ) {
-            let least = |elapsed: i64| least_minutes(&ago(NOW - elapsed, NOW, style));
+            let least = |elapsed: i64| fewest_minutes_ago_meant_by(&ago(NOW - elapsed, NOW, style));
             let (shorter, longer) = (least(sooner), least(sooner + more));
             proptest::prop_assert!(shorter.is_some() && shorter <= longer);
             proptest::prop_assert!(longer.is_some_and(|minutes| minutes * MINUTE <= sooner + more));

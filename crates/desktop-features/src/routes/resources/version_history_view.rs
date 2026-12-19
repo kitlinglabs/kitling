@@ -1,9 +1,8 @@
-//! Renders the inspector's version history: one list of versions, newest first. A version
-//! expands in place to show what it changed from the version before it (L5 in
-//! `design/library-control/wireframes.html`): each changed file with its +/− counts, then the
-//! unified diff, its first lines and all of them on request; an earlier version also offers Use
-//! this version. The detail pane draws the header (back, the Resource's name, close) and the
-//! Version history label above it.
+//! Renders the inspector's version history.
+//!
+//! A version expands in place to show what it changed from the version before it: each changed
+//! file with its +/− counts, then the unified diff, its first lines and all of them on request.
+//! The detail pane draws the header and the Version history label above it.
 
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::version_history::{

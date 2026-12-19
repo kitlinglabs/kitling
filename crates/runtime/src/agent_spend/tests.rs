@@ -66,7 +66,6 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
         },
         &late,
     )?;
-    // The same run reports its running total: it replaces the first, not adds to it.
     record_spend(
         &runtime,
         &agent,
@@ -92,7 +91,8 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
         SpendLeft {
             tokens: 150_000,
             usd_micros: Some(3_750_000)
-        }
+        },
+        "a run's running total replaces its earlier one, not adds to it"
     );
     assert_eq!(
         remaining_today(&runtime, &BUDGET, &after_midnight)?,
@@ -104,9 +104,8 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
     Ok(())
 }
 
-/// Runs reporting at the same moment: each keeps its own last total, and the day holds them all.
 #[test]
-fn runs_recording_at_once_all_count() -> TestResult {
+fn runs_recording_at_once_each_keep_their_last_total_and_all_count() -> TestResult {
     let (_folder, runtime) = library()?;
     let now = chrono::Utc
         .with_ymd_and_hms(2026, 11, 23, 12, 0, 0)
@@ -213,8 +212,6 @@ fn a_skill_without_earlier_runs_is_estimated_at_the_fallback() -> TestResult {
     Ok(())
 }
 
-/// Spending more than a limit leaves nothing, never wraps; a limit without dollars has no
-/// dollars left to report.
 #[test]
 fn remaining_never_goes_below_zero() {
     let spent = AgentEvalSpend {
@@ -233,7 +230,8 @@ fn remaining_never_goes_below_zero() {
         SpendLeft {
             tokens: 0,
             usd_micros: None
-        }
+        },
+        "a limit without dollars has no dollars left to report"
     );
 }
 
@@ -246,23 +244,43 @@ fn the_budget_check_names_the_limit_a_run_goes_over() {
         from_earlier_runs: true,
     };
     let cases = [
-        // Fits the run and the day.
-        (at(10), left(250_000, Some(1)), None),
-        // Exactly the budget per run and exactly what's left today still fit.
-        (at(10), left(100_000, None), None),
-        // Over the budget per run, whatever is left today.
-        (at(11), left(250_000, None), Some(BudgetLimit::PerRun)),
-        // Within the run's budget, over what's left today.
-        (at(5), left(49_999, None), Some(BudgetLimit::PerDay)),
-        // Tokens left, but today's dollars are spent.
-        (at(1), left(250_000, Some(0)), Some(BudgetLimit::PerDay)),
+        (
+            "fits the run and the day",
+            at(10),
+            left(250_000, Some(1)),
+            None,
+        ),
+        (
+            "exactly the budget per run and exactly what's left today still fit",
+            at(10),
+            left(100_000, None),
+            None,
+        ),
+        (
+            "over the budget per run, whatever is left today",
+            at(11),
+            left(250_000, None),
+            Some(BudgetLimit::PerRun),
+        ),
+        (
+            "within the run's budget, over what's left today",
+            at(5),
+            left(49_999, None),
+            Some(BudgetLimit::PerDay),
+        ),
+        (
+            "tokens left, but today's dollars are spent",
+            at(1),
+            left(250_000, Some(0)),
+            Some(BudgetLimit::PerDay),
+        ),
     ];
-    for (estimate, remaining_today, expected) in cases {
+    for (case, estimate, remaining_today, expected) in cases {
         let checked = check_budget(&BUDGET, remaining_today, &estimate);
         assert_eq!(
             checked.err().map(|over| over.limit),
             expected,
-            "{estimate:?} with {remaining_today:?} left"
+            "{case}: {estimate:?} with {remaining_today:?} left"
         );
     }
 }

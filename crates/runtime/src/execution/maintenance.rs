@@ -334,7 +334,7 @@ pub(crate) fn superseded_reconcile(request: &ReconcileRequest) -> ExecutionOutco
 }
 
 /// Reconciles every Resource again when a committed plugin observation changed what plugins
-/// provide (sources plan, Phase 8).
+/// provide.
 ///
 /// A newly enabled plugin's Targets stop receiving copies,
 /// a disabled or removed one's get them again, and Targets that waited for the first

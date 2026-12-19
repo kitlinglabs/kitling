@@ -1,5 +1,3 @@
-//! The Kitling treatment of a selectable option.
-
 use gpui::{
     App, Axis, ElementId, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, div, prelude::FluentBuilder as _, px,
@@ -187,10 +185,13 @@ mod tests {
 
         cx.update(Window::focus_next);
         redraw(cx);
-        // Right from Markdown passes the disabled XML option.
         cx.simulate_keystrokes("right");
         redraw(cx);
-        assert_eq!(selected.get(), 3);
+        assert_eq!(
+            selected.get(),
+            3,
+            "Right from Markdown passes the disabled XML option"
+        );
         cx.simulate_keystrokes("left");
         redraw(cx);
         assert_eq!(selected.get(), 1, "Left passes it again");

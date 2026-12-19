@@ -20,7 +20,6 @@ struct ListHarness {
 impl Render for ListHarness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let activations = self.activations.clone();
-        // An ancestor binding for Enter must not swallow the focused button's activation.
         div()
             .key_context("List")
             .on_action(|_: &OpenSelected, _, _| {

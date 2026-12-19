@@ -198,7 +198,6 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     // The desktop counts the same start from the overview card alone, without probing.
     let overview = crate::evals::read_overview(
         &fixture.runtime,
-        &std::collections::BTreeMap::new(),
         &engine::eval_reuse::RunContext::default(),
         0,
     )?;
@@ -280,8 +279,6 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     Ok(())
 }
 
-/// A second attempt reuses the published version's trials from the first run instead of
-/// running them again; its result still compares with them, in this session and another.
 #[test]
 fn a_result_compares_with_a_baseline_the_run_reused() -> TestResult {
     // The skill loads in a message that reports its tokens; the trial stops there, before the
@@ -522,8 +519,10 @@ fn spending_needs_evals_on_and_room_in_the_budget() -> TestResult {
             Some(super::EVALS_OFF)
         );
     }
-    // A plan is a read: it still answers.
-    assert!(send(&off, CLAUDE, Request::EvalPlan(run_fields(None))).ok);
+    assert!(
+        send(&off, CLAUDE, Request::EvalPlan(run_fields(None))).ok,
+        "a plan is a read: it still answers"
+    );
 
     let tight = AgentEvalSettings {
         budget: AgentEvalBudget {
@@ -782,8 +781,11 @@ fn an_agent_never_runs_a_suite_it_wrote_alone() -> TestResult {
         saved["waiting_for_you"][0]["kind"], "eval_held_out",
         "{saved}"
     );
-    // Holding cases out has no place in the app yet, so there is no link to open.
-    assert_eq!(saved["waiting_for_you"][0].get("url"), None, "{saved}");
+    assert_eq!(
+        saved["waiting_for_you"][0].get("url"),
+        None,
+        "holding cases out has no place in the app yet, so there is no link: {saved}"
+    );
     let refused = send(&host, CLAUDE, Request::EvalStart(run_fields(None)));
     assert_eq!(
         code(&refused),
@@ -824,10 +826,11 @@ fn a_result_says_when_the_suite_changed_since_the_agents_previous_run() -> TestR
     let host = host(&fixture, &printing(&[INIT, LOAD, RESULT]), settings(false))?;
     let first = start(&host, CLAUDE, None)?;
     ok(status(&host, CLAUDE, &first, 50, None))?;
-    // Nothing changed since: every case already ran on this version, so the plan counts no
-    // trial and nothing starts.
     let plan = ok(send(&host, CLAUDE, Request::EvalPlan(run_fields(None))))?;
-    assert_eq!(plan["first_pass_trials"], 0, "{plan}");
+    assert_eq!(
+        plan["first_pass_trials"], 0,
+        "every case already ran on this version, so the plan counts no trial: {plan}"
+    );
     let again = send(&host, CLAUDE, Request::EvalStart(run_fields(None)));
     assert_eq!(code(&again), Some(ErrorCode::Usage), "{again:?}");
     assert!(
@@ -913,6 +916,37 @@ fn a_host_without_an_environment_starts_no_runs() -> TestResult {
         },
     );
     assert_eq!(code(&unknown), Some(ErrorCode::NotFound));
+    Ok(())
+}
+
+#[test]
+fn a_saved_harness_turned_off_is_not_run() -> TestResult {
+    let fixture = sealed_library()?;
+    let host = host(&fixture, &printing(&[INIT, LOAD, RESULT]), settings(false))?;
+    fixture
+        .runtime
+        .harness_configuration()
+        .replace(true, [HarnessId::Codex]);
+    for request in [
+        Request::EvalPlan(run_fields(None)),
+        Request::EvalStart(run_fields(None)),
+    ] {
+        let refused = send(&host, CLAUDE, request);
+        assert_eq!(
+            code(&refused),
+            Some(ErrorCode::SetupRequired),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.error.map(|error| error.message).as_deref(),
+            Some(super::evals::NONE_TURNED_ON)
+        );
+    }
+    fixture
+        .runtime
+        .harness_configuration()
+        .replace(true, [HarnessId::ClaudeCode]);
+    ok(send(&host, CLAUDE, Request::EvalPlan(run_fields(None))))?;
     Ok(())
 }
 

@@ -56,7 +56,7 @@ const fn uses_foreground_color(harness: HarnessId, is_dark: bool) -> bool {
     }
 }
 
-/// Kept: gpui-component ships no third-party brand marks.
+/// gpui-component ships no third-party brand marks.
 #[must_use]
 pub fn icon(harness: HarnessId, is_dark: bool) -> AnyElement {
     icon_with_size(harness, is_dark, px(16.))

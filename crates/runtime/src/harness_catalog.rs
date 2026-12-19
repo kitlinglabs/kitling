@@ -94,8 +94,7 @@ pub fn mcp_default_settings_path(harness: HarnessId) -> Option<String> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct McpExtension {
     pub package: &'static str,
-    /// The command that installs it.
-    pub install: &'static str,
+    pub install_command: &'static str,
 }
 
 #[must_use]
@@ -107,7 +106,7 @@ pub fn mcp_extension(harness: HarnessId) -> Option<McpExtension> {
         .as_ref()?;
     Some(McpExtension {
         package: &extension.package,
-        install: &extension.install,
+        install_command: &extension.install,
     })
 }
 

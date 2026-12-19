@@ -114,8 +114,6 @@ pub(crate) fn preview_of(
     }
 }
 
-/// The install submits the previewed commit into the scope the preview was read for, with every
-/// permission declined by default (Allow off), so nothing waits and nothing is allowed.
 #[test]
 fn one_click_submits_the_previewed_commit_with_permissions_declined() {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -223,8 +221,6 @@ fn comma_separated_tools_are_counted_once_each() {
     );
 }
 
-/// The one notification of an install says it was added and which of the person's own it
-/// replaced; it never asks for an OK.
 #[test]
 fn the_install_notice_says_what_was_added_and_replaced() {
     use super::{Replaced, added_notice};
@@ -249,9 +245,6 @@ fn the_install_notice_says_what_was_added_and_replaced() {
     );
 }
 
-/// A git source or plugin that could not be read shows plain words, never the engine's or
-/// git's own text: nothing to install is the empty state, a plugin moved or unavailable is
-/// refused with its reason, offline and a timeout can be read again.
 #[test]
 fn upstream_reads_map_to_plain_words() -> Result<(), Box<dyn std::error::Error>> {
     use desktop_app::catalog::ReadFailure;
@@ -301,8 +294,6 @@ fn upstream_reads_map_to_plain_words() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-/// A plugin's failure never names a page on the user's own network that a catalog chose: a
-/// plugin at a private address is named by its marketplace instead.
 #[test]
 fn a_plugin_address_skips_a_private_one() -> Result<(), Box<dyn std::error::Error>> {
     use std::sync::Arc;
@@ -342,11 +333,9 @@ fn a_plugin_address_skips_a_private_one() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-/// A git source that could not be read offers Try again for every failure but nothing to add
-/// and refused files, and says when git is missing. A proposed source that cannot be reached
-/// names its host.
 #[test]
-fn git_reads_keep_try_again() -> Result<(), Box<dyn std::error::Error>> {
+fn a_failed_git_read_offers_try_again_unless_nothing_or_refused()
+-> Result<(), Box<dyn std::error::Error>> {
     use desktop_app::catalog::ReadFailure;
     use engine::install_preview::InstallRefusal;
     use runtime::git::GitError;
@@ -648,10 +637,8 @@ mod asking {
         })());
     }
 
-    /// Cancel and Escape install nothing, and the install ends as cancelled, so a queue of
-    /// installs (Setup's plugins) moves on to the next.
     #[gpui::test]
-    fn cancel_installs_nothing(cx: &mut gpui::TestAppContext) {
+    fn cancel_installs_nothing_and_ends_the_install_as_cancelled(cx: &mut gpui::TestAppContext) {
         check((|| {
             let library = TempLibrary::new()?;
             let (view, cx) = open_library(cx, &library);
@@ -1167,8 +1154,6 @@ mod asking {
         })());
     }
 
-    /// An install given no answer for a taken name never answers it for the person: their own
-    /// skill stays as it was, and nothing installs under another name.
     #[gpui::test]
     fn a_name_nobody_was_asked_about_is_never_answered(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -1226,11 +1211,8 @@ mod asking {
     }
 }
 
-/// A name taken over without asking (the person's own already holds the same content) is
-/// replaced by the install but never reported as replaced: nothing of theirs changed, so the
-/// notice offers no Undo replace. A name the person answered Replace is reported.
 #[test]
-fn a_takeover_is_not_reported_as_replaced() {
+fn only_a_name_answered_replace_is_reported_as_replaced() {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let mut git = plugin_preview(&library, "release-tools");
     let mine = domain::identifiers::ResourceId::try_new("resource-mine")
@@ -1282,8 +1264,6 @@ fn a_takeover_is_not_reported_as_replaced() {
     );
 }
 
-/// "Try again" on a failed install runs its retry outside the [`InstallFlow`], so a retry that
-/// starts the install again through the Library, as Discover's do, does not re-enter the flow.
 #[gpui::test]
 fn try_again_can_start_the_install_again_through_the_library(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{open_library, settle};

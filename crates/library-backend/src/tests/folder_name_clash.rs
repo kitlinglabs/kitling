@@ -1,6 +1,4 @@
-//! A folder (or opened zip) whose skill's name the Library already has: the Install sheet asks
-//! Keep both (a new Resource under the next free name) or Replace yours (a new version of the
-//! Library's Resource, which Undo takes back), and the same files say so.
+//! A folder (or opened zip) whose skill's name the Library already has.
 
 use super::upstream::{Fixture, fixture, own_skill_id, resource};
 use super::*;

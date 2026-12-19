@@ -1,16 +1,10 @@
-//! What each view shows of the Library while changes to its Resources are in flight: pure
-//! functions from the published read model and the pending changes ([`PendingResources`]) to
-//! the view's rows, so a change shows in the frame after its click, whoever's window it came
-//! from. Only the expected field is overlaid: a Resource another actor changed meanwhile still
-//! shows that change. Each returns the published value itself when nothing applies.
+//! What each view shows of the Library while changes to its Resources are in flight.
 //!
-//! | View | Projection |
-//! |---|---|
-//! | Library list and Tag page | [`project_page`]: hide Deleted, mark Off |
-//! | Usage | [`project_usage`]: hide Deleted, drop Kept and Off rows from the suggestions |
-//! | Resource details | [`project_detail`]: Off; closed when Deleted (the list hides it) |
-//! | Settings › Sources | [`project_sources`]: members less Deleted; a source left with none goes |
-//! | Sidebar and Tag page counts | [`project_tags`]: counts less Deleted, members marked Off |
+//! Pure functions from the published read model and the pending changes
+//! ([`PendingResources`]) to the view's rows, so a change shows in the frame after its click,
+//! whoever's window it came from. Only the expected field is overlaid: a Resource another actor
+//! changed meanwhile still shows that change. Each returns the published value itself when
+//! nothing applies.
 
 use super::library_projection::kind_index;
 use desktop_app::pending_changes::{Commits, Expected, PendingResources};
@@ -151,14 +145,21 @@ pub(crate) fn project_usage<'a>(
         .instructions
         .retain(|row| expected(&row.resource_id) != Some(Expected::Deleted));
     // A Resource being turned off leaves the list, as one off loads nothing; one being kept
-    // earns its place, unless it was used anyway.
+    // earns its place, unless it was used anyway. The counts follow the rows, so a list never
+    // says it holds more than it shows.
+    let counts = &mut projected.listed_counts;
     projected
         .listed
         .retain_mut(|row| match expected(&row.resource_id) {
-            Some(Expected::Deleted | Expected::Off(true)) => false,
+            Some(Expected::Deleted | Expected::Off(true)) => {
+                counts.remove(row);
+                false
+            }
             Some(Expected::Kept(true)) => {
                 if !matches!(row.verdict, UsageVerdict::Used { .. }) {
+                    counts.remove(row);
                     row.verdict = UsageVerdict::HeldBack(HeldBack::Kept);
+                    counts.add(row);
                 }
                 true
             }

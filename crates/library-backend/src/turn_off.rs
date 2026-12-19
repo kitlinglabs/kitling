@@ -1,23 +1,10 @@
-//! Turn off: once the Resources are recorded off, all
-//! in one step, every copy Kitling wrote of each leaves its harness folder through the
-//! receipt-checked removal `RemoveAvailability` uses, each journaled as its own availability
-//! removal. A copy changed in the harness, one Kitling cannot check, and the user's own copy
-//! stay, and the outcome names them. Automatic delivery skips an Off Resource, so nothing
-//! writes them back. The status is read once, after the last removal.
+//! Turn off: once the Resources are recorded off, every copy Kitling wrote of each leaves its
+//! harness folder, each journaled as its own availability removal.
 //!
-//! The copies go in runs ([`MAX_REMOVALS_PER_RUN`] at most), each under one write session:
-//! every removal of a run is journaled and its copy checked and moved aside into a quarantine
-//! name in its folder; each folder is then flushed once; each quarantined copy is checked again
-//! and removed; and one publication records every receipt the run removed, with one history
-//! entry per removal. That keeps a lone removal's durability order for each copy (its intent
-//! recorded, then the rename durable, then the unlinks, then the publication) with one flush
-//! per folder instead of one per copy, and one publication instead of one per copy: the
-//! flushes a lone removal makes per copy are covered by its folder's one flush before anything
-//! is unlinked or published. Recovery reads each removal as it reads a lone one: a crash
-//! before the publication leaves each journaled at its external-effect checkpoint, with the
-//! copy whole, quarantined, or gone; after it, each one's history entry proves its publication.
-//! Linked aliases go first, one at a time as `RemoveAvailability`: the copy each points at is
-//! shared with it until the link is gone.
+//! The copies go in runs ([`MAX_REMOVALS_PER_RUN`] at most) that keep a lone removal's
+//! durability order for each copy (intent, durable rename, unlinks, publication) with one flush
+//! per folder and one publication per run. Recovery reads each removal as a lone one. Linked
+//! aliases go first, one at a time: the copy each points at is shared until the link is gone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -127,6 +114,113 @@ impl SqliteLibraryBackend {
         Ok(removed)
     }
 
+    /// Moves leftover on-disk harness copies (user copies and modified copies) of turned-off
+    /// Resources to the Trash while keeping each Resource Off in the Library.
+    pub(super) fn trash_off_copies(
+        &self,
+        resource_ids: &[ResourceId],
+    ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
+        if !self.trash.is_available() {
+            return Err(SqliteLibraryBackendError::invalid(
+                "there is no Trash to move copies to on this system".to_owned(),
+            ));
+        }
+        let mut session = storage::authoring::LibraryWriteSession::acquire(&self.data_root)?;
+        let snapshot = self.with_index_store(|store| {
+            let mut entries = Vec::with_capacity(resource_ids.len());
+            for resource_id in resource_ids {
+                let is_off = store.is_off(resource_id.as_str())?;
+                let resource = store.resource(resource_id.as_str())?;
+                let receipts = store.installations_for_resource(resource_id.as_str())?;
+                entries.push((resource_id.clone(), is_off, resource, receipts));
+            }
+            Ok(entries)
+        })?;
+        let mut trashed = Vec::new();
+        let mut refused = Vec::new();
+        let mut trashed_paths: Vec<(String, Vec<String>)> = Vec::new();
+
+        for (resource_id, is_off, resource, receipts) in snapshot {
+            if !is_off {
+                refused.push(engine::mutations::RefusedResource {
+                    resource_id,
+                    reason: "This Resource is not turned off.".to_owned(),
+                });
+                continue;
+            }
+            let Some(resource) = resource else {
+                refused.push(engine::mutations::RefusedResource {
+                    resource_id,
+                    reason: "This Resource is no longer in the Library.".to_owned(),
+                });
+                continue;
+            };
+            let mut paths = Vec::new();
+            for source in &resource.sources {
+                if source.status != domain::resource::SourceStatus::Missing
+                    && !paths.contains(&source.real_path)
+                {
+                    paths.push(source.real_path.clone());
+                }
+            }
+            for receipt in &receipts {
+                if !paths.contains(&receipt.artifact_root) {
+                    paths.push(receipt.artifact_root.clone());
+                }
+            }
+            if paths.is_empty() {
+                refused.push(engine::mutations::RefusedResource {
+                    resource_id,
+                    reason: "No harness copy on disk to move to Trash.".to_owned(),
+                });
+                continue;
+            }
+            let mut moved = Vec::new();
+            let mut failure = None;
+            for path in paths {
+                let candidate = std::path::Path::new(&path);
+                if candidate.symlink_metadata().is_ok()
+                    && let Err(error) = self.trash.move_item(candidate)
+                {
+                    failure = Some(error.to_string());
+                    break;
+                }
+                moved.push(path);
+            }
+            if let Some(reason) = failure {
+                if !moved.is_empty() {
+                    trashed_paths.push((resource_id.as_str().to_owned(), moved));
+                }
+                refused.push(engine::mutations::RefusedResource {
+                    resource_id,
+                    reason: format!("Couldn’t move copy to Trash: {reason}"),
+                });
+            } else {
+                trashed.push(resource_id.clone());
+                trashed_paths.push((resource_id.as_str().to_owned(), moved));
+            }
+        }
+
+        if !trashed_paths.is_empty() {
+            let borrowed = trashed_paths
+                .iter()
+                .map(|(id, paths)| (id.as_str(), paths.as_slice()))
+                .collect::<Vec<_>>();
+            session.record_off_copies_trashed(&borrowed)?;
+            let footprints = trashed.iter().cloned().collect::<HashSet<_>>();
+            if !footprints.is_empty()
+                && let Err(error) = self.refresh_current_token_footprints(Some(&footprints))
+            {
+                tracing::warn!(
+                    error = %error,
+                    "current Resource token footprints could not be refreshed after trashing off copies"
+                );
+            }
+        }
+
+        Ok(MutationOutcome::OffCopiesTrashed { trashed, refused })
+    }
+
     fn remove_linked_aliases_of_off(
         &self,
         resource_id: &ResourceId,
@@ -187,12 +281,9 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// One run under one admission and write session: the copies of the Resources `resources`
-    /// yields, until it holds [`MAX_REMOVALS_PER_RUN`] (a Resource whose copies don't all fit
-    /// stays in `resources` for the next run), each journaled, checked and quarantined, then
-    /// finished ([`Self::finish_removal_run`]). `tried` names every receipt a run already took,
-    /// so a copy that could not go is not taken again. Returns the Resource of each copy that
-    /// went.
+    /// A Resource whose copies don't all fit stays in `resources` for the next run. `tried`
+    /// names every receipt a run already took, so a copy that could not go is not taken again.
+    /// Returns the Resource of each copy that went.
     fn remove_copies_in_run<'a>(
         &self,
         resources: &mut std::iter::Peekable<impl Iterator<Item = &'a ResourceId>>,
@@ -282,10 +373,8 @@ impl SqliteLibraryBackend {
             .collect())
     }
 
-    /// Journals `removal` as its own `RemoveAvailability` operation, records its external-effect
-    /// checkpoint, and moves its copy aside (a copy already gone has nothing to move). `None`
-    /// when it can't start; its operation then ends failed, or needs recovery once its copy may
-    /// have been touched.
+    /// `None` when it can't start; its operation then ends failed, or needs recovery once its
+    /// copy may have been touched.
     fn start_removal(
         &self,
         removal: OffRemoval,
@@ -328,9 +417,7 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Finishes a run: each folder flushed once, each quarantined copy checked again and
-    /// removed, then one publication of every receipt whose copy went (one history entry per
-    /// removal), and each removal recorded complete. Returns the Resource of each copy that went.
+    /// Returns the Resource of each copy that went.
     fn finish_removal_run(
         &self,
         run: Vec<StartedRemoval>,

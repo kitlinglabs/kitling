@@ -1,19 +1,4 @@
-//! Discover's search, as drawn (design spec S7b): the results replace the lists, [`MAX_CARDS`]
-//! at a time, under a heading that counts them. All of it is local: nothing typed leaves the Mac.
-//!
-//! [`MAX_CARDS`]: super::discover_picks::MAX_CARDS
-//!
-//! - **Cards.** The same card as Popular, which itself opens the result: its tile, name, and who
-//!   made it or what it is; its line; a plugin's fit line; then its number and one action:
-//!   Install for one skill, a chevron for what stands for several (a collection or a marketplace,
-//!   which open their own page), or "Added". Flag pills ("⚑ Lookalike") carry their reason as
-//!   the tooltip and accessible description, and are Tab stops. While an install has failed, its
-//!   recovery takes the action's place. Matching picks lead, captioned as reviewed; the rest
-//!   follow, captioned as not. The arrow keys move between cards; ↑ and ↓ by a row of the grid.
-//! - **No matches.** A message in the middle of the page, with Clear search.
-//! - **Detail.** The description verbatim and the instructions; at the side Install, where it
-//!   goes, the trust note, its facts, and its source. A repository result's Install fetches it
-//!   anonymously and shows busy; a failure shows inline with one recovery.
+//! Discover's search results, drawn in place of the lists, and a result's detail page.
 
 use super::discover_layout::{DetailPage, RowParts, Trust};
 use super::discover_picks::{InstructionsState, ResultInstall};
@@ -389,7 +374,6 @@ impl DiscoverView {
         let limit = self.picks.read(cx).limit().min(results.len());
         let query = self.picks.read(cx).query().to_owned();
         let filter = self.picks.read(cx).filter();
-        // While a search is still ranked, an empty list says nothing yet.
         if results.is_empty() {
             if self.ranking() {
                 return Vec::new();
@@ -548,9 +532,8 @@ impl DiscoverView {
                 install_result_label(&popular_title(repository)),
             )
         };
-        // Open in Library leads a named skill's page and keeps Install's focus.
-        let leads = detail && named.is_none();
-        if leads {
+        let install_leads = detail && named.is_none();
+        if install_leads {
             self.install_drawn.set(true);
         }
         let button = h_flex()
@@ -565,7 +548,11 @@ impl DiscoverView {
             .child(
                 app_button(
                     SharedString::from(format!("{id}-install")),
-                    if leads { role } else { ButtonRole::Neutral },
+                    if install_leads {
+                        role
+                    } else {
+                        ButtonRole::Neutral
+                    },
                 )
                 .label(if fetching {
                     GETTING_FILES.to_owned()
@@ -577,7 +564,9 @@ impl DiscoverView {
                 } else {
                     name
                 })
-                .when(leads, |button| button.track_focus(&self.install_focus))
+                .when(install_leads, |button| {
+                    button.track_focus(&self.install_focus)
+                })
                 .loading(fetching)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(DiscoverViewEvent::InstallRepository(Box::new(
@@ -863,7 +852,6 @@ impl DiscoverView {
                 let (control, address) = self.repository_parts(result, repository, cx);
                 (control, address, Trust::Unreviewed(READ_BEFORE_INSTALL))
             }
-            // A bundle opens as its own page, never as a detail.
             ResultKind::Bundle(_) => return Vec::new(),
         };
         let control = h_flex()

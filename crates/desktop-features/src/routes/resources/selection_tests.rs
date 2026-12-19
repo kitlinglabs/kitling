@@ -25,8 +25,6 @@ fn toggling_adds_and_removes_and_moves_the_anchor() {
     assert_eq!(selection.cursor(), Some(&id("b")));
 }
 
-/// Shift extends from the anchor over the rows between, in either direction, and a new range
-/// replaces the last one rather than adding to it.
 #[test]
 fn a_range_runs_from_the_anchor_and_replaces_the_last_range() {
     let shown = ids(&["a", "b", "c", "d", "e"]);

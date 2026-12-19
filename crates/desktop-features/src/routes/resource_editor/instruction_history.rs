@@ -1,7 +1,8 @@
-//! Version history in the instruction editor: user-wide instructions never show in the
-//! Library, so their versions open in their own editor, in place of the text. Use this version
-//! restores one and the editor reloads at the new head; a restore and a save each offer Undo,
-//! which restores the version before.
+//! Version history in the instruction editor.
+//!
+//! User-wide instructions never show in the Library, so their versions open in their own
+//! editor, in place of the text. A restore and a save each offer Undo, which restores the
+//! version before.
 
 use super::controller::submit_resource_mutation;
 use super::editor_controller::ResourceEditorController;

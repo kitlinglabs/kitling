@@ -1,12 +1,8 @@
-//! The Library file: a whole Library as one `.kitling-library` file, for Export Library and
-//! Import Library.
+//! The Library file: a whole Library as one `.kitling-library` gzip tarball of a portable
+//! package folder.
 //!
-//! The file is a gzip tarball of one portable package folder (`kitling-library/`, see
-//! `storage::authoring::export_portable_package`). Export writes the package to a temporary
-//! folder, packs it next to the destination, and renames it into place. Import reads the file in
-//! memory with the same entry checks as a Kitling pick archive (a link, special file, `..` or
-//! absolute path, or oversized file refuses the whole file), unpacks it into a temporary folder,
-//! and imports that folder into the Library, which must have no Resources or sources.
+//! Import reads the file with the same entry checks as a Kitling pick archive, and the Library
+//! must have no Resources or sources.
 
 use flate2::{Compression, write::GzEncoder};
 use std::fs::{self, File};

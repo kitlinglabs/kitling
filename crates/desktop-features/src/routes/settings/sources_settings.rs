@@ -1,14 +1,7 @@
-//! Settings → Sources (design spec S8a): one "Update automatically" switch (off, sources are
-//! still checked daily and an update waits for Update on its skill) and the list of git
-//! sources, each named by owner/repository with its status ("‖ Paused" included), a menu
-//! (Check now, Pause or Resume updates, Remove), and its full address in a tooltip. A
-//! marketplace plugin is titled by its plugin name, with its marketplace in the muted line. A
-//! row's one fix sits on it: Try again for an unavailable or unreachable source, Open
-//! marketplace for a moved plugin. Remove asks first, naming what the
-//! source brings (S8b: "Its 2 skills and 1 agent stay, without updates."). Kitling picks are
-//! not listed. Before the list loads it shows skeleton rows; a failed read says so with Retry;
-//! a check that failed as a whole says "Couldn't check" with Retry, the list kept; a failed
-//! action says so on its row. Empty: "No sources yet" + Add from Git.
+//! Settings → Sources: the "Update automatically" switch and the list of git sources.
+//!
+//! With the switch off, sources are still checked daily and an update waits for Update on its
+//! skill. Kitling picks are not listed. A row's one fix sits on it, never in its menu.
 
 use crate::actions::AddFromGit;
 use crate::features::github_connection::{
@@ -922,12 +915,8 @@ impl Render for SourcesSettingsView {
 
 #[cfg(test)]
 mod tests {
-    /// The full address is in the row's accessible description, so the keyboard and `VoiceOver`
-    /// reach it without the tooltip.
-    /// Remove and Stop updates say what they do, in the design's words and at most eight words
-    /// a line; a failed action has its own line.
     #[test]
-    fn confirmations_say_what_goes() {
+    fn rows_name_their_address_and_confirmations_say_what_goes() {
         use super::*;
         assert_eq!(
             remove_title("acme/agent-skills"),
@@ -1021,8 +1010,6 @@ mod tests {
         assert_eq!(delete_members_label(4), "Delete 4 everywhere");
     }
 
-    /// A moved plugin's one fix, Open marketplace, sits on its row (its spinner says "Opening
-    /// marketplace" while the catalog is read), and the row's menu never repeats it.
     #[test]
     fn a_moved_plugin_opens_its_marketplace_from_the_row() {
         use super::*;
@@ -1097,8 +1084,6 @@ mod tests {
         });
     }
 
-    /// An unavailable source shows its status and Try again on its own row, named for
-    /// `VoiceOver`.
     #[gpui::test]
     fn an_unavailable_source_has_try_again_on_its_row(cx: &mut gpui::TestAppContext) {
         use super::*;

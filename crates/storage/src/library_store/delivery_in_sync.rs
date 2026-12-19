@@ -42,7 +42,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Forgets `target_id`'s in-sync record for `resource_id`.
     pub fn forget_delivery_in_sync(
         &self,
         resource_id: &str,

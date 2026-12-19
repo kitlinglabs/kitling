@@ -1,15 +1,8 @@
 //! Agent changes: content applies at once as a new revision named for the agent, and the
 //! permissions a change adds wait on the Resource for the user's Allow.
 //!
-//! An agent's create or update keeps the permission fields the Resource already had (their
-//! approval carries over, see `file_approvals`). What it adds (a tool in `allowed-tools` or
-//! `tools`, or any other permission field that is new or changed) is held back: the committed
-//! entrypoint has the earlier fields, and a `permissions` request on the Resource keeps the
-//! agent's entrypoint. Allow takes that entrypoint's fields onto the Resource as a new revision
-//! and approves them; Don't allow dismisses the request. A change whose permissions cannot be
-//! read is committed as it is: unreadable permissions are never delivered without the user's
-//! approval anyway. An agent's restore of a version with permissions the Resource does not have
-//! now is refused: a version is restored as it was, so nothing could be held back.
+//! A change whose permissions cannot be read is committed as it is: unreadable permissions are
+//! never delivered without the user's approval anyway.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::{
@@ -49,11 +42,9 @@ fn origin_of(actor: &str) -> RevisionOrigin {
         })
 }
 
-/// Holds back what `after` (an entrypoint of `kind`) adds to the permissions of `before` (the
-/// Resource's entrypoint now; `None` for a new Resource): `after` becomes the text to commit,
-/// and the returned request keeps what was asked for. `None` when nothing is added or the
-/// permissions cannot be compared, leaving `after` as it is. Fails (so the change is refused)
-/// when the added permissions cannot be taken out of `after`.
+/// `after` becomes the text to commit, and the returned request keeps what was asked for. `None`
+/// when nothing is added or the permissions cannot be compared. Fails (refusing the change) when
+/// the added permissions cannot be taken out of `after`.
 fn hold_back(
     kind: ResourceKind,
     before: Option<&str>,
@@ -98,10 +89,8 @@ pub(super) fn hold_back_agent_create(
 }
 
 impl SqliteLibraryBackend {
-    /// For an `agent:*` caller's update, holds back the permissions `input` adds to the
-    /// Resource's current entrypoint; see [`hold_back`]. Anyone else's update is left alone.
-    /// A current entrypoint that cannot be read fails the update rather than letting the
-    /// added permissions through.
+    /// A current entrypoint that cannot be read fails the update rather than letting the added
+    /// permissions through.
     pub(super) fn hold_back_agent_update(
         &self,
         actor: &Actor,
@@ -122,10 +111,7 @@ impl SqliteLibraryBackend {
         )
     }
 
-    /// Refuses an `agent:*` caller's restore of `revision_id` when that version's entrypoint
-    /// has permissions the Resource's current one does not (see [`hold_back`]). Unlike an
-    /// update there is no other content to commit with them held back: the person restores
-    /// it in Kitling. Anyone else's restore is left alone.
+    /// A version is restored as it was, so nothing it adds could be held back.
     pub(super) fn refuse_agent_restore_adding_permissions(
         &self,
         actor: &Actor,
@@ -171,9 +157,8 @@ impl SqliteLibraryBackend {
         )))
     }
 
-    /// Stores `held`, the permissions an agent's committed change to `resource` asked for, as
-    /// the request waiting on it. A request that cannot be stored is logged: its permissions
-    /// stay held back, which only withholds them.
+    /// A request that cannot be stored is logged: its permissions stay held back, which only
+    /// withholds them.
     pub(super) fn request_permissions(
         &self,
         resource: &Resource,
@@ -190,10 +175,8 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Drops the permission requests waiting on `resource`, which just went back to an earlier
-    /// version: they came with a change that is no longer its content, so there is nothing left
-    /// to allow. One that cannot be dropped is logged; Allow only ever adds what was asked onto
-    /// the content as it is then.
+    /// For a Resource that just went back to an earlier version. One that cannot be dropped is
+    /// logged; Allow only ever adds what was asked onto the content as it is then.
     pub(super) fn drop_permission_requests(&self, resource: &Resource) {
         if let Err(error) =
             self.with_index_store(|store| store.drop_permission_requests(resource.id.as_str()))

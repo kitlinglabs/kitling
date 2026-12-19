@@ -338,8 +338,6 @@ fn saved_feedback_expires_for_the_current_resource_only(cx: &mut TestAppContext)
     });
 }
 
-/// A copy confirmed for the Resource being left never ends the confirmation of a copy made
-/// for the next one: the next keeps it for its own full duration.
 #[gpui::test]
 fn copied_feedback_expires_for_the_current_resource_only(cx: &mut TestAppContext) {
     use desktop_ui::primitives::copy::COPIED_DURATION;

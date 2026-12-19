@@ -1,8 +1,5 @@
 //! Local recovery drafts shared by both Resource editors (the inline inspector and the editor
 //! sheet).
-//!
-//! This covers the persistence state they show, how a write or cleanup settles it, and the rule that
-//! decides whether a recovered draft still matches the Resource it was written for.
 
 use domain::{
     draft::{ResourceDraft, ResourceDraftWriteOutcome},
@@ -86,8 +83,7 @@ impl DraftTracker {
     }
 }
 
-/// A recovered draft is compatible only when it was written for `resource_id` at the head the
-/// editor opened; anything else is an older draft the person reviews before saving.
+/// Anything but the head the editor opened is an older draft the person reviews before saving.
 #[must_use]
 pub fn draft_is_compatible(
     draft: &ResourceDraft,

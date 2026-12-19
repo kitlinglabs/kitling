@@ -99,10 +99,8 @@ pub fn for_source_root(root: &Path, event: &Event) -> Option<WatchInvalidation> 
     })
 }
 
-/// A plugin root (a record or settings file, or the plugin cache folder) changed, appeared,
-/// or disappeared. Watching it never scans sources. The root itself (or an ancestor) being
-/// created, removed, or renamed re-arms the watches: a root that appears is watched only
-/// once re-armed, and a rename-replace drops an inode-based watch on the old file.
+/// Never scans sources. The root or an ancestor being created, removed, or renamed re-arms the
+/// watches: a rename-replace drops an inode-based watch on the old file.
 pub fn for_plugin_root(root: &Path, event: &Event) -> Option<WatchInvalidation> {
     if !event.need_rescan() && !supported_event(event) {
         return None;

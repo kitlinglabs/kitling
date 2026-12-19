@@ -1,8 +1,7 @@
 //! Which harness files in a Project git has committed, and which now differ from git.
 //!
-//! Kitling never writes a
-//! committed file on its own; only a version the person saved in Kitling may reach one, which
-//! leaves a change for them to commit.
+//! Kitling never writes a committed file on its own; only a version the person saved in Kitling may
+//! reach one, which leaves a change for them to commit.
 //!
 //! Git is only read (`git ls-files`, `git status`), and never by a command that writes. When
 //! unsure a file reads as committed: a folder in a repository git cannot read is never written.
@@ -216,7 +215,6 @@ pub fn refuse_committed_modification(resource: &Resource, artifact: &Path) -> Re
     })
 }
 
-/// Whether `artifact` overlaps any committed Project source of `resource`.
 #[must_use]
 pub fn overlaps_committed_source(resource: &Resource, artifact: &Path) -> bool {
     overlaps_project_source(resource, artifact, |source| {
@@ -399,9 +397,9 @@ const MAX_CHANGES: usize = 50;
 
 /// The committed files under `folders` that differ from git: the changes left to commit.
 ///
-/// `folders` are absolute paths inside `project_root`, such as its agent folders. This is
-/// `git status`, read-only, ignoring untracked
-/// files. A Project outside a repository, or a git that cannot run, has none to report.
+/// `folders` are absolute paths inside `project_root`, such as its agent folders. This is `git
+/// status`, read-only, ignoring untracked files. A Project outside a repository, or a git that
+/// cannot run, has none to report.
 #[must_use]
 pub fn changes_to_commit(project_root: &Path, folders: &[PathBuf]) -> Vec<ProjectChange> {
     git_status(project_root, folders, Untracked::Ignored)
@@ -537,8 +535,7 @@ mod tests {
         git(&project, &["commit", "--quiet", "-m", "Add deploy"])?;
         let untracked = skill(&project, "notes")?;
         let ignored = skill(&project, "scratch")?;
-        // A tracked file inside an otherwise ignored folder is still the team's.
-        let forced = skill(&project, "forced")?;
+        let tracked_inside_an_ignored_folder = skill(&project, "forced")?;
         fs::write(project.join(".gitignore"), ".claude/skills/forced/\n")?;
         git(
             &project,
@@ -552,7 +549,7 @@ mod tests {
                     committed,
                     untracked,
                     ignored,
-                    forced,
+                    tracked_inside_an_ignored_folder,
                     project.join("CLAUDE.md")
                 ]
             ),
@@ -585,7 +582,6 @@ mod tests {
         let root = tempfile::tempdir()?;
         let project = root.path().join("app");
         let folder = skill(&project, "deploy")?;
-        // Shaped like a repository for Kitling's lookup, but git cannot open it.
         fs::create_dir_all(project.join(".git/objects"))?;
         fs::write(project.join(".git/HEAD"), "not a reference\n")?;
 

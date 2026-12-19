@@ -1,5 +1,3 @@
-//! Wire round-trips, golden fixtures, framing limits, and engine translation.
-
 use std::io::Cursor;
 
 use domain::{
@@ -571,8 +569,6 @@ fn the_handshake_negotiates_a_version_and_an_actor() -> TestResult {
     Ok(())
 }
 
-/// A socket client can never claim the app actor, and a per-request override can only narrow
-/// the session actor: an agent session stays an agent, a CLI session never becomes the app.
 #[test]
 fn socket_actors_cannot_escalate_to_the_app_or_across_classes() -> TestResult {
     let app_hello = Hello::new(Some("app".to_owned()));
@@ -618,8 +614,6 @@ fn socket_actors_cannot_escalate_to_the_app_or_across_classes() -> TestResult {
     Ok(())
 }
 
-/// The host never writes files for a client: a frame carrying a `plan_out` field is refused
-/// instead of silently previewing without saving.
 #[test]
 fn a_frame_with_a_plan_out_field_is_a_usage_error() -> TestResult {
     let frame = serde_json::json!({
@@ -634,8 +628,7 @@ fn a_frame_with_a_plan_out_field_is_a_usage_error() -> TestResult {
     Ok(())
 }
 
-/// Deletes and removals are previewed with their own ops: a `dry_run` from an older client is
-/// refused instead of being ignored, which would delete for real.
+/// An older client's `dry_run` would otherwise be ignored and delete for real.
 #[test]
 fn a_frame_with_a_dry_run_field_is_a_usage_error() -> TestResult {
     let frame = serde_json::json!({
@@ -657,8 +650,7 @@ fn a_frame_with_a_dry_run_field_is_a_usage_error() -> TestResult {
     Ok(())
 }
 
-/// Wire Harness ids must already be known to the process; an unknown one is a usage error and is
-/// never interned, so no client can exhaust the process's Harness key interner.
+/// Interning them would let a client exhaust the process's Harness key interner.
 #[test]
 fn unknown_wire_harness_ids_are_refused_without_interning() {
     let frame = |harness: &str| {
@@ -877,7 +869,6 @@ fn prompt_deletes_require_a_well_formed_if_match() -> TestResult {
 
 #[test]
 fn every_error_code_maps_to_its_documented_exit_status() {
-    // Pins the 1-8 table in the crate docs; exit 0 is reserved for success.
     for (code, exit) in [
         (ErrorCode::Internal, 1),
         (ErrorCode::Usage, 2),
@@ -891,7 +882,11 @@ fn every_error_code_maps_to_its_documented_exit_status() {
         (ErrorCode::SetupRequired, 7),
         (ErrorCode::AppUnavailable, 8),
     ] {
-        assert_eq!(code.exit_code(), exit, "{code:?}");
+        assert_eq!(
+            code.exit_code(),
+            exit,
+            "{code:?} must match the crate docs' exit table"
+        );
         assert_eq!(
             serde_json::to_value(code).ok(),
             Some(Value::String(code.as_str().to_owned())),
@@ -1170,10 +1165,8 @@ fn golden_source_preview_response() -> TestResult {
     assert_golden("response_source_preview.json", &response)
 }
 
-/// Trust flag kinds are additive on the wire: every kind keeps its kebab-case name and label, so
-/// a client reading the install preview sees a new kind as a new name, never a renamed one.
 #[test]
-fn golden_trust_flag_kinds() -> TestResult {
+fn trust_flag_kinds_keep_their_wire_names_and_labels() -> TestResult {
     let kinds = domain::trust::TrustFlagKind::ALL
         .into_iter()
         .map(|kind| (kind, kind.label().to_owned()))
@@ -1181,8 +1174,6 @@ fn golden_trust_flag_kinds() -> TestResult {
     assert_golden("trust_flag_kinds.json", &kinds)
 }
 
-/// 5.1: `publish: false` saves an attempt instead of applying the update, and `resource_publish`
-/// publishes one under the published version's etag.
 #[test]
 fn an_unpublished_update_saves_an_attempt_and_publish_publishes_it() -> TestResult {
     let command = |request: Request| -> Result<LibraryCommand, Box<dyn std::error::Error>> {
