@@ -38,6 +38,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
     ScrollHandle, SharedString, Subscription, Task, Window, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use runtime::evals::{EvalHarness, EvalRunFailure, EvalRunFailureKind, EvalRunFinished};
 use runtime::outcomes::LibraryMutationUpdate;
 
@@ -144,6 +145,9 @@ pub(crate) struct EvalsView {
     sheet_from_library: bool,
     pub(super) picker: Option<Entity<CommandState>>,
     pub(super) picker_open: bool,
+    pub(super) picker_scroll: ScrollHandle,
+    pub(super) picker_search: Option<Entity<InputState>>,
+    picker_search_subscription: Vec<Subscription>,
     /// The harnesses evals run in as last probed (installed versions, their own models): what the
     /// page decides reuse and staleness against. Probed when the page is made and after each
     /// run, never on a frame.
@@ -241,6 +245,9 @@ impl EvalsView {
             sheet_from_library: false,
             picker: None,
             picker_open: false,
+            picker_scroll: ScrollHandle::new(),
+            picker_search: None,
+            picker_search_subscription: Vec::new(),
             setup: None,
             check_after_setup: None,
             // The harnesses last probed, so the first read already knows their versions.
@@ -1027,6 +1034,46 @@ impl EvalsView {
         if self.picker.is_none() {
             self.picker = Some(cx.new(|cx| CommandState::new(window, cx)));
         }
+    }
+
+    pub(super) fn picker_search_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker_search.is_some() {
+            return;
+        }
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(super::evals_presenters::SEARCH_SKILLS)
+        });
+        let sub = cx.subscribe_in(
+            &search,
+            window,
+            |this, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    let query = state.read(cx).value().to_string();
+                    let first_match = this.page.as_ref().and_then(|page| {
+                        let trimmed = query.trim();
+                        if trimmed.is_empty() {
+                            page.picker
+                                .suggested
+                                .first()
+                                .or_else(|| page.picker.all.first())
+                                .map(|row| row.resource_id.clone())
+                        } else {
+                            page.picker
+                                .filtered(trimmed)
+                                .first()
+                                .map(|row| row.resource_id.clone())
+                        }
+                    });
+                    if let Some(resource_id) = first_match {
+                        this.open_sheet(&resource_id, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        );
+        self.picker_search = Some(search);
+        self.picker_search_subscription.push(sub);
     }
 
     pub(super) fn set_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {

@@ -109,10 +109,19 @@ fn prompts(sheet: &SheetModel, section: CaseSection) -> Vec<String> {
 #[test]
 fn the_sheet_s_words() {
     assert_eq!(title("frontend-design"), "Eval for frontend-design");
-    assert_eq!(saving_makes(3), "Creates v3");
+    assert_eq!(saving_makes(1, 3), "1 case, saves as skill v3");
+    assert_eq!(saving_makes(13, 2), "13 cases, saves as skill v2");
     assert_eq!(
         CaseSection::ALL.map(|section| section.tab_label(2)),
-        ["Should load (2)", "Shouldn't load (2)", "Tasks (2)"]
+        ["Should trigger (2)", "Shouldn't trigger (2)", "Tasks (2)"]
+    );
+    assert_eq!(
+        CaseSection::ALL.map(|section| section.hint("agent-browser")),
+        [
+            "Prompts where the AI should use agent-browser.",
+            "Prompts where the AI should not use agent-browser.",
+            "End-to-end tasks run with agent-browser and graded on the result."
+        ]
     );
     let auth = SheetProblem::Draft(
         "Codex failed (exit code 1): 2026-12-17T08:37:00Z ERROR codex_login::auth::manager: Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again.\nHTTP error: 401 Unauthorized"
@@ -702,6 +711,12 @@ fn the_sheet_drafts_from_skill_md_into_tabbed_sections(cx: &mut gpui::TestAppCon
         sheet_node(cx, "eval-sheet-files-0").label(),
         Some("notes.md"),
         "a task shows the files it starts from"
+    );
+    crate::test_harness::click("eval-sheet-file-0-0", cx);
+    settle(cx);
+    assert!(
+        crate::test_harness::drawn("eval-sheet-file-preview-0-0", cx),
+        "clicking an included file expands its preview"
     );
 }
 

@@ -12,7 +12,7 @@ use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use domain::harness::HarnessId;
 use runtime::harness_catalog::display_name;
 
-pub(super) const DRAFTED: &str = "Drafted from SKILL.md.";
+pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Review or edit cases before saving.";
 /// Why the sheet opens on an empty case rather than drafting: nothing can draft here.
 pub(super) const NO_DRAFTER: &str =
     "None of your enabled harnesses can draft cases yet. Write your own below.";
@@ -21,7 +21,7 @@ pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
 pub(super) const DRAFT_KEEPS_RUNNING: &str = "Drafted cases will still be added when ready.";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
 pub(super) use crate::presenters::{CANCEL, TRY_AGAIN};
-pub(super) const SAVE: &str = "Save";
+pub(super) const SAVE: &str = "Save eval";
 pub(super) const SAVING: &str = "Saving";
 pub(super) const SHOW_DETAILS: &str = "Show details";
 pub(super) const HIDE_DETAILS: &str = "Hide details";
@@ -29,7 +29,14 @@ pub(super) const ADD_CASE: &str = "Add a case";
 pub(super) const ADD_TASK: &str = "Add a task";
 pub(super) const PROMPT: &str = "Prompt";
 pub(super) const PASSES_WHEN: &str = "Passes when";
-pub(super) const FILES: &str = "Files";
+
+pub(super) const fn files_heading(count: usize) -> &'static str {
+    if count == 1 {
+        "Included file"
+    } else {
+        "Included files"
+    }
+}
 pub(super) const PASSES_WHEN_EMPTY: &str = "Say what a good result does.";
 pub(super) const PROMPT_PLACEHOLDER: &str = "What someone would ask";
 pub(super) const PASSES_WHEN_PLACEHOLDER: &str = "One sentence a model checks the reply against";
@@ -91,8 +98,12 @@ fn sentence(reason: &str) -> &str {
     reason.trim().trim_end_matches(['.', ':', ' '])
 }
 
-pub(super) fn saving_makes(next_version: u32) -> String {
-    format!("Creates v{next_version}")
+pub(super) fn saving_makes(cases: usize, next_version: u32) -> String {
+    if cases == 1 {
+        format!("1 case, saves as skill v{next_version}")
+    } else {
+        format!("{cases} cases, saves as skill v{next_version}")
+    }
 }
 
 pub(super) fn task_heading(position: usize) -> String {
@@ -141,6 +152,16 @@ pub(super) fn files_line(fixtures: &[CaseFixture]) -> Option<String> {
     })
 }
 
+pub(super) fn fixture_preview(fixture: &CaseFixture) -> String {
+    if fixture.content.is_empty() {
+        return "(empty file)".to_owned();
+    }
+    std::str::from_utf8(&fixture.content).map_or_else(
+        |_| format!("Binary file ({} bytes)", fixture.content.len()),
+        str::to_owned,
+    )
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum CaseSection {
     #[default]
@@ -174,9 +195,19 @@ impl CaseSection {
 
     pub(super) fn tab_label(self, count: usize) -> String {
         match self {
-            Self::Should => format!("Should load ({count})"),
-            Self::ShouldNot => format!("Shouldn't load ({count})"),
+            Self::Should => format!("Should trigger ({count})"),
+            Self::ShouldNot => format!("Shouldn't trigger ({count})"),
             Self::Tasks => format!("Tasks ({count})"),
+        }
+    }
+
+    pub(super) fn hint(self, skill_name: &str) -> String {
+        match self {
+            Self::Should => format!("Prompts where the AI should use {skill_name}."),
+            Self::ShouldNot => format!("Prompts where the AI should not use {skill_name}."),
+            Self::Tasks => {
+                format!("End-to-end tasks run with {skill_name} and graded on the result.")
+            }
         }
     }
 
@@ -584,6 +615,10 @@ impl SheetModel {
     pub(super) fn check_passes_when(&mut self) -> bool {
         self.passes_when_checked = true;
         !self.cases.lacks_passes_when()
+    }
+
+    pub(super) fn has_missing_passes_when(&self) -> bool {
+        self.passes_when_checked && self.cases.lacks_passes_when()
     }
 
     pub(super) fn says_passes_when_is_empty(&self, case: &SheetCase) -> bool {

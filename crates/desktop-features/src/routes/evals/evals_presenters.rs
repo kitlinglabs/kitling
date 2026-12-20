@@ -105,6 +105,7 @@ pub(super) const OVERVIEW_COL_SKILL: &str = "Skill";
 pub(super) const OVERVIEW_COL_STATUS: &str = "Status";
 pub(super) const OVERVIEW_COL_RESULT: &str = "Result";
 pub(super) const OVERVIEW_COL_LAST_RUN: &str = "Last run";
+pub(super) const PICKER_COL_USAGE: &str = "Recent usage";
 pub(super) const FILTER_EMPTY: &str = "No skills match this filter.";
 pub(super) const QUALITY: &str = "Quality";
 pub(super) const TRIGGERS: &str = "Triggers";
@@ -2308,9 +2309,26 @@ pub(super) const fn sheet_action(card: &EvalSkillCard) -> Option<SheetAction> {
 pub(super) struct PickerRow {
     pub(super) resource_id: ResourceId,
     pub(super) name: SharedString,
-    /// Under the name: "Used 41 times this week", and on a suggested row why it is suggested:
-    /// "Used 41 times this week. Doesn't say when to use it".
+    /// Usage summary: "Used 41 times this week" or "Not used this month".
+    pub(super) usage: SharedString,
+    /// On a suggested row with a failing quality check, why it is suggested:
+    /// "No worked example", "Idle cost is over 150 tokens".
+    pub(super) reason: Option<SharedString>,
+    /// Under the name in the compact Add eval popover: "Used 41 times this week", and on a
+    /// suggested row why it is suggested: "Used 41 times this week. Doesn't say when to use it".
     pub(super) line: SharedString,
+    /// Accessible name for the full-page picker card or row.
+    pub(super) label: SharedString,
+}
+
+impl PickerRow {
+    pub(super) fn matches(&self, query: &str) -> bool {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return true;
+        }
+        self.name.to_lowercase().contains(&trimmed.to_lowercase())
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -2323,6 +2341,18 @@ pub(super) struct Picker {
 impl Picker {
     pub(super) const fn is_empty(&self) -> bool {
         self.suggested.is_empty() && self.all.is_empty()
+    }
+
+    pub(super) fn filtered(&self, query: &str) -> Vec<&PickerRow> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return self.all.iter().collect();
+        }
+        self.suggested
+            .iter()
+            .chain(self.all.iter())
+            .filter(|row| row.matches(trimmed))
+            .collect()
     }
 }
 
@@ -2405,14 +2435,21 @@ struct PickerSkill<'a> {
 impl PickerSkill<'_> {
     fn row(&self, reason: Option<QualityCheck>) -> PickerRow {
         let usage = usage_line(self.loads);
-        let line = reason.map_or_else(
-            || usage.clone(),
-            |check| format!("{usage}. {}", check_failure(check)),
+        let reason_text = reason.map(check_failure);
+        let line = reason_text
+            .as_deref()
+            .map_or_else(|| usage.clone(), |reason| format!("{usage}. {reason}"));
+        let label = reason_text.as_deref().map_or_else(
+            || format!("{}, {usage}", self.name),
+            |reason| format!("{}, {reason}, {usage}", self.name),
         );
         PickerRow {
             resource_id: self.resource_id.clone(),
             name: self.name.to_owned().into(),
+            usage: usage.into(),
+            reason: reason_text.map(SharedString::from),
             line: line.into(),
+            label: label.into(),
         }
     }
 }

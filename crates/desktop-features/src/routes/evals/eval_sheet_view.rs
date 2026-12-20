@@ -31,7 +31,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     alert::Alert,
     button::ButtonVariants as _,
     h_flex,
@@ -43,9 +43,10 @@ use gpui_component::{
 };
 use runtime::harness_catalog::display_name;
 use runtime::outcomes::LibraryMutationUpdate;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-pub(super) const EVAL_SHEET_WIDTH: f32 = 640.;
+pub(super) const EVAL_SHEET_WIDTH: f32 = 680.;
 
 const FIELD_MAX_ROWS: usize = 8;
 
@@ -140,6 +141,7 @@ pub(crate) struct EvalSheet {
     probed_ok: Vec<HarnessId>,
     active_section: CaseSection,
     problem_details_open: bool,
+    expanded_fixtures: BTreeSet<(usize, usize)>,
 }
 
 /// Where the sheet offers drafting with another harness: after a draft failed, as the way on;
@@ -183,6 +185,7 @@ impl EvalSheet {
             probed_ok: probed_ok.clone(),
             active_section: CaseSection::Should,
             problem_details_open: false,
+            expanded_fixtures: BTreeSet::new(),
         };
         let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
         let has_enabled_drafter = setup.as_ref().map_or_else(
@@ -528,8 +531,27 @@ impl EvalSheet {
         if position < fields.len() {
             fields.remove(position);
             self.model.cases.remove(section, position);
+            if section == CaseSection::Tasks {
+                self.expanded_fixtures = self
+                    .expanded_fixtures
+                    .iter()
+                    .filter_map(|&(task_pos, file_idx)| match task_pos.cmp(&position) {
+                        std::cmp::Ordering::Less => Some((task_pos, file_idx)),
+                        std::cmp::Ordering::Equal => None,
+                        std::cmp::Ordering::Greater => Some((task_pos - 1, file_idx)),
+                    })
+                    .collect();
+            }
             cx.notify();
         }
+    }
+
+    fn toggle_fixture(&mut self, task_position: usize, file_index: usize, cx: &mut Context<Self>) {
+        let key = (task_position, file_index);
+        if !self.expanded_fixtures.remove(&key) {
+            self.expanded_fixtures.insert(key);
+        }
+        cx.notify();
     }
 
     /// Whether Escape or Cancel may close the sheet: not while Save waits for the Library.
@@ -615,7 +637,7 @@ impl EvalSheet {
             .child(div().flex_1().min_w_0().when(shows_cases, |this| {
                 this.child(muted_line(
                     "eval-sheet-saving-makes",
-                    copy::saving_makes(model.next_version),
+                    copy::saving_makes(model.save_count(), model.next_version),
                     cx,
                 ))
             }))
@@ -891,9 +913,6 @@ impl EvalSheet {
 
     fn field_label(text: &'static str, cx: &Context<Self>) -> AnyElement {
         div()
-            .flex_none()
-            .w(gpui::px(84.))
-            .pt_1()
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(cx.theme().muted_foreground)
@@ -901,42 +920,138 @@ impl EvalSheet {
             .into_any_element()
     }
 
-    fn render_case(&self, section: CaseSection, position: usize, cx: &Context<Self>) -> AnyElement {
+    fn render_trigger_case(
+        &self,
+        section: CaseSection,
+        position: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Some(fields) = self.fields[section.index()].get(position) else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let busy = self.model.phase == SheetPhase::Saving;
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .items_start()
+            .when(position > 0, |this| {
+                this.border_t_1().border_color(theme.border)
+            })
+            .child(
+                div()
+                    .w(gpui::px(20.))
+                    .flex_none()
+                    .pt_1p5()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{}", position + 1)),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Textarea::new(&fields.prompt)
+                        .aria_label(copy::prompt_label(section, position))
+                        .appearance(false)
+                        .disabled(busy)
+                        .w_full(),
+                ),
+            )
+            .child(Self::remove_button(section, position, cx))
+            .into_any_element()
+    }
+
+    fn render_task_fixtures(
+        &self,
+        case: &SheetCase,
+        position: usize,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let files_summary = copy::files_line(&case.files)?;
+        let theme = cx.theme();
+        let chips =
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap_2()
+                .children(case.files.iter().enumerate().map(|(file_index, fixture)| {
+                    let open = self.expanded_fixtures.contains(&(position, file_index));
+                    disclosure_button(
+                        SharedString::from(format!("eval-sheet-file-{position}-{file_index}")),
+                        fixture.path.as_str().to_owned(),
+                        open,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |sheet, _, _, cx| {
+                        sheet.toggle_fixture(position, file_index, cx);
+                    }))
+                }));
+        let previews: Vec<AnyElement> = case
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(file_index, _)| self.expanded_fixtures.contains(&(position, *file_index)))
+            .map(|(file_index, fixture)| {
+                v_flex()
+                    .id(SharedString::from(format!(
+                        "eval-sheet-file-preview-{position}-{file_index}"
+                    )))
+                    .test_support()
+                    .w_full()
+                    .gap_1()
+                    .p_2p5()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.secondary)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.muted_foreground)
+                            .child(fixture.path.as_str().to_owned()),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "eval-sheet-file-preview-body-{position}-{file_index}"
+                            )))
+                            .w_full()
+                            .max_h(gpui::px(160.))
+                            .overflow_y_scroll()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_xs()
+                            .text_color(theme.foreground)
+                            .child(copy::fixture_preview(fixture)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            v_flex()
+                .id(SharedString::from(format!("eval-sheet-files-{position}")))
+                .test_support()
+                .role(Role::Group)
+                .aria_label(files_summary)
+                .w_full()
+                .gap_1p5()
+                .child(Self::field_label(copy::files_heading(case.files.len()), cx))
+                .child(chips)
+                .children(previews)
+                .into_any_element(),
+        )
+    }
+
+    fn render_task_case(&self, position: usize, cx: &Context<Self>) -> AnyElement {
         let (Some(fields), Some(case)) = (
-            self.fields[section.index()].get(position),
-            self.model.cases.cases(section).get(position),
+            self.fields[CaseSection::Tasks.index()].get(position),
+            self.model.cases.cases(CaseSection::Tasks).get(position),
         ) else {
             return div().into_any_element();
         };
+        let theme = cx.theme();
         let busy = self.model.phase == SheetPhase::Saving;
-        if section != CaseSection::Tasks {
-            return h_flex()
-                .w_full()
-                .gap_2()
-                .items_start()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Textarea::new(&fields.prompt)
-                            .aria_label(copy::prompt_label(section, position))
-                            .appearance(true)
-                            .disabled(busy)
-                            .w_full(),
-                    ),
-                )
-                .child(Self::remove_button(section, position, cx))
-                .into_any_element();
-        }
-        self.render_task_case(fields, case, position, busy, cx)
-    }
-
-    fn render_task_case(
-        &self,
-        fields: &CaseFields,
-        case: &SheetCase,
-        position: usize,
-        busy: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
         let passes_when = match (&fields.passes_when, &case.passes_when) {
             (Some(field), _) => Textarea::new(field)
                 .aria_label(copy::passes_when_label(position))
@@ -949,21 +1064,21 @@ impl EvalSheet {
                 kept.clone(),
                 cx,
             )
-            .pt_1()
             .into_any_element(),
             (None, _) => div().into_any_element(),
         };
         let empty = self.model.says_passes_when_is_empty(case);
-        let files = copy::files_line(&case.files);
         v_flex()
             .id(SharedString::from(format!("eval-sheet-task-{position}")))
             .test_support()
             .role(Role::Group)
             .aria_label(copy::prompt_label(CaseSection::Tasks, position))
-            .gap_2()
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().secondary)
+            .gap_3()
+            .p_4()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.colors.list)
             .child(
                 h_flex()
                     .w_full()
@@ -972,67 +1087,48 @@ impl EvalSheet {
                     .child(
                         div()
                             .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().muted_foreground)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
                             .child(copy::task_heading(position)),
                     )
                     .child(Self::remove_button(CaseSection::Tasks, position, cx)),
             )
             .child(
-                h_flex()
+                v_flex()
                     .w_full()
-                    .gap_2()
-                    .items_start()
+                    .gap_1()
                     .child(Self::field_label(copy::PROMPT, cx))
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Textarea::new(&fields.prompt)
-                                .aria_label(copy::prompt_label(CaseSection::Tasks, position))
-                                .appearance(true)
-                                .disabled(busy)
-                                .w_full(),
-                        ),
+                        Textarea::new(&fields.prompt)
+                            .aria_label(copy::prompt_label(CaseSection::Tasks, position))
+                            .appearance(true)
+                            .disabled(busy)
+                            .w_full(),
                     ),
             )
             .child(
-                h_flex()
+                v_flex()
                     .w_full()
-                    .gap_2()
-                    .items_start()
+                    .gap_1()
                     .child(Self::field_label(copy::PASSES_WHEN, cx))
-                    .child(v_flex().flex_1().min_w_0().gap_1().child(passes_when).when(
-                        empty,
-                        |this| {
-                            this.child(status_line(
-                                SharedString::from(format!(
-                                    "eval-sheet-passes-when-empty-{position}"
-                                )),
-                                copy::PASSES_WHEN_EMPTY,
-                                Tone::Error,
-                                IconName::TriangleAlert,
-                                cx,
-                            ))
-                        },
-                    )),
-            )
-            .when_some(files, |this, files| {
-                this.child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_start()
-                        .child(Self::field_label(copy::FILES, cx))
-                        .child(div().flex_1().min_w_0().pt_1().child(muted_line(
-                            SharedString::from(format!("eval-sheet-files-{position}")),
-                            files,
+                    .child(passes_when)
+                    .when(empty, |this| {
+                        this.child(status_line(
+                            SharedString::from(format!("eval-sheet-passes-when-empty-{position}")),
+                            copy::PASSES_WHEN_EMPTY,
+                            Tone::Error,
+                            IconName::TriangleAlert,
                             cx,
-                        ))),
-                )
-            })
+                        ))
+                    }),
+            )
+            .children(self.render_task_fixtures(case, position, cx))
             .into_any_element()
     }
 
     fn render_section_tabs(&self, cx: &Context<Self>) -> AnyElement {
+        let tasks_error = self.model.has_missing_passes_when();
+        let danger = cx.theme().danger;
         let tabs = CaseSection::ALL.into_iter().fold(
             TabBar::new("eval-sheet-sections")
                 .segmented()
@@ -1040,20 +1136,53 @@ impl EvalSheet {
                 .selected_index(self.active_section.index()),
             |bar, section| {
                 let count = self.model.cases.filled(section);
-                bar.child(Tab::new().label(section.tab_label(count)))
+                let tab = Tab::new().label(section.tab_label(count)).when(
+                    section == CaseSection::Tasks && tasks_error,
+                    |tab| {
+                        tab.suffix(
+                            Icon::new(IconName::TriangleAlert)
+                                .xsmall()
+                                .text_color(danger),
+                        )
+                    },
+                );
+                bar.child(tab)
             },
         );
-        tabs.on_click(cx.listener(|sheet, index: &usize, _, cx| {
-            if let Some(&section) = CaseSection::ALL.get(*index) {
-                sheet.active_section = section;
-                cx.notify();
-            }
-        }))
-        .into_any_element()
+        h_flex()
+            .child(tabs.on_click(cx.listener(|sheet, index: &usize, _, cx| {
+                if let Some(&section) = CaseSection::ALL.get(*index) {
+                    sheet.active_section = section;
+                    cx.notify();
+                }
+            })))
+            .into_any_element()
     }
 
     fn render_section(&self, section: CaseSection, cx: &Context<Self>) -> AnyElement {
         let count = self.model.cases.cases(section).len();
+        let theme = cx.theme();
+        let cases_body = if section == CaseSection::Tasks {
+            v_flex()
+                .w_full()
+                .gap_3()
+                .children((0..count).map(|position| self.render_task_case(position, cx)))
+                .into_any_element()
+        } else if count > 0 {
+            v_flex()
+                .w_full()
+                .overflow_hidden()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.colors.list)
+                .children(
+                    (0..count).map(|position| self.render_trigger_case(section, position, cx)),
+                )
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
         v_flex()
             .id(SharedString::from(format!(
                 "eval-sheet-section-{}",
@@ -1062,8 +1191,13 @@ impl EvalSheet {
             .test_support()
             .role(Role::Group)
             .aria_label(self.model.section_label(section))
-            .gap_2()
-            .children((0..count).map(|position| self.render_case(section, position, cx)))
+            .gap_2p5()
+            .child(muted_line(
+                SharedString::from(format!("eval-sheet-hint-{}", section.index())),
+                section.hint(&self.model.name),
+                cx,
+            ))
+            .child(cases_body)
             .child(
                 // Pulled out by the ghost button's padding, so its icon lines up with the fields.
                 h_flex().ml_neg_2p5().child(

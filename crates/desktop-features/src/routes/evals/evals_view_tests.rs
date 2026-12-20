@@ -8,8 +8,8 @@ use crate::routes::evals::evals_presenters::tests::{
 use crate::routes::evals::evals_presenters::{EvalsPage, evals_page};
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{
-    TempLibrary, advance_quietly, click, drawn, fault_in, notification_counter, open_library,
-    settle, settle_library, shell_window,
+    TempLibrary, advance_quietly, click, drawn, fault_in, open_library, settle, settle_library,
+    shell_window,
 };
 use desktop_ui::rendered_node;
 use domain::eval_result::{GraderFailure, TrialOutcome};
@@ -937,7 +937,7 @@ fn untested(name: &str) -> engine::eval_overview::UntestedSkill {
 }
 
 #[gpui::test]
-fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
+fn empty_picker_page_filters_skills_and_opens_sheet(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
     set_up(cx);
     let view = show_evals(&shell, cx);
@@ -949,25 +949,73 @@ fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
         view.show_overview_for_test(overview, 0, cx);
     });
     settle(cx);
-    let state = view.read_with(cx, |view, _| {
-        view.picker
+    let search = view.read_with(cx, |view, _| {
+        view.picker_search
             .clone()
-            .unwrap_or_else(|| panic!("the empty page draws the picker"))
+            .unwrap_or_else(|| panic!("the empty page draws the search field"))
     });
-    let (notifications, _subscription) = notification_counter(&view, cx);
     cx.update(|window, cx| {
-        gpui::Focusable::focus_handle(state.read(cx), cx).focus(window, cx);
+        gpui::Focusable::focus_handle(search.read(cx), cx).focus(window, cx);
     });
     cx.simulate_input("sql");
     settle(cx);
-    assert_eq!(notifications.get(), 0, "the page did not redraw");
-    assert_eq!(state.read_with(cx, |state, _| state.matched_count()), 1);
+    assert!(
+        drawn(desktop_ui::keyed_id("evals-picker-row", "sql-review"), cx),
+        "matching skill stays visible"
+    );
+    assert!(
+        !drawn(desktop_ui::keyed_id("evals-picker-row", "code-review"), cx),
+        "non-matching skill is filtered out"
+    );
 
     cx.simulate_keystrokes("enter");
     settle(cx);
     assert!(
         view.read_with(cx, |view, _| view.sheet.is_some()),
-        "Return opens the highlighted skill's sheet"
+        "Return opens the first matching skill's sheet"
+    );
+}
+
+#[gpui::test]
+fn empty_picker_page_renders_suggested_cards_and_opens_sheet_on_click(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        let mut overview = EvalOverview {
+            untested: vec![untested("rust-review"), untested("sql-review")],
+            ..overview_of(Vec::new())
+        };
+        overview.loads.insert(
+            resource("rust-review"),
+            engine::eval_overview::RecentLoads { week: 5, month: 5 },
+        );
+        view.show_overview_for_test(overview, 0, cx);
+    });
+    settle(cx);
+
+    assert!(
+        drawn(
+            desktop_ui::keyed_id("evals-picker-suggested", "rust-review"),
+            cx
+        ),
+        "recently used skill renders in Suggested cards"
+    );
+    assert!(
+        drawn(desktop_ui::keyed_id("evals-picker-row", "sql-review"), cx),
+        "remaining skill renders in All skills list"
+    );
+
+    click(
+        desktop_ui::keyed_id("evals-picker-suggested", "rust-review"),
+        cx,
+    );
+    settle(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.sheet.is_some()),
+        "clicking a Suggested card opens its sheet"
     );
 }
 
