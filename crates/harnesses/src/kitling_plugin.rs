@@ -63,16 +63,22 @@ pub fn ensure(
     write_manifest(config, &manifest, &plugin)
 }
 
-/// Checks `name` for Kitling's plugin in every harness of `environment` that has one.
+/// Checks `name` for Kitling's prefix, which names Kitling's plugin in every harness of
+/// `environment` that has one.
 ///
-/// A folder of that name must be absent, or already Kitling's plugin (its manifest is the one
-/// Kitling writes for that name).
+/// No plugin Claude Code has installed may have that name, nor another skills-folder plugin
+/// (by its manifest), so Kitling's skills never share a namespace with a plugin's. A folder of
+/// that name must be absent, or already Kitling's plugin (its manifest is the one Kitling writes
+/// for that name).
 pub fn check_plugin_name(
     environment: &HarnessEnvironment,
     name: &str,
 ) -> std::result::Result<(), PluginNameProblem> {
     if !valid_plugin_name(name) {
         return Err(PluginNameProblem::NotPlain);
+    }
+    if installed_plugin_names(environment).any(|plugin| plugin == name) {
+        return Err(PluginNameProblem::Plugin);
     }
     let renamed = environment.clone().with_plugin_name(Some(name.to_owned()));
     for spec in crate::spec::registry::HarnessRegistry::current().specs() {
@@ -86,8 +92,61 @@ pub fn check_plugin_name(
         {
             return Err(PluginNameProblem::Taken);
         }
+        if skills_folder_plugin_names(&folder, &plugin.manifest).any(|plugin| plugin == name)
+            && !is_kitlings(&folder, &plugin.manifest, name)
+        {
+            return Err(PluginNameProblem::Plugin);
+        }
     }
     Ok(())
+}
+
+/// The names of the plugins installed (enabled or not) in each harness that has Kitling's
+/// plugin: Claude Code's `installed_plugins.json`.
+fn installed_plugin_names(environment: &HarnessEnvironment) -> impl Iterator<Item = String> {
+    let harnesses = crate::spec::registry::HarnessRegistry::current()
+        .specs()
+        .filter(|spec| spec.active_plugin(environment).is_some())
+        .filter_map(|spec| domain::harness::HarnessId::parse(&spec.id).ok())
+        .collect::<Vec<_>>();
+    let observed = crate::plugins::read_plugins(environment, &harnesses, &[], None)
+        .map_or_default(|read| read.plugins);
+    let enabled = observed.user_enabled.into_iter().map(|(_, id)| {
+        id.split_once('@')
+            .map_or_else(|| id.clone(), |(plugin, _)| plugin.to_owned())
+    });
+    observed
+        .members
+        .into_iter()
+        .chain(observed.cached)
+        .map(|member| member.plugin)
+        .chain(observed.disabled.into_iter().map(|plugin| plugin.plugin))
+        .chain(enabled)
+}
+
+/// The `name` in the manifest of each plugin folder beside Kitling's (`folder`) in the harness's
+/// skills folder.
+fn skills_folder_plugin_names<'a>(
+    folder: &Path,
+    manifest: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        name: String,
+    }
+    folder
+        .parent()
+        .and_then(|skills| std::fs::read_dir(skills).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(move |entry| {
+            let bytes = read_record(&entry.ok()?.path().join(manifest), MAX_MANIFEST_BYTES)
+                .ok()
+                .flatten()?;
+            serde_json::from_slice::<Manifest>(&bytes)
+                .ok()
+                .map(|manifest| manifest.name)
+        })
 }
 
 fn is_kitlings(folder: &Path, manifest: &str, name: &str) -> bool {
@@ -297,7 +356,7 @@ mod tests {
             .with_plugin_name(Some("Not Plain".to_owned()));
         assert_eq!(
             refused.plugin_name(),
-            None,
+            "kitling",
             "an invalid name keeps the default"
         );
         Ok(())
@@ -319,12 +378,12 @@ mod tests {
                 .ok_or("folder")?
                 .ends_with(".claude/skills/moonpay")
         );
-        assert_eq!(copy.plugin_name().as_deref(), Some("acme"));
+        assert_eq!(copy.plugin_name(), "acme");
 
         clone.rename_plugin(Some("Not Plain".to_owned()));
         assert_eq!(
             environment.plugin_name(),
-            None,
+            "kitling",
             "an invalid name is the default"
         );
         Ok(())
@@ -363,6 +422,63 @@ mod tests {
             Ok(()),
             "Kitling's own former plugin folder can be chosen again"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_a_plugin_has_is_refused_enabled_or_not() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        let claude = home.join(".claude");
+        let mut records = Vec::new();
+        for plugin in ["cloudflare", "sentry"] {
+            let folder = claude.join(format!("plugins/cache/cf/{plugin}/1.0.0"));
+            std::fs::create_dir_all(folder.join("skills/wrangler"))?;
+            std::fs::create_dir_all(folder.join(".claude-plugin"))?;
+            std::fs::write(
+                folder.join("skills/wrangler/SKILL.md"),
+                "---\nname: wrangler\ndescription: Deploys.\n---\n",
+            )?;
+            std::fs::write(
+                folder.join(".claude-plugin/plugin.json"),
+                format!("{{\"name\":\"{plugin}\"}}"),
+            )?;
+            records.push(format!(
+                "\"{plugin}@cf\": [{{\"scope\": \"user\", \"installPath\": {:?}, \"version\": \"1.0.0\"}}]",
+                folder.display().to_string()
+            ));
+        }
+        std::fs::write(
+            claude.join("plugins/installed_plugins.json"),
+            format!(
+                "{{\"version\": 2, \"plugins\": {{{}}}}}",
+                records.join(", ")
+            ),
+        )?;
+        std::fs::write(
+            claude.join("settings.json"),
+            "{\"enabledPlugins\": {\"cloudflare@cf\": true, \"sentry@cf\": false}}",
+        )?;
+        let tools = claude.join("skills/tools/.claude-plugin");
+        std::fs::create_dir_all(&tools)?;
+        std::fs::write(tools.join("plugin.json"), "{\"name\":\"acme-tools\"}")?;
+        let environment = HarnessEnvironment::for_home(&home);
+
+        assert_eq!(
+            check_plugin_name(&environment, "cloudflare"),
+            Err(PluginNameProblem::Plugin)
+        );
+        assert_eq!(
+            check_plugin_name(&environment, "sentry"),
+            Err(PluginNameProblem::Plugin),
+            "an installed plugin that is off may be turned on"
+        );
+        assert_eq!(
+            check_plugin_name(&environment, "acme-tools"),
+            Err(PluginNameProblem::Plugin),
+            "a skills-folder plugin is known by its manifest's name"
+        );
+        assert_eq!(check_plugin_name(&environment, "kitling"), Ok(()));
         Ok(())
     }
 

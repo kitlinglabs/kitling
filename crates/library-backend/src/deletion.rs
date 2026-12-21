@@ -634,7 +634,12 @@ impl SqliteLibraryBackend {
                     "availability changed after removal was prepared".to_owned(),
                 )
             })?;
-        if current_artifact != plan.artifact {
+        // A changed copy the person confirmed moving to the Trash still reads as changed.
+        let mut planned = plan.artifact.clone();
+        if plan.is_changed_copy_trash() {
+            planned.state = DeletionArtifactState::Modified;
+        }
+        if current_artifact != planned {
             return Err(SqliteLibraryBackendError::conflict(
                 "availability changed after removal was prepared".to_owned(),
             ));
@@ -720,6 +725,25 @@ impl SqliteLibraryBackend {
         }
 
         self.checkpoint_external_effect(operation)?;
+        if plan.is_changed_copy_trash() {
+            let expected = plan
+                .artifact
+                .expected_fingerprint
+                .as_deref()
+                .ok_or_else(|| {
+                    SqliteLibraryBackendError::invalid("changed copy has no fingerprint".to_owned())
+                })?;
+            if !self.trash.is_available() {
+                return Err(SqliteLibraryBackendError::invalid(
+                    "the Trash is unavailable".to_owned(),
+                ));
+            }
+            for (target, installation) in &receipt_removals {
+                harnesses::workflow::trash_changed_copy(target, installation, expected, |path| {
+                    self.trash.move_item(path)
+                })?;
+            }
+        }
         if matches!(plan.artifact.state, DeletionArtifactState::Clean) {
             if !receipt_removals.is_empty() {
                 for (target, installation) in &receipt_removals {

@@ -778,7 +778,7 @@ fn activity_resources(
                         .iter()
                         .any(|installation| installation.harness == harness));
             let agent_names = if invokes_by_name {
-                vec![resource.slug.clone()]
+                agent_names(resource, harness)
             } else {
                 Vec::new()
             };
@@ -815,6 +815,31 @@ fn activity_resources(
             )
         })
         .collect()
+}
+
+/// The names `harness` may invoke the agent `resource` by: its slug, and the name it was
+/// delivered under there (`kitling-review`).
+fn agent_names(resource: &engine::usage::UsageResourceBinding, harness: HarnessId) -> Vec<String> {
+    let mut names = std::iter::once(resource.slug.clone())
+        .chain(
+            resource
+                .installations
+                .iter()
+                .filter(|installation| installation.harness == harness)
+                .filter_map(|installation| {
+                    Some(
+                        std::path::Path::new(&installation.artifact_root)
+                            .file_stem()?
+                            .to_str()?
+                            .to_owned(),
+                    )
+                }),
+        )
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 #[cfg(test)]
@@ -1586,6 +1611,128 @@ mod tests {
         );
         assert_eq!(batch.sessions[0].session_key, offer.session_key);
         assert!(batch.observations.is_empty());
+        batch.validate()?;
+        Ok(())
+    }
+
+    /// `binding` delivered to `harness` at `artifact_root`, the only place it was delivered.
+    fn delivered_at(
+        mut binding: UsageResourceBinding,
+        harness: HarnessId,
+        artifact_root: &str,
+    ) -> UsageResourceBinding {
+        for installation in &mut binding.installations {
+            installation.harness = harness;
+            installation.absolute_path = artifact_root.to_owned();
+            installation.artifact_root = artifact_root.to_owned();
+        }
+        binding
+    }
+
+    #[test]
+    fn delivered_names_count_for_the_library_item() {
+        let mut review = agent_binding("review", HarnessId::Codex);
+        review.kind = ResourceKind::Skill;
+        let skill = delivered_at(
+            review,
+            HarnessId::Codex,
+            "/home/.agents/skills/kitling-review",
+        );
+        let agent = delivered_at(
+            agent_binding("reviewer", HarnessId::Codex),
+            HarnessId::Codex,
+            "/home/.codex/agents/kitling-reviewer.toml",
+        );
+        let resources = activity_resources(&[skill, agent], HarnessId::Codex, true);
+        let names = resources
+            .iter()
+            .map(|resource| {
+                (
+                    resource.resource_key.as_str(),
+                    resource.skill_names.clone(),
+                    resource.agent_names.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            [
+                (
+                    "review",
+                    vec!["kitling-review".to_owned(), "review".to_owned()],
+                    Vec::new()
+                ),
+                (
+                    "reviewer",
+                    Vec::new(),
+                    vec!["kitling-reviewer".to_owned(), "reviewer".to_owned()]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_code_namespaced_skills_and_agents_count_for_the_library_item() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
+        let session = root.join("-Users-me-project/session.jsonl");
+        fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
+        let records = [
+            serde_json::json!({
+                "type": "attachment",
+                "uuid": "listing",
+                "timestamp": "2026-11-20T10:00:00Z",
+                "attachment": {
+                    "type": "skill_listing",
+                    "isInitial": true,
+                    "names": ["kitling:cloudflare-wrangler"],
+                    "digests": ["0123456789abcdef"]
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "uuid": "m-0",
+                "timestamp": "2026-11-20T10:00:01Z",
+                "message": {"content": [{
+                    "type": "tool_use",
+                    "id": "toolu_0",
+                    "name": "Agent",
+                    "input": {"subagent_type": "kitling:reviewer"}
+                }]}
+            }),
+        ];
+        fs::write(
+            &session,
+            records
+                .iter()
+                .map(|record| record.to_string() + "\n")
+                .collect::<String>(),
+        )?;
+        let mut wrangler = agent_binding("wrangler", HarnessId::ClaudeCode);
+        wrangler.kind = ResourceKind::Skill;
+        let wrangler = delivered_at(
+            wrangler,
+            HarnessId::ClaudeCode,
+            "/home/.claude/skills/kitling/skills/cloudflare-wrangler",
+        );
+        let reviewer = delivered_at(
+            agent_binding("reviewer", HarnessId::ClaudeCode),
+            HarnessId::ClaudeCode,
+            "/home/.claude/skills/kitling/agents/reviewer.md",
+        );
+        let batch = gateway.observe(&full_scan(source, vec![wrangler, reviewer], 2_000))?;
+
+        let [offer] = batch.offers.as_slice() else {
+            return Err(format!("one offer expected, got {:?}", batch.offers).into());
+        };
+        assert_eq!(offer.resource_id, crate::test_id::<ResourceId>("wrangler"));
+        let [observation] = batch.observations.as_slice() else {
+            return Err(format!("one use expected, got {:?}", batch.observations).into());
+        };
+        assert_eq!(
+            observation.resource_id,
+            crate::test_id::<ResourceId>("reviewer")
+        );
         batch.validate()?;
         Ok(())
     }

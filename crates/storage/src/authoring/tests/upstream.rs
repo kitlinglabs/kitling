@@ -295,7 +295,7 @@ interrupted_after! {
 }
 
 #[test]
-fn a_native_resource_cannot_join_a_source_and_a_member_takes_no_native_copy()
+fn a_native_resource_cannot_join_a_source_and_a_member_keeps_its_upstream_files()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let adopted = author(&["resource-native", "tx-1"]).adopt_native_resource(
@@ -332,7 +332,8 @@ fn a_native_resource_cannot_join_a_source_and_a_member_takes_no_native_copy()
     );
     assert_eq!(source_count(root.path())?, 0, "nothing was recorded");
 
-    // The reverse: a native skill named like an upstream member becomes its own Resource.
+    // The reverse: a native skill named like an upstream member joins it as the person's own
+    // copy, never renamed, and the member's files stay the upstream ones.
     author(&["resource-up", "tx-2"]).install_from_upstream(
         root.path(),
         install_input(vec![file("SKILL.md", "# Notes\n", false)])?,
@@ -341,17 +342,20 @@ fn a_native_resource_cannot_join_a_source_and_a_member_takes_no_native_copy()
         root.path(),
         adopted_input("release-notes", "# Their notes\n", "cursor-copy"),
     )?;
-    assert_ne!(copy.id, "resource-up");
-    assert_eq!(copy.slug, "release-notes-2");
+    assert_eq!(copy.id, "resource-up");
+    assert_eq!(copy.slug, "release-notes");
     let member = load_authority_snapshot(root.path())?
         .resources
         .into_iter()
         .find(|resource| resource.id == "resource-up")
         .ok_or("member")?;
-    assert!(
-        member.sources.is_empty(),
-        "the member took no native source"
-    );
+    let [source] = member.sources.as_slice() else {
+        return Err("the member took the copy as its own copy".into());
+    };
+    assert!(domain::bundle_digest::bundle_digest_matches(
+        &source.adopted_digest,
+        &member.files
+    ));
     assert_eq!(member.entrypoint_content, "# Notes\n");
     Ok(())
 }

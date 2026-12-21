@@ -922,7 +922,7 @@ fn off_resource_details_show_neutral_off_pill_and_keep_off_line_label(
 }
 
 #[gpui::test]
-fn instruction_detail_shows_instruction_type_and_omits_command_row(cx: &mut gpui::TestAppContext) {
+fn instruction_detail_shows_instruction_type_and_omits_run_with(cx: &mut gpui::TestAppContext) {
     let mut detail = detail_with_sources(&[domain::resource::SourceStatus::InSync]);
     let mut fields = (*detail.resource).clone();
     fields.kind = domain::resource::ResourceKind::Instruction;
@@ -934,10 +934,12 @@ fn instruction_detail_shows_instruction_type_and_omits_command_row(cx: &mut gpui
         assert_eq!(kind.role(), Some(gpui::Role::Label));
         assert_eq!(kind.label(), Some("Instruction"));
         assert!(
-            gpui_base::test_support::find(window, &[], &"resource-invocation-fact".into())
+            gpui_base::test_support::find(window, &[], &"resource-run-with-fact-value".into())
                 .is_none(),
-            "Instructions have no Command row"
+            "nothing runs an Instruction by name"
         );
+        // An Instruction keeps its Harnesses row.
+        desktop_ui::rendered_node(window, "resource-harnesses-stack");
     });
 }
 
@@ -984,6 +986,8 @@ fn off_resource_shows_type_and_hides_harnesses(cx: &mut gpui::TestAppContext) {
             "resource-harnesses-stack",
             "resource-installed-in-none",
             "resource-harnesses-none",
+            "resource-run-with-fact-value",
+            "resource-not-delivered",
         ] {
             assert!(
                 gpui_base::test_support::find(window, &[], &id.into()).is_none(),
@@ -994,7 +998,9 @@ fn off_resource_shows_type_and_hides_harnesses(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui::TestAppContext) {
+fn active_resource_with_no_harnesses_says_not_delivered_with_the_set_up_action(
+    cx: &mut gpui::TestAppContext,
+) {
     use crate::test_harness::{TempLibrary, open_library_at_home, select, settle_library};
 
     let library = TempLibrary::new()
@@ -1007,17 +1013,22 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
     let (view, cx) = open_library_at_home(cx, &library, home.path(), []);
     cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
     select(&view, &review, cx);
-    // In regular width the sidebar's footer already says no harness gets the Library, so
-    // Harnesses shows plain "None" with no duplicate Choose harnesses button.
+    // In regular width the sidebar's footer already says no harness gets the Library, so Run
+    // with says "Not delivered to any harness" with no duplicate Choose harnesses button, in the
+    // Harnesses row's place.
     cx.update(|window, _| {
-        let none = desktop_ui::rendered_node(window, "resource-harnesses-none");
+        let none = desktop_ui::rendered_node(window, "resource-not-delivered");
         assert_eq!(none.role(), Some(gpui::Role::Label));
-        assert_eq!(none.label(), Some("None"));
-        assert!(
-            gpui_base::test_support::find(window, &[], &"resource-installed-in-none".into())
-                .is_none(),
-            "no duplicate installed-nowhere label when Library says no harness"
+        assert_eq!(
+            none.label(),
+            Some(crate::routes::resources::run_with::NOT_DELIVERED)
         );
+        for id in ["resource-harnesses-none", "resource-installed-in-none"] {
+            assert!(
+                gpui_base::test_support::find(window, &[], &id.into()).is_none(),
+                "{id}: Run with already says it"
+            );
+        }
         assert!(
             gpui_base::test_support::find(window, &[], &"resource-set-up-harnesses".into())
                 .is_none(),
@@ -1029,10 +1040,7 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
     cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(800.)));
     settle_library(cx);
     cx.update(|window, _| {
-        let none = desktop_ui::rendered_node(window, "resource-installed-in-none");
-        assert_eq!(none.role(), Some(gpui::Role::Label));
-        assert_eq!(none.label(), Some("None"));
-        assert_eq!(none.description(), Some("Not installed in any AI harness"));
+        desktop_ui::rendered_node(window, "resource-not-delivered");
         let set_up = desktop_ui::rendered_node(window, "resource-set-up-harnesses");
         assert_eq!(set_up.role(), Some(gpui::Role::Button));
         assert_eq!(
@@ -1317,4 +1325,88 @@ fn dragging_the_placeholder_header_moves_the_window(cx: &mut gpui::TestAppContex
         cx,
         gpui::point(close.left() - gpui::px(80.), close.center().y),
     );
+}
+
+#[gpui::test]
+fn run_with_shows_each_line_and_asks_to_copy_the_one_clicked(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    use desktop_app::resource_test_support::{test_receipt, test_target};
+    use domain::harness::HarnessId;
+    use domain::installation::InstallationStatus;
+
+    let mut detail =
+        desktop_app::resource_test_support::test_resource_detail("resource-1", "revision", "Body");
+    for (id, harness) in [
+        ("claude", HarnessId::ClaudeCode),
+        ("codex", HarnessId::Codex),
+    ] {
+        let mut target = test_target(&format!("target-{id}"), harness);
+        target.install_roots.name_prefix = Some("kitling".to_owned());
+        detail.targets.push(target);
+        detail.installation_receipts.push(test_receipt(
+            id,
+            harness,
+            "/installed",
+            InstallationStatus::InSync,
+        ));
+    }
+    let (view, harness, cx) = mount(cx, Route::Skills, 0, ResourceDetailHarness::new);
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-1", Some(true), cx);
+        view.resource_route
+            .update(cx, |route, cx| route.replace_detail(detail, window, cx));
+    });
+    harness.update_in(cx, ResourceDetailHarness::detail);
+    settle(cx);
+    cx.update(|window, _| {
+        for (index, text, who, copy) in [
+            (
+                0_usize,
+                "/kitling:resource",
+                "Claude Code",
+                "Copy the Claude Code command",
+            ),
+            (
+                1,
+                "kitling-resource",
+                "Other harnesses",
+                "Copy the name for other harnesses",
+            ),
+        ] {
+            let node = |id: &'static str| {
+                gpui_base::test_support::find(window, &[], &(id, index).into())
+                    .unwrap_or_else(|| panic!("{id} {index} is drawn"))
+            };
+            assert_eq!(node("resource-run-with-text").label(), Some(text));
+            assert_eq!(node("resource-run-with-who").label(), Some(who));
+            let button = node("resource-copy-run-with");
+            assert_eq!(button.role(), Some(gpui::Role::Button));
+            assert_eq!(button.label(), Some(copy));
+        }
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-run-with-hint").label(),
+            Some("Type $kitling-resource in Codex.")
+        );
+        assert!(!has(window, "resource-not-delivered"));
+    });
+
+    let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update({
+        let events = events.clone();
+        |_, cx| {
+            cx.subscribe(&detail_view, move |_, event: &ResourceDetailEvent, _| {
+                events.borrow_mut().push(event.clone());
+            })
+            .detach();
+        }
+    });
+    let second = cx.update(|window, _| {
+        desktop_ui::rendered_node(window, ("resource-copy-run-with", 1_usize))
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(second, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(*events.borrow(), [ResourceDetailEvent::CopyRunWith(1)]);
 }

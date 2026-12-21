@@ -22,20 +22,33 @@ struct Scratch {
 
 impl Scratch {
     fn open(cx: &TestAppContext) -> Self {
+        Self::open_with(
+            cx,
+            &[(domain::harness::HarnessId::ClaudeCode, ".claude", "claude")],
+        )
+    }
+
+    /// A scratch home where each `(harness, folder, command)` is installed and active.
+    fn open_with(
+        cx: &TestAppContext,
+        harnesses: &[(domain::harness::HarnessId, &str, &str)],
+    ) -> Self {
         let library = temp_root();
         let home = temp_root();
-        std::fs::create_dir_all(home.path().join(".claude"))
-            .unwrap_or_else(|error| panic!("Claude Code folder: {error}"));
-        let claude_bin = home.path().join(".local/bin/claude");
-        std::fs::create_dir_all(claude_bin.parent().unwrap_or_else(|| panic!("bin dir")))
-            .unwrap_or_else(|error| panic!("bin dir: {error}"));
-        std::fs::write(&claude_bin, "#!/bin/sh\n")
-            .unwrap_or_else(|error| panic!("claude bin: {error}"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&claude_bin, std::fs::Permissions::from_mode(0o755))
-                .unwrap_or_else(|error| panic!("chmod claude: {error}"));
+        for (_, folder, command) in harnesses {
+            std::fs::create_dir_all(home.path().join(folder))
+                .unwrap_or_else(|error| panic!("{folder}: {error}"));
+            let bin = home.path().join(".local/bin").join(command);
+            std::fs::create_dir_all(bin.parent().unwrap_or_else(|| panic!("bin dir")))
+                .unwrap_or_else(|error| panic!("bin dir: {error}"));
+            std::fs::write(&bin, "#!/bin/sh\n")
+                .unwrap_or_else(|error| panic!("{command} bin: {error}"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                    .unwrap_or_else(|error| panic!("chmod {command}: {error}"));
+            }
         }
         let (handle, subscription) = register_with(cx, library.path(), |handle| {
             handle.use_scratch_home_for_test(home.path());
@@ -44,7 +57,7 @@ impl Scratch {
             assert!(handle.configure_harnesses(
                 app,
                 true,
-                [domain::harness::HarnessId::ClaudeCode]
+                harnesses.iter().map(|(harness, _, _)| *harness)
             ));
         });
         settle(cx);
@@ -85,7 +98,9 @@ impl Scratch {
     }
 
     fn rename(&self, cx: &TestAppContext, name: &str) {
-        cx.update(|app| self.handle.set_plugin_name(app, Some(name.to_owned())));
+        cx.update(|app| {
+            self.handle.set_plugin_name(app, Some(name.to_owned()));
+        });
         settle(cx);
     }
 
@@ -158,6 +173,49 @@ fn a_rename_after_delivery_moves_the_skill_and_retires_the_former_plugin(cx: &mu
     assert!(
         !scratch.plugin("kitling").exists(),
         "the former plugin folder was not retired"
+    );
+    scratch.subscription.unregister();
+}
+
+#[gpui::test]
+fn changing_the_prefix_renames_only_kitlings_deliveries(cx: &mut TestAppContext) {
+    use domain::harness::HarnessId;
+    let scratch = Scratch::open_with(
+        cx,
+        &[
+            (HarnessId::ClaudeCode, ".claude", "claude"),
+            (HarnessId::Codex, ".codex", "codex"),
+        ],
+    );
+    let skills = scratch.home.path().join(".agents/skills");
+    std::fs::create_dir_all(skills.join("notes"))
+        .unwrap_or_else(|error| panic!("their folder: {error}"));
+    std::fs::write(skills.join("notes/README"), "theirs")
+        .unwrap_or_else(|error| panic!("their file: {error}"));
+    scratch.create_skill(cx, "Review");
+    assert!(
+        skills.join("kitling-review/SKILL.md").is_file(),
+        "{:?}",
+        skills_below(&skills)
+    );
+
+    scratch.rename(cx, "af");
+
+    let prefixed = std::fs::read_to_string(skills.join("af-review/SKILL.md"))
+        .unwrap_or_else(|error| panic!("{error}: {:?}", skills_below(scratch.home.path())));
+    assert!(prefixed.contains("\nname: af-review\n"), "{prefixed}");
+    assert!(
+        !skills.join("kitling-review").exists(),
+        "the former copy stayed"
+    );
+    assert_eq!(
+        skills_below(&scratch.plugin("af")),
+        [scratch.plugin("af/skills/review/SKILL.md")],
+        "Claude Code shows /af:review"
+    );
+    assert!(
+        skills.join("notes/README").is_file(),
+        "a folder Kitling did not write was touched"
     );
     scratch.subscription.unregister();
 }

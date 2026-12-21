@@ -737,6 +737,57 @@ fn the_source_filter_lists_one_sources_members() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn a_marketplace_members_row_names_its_plugin() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let member = authoring.create_resource(root.path(), skill_input("Wrangler", "# Wrangler"))?;
+    authoring.create_resource(root.path(), skill_input("Review", "# Review"))?;
+    let mut store = LibraryStore::open(root.path())?;
+    let source = domain::upstream::ProposedSource {
+        url: domain::upstream::SourceUrl::parse("https://github.com/cloudflare/skills")?,
+        reference: None,
+        path: None,
+    };
+    let kind = serde_json::to_string(&domain::upstream::UpstreamSourceKind::Marketplace {
+        catalog: source.clone(),
+        plugin: domain::upstream::UpstreamName::parse("cloudflare")?,
+        location: source,
+        definition: None,
+    })?;
+    store.connection.execute(
+        "INSERT INTO upstream_sources (source_id, kind, kind_json, pin_commit,
+             pin_upstream_digest, added_at_ms) VALUES ('source-1', 'marketplace', ?1, ?2, 'digest', 0)",
+        params![kind, "a".repeat(40)],
+    )?;
+    store.connection.execute(
+        "INSERT INTO upstream_members (resource_id, source_id, upstream_path, baseline_digest)
+         VALUES (?1, 'source-1', ?1, 'digest')",
+        params![member.id.as_str()],
+    )?;
+
+    let page = store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None), None)?;
+    let plugins: Vec<(String, Option<String>)> = page
+        .entries
+        .into_iter()
+        .map(|entry| (entry.name, entry.plugin))
+        .collect();
+    assert_eq!(
+        plugins,
+        [
+            ("Review".to_owned(), None),
+            ("Wrangler".to_owned(), Some("cloudflare".to_owned())),
+        ]
+    );
+    let status = store.read_model(&crate::library_store::AwaitedDelivery::Nothing, None)?;
+    assert_eq!(
+        (status.resource_count, status.own_item_count),
+        (2, 1),
+        "the prefix renames only the person's own items"
+    );
+    Ok(())
+}
+
+#[test]
 fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::error::Error>> {
     use engine::queries::ResourceTagFilter;
     let root = tempdir()?;
@@ -1034,6 +1085,9 @@ fn mixed_search_orders_on_resources_before_off_resources() -> Result<(), Box<dyn
     Ok(())
 }
 
+/// The `code-review` copy in the `opencode` skills folder.
+const OPENCODE_SKILL: &str = "/tmp/home/.config/opencode/skills/code-review/SKILL.md";
+
 #[test]
 fn active_harnesses_scope_attention_availability_counts_and_page_cache()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1042,14 +1096,10 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
         create_test_resource(root.path(), skill_input("Code Review", "# Code Review\n"))?;
     let mut sources = skill.sources.clone();
     sources.push(NativeSourceRef {
-        real_path: "/tmp/home/.config/opencode/skills/code-review/SKILL.md".into(),
+        real_path: OPENCODE_SKILL.into(),
         adopted_digest: skill.bundle_digest.to_string(),
         observed_digest: Some(skill.bundle_digest.to_string()),
-        ..source_ref(
-            "source-opencode",
-            HarnessId::OpenCode,
-            "/tmp/home/.config/opencode/skills/code-review/SKILL.md",
-        )
+        ..source_ref("source-opencode", HarnessId::OpenCode, OPENCODE_SKILL)
     });
     skill.replace_sources(sources)?;
     let claude_target = HarnessTarget {
@@ -1088,6 +1138,8 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
         unscoped_page.entries[0].available_harnesses,
         vec![HarnessId::ClaudeCode, HarnessId::OpenCode]
     );
+    let opencode = (HarnessId::OpenCode, OPENCODE_SKILL.to_owned());
+    assert!(unscoped_page.entries[0].loaded_paths.contains(&opencode));
     assert_eq!(
         unscoped_page.harness_counts,
         vec![(HarnessId::ClaudeCode, 1), (HarnessId::OpenCode, 1)]

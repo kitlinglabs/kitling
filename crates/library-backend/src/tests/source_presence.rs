@@ -700,7 +700,7 @@ fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
     assert!(!project.exists(), "nothing recreated the Project folder");
     for kept in [
         home.join(".cursor/skills/user-skill/SKILL.md"),
-        home.join(".cursor/skills/delivered/SKILL.md"),
+        home.join(".cursor/skills/kitling-delivered/SKILL.md"),
         unmounted.join(".cursor/skills/project-skill/SKILL.md"),
         unmounted.join(".cursor/skills/delivered/SKILL.md"),
     ] {

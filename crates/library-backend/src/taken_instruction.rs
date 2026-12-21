@@ -422,27 +422,42 @@ impl SqliteLibraryBackend {
         copies
     }
 
+    /// Where a residual line says the copy is: its source's path, else the Target's folder.
+    fn taken_copy_path(&self, detail: &ResourceDetail, target: &HarnessTarget) -> String {
+        self.copy_source(&detail.resource, target).map_or_else(
+            || {
+                target
+                    .install_root(detail.resource.kind)
+                    .display()
+                    .to_string()
+            },
+            |source| source.logical_path.clone(),
+        )
+    }
+
     fn residual_taken_copy(
         &self,
         detail: &ResourceDetail,
         target: &HarnessTarget,
         edits: &crate::edit_review::EditReview,
     ) -> Option<(String, TakenCopyReason)> {
-        let copy_path = || {
-            self.copy_source(&detail.resource, target).map_or_else(
-                || {
-                    target
-                        .install_root(detail.resource.kind)
-                        .display()
-                        .to_string()
-                },
-                |source| source.logical_path.clone(),
-            )
-        };
+        let copy_path = || self.taken_copy_path(detail, target);
         let target_id = target.id.as_str();
         let kept = detail.excluded_target_ids.iter().any(|id| id == target_id);
-        if detail.off || !target.available || kept || detail.plugin_providing(target_id).is_some() {
+        if detail.off || !target.available || kept {
             return None;
+        }
+        if let Some(provided) = detail.plugin_providing(target_id) {
+            // Unedited copies there leave on their own; an edited one waits for the person.
+            return edited_receipt(detail, target_id).map(|receipt| {
+                (
+                    receipt.artifact_root.clone(),
+                    TakenCopyReason::EditedBesidePlugin {
+                        plugin: provided.plugin.clone(),
+                        installation_id: receipt.id.to_string(),
+                    },
+                )
+            });
         }
         if let Some(receipt) = edited_receipt(detail, target_id) {
             if let Some(reason) = edits.residual_reason(receipt) {
@@ -482,6 +497,11 @@ impl SqliteLibraryBackend {
                 TakenCopyReason::CouldntUpdate(SyncGuard::blocked_reason(target.harness)),
             ));
         }
+        if let Some(link) =
+            self.target_link(target, &detail.resource, &detail.installation_receipts)
+        {
+            return link.taken_copy();
+        }
         if detail.permissions_unreadable {
             return None;
         }
@@ -516,7 +536,7 @@ impl SqliteLibraryBackend {
             }),
             Err(error) => Some((
                 copy_path(),
-                TakenCopyReason::CouldntUpdate(error.to_string()),
+                TakenCopyReason::CouldntUpdate(crate::harness_links::plain_update_reason(&error)),
             )),
         }
     }
@@ -591,6 +611,13 @@ impl SqliteLibraryBackend {
         if !engine::target_application::automatic_target_is_eligible(detail, target) {
             return None;
         }
+        match self.target_link(target, &detail.resource, &detail.installation_receipts) {
+            Some(crate::harness_links::TargetLink::KitlingsCopy) => return None,
+            Some(crate::harness_links::TargetLink::Elsewhere { link, reason }) => {
+                return Some((link.display().to_string(), SyncableReason::Residual(reason)));
+            }
+            None => {}
+        }
         // Kitling's copy there holds only leftovers or other line endings besides its files.
         let only_noise = || {
             detail.installation_receipts.iter().any(|receipt| {
@@ -632,7 +659,9 @@ impl SqliteLibraryBackend {
             }
             Err(error) => Some((
                 copy_path(),
-                SyncableReason::Residual(TakenCopyReason::CouldntUpdate(error.to_string())),
+                SyncableReason::Residual(TakenCopyReason::CouldntUpdate(
+                    crate::harness_links::plain_update_reason(&error),
+                )),
             )),
         }
     }
@@ -812,6 +841,21 @@ impl SqliteLibraryBackend {
                     TakenCopyReason::CouldntUpdate(why) => {
                         return Err(SqliteLibraryBackendError::conflict(why));
                     }
+                    TakenCopyReason::EditedBesidePlugin { plugin, .. } => {
+                        return Err(SqliteLibraryBackendError::conflict(format!(
+                            "plugin {plugin} gives the harness this item"
+                        )));
+                    }
+                    TakenCopyReason::BrokenLink { .. } | TakenCopyReason::LinkOutside { .. } => {
+                        return Err(SqliteLibraryBackendError::conflict(
+                            "a link is there, and Kitling doesn't write through links",
+                        ));
+                    }
+                    TakenCopyReason::CouldntMove { .. } => {
+                        return Err(SqliteLibraryBackendError::conflict(
+                            "the folder from before Kitling is still there",
+                        ));
+                    }
                 }
             }
             for target in matching_syncable_targets(detail, copy) {
@@ -905,6 +949,14 @@ impl SqliteLibraryBackend {
         let sources = matching_sources(&detail.resource, Path::new(&copy.path));
         let targets = matching_syncable_targets(detail, copy);
         let edited = matching_edited_receipt(detail, &targets, Path::new(&copy.path));
+        if self
+            .beside_plugin_source(&detail.resource, &sources)
+            .is_some()
+        {
+            return Err(SqliteLibraryBackendError::conflict(
+                "their own copy beside Kitling's plugin stays where it is",
+            ));
+        }
         if !sources.is_empty() {
             return self.take_over_tracked_copy(
                 library,
@@ -1055,53 +1107,11 @@ impl SqliteLibraryBackend {
             return Ok(None);
         };
         let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
-        // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the copy
-        // leaves its folder as one availability group, and the plugin's copy and each other
-        // Harness's own take its place.
-        if let Some(plugin_source) = self.beside_plugin_source(&resource, sources) {
-            for target in targets {
-                if let Ok(plan) =
-                    self.plain_install_plan(resource_id, resource.kind, target, &precondition)
-                    && plan.replaces_unverified_files()
-                    && let Some((_, other)) =
-                        self.other_holder(resource_id, &target.id, &plan.plan.changes)
-                {
-                    return Err(name_taken(&other));
-                }
-            }
-            let raw = read_readable_copy(Path::new(&plugin_source.real_path), &resource)?;
-            let files = raw.into_copy_files(&resource);
-            self.save_copy_version(
-                resource_id,
-                &head,
-                plugin_source,
-                plugin_source.harness,
-                files,
-            )?;
-            #[cfg(test)]
-            self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-            let plan = self
-                .native_copy_removal(resource_id, &plugin_source.id)?
-                .ok_or_else(|| {
-                    SqliteLibraryBackendError::conflict("the copy changed while it was taken over")
-                })?;
-            let removed = self.execute_mutation(
-                library,
-                &LibraryMutation::RemoveAvailability {
-                    plan: Box::new(plan),
-                },
-                &operation.ledger_step(),
-            )?;
-            let installed = self.install_targets(library, resource_id, targets, operation)?;
-            let outcome = installed.or(Some(removed));
-            if matches!(outcome, Some(OperationResult::Completed(_))) {
-                let now = self.edit_flow.now();
-                for target in targets {
-                    self.sync_guard
-                        .record_overwrite(resource_id, &target.id, now);
-                }
-            }
-            return Ok(outcome);
+        // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the person's
+        // own folder serves that harness, so sync leaves it as it is. Only finishing Setup moves
+        // it, to the Trash (`old_folders`).
+        if self.beside_plugin_source(&resource, sources).is_some() {
+            return Ok(None);
         }
         let Some(&first) = targets.first() else {
             return Ok(None);
@@ -1328,24 +1338,6 @@ impl SqliteLibraryBackend {
             },
             &operation.ledger_step(),
         )?))
-    }
-
-    fn install_targets(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let mut last = None;
-        for target in targets {
-            if let Some(installed) =
-                self.install_current(library, resource_id, target, operation)?
-            {
-                last = Some(installed);
-            }
-        }
-        Ok(last)
     }
 
     fn rendered_artifact_root(

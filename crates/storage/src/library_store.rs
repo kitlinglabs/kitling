@@ -389,6 +389,8 @@ pub struct LibraryAttention {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryReadModel {
     pub resource_count: usize,
+    /// The person's own Skills, Agents and Commands: what Kitling's prefix renames.
+    pub own_item_count: usize,
     pub installed_target_count: usize,
     pub attention_count: usize,
     pub attention_names: Vec<String>,
@@ -647,6 +649,130 @@ impl LibraryStore {
     pub fn record_numbered_copies_reviewed(&self) -> Result<(), LibraryError> {
         meta_set(&self.connection, NUMBERED_COPIES_REVIEWED_KEY, "1")
             .context("record the numbered copies review")
+    }
+}
+
+/// What the cleanup of Kitling's copies beside a harness's own plugin did, for the one-time
+/// notice: the receipts it removed and the edited copies it kept. Nothing is recorded after the
+/// notice is dismissed.
+const PLUGIN_DUPLICATE_CLEANUP_KEY: &str = "plugin_duplicate_cleanup";
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct PluginDuplicateCleanup {
+    /// Installation ids of the unedited copies removed.
+    pub removed: Vec<String>,
+    /// `(installation id, Resource id)` of each edited copy left in place.
+    pub kept: Vec<(String, String)>,
+    pub dismissed: bool,
+}
+
+impl LibraryStore {
+    pub fn plugin_duplicate_cleanup(&self) -> Result<PluginDuplicateCleanup, LibraryError> {
+        let value = meta_get(&self.connection, PLUGIN_DUPLICATE_CLEANUP_KEY)
+            .context("read the plugin duplicate cleanup")?;
+        // An unreadable record reads as no cleanup: the notice is informational.
+        Ok(value
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn record_plugin_duplicate_removed(
+        &self,
+        installation_id: &str,
+    ) -> Result<(), LibraryError> {
+        self.update_plugin_duplicate_cleanup(|cleanup| {
+            if cleanup.removed.iter().any(|id| id == installation_id) {
+                return false;
+            }
+            cleanup.removed.push(installation_id.to_owned());
+            true
+        })
+    }
+
+    pub fn record_plugin_duplicate_kept(
+        &self,
+        installation_id: &str,
+        resource_id: &str,
+    ) -> Result<(), LibraryError> {
+        self.update_plugin_duplicate_cleanup(|cleanup| {
+            if cleanup.kept.iter().any(|(id, _)| id == installation_id) {
+                return false;
+            }
+            cleanup
+                .kept
+                .push((installation_id.to_owned(), resource_id.to_owned()));
+            true
+        })
+    }
+
+    pub fn dismiss_plugin_duplicate_cleanup(&self) -> Result<(), LibraryError> {
+        self.update_plugin_duplicate_cleanup(|cleanup| {
+            cleanup.removed.clear();
+            cleanup.kept.clear();
+            !std::mem::replace(&mut cleanup.dismissed, true)
+        })
+    }
+
+    fn update_plugin_duplicate_cleanup(
+        &self,
+        change: impl FnOnce(&mut PluginDuplicateCleanup) -> bool,
+    ) -> Result<(), LibraryError> {
+        let mut cleanup = self.plugin_duplicate_cleanup()?;
+        let was_dismissed = cleanup.dismissed;
+        if !change(&mut cleanup) || (was_dismissed && cleanup.dismissed) {
+            return Ok(());
+        }
+        let value = serde_json::to_string(&cleanup).map_err(|error| {
+            LibraryError::Invalid(format!(
+                "plugin duplicate cleanup is not serializable: {error}"
+            ))
+        })?;
+        meta_set(&self.connection, PLUGIN_DUPLICATE_CLEANUP_KEY, &value)
+            .context("record the plugin duplicate cleanup")
+    }
+}
+
+/// Folders from before Kitling that finishing Setup moved to the Trash, so the Ready screen can
+/// show them there and a folder the person puts back is never moved again.
+const OLD_FOLDERS_KEY: &str = "old_folders";
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct OldFolders {
+    pub moved: Vec<MovedFolder>,
+    /// Folders that could not be moved; they stay as they are until Try again moves them.
+    pub failed: Vec<UnmovedFolder>,
+    /// Broken links that could not be removed; they stay until Try again removes them.
+    #[serde(default)]
+    pub failed_links: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct MovedFolder {
+    /// Where the folder was, and where it went in the Trash.
+    pub path: String,
+    pub trashed: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct UnmovedFolder {
+    pub resource_id: String,
+    pub path: String,
+}
+
+impl LibraryStore {
+    pub fn old_folders(&self) -> Result<OldFolders, LibraryError> {
+        let value = meta_get(&self.connection, OLD_FOLDERS_KEY).context("read the old folders")?;
+        // An unreadable record reads as nothing moved.
+        Ok(value
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn record_old_folders(&self, folders: &OldFolders) -> Result<(), LibraryError> {
+        let value = serde_json::to_string(folders).map_err(|error| {
+            LibraryError::Invalid(format!("the old folders are not serializable: {error}"))
+        })?;
+        meta_set(&self.connection, OLD_FOLDERS_KEY, &value).context("record the old folders")
     }
 }
 

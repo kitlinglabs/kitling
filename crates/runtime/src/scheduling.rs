@@ -579,6 +579,9 @@ pub struct AutomaticHarnessMutation {
     pub mutation: LibraryMutation,
     pub resume: HarnessReconciliationRequest,
     pub target_id: String,
+    /// The receipt this removal takes away beside a harness's own plugin, recorded for the
+    /// one-time cleanup notice once the removal completes.
+    pub plugin_duplicate: Option<String>,
 }
 
 impl AutomaticHarnessMutation {
@@ -983,17 +986,38 @@ impl LibraryScheduler {
         resume: HarnessReconciliationRequest,
         target_id: String,
     ) -> bool {
+        self.enqueue_automatic(AutomaticHarnessMutation {
+            mutation,
+            resume,
+            target_id,
+            plugin_duplicate: None,
+        })
+    }
+
+    /// [`Self::enqueue_automatic_harness_mutation`] for the removal of Kitling's unedited copy
+    /// `installation_id` beside a harness's own plugin.
+    #[must_use]
+    pub fn enqueue_plugin_duplicate_removal(
+        &self,
+        mutation: LibraryMutation,
+        resume: HarnessReconciliationRequest,
+        target_id: String,
+        installation_id: String,
+    ) -> bool {
+        self.enqueue_automatic(AutomaticHarnessMutation {
+            mutation,
+            resume,
+            target_id,
+            plugin_duplicate: Some(installation_id),
+        })
+    }
+
+    fn enqueue_automatic(&self, mutation: AutomaticHarnessMutation) -> bool {
         self.admit(LibraryExecutionClass::SerializedWrite, |mailbox| {
             if mailbox.automatic_mutations.len() >= MAX_PENDING_AUTOMATIC_MUTATIONS {
                 return false;
             }
-            mailbox
-                .automatic_mutations
-                .push_back(AutomaticHarnessMutation {
-                    mutation,
-                    resume,
-                    target_id,
-                });
+            mailbox.automatic_mutations.push_back(mutation);
             self.publish_awaited_delivery(mailbox);
             true
         })

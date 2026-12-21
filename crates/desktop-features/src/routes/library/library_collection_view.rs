@@ -75,9 +75,9 @@ pub(crate) enum ResourceRowAction {
     Edit {
         resource_id: ResourceId,
     },
+    /// Copy invocation: Claude Code's command for the row.
     CopyInvocation {
-        kind: ResourceKind,
-        slug: domain::identifiers::ResourceSlug,
+        command: String,
     },
     SetOff {
         target: crate::routes::resources::resource_route::turn_off::TurnOffTarget,

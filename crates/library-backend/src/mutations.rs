@@ -247,6 +247,13 @@ const fn mutation_meta(mutation: &LibraryMutation) -> (&'static str, MutationLed
                 evidence: ok::EXCLUDE_TARGET,
             },
         ),
+        LibraryMutation::RemoveLink { .. } => (
+            "remove_link",
+            Recorded {
+                kind: ok::INCLUDE_TARGET,
+                evidence: ok::REMOVE_LINK,
+            },
+        ),
         LibraryMutation::ReplaceInstructionFile { .. } => (
             "replace_instruction_file",
             Composite("a replaced instruction file is recorded as its install"),
@@ -470,6 +477,7 @@ pub(crate) fn mutation_ledger_details(
         }),
         LibraryMutation::IncludeTarget { resource_id, .. }
         | LibraryMutation::ExcludeTarget { resource_id, .. }
+        | LibraryMutation::RemoveLink { resource_id, .. }
         | LibraryMutation::StopUpstreamUpdates { resource_id }
         | LibraryMutation::UseSourceVersion { resource_id } => serde_json::json!({
             "mutation": evidence,
@@ -945,6 +953,11 @@ impl SqliteLibraryBackend {
                 resource_id,
                 target_id,
             } => self.exclude_target(resource_id, target_id, operation)?,
+            LibraryMutation::RemoveLink {
+                resource_id,
+                target_id,
+                points_to,
+            } => self.remove_link(resource_id, target_id, points_to)?,
             LibraryMutation::ReplaceInstructionFile { .. } => {
                 return Err(SqliteLibraryBackendError::invalid(
                     "a replaced instruction file is applied as its install",

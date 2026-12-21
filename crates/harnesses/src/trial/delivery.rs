@@ -105,18 +105,17 @@ pub fn deliver_skill(
     let gateway = NativeHarnessTargetGateway::new(environment.clone());
     let plan = gateway.render(resource, bundle, &target, None)?;
     gateway.apply(resource, bundle, &target, &plan, None, TRIAL_INSTALLED_AT)?;
+    // Named as delivery names it there: `kitling-haiku`, or `haiku` in Kitling's own plugin.
+    let name = crate::delivered_name::delivered_name(resource, &target);
     let folder = target
         .install_root(ResourceKind::Skill)
-        .join(spec.skill_path(Scope::User, &resource.slug));
+        .join(spec.skill_path(Scope::User, &name));
     let plugin_folder = spec
         .installs_into_plugin(Scope::User, ResourceKind::Skill)
         .then(|| spec.plugin_folder(&environment))
         .flatten();
     Ok(TrialDelivery {
-        skill: SkillUnderTest {
-            name: resource.slug.as_str().to_owned(),
-            folder,
-        },
+        skill: SkillUnderTest { name, folder },
         plugin_folder,
     })
 }

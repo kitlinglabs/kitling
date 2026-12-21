@@ -9,6 +9,7 @@ pub(crate) mod resource_inspector;
 pub(crate) mod resource_presenters;
 pub(crate) mod resource_route;
 pub(crate) mod resource_route_view;
+pub(crate) mod run_with;
 pub(crate) mod selection;
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 pub(crate) mod verify_scenarios;

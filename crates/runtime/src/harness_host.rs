@@ -102,7 +102,7 @@ impl HarnessHost {
     }
 
     #[must_use]
-    pub fn plugin_name(&self) -> Option<String> {
+    pub fn plugin_name(&self) -> String {
         self.environment.plugin_name()
     }
 

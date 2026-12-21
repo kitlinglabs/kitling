@@ -14,10 +14,7 @@ use gpui_component::{
 };
 
 const DETAIL_CONTENT_PREVIEW_BYTES: usize = 64 * 1024;
-use domain::{
-    installation::InstallationStatus,
-    resource::{ResourceKind, SourceStatus},
-};
+use domain::{installation::InstallationStatus, resource::SourceStatus};
 
 /// Emphasis markers that authors put in front of text meant for the model.
 const MODEL_EMPHASIS_MARKERS: [&str; 3] = ["critical:", "important:", "note:"];
@@ -85,63 +82,22 @@ pub(crate) const fn resource_model_invocation_description() -> &'static str {
 /// Resource detail and row menu labels for revealing/opening files and copying invocation commands.
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 pub(crate) const COPY_INVOCATION: &str = "Copy invocation";
-pub(crate) const COPY_COMMAND: &str = "Copy command";
 
-/// The configured Claude Code plugin name (`kitling` unless Settings sets another), read without
-/// touching the disk from the process supervisor's observable availability state.
+/// Kitling's prefix, which is also its Claude Code plugin name (`kitling` unless Settings sets
+/// another), read without touching the disk from the process supervisor's observable
+/// availability state.
 pub(crate) fn current_plugin_name(cx: &App) -> String {
     cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-        .and_then(|supervisor| {
-            supervisor
-                .harness_availability()
-                .read(cx)
-                .plugin_name()
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| {
-            crate::routes::settings::plugin_name_settings::DEFAULT_PLUGIN_NAME.to_owned()
-        })
-}
-
-/// The plugin whose name Claude Code invokes the Resource by: the harness plugin that provides
-/// it to Claude Code (`rust-skills`), where one does, since Kitling sends nothing there and its
-/// own plugin has no such command; otherwise Kitling's plugin ([`current_plugin_name`]).
-pub(crate) fn invocation_plugin_name(
-    detail: &engine::read_models::ResourceDetail,
-    cx: &App,
-) -> String {
-    providing_claude_plugin(detail).map_or_else(|| current_plugin_name(cx), str::to_owned)
-}
-
-/// The plugin that provides the Resource to Claude Code, its user Target first.
-fn providing_claude_plugin(detail: &engine::read_models::ResourceDetail) -> Option<&str> {
-    let mut targets: Vec<_> = detail
-        .targets
-        .iter()
-        .filter(|target| target.harness == domain::harness::HarnessId::ClaudeCode)
-        .collect();
-    targets.sort_by_key(|target| target.scope != domain::resource::Scope::User);
-    targets
-        .into_iter()
-        .find_map(|target| detail.plugin_providing(target.id.as_str()))
-        .map(|provided| provided.plugin.as_str())
-}
-
-/// How Claude Code invokes a Resource (`/<plugin>:<slug>` for a Skill or Command,
-/// `<plugin>:<slug>` for an Agent; `None` for an Instruction, which is an ambient file).
-pub(crate) fn resource_invocation_command(
-    plugin_name: &str,
-    kind: ResourceKind,
-    slug: &str,
-) -> Option<String> {
-    if slug.is_empty() {
-        return None;
-    }
-    match kind {
-        ResourceKind::Skill | ResourceKind::Command => Some(format!("/{plugin_name}:{slug}")),
-        ResourceKind::Agent => Some(format!("{plugin_name}:{slug}")),
-        ResourceKind::Instruction => None,
-    }
+        .map_or_else(
+            || engine::plugin_name::DEFAULT_PREFIX.to_owned(),
+            |supervisor| {
+                supervisor
+                    .harness_availability()
+                    .read(cx)
+                    .plugin_name()
+                    .to_owned()
+            },
+        )
 }
 
 /// The local file path on disk for `detail`: prefers a delivered harness copy (whose edits flow
@@ -341,8 +297,9 @@ pub(crate) fn installation_facts(
     facts
 }
 
-/// The AI harnesses the Resource is currently available in: delivered copies, present native
-/// sources, and enabled harness plugins, deduplicated and sorted by display name.
+/// The AI harnesses the Resource is currently available in: delivered copies, harnesses that
+/// load a delivered copy from another harness's Skills folder, present native sources, and
+/// enabled harness plugins, deduplicated and sorted by display name.
 pub(crate) fn available_harnesses(
     detail: &engine::read_models::ResourceDetail,
 ) -> Vec<domain::harness::HarnessId> {
@@ -360,6 +317,15 @@ pub(crate) fn available_harnesses(
             harnesses.push(source.harness);
         }
     }
+    for linked in &detail.linked_target_ids {
+        if let Some(target) = detail
+            .targets
+            .iter()
+            .find(|target| target.id.as_str() == linked.as_str())
+        {
+            harnesses.push(target.harness);
+        }
+    }
     for provided in &detail.plugin_provided {
         if let Some(target) = detail
             .targets
@@ -369,6 +335,7 @@ pub(crate) fn available_harnesses(
             harnesses.push(target.harness);
         }
     }
+    harnesses.extend(super::run_with::reader_harnesses(detail));
     harnesses.sort_by_key(|harness| {
         (
             runtime::harness_catalog::display_name(*harness),
@@ -717,6 +684,10 @@ pub(crate) fn taken_file_mutation(
 
 /// The action that leaves another Resource's copy as it is and stops sending this one there.
 pub(crate) const KEEP_THEIRS: &str = "Keep theirs";
+pub(crate) const KEEP_MINE: &str = "Keep mine";
+pub(crate) const MOVE_TO_TRASH: &str = "Move to Trash";
+pub(crate) const REMOVE_LINK: &str = "Remove link";
+pub(crate) const REPLACE_LINK: &str = "Replace link with Kitling's copy";
 /// The action that opens the other Resource whose copy already uses this one's name.
 pub(crate) const OPEN_OTHER_RESOURCE: &str = "Open";
 /// The action that opens the untrusted Project whose copy was edited, where it is trusted.
@@ -795,6 +766,17 @@ pub(crate) enum TakenCopyKind {
     Unreadable,
     /// Copy lives in an untrusted Project: offers Review project.
     UntrustedProject,
+    /// The person's edited copy beside a plugin that now gives the harness the same item:
+    /// offers Keep mine and Move to Trash.
+    EditedBesidePlugin,
+    /// A link where the harness takes the Resource that points nowhere: offers Remove link.
+    BrokenLink,
+    /// A link to a folder outside harness folders: offers Replace link with Kitling's copy and
+    /// Show in Finder.
+    LinkOutside,
+    /// A folder from before Kitling that Setup could not move: offers Try again and Show in
+    /// Finder.
+    CouldntMove,
 }
 
 /// Residual "Not synced: …" lines for copies automatic sync left alone, in the detail's order.
@@ -829,9 +811,86 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                     let project = domain::trust::visible_text(project);
                     format!("Not synced: review {project} to sync its copy.")
                 }
+                engine::read_models::TakenCopyReason::EditedBesidePlugin { plugin, .. } => {
+                    edited_beside_plugin_line(
+                        &harnesses,
+                        &domain::trust::visible_text(plugin),
+                        detail.resource.kind,
+                    )
+                }
+                engine::read_models::TakenCopyReason::BrokenLink { points_to, .. } => {
+                    let points_to = domain::trust::visible_text(points_to);
+                    format!("{harnesses}'s link to {points_to} is broken.")
+                }
+                engine::read_models::TakenCopyReason::LinkOutside { points_to } => {
+                    let points_to = domain::trust::visible_text(points_to);
+                    format!(
+                        "{harnesses}'s {} folder has a link to {points_to}. Kitling doesn't write \
+                         through links.",
+                        kind_folder(detail.resource.kind)
+                    )
+                }
+                engine::read_models::TakenCopyReason::CouldntMove { path } => {
+                    let path = domain::trust::visible_text(path);
+                    let loads = if names.len() > 1 { "load" } else { "loads" };
+                    format!(
+                        "Not synced: couldn't move {path} to the Trash. {} {loads} it beside \
+                         Kitling's copy.",
+                        some_harnesses(&names)
+                    )
+                }
             }
         })
         .collect()
+}
+
+/// "skills", "commands", …: the harness folder a kind lives in, as a line names it.
+fn kind_folder(kind: domain::resource::ResourceKind) -> String {
+    format!("{}s", kind_label(kind).to_lowercase())
+}
+
+/// Remove link / Replace link with Kitling's copy: removes only the link at the taken copy at
+/// `index`, while it still points where the line said. `None` unless that line is a link line.
+pub(crate) fn taken_copy_remove_link_mutation(
+    detail: &engine::read_models::ResourceDetail,
+    index: usize,
+) -> Option<engine::mutations::LibraryMutation> {
+    let copy = detail.taken_copies.get(index)?;
+    let points_to = match &copy.reason {
+        engine::read_models::TakenCopyReason::BrokenLink { points_to, .. }
+        | engine::read_models::TakenCopyReason::LinkOutside { points_to } => points_to.clone(),
+        _ => return None,
+    };
+    Some(engine::mutations::LibraryMutation::RemoveLink {
+        resource_id: detail.resource.id.clone(),
+        target_id: copy.target_ids.first()?.clone(),
+        points_to,
+    })
+}
+
+/// "You edited Kitling's copy in Claude Code, and plugin cloudflare now gives Claude Code this
+/// skill too."
+pub(crate) fn edited_beside_plugin_line(
+    harness: &str,
+    plugin: &str,
+    kind: domain::resource::ResourceKind,
+) -> String {
+    format!(
+        "You edited Kitling's copy in {harness}, and plugin {plugin} now gives {harness} this {} \
+         too.",
+        kind_label(kind).to_lowercase()
+    )
+}
+
+/// The Move to Trash prompt for an edited copy beside a plugin: title and detail.
+pub(crate) fn edited_copy_trash_prompt(harness: &str, plugin: &str) -> (String, String) {
+    (
+        format!("Move your edited copy in {harness} to the Trash?"),
+        format!(
+            "{harness} keeps getting it from plugin {plugin}. You can put your copy back from \
+             the Trash."
+        ),
+    )
 }
 
 /// The residual kind of each taken copy line, in [`taken_copy_lines`]'s order.
@@ -846,6 +905,12 @@ pub(crate) fn taken_copy_kinds(detail: &engine::read_models::ResourceDetail) -> 
             engine::read_models::TakenCopyReason::UntrustedProject { .. } => {
                 TakenCopyKind::UntrustedProject
             }
+            engine::read_models::TakenCopyReason::EditedBesidePlugin { .. } => {
+                TakenCopyKind::EditedBesidePlugin
+            }
+            engine::read_models::TakenCopyReason::BrokenLink { .. } => TakenCopyKind::BrokenLink,
+            engine::read_models::TakenCopyReason::LinkOutside { .. } => TakenCopyKind::LinkOutside,
+            engine::read_models::TakenCopyReason::CouldntMove { .. } => TakenCopyKind::CouldntMove,
         })
         .collect()
 }
@@ -926,7 +991,17 @@ pub(crate) fn taken_copy_keep_mutations(
 }
 
 /// "Codex", "Codex and Cursor", "Claude Code, Codex and Cursor"; "An AI harness" for none.
-fn harness_list(names: &[&str]) -> String {
+/// Up to three harnesses by name, else two and how many others: "Codex, Pi and 10 others".
+pub(super) fn some_harnesses(names: &[&str]) -> String {
+    match names {
+        [first, second, rest @ ..] if rest.len() > 1 => {
+            format!("{first}, {second} and {} others", rest.len())
+        }
+        names => harness_list(names),
+    }
+}
+
+pub(super) fn harness_list(names: &[&str]) -> String {
     match names {
         [] => "An AI harness".to_owned(),
         [one] => (*one).to_owned(),

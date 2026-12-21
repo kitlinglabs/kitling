@@ -40,12 +40,6 @@ count = 2
 
 [[violation]]
 rule = "harness-named-in-code"
-file = "crates/desktop-features/src/routes/resources/resource_presenters.rs"
-target = "a built-in HarnessId"
-count = 1
-
-[[violation]]
-rule = "harness-named-in-code"
 file = "crates/desktop-features/src/routes/settings/harness_presenters.rs"
 target = "a built-in HarnessId"
 count = 3

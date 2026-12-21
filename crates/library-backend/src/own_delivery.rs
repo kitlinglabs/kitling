@@ -19,8 +19,10 @@ use engine::{
     operation::OperationContext,
 };
 use harnesses::{
-    catalog::holds_delivered_command, inventory::HarnessEnvironment,
-    kitling_plugin::is_in_kitling_folder, spec::registry::HarnessRegistry,
+    catalog::{holds_delivered_command, holds_rendered_command_skill},
+    inventory::HarnessEnvironment,
+    kitling_plugin::is_in_kitling_folder,
+    spec::registry::HarnessRegistry,
 };
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, source_reconciliation};
@@ -81,21 +83,36 @@ fn plugin_folder_harness(environment: &HarnessEnvironment, path: &Path) -> Optio
     })
 }
 
-fn command_slugs(resources: &[Resource]) -> HashSet<&str> {
+/// The names Kitling's copies of the Commands in `resources` carry: each slug, and a plugin
+/// item's `<plugin>-<slug>`.
+fn command_slugs(resources: &[Resource]) -> HashSet<String> {
     resources
         .iter()
         .filter(|resource| resource.kind == ResourceKind::Command)
-        .map(|resource| resource.slug.as_str())
+        .flat_map(|resource| {
+            std::iter::once(resource.slug.to_string())
+                .chain(engine::plugin_name::plugin_item_name(resource))
+        })
         .collect()
 }
 
-/// Whether `resource` is a Skill adopted solely from Kitling's plugin folder that could be an
-/// echo of a same-named Command, one of `command_slugs` (without reading files from disk yet).
-fn plugin_command_echo_harness(
+/// Where a Skill that could echo a same-named Command lies: the harness whose plugin folder
+/// holds its plugin sources (`None` when it has none), and its other locations, each a folder an
+/// earlier Kitling wrote the Command into as a skill (`~/.agents/skills/<slug>`), which must
+/// carry Kitling's command markers on disk to count.
+struct CommandEcho {
+    harness: Option<HarnessId>,
+    loose: Vec<std::path::PathBuf>,
+}
+
+/// Whether `resource` is a Skill adopted from Kitling's copies of a same-named Command, one of
+/// `command_slugs` (without reading files from disk yet): every source at user scope, in one
+/// harness's plugin folder or elsewhere.
+fn plugin_command_echo(
     resource: &Resource,
-    command_slugs: &HashSet<&str>,
+    command_slugs: &HashSet<String>,
     environment: &HarnessEnvironment,
-) -> Option<HarnessId> {
+) -> Option<CommandEcho> {
     if resource.origin != ResourceOrigin::AdoptedFromHarness
         || resource.kind != ResourceKind::Skill
         || resource.sources.is_empty()
@@ -104,21 +121,50 @@ fn plugin_command_echo_harness(
     {
         return None;
     }
-    let mut harness = None;
+    let mut echo = CommandEcho {
+        harness: None,
+        loose: Vec::new(),
+    };
     for source in &resource.sources {
         if source.scope != Scope::User {
             return None;
         }
         let logical = source_reconciliation::logical_artifact_path(&source.logical_path);
         let owner = plugin_folder_harness(environment, Path::new(&logical))
-            .or_else(|| plugin_folder_harness(environment, Path::new(&source.real_path)))?;
-        match harness {
-            None => harness = Some(owner),
-            Some(existing) if existing != owner => return None,
-            Some(_) => {}
+            .or_else(|| plugin_folder_harness(environment, Path::new(&source.real_path)));
+        match (owner, echo.harness) {
+            (None, _) => {
+                let folder = std::path::PathBuf::from(&logical);
+                if !echo.loose.contains(&folder) {
+                    echo.loose.push(folder);
+                }
+            }
+            (Some(owner), None) => echo.harness = Some(owner),
+            (Some(owner), Some(existing)) if existing != owner => return None,
+            (Some(_), Some(_)) => {}
         }
     }
-    harness
+    Some(echo)
+}
+
+/// The files of the Skill folder `folder` on disk, as `(relative path, bytes)`; `None` when it
+/// cannot be read whole.
+fn folder_files(folder: &Path) -> Option<Vec<(String, Vec<u8>)>> {
+    let bundle = harnesses::folder_import::read_folder(folder).ok()?;
+    bundle.skipped.is_empty().then(|| {
+        bundle
+            .files
+            .into_iter()
+            .map(|file| (file.manifest.relative_path, file.content))
+            .collect()
+    })
+}
+
+fn borrowed(files: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
+    files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_slice()))
+        .collect()
 }
 
 fn source_paths(source: &NativeSourceRef) -> [String; 2] {
@@ -169,13 +215,29 @@ impl SqliteLibraryBackend {
         Some(hydrated)
     }
 
-    /// Whether `resource` is a Skill adopted solely from Kitling's plugin folder whose canonical
-    /// bytes hold what delivery writes for an existing same-named Command in `resources`.
+    /// The same-named Commands in `resources` that `resource` could echo, hydrated.
+    fn same_named_commands(&self, resource: &Resource, resources: &[Resource]) -> Vec<Resource> {
+        let name_slug = slugify(&resource.name);
+        resources
+            .iter()
+            .filter(|other| {
+                other.id != resource.id
+                    && other.kind == ResourceKind::Command
+                    && (engine::plugin_name::answers_to(other, resource.slug.as_str())
+                        || engine::plugin_name::answers_to(other, &name_slug))
+            })
+            .filter_map(|other| self.hydrate_entrypoint(other))
+            .collect()
+    }
+
+    /// Whether `resource`'s canonical bytes, and every loose location on disk, hold what
+    /// delivery writes for a same-named Command in `resources`: its plugin-folder rendering for
+    /// `echo.harness`, and its marked rendering as a skill elsewhere.
     fn matches_plugin_command_echo(
         &self,
         resource: &Resource,
         resources: &[Resource],
-        harness: HarnessId,
+        echo: &CommandEcho,
     ) -> bool {
         let Ok(echo_bundle) = storage::load_resource_files(&self.data_root, resource) else {
             return false;
@@ -185,15 +247,20 @@ impl SqliteLibraryBackend {
             .iter()
             .map(|file| (file.relative_path.as_str(), file.content.as_slice()))
             .collect::<Vec<_>>();
-        let name_slug = slugify(&resource.name);
-        resources.iter().any(|other| {
-            other.id != resource.id
-                && other.kind == ResourceKind::Command
-                && (other.slug == resource.slug || other.slug == name_slug)
-                && self.hydrate_entrypoint(other).is_some_and(|command| {
-                    holds_delivered_command(&command, harness, Scope::User, &copy)
-                })
-        })
+        self.same_named_commands(resource, resources)
+            .iter()
+            .any(|command| {
+                let library_copy = echo.harness.map_or_else(
+                    || holds_rendered_command_skill(command, &copy),
+                    |harness| holds_delivered_command(command, harness, Scope::User, &copy),
+                );
+                library_copy
+                    && echo.loose.iter().all(|folder| {
+                        folder_files(folder).is_some_and(|files| {
+                            holds_rendered_command_skill(command, &borrowed(&files))
+                        })
+                    })
+            })
     }
 
     pub(super) fn is_own_delivery_echo(
@@ -208,16 +275,16 @@ impl SqliteLibraryBackend {
             &snapshot.installation_receipts,
             &self.harness_environment,
         );
-        let command_harness = (!receipt_echo)
+        let command_echo = (!receipt_echo)
             .then(|| {
-                plugin_command_echo_harness(
+                plugin_command_echo(
                     resource,
                     &command_slugs(&snapshot.resources),
                     &self.harness_environment,
                 )
             })
             .flatten();
-        if !receipt_echo && command_harness.is_none() {
+        if !receipt_echo && command_echo.is_none() {
             return Ok(false);
         }
         let digests = self.with_authoritative_index_store_locked(|store| {
@@ -237,9 +304,42 @@ impl SqliteLibraryBackend {
                 &digests,
             ));
         }
-        Ok(command_harness.is_some_and(|harness| {
-            self.matches_plugin_command_echo(resource, &snapshot.resources, harness)
+        Ok(command_echo.is_some_and(|echo| {
+            self.matches_plugin_command_echo(resource, &snapshot.resources, &echo)
         }))
+    }
+
+    fn trash_echo_folders(
+        &self,
+        resource: &Resource,
+        resources: &[Resource],
+        echo: &CommandEcho,
+    ) -> bool {
+        let commands = self.same_named_commands(resource, resources);
+        echo.loose.iter().all(|folder| {
+            if std::fs::symlink_metadata(folder).is_err() {
+                return true;
+            }
+            let still_marked = folder_files(folder).is_some_and(|files| {
+                commands
+                    .iter()
+                    .any(|command| holds_rendered_command_skill(command, &borrowed(&files)))
+            });
+            if !still_marked {
+                return false;
+            }
+            match self.trash.move_item(folder) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        resource_id = %resource.id,
+                        "could not move an echoed command skill to the Trash"
+                    );
+                    false
+                }
+            }
+        })
     }
 
     pub(super) fn remove_delivery_echoes(
@@ -261,29 +361,36 @@ impl SqliteLibraryBackend {
                 ) {
                     Some((resource, None))
                 } else {
-                    plugin_command_echo_harness(resource, &command_slugs, &self.harness_environment)
-                        .map(|harness| (resource, Some(harness)))
+                    plugin_command_echo(resource, &command_slugs, &self.harness_environment)
+                        .map(|echo| (resource, Some(echo)))
                 }
             })
             .collect::<Vec<_>>();
-        for (resource, command_harness) in candidates {
+        for (resource, command_echo) in candidates {
             let digests =
                 self.with_index_store(|store| store.recoverable_bundle_digests(&resource.id))?;
-            let confirmed = match command_harness {
+            let confirmed = match &command_echo {
                 None => is_delivery_echo(
                     resource,
                     &snapshot.installation_receipts,
                     &self.harness_environment,
                     &digests,
                 ),
-                Some(harness) => {
+                Some(echo) => {
                     digests
                         .iter()
                         .all(|digest| digest == resource.bundle_digest.as_str())
-                        && self.matches_plugin_command_echo(resource, &snapshot.resources, harness)
+                        && self.matches_plugin_command_echo(resource, &snapshot.resources, echo)
                 }
             };
             if !confirmed {
+                continue;
+            }
+            // An earlier Kitling's marked copies outside its plugin folder go to the Trash, each
+            // checked again right before it moves; one that fails to move keeps the echo.
+            if let Some(echo) = &command_echo
+                && !self.trash_echo_folders(resource, &snapshot.resources, echo)
+            {
                 continue;
             }
             let keep_sources = other_resource_owns_source(resource, &snapshot);

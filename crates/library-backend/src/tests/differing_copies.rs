@@ -128,6 +128,20 @@ impl CopyFixture {
             .id
             .to_string())
     }
+
+    /// The user Targets whose harness reads `~/.claude/skills`: Claude Code, and Cursor.
+    fn claude_folder_readers(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut snapshot = load_test_snapshot(self.library.path())?;
+        apply_harness_inventory(&mut snapshot, &self.environment);
+        Ok(vec![
+            user_target(&snapshot.targets, HarnessId::ClaudeCode)?
+                .id
+                .to_string(),
+            user_target(&snapshot.targets, HarnessId::Cursor)?
+                .id
+                .to_string(),
+        ])
+    }
 }
 
 #[test]
@@ -164,7 +178,10 @@ fn a_same_name_copy_with_other_content_stays_and_is_listed_as_an_own_copy()
             fs::read_to_string(fixture.home.path().join(copy).join("SKILL.md"))?,
             USER_SKILL
         );
-        assert_eq!(fixture.own_copy_targets()?, [fixture.claude_user_target()?]);
+        assert_eq!(
+            fixture.own_copy_targets()?,
+            fixture.claude_folder_readers()?
+        );
     }
     Ok(())
 }
@@ -449,46 +466,45 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
 
 #[cfg(unix)]
 #[test]
-fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(), Box<dyn Error>> {
+fn syncing_never_moves_the_persons_copy_beside_the_plugin() -> Result<(), Box<dyn Error>> {
     let copy = ".claude/skills/code-review";
     let fixture = CopyFixture::new(copy, USER_SKILL)?;
     fixture.scan_and_adopt()?;
     fixture.deliver_automatically()?;
     let claude = fixture.claude_user_target()?;
-    assert_eq!(fixture.own_copy_targets()?, std::slice::from_ref(&claude));
+    assert_eq!(
+        fixture.own_copy_targets()?,
+        fixture.claude_folder_readers()?
+    );
     assert!(
         fixture.detail()?.taken_copies.is_empty(),
         "beside-plugin copy is no longer a residual taken copy"
     );
     let resource_id = fixture.resource()?.id.clone();
-    let mut store = LibraryStore::open(fixture.library.path())?;
-    let head_before = store
-        .resource_head(&resource_id)?
-        .ok_or("head missing before take over")?;
-    let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
-    drop(store);
-    fixture.coordinator.mutate(LibraryMutation::SyncCopies {
-        resource_id: resource_id.clone(),
+    let refused = fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id,
         target_ids: vec![claude],
-    })?;
+    });
+    assert!(
+        matches!(
+            &refused,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Index(LibraryError::Conflict(message)),
+                ..
+            }) if message == "their own copy beside Kitling's plugin stays where it is"
+        ),
+        "{refused:?}"
+    );
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "the head stays");
-    assert!(!fixture.home.path().join(copy).exists(), "their copy moved");
-    let plugin_copy = fs::read_to_string(
-        fixture
-            .home
-            .path()
-            .join(".claude/skills/kitling/skills/code-review/SKILL.md"),
-    )?;
-    assert!(plugin_copy.ends_with("# Library review\n"), "{plugin_copy}");
-    assert_one_saved_copy(
-        fixture.library.path(),
-        &resource_id,
-        &head_before,
-        published_before,
-        Some(HarnessId::ClaudeCode),
+    assert_eq!(
+        fs::read_to_string(fixture.home.path().join(copy).join("SKILL.md"))?,
         USER_SKILL,
-    )?;
-    assert_eq!(fixture.own_copy_targets()?, [] as [std::string::String; 0]);
+        "only finishing Setup moves their copy, to the Trash"
+    );
+    assert_eq!(
+        fixture.own_copy_targets()?,
+        fixture.claude_folder_readers()?
+    );
     Ok(())
 }
 
@@ -743,7 +759,8 @@ fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_o
 
 #[cfg(unix)]
 #[test]
-fn copies_of_one_command_in_each_tools_format_are_all_kitlings() -> Result<(), Box<dyn Error>> {
+fn copies_of_one_command_in_each_tools_format_join_and_serve_their_tools()
+-> Result<(), Box<dyn Error>> {
     let (command, detail) = adopt_fix_lint_copies(FIX_LINT_BODY)?;
     assert_eq!(command.kind, ResourceKind::Command);
     assert_eq!(
@@ -760,11 +777,11 @@ fn copies_of_one_command_in_each_tools_format_are_all_kitlings() -> Result<(), B
         "every copy joined: {:?}",
         command.sources
     );
-    assert!(
-        detail.taken_copies.is_empty() && detail.own_copy_targets.is_empty(),
-        "no copy is the person's own: {:?} {:?}",
-        detail.taken_copies,
-        detail.own_copy_targets
+    assert_eq!(detail.taken_copies, [], "no Not synced line");
+    assert_eq!(
+        detail.own_copy_targets,
+        ["codex:user:user", "opencode:user:user", "pi:user:user"],
+        "each copy serves its tool under its own name, so Kitling adds no second one"
     );
     Ok(())
 }

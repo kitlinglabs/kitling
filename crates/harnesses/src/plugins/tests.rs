@@ -756,7 +756,7 @@ fn unreadable_managed_settings_provide_nothing() -> TestResult {
 }
 
 #[test]
-fn a_trusted_projects_false_or_unreadable_settings_keep_the_user_target() -> TestResult {
+fn a_trusted_projects_false_or_unreadable_settings_leave_the_user_target_provided() -> TestResult {
     let fixture = Fixture::new()?;
     enabled_user_plugin(&fixture)?;
     let project = fixture.project("app")?;
@@ -772,18 +772,20 @@ fn a_trusted_projects_false_or_unreadable_settings_keep_the_user_target() -> Tes
         &Path::new(&project.path).join(".claude/settings.local.json"),
         false,
     )?;
-    assert!(
-        provided(&fixture.observe(projects).1, &digest, None, &user, projects).is_empty(),
-        "in that Project the harness does not load the plugin, so the user copy is still needed"
+    assert_eq!(
+        provided(&fixture.observe(projects).1, &digest, None, &user, projects),
+        ["claude-code-user"],
+        "a user copy would load in every other repo too, so one Project turning it off adds none"
     );
 
     write(
         &Path::new(&project.path).join(".claude/settings.local.json"),
         "not json",
     )?;
-    assert!(
-        provided(&fixture.observe(projects).1, &digest, None, &user, projects).is_empty(),
-        "settings Kitling cannot read might say false"
+    assert_eq!(
+        provided(&fixture.observe(projects).1, &digest, None, &user, projects),
+        ["claude-code-user"],
+        "settings Kitling cannot read decide nothing about the user Target"
     );
 
     assert_eq!(
@@ -809,16 +811,16 @@ fn a_symlinked_project_settings_folder_or_plugin_cache_is_not_read() -> TestResu
         target(HarnessId::ClaudeCode, None),
         target(HarnessId::ClaudeCode, Some(&project)),
     ];
-    assert!(
+    assert_eq!(
         provided(
             &fixture.observe(projects).1,
             &digest,
             None,
             &targets,
             projects
-        )
-        .is_empty(),
-        "a Project `.claude` linked elsewhere is unreadable, so the user Target does not count"
+        ),
+        ["claude-code-user"],
+        "a Project `.claude` linked elsewhere is never read through, so only the user Target counts"
     );
 
     let cache = fixture.claude("plugins/cache");
@@ -1050,6 +1052,85 @@ fn agents_and_commands_are_read_with_the_digest_an_install_keeps() -> TestResult
     };
     assert_eq!(decide(ResourceKind::Agent), ["claude-code-user"]);
     assert!(decide(ResourceKind::Command).is_empty(), "another kind");
+    Ok(())
+}
+
+/// Cursor reads Claude Code's plugin folders for skills only; reusing that read on a later
+/// observation must not take Claude Code's own agents and commands away.
+#[test]
+fn a_reused_plugin_folder_keeps_each_harnesss_own_member_kinds() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = enabled_user_plugin(&fixture)?;
+    write(
+        &folder.join("agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it.\n",
+    )?;
+    write(
+        &folder.join("commands/ship.md"),
+        "---\ndescription: Ship it\n---\n\nShip the release.\n",
+    )?;
+    let active = [HarnessId::ClaudeCode, HarnessId::Cursor];
+    let members = |read: &PluginRead| {
+        let mut members = read
+            .plugins
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    member.harness,
+                    format!("{:?}", member.kind),
+                    member.path.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        members.sort();
+        members
+    };
+    let member = |harness, kind: ResourceKind, path: &str| {
+        (harness, format!("{kind:?}"), Some(path.to_owned()))
+    };
+    let mut expected = vec![
+        member(
+            HarnessId::ClaudeCode,
+            ResourceKind::Skill,
+            "skills/release-notes",
+        ),
+        member(
+            HarnessId::ClaudeCode,
+            ResourceKind::Agent,
+            "agents/reviewer.md",
+        ),
+        member(
+            HarnessId::ClaudeCode,
+            ResourceKind::Command,
+            "commands/ship.md",
+        ),
+        member(
+            HarnessId::Cursor,
+            ResourceKind::Skill,
+            "skills/release-notes",
+        ),
+    ];
+    expected.sort();
+
+    plugin_file_reads::reset();
+    let first = read_plugins(&fixture.environment, &active, &[], None)
+        .ok_or("a first observation always reads")?;
+    let first_reads = plugin_file_reads::take();
+    assert_eq!(members(&first), expected);
+
+    // A record change that leaves the plugin folder's entries untouched.
+    write(
+        &fixture.claude("settings.json"),
+        "{\"enabledPlugins\": {\"acme-tools@acme\": true}, \"theme\": \"dark\"}",
+    )?;
+    let second = read_plugins(&fixture.environment, &active, &[], Some(&first.state))
+        .ok_or("a changed record is read")?;
+    assert_eq!(members(&second), expected);
+    assert_eq!(
+        first_reads, 4,
+        "both harnesses share one read: the manifest, SKILL.md, the agent, and the command"
+    );
     Ok(())
 }
 

@@ -303,7 +303,14 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
                 "Agent" | "Task" => input
                     .subagent_type
                     .as_deref()
-                    .and_then(|agent| self.agent_matcher.matched_resource(agent))
+                    .and_then(|agent| {
+                        // A plugin's agent is `plugin:agent` (`kitling:review`).
+                        self.agent_matcher.matched_resource(agent).or_else(|| {
+                            agent
+                                .split_once(':')
+                                .and_then(|(_, agent)| self.agent_matcher.matched_resource(agent))
+                        })
+                    })
                     .map_or(AppendOutcome::Ignored, |resource_key| {
                         self.append_resource_event(
                             call_id,

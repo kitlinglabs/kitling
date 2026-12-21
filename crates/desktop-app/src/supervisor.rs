@@ -24,8 +24,10 @@ mod kitling_skill;
 mod library_handles;
 mod library_requests;
 mod numbered_copies;
+mod old_folders;
 #[cfg(test)]
 mod pending_change_tests;
+mod plugin_duplicate_cleanup;
 #[cfg(test)]
 mod plugin_name_tests;
 mod project_suggestions;
@@ -76,7 +78,7 @@ pub struct HarnessAvailability {
     read_model: HarnessConfigurationReadModel,
     detection_landed: bool,
     root_changes: Vec<engine::harness_catalog::TargetRootChange>,
-    plugin_name: Option<String>,
+    plugin_name: String,
 }
 
 impl HarnessAvailability {
@@ -96,8 +98,8 @@ impl HarnessAvailability {
     }
 
     #[must_use]
-    pub fn plugin_name(&self) -> Option<&str> {
-        self.plugin_name.as_deref()
+    pub fn plugin_name(&self) -> &str {
+        &self.plugin_name
     }
 
     #[must_use]
@@ -121,12 +123,12 @@ impl HarnessAvailability {
 
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub const fn for_test(read_model: HarnessConfigurationReadModel, detection: Detection) -> Self {
+    pub fn for_test(read_model: HarnessConfigurationReadModel, detection: Detection) -> Self {
         Self {
             read_model,
             detection_landed: matches!(detection, Detection::Landed),
             root_changes: Vec::new(),
-            plugin_name: None,
+            plugin_name: engine::plugin_name::DEFAULT_PREFIX.to_owned(),
         }
     }
 }

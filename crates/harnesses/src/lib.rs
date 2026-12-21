@@ -9,6 +9,7 @@ pub mod capability;
 pub mod catalog;
 pub mod command_path;
 pub mod configuration;
+pub mod delivered_name;
 pub mod discovery;
 pub mod error;
 pub mod file_approvals;

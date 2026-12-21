@@ -123,7 +123,7 @@ fn target_preview_loads_files_when_source_matches_the_exact_artifact_location()
     let artifact_root = target
         .install_root(ResourceKind::Skill)
         .join("skills")
-        .join(&resource.slug);
+        .join(format!("kitling-{}", resource.slug));
     fs::create_dir_all(&artifact_root)?;
     fs::write(artifact_root.join("SKILL.md"), "# Observed Cursor skill\n")?;
     snapshot.resources[0].add_source(domain::resource::NativeSourceRef {

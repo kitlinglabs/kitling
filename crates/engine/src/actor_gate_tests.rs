@@ -326,6 +326,18 @@ fn only_the_app_resolves_copies_and_publications() -> Result<(), Box<dyn Error>>
             "only the app may resolve numbered copies",
         ),
         (
+            LibraryCommand::DismissPluginDuplicateCleanup {
+                generation: GENERATION,
+            },
+            "only the app may dismiss the plugin duplicate cleanup",
+        ),
+        (
+            LibraryCommand::MoveOldFolders {
+                generation: GENERATION,
+            },
+            "only the app may move folders from before Kitling",
+        ),
+        (
             LibraryCommand::RecordPublication {
                 generation: GENERATION,
                 publication,

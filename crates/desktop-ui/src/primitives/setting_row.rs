@@ -21,6 +21,7 @@ pub struct SettingRow {
     accessibility_description: Option<SharedString>,
     layout: Axis,
     wide_description: bool,
+    title_hidden: bool,
     disabled: bool,
     leading: Option<AnyElement>,
     accessibility_label: Option<SharedString>,
@@ -37,6 +38,7 @@ impl SettingRow {
             accessibility_description: None,
             layout: Axis::Horizontal,
             wide_description: false,
+            title_hidden: false,
             disabled: false,
             leading: None,
             accessibility_label: None,
@@ -76,6 +78,14 @@ impl SettingRow {
     #[must_use]
     pub const fn wide_description(mut self, wide: bool) -> Self {
         self.wide_description = wide;
+        self
+    }
+
+    /// Leave the title to the row's accessible name only, default is `false`: for the one row
+    /// of a section whose heading already shows the same word.
+    #[must_use]
+    pub const fn title_hidden(mut self, hidden: bool) -> Self {
+        self.title_hidden = hidden;
         self
     }
 
@@ -120,6 +130,7 @@ impl RenderOnce for SettingRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let layout = self.layout;
         let wide_description = self.wide_description;
+        let title_hidden = self.title_hidden;
 
         div()
             .id(self.id)
@@ -158,7 +169,9 @@ impl RenderOnce for SettingRow {
                             this.w_full()
                         }
                     })
-                    .child(Label::new(self.title).text_sm())
+                    .when(!title_hidden, |this| {
+                        this.child(Label::new(self.title).text_sm())
+                    })
                     .when_some(self.description, |this, description| {
                         this.child(
                             div()

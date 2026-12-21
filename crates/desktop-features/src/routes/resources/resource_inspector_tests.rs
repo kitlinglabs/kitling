@@ -345,17 +345,23 @@ fn copied_feedback_expires_for_the_current_resource_only(cx: &mut TestAppContext
     let inspector = cx.update(|window, cx| cx.new(|cx| ResourceInspectorView::new(window, cx)));
     let copied = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
-        cx.update(|_, cx| inspector.read(cx).invocation_copied())
+        cx.update(|_, cx| inspector.read(cx).invocation_copied(1))
     };
-    cx.update(|_, cx| inspector.update(cx, ResourceInspectorView::show_invocation_copied));
+    cx.update(|_, cx| {
+        inspector.update(cx, |inspector, cx| inspector.show_invocation_copied(1, cx));
+    });
     assert!(copied(cx));
+    assert!(
+        !cx.update(|_, cx| inspector.read(cx).invocation_copied(0)),
+        "only the copied line confirms"
+    );
 
     cx.executor().advance_clock(COPIED_DURATION / 2);
     cx.update(|_, cx| {
         inspector.update(cx, |inspector, cx| {
             inspector.leave_detail();
-            assert!(!inspector.invocation_copied());
-            inspector.show_invocation_copied(cx);
+            assert!(!inspector.invocation_copied(1));
+            inspector.show_invocation_copied(1, cx);
         });
     });
     cx.executor().advance_clock(COPIED_DURATION / 2);

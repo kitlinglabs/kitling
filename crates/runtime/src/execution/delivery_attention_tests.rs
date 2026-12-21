@@ -223,7 +223,7 @@ fn a_copy_still_outdated_after_a_failed_delivery_needs_attention() -> TestResult
 
     let skill = DeliveredSkill::new()?;
     let shared = skill.home.join(".agents/skills");
-    let copy = shared.join("instant-skill");
+    let copy = shared.join("kitling-instant-skill");
     assert!(copy.join("SKILL.md").is_file(), "Codex holds a copy");
     let read_only = std::fs::Permissions::from_mode(0o555);
     for folder in [&copy, &shared] {

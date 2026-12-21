@@ -121,12 +121,12 @@ impl VerifyApp for KitlingVerify {
             engine::harness_catalog::harnesses_to_mask(domain::harness::HarnessId::BUILT_IN);
         match frame.scenario.seed {
             Seed::ClaudeCodeChosen | Seed::DeliveringEmptyLibrary | Seed::EvalsNotSetUp => {
-                choose_harnesses(&[domain::harness::HarnessId::ClaudeCode], every_harness, cx);
+                choose_harnesses(&seeded_harness(), every_harness, cx);
             }
             Seed::LibraryOnly => choose_harnesses(&[], every_harness, cx),
             Seed::ClaudeCodeFound => choose_harnesses(&[], 0, cx),
             Seed::SetupLeftOnSources => {
-                choose_harnesses(&[domain::harness::HarnessId::ClaudeCode], every_harness, cx);
+                choose_harnesses(&seeded_harness(), every_harness, cx);
                 desktop_app::preference_writer::change_setup(
                     desktop_app::preference_writer::SetupPreferenceChange::Step(
                         runtime::preferences::SavedSetupStep::Sources,
@@ -294,6 +294,13 @@ fn restore_harness_configuration(cx: &mut App) {
     if current != saved {
         desktop_app::preference_writer::restore_setup(saved, cx).detach();
     }
+}
+
+/// The harness [`seed_claude_code`] installs, by its spec id.
+fn seeded_harness() -> Vec<domain::harness::HarnessId> {
+    domain::harness::HarnessId::parse("claude-code")
+        .into_iter()
+        .collect()
 }
 
 /// The next frame's [`restore_harness_configuration`] puts it back.

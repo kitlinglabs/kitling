@@ -18,13 +18,14 @@ use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact,
-    KEEP_THEIRS, OFF, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact, PluginLine,
-    PluginLineState, PluginUninstallState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT,
-    SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind, TakenFileChoice, UNINSTALL_PLUGIN,
-    UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text, built_in_locations,
-    built_in_text, delivery_exception_copy, plugin_uninstall_failed,
+    COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact, KEEP_MINE,
+    KEEP_THEIRS, MOVE_TO_TRASH, OFF, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact,
+    PluginLine, PluginLineState, PluginUninstallState, REMOVE_COPY, REMOVE_LINK, REMOVING_COPY,
+    REPLACE_LINK, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind, TakenFileChoice,
+    UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text,
+    built_in_locations, built_in_text, delivery_exception_copy, plugin_uninstall_failed,
 };
+use crate::routes::resources::run_with::{AGENT_NAME, NOT_DELIVERED, RunWith, RunWithLine};
 use crate::routes::resources::version_picker::{
     LOADING_VERSIONS, PickerList, SHOW_FULL_HISTORY, VERSIONS_LOAD_FAILED, VersionPicker,
     VersionPickerFact, trigger_accessible_name,
@@ -75,9 +76,9 @@ pub(super) struct FactsStrip {
     pub(super) show_type: bool,
     /// The AI harnesses the Resource is currently available in, in display order.
     pub(super) harnesses: Arc<[HarnessId]>,
-    /// How Claude Code invokes this Resource (`/kitling:<slug>` or `kitling:<slug>`). `None` for
-    /// Instructions, which have no invocation command.
-    pub(super) invocation: Option<SharedString>,
+    /// What to type to run it in each harness that has it. `None` for Instructions, which
+    /// nothing runs by name.
+    pub(super) run_with: Option<Arc<RunWith>>,
     /// "3 versions, changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
@@ -116,7 +117,7 @@ pub(super) struct FactsStrip {
     pub(super) view: WeakEntity<ResourceDetailView>,
     /// The Library's line beside the details already says no AI harness gets anything.
     pub(super) library_says_no_harness: bool,
-    /// Owns whether the invocation was just copied.
+    /// Owns which Run with line was just copied.
     pub(super) inspector: Entity<ResourceInspectorView>,
 }
 
@@ -127,7 +128,7 @@ impl RenderOnce for FactsStrip {
             kind,
             show_type,
             harnesses,
-            invocation,
+            run_with,
             versions,
             version_picker,
             tags,
@@ -148,10 +149,12 @@ impl RenderOnce for FactsStrip {
             library_says_no_harness,
             inspector,
         } = self;
-        let invocation_copied = inspector.read(cx).invocation_copied();
         // Off, no harness gets the Resource on purpose: its line says where a copy stays, and
         // nothing about delivery waits for the user.
         let on = off_line.is_none();
+        let run_with = on.then_some(run_with).flatten();
+        // Delivered nowhere, Run with says so (with the way on) in the Harnesses row's place.
+        let delivered_nowhere = run_with.as_ref().is_some_and(|run| run.lines.is_empty());
         // An edited copy is named on its taken copy line, and the exception line names its own
         // copies: these lines are for the rest.
         let attention = attention_locations(&facts, &taken_copies.targets, exception.as_ref());
@@ -172,8 +175,10 @@ impl RenderOnce for FactsStrip {
             && !permissions_unreadable
             && !has_delivery_exception;
         let permissions_state = on.then_some(permissions).flatten();
-        // Every label column widens to fit Permissions when it shows, so the values line up.
-        let labels = px(if permissions_state.is_some() {
+        // Every label column widens to fit Permissions or Agent name when it shows, so the
+        // values line up.
+        let agent_name = run_with.as_ref().is_some_and(|run| run.label == AGENT_NAME);
+        let labels = px(if permissions_state.is_some() || agent_name {
             WIDE_FACT_LABEL_WIDTH
         } else {
             FACT_LABEL_WIDTH
@@ -193,32 +198,29 @@ impl RenderOnce for FactsStrip {
             })
             .when(show_type, |this| this.child(type_row(kind, labels, cx)))
             .when(on, |this| {
+                // A Target the user deselected offers its own Send below; otherwise no harness
+                // is enabled, and enabling one is the way on.
+                let set_up = (installed_nowhere && excluded_targets.is_empty()).then(|| {
+                    (
+                        view.clone(),
+                        set_up_action(SetupStageModel::get(cx).read(cx).stage()),
+                    )
+                });
+                if let Some(run_with) = run_with {
+                    let harnesses_row = (!delivered_nowhere)
+                        .then(|| harnesses_row(HarnessesDisplay::Present(harnesses), labels));
+                    let copied = inspector.read(cx);
+                    let run_with_row = run_with_row(&run_with, set_up, labels, &view, copied, cx);
+                    return this.children(harnesses_row).child(run_with_row);
+                }
                 let display = if !harnesses.is_empty() {
                     HarnessesDisplay::Present(harnesses)
                 } else if installed_nowhere {
-                    // A Target the user deselected offers its own Send below; otherwise no harness
-                    // is enabled, and enabling one is the way on.
-                    HarnessesDisplay::InstalledNowhere {
-                        set_up: excluded_targets.is_empty().then(|| {
-                            (
-                                view.clone(),
-                                set_up_action(SetupStageModel::get(cx).read(cx).stage()),
-                            )
-                        }),
-                    }
+                    HarnessesDisplay::InstalledNowhere { set_up }
                 } else {
                     HarnessesDisplay::None
                 };
                 this.child(harnesses_row(display, labels))
-            })
-            .when_some(invocation, |this, command| {
-                this.child(invocation_row(
-                    command,
-                    invocation_copied,
-                    labels,
-                    &view,
-                    cx,
-                ))
             })
             .when_some(source_line, |this, line| {
                 this.child(fact_row(
@@ -449,8 +451,8 @@ fn publication_row(
 /// The Marketplace row's label: short enough for the facts' label column.
 const MARKETPLACE_LABEL: &str = "Shared";
 
-/// The width of a fact's label, so the values line up (fits "Harnesses" and "Command");
-/// the wider one fits "Permissions".
+/// The width of a fact's label, so the values line up (fits "Harnesses" and "Run with");
+/// the wider one fits "Permissions" and "Agent name".
 pub(crate) const FACT_LABEL_WIDTH: f32 = 64.;
 const WIDE_FACT_LABEL_WIDTH: f32 = 76.;
 
@@ -483,43 +485,139 @@ pub(crate) fn fact_row(
         )
 }
 
-/// The Command row: the invocation command (e.g. `/kitling:review`) in monospace with a one-click
-/// copy button and brief "Copied" confirmation.
-fn invocation_row(
-    command: SharedString,
-    copied: bool,
-    labels: Pixels,
+/// One Run with line: what to type, its copy button, and who takes it.
+fn run_with_line(
+    index: usize,
+    line: &RunWithLine,
     view: &WeakEntity<ResourceDetailView>,
+    inspector: &ResourceInspectorView,
     cx: &App,
 ) -> impl IntoElement {
-    let copy_button = copy_button("resource-copy-invocation", COPY_COMMAND, copied, cx)
-        .xsmall()
-        .on_click(emit_on_click(
-            view.clone(),
-            ResourceDetailEvent::CopyInvocation,
-        ));
-    fact_row(
-        "resource-invocation-fact-value",
-        "Command",
-        labels,
-        h_flex()
+    let text = line.text.clone();
+    let who = line.who.clone();
+    h_flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .child(
+            div()
+                .id(("resource-run-with-text", index))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(text.clone())
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_color(cx.theme().foreground)
+                .min_w_0()
+                .truncate()
+                .child(text),
+        )
+        .child(
+            copy_button(
+                ("resource-copy-run-with", index),
+                line.copy_label.clone(),
+                inspector.invocation_copied(index),
+                cx,
+            )
+            .xsmall()
+            .on_click(emit_on_click(
+                view.clone(),
+                ResourceDetailEvent::CopyRunWith(index),
+            )),
+        )
+        .child(
+            div()
+                .id(("resource-run-with-who", index))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(who.clone())
+                .min_w_0()
+                .truncate()
+                .child(who),
+        )
+}
+
+/// The Run with row ("Agent name" for an Agent): each thing to type in monospace with a copy
+/// button and who takes it, then the hint. Delivered nowhere, it says so, with the way on when
+/// the detail pane owns it (`set_up`).
+fn run_with_row(
+    run_with: &RunWith,
+    set_up: Option<(
+        WeakEntity<ResourceDetailView>,
+        (&'static str, ResourceDetailEvent),
+    )>,
+    labels: Pixels,
+    view: &WeakEntity<ResourceDetailView>,
+    inspector: &ResourceInspectorView,
+    cx: &App,
+) -> AnyElement {
+    let RunWith { label, lines, hint } = run_with;
+    let label = *label;
+    if lines.is_empty() {
+        // One line, centred on its button like every other fact.
+        let value = h_flex()
+            .flex_wrap()
             .items_center()
-            .gap_1()
-            .min_w_0()
+            .gap_2()
             .child(
                 div()
-                    .id("resource-invocation-fact")
+                    .id("resource-not-delivered")
                     .test_support()
                     .role(Role::Label)
-                    .aria_label(command.clone())
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(cx.theme().foreground)
-                    .min_w_0()
-                    .truncate()
-                    .child(command),
+                    .aria_label(NOT_DELIVERED)
+                    .child(NOT_DELIVERED),
             )
-            .child(copy_button),
-    )
+            .when_some(set_up, |this, (view, (label, event))| {
+                this.child(
+                    app_button("resource-set-up-harnesses", ButtonRole::Neutral)
+                        .label(label)
+                        .xsmall()
+                        .on_click(emit_on_click(view, event)),
+                )
+            });
+        return fact_row("resource-run-with-fact-value", label, labels, value).into_any_element();
+    }
+    let value = v_flex()
+        .min_w_0()
+        .gap_0p5()
+        .children(
+            lines
+                .iter()
+                .enumerate()
+                .map(|(index, line)| run_with_line(index, line, view, inspector, cx)),
+        )
+        .when_some(hint.clone(), |this, hint| {
+            this.child(
+                div()
+                    .id("resource-run-with-hint")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(hint.clone())
+                    .child(hint),
+            )
+        });
+    h_flex()
+        .items_start()
+        .gap_2()
+        .min_w_0()
+        .child(
+            h_flex()
+                .flex_none()
+                .w(labels)
+                .min_h(px(CONTROL_HEIGHT))
+                .items_center()
+                .child(label),
+        )
+        .child(
+            h_flex()
+                .id("resource-run-with-fact-value")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(CONTROL_HEIGHT))
+                .items_center()
+                .child(value),
+        )
+        .into_any_element()
 }
 
 /// The Tags row: one soft pill per tag (opening its tag page), then a quiet way to the shared
@@ -1382,19 +1480,17 @@ pub(super) struct TakenCopyLine {
 /// - `CouldntUpdate`: reason on hover, no action buttons;
 /// - `NameInUse`: `Open` (the other Resource) and `Keep theirs`;
 /// - `Unreadable`: `Show in Finder`;
-/// - `UntrustedProject`: `Review project`.
+/// - `UntrustedProject`: `Review project`;
+/// - `EditedBesidePlugin`: `Keep mine` and `Move to Trash`;
+/// - `BrokenLink`: `Remove link`;
+/// - `LinkOutside`: `Replace link with Kitling's copy` and `Show in Finder`;
+/// - `CouldntMove`: `Try again` and `Show in Finder`;
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> AnyElement {
-    let action_button = |id: &'static str, label: &'static str, event: ResourceDetailEvent| {
-        app_button((id, index), ButtonRole::Neutral)
-            .label(label)
-            .xsmall()
-            .on_click(emit_on_click(view.clone(), event))
-    };
     let text = div().min_w_0().child(line.text.clone());
     h_flex()
         .id(("resource-taken-copy", index))
@@ -1425,36 +1521,109 @@ fn taken_copy_line(
                     None => this.child(text),
                 }),
         )
-        .map(|this| match line.kind {
-            TakenCopyKind::CouldntUpdate => this,
-            TakenCopyKind::NameInUse => this.child(
-                h_flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .child(action_button(
-                        "resource-taken-copy-open",
-                        OPEN_OTHER_RESOURCE,
-                        ResourceDetailEvent::OpenTakenCopyHolder(index),
-                    ))
-                    .child(action_button(
-                        "resource-taken-copy-keep",
-                        KEEP_THEIRS,
-                        ResourceDetailEvent::KeepTakenCopy(index),
-                    )),
+        .children(taken_copy_actions(index, line.kind, view))
+        .into_any_element()
+}
+
+/// Two action buttons side by side on a residual copy line.
+fn button_pair(first: impl IntoElement, second: impl IntoElement) -> AnyElement {
+    h_flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .child(first)
+        .child(second)
+        .into_any_element()
+}
+
+/// The action buttons a residual copy line of `kind` offers, by its position among the
+/// detail's taken copies.
+fn taken_copy_actions(
+    index: usize,
+    kind: TakenCopyKind,
+    view: &WeakEntity<ResourceDetailView>,
+) -> Option<AnyElement> {
+    let action_button = |id: &'static str, label: &'static str, event: ResourceDetailEvent| {
+        app_button((id, index), ButtonRole::Neutral)
+            .label(label)
+            .xsmall()
+            .on_click(emit_on_click(view.clone(), event))
+    };
+    match kind {
+        TakenCopyKind::CouldntUpdate => None,
+        TakenCopyKind::NameInUse => Some(button_pair(
+            action_button(
+                "resource-taken-copy-open",
+                OPEN_OTHER_RESOURCE,
+                ResourceDetailEvent::OpenTakenCopyHolder(index),
             ),
-            TakenCopyKind::Unreadable => this.child(action_button(
+            action_button(
+                "resource-taken-copy-keep",
+                KEEP_THEIRS,
+                ResourceDetailEvent::KeepTakenCopy(index),
+            ),
+        )),
+        TakenCopyKind::Unreadable => Some(
+            action_button(
                 "resource-taken-copy-show",
                 SHOW_COPY_IN_FINDER,
                 ResourceDetailEvent::ShowTakenCopy(index),
-            )),
-            TakenCopyKind::UntrustedProject => this.child(action_button(
+            )
+            .into_any_element(),
+        ),
+        TakenCopyKind::UntrustedProject => Some(
+            action_button(
                 "resource-taken-copy-review-project",
                 REVIEW_PROJECT,
                 ResourceDetailEvent::ReviewTakenCopyProject(index),
-            )),
-        })
-        .into_any_element()
+            )
+            .into_any_element(),
+        ),
+        TakenCopyKind::EditedBesidePlugin => Some(button_pair(
+            action_button(
+                "resource-taken-copy-keep-mine",
+                KEEP_MINE,
+                ResourceDetailEvent::KeepTakenCopy(index),
+            ),
+            action_button(
+                "resource-taken-copy-trash",
+                MOVE_TO_TRASH,
+                ResourceDetailEvent::TrashTakenCopy(index),
+            ),
+        )),
+        TakenCopyKind::BrokenLink => Some(
+            action_button(
+                "resource-taken-copy-remove-link",
+                REMOVE_LINK,
+                ResourceDetailEvent::RemoveTakenCopyLink(index),
+            )
+            .into_any_element(),
+        ),
+        TakenCopyKind::LinkOutside => Some(button_pair(
+            action_button(
+                "resource-taken-copy-replace-link",
+                REPLACE_LINK,
+                ResourceDetailEvent::RemoveTakenCopyLink(index),
+            ),
+            action_button(
+                "resource-taken-copy-show",
+                SHOW_COPY_IN_FINDER,
+                ResourceDetailEvent::ShowTakenCopy(index),
+            ),
+        )),
+        TakenCopyKind::CouldntMove => Some(button_pair(
+            action_button(
+                "resource-taken-copy-move-old-folder",
+                TRY_AGAIN,
+                ResourceDetailEvent::MoveOldFolders,
+            ),
+            action_button(
+                "resource-taken-copy-show",
+                SHOW_COPY_IN_FINDER,
+                ResourceDetailEvent::ShowTakenCopy(index),
+            ),
+        )),
+    }
 }
 
 /// "Codex is using AGENTS.override.md instead": the Harness reads its override file, not the

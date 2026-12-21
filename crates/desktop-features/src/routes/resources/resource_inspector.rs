@@ -134,7 +134,8 @@ pub struct ResourceInspectorView {
     saved_feedback: bool,
     saved_feedback_generation: u64,
     saved_feedback_timer: Debounced,
-    invocation_copied: CopiedFeedback,
+    /// The Run with line just copied, by position.
+    invocation_copied: CopiedFeedback<usize>,
     body_scroll: ScrollHandle,
     preview_scroll: ListState,
     content: Entity<TextareaState>,
@@ -210,13 +211,13 @@ impl ResourceInspectorView {
         self.saved_feedback
     }
 
-    pub(crate) fn invocation_copied(&self) -> bool {
-        self.invocation_copied.shows(&())
+    pub(crate) fn invocation_copied(&self, line: usize) -> bool {
+        self.invocation_copied.shows(&line)
     }
 
-    pub(crate) fn show_invocation_copied(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_invocation_copied(&mut self, line: usize, cx: &mut Context<Self>) {
         self.invocation_copied.show(
-            (),
+            line,
             |inspector: &mut Self| &mut inspector.invocation_copied,
             cx,
         );

@@ -207,6 +207,22 @@ impl ResourceDeletionPlan {
         })
     }
 
+    /// Moving the one copy Kitling installed under `installation_id` to the Trash after the
+    /// person changed it, as they confirmed: that copy alone (never a native source or a copy
+    /// shared with another receipt), at the bytes this plan recorded. `None` when the copy is
+    /// not changed in the harness or not Kitling's alone.
+    #[must_use]
+    pub fn changed_copy_trash(&self, installation_id: &str) -> Option<AvailabilityRemovalPlan> {
+        let mut removal = self.receipt_removal(installation_id)?;
+        (removal.artifact.state == DeletionArtifactState::Modified
+            && removal.artifact.reason == Some(DeletionBlock::ChangedInHarness)
+            && removal.artifact.expected_fingerprint.is_some())
+        .then(|| {
+            removal.artifact.state = DeletionArtifactState::ConfirmedChanged;
+            removal
+        })
+    }
+
     fn validate_common(&self, review: Review) -> Result<(), ResourceDeletionPlanError> {
         validate_plan_identity(&self.resource_id, &self.precondition, self.created_at_ms)?;
         if self.artifacts.len() > MAX_DELETION_PLAN_ARTIFACTS {
@@ -230,14 +246,25 @@ impl AvailabilityRemovalPlan {
         self.validate_common().is_ok()
     }
 
-    /// A changed copy goes to the Trash only with the whole Resource, as the person confirmed:
-    /// removing one copy never takes a confirmed changed one with it.
+    /// A changed copy goes to the Trash only as the person confirmed, with the whole Resource or
+    /// alone ([`ResourceDeletionPlan::changed_copy_trash`]): a confirmed copy Kitling installed
+    /// and nothing else shares.
     fn validate_common(&self) -> Result<(), ResourceDeletionPlanError> {
         validate_plan_identity(&self.resource_id, &self.precondition, self.created_at_ms)?;
         validate_artifacts(
             std::slice::from_ref(&self.artifact),
-            Review::Execution { trash: false },
+            Review::Execution {
+                trash: self.is_changed_copy_trash(),
+            },
         )
+    }
+
+    /// Whether this moves one confirmed changed copy, Kitling's alone, to the Trash.
+    #[must_use]
+    pub fn is_changed_copy_trash(&self) -> bool {
+        self.artifact.state == DeletionArtifactState::ConfirmedChanged
+            && self.artifact.source_ids.is_empty()
+            && self.artifact.installation_ids.len() == 1
     }
 }
 
@@ -560,10 +587,8 @@ mod tests {
         assert_eq!(
             plan.availability_removal("artifact")
                 .map(|removal| removal.validate(1_100, 200)),
-            Some(Err(ResourceDeletionPlanError::ModifiedArtifact {
-                index: 0
-            })),
-            "removing the one copy never trashes it"
+            Some(Ok(())),
+            "the one confirmed changed copy may go to the Trash on its own (app only)"
         );
 
         plan.artifacts.pop();

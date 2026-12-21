@@ -198,6 +198,7 @@ fn pending_change(mutation: &LibraryMutation) -> Option<(Vec<ResourceId>, Expect
         | LibraryMutation::ApproveFiles { .. }
         | LibraryMutation::DeclineFiles { .. }
         | LibraryMutation::IncludeTarget { .. }
+        | LibraryMutation::RemoveLink { .. }
         | LibraryMutation::ExcludeTarget { .. }
         | LibraryMutation::ReplaceInstructionFile { .. }
         | LibraryMutation::SyncCopies { .. }

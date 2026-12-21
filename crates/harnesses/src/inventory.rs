@@ -100,22 +100,28 @@ impl PartialEq for HarnessEnvironment {
 
 impl Eq for HarnessEnvironment {}
 
-#[derive(Clone, Debug, Default)]
-struct SharedPluginName(Arc<RwLock<Option<String>>>);
+#[derive(Clone, Debug)]
+struct SharedPluginName(Arc<RwLock<String>>);
+
+impl Default for SharedPluginName {
+    fn default() -> Self {
+        Self::new(engine::plugin_name::DEFAULT_PREFIX.to_owned())
+    }
+}
 
 impl SharedPluginName {
-    fn new(name: Option<String>) -> Self {
+    fn new(name: String) -> Self {
         Self(Arc::new(RwLock::new(name)))
     }
 
-    fn get(&self) -> Option<String> {
+    fn get(&self) -> String {
         self.0
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    fn set(&self, name: Option<String>) {
+    fn set(&self, name: String) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = name;
     }
 }
@@ -213,9 +219,14 @@ impl HarnessEnvironment {
         }
     }
 
-    /// Names Kitling's own plugin `name` instead of the spec's (`kitling`): its folder becomes
-    /// `skills/<name>` beside the spec's and its manifest carries `name`. `None`, or a name
-    /// [`engine::plugin_name::valid_plugin_name`] refuses, keeps the spec's.
+    /// Sets Kitling's prefix to `name`; `None`, or a name
+    /// [`engine::plugin_name::valid_plugin_name`] refuses, is the default,
+    /// [`engine::plugin_name::DEFAULT_PREFIX`].
+    ///
+    /// The prefix names Kitling's own plugin: its folder is `skills/<name>` and its manifest
+    /// carries `name`. Every other user Target carries it too
+    /// ([`domain::installation::ResourceInstallRoots::name_prefix`]), so what Kitling delivers
+    /// there is named `<name>-<slug>` ([`crate::delivered_name`]).
     ///
     /// The result no longer shares its name with `self`'s other clones: renaming one of them
     /// ([`Self::rename_plugin`]) leaves it alone.
@@ -233,12 +244,14 @@ impl HarnessEnvironment {
         self.plugin_name.set(Self::valid_plugin_name(name));
     }
 
-    fn valid_plugin_name(name: Option<String>) -> Option<String> {
+    fn valid_plugin_name(name: Option<String>) -> String {
         name.filter(|name| engine::plugin_name::valid_plugin_name(name))
+            .unwrap_or_else(|| engine::plugin_name::DEFAULT_PREFIX.to_owned())
     }
 
+    /// Kitling's prefix, which is also its plugin's name ([`Self::with_plugin_name`]).
     #[must_use]
-    pub fn plugin_name(&self) -> Option<String> {
+    pub fn plugin_name(&self) -> String {
         self.plugin_name.get()
     }
 

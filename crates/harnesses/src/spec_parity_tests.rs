@@ -795,6 +795,7 @@ fn dump_rendering(output: &mut String) {
                                 agent: Some("/agents-root".to_owned()),
                                 command: None,
                                 instruction: Some("/instructions-root".to_owned()),
+                                name_prefix: None,
                             },
                             ..user_target(harness, "/root")
                         };

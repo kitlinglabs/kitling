@@ -15,6 +15,7 @@ pub(crate) mod navigation;
 pub(crate) mod navigation_controller;
 pub mod notifications;
 pub(crate) mod numbered_copies;
+pub(crate) mod plugin_duplicate_cleanup;
 pub(crate) mod primary_sidebar;
 pub(crate) mod problem_toast;
 pub(crate) mod project_menu;

@@ -146,6 +146,25 @@ pub fn holds_delivered_command(
     scope: domain::resource::Scope,
     copy: &[(&str, &[u8])],
 ) -> bool {
+    under_either_name(command, |command| {
+        holds_command_named(command, harness, scope, copy)
+    })
+}
+
+/// `holds` for `resource` under its slug, or for a plugin item under `<plugin>-<slug>`: a copy
+/// Kitling wrote carries one of them, whatever the prefix was.
+fn under_either_name(resource: &Resource, holds: impl Fn(&Resource) -> bool) -> bool {
+    holds(resource)
+        || crate::delivered_name::as_plugin_item(resource)
+            .is_ok_and(|named| matches!(named, std::borrow::Cow::Owned(_)) && holds(&named))
+}
+
+fn holds_command_named(
+    command: &Resource,
+    harness: HarnessId,
+    scope: domain::resource::Scope,
+    copy: &[(&str, &[u8])],
+) -> bool {
     let adapter = spec(harness);
     if command.kind != ResourceKind::Command || !adapter.supports_kind(command.kind) {
         return false;
@@ -167,11 +186,73 @@ pub fn holds_delivered_command(
     )
 }
 
+/// Whether the Skill folder `copy`, found outside every plugin folder, is a rendering of
+/// `command` as an explicitly invoked skill that Kitling wrote.
+///
+/// It holds the files of some harness's
+/// command-as-skill delivery (apart from invocation fields), carrying both markers Kitling writes
+/// for a Command, `disable-model-invocation: true` in `SKILL.md` and Codex's `agents/openai.yaml`
+/// `policy.allow_implicit_invocation: false`. A person's skill without those markers never
+/// qualifies, whatever its body.
+#[must_use]
+pub fn holds_rendered_command_skill(command: &Resource, copy: &[(&str, &[u8])]) -> bool {
+    if command.kind != ResourceKind::Command || !carries_command_markers(copy) {
+        return false;
+    }
+    crate::spec::registry::HarnessRegistry::current()
+        .specs()
+        .filter_map(|spec| HarnessId::parse(&spec.id).ok())
+        .any(|harness| {
+            [
+                domain::resource::Scope::User,
+                domain::resource::Scope::Project,
+            ]
+            .into_iter()
+            .any(|scope| {
+                spec(harness).supports_kind(ResourceKind::Command)
+                    && spec(harness).command_path(scope, &command.slug).1
+                    && holds_delivered_command(command, harness, scope, copy)
+            })
+        })
+}
+
+fn carries_command_markers(copy: &[(&str, &[u8])]) -> bool {
+    let file = |path: &str| {
+        copy.iter()
+            .find(|(name, _)| *name == path)
+            .and_then(|(_, content)| std::str::from_utf8(content).ok())
+    };
+    let explicit_only = file("SKILL.md")
+        .and_then(split_skill_frontmatter)
+        .is_some_and(|(header, _)| {
+            header
+                .iter()
+                .any(|line| line.trim() == "disable-model-invocation: true")
+        });
+    let no_implicit = file("agents/openai.yaml").is_some_and(|policy| {
+        crate::spec::codec::codec(crate::spec::codec::YAML_SECTIONS).is_some_and(|codec| {
+            codec.metadata_values(policy, "policy.allow_implicit_invocation") == ["false"]
+        })
+    });
+    explicit_only && no_implicit
+}
+
 /// Whether `copy` holds what delivery writes for `agent` into `harness`'s Agents at `scope`.
 ///
 /// `agent` carries its entrypoint. `false` when `harness` takes no Agents.
 #[must_use]
 pub fn holds_delivered_agent(
+    agent: &Resource,
+    harness: HarnessId,
+    scope: domain::resource::Scope,
+    copy: &[(&str, &[u8])],
+) -> bool {
+    under_either_name(agent, |agent| {
+        holds_agent_named(agent, harness, scope, copy)
+    })
+}
+
+fn holds_agent_named(
     agent: &Resource,
     harness: HarnessId,
     scope: domain::resource::Scope,
@@ -256,6 +337,19 @@ fn basename(path: &str) -> Result<String> {
 }
 
 pub(crate) fn render_shared_skill(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+    harnesses: &[HarnessId],
+    shared_path: &str,
+) -> Result<TargetArtifact> {
+    let resource = crate::delivered_name::as_delivered(resource, target)?;
+    render_shared_source_skill(&resource, bundle, target, harnesses, shared_path)
+}
+
+/// [`render_shared_skill`] into a folder the Skill was adopted from: the folder keeps its own
+/// name, so the `name` in its frontmatter is never changed to the delivered name.
+pub(crate) fn render_shared_source_skill(
     resource: &Resource,
     bundle: &CanonicalBundle,
     target: &HarnessTarget,
@@ -603,6 +697,8 @@ pub fn render(
             kind: format!("{:?}", resource.kind),
         });
     }
+    let delivered = crate::delivered_name::as_delivered(resource, target)?;
+    let resource = &*delivered;
     if resource.kind == ResourceKind::Skill {
         return render_skill(resource, bundle, target);
     }

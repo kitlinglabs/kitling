@@ -63,7 +63,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         .ok()
         .flatten()
         .and_then(|bytes| parse(&bytes));
-    let (projects, unreadable_project) = project_enablement(plugins, projects, |bytes| {
+    let projects = project_enablement(plugins, projects, |bytes| {
         parse(bytes).map(|config| enabled(&config))
     });
     Some(PluginRecords {
@@ -76,7 +76,6 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
             .map_or_default(|config| bundled_marketplaces(plugins, config)),
         user: user_config.as_ref().map_or_default(enabled),
         projects,
-        unreadable_project,
         managed_off: std::collections::BTreeSet::new(),
         skill_rules: Some(SkillRules {
             rules: user_config.as_ref().map_or_default(skill_rules),

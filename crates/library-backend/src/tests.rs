@@ -59,12 +59,14 @@ mod file_approvals;
 #[cfg(unix)]
 mod file_declines;
 mod folder_name_clash;
+mod harness_links;
 mod installation;
 mod library_file;
 mod mutations;
 mod name_clashes;
 mod new_members;
 mod numbered_copies;
+mod old_folders;
 #[cfg(unix)]
 mod own_delivery;
 mod plugin_adoption;
@@ -409,7 +411,7 @@ fn setup_cursor_preview_fixture(
     let artifact_root = target
         .install_root(ResourceKind::Skill)
         .join("skills")
-        .join(&resource.slug);
+        .join(format!("kitling-{}", resource.slug));
     fs::create_dir_all(&artifact_root)?;
     fs::write(artifact_root.join("SKILL.md"), "# Observed Cursor skill\n")?;
     snapshot.resources[0].add_source(domain::resource::NativeSourceRef {

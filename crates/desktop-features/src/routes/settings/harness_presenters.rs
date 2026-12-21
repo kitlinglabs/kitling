@@ -196,8 +196,6 @@ pub(crate) const BRING_IN_PLUGINS: &str = "Bring in plugins from Claude Code and
 pub(crate) const BRING_IN_PLUGINS_DETAIL: &str =
     "Their skills, agents and commands join your Library. Hooks and MCP servers stay with them.";
 
-pub(crate) const ADVANCED: &str = "Advanced";
-
 pub(crate) const LOCAL_MARKETPLACE_NOTE: &str =
     "Only plugins from git repositories sync to your Library.";
 pub(crate) const WAITING_FOR_CHECKS_NOTE: &str =

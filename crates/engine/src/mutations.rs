@@ -434,6 +434,15 @@ pub enum LibraryMutation {
         resource_id: ResourceId,
         target_id: String,
     },
+    /// Removes the link a person put where `target_id` takes the Resource, and nothing else:
+    /// refused unless that path is still a link to `points_to` (as spelled in the detail's
+    /// line). Remove link for a broken link; Replace link with Kitling's copy for a link to a
+    /// folder outside harness folders, which the next delivery then fills.
+    RemoveLink {
+        resource_id: ResourceId,
+        target_id: String,
+        points_to: String,
+    },
     /// Replace: writes this Instruction over the global instruction file at `target_id` that
     /// holds content Kitling did not write for it. Refused unless that content is kept in the
     /// Library (a revision of the Resource adopted from it, or another Resource's delivered

@@ -54,6 +54,7 @@ pub(crate) fn compact_read_model(
         library_id: library.clone(),
         generation,
         resource_count: indexed_model.resource_count,
+        own_item_count: indexed_model.own_item_count,
         attention_count: indexed_model.attention_count,
         attention_names: indexed_model.attention_names,
         attention_resource_count: indexed_model.attention_resource_count,

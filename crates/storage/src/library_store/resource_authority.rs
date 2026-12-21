@@ -44,7 +44,10 @@ impl LibraryStore {
             .optional()
             .context("read durable resource detail")?
             .flatten();
-        Self::decode_resource_payload(resource_id, payload.as_deref())
+        let Some(resource) = Self::decode_resource_payload(resource_id, payload.as_deref())? else {
+            return Ok(None);
+        };
+        Ok(Some(resource.with_plugin(self.member_plugin(resource_id)?)))
     }
 
     pub(super) fn decode_resource_payload(
@@ -104,6 +107,7 @@ impl LibraryStore {
             "query authoritative resource metadata",
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
         )?;
+        let mut plugins = self.member_plugins()?;
         rows.into_iter()
             .map(|(resource_id, payload)| {
                 Self::decode_required_resource_payload(
@@ -111,6 +115,7 @@ impl LibraryStore {
                     payload.as_deref(),
                     "authoritative resource",
                 )
+                .map(|resource| resource.with_plugin(plugins.remove(&resource_id)))
             })
             .collect()
     }

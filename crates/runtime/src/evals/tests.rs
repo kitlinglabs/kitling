@@ -482,7 +482,11 @@ fn a_run_goes_side_by_side_records_every_trial_and_counts_once() -> TestResult {
         fake_claude(fixture.folder.path(), &body)?,
         HarnessSetup {
             harness: HarnessId::Codex,
-            ..fake_claude(&codex_folder, &body)?
+            // Codex knows the skill by its delivered name.
+            ..fake_claude(
+                &codex_folder,
+                &body.replace("kitling:haiku-writer", "kitling-haiku-writer"),
+            )?
         },
     ];
     let environment =

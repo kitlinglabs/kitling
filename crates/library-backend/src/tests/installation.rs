@@ -108,7 +108,7 @@ fn an_empty_skill_is_delivered_with_its_title_once() -> Result<(), Box<dyn Error
 
     assert_eq!(
         delivered,
-        "---\nname: empty-notes\ndescription: \"\"\ndisable-model-invocation: true\n---\n\n# Empty notes\n"
+        "---\nname: kitling-empty-notes\ndescription: \"\"\ndisable-model-invocation: true\n---\n\n# Empty notes\n"
     );
     Ok(())
 }
@@ -120,7 +120,7 @@ fn a_skill_that_opens_with_its_title_is_delivered_without_a_second() -> Result<(
 
     assert_eq!(
         delivered,
-        "---\nname: release-notes\ndescription: \"\"\ndisable-model-invocation: true\n---\n\n# Release notes\n\nList changes.\n"
+        "---\nname: kitling-release-notes\ndescription: \"\"\ndisable-model-invocation: true\n---\n\n# Release notes\n\nList changes.\n"
     );
     assert_eq!(delivered.matches("# Release notes").count(), 1);
     Ok(())

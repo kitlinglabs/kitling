@@ -304,6 +304,11 @@ pub struct ResourceFields {
 #[serde(transparent)]
 pub struct Resource {
     fields: ResourceFields,
+    /// The marketplace plugin this Resource follows as one of its members (`cloudflare`), which
+    /// names it where Kitling delivers it at user scope (`cloudflare-wrangler`). Never stored
+    /// with the Resource: the Library store reads it from the upstream membership on load.
+    #[serde(skip)]
+    plugin: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for Resource {

@@ -7,7 +7,7 @@ const REMOVAL_NOT_PROVEN: &str =
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(), Box<dyn Error>> {
+fn delete_resource_removes_clean_install_and_adopted_source() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
     let native_skill = home.path().join(".cursor/skills/delete-me");
@@ -58,6 +58,8 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
         }
     ));
     assert!(native_skill.exists());
+    let kitlings_copy = home.path().join(".cursor/skills/kitling-delete-me");
+    assert!(kitlings_copy.exists());
 
     let current = load_test_snapshot(library.path())?;
     let plan_result = coordinator.execute(LibraryCommand::PrepareResourceDeletion {
@@ -70,8 +72,8 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     };
     assert_eq!(
         plan.artifacts.len(),
-        1,
-        "receipt/source path must be deduplicated: {:?}",
+        2,
+        "the adopted folder and Kitling's copy: {:?}",
         plan.artifacts
     );
     assert!(
@@ -79,10 +81,9 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
         "deletion plan blocked: {:?}",
         plan.artifacts
     );
-    assert_eq!(
-        plan.artifacts[0].state,
-        engine::insights::deletion::DeletionArtifactState::Clean
-    );
+    assert!(plan.artifacts.iter().all(|artifact| {
+        artifact.state == engine::insights::deletion::DeletionArtifactState::Clean
+    }));
     assert_eq!(current.resources.len(), 1);
 
     let deleted = coordinator.mutate(LibraryMutation::DeleteResource {
@@ -92,13 +93,14 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
         deleted,
         CommandResult::Mutation {
             outcome: MutationOutcome::ResourceDeleted {
-                native_artifact_count: 1,
+                native_artifact_count: 2,
                 ..
             },
             ..
         }
     ));
     assert!(!native_skill.exists());
+    assert!(!kitlings_copy.exists());
     assert!(!library.path().join("resources").join(&resource.id).exists());
     let final_snapshot = load_test_snapshot(library.path())?;
     assert_eq!(

@@ -17,10 +17,11 @@ use crate::routes::library::request_presenters::WANTS_MORE_TOOLS;
 use crate::routes::library::tag_presenters::TAG;
 use crate::routes::resources::publish::share_sheet::{SHARE, SharedSkill};
 use crate::routes::resources::resource_presenters::{
-    COPY_INVOCATION, OFF, SHOW_IN_FINDER, current_plugin_name, resource_invocation_command,
-    resource_row_local_path, turn_off_label,
+    COPY_INVOCATION, OFF, SHOW_IN_FINDER, current_plugin_name, resource_row_local_path,
+    turn_off_label,
 };
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
+use crate::routes::resources::run_with::{row_claude_command, row_delivered_name};
 use crate::routes::resources::selection::SelectedResource;
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
@@ -47,8 +48,18 @@ use gpui_component::{
 };
 use std::{ops::Range, rc::Rc};
 
-#[derive(Clone, Copy)]
+/// Which names rows show muted after their titles: the names harnesses get.
+#[derive(Clone)]
+enum RowNames {
+    /// A Project's page: its own items keep their name.
+    Project,
+    /// Elsewhere, with Kitling's prefix.
+    Library { prefix: SharedString },
+}
+
+#[derive(Clone)]
 struct RowDisplay {
+    names: RowNames,
     show_usage: bool,
     /// Only where kinds mix (a Project's All tab): a single-kind page is its kind.
     show_kind: bool,
@@ -155,6 +166,13 @@ impl ResourceCollectionView {
         let route = self.library_route.read(cx);
         let model = route.model();
         RowDisplay {
+            names: if model.workspace_selection.project_id().is_some() {
+                RowNames::Project
+            } else {
+                RowNames::Library {
+                    prefix: current_plugin_name(cx).into(),
+                }
+            },
             show_usage: resource_sort_shows_usage(model.resource_sort),
             // A Project of one kind has nothing to tell apart.
             show_kind: rows_show_kind_icon(model.kind_filter)
@@ -195,7 +213,7 @@ impl ResourceCollectionView {
                                     visible_count,
                                     row,
                                     focus_ring,
-                                    display,
+                                    &display,
                                     cx,
                                 ))
                             })
@@ -254,7 +272,7 @@ impl ResourceCollectionView {
                                                         (row_index, column_index),
                                                         row,
                                                         focus_ring,
-                                                        display,
+                                                        &display,
                                                         cx,
                                                     )
                                                 },
@@ -294,7 +312,7 @@ impl ResourceCollectionView {
         (row_index, column_index): (usize, usize),
         projected: ProjectedRow<'_>,
         focus_ring: bool,
-        display: RowDisplay,
+        display: &RowDisplay,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let ProjectedRow(row, labels) = projected;
@@ -376,7 +394,7 @@ impl ResourceCollectionView {
                         )
                     })
                     .child(
-                        Self::render_row_name(row.kind, labels, dim_off, wants_more_tools, cx)
+                        Self::render_row_name(row, labels, display, dim_off, wants_more_tools, cx)
                             .flex_1()
                             .pr_6(),
                     ),
@@ -516,7 +534,7 @@ impl ResourceCollectionView {
     fn row_parts(
         &self,
         projected: ProjectedRow<'_>,
-        display: RowDisplay,
+        display: &RowDisplay,
         cx: &App,
     ) -> (SharedString, gpui::AnyElement) {
         let ProjectedRow(row, labels) = projected;
@@ -531,20 +549,26 @@ impl ResourceCollectionView {
     }
 
     fn render_row_name(
-        kind: ResourceKind,
+        row: &ResourceListEntry,
         labels: &ResourceRowLabels,
+        display: &RowDisplay,
         dim_off: bool,
         wants_more_tools: bool,
         cx: &App,
     ) -> gpui::Div {
         let id = labels.accessibility_id.clone();
-        // A command is shown as it is typed: monospace, after its `/`.
-        let command = kind == ResourceKind::Command;
-        let name: SharedString = if command {
-            format!("/{}", labels.name).into()
-        } else {
-            labels.name.clone()
-        };
+        // The name a person types in a harness, muted after the title, where it differs.
+        let delivered = row_delivered_name(
+            row.kind,
+            row.slug.as_str(),
+            row.plugin.as_deref(),
+            match &display.names {
+                RowNames::Project => None,
+                RowNames::Library { prefix } => Some(prefix.as_ref()),
+            },
+            &row.loaded_paths,
+        )
+        .filter(|delivered| delivered.as_str() != labels.name.as_ref());
         h_flex()
             .min_w_0()
             .items_center()
@@ -554,9 +578,6 @@ impl ResourceCollectionView {
                     .debug_selector(move || format!("resource-row-name-{id}"))
                     .min_w_0()
                     .text_sm()
-                    .when(command, |this| {
-                        this.font_family(cx.theme().mono_font_family.clone())
-                    })
                     .map(|this| {
                         if dim_off {
                             this.font_medium().text_color(cx.theme().muted_foreground)
@@ -565,8 +586,21 @@ impl ResourceCollectionView {
                         }
                     })
                     .truncate()
-                    .child(name),
+                    .child(labels.name.clone()),
             )
+            .when_some(delivered, |this, delivered| {
+                let id = labels.accessibility_id.clone();
+                this.child(
+                    div()
+                        .debug_selector(move || format!("resource-row-delivered-name-{id}"))
+                        .min_w_0()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child(delivered),
+                )
+            })
             .when(dim_off, |this| {
                 this.child(Self::render_off_pill(resource_item_id(
                     "resource-row-off",
@@ -581,11 +615,11 @@ impl ResourceCollectionView {
     fn render_resource_row_copy(
         ProjectedRow(row, labels): ProjectedRow<'_>,
         wants_more_tools: bool,
-        display: RowDisplay,
+        display: &RowDisplay,
         cx: &App,
     ) -> gpui::AnyElement {
         let dim_off = labels.off;
-        let name = Self::render_row_name(row.kind, labels, dim_off, wants_more_tools, cx);
+        let name = Self::render_row_name(row, labels, display, dim_off, wants_more_tools, cx);
         // One muted line (about 100 characters), so the eye scans names; the tooltip previews
         // more of the description. A row without one draws none, so its name centres on the row.
         let description_text = labels.description.clone();
@@ -756,7 +790,7 @@ impl ResourceCollectionView {
         count: usize,
         projected: ProjectedRow<'_>,
         focus_ring: bool,
-        display: RowDisplay,
+        display: &RowDisplay,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let ProjectedRow(row, labels) = projected;
@@ -869,9 +903,15 @@ impl ResourceCollectionView {
             .library_route
             .read(cx)
             .resource_mutation_pending(&row.id);
-        let has_invocation =
-            resource_invocation_command(&current_plugin_name(cx), row.kind, row.slug.as_str())
-                .is_some();
+        let invocation = row_claude_command(
+            row.kind,
+            row.slug.as_str(),
+            row.plugin.as_deref(),
+            row.plugin_harnesses
+                .iter()
+                .any(|harness| runtime::harness_catalog::namespaces_by_plugin(*harness)),
+            &current_plugin_name(cx),
+        );
         let data_root = self.library.read(cx).data_root();
         let has_local_path =
             resource_row_local_path(row.id.as_str(), row.origin_summary.as_deref(), data_root)
@@ -896,11 +936,10 @@ impl ResourceCollectionView {
                     resource_id: resource_id.clone(),
                 },
             )));
-            let menu = if has_invocation {
+            let menu = if let Some(command) = &invocation {
                 menu.item(PopupMenuItem::new(COPY_INVOCATION).on_click(emit_row(
                     ResourceRowAction::CopyInvocation {
-                        kind,
-                        slug: slug.clone(),
+                        command: command.clone(),
                     },
                 )))
             } else {

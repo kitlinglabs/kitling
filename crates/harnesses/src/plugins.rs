@@ -27,8 +27,9 @@
 //! A project's settings may come from a cloned repository, so only trusted Projects' settings
 //! are read (the caller passes those), a project enablement counts only for a plugin the user's
 //! own records install for that Project (or for every Project), and a project Target matches
-//! only a skill with the same bytes. A trusted Project's `false`, or settings Kitling cannot
-//! read, keep the user Target from counting as provided.
+//! only a skill with the same bytes. Only the user's own settings decide the user Target: a
+//! trusted Project's `false`, or settings Kitling cannot read, affect only that Project's Target,
+//! since a user copy would load in every other repo too.
 //!
 //! [`read_plugins`] reads records at an observation; the inventory it found is kept by the
 //! caller (`storage`'s plugin cache, next to the source inventory), whose snapshot reads
@@ -386,7 +387,6 @@ struct PluginRecords {
     bundled_marketplaces: BTreeSet<String>,
     user: Enablement,
     projects: BTreeMap<PathBuf, Enablement>,
-    unreadable_project: bool,
     managed_off: BTreeSet<PluginId>,
     /// The user's rules turning single skills on and off, for a harness that can turn one skill
     /// of a plugin off (Codex, Gemini CLI); `None` for one that cannot.
@@ -810,15 +810,11 @@ impl HarnessPlugins {
                     format!("{}@{}", install.id.name, install.id.marketplace),
                 ));
             }
-            // A trusted Project that turns the plugin off, or whose settings Kitling cannot
-            // read, may not load it, so the user Target does not count as provided.
-            let user = install.scope == InstallScope::User
-                && records.user.get(&install.id) == Some(&true)
-                && !records.unreadable_project
-                && records
-                    .projects
-                    .values()
-                    .all(|enabled| enabled.get(&install.id) != Some(&false));
+            // Only the user's own settings decide the user Target: a Kitling copy there would load
+            // in every repo, so a Project that turns the plugin off (or whose settings Kitling
+            // cannot read) adds none; Project Targets follow each Project's own settings.
+            let user =
+                install.scope == InstallScope::User && records.user.get(&install.id) == Some(&true);
             let enabled_projects = records
                 .projects
                 .iter()
@@ -939,7 +935,8 @@ impl HarnessPlugins {
             let Some(folder) = self.plugin_folder(install, install_path) else {
                 return Vec::new();
             };
-            let members = plugin_members(&folder, &self.spec.kinds, previous, next);
+            let mut members = plugin_members(&folder, previous, next);
+            members.retain(|member| self.spec.kinds.contains(&member.kind));
             common = Some(match common {
                 None => members,
                 Some(common) => common
@@ -1008,18 +1005,25 @@ fn is_real_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
+/// Every member of the plugin `folder`, of every kind: harnesses that read the same folder
+/// (Claude Code, and Cursor and Amp through its cache) load different kinds from it, so the
+/// cache keeps them all and each harness picks its own. This pass's read (`next`) comes first,
+/// then the last observation's (`previous`), each only while the folder's entries kept their
+/// stamps.
 fn plugin_members(
     folder: &Path,
-    kinds: &[ResourceKind],
     previous: &HashMap<PathBuf, CachedPlugin>,
     next: &mut HashMap<PathBuf, CachedPlugin>,
 ) -> Vec<FolderMember> {
     let Some(tree) = tree_stamps(folder) else {
         return Vec::new();
     };
+    if let Some(cached) = next.get(folder).filter(|cached| cached.tree == tree) {
+        return cached.members.clone();
+    }
     let members = match previous.get(folder) {
         Some(cached) if cached.tree == tree => cached.members.clone(),
-        _ => read_plugin_members(folder, &tree, kinds),
+        _ => read_plugin_members(folder, &tree),
     };
     next.insert(
         folder.to_path_buf(),
@@ -1071,14 +1075,14 @@ fn checked_plugin_files(folder: &Path, tree: &Stamps) -> Option<Vec<String>> {
     nothing_left_out(&checks).then_some(files)
 }
 
-/// Reads a plugin folder's members of `kinds` and digests each, as an install of that member
+/// Reads a plugin folder's members of every kind and digests each, as an install of that member
 /// would ([`crate::folder_import::read_upstream`] over the member's files).
 ///
 /// The members come from the file list in `tree` and the plugin's manifest; only each member's
 /// own folder or file is read. Nothing is read when the folder's entries do not pass the bundle
 /// checks, and a member that changed while it was read so that something was left out counts
 /// as not provided.
-fn read_plugin_members(folder: &Path, tree: &Stamps, kinds: &[ResourceKind]) -> Vec<FolderMember> {
+fn read_plugin_members(folder: &Path, tree: &Stamps) -> Vec<FolderMember> {
     let Some(paths) = checked_plugin_files(folder, tree) else {
         return Vec::new();
     };
@@ -1109,7 +1113,6 @@ fn read_plugin_members(folder: &Path, tree: &Stamps, kinds: &[ResourceKind]) -> 
     contents
         .members
         .into_iter()
-        .filter(|(_, kind)| kinds.contains(kind))
         .filter_map(|(path, kind)| {
             let name = path
                 .as_ref()
@@ -1245,15 +1248,13 @@ fn read_project_record(project: &Path, path: &Path) -> Result<Option<Vec<u8>>, (
 
 /// The enablement each trusted Project's settings decide, highest precedence last in the spec:
 /// the last file that names a plugin decides it. A Project with a settings file that cannot be
-/// read is left out and reported, so a `false` Kitling could not read never turns into a
-/// provided Target.
+/// read is left out, so a plugin Kitling could not confirm there never provides its Target.
 fn project_enablement(
     plugins: &HarnessPlugins,
     projects: &[Project],
     parse: impl Fn(&[u8]) -> Option<Enablement>,
-) -> (BTreeMap<PathBuf, Enablement>, bool) {
-    let mut unreadable = false;
-    let enablement = projects
+) -> BTreeMap<PathBuf, Enablement> {
+    projects
         .iter()
         .filter_map(|project| {
             let root = Path::new(&project.path);
@@ -1264,16 +1265,11 @@ fn project_enablement(
                     Ok(Some(bytes)) => parse(&bytes),
                     Err(()) => None,
                 };
-                let Some(parsed) = parsed else {
-                    unreadable = true;
-                    return None;
-                };
-                enabled.extend(parsed);
+                enabled.extend(parsed?);
             }
             Some((PathBuf::from(&project.path), enabled))
         })
-        .collect();
-    (enablement, unreadable)
+        .collect()
 }
 
 /// The managed settings files: the settings file then each drop-in in name order. `Err` when

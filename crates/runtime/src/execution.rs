@@ -291,6 +291,7 @@ pub(crate) fn execute_scheduled_library_work(
                 coordinator,
                 request,
                 scheduler,
+                runtime,
             )
         }
     }

@@ -145,9 +145,7 @@ impl HarnessSpec {
         environment: &HarnessEnvironment,
     ) -> Option<super::UserPluginSpec> {
         let plugin = self.user.plugin.as_ref()?;
-        let Some(name) = environment.plugin_name() else {
-            return Some(plugin.clone());
-        };
+        let name = environment.plugin_name();
         let path = Path::new(&plugin.path)
             .parent()
             .map_or_else(|| PathBuf::from(&name), |parent| parent.join(&name));
@@ -337,6 +335,7 @@ impl HarnessSpec {
                     agent,
                     command,
                     instruction,
+                    name_prefix: Some(environment.plugin_name()),
                 },
                 identity: target.identity.clone(),
                 label_suffix: target.label_suffix.clone(),
@@ -498,6 +497,7 @@ impl HarnessSpec {
                         .map(|instruction| &instruction.paths),
                 ),
             ),
+            name_prefix: None,
         }
     }
 
@@ -510,8 +510,9 @@ impl HarnessSpec {
             .collect()
     }
 
+    /// Where a Skill `slug` is delivered, relative to the Target's install root.
     #[must_use]
-    pub(crate) fn skill_path(&self, scope: Scope, slug: &str) -> String {
+    pub fn skill_path(&self, scope: Scope, slug: &str) -> String {
         self.skill.as_ref().map_or_else(String::new, |skill| {
             expand_slug(scope_path(&skill.paths, scope), slug)
         })

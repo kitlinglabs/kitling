@@ -3,7 +3,8 @@
 //!
 //! Cursor reads Claude Code's `~/.claude/plugins/installed_plugins.json` and `enabledPlugins` in
 //! `~/.claude/settings.json`, and a Project's `.claude` settings: a user-scope plugin Claude Code
-//! has on is loaded, and a Project's `false` turns it off there. Claude Code's managed settings
+//! has on is loaded, and a Project's `false` turns it off in that Project only (the user Target
+//! stays provided). Claude Code's managed settings
 //! are not read. Each install is Claude Code's ([`RecordedInstall::owner`]), so uninstalling it
 //! with Claude Code's command stops Cursor loading it too.
 //!

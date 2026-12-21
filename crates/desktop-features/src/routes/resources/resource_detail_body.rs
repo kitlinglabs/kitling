@@ -43,7 +43,7 @@ pub(super) struct DetailSummary {
     /// The skill's update waits on its eval check: what the check does or found, shown instead
     /// of the follow banner.
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
-    pub(super) invocation: Option<SharedString>,
+    pub(super) run_with: Option<std::sync::Arc<crate::routes::resources::run_with::RunWith>>,
     pub(super) versions: Option<String>,
     /// With two or more versions, the Versions fact is a picker instead.
     pub(super) version_picker: Option<VersionPickerFact>,
@@ -83,7 +83,7 @@ impl DetailSummary {
                     kind: self.kind,
                     show_type: self.show_type,
                     harnesses: self.harnesses,
-                    invocation: self.invocation,
+                    run_with: self.run_with,
                     versions: self.versions,
                     version_picker: self.version_picker,
                     tags: self.tags,

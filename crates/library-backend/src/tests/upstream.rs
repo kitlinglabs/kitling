@@ -32,9 +32,17 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn fixture() -> Result<Fixture, Box<dyn Error>> {
+    fixture_with(&[".cursor"])
+}
+
+/// [`fixture`] with each of `roots` (harness folders under HOME) present, so those harnesses are
+/// installed.
+pub(super) fn fixture_with(roots: &[&str]) -> Result<Fixture, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
-    fs::create_dir_all(home.path().join(".cursor"))?;
+    for root in roots {
+        fs::create_dir_all(home.path().join(root))?;
+    }
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let environment = installed_home_environment(home.path());
@@ -674,17 +682,24 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
         unchanged.bundle_digest, installed.bundle_digest,
         "observing and adopting a harness copy never auto-adopts an upstream change"
     );
-    assert_eq!(
-        unchanged.sources,
-        [] as [domain::resource::NativeSourceRef; 0]
-    );
     assert_eq!(status(&fixture, &source_id)?.source.pin, first.pin());
-    let copy = load_test_snapshot(fixture.library.path())?
-        .resources
-        .into_iter()
-        .find(|resource| !resource.sources.is_empty())
-        .ok_or("the native copy is its own Resource")?;
-    assert_ne!(copy.id, member.as_str());
+    // The copy joins the member as the person's own copy, its baseline the Library version.
+    let [copy] = unchanged.sources.as_slice() else {
+        return Err("the native copy joined the member".into());
+    };
+    assert!(domain::bundle_digest::bundle_digest_matches(
+        &copy.adopted_digest,
+        &installed.files
+    ));
+    assert_eq!(
+        load_test_snapshot(fixture.library.path())?
+            .resources
+            .iter()
+            .filter(|resource| resource.slug.as_str().starts_with("release-notes"))
+            .count(),
+        1,
+        "no second Resource"
+    );
 
     let plan = plan(&fixture, &source_id, &next)?;
     assert_eq!(
@@ -720,6 +735,139 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
     assert_eq!(status.source.pin, next.pin());
     assert_eq!(status.members[0].locally_modified, Some(false));
     assert_eq!(capsules(&fixture)?, 1, "the old baseline is pruned");
+    Ok(())
+}
+
+fn paths_under(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|entry| {
+            let path = entry.path();
+            let mut found = paths_under(&path);
+            found.push(path);
+            found
+        })
+        .collect()
+}
+
+/// Delivers every Resource to every available user Target that takes it.
+fn deliver_everywhere(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
+    let mut snapshot = load_test_snapshot(fixture.library.path())?;
+    apply_harness_inventory(&mut snapshot, &fixture.environment);
+    for resource in &snapshot.resources {
+        let resource_id = storage::test_support::test_id::<ResourceId>(resource.id.clone());
+        for target in &snapshot.targets {
+            if !target.available || !target.supports_kind(resource.kind) {
+                continue;
+            }
+            let planned = fixture
+                .coordinator
+                .execute(LibraryCommand::PrepareInstallPlan {
+                    generation: fixture.coordinator.current_generation()?,
+                    resource_id: resource_id.clone(),
+                    target_id: target.id.to_string(),
+                    expected_target_root: target
+                        .install_root(resource.kind)
+                        .to_string_lossy()
+                        .into_owned(),
+                    precondition: current_precondition(&fixture.coordinator, &resource.id)?,
+                    targets: None,
+                });
+            let Ok(CommandResult::TargetInstallPlan { plan, .. }) = planned else {
+                continue;
+            };
+            if !plan.needs_automatic_delivery(resource) {
+                continue;
+            }
+            fixture.coordinator.mutate(LibraryMutation::Install {
+                plan: Box::new(plan.into_plan()),
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_differing_found_copy_joins_an_upstream_resource_as_an_own_copy_and_nothing_is_renamed()
+-> Result<(), Box<dyn Error>> {
+    const MINE: &str =
+        "---\nname: release-notes\ndescription: My release notes.\n---\n# My notes\n";
+    let fixture = fixture_with(&[".cursor", ".codex", ".agents/skills"])?;
+    let first = snapshot('a', &[("SKILL.md", NOTES, false)])?;
+    let (source_id, resource_ids) = install(&fixture, &first, &[])?;
+    let member = resource_ids[0].clone();
+    let own = fixture.home.path().join(".agents/skills/release-notes");
+    fs::create_dir_all(&own)?;
+    fs::write(own.join("SKILL.md"), MINE)?;
+
+    for _ in 0..2 {
+        let (_, result) = fixture.coordinator.observe_sources()?;
+        fixture
+            .coordinator
+            .mutate(LibraryMutation::AdoptNativeResources {
+                candidates: result
+                    .candidates
+                    .into_iter()
+                    .map(|candidate| candidate.candidate)
+                    .collect(),
+            })?;
+        deliver_everywhere(&fixture)?;
+    }
+    let slugs = load_test_snapshot(fixture.library.path())?
+        .resources
+        .into_iter()
+        .map(|resource| resource.slug.to_string())
+        .filter(|slug| slug.starts_with("release-notes"))
+        .collect::<Vec<_>>();
+    assert_eq!(slugs, ["release-notes"], "one Resource");
+    let renamed = paths_under(fixture.home.path())
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("release-notes-"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(renamed, [] as [PathBuf; 0], "no renamed copy");
+    assert_eq!(fs::read_to_string(own.join("SKILL.md"))?, MINE);
+    let joined = resource(&fixture, &member)?;
+    let copy = joined
+        .sources
+        .iter()
+        .find(|source| Path::new(&source.logical_path) == own)
+        .ok_or("the found copy joined the upstream Resource")?;
+    assert!(
+        domain::bundle_digest::bundle_digest_matches(&copy.adopted_digest, &joined.files),
+        "its baseline is the Library version, so it is the person's own copy"
+    );
+
+    // An upstream update changes the Library version and leaves the own copy alone.
+    let newer = NOTES.replace("# Notes", "# Notes, newer");
+    let next = snapshot('b', &[("SKILL.md", &newer, false)])?;
+    let plan = plan(&fixture, &source_id, &next)?;
+    let reviewed = reviewed_update(&next, &plan, &[])?;
+    committed(resolve_as(
+        &fixture,
+        &source_id,
+        &next,
+        defaults(&plan),
+        reviewed,
+        Actor::app(),
+    )?)?;
+    deliver_everywhere(&fixture)?;
+    assert_eq!(fs::read_to_string(own.join("SKILL.md"))?, MINE);
+    let updated = resource(&fixture, &member)?;
+    assert!(
+        updated
+            .files
+            .iter()
+            .any(|file| file.relative_path == "SKILL.md"),
+        "the Library holds the update"
+    );
+    assert_ne!(updated.bundle_digest, joined.bundle_digest);
+    assert_eq!(status(&fixture, &source_id)?.source.pin, next.pin());
     Ok(())
 }
 

@@ -125,8 +125,10 @@ impl SupervisorHandle {
         }
     }
 
+    /// Sets Kitling's prefix (`None`: the default, `kitling`), which also names its plugin.
+    ///
     /// Takes effect without a restart: each open Library reconciles every active Harness, moving
-    /// what was delivered into the former plugin. A name
+    /// what was delivered under the former names. A name
     /// `engine::plugin_name::valid_plugin_name` refuses is the default. The caller persists it.
     pub fn set_plugin_name(&self, cx: &mut App, name: Option<String>) {
         let changed = {

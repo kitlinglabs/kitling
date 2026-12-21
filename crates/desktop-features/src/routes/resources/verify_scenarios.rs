@@ -154,9 +154,11 @@ fn setup_toasts() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "new-harness-toast",
             Seed::ClaudeCodeFound,
         )?
-        .expect(Expectation::Present(Query::name(found_title(&[
-            domain::harness::HarnessId::ClaudeCode,
-        ]))))
+        .expect(Expectation::Present(Query::name(found_title(
+            &domain::harness::HarnessId::parse("claude-code")
+                .into_iter()
+                .collect::<Vec<_>>(),
+        ))))
         .expect(Expectation::Present(Query::button(DELIVER)))
         .expect(Expectation::Present(Query::button(NOT_NOW))),
         create_standup_summary("saved-not-delivered")?

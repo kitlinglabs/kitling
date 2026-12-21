@@ -84,6 +84,8 @@ operation_kinds! {
         pub(crate) SAVE_EVAL_SUITE = "save-eval-suite" => UPDATE_RESOURCE,
         pub(crate) REPLACE_WITH_FOLDER = "replace-with-folder" => IMPORT_FOLDER,
         pub(crate) EXCLUDE_TARGET = "exclude-target" => INCLUDE_TARGET,
+        /// Remove link and Replace link with Kitling's copy: a delivery choice for one Target.
+        pub(crate) REMOVE_LINK = "remove-link" => INCLUDE_TARGET,
         pub(crate) KEEP_RESOURCE = "keep-resource" => INCLUDE_TARGET,
         pub(crate) UNKEEP_RESOURCE = "unkeep-resource" => INCLUDE_TARGET,
         /// The evidence `mutation` Don't allow (files declined) records under [`APPROVE_FILES`]:

@@ -577,6 +577,7 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
         &mut SourceInventory::default(),
         &SourceRefreshRequest::full_scan(),
         &harnesses::inventory::supported_harnesses(),
+        &[],
     )?;
     assert_eq!(scan.candidates.len(), 1);
     let candidate = scan.candidates[0].candidate.clone();
@@ -614,6 +615,7 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
             &mut SourceInventory::default(),
             &SourceRefreshRequest::full_scan(),
             &harnesses::inventory::supported_harnesses(),
+            &[],
         )?;
         assert!(
             rescanned

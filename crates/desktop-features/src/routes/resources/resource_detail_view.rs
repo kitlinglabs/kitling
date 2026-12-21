@@ -21,14 +21,13 @@ use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, TakenFileChoice, available_harnesses,
-    current_plugin_name, delivery_exception, display_home, follow_banner,
-    has_duplicate_leading_title, installation_facts, invocation_plugin_name, off_fact,
-    override_file_lines, plugin_lines, render_resource_edit_status,
-    resource_detail_not_installed_anywhere, resource_invocation_command, resource_local_path,
-    taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines,
-    taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_file_lines,
-    taken_file_mutation,
+    delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
+    installation_facts, off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
+    resource_detail_not_installed_anywhere, resource_local_path, taken_copy_holders,
+    taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines, taken_copy_project,
+    taken_copy_reasons, taken_copy_targets, taken_file_lines, taken_file_mutation,
 };
+use crate::routes::resources::run_with::{RunWith, run_with};
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
 use body::{DetailSummary, PreviewBody, SourceBody};
@@ -146,14 +145,24 @@ pub(crate) enum ResourceDetailEvent {
     /// stop sending this Instruction there), by the line's position among the detail's taken
     /// files.
     TakenFile(usize, TakenFileChoice),
-    /// A residual `NameInUse` taken copy's Keep theirs: stop sending this Resource to that Target.
+    /// A residual `NameInUse` taken copy's Keep theirs, or an edited copy's Keep mine beside a
+    /// plugin: stop sending this Resource to that Target (the file stays).
     KeepTakenCopy(usize),
+    /// An edited copy beside a plugin: Move to Trash, after asking, by the line's position
+    /// among the detail's taken copies.
+    TrashTakenCopy(usize),
     /// A taken copy another Resource holds: Open shows that Resource, by the line's position
     /// among the detail's taken copies.
     OpenTakenCopyHolder(usize),
     /// An edited copy's Show in Finder, by the line's position among the detail's taken
     /// copies.
     ShowTakenCopy(usize),
+    /// A link line's Remove link or Replace link with Kitling's copy: removes only that link,
+    /// by the line's position among the detail's taken copies.
+    RemoveTakenCopyLink(usize),
+    /// A folder from before Kitling's Try again (it could not move) or Move to Trash (another
+    /// tool put it back): moves every such folder to the Trash.
+    MoveOldFolders,
     /// An edited copy in an untrusted Project: Review project opens that Project's page, where
     /// it is trusted, by the line's position among the detail's taken copies.
     ReviewTakenCopyProject(usize),
@@ -168,8 +177,8 @@ pub(crate) enum ResourceDetailEvent {
     TurnOff,
     /// More actions → Turn on, or the Off line's Turn on: harnesses load it again.
     TurnOn,
-    /// The Command fact's Copy button: copy the invocation string to the clipboard.
-    CopyInvocation,
+    /// A Run with line's Copy button, by the line's position: copy what it says to type.
+    CopyRunWith(usize),
     /// More actions → Show in Finder: reveal the Resource's file or bundle directory in Finder.
     ShowInFinder,
     /// More actions → Open in Editor: open the Resource's file in the default macOS editor.
@@ -226,6 +235,7 @@ pub(crate) struct ResourceDetailView {
 #[derive(Clone)]
 struct Derived {
     harnesses: Arc<[domain::harness::HarnessId]>,
+    run_with: Option<Arc<RunWith>>,
     facts: Arc<[InstallationFact]>,
     excluded_targets: Arc<[String]>,
     taken_files: Arc<[SharedString]>,
@@ -246,6 +256,7 @@ impl DetailDerivations {
         let shared = |lines: Vec<String>| lines.into_iter().map(SharedString::from).collect();
         let derived = Derived {
             harnesses: available_harnesses(detail).into(),
+            run_with: run_with(detail).map(Arc::new),
             facts: installation_facts(detail, home).into(),
             excluded_targets: excluded_target_labels(detail).into(),
             taken_files: shared(taken_file_lines(detail)),
@@ -579,12 +590,6 @@ impl ResourceDetailView {
         // Turn on.
         header.actions.turn_off = resource.kind != ResourceKind::Instruction && !detail.off;
         header.actions.source = self.source_actions(resource, cx);
-        let invocation = resource_invocation_command(
-            &invocation_plugin_name(&detail, cx),
-            resource.kind,
-            resource.slug.as_str(),
-        )
-        .map(SharedString::from);
         let now_ms = crate::features::relative_time::now_ms(cx);
         let head_origin = route.head_origin(now_ms);
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
@@ -663,7 +668,7 @@ impl ResourceDetailView {
             harnesses: derived.harnesses,
             follow_banner,
             check_banner,
-            invocation,
+            run_with: derived.run_with,
             versions: route.versions_fact(),
             version_picker: route.version_picker_fact(),
             tags: resource.tags.clone().into(),
@@ -1383,6 +1388,29 @@ impl super::ResourceRoute {
             ResourceDetailEvent::KeepTakenCopy(index) => {
                 self.keep_taken_copy(index, window, cx);
             }
+            ResourceDetailEvent::TrashTakenCopy(index) => {
+                self.request_edited_copy_trash(index, window, cx);
+            }
+            ResourceDetailEvent::RemoveTakenCopyLink(index) => {
+                if let Some(mutation) = self.selected_detail().and_then(|detail| {
+                    crate::routes::resources::resource_presenters::taken_copy_remove_link_mutation(
+                        detail, index,
+                    )
+                }) {
+                    let install = self.library.read(cx).services().install;
+                    install.update(cx, |flow, cx| {
+                        flow.submit_target_choice(mutation, window, cx);
+                    });
+                }
+            }
+            ResourceDetailEvent::MoveOldFolders => {
+                if let Some(library) = self.library.read(cx).library_id(cx) {
+                    cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
+                        .handle()
+                        .move_old_folders(&library, cx)
+                        .detach_and_log_err(cx);
+                }
+            }
             ResourceDetailEvent::ShowTakenCopy(index) => {
                 if let Some(copy) = self
                     .selected_detail()
@@ -1445,19 +1473,15 @@ impl super::ResourceRoute {
                     );
                 }
             }
-            ResourceDetailEvent::CopyInvocation => {
-                let plugin_name = current_plugin_name(cx);
-                let command = self.selected_detail().and_then(|detail| {
-                    resource_invocation_command(
-                        &plugin_name,
-                        detail.resource.kind,
-                        detail.resource.slug.as_str(),
-                    )
-                });
-                if let Some(command) = command {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(command));
+            ResourceDetailEvent::CopyRunWith(index) => {
+                let text = self
+                    .selected_detail()
+                    .and_then(|detail| run_with(detail)?.lines.into_iter().nth(index))
+                    .map(|line| line.text);
+                if let Some(text) = text {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
                     self.update_resource_inspector(cx, |inspector, cx| {
-                        inspector.show_invocation_copied(cx);
+                        inspector.show_invocation_copied(index, cx);
                     });
                 }
             }

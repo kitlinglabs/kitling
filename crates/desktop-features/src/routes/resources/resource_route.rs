@@ -29,8 +29,7 @@ use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_inspector::{ResourceInspectorEvent, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
-    PluginCopyRemoval, PluginUninstall, current_plugin_name, resource_invocation_command,
-    resource_local_path, resource_row_local_path,
+    PluginCopyRemoval, PluginUninstall, resource_local_path, resource_row_local_path,
 };
 use crate::routes::resources::resource_route_view::ResourceRouteView;
 use crate::routes::resources::selection::Selection;
@@ -660,19 +659,14 @@ impl ResourceRoute {
         match action {
             // Navigation-recording actions (Edit, VersionHistory) are handled by the shell.
             ResourceRowAction::Edit { .. } | ResourceRowAction::VersionHistory { .. } => {}
-            ResourceRowAction::CopyInvocation { kind, slug } => {
-                let plugin_name = current_plugin_name(cx);
-                if let Some(command) =
-                    resource_invocation_command(&plugin_name, *kind, slug.as_str())
-                {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.clone()));
-                    window.push_notification(
-                        gpui_component::notification::Notification::success(format!(
-                            "Copied {command}"
-                        )),
-                        cx,
-                    );
-                }
+            ResourceRowAction::CopyInvocation { command } => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.clone()));
+                window.push_notification(
+                    gpui_component::notification::Notification::success(format!(
+                        "Copied {command}"
+                    )),
+                    cx,
+                );
             }
             ResourceRowAction::SetOff { target, turn_on } => {
                 self.turn_off_resources(

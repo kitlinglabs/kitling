@@ -94,6 +94,7 @@ pub fn prepare_app(
     host.install(cx);
     desktop_app::preference_writer::install(preferences, cx);
     desktop_app::supervisor::ApplicationSupervisor::install_sandboxed(cx, home);
+    crate::routes::settings::prefix_settings::start_sandbox_prefix(cx);
     // The real catalog over a transport that is always offline: Discover reaches its offline
     // state instead of waiting for a service that is not there.
     desktop_app::catalog::CatalogService::install_offline(cx);
@@ -209,6 +210,8 @@ pub(crate) fn seed_resource_page_with(
                     off: false,
                     origin_summary: None,
                     edited_in: None,
+                    plugin: None,
+                    loaded_paths: Vec::new(),
                 };
                 edit(&mut entry);
                 Ok(entry)
@@ -254,6 +257,8 @@ pub fn app_root(
     cx: &mut App,
 ) -> (Entity<Root>, Entity<KitlingDesktop>, Result<(), SeedError>) {
     desktop_app::verify_faults::VerifyFaults::install(cx, &plan.faults);
+    // One frame's prefix change never reaches the next.
+    crate::routes::settings::prefix_settings::start_sandbox_prefix(cx);
     // Each frame installs its own catalog, so one frame's picks never reach the next.
     let catalog = if plan.picks {
         desktop_app::catalog::CatalogService::install_offline_with_picks(cx)

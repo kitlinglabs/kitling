@@ -227,20 +227,27 @@ fn identical_commands_adopted_from_other_harnesses_are_taken_over_without_asking
     );
     assert_eq!(
         listing(&fixture, ".cursor/commands")?,
-        ["refs.md", "search.md"]
+        ["release-tools-refs.md", "release-tools-search.md"]
     );
     assert_eq!(
         listing(&fixture, ".config/opencode/commands")?,
-        ["refs.md", "search.md"]
+        ["release-tools-refs.md", "release-tools-search.md"]
     );
     assert_eq!(
-        home_text(&fixture, ".config/opencode/commands/refs.md")?,
+        home_text(&fixture, ".config/opencode/commands/release-tools-refs.md")?,
         opencode_refs
+            .replace("name: refs\n", "name: release-tools-refs\n")
+            .replace("---\nFind refs", "---\n\nFind refs"),
+        "delivered under the plugin's name"
     );
     Ok(())
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Replace, then its delivery everywhere"
+)]
 fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
 -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -303,14 +310,21 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
 
     deliver(&fixture, &search)?;
     for folder in [".cursor/commands", ".config/opencode/commands"] {
-        assert_eq!(listing(&fixture, folder)?, ["search.md"], "{folder}");
-        let text = home_text(&fixture, &format!("{folder}/search.md"))?;
+        assert_eq!(
+            listing(&fixture, folder)?,
+            ["release-tools-search.md"],
+            "{folder}"
+        );
+        let text = home_text(&fixture, &format!("{folder}/release-tools-search.md"))?;
         assert!(text.contains("Search for $ARGUMENTS."), "{folder}: {text}");
         assert!(!text.contains("Grep for"), "{folder} is not stale: {text}");
     }
     assert!(
-        home_text(&fixture, ".claude/skills/kitling/skills/search/SKILL.md")?
-            .contains("Search for $ARGUMENTS."),
+        home_text(
+            &fixture,
+            ".claude/skills/kitling/skills/release-tools-search/SKILL.md"
+        )?
+        .contains("Search for $ARGUMENTS."),
         "Claude Code gets it in Kitling's plugin"
     );
     assert!(
@@ -340,8 +354,14 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
     assert_eq!(restored.format, RepresentationFormat::ClaudeCommandMarkdown);
     deliver(&fixture, &search)?;
     for folder in [".cursor/commands", ".config/opencode/commands"] {
-        assert_eq!(listing(&fixture, folder)?, ["search.md"], "{folder}");
-        assert!(home_text(&fixture, &format!("{folder}/search.md"))?.contains("Grep for"));
+        assert_eq!(
+            listing(&fixture, folder)?,
+            ["release-tools-search.md"],
+            "{folder}"
+        );
+        assert!(
+            home_text(&fixture, &format!("{folder}/release-tools-search.md"))?.contains("Grep for")
+        );
     }
     Ok(())
 }
@@ -503,8 +523,14 @@ fn going_back_to_a_version_in_another_format_is_refused() -> Result<(), Box<dyn 
     assert_eq!(after.format, RepresentationFormat::ClaudeAgentMarkdown);
     assert_eq!(after.entrypoint_path, "reviewer.md");
     deliver(&fixture, &agent)?;
-    assert_eq!(listing(&fixture, ".codex/agents")?, ["reviewer.toml"]);
-    assert!(home_text(&fixture, ".codex/agents/reviewer.toml")?.contains("Review theirs."));
+    assert_eq!(
+        listing(&fixture, ".codex/agents")?,
+        ["release-tools-reviewer.toml"]
+    );
+    assert!(
+        home_text(&fixture, ".codex/agents/release-tools-reviewer.toml")?
+            .contains("Review theirs.")
+    );
 
     let [replaced] = replaced.as_ref() else {
         return Err(format!("one replaced: {replaced:?}").into());

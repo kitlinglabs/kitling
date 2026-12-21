@@ -384,8 +384,8 @@ pub fn save_whats_new_seen(version: &str) -> Result<(), PreferenceError> {
     })
 }
 
-/// The name the user chose for Kitling's plugin in Claude Code (Settings, "Plugin name"), or
-/// `None` for the default `kitling`.
+/// Kitling's prefix as the user chose it (Settings → Harnesses, "Prefix"), which is also its
+/// plugin's name in Claude Code, or `None` for the default `kitling`.
 ///
 /// A missing, unreadable, or invalid file reads as `None`, so a damaged preference falls back to
 /// the default folder rather than to a folder nobody chose.

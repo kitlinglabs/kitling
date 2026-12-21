@@ -312,7 +312,7 @@ impl<'a> ResourcePageQuery<'a> {
             );
         }
         let resource_ids_json = resource_id_list(&entries)?;
-        let mut availability = resource_harness_availability(
+        let (mut availability, mut loaded) = resource_harness_availability(
             &store.connection,
             entries.len(),
             &resource_ids_json,
@@ -322,6 +322,7 @@ impl<'a> ResourcePageQuery<'a> {
         let mut entries = entries;
         for entry in &mut entries {
             entry.available_harnesses = availability.remove(entry.id.as_str()).unwrap_or_default();
+            entry.loaded_paths = loaded.remove(entry.id.as_str()).unwrap_or_default();
         }
         if let Some(harness) = self.request.harness
             && self.request.harness_operator == engine::queries::ResourceFilterOperator::Is
@@ -820,7 +821,11 @@ impl<'a> ResourcePageQuery<'a> {
                     listed_head.revision_id, listed_revision.bundle_digest, {ORIGIN_PATH_SQL},
                     EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id),
                     {EDITED_IN_SQL}, listed_revision.created_at_ms,
-                    COALESCE(resource.slug, resource.id)
+                    COALESCE(resource.slug, resource.id),
+                    (SELECT sources.kind_json
+                     FROM upstream_members AS members
+                     JOIN upstream_sources AS sources ON sources.source_id = members.source_id
+                     WHERE members.resource_id = resource.id)
              FROM resources AS resource
              {selected_join}
              LEFT JOIN activity ON activity.resource_id = resource.id
@@ -1152,6 +1157,18 @@ fn resource_list_entry_from_row(
     let slug = ResourceSlug::try_new(row.get::<_, String>(22)?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(22, rusqlite::types::Type::Text, Box::new(error))
     })?;
+    let plugin = row
+        .get::<_, Option<String>>(23)?
+        .map(|kind_json| super::upstream_sources::marketplace_plugin_of(&kind_json))
+        .transpose()
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                23,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?
+        .flatten();
     Ok(ResourceListEntry {
         id,
         slug,
@@ -1186,20 +1203,29 @@ fn resource_list_entry_from_row(
         off: row.get(19)?,
         origin_summary,
         edited_in,
+        plugin,
+        loaded_paths: Vec::new(),
     })
 }
 
 type HarnessResourceStatuses = HashMap<String, (Option<SourceStatus>, Option<InstallationStatus>)>;
 
+/// Per page entry: the harnesses with a copy present.
+type PageAvailability = HashMap<String, Vec<HarnessId>>;
+/// Per page entry: where each harness loads it from at user scope.
+type PageLoadedPaths = HashMap<String, Vec<(HarnessId, String)>>;
+
+/// Each page entry's harnesses with a copy present, and where each harness loads it from at
+/// user scope (a native source or Kitling's copy), for the name the row shows.
 fn resource_harness_availability(
     connection: &Connection,
     entry_count: usize,
     resource_ids_json: &str,
     project_id: Option<&str>,
     active_harnesses: Option<&[HarnessId]>,
-) -> Result<HashMap<String, Vec<HarnessId>>, LibraryError> {
+) -> Result<(PageAvailability, PageLoadedPaths), LibraryError> {
     if entry_count == 0 || active_harnesses.is_some_and(<[HarnessId]>::is_empty) {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashMap::new()));
     }
     let active = super::authority_metadata::active_harnesses_json(active_harnesses)?;
     // The page's ids arrive as one JSON array so the statement text is fixed and cached; each
@@ -1207,7 +1233,7 @@ fn resource_harness_availability(
     // `(resource_id, target_id)` for receipts.
     let rows = super::query_vec(
         connection,
-        "SELECT source.resource_id, source.harness
+        "SELECT source.resource_id, source.harness, source.real_path, source.scope = 'user'
          FROM json_each(?1) AS page
          JOIN native_sources AS source
            ON source.resource_id = page.value
@@ -1217,7 +1243,8 @@ fn resource_harness_availability(
              OR source.scope = 'user'
              OR (source.scope = 'project' AND source.project_id = ?2))
          UNION ALL
-         SELECT installation.resource_id, installation.harness
+         SELECT installation.resource_id, installation.harness, installation.artifact_root,
+                target.scope = 'user'
          FROM json_each(?1) AS page
          JOIN installations AS installation
            ON installation.resource_id = page.value
@@ -1233,23 +1260,37 @@ fn resource_harness_availability(
             Ok((
                 row.get::<_, Option<String>>(0)?,
                 row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<bool>>(3)?,
             ))
         },
     )?;
     let mut present = HashMap::<String, BTreeSet<HarnessId>>::new();
-    for (resource_id, harness) in rows {
+    let mut loaded = HashMap::<String, Vec<(HarnessId, String)>>::new();
+    for (resource_id, harness, path, user) in rows {
         let (Some(resource_id), Some(harness)) = (resource_id, harness) else {
             continue;
         };
-        present
-            .entry(resource_id)
-            .or_default()
-            .insert(super::stored_harness(&harness)?);
+        let harness = super::stored_harness(&harness)?;
+        if let (Some(path), Some(true)) = (path, user) {
+            loaded
+                .entry(resource_id.clone())
+                .or_default()
+                .push((harness, path));
+        }
+        present.entry(resource_id).or_default().insert(harness);
     }
-    Ok(present
-        .into_iter()
-        .map(|(resource_id, harnesses)| (resource_id, harnesses.into_iter().collect()))
-        .collect())
+    for paths in loaded.values_mut() {
+        paths.sort();
+        paths.dedup();
+    }
+    Ok((
+        present
+            .into_iter()
+            .map(|(resource_id, harnesses)| (resource_id, harnesses.into_iter().collect()))
+            .collect(),
+        loaded,
+    ))
 }
 
 fn built_in_harnesses_json() -> Result<&'static str, LibraryError> {

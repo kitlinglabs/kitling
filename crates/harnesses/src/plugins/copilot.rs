@@ -71,14 +71,13 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
             unconfirmed_cache: None,
         });
     }
-    let (projects, unreadable_project) = project_enablement(plugins, projects, |bytes| {
+    let projects = project_enablement(plugins, projects, |bytes| {
         parse(bytes).map(|settings| enabled_plugins(&settings))
     });
     Some(PluginRecords {
         installs,
         user,
         projects,
-        unreadable_project,
         skill_rules: Some(SkillRules {
             rules: settings.as_ref().map_or_default(disabled_skills),
             namespaced: false,

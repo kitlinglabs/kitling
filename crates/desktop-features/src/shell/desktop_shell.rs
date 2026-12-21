@@ -181,6 +181,10 @@ pub struct KitlingDesktop {
     pub(super) whats_new_checked: bool,
     pub(super) held_discover_link: Option<domain::discover_link::DiscoverLink>,
     pub(super) numbered_copies_read: Option<engine::ids::LibraryId>,
+    /// The Library whose plugin duplicate cleanup notice showed (or was dismissed earlier).
+    pub(super) plugin_duplicate_cleanup_shown: Option<engine::ids::LibraryId>,
+    /// The Library whose cleanup record is being read, so one read runs at a time.
+    pub(super) plugin_duplicate_cleanup_reading: Option<engine::ids::LibraryId>,
     pub(super) root_changes_announced: Vec<engine::harness_catalog::TargetRootChange>,
     /// The harnesses this window's new-harness toast offers, while it shows.
     pub(super) new_harness_toast: Option<super::setup_toasts::ShownOffer>,
@@ -366,6 +370,8 @@ impl KitlingDesktop {
             whats_new_checked: false,
             held_discover_link: None,
             numbered_copies_read: None,
+            plugin_duplicate_cleanup_shown: None,
+            plugin_duplicate_cleanup_reading: None,
             root_changes_announced: Vec::new(),
             new_harness_toast: None,
         };
@@ -477,6 +483,7 @@ impl KitlingDesktop {
                 this.release_held_notices(window, cx);
                 this.release_held_discover_link(window, cx);
                 this.read_numbered_copies(window, cx);
+                this.read_plugin_duplicate_cleanup(window, cx);
                 this.announce_root_changes(window, cx);
                 this.announce_unexpected_quit(window, cx);
                 this.maybe_show_whats_new(window, cx);
@@ -544,6 +551,7 @@ impl KitlingDesktop {
                 if matches!(event, LibrarySessionEvent::StatusUpdated) {
                     this.announce_changes_to_commit(window, cx);
                     this.read_numbered_copies(window, cx);
+                    this.read_plugin_duplicate_cleanup(window, cx);
                 }
             }),
             cx.subscribe_in(

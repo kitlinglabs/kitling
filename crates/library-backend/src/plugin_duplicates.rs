@@ -1,10 +1,10 @@
 //! Removing Kitling's own copy where another harness's plugin already gives the same Skill.
 //!
 //! Cursor loads Claude Code's plugins, so Kitling's own copy there made Cursor see the Skill
-//! twice. Only another harness's plugin counts: Kitling's copy beside a harness's own plugin is
-//! never removed on its own.
+//! twice. Kitling's copy beside a harness's own plugin is removed by harness reconciliation
+//! (`runtime`'s `kitling_copies_to_remove`), which sees every provided Target.
 
-use super::SqliteLibraryBackend;
+use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::identifiers::ResourceId;
 use domain::installation::InstallationStatus;
 use domain::resource::Scope;
@@ -111,6 +111,63 @@ impl SqliteLibraryBackend {
         match self.execute_mutation(library, &mutation, &operation.ledger_step())? {
             OperationResult::Completed(_) | OperationResult::Cancelled => Ok(()),
         }
+    }
+}
+
+impl SqliteLibraryBackend {
+    /// Records that harness reconciliation removed Kitling's unedited copy `installation_id`
+    /// beside a harness's own plugin, for the one-time cleanup notice.
+    pub fn record_plugin_duplicate_removed(
+        &self,
+        installation_id: &str,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_index_store(|store| store.record_plugin_duplicate_removed(installation_id))
+    }
+
+    /// Records that harness reconciliation left Kitling's edited copy `installation_id` of
+    /// `resource_id` beside a harness's own plugin, for the one-time cleanup notice.
+    pub fn record_plugin_duplicate_kept(
+        &self,
+        installation_id: &str,
+        resource_id: &str,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_index_store(|store| {
+            store.record_plugin_duplicate_kept(installation_id, resource_id)
+        })
+    }
+
+    /// The cleanup so far, `None` once its notice was dismissed. A kept copy counts only while
+    /// its edited receipt is still there (Keep mine and Move to Trash settle it).
+    pub(super) fn plugin_duplicate_cleanup(
+        &self,
+    ) -> Result<Option<engine::read_models::PluginDuplicateCleanup>, SqliteLibraryBackendError>
+    {
+        self.with_index_store(|store| {
+            let cleanup = store.plugin_duplicate_cleanup()?;
+            if cleanup.dismissed {
+                return Ok(None);
+            }
+            let mut kept = Vec::new();
+            for (installation_id, resource_id) in &cleanup.kept {
+                let edited = store
+                    .installations_for_resource(resource_id)?
+                    .iter()
+                    .any(|receipt| {
+                        receipt.id.as_str() == installation_id
+                            && receipt.status == InstallationStatus::Modified
+                    });
+                let Ok(resource_id) = ResourceId::try_new(resource_id.as_str()) else {
+                    continue;
+                };
+                if edited && !kept.contains(&resource_id) {
+                    kept.push(resource_id);
+                }
+            }
+            Ok(Some(engine::read_models::PluginDuplicateCleanup {
+                removed: cleanup.removed.len(),
+                kept,
+            }))
+        })
     }
 }
 

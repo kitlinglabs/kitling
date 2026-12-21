@@ -32,9 +32,7 @@ use desktop_app::editors::{self, Editor};
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::preference_writer;
 use desktop_app::preferences::{LibraryLayout, ThemePreference};
-use desktop_ui::primitives::button::{
-    ButtonRole, CONTROL_HEIGHT, button as app_button, disclosure_button,
-};
+use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button as app_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
@@ -151,20 +149,6 @@ pub(crate) fn settings_page(
                 )
                 .overflow_y_scrollbar(),
         )
-}
-
-pub(crate) fn plugin_name_row(
-    description: String,
-    field: impl IntoElement,
-    layout: gpui::Axis,
-) -> SettingRow {
-    settings_row(
-        "plugin-name-row",
-        super::plugin_name_settings::PLUGIN_NAME,
-        description,
-        field,
-    )
-    .layout(layout)
 }
 
 /// A row whose description is a path in the monospace face, with an optional status line
@@ -380,8 +364,7 @@ pub(crate) struct SettingsView {
     account: Entity<AccountView>,
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
-    plugin_name: Entity<super::plugin_name_settings::PluginNameSettingsView>,
-    advanced_open: bool,
+    prefix: Entity<super::prefix_settings::PrefixView>,
     library_file: Entity<LibraryFileView>,
     agent_setup: Entity<AgentSetupView>,
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
@@ -494,7 +477,12 @@ impl SettingsView {
                 cx,
             )
         });
-        let plugin_name = cx.new(|_| super::plugin_name_settings::PluginNameSettingsView::new());
+        let prefix = cx.new(|_| {
+            super::prefix_settings::PrefixView::new(
+                super::prefix_settings::Placement::Settings,
+                Some(library.clone()),
+            )
+        });
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Settings, cx));
         let parent = cx.weak_entity();
@@ -526,7 +514,12 @@ impl SettingsView {
                     cx.notify();
                 }
             }),
-            cx.observe(&setup_route, |view, _, cx| view.refresh_facts(cx)),
+            cx.observe(&setup_route, |view, _, cx| {
+                // Setup changes the prefix too (Continue on its Harnesses step).
+                view.prefix
+                    .update(cx, super::prefix_settings::PrefixView::sync);
+                view.refresh_facts(cx);
+            }),
             cx.observe(&library_status, |_, _, cx| cx.notify()),
             cx.observe(&mutation_state, |view, _, cx| view.refresh_facts(cx)),
             cx.observe(&resource_route, |view, _, cx| view.refresh_facts(cx)),
@@ -556,8 +549,7 @@ impl SettingsView {
             account,
             harnesses,
             sources,
-            plugin_name,
-            advanced_open: false,
+            prefix,
             library_file,
             agent_setup,
             agent_eval_budget,
@@ -626,11 +618,6 @@ impl SettingsView {
 
     pub(crate) const fn sidebar(&self) -> &Entity<SettingsSidebarView> {
         &self.sidebar
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn open_advanced(&mut self) {
-        self.advanced_open = true;
     }
 
     fn mutation_busy(&self, cx: &App) -> bool {
@@ -868,21 +855,10 @@ impl SettingsView {
         ))
     }
 
-    fn render_harness_advanced(&self, cx: &Context<Self>) -> impl IntoElement {
-        use super::harness_presenters::ADVANCED;
-        let open = self.advanced_open;
-        gpui_component::collapsible::Collapsible::new()
-            .open(open)
-            .gap(px(12.))
-            .child(h_flex().child(
-                disclosure_button("settings-advanced", ADVANCED, open, cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.advanced_open = !this.advanced_open;
-                        cx.notify();
-                    },
-                )),
-            ))
-            .content(settings_panel("Claude Code plugin").child(self.plugin_name.clone()))
+    /// Kitling's prefix before each of the person's own skills, which also names Kitling's
+    /// plugin in Claude Code.
+    fn render_prefix_settings(&self) -> SettingsGroup {
+        settings_panel("Prefix").child(self.prefix.clone())
     }
 
     fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> SettingsGroup {
@@ -1520,8 +1496,8 @@ impl Render for SettingsView {
                 .gap_6()
                 .child(self.harnesses.clone())
                 .child(self.render_harness_plugins_settings(cx))
+                .child(self.render_prefix_settings())
                 .child(self.render_harness_checks_settings(cx))
-                .child(self.render_harness_advanced(cx))
                 .into_any_element(),
             SettingsPage::Agents => v_flex()
                 .gap_6()

@@ -113,7 +113,9 @@ fn a_custom_spec_is_discovered_rendered_and_installed_into_a_home()
         None,
         "2026-09-26T00:00:00.000Z",
     )?;
-    let installed = home.path().join(".acme/skills/acme-review/SKILL.md");
+    let installed = home
+        .path()
+        .join(".acme/skills/kitling-acme-review/SKILL.md");
     assert!(fs::read_to_string(&installed)?.contains("Check every change."));
     assert_eq!(
         inspect_installation(&target, &receipt)?,

@@ -356,6 +356,7 @@ impl SqliteLibraryBackend {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            linked_target_ids: Vec::new(),
             recent_saved_copies,
         };
         // Like the copy review above, only the app's detail view inspects the copies on disk and
@@ -368,6 +369,8 @@ impl SqliteLibraryBackend {
             detail.instruction_overrides =
                 super::taken_instruction::instruction_overrides(&detail, &active_harnesses);
             detail.taken_copies = self.taken_copies(&detail, &active_harnesses);
+            detail.taken_copies.extend(self.old_folder_lines(&detail));
+            detail.linked_target_ids = self.linked_target_ids(&detail, &active_harnesses);
             scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
         }
         Ok(OperationResult::Completed(detail))
@@ -803,6 +806,37 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         self.resolve_numbered_copy_review(library, remove, operation)
     }
 
+    fn read_plugin_duplicate_cleanup(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<engine::read_models::PluginDuplicateCleanup>>, Self::Error>
+    {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.plugin_duplicate_cleanup()
+            .map(OperationResult::Completed)
+    }
+
+    fn dismiss_plugin_duplicate_cleanup(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.dismiss_plugin_duplicate_cleanup())?;
+        Ok(OperationResult::Completed(()))
+    }
+
+    fn move_old_folders(
+        &mut self,
+        _library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::read_models::OldFolders>, Self::Error> {
+        Self::move_old_folders(self, operation)
+    }
+
     fn read_project_trust(
         &mut self,
         library: &LibraryId,
@@ -908,12 +942,14 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         if request.full_scan {
             self.restore_missing_library_files(&snapshot.resources);
         }
+        let put_back = self.put_back_folders();
         let result = source_reconciliation::refresh_snapshot_resources(
             &snapshot,
             &self.harness_environment,
             &mut self.source_inventory,
             request,
             &active_harnesses,
+            &put_back,
         )?;
         // Plugin records are read here, at native observation, and nowhere on the delivery
         // path: reconciliation consults the cache this refreshes. Only trusted Projects'
@@ -1942,6 +1978,7 @@ fn project_trust_resource_detail<'d>(
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            linked_target_ids: Vec::new(),
             recent_saved_copies: Vec::new(),
         });
     }

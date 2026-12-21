@@ -246,6 +246,7 @@ pub(crate) fn execute_harness_reconciliation(
             ReconcileTargetOutcome::Queued => return step(None),
         }
     }
+    record_edited_copies_beside_plugins(runtime, &detail, &request, &active_harnesses);
     // Kitling's own copies a reader's folder now serves leave once the delivery above is queued
     // or done, so the harness never goes without the Skill in between; so do copies at a Target
     // that no longer takes the Resource's kind.
@@ -437,16 +438,15 @@ fn reconcile_target(
             .iter()
             .any(|own| own.as_str() == target.id.as_str())
     {
-        if plan.held_by_other_resource {
-            tracing::debug!(
-                resource_id = %detail.resource.id,
-                target_id = %target.id,
-                "automatic Harness delivery left a beside-plugin copy alone because another Resource holds the plugin path"
-            );
-            scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
-            return ReconcileTargetOutcome::Continue;
-        }
-        return enqueue_sync_copy(detail, target, request, scheduler);
+        // The person's own folder beside Kitling's plugin serves this harness: Kitling adds no
+        // second copy and never moves theirs (only finishing Setup does, to the Trash).
+        tracing::debug!(
+            resource_id = %detail.resource.id,
+            target_id = %target.id,
+            "automatic Harness delivery left a beside-plugin copy alone"
+        );
+        scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+        return ReconcileTargetOutcome::Continue;
     }
     if let Some(path) = plan.instruction_file_taken(detail.resource.kind) {
         if plan.held_by_other_resource {
@@ -681,10 +681,14 @@ fn served_through_a_reader(
     )
 }
 
-/// Targets whose copy Kitling delivered should leave: one a reader's folder now serves, or one
-/// at a Target that no longer takes the Resource's kind (Codex's user Target stopped taking
-/// Commands), which no delivery would ever update again. Only copies with a receipt qualify,
-/// so a file the person wrote there is never touched.
+/// Targets whose copy Kitling delivered should leave: one a reader's folder now serves, one a
+/// harness's own plugin now provides or the person's own folder serves (beside Kitling's
+/// plugin, under another name, or put back from the Trash: the harness would load the item
+/// twice), or one at a Target that no longer takes the Resource's kind (Codex's user Target
+/// stopped taking Commands), which no delivery would ever update again. Only copies with a receipt qualify, so
+/// a file the person wrote there is never touched; a served or provided copy only while it is
+/// unedited, and the removal plan re-hashes it under the write lock. The plan takes only the
+/// link of a linked alias, and never a copy a live link still points at.
 fn kitling_copies_to_remove(
     detail: &ResourceDetail,
     request: &HarnessReconciliationRequest,
@@ -693,8 +697,15 @@ fn kitling_copies_to_remove(
     requested_targets(detail, request, active_harnesses)
         .filter(|target| {
             let unsupported = !target.supports_kind(detail.resource.kind);
-            let served = !unsupported && served_through_a_reader(detail, target, active_harnesses);
-            (unsupported || served)
+            let duplicated = !unsupported
+                && (detail.plugin_providing(target.id.as_str()).is_some()
+                    || served_through_a_reader(detail, target, active_harnesses)
+                    || (detail.resource.kind != domain::resource::ResourceKind::Instruction
+                        && detail
+                            .own_copy_targets
+                            .iter()
+                            .any(|own| own.as_str() == target.id.as_str())));
+            (unsupported || duplicated)
                 && detail.installation_receipts.iter().any(|receipt| {
                     receipt.target_id == target.id
                         && (unsupported
@@ -703,6 +714,36 @@ fn kitling_copies_to_remove(
         })
         .cloned()
         .collect()
+}
+
+/// Kitling's edited copies at a Target a harness's own plugin provides stay for the person to
+/// decide (Keep mine, Move to Trash); the one-time cleanup notice counts them.
+fn record_edited_copies_beside_plugins(
+    runtime: &LaneRuntime,
+    detail: &ResourceDetail,
+    request: &HarnessReconciliationRequest,
+    active_harnesses: &[HarnessId],
+) {
+    let Ok(backend) = runtime.content_backend.lock() else {
+        return;
+    };
+    for target in requested_targets(detail, request, active_harnesses) {
+        if detail.plugin_providing(target.id.as_str()).is_none()
+            || detail.excluded_target_ids.contains(&target.id.to_string())
+        {
+            continue;
+        }
+        for receipt in detail.installation_receipts.iter().filter(|receipt| {
+            receipt.target_id == target.id
+                && receipt.status == domain::installation::InstallationStatus::Modified
+        }) {
+            if let Err(error) = backend
+                .record_plugin_duplicate_kept(receipt.id.as_str(), detail.resource.id.as_str())
+            {
+                tracing::debug!(%error, "the kept copy beside a plugin was not recorded");
+            }
+        }
+    }
 }
 
 fn remove_redundant_copy(
@@ -738,13 +779,24 @@ fn remove_redundant_copy(
     else {
         return ReconcileTargetOutcome::Continue;
     };
-    if scheduler.enqueue_automatic_harness_mutation(
-        engine::mutations::LibraryMutation::RemoveAvailability {
-            plan: Box::new(removal),
-        },
-        request.clone(),
-        target.id.to_string(),
-    ) {
+    let mutation = engine::mutations::LibraryMutation::RemoveAvailability {
+        plan: Box::new(removal),
+    };
+    let queued = if detail.plugin_providing(target.id.as_str()).is_some() {
+        scheduler.enqueue_plugin_duplicate_removal(
+            mutation,
+            request.clone(),
+            target.id.to_string(),
+            receipt.id.to_string(),
+        )
+    } else {
+        scheduler.enqueue_automatic_harness_mutation(
+            mutation,
+            request.clone(),
+            target.id.to_string(),
+        )
+    };
+    if queued {
         ReconcileTargetOutcome::Queued
     } else {
         ReconcileTargetOutcome::Stop
@@ -777,13 +829,22 @@ pub(crate) fn execute_automatic_harness_mutation(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     request: AutomaticHarnessMutation,
     scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
 ) -> ExecutionOutcome {
     let AutomaticHarnessMutation {
         mutation,
         resume,
         target_id,
+        plugin_duplicate,
     } = request;
     let update = execute_library_mutation(coordinator, mutation);
+    if let (LibraryMutationUpdate::Completed { .. }, Some(installation_id)) =
+        (&update, plugin_duplicate)
+        && let Ok(backend) = runtime.content_backend.lock()
+        && let Err(error) = backend.record_plugin_duplicate_removed(&installation_id)
+    {
+        tracing::debug!(%error, "the removed copy beside a plugin was not recorded");
+    }
     scheduler.tally_reconciled_target(match update {
         LibraryMutationUpdate::Completed { .. } => ReconciledTarget::Delivered,
         LibraryMutationUpdate::Error(_) => ReconciledTarget::Failed,

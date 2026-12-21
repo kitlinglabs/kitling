@@ -116,8 +116,10 @@ impl MoveFixture {
 fn a_users_own_copy_never_moves_on_its_own() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted()?;
     fixture.refresh()?;
-    let claude = fixture.claude_target()?;
-    assert_eq!(fixture.own_copy_targets()?, std::slice::from_ref(&claude));
+    assert_eq!(
+        fixture.own_copy_targets()?,
+        fixture.claude_folder_readers()?
+    );
     fixture.install_into_plugin()?;
     fixture.refresh()?;
 
@@ -127,7 +129,10 @@ fn a_users_own_copy_never_moves_on_its_own() -> Result<(), Box<dyn Error>> {
         "the copy moved on its own"
     );
     assert!(fixture.plugin_copy().is_file());
-    assert_eq!(fixture.own_copy_targets()?, [claude]);
+    assert_eq!(
+        fixture.own_copy_targets()?,
+        fixture.claude_folder_readers()?
+    );
     let snapshot = load_test_snapshot(fixture.library.path())?;
     assert_eq!(snapshot.resources.len(), 1, "the Library keeps the skill");
     Ok(())
@@ -152,7 +157,10 @@ fn an_edited_copy_wins_over_the_plugin_copy() -> Result<(), Box<dyn Error>> {
     let edited = &skill_md("pr-review", "Review a diff", "Mine");
     fs::write(fixture.own_copy(), edited)?;
 
-    assert_eq!(fixture.own_copy_targets()?, [fixture.claude_target()?]);
+    assert_eq!(
+        fixture.own_copy_targets()?,
+        fixture.claude_folder_readers()?
+    );
     assert_eq!(fs::read_to_string(fixture.own_copy())?, *edited);
     Ok(())
 }
@@ -169,7 +177,10 @@ fn a_copy_of_an_older_revision_stays_the_users_own() -> Result<(), Box<dyn Error
         fixture.library.path(),
         domain::inputs::UpdateResourceInput::of(&resource, "# Edited in Kitling\n"),
     )?;
-    assert_eq!(fixture.own_copy_targets()?, [fixture.claude_target()?]);
+    assert_eq!(
+        fixture.own_copy_targets()?,
+        fixture.claude_folder_readers()?
+    );
     let store = storage::library_store::LibraryStore::open(fixture.library.path())?;
     let adopted = &resource.files.first().ok_or("no file")?.digest;
     assert!(store.revision_holds_file(&resource.id, adopted)?);
@@ -339,12 +350,18 @@ fn a_former_plugin_folder_beside_an_identical_active_copy_merges() -> Result<(),
 }
 
 impl MoveFixture {
-    fn claude_target(&self) -> Result<String, Box<dyn Error>> {
+    /// The user Targets whose harness reads `~/.claude/skills`: Claude Code, and Cursor.
+    fn claude_folder_readers(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
-        Ok(user_target(&snapshot.targets, HarnessId::ClaudeCode)?
-            .id
-            .to_string())
+        Ok(vec![
+            user_target(&snapshot.targets, HarnessId::ClaudeCode)?
+                .id
+                .to_string(),
+            user_target(&snapshot.targets, HarnessId::Cursor)?
+                .id
+                .to_string(),
+        ])
     }
 
     fn own_copy_targets(&self) -> Result<Vec<String>, Box<dyn Error>> {

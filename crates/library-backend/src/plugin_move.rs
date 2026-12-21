@@ -233,64 +233,79 @@ fn has_in_sync_plugin_copy(
 }
 
 impl SqliteLibraryBackend {
-    /// User Targets where the user keeps their own copy of `resource` beside Kitling's plugin
-    /// folder: their copy wins there, so the harness never loads both.
+    /// User Targets whose harness loads the person's own folder of `resource` in place of
+    /// Kitling's copy ([`SqliteLibraryBackend::is_own_folder`]): one beside Kitling's plugin, or
+    /// one under another name than Kitling delivers it (a folder from before Kitling not moved
+    /// yet, one made since, or one put back from the Trash). Their folder wins there, so the
+    /// harness never loads both.
     pub(super) fn own_copy_targets(
         &self,
         resource: &Resource,
         projects: &[domain::library::Project],
         targets: &[domain::installation::HarnessTarget],
     ) -> Vec<String> {
-        let candidates = targets
+        if resource.kind == domain::resource::ResourceKind::Instruction {
+            return Vec::new();
+        }
+        let folders = resource
+            .sources
             .iter()
-            .filter(|target| {
-                target.scope == Scope::User
-                    && harnesses::spec::spec(target.harness)
-                        .installs_into_plugin(Scope::User, resource.kind)
+            .filter(|source| {
+                source.scope == Scope::User
+                    && source.status != SourceStatus::Missing
+                    && !harnesses::spec::spec(source.harness).is_in_plugin(
+                        &self.harness_environment,
+                        Path::new(&source.logical_path),
+                    )
+                    && !self.harness_environment.is_harness_managed_source(source)
+                    // The person's own link stays where they made it.
+                    && !std::fs::symlink_metadata(&source.logical_path)
+                        .is_ok_and(|metadata| metadata.file_type().is_symlink())
             })
-            .flat_map(|target| {
-                resource
-                    .sources
-                    .iter()
-                    .filter(move |source| {
-                        source.harness == target.harness
-                            && source.scope == Scope::User
-                            && source.status != SourceStatus::Missing
-                            && !harnesses::spec::spec(target.harness).is_in_plugin(
-                                &self.harness_environment,
-                                Path::new(&source.logical_path),
-                            )
-                            && !self.harness_environment.is_harness_managed_source(source)
-                            && !std::fs::symlink_metadata(&source.logical_path)
-                                .is_ok_and(|metadata| metadata.file_type().is_symlink())
-                    })
-                    .map(move |source| (target, source))
+            .map(|source| {
+                let path = std::path::PathBuf::from(
+                    super::source_reconciliation::logical_artifact_path(&source.logical_path),
+                );
+                (source, path)
             })
+            .filter(|(source, path)| self.is_own_folder(resource, source, path, targets))
             .collect::<Vec<_>>();
-        if candidates.is_empty() {
+        if folders.is_empty() {
             return Vec::new();
         }
         let recoverable = self.recoverable_digests(resource);
-        let mut own = Vec::new();
-        for (target, source) in candidates {
-            let id = target.id.to_string();
-            if own.contains(&id) {
-                continue;
-            }
+        let mut own = Vec::<String>::new();
+        for (source, path) in folders {
             let kitlings = harnesses::kitling_plugin::is_in_kitling_folder(
                 &self.harness_environment,
                 source.harness,
-                Path::new(&source.logical_path),
+                &path,
             ) || super::deletion::tracked_source_alias(source).is_some();
             let state = self.source_copy_state(resource, source, projects, &recoverable);
-            if matches!(
+            if !(matches!(
                 state,
                 DeletionArtifactState::Modified | DeletionArtifactState::Blocked
-            ) || (state == DeletionArtifactState::Clean && !kitlings)
+            ) || (state == DeletionArtifactState::Clean && !kitlings))
             {
-                own.push(id);
+                continue;
+            }
+            // Its own harness found it there; others may read that folder too.
+            let own_harness = targets
+                .iter()
+                .filter(|target| target.harness == source.harness && target.scope == Scope::User)
+                .map(|target| target.id.to_string());
+            for id in own_harness.chain(Self::targets_reading(
+                &self.harness_environment,
+                targets,
+                resource.kind,
+                &path,
+            )) {
+                if !own.contains(&id) {
+                    own.push(id);
+                }
             }
         }
+        own.sort();
         own
     }
 }

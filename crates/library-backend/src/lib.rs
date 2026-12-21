@@ -51,12 +51,14 @@ mod edit_review;
 mod edited_copies;
 mod file_approvals;
 mod folder_install;
+mod harness_links;
 mod index;
 mod installation;
 mod last_bundle;
 pub mod library_file;
 mod mutations;
 mod numbered_copies;
+mod old_folders;
 pub(crate) mod operation_kinds;
 mod own_delivery;
 pub mod own_writes;
@@ -872,10 +874,27 @@ impl SqliteLibraryBackend {
             OperationResult::Completed(applied) => applied,
             OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
         };
-        let indexed_model = self.indexed_read_model()?;
+        let mut indexed_model = self.indexed_read_model()?;
         self.ensure_catalog_runtime_evidence();
         self.complete_operation(operation)?;
         drop(admission);
+        // A plugin's Commands can be echoed by Skills adopted before they came in; those leave
+        // now, so the Commands deliver without a name clash.
+        if matches!(
+            mutation,
+            LibraryMutation::InstallFromUpstream { .. }
+                | LibraryMutation::AddUpstreamMembers { .. }
+                | LibraryMutation::ResolveUpstream { .. }
+        ) {
+            match self.remove_delivery_echoes(library, operation) {
+                Ok(true) => indexed_model = self.indexed_read_model()?,
+                Ok(false) => {}
+                Err(error) => tracing::warn!(
+                    %error,
+                    "could not review Resources adopted from Kitling's own copies"
+                ),
+            }
+        }
         let read_model = resource_queries::compact_read_model(
             library,
             operation.generation(),

@@ -150,7 +150,7 @@ impl ResourceCreation {
 
     pub(crate) fn begin_creation(&mut self, context: CreateResourceContext) {
         self.context = Some(context);
-        self.plugin_name = crate::routes::settings::plugin_name_settings::current_name().into();
+        self.plugin_name = crate::routes::settings::prefix_settings::current_prefix().into();
     }
 
     pub(crate) fn end_creation(&mut self) {

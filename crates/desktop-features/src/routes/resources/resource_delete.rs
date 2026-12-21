@@ -12,7 +12,8 @@ use crate::routes::resources::delete_sheet_presenters::{
 };
 use crate::routes::resources::delete_sheet_view::DeleteSheetView;
 use crate::routes::resources::resource_presenters::{
-    COPY_CHANGED, COPY_NOT_REMOVED, PluginCopyPhase, PluginCopyRemoval, remove_copy_prompt_detail,
+    COPY_CHANGED, COPY_NOT_REMOVED, MOVE_TO_TRASH, PluginCopyPhase, PluginCopyRemoval,
+    edited_copy_trash_prompt, remove_copy_prompt_detail,
 };
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
 use crate::shell::sheet_dialogs::Sheet;
@@ -886,6 +887,141 @@ impl ResourceRoute {
 }
 
 impl ResourceRoute {
+    /// Move to Trash on an edited copy beside a plugin, by the line's position among the
+    /// detail's taken copies: asks first, then moves the copy at the bytes the plan recorded,
+    /// so a copy edited again meanwhile stays.
+    pub(crate) fn request_edited_copy_trash(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((target_id, harness, plugin)) = self.selected_detail().and_then(|detail| {
+            let copy = detail.taken_copies.get(index)?;
+            let engine::read_models::TakenCopyReason::EditedBesidePlugin { plugin, .. } =
+                &copy.reason
+            else {
+                return None;
+            };
+            let target = detail
+                .targets
+                .iter()
+                .find(|target| copy.target_ids.iter().any(|id| *id == target.id.as_str()))?;
+            Some((
+                target.id.to_string(),
+                runtime::harness_catalog::display_name(target.harness),
+                domain::trust::visible_text(plugin),
+            ))
+        }) else {
+            return;
+        };
+        let context = match self.deletion_context(cx) {
+            Ok(context) => context,
+            Err(reason) => {
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::error(reason),
+                    cx,
+                );
+                return;
+            }
+        };
+        let (title, detail) = edited_copy_trash_prompt(harness, &plugin);
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &[
+                PromptButton::cancel("Cancel"),
+                PromptButton::ok(MOVE_TO_TRASH),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |view, cx| {
+            if matches!(prompt.await, Ok(1)) {
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.trash_edited_copy(target_id, &context, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn trash_edited_copy(
+        &self,
+        target_id: String,
+        context: &ResourceDeletionContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fail = |window: &mut Window, cx: &mut Context<Self>, message: String| {
+            crate::shell::native_sheet::push_host_notification(
+                window,
+                Notification::error(message),
+                cx,
+            );
+        };
+        if !context.still_matches(self, cx) {
+            fail(window, cx, COPY_CHANGED.to_owned());
+            return;
+        }
+        let requested = self.request_deletion_plan(context, window, cx, {
+            let context = context.clone();
+            move |this, reply, window, cx| {
+                if !context.session_matches(this, cx) {
+                    return;
+                }
+                let Some(trash) = (match reply {
+                    Some(Ok(plan)) => this
+                        .selected_detail()
+                        .and_then(|detail| detail.plugin_copy_trash(&plan, &target_id)),
+                    Some(Err(PlanFailure::Failed(error))) => {
+                        fail(window, cx, user_operation_error("move this copy", &error));
+                        return;
+                    }
+                    None | Some(Err(PlanFailure::Changed)) => None,
+                }) else {
+                    fail(window, cx, COPY_CHANGED.to_owned());
+                    return;
+                };
+                let submitted = this.submit_deletion(
+                    LibraryMutation::RemoveAvailability {
+                        plan: Box::new(trash),
+                    },
+                    &context,
+                    window,
+                    cx,
+                    move |this, result, window, cx| match result {
+                        Ok(LibraryMutationUpdate::Completed {
+                            read_model,
+                            outcome: MutationOutcome::AvailabilityRemoved { .. },
+                            ..
+                        }) => {
+                            LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                route.accept_status(read_model);
+                            });
+                        }
+                        Ok(LibraryMutationUpdate::Error(error)) => {
+                            fail(window, cx, user_operation_error("move this copy", &error));
+                        }
+                        Err(error) => {
+                            fail(window, cx, user_operation_error("move this copy", &error));
+                        }
+                        Ok(LibraryMutationUpdate::Completed { .. }) => {
+                            fail(window, cx, COPY_NOT_REMOVED.to_owned());
+                        }
+                    },
+                );
+                if let Err(reason) = submitted {
+                    fail(window, cx, reason.to_owned());
+                }
+            }
+        });
+        if let Err(reason) = requested {
+            fail(window, cx, reason.to_owned());
+        }
+    }
+
     pub(crate) fn request_plugin_copy_removal(
         &mut self,
         index: usize,

@@ -38,6 +38,11 @@ pub struct ResourceInstallRoots {
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
+    /// Kitling's prefix at a user Target (`kitling` unless the person changed it): the Skills,
+    /// Agents and Commands Kitling writes here are named `<prefix>-<slug>` unless they go into
+    /// Kitling's own plugin, which the prefix already names. `None` at every Project Target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_prefix: Option<String>,
 }
 
 impl ResourceInstallRoots {
@@ -51,6 +56,7 @@ impl ResourceInstallRoots {
         }
     }
 
+    /// The install roots, never [`Self::name_prefix`].
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         [
             self.skill.as_deref(),
@@ -62,6 +68,7 @@ impl ResourceInstallRoots {
         .flatten()
     }
 
+    /// No install root; [`Self::name_prefix`] alone names no root.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.skill.is_none()

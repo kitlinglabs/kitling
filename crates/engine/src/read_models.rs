@@ -147,6 +147,9 @@ pub struct LibraryStatusReadModel {
     pub library_id: LibraryId,
     pub generation: Generation,
     pub resource_count: usize,
+    /// The person's own Skills, Agents and Commands: what Kitling's prefix renames. A
+    /// marketplace plugin's members keep their plugin's name.
+    pub own_item_count: usize,
     pub attention_count: usize,
     pub attention_names: Vec<String>,
     pub attention_resource_count: usize,
@@ -279,6 +282,13 @@ pub struct ResourceListEntry {
     /// the only copy.
     pub origin_summary: Option<String>,
     pub edited_in: Option<EditedIn>,
+    /// The marketplace plugin the Resource follows as a member: harnesses get it as
+    /// `<plugin>-<slug>` ([`crate::plugin_name::member_name`]).
+    pub plugin: Option<String>,
+    /// Where each harness loads the Resource from at user scope: Kitling's copy (a receipt) or
+    /// the person's own folder or file (a native source). Its name is what the harness knows the
+    /// Resource by.
+    pub loaded_paths: Vec<(HarnessId, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -356,6 +366,27 @@ impl ResourcePage {
     }
 }
 
+/// What moving the folders from before Kitling to the Trash did: where the moved folders are in
+/// the Trash now (Show reveals them), how many could not move, and how many broken links could
+/// not be removed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OldFolders {
+    /// The moved folders still in the Trash, as absolute paths.
+    pub trashed: Vec<String>,
+    pub failed: usize,
+    pub failed_links: usize,
+}
+
+/// What the cleanup of Kitling's copies beside a harness's own plugin did, until the person
+/// dismisses its notice.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PluginDuplicateCleanup {
+    /// Unedited copies removed.
+    pub removed: usize,
+    /// The Resources whose edited copy still stands beside the plugin.
+    pub kept: Vec<domain::identifiers::ResourceId>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NumberedCopy {
     pub resource_id: domain::identifiers::ResourceId,
@@ -415,6 +446,10 @@ pub struct ResourceDetail {
     /// name, unreadable frontmatter, or untrusted Project). Decided only by the app's detail
     /// read, which inspects the files on disk; empty otherwise.
     pub taken_copies: Vec<TakenCopy>,
+    /// Targets where the harness takes the Resource through a link to a copy Kitling keeps in
+    /// sync, so that harness gets Kitling's version without a copy of its own. Decided only by
+    /// the app's detail read, which inspects the files on disk; empty otherwise.
+    pub linked_target_ids: Vec<String>,
     /// Harness copies saved into Version history against the Resource's current head before
     /// syncing Kitling's version over them (one entry per harness, newest first); clears
     /// automatically when the head moves.
@@ -463,6 +498,31 @@ pub enum TakenCopyReason {
     UntrustedProject {
         project_id: String,
         project: String,
+    },
+    /// The person edited Kitling's copy, and a plugin of the harness now gives it the same item
+    /// too, so it loads twice. Keep mine stops Kitling tracking the copy (the file stays); Move
+    /// to Trash moves the edited copy to the Trash ([`crate::insights::deletion::ResourceDeletionPlan::changed_copy_trash`]).
+    EditedBesidePlugin {
+        /// The plugin's name in its marketplace: untrusted display text.
+        plugin: String,
+        installation_id: String,
+    },
+    /// Where the harness takes the Resource there is a link to a path that does not exist.
+    /// Paths are spelled from home (`~/…`).
+    BrokenLink {
+        link: String,
+        points_to: String,
+    },
+    /// Where the harness takes the Resource there is a link to a folder outside harness
+    /// folders; Kitling never writes through a link. `points_to` is spelled from home.
+    LinkOutside {
+        points_to: String,
+    },
+    /// A folder from before Kitling that Setup could not move to the Trash: it stays as it is,
+    /// and harnesses load it beside Kitling's copy. Try again moves it. `path` is spelled from
+    /// home.
+    CouldntMove {
+        path: String,
     },
 }
 
@@ -594,6 +654,25 @@ impl ResourceDetail {
         plan.receipt_removal(receipt.id.as_str())
             .filter(crate::insights::deletion::AvailabilityRemovalPlan::is_executable)
     }
+
+    /// The Trash move of Kitling's copy at `target_id` that the person edited, from a fresh
+    /// deletion `plan` (at the bytes that plan recorded): the Target is still provided by a
+    /// plugin and the copy is still Kitling's alone. `None` otherwise.
+    #[must_use]
+    pub fn plugin_copy_trash(
+        &self,
+        plan: &crate::insights::deletion::ResourceDeletionPlan,
+        target_id: &str,
+    ) -> Option<crate::insights::deletion::AvailabilityRemovalPlan> {
+        self.plugin_providing(target_id)?;
+        let receipt = self.installation_receipts.iter().find(|receipt| {
+            receipt.target_id.as_str() == target_id
+                && receipt.status == domain::installation::InstallationStatus::Modified
+                && receipt.linked_alias.is_none()
+        })?;
+        plan.changed_copy_trash(receipt.id.as_str())
+            .filter(crate::insights::deletion::AvailabilityRemovalPlan::is_executable)
+    }
 }
 
 impl ResourceDetail {
@@ -674,6 +753,8 @@ impl From<&Resource> for ResourceListEntry {
                 .map(|folder| folder.display().to_string())
                 .filter(|folder| !folder.is_empty()),
             edited_in: None,
+            plugin: resource.plugin().map(str::to_owned),
+            loaded_paths: Vec::new(),
         }
     }
 }
@@ -721,6 +802,7 @@ impl LibraryStatusReadModel {
             library_id,
             generation: Generation::default(),
             resource_count: 0,
+            own_item_count: 0,
             attention_count: 0,
             attention_names: Vec::new(),
             attention_resource_count: 0,

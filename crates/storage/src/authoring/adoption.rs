@@ -236,7 +236,7 @@ where
                     }
                     _ => snapshot.resources.iter().position(|resource| {
                         resource.kind == ResourceKind::Command
-                            && resource.slug == slug
+                            && engine::plugin_name::answers_to(resource, &slug)
                             && may_share_resource(resource, &sources, guards)
                             && self.holds_delivered_command(
                                 (data_root, batch),
@@ -329,8 +329,16 @@ where
                 .or_else(|| {
                     snapshot.resources.iter().position(|resource| {
                         resource.kind == kind
-                            && resource.slug == slug
-                            && may_share_resource(resource, &sources, guards)
+                            && engine::plugin_name::answers_to(resource, &slug)
+                            && may_share_trust(resource, &sources, guards)
+                            && (!guards.upstream_members.contains(resource.id.as_str())
+                                || !self.holds_kitlings_bytes(
+                                    (data_root, batch),
+                                    snapshot,
+                                    resource,
+                                    (&entrypoint_path, &bundle, &manifest),
+                                    &sources,
+                                ))
                     })
                 })
                 .or_else(|| {
@@ -445,7 +453,7 @@ where
                 (resource.kind == kind
                     && (bundle_manifests_match(&resource.files, &manifest)
                         || delivered_by_kitling(snapshot, resource, &manifest)
-                        || (resource.slug == slug
+                        || (engine::plugin_name::answers_to(resource, &slug)
                             && (self.holds_library_files(
                                 (data_root, batch),
                                 resource,
@@ -464,7 +472,7 @@ where
                     || (kind == ResourceKind::Skill
                         && delivered_command_harness.is_some_and(|harness| {
                             resource.kind == ResourceKind::Command
-                                && resource.slug == slug
+                                && engine::plugin_name::answers_to(resource, &slug)
                                 && self.holds_delivered_command(
                                     (data_root, batch),
                                     resource,
@@ -518,6 +526,34 @@ where
             writes_canonical: true,
             changes_snapshot: true,
         })
+    }
+
+    /// Whether a found copy holds `resource`'s Library files or one of Kitling's delivered
+    /// copies of it, rather than the person's own content.
+    fn holds_kitlings_bytes(
+        &self,
+        prepared: (&Path, &[PreparedNativeAdoption]),
+        snapshot: &LibrarySnapshot,
+        resource: &Resource,
+        (entrypoint_path, bundle, manifest): (
+            &str,
+            &[BundleContent],
+            &[domain::resource::ResourceFile],
+        ),
+        sources: &[NativeSourceRef],
+    ) -> bool {
+        let delivered_to = |source: &NativeSourceRef| (source.harness, source.scope);
+        bundle_manifests_match(&resource.files, manifest)
+            || delivered_by_kitling(snapshot, resource, manifest)
+            || self.holds_library_files(prepared, resource, entrypoint_path, bundle)
+            || (resource.kind == ResourceKind::Command
+                && sources.iter().any(|source| {
+                    self.holds_delivered_command(prepared, resource, delivered_to(source), bundle)
+                }))
+            || (resource.kind == ResourceKind::Agent
+                && sources.iter().any(|source| {
+                    self.holds_delivered_agent(prepared, resource, delivered_to(source), bundle)
+                }))
     }
 
     /// Apart from the fields Kitling writes for each Harness. Files that cannot be read are not
@@ -708,15 +744,23 @@ fn same_source(left: &NativeSourceRef, right: &NativeSourceRef) -> bool {
 
 /// An untrusted Project's files never share a Resource with files from anywhere else, so the
 /// user's own Resource keeps delivering and the Project's copy stays withheld. A Resource that
-/// follows an upstream source never takes a native copy.
+/// follows an upstream source takes no native copy here: only a same-name copy of the person's
+/// own joins it (the join by name), so none ever becomes its upstream baseline.
 fn may_share_resource(
     resource: &Resource,
     sources: &[NativeSourceRef],
     guards: &AdoptionGuards,
 ) -> bool {
-    if guards.upstream_members.contains(resource.id.as_str()) {
-        return false;
-    }
+    !guards.upstream_members.contains(resource.id.as_str())
+        && may_share_trust(resource, sources, guards)
+}
+
+/// [`may_share_resource`]'s Project trust rule alone.
+fn may_share_trust(
+    resource: &Resource,
+    sources: &[NativeSourceRef],
+    guards: &AdoptionGuards,
+) -> bool {
     let trusted = &guards.trusted;
     let candidate_untrusted = sources
         .iter()

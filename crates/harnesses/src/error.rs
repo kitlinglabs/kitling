@@ -35,6 +35,12 @@ pub enum HarnessError {
     TargetUnavailable(String),
     #[error("resource kind {kind} is unsupported by harness {harness}")]
     UnsupportedResourceKind { harness: String, kind: String },
+    /// The prefix makes the name longer than harnesses accept; Kitling never cuts it.
+    #[error(
+        "{name} is longer than {max} characters, so it is not delivered. Use a shorter prefix or name.",
+        max = crate::delivered_name::MAX_DELIVERED_NAME
+    )]
+    DeliveredNameTooLong { name: String },
     #[error(
         "the permissions in {0} cannot be read or left out, so it is not delivered until approved"
     )]

@@ -177,6 +177,25 @@ pub trait LibraryObservationPort: LibraryBackendError {
         remove: bool,
         operation: &OperationContext,
     ) -> Result<OperationResult<usize>, Self::Error>;
+
+    fn read_plugin_duplicate_cleanup(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<crate::read_models::PluginDuplicateCleanup>>, Self::Error>;
+
+    fn dismiss_plugin_duplicate_cleanup(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error>;
+
+    /// Moves the folders from before Kitling whose delivered name differs to the Trash (and
+    /// those that could not move before, Try again), and records what moved, so a folder put
+    /// back from the Trash is never moved again.
+    fn move_old_folders(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::read_models::OldFolders>, Self::Error>;
 }
 
 /// Eval runs, trial records, spend ledgers, and eval-adjacent usage summaries.

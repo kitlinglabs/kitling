@@ -122,8 +122,9 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
     );
     let command = &adopted[0];
     let detail = fresh_coordinator.review(&command.id)?;
+    // The person's prompt serves Codex under its own name; the plugin copy is Kitling's.
     assert!(
-        detail.own_copy_targets.is_empty() && detail.taken_copies.is_empty(),
+        detail.own_copy_targets == ["codex:user:user"] && detail.taken_copies.is_empty(),
         "own copies {:?}, taken copies {:?}",
         detail.own_copy_targets,
         detail.taken_copies
@@ -394,6 +395,7 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
         &mut SourceInventory::default(),
         &SourceRefreshRequest::full_scan(),
         &harnesses::inventory::supported_harnesses(),
+        &[],
     )?;
     let mut verified_locations = 0;
     let mut verified_files = 0;

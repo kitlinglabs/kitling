@@ -3,6 +3,7 @@
 use super::*;
 use desktop_app::resource_test_support::{test_receipt, test_target};
 use domain::installation::InstallationReceipt;
+use domain::resource::ResourceKind;
 
 #[test]
 fn resource_row_summaries_are_single_line_for_uniform_list_layout() {
@@ -1113,6 +1114,43 @@ fn taken_copies_detail() -> engine::read_models::ResourceDetail {
 }
 
 #[test]
+fn an_edited_copy_beside_a_plugin_names_the_plugin_and_offers_keep_mine_and_move_to_trash() {
+    use engine::read_models::{TakenCopy, TakenCopyReason};
+    let mut detail = taken_copies_detail();
+    detail.taken_copies = vec![TakenCopy {
+        target_ids: vec!["claude-code:user:user".into()],
+        path: "/home/.claude/skills/kitling/skills/review".into(),
+        reason: TakenCopyReason::EditedBesidePlugin {
+            plugin: "cloudflare".into(),
+            installation_id: "receipt-1".into(),
+        },
+    }];
+    assert_eq!(
+        taken_copy_lines(&detail),
+        [
+            "You edited Kitling's copy in Claude Code, and plugin cloudflare now gives Claude Code \
+          this skill too."
+        ]
+    );
+    assert_eq!(
+        taken_copy_kinds(&detail),
+        [TakenCopyKind::EditedBesidePlugin]
+    );
+    assert_eq!(
+        taken_copy_keep_mutations(&detail, 0),
+        [engine::mutations::LibraryMutation::ExcludeTarget {
+            resource_id: detail.resource.id.clone(),
+            target_id: "claude-code:user:user".into(),
+        }],
+        "Keep mine stops tracking the copy and leaves the file"
+    );
+    assert_eq!(
+        edited_copy_trash_prompt("Claude Code", "cloudflare").0,
+        "Move your edited copy in Claude Code to the Trash?"
+    );
+}
+
+#[test]
 fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
     use engine::read_models::{OtherResource, TakenCopy, TakenCopyReason};
     let mut detail = taken_copies_detail();
@@ -1583,6 +1621,30 @@ fn available_harnesses_includes_present_receipts_sources_and_plugins_deduped_and
 }
 
 #[test]
+fn available_harnesses_counts_a_harness_that_loads_another_harnesss_skills_folder() {
+    use domain::harness::HarnessId;
+
+    let mut detail =
+        desktop_app::resource_test_support::test_resource_detail("resource-1", "revision", "Body");
+    detail
+        .targets
+        .push(test_target("target-codex", HarnessId::Codex));
+    detail.targets.push(test_target("target-pi", HarnessId::Pi));
+    detail.installation_receipts = vec![test_receipt(
+        "codex",
+        HarnessId::Codex,
+        "/installed",
+        InstallationStatus::InSync,
+    )];
+
+    assert_eq!(
+        available_harnesses(&detail),
+        vec![HarnessId::Codex, HarnessId::Pi],
+        "Pi keeps no copy of its own and loads the one Codex has"
+    );
+}
+
+#[test]
 fn available_harnesses_returns_empty_when_all_copies_are_missing_or_not_installed() {
     use domain::harness::HarnessId;
 
@@ -1594,4 +1656,100 @@ fn available_harnesses_returns_empty_when_all_copies_are_missing_or_not_installe
         ],
     );
     assert!(available_harnesses(&detail).is_empty());
+}
+
+#[test]
+fn link_lines_say_where_the_link_points_and_offer_only_removing_that_link() {
+    use engine::read_models::{TakenCopy, TakenCopyReason};
+    let mut detail = taken_copies_detail();
+    detail.taken_copies = vec![
+        TakenCopy {
+            target_ids: vec!["codex:user:user".into()],
+            path: "/home/.agents/skills/review".into(),
+            reason: TakenCopyReason::BrokenLink {
+                link: "~/.agents/skills/review".into(),
+                points_to: "~/dev/skills/gone".into(),
+            },
+        },
+        TakenCopy {
+            target_ids: vec!["claude-code:user:user".into()],
+            path: "/home/.claude/skills/review".into(),
+            reason: TakenCopyReason::LinkOutside {
+                points_to: "~/dev/skills/review".into(),
+            },
+        },
+    ];
+    assert_eq!(
+        taken_copy_lines(&detail),
+        [
+            "Codex's link to ~/dev/skills/gone is broken.",
+            "Claude Code's skills folder has a link to ~/dev/skills/review. Kitling doesn't \
+             write through links.",
+        ]
+    );
+    assert_eq!(
+        taken_copy_kinds(&detail),
+        [TakenCopyKind::BrokenLink, TakenCopyKind::LinkOutside]
+    );
+    assert_eq!(
+        taken_copy_remove_link_mutation(&detail, 1),
+        Some(engine::mutations::LibraryMutation::RemoveLink {
+            resource_id: detail.resource.id.clone(),
+            target_id: "claude-code:user:user".into(),
+            points_to: "~/dev/skills/review".into(),
+        })
+    );
+
+    assert_eq!(
+        taken_copy_remove_link_mutation(&taken_copies_detail(), 0),
+        None,
+        "a line that is not a link offers no link removal"
+    );
+}
+
+#[test]
+fn an_old_folder_that_could_not_move_names_the_folder_and_who_loads_it() {
+    use engine::read_models::{TakenCopy, TakenCopyReason};
+    let mut detail = taken_copies_detail();
+    detail.taken_copies = vec![
+        TakenCopy {
+            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+            path: "/home/.agents/skills/agents-sdk".into(),
+            reason: TakenCopyReason::CouldntMove {
+                path: "~/.agents/skills/agents-sdk".into(),
+            },
+        },
+        TakenCopy {
+            target_ids: vec!["codex:user:user".into()],
+            path: "/home/.agents/skills/notes".into(),
+            reason: TakenCopyReason::CouldntMove {
+                path: "~/.agents/skills/notes".into(),
+            },
+        },
+    ];
+    assert_eq!(
+        taken_copy_lines(&detail),
+        [
+            "Not synced: couldn't move ~/.agents/skills/agents-sdk to the Trash. Codex and \
+             Cursor load it beside Kitling's copy.",
+            "Not synced: couldn't move ~/.agents/skills/notes to the Trash. Codex loads it \
+             beside Kitling's copy.",
+        ]
+    );
+    assert_eq!(
+        taken_copy_kinds(&detail),
+        [TakenCopyKind::CouldntMove, TakenCopyKind::CouldntMove]
+    );
+}
+
+#[test]
+fn a_long_harness_list_names_two_and_counts_the_others() {
+    assert_eq!(
+        super::some_harnesses(&["Codex", "Pi", "Cursor", "omp"]),
+        "Codex, Pi and 2 others"
+    );
+    assert_eq!(
+        super::some_harnesses(&["Codex", "Pi", "Cursor"]),
+        "Codex, Pi and Cursor"
+    );
 }

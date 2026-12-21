@@ -49,6 +49,28 @@ impl PluginFixture {
         };
     }
 
+    fn project_id(&self, name: &str) -> TestResult<String> {
+        Ok(
+            storage::library_store::LibraryStore::open(self.root.path().join("library"))?
+                .authoritative_snapshot()?
+                .projects
+                .into_iter()
+                .find(|project| project.name == name)
+                .ok_or("no Project")?
+                .id,
+        )
+    }
+
+    /// Closes and reopens the Library the way the app starts: plugins are observed before the
+    /// harness folders are scanned, so an edit made while Kitling was closed lands at a Target a
+    /// plugin provides by then and is not taken in.
+    fn restart(&mut self, configuration: &HarnessConfiguration) {
+        self.reopen_unobserved(configuration);
+        self.harness.runtime.request_plugin_observation();
+        self.harness.runtime.run_until_idle();
+        self.observe();
+    }
+
     fn trust_project(&self, name: &str) -> TestResult {
         let project = storage::library_store::LibraryStore::open(self.root.path().join("library"))?
             .authoritative_snapshot()?
@@ -116,7 +138,24 @@ impl PluginFixture {
     }
 
     fn import(&self, text: &str) -> TestResult<domain::identifiers::ResourceId> {
-        let folder = self.root.path().join("import/release-notes");
+        self.import_into(text, None)
+    }
+
+    fn import_into(
+        &self,
+        text: &str,
+        project_id: Option<String>,
+    ) -> TestResult<domain::identifiers::ResourceId> {
+        self.import_folder("release-notes", text, project_id)
+    }
+
+    fn import_folder(
+        &self,
+        name: &str,
+        text: &str,
+        project_id: Option<String>,
+    ) -> TestResult<domain::identifiers::ResourceId> {
+        let folder = self.root.path().join("import").join(name);
         Self::write(&folder.join("SKILL.md"), text)?;
         let reviewed = engine::install_preview::ReviewedInstall {
             bundle_digest: Some(harnesses::folder_import::read_folder(&folder)?.digest),
@@ -124,13 +163,13 @@ impl PluginFixture {
             declined: Vec::new(),
             excluded_target_ids: Vec::new(),
             request_id: None,
-            project_id: None,
+            project_id: project_id.clone(),
         };
         match mutate(
             &self.harness,
             engine::mutations::LibraryMutation::ImportFolder {
                 path: folder.display().to_string(),
-                project_id: None,
+                project_id,
                 reviewed: Box::new(reviewed),
             },
         )? {
@@ -170,6 +209,21 @@ impl PluginFixture {
         }
     }
 
+    fn plugin_duplicate_cleanup(
+        &self,
+    ) -> TestResult<Option<engine::read_models::PluginDuplicateCleanup>> {
+        match self
+            .harness
+            .runtime
+            .execute(LibraryCommand::ReadPluginDuplicateCleanup {
+                generation: self.harness.coordinator().current_generation()?,
+            }) {
+            Ok(CommandResult::PluginDuplicateCleanup { cleanup }) => Ok(cleanup),
+            Ok(_) => Err("read returned another result".into()),
+            Err(failure) => Err(failure.detail.into()),
+        }
+    }
+
     fn claude_copy(&self) -> std::path::PathBuf {
         self.home
             .join(".claude/skills/kitling/skills/release-notes")
@@ -179,10 +233,18 @@ impl PluginFixture {
         std::fs::symlink_metadata(self.claude_copy()).is_ok()
     }
 
+    /// Codex has Kitling's copy: under the slug for the person's own Resource, or under
+    /// `acme-tools-release-notes` once the Resource is the plugin's member.
     fn has_codex_copy(&self) -> bool {
-        self.home
-            .join(".agents/skills/release-notes/SKILL.md")
-            .exists()
+        ["kitling-release-notes", "acme-tools-release-notes"]
+            .iter()
+            .any(|name| {
+                self.home
+                    .join(".agents/skills")
+                    .join(name)
+                    .join("SKILL.md")
+                    .exists()
+            })
     }
 
     fn claude_receipt(
@@ -358,7 +420,9 @@ fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> Te
     ))?;
     std::fs::create_dir_all(fixture.home.join(".cursor"))?;
     crate::test_support::install_test_harness_stub(&fixture.home, ".cursor")?;
-    let cursor_copy = fixture.home.join(".cursor/skills/release-notes/SKILL.md");
+    let cursor_copy = fixture
+        .home
+        .join(".cursor/skills/kitling-release-notes/SKILL.md");
     let refresh = || {
         assert!(fixture.harness.scheduler().enqueue_refresh());
         fixture.harness.runtime.run_until_idle();
@@ -468,7 +532,7 @@ fn a_cursor_marketplace_plugin_is_said_to_maybe_load_a_skill_of_the_name_and_cur
     assert!(
         fixture
             .home
-            .join(".cursor/skills/release-notes/SKILL.md")
+            .join(".cursor/skills/kitling-release-notes/SKILL.md")
             .exists(),
         "Kitling can't tell the plugin is on, so Cursor keeps Kitling's copy"
     );
@@ -826,6 +890,377 @@ fn an_enabled_plugins_agent_and_command_are_not_delivered_to_claude_code_again()
     Ok(())
 }
 
+/// Cursor reads Claude Code's plugin cache for skills only and runs after it: a second
+/// observation used to hand Claude Code that skills-only list, so Kitling delivered its own
+/// agent and command copies beside the plugin.
+#[test]
+fn a_plugin_cursor_also_reads_keeps_providing_its_agent_and_command_to_claude_code() -> TestResult {
+    use domain::resource::ResourceKind;
+    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
+        true,
+        [HarnessId::ClaudeCode, HarnessId::Cursor],
+    ))?;
+    crate::test_support::install_test_harness_stub(&fixture.home, ".cursor")?;
+    let files = [
+        DESIGN_FILES[0],
+        DESIGN_FILES[1],
+        DESIGN_AGENT,
+        DESIGN_COMMAND,
+    ];
+    fixture.install_official_plugin(&files)?;
+    fixture.observe();
+    // Only a settings change, so the next observation reuses the plugin folder's members.
+    PluginFixture::write(
+        &fixture.home.join(".claude/settings.json"),
+        r#"{"enabledPlugins": {"frontend-design@claude-plugins-official": true}, "theme": "dark"}"#,
+    )?;
+    fixture.observe();
+    let installed = fixture.install_official_from_marketplace(&files)?;
+    fixture.observe();
+    for kind in [
+        ResourceKind::Skill,
+        ResourceKind::Agent,
+        ResourceKind::Command,
+    ] {
+        let detail = fixture.plain_detail(&installed_of(&installed, kind)?)?;
+        assert!(
+            PluginFixture::claude_receipt(&detail).is_none(),
+            "{kind:?}: Claude Code loads it from its plugin"
+        );
+    }
+    let kitling = fixture.home.join(".claude/skills/kitling");
+    let written = walk_files(&kitling)
+        .into_iter()
+        .filter(|path| {
+            ["frontend-design", "design-reviewer", "ship-design"]
+                .iter()
+                .any(|name| path.to_string_lossy().contains(name))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        written.is_empty(),
+        "no Kitling copy beside the plugin: {written:?}"
+    );
+    Ok(())
+}
+
+fn walk_files(folder: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .flat_map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                walk_files(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_trusted_project_turning_a_user_plugin_off_delivers_no_user_copy() -> TestResult {
+    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
+        true,
+        [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor],
+    ))?;
+    crate::test_support::install_test_harness_stub(&fixture.home, ".cursor")?;
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    fixture.add_project("app")?;
+    PluginFixture::write(
+        &fixture.root.path().join("app/.claude/settings.json"),
+        r#"{"enabledPlugins":{"acme-tools@acme":false}}"#,
+    )?;
+    fixture.trust_project("app")?;
+    fixture.observe();
+
+    let detail = fixture.detail(&resource_id)?;
+    assert!(
+        !fixture.has_claude_copy(),
+        "a user copy would load in every repo"
+    );
+    assert!(
+        !fixture
+            .home
+            .join(".cursor/skills/kitling-release-notes")
+            .exists(),
+        "Cursor loads the same plugin"
+    );
+    assert!(PluginFixture::claude_receipt(&detail).is_none());
+    assert!(
+        detail
+            .installation_receipts
+            .iter()
+            .all(|receipt| receipt.harness != HarnessId::Cursor)
+    );
+    let claude_user = claude_user_target(&detail).ok_or("no Claude Code user Target")?;
+    assert!(
+        detail
+            .plugin_provided
+            .iter()
+            .any(|provided| provided.target_id == claude_user && provided.plugin == "acme-tools"),
+        "{:?}",
+        detail.plugin_provided
+    );
+    Ok(())
+}
+
+#[test]
+fn a_provided_targets_link_is_removed_and_the_copy_it_pointed_at_stays() -> TestResult {
+    let configuration = linked_configuration();
+    let fixture = PluginFixture::with_configuration(&configuration)?;
+    fixture.observe();
+    // A first Resource starts the Library, so a Project can be added.
+    fixture.import_folder(
+        "unrelated",
+        "---\nname: unrelated\ndescription: Something else\n---\n\nOther.\n",
+        None,
+    )?;
+    fixture.add_project("app")?;
+    fixture.trust_project("app")?;
+    let project = fixture.root.path().join("app");
+    let folder = fixture
+        .home
+        .join(".claude/plugins/cache/acme/acme-tools/1.0.0");
+    PluginFixture::write(&folder.join("skills/release-notes/SKILL.md"), SKILL)?;
+    PluginFixture::write(
+        &fixture.home.join(".claude/plugins/installed_plugins.json"),
+        &format!(
+            "{{\"version\": 2, \"plugins\": {{\"acme-tools@acme\": [{{\"scope\": \"project\", \
+             \"projectPath\": {:?}, \"installPath\": {:?}}}]}}}}",
+            project.canonicalize()?.display().to_string(),
+            folder.display().to_string()
+        ),
+    )?;
+    let settings = project.join(".claude/settings.json");
+    PluginFixture::write(&settings, r#"{"enabledPlugins":{"acme-tools@acme":false}}"#)?;
+    fixture.observe();
+    // The Project's Claude Code skills folder is a link to Codex's.
+    std::fs::create_dir_all(project.join(".agents/skills"))?;
+    std::os::unix::fs::symlink("../.agents/skills", project.join(".claude/skills"))?;
+    let resource_id = fixture.import_into(SKILL, Some(fixture.project_id("app")?))?;
+    let detail = fixture.detail(&resource_id)?;
+    let alias = PluginFixture::claude_receipt(&detail).ok_or("no Claude receipt")?;
+    assert!(
+        alias.linked_alias.is_some(),
+        "Claude Code links to Codex's copy"
+    );
+    let codex = codex_receipt(&detail).ok_or("no Codex receipt")?;
+    let codex_copy = std::path::PathBuf::from(&codex.absolute_path);
+    let codex_bytes = std::fs::read(&codex_copy)?;
+
+    PluginFixture::write(&settings, r#"{"enabledPlugins":{"acme-tools@acme":true}}"#)?;
+    fixture.observe();
+    let detail = fixture.detail(&resource_id)?;
+    assert!(
+        PluginFixture::claude_receipt(&detail).is_none(),
+        "{:?}",
+        detail.plugin_provided
+    );
+    assert!(
+        std::fs::symlink_metadata(project.join(".claude/skills"))?
+            .file_type()
+            .is_symlink(),
+        "the person's folder link stays"
+    );
+    assert_eq!(
+        std::fs::read(&codex_copy)?,
+        codex_bytes,
+        "Codex's copy is unchanged"
+    );
+    assert!(codex_receipt(&detail).is_some());
+    Ok(())
+}
+
+/// Claude Code's alias in the Project points at Codex's copy: when Codex's own plugin starts
+/// giving Codex the skill there, Codex's copy stays, since removing it would break the alias.
+#[test]
+fn a_provided_targets_copy_a_live_alias_points_at_is_kept() -> TestResult {
+    let fixture = PluginFixture::new()?;
+    fixture.observe();
+    fixture.import_folder(
+        "unrelated",
+        "---\nname: unrelated\ndescription: Something else\n---\n\nOther.\n",
+        None,
+    )?;
+    fixture.add_project("app")?;
+    fixture.trust_project("app")?;
+    let project = fixture.root.path().join("app");
+    PluginFixture::write(
+        &fixture
+            .home
+            .join(".codex/plugins/cache/acme/acme-tools/1.0.0/skills/release-notes/SKILL.md"),
+        SKILL,
+    )?;
+    let settings = project.join(".codex/config.toml");
+    PluginFixture::write(
+        &settings,
+        "[plugins.\"acme-tools@acme\"]\nenabled = false\n",
+    )?;
+    std::fs::create_dir_all(project.join(".agents/skills"))?;
+    std::fs::create_dir_all(project.join(".claude"))?;
+    std::os::unix::fs::symlink("../.agents/skills", project.join(".claude/skills"))?;
+    fixture.observe();
+    let resource_id = fixture.import_into(SKILL, Some(fixture.project_id("app")?))?;
+    let detail = fixture.detail(&resource_id)?;
+    let alias = PluginFixture::claude_receipt(&detail).ok_or("no Claude receipt")?;
+    assert!(
+        alias.linked_alias.is_some(),
+        "Claude Code reads Codex's copy"
+    );
+    let codex_copy = project.join(".agents/skills/release-notes/SKILL.md");
+    let codex_bytes = std::fs::read(&codex_copy)?;
+
+    PluginFixture::write(&settings, "[plugins.\"acme-tools@acme\"]\nenabled = true\n")?;
+    fixture.observe();
+    let detail = fixture.detail(&resource_id)?;
+    let codex_target = detail
+        .targets
+        .iter()
+        .find(|target| {
+            target.harness == HarnessId::Codex && target.scope == domain::resource::Scope::Project
+        })
+        .ok_or("no Codex Project Target")?;
+    assert!(
+        detail.plugin_providing(codex_target.id.as_str()).is_some(),
+        "{:?}",
+        detail.plugin_provided
+    );
+    assert_eq!(
+        std::fs::read(&codex_copy)?,
+        codex_bytes,
+        "Codex's copy stays"
+    );
+    assert!(codex_receipt(&detail).is_some());
+    assert!(PluginFixture::claude_receipt(&detail).is_some());
+    Ok(())
+}
+
+/// An edited Kitling copy at a Target a plugin now provides: the detail says so, and the
+/// person keeps it or moves it to the Trash.
+fn edited_copy_beside_plugin() -> TestResult<(PluginFixture, domain::identifiers::ResourceId)> {
+    let configuration = HarnessConfiguration::new(true, [HarnessId::ClaudeCode]);
+    let mut fixture = PluginFixture::with_configuration(&configuration)?;
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(false)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    fixture.harness.runtime.close();
+    std::fs::write(fixture.claude_copy().join("SKILL.md"), EDITED_SKILL)?;
+    fixture.enable_plugin(true)?;
+    fixture.restart(&configuration);
+    Ok((fixture, resource_id))
+}
+
+fn edited_beside_plugin(detail: &engine::read_models::ResourceDetail) -> Option<(String, String)> {
+    detail
+        .taken_copies
+        .iter()
+        .find_map(|copy| match &copy.reason {
+            engine::read_models::TakenCopyReason::EditedBesidePlugin {
+                plugin,
+                installation_id,
+            } => Some((plugin.clone(), installation_id.clone())),
+            _ => None,
+        })
+}
+
+#[test]
+fn an_edited_copy_beside_a_plugin_asks_and_keep_mine_leaves_its_bytes_for_good() -> TestResult {
+    let (mut fixture, resource_id) = edited_copy_beside_plugin()?;
+    let detail = fixture.detail(&resource_id)?;
+    let (plugin, _) = edited_beside_plugin(&detail).ok_or("no line for the edited copy")?;
+    assert_eq!(plugin, "acme-tools");
+    let target = claude_user_target(&detail).ok_or("no target")?;
+
+    mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::ExcludeTarget {
+            resource_id: resource_id.clone(),
+            target_id: target,
+        },
+    )?;
+    let entrypoint = fixture.claude_copy().join("SKILL.md");
+    assert_eq!(std::fs::read_to_string(&entrypoint)?, EDITED_SKILL);
+    fixture.restart(&HarnessConfiguration::new(true, [HarnessId::ClaudeCode]));
+    let detail = fixture.detail(&resource_id)?;
+    assert!(
+        edited_beside_plugin(&detail).is_none(),
+        "the line stays hidden"
+    );
+    assert_eq!(std::fs::read_to_string(&entrypoint)?, EDITED_SKILL);
+    Ok(())
+}
+
+#[test]
+fn move_to_trash_takes_an_edited_copy_beside_a_plugin_to_the_trash() -> TestResult {
+    let (fixture, resource_id) = edited_copy_beside_plugin()?;
+    let detail = fixture.detail(&resource_id)?;
+    let (_, installation_id) = edited_beside_plugin(&detail).ok_or("no line")?;
+    let removal = deletion_plan(&fixture, &detail)?
+        .changed_copy_trash(&installation_id)
+        .ok_or("no Trash move for the edited copy")?;
+    mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::RemoveAvailability {
+            plan: Box::new(removal),
+        },
+    )?;
+    assert!(!fixture.has_claude_copy());
+    let trashed = std::fs::read_dir(fixture.home.join(".Trash"))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert_eq!(trashed.len(), 1, "{trashed:?}");
+    assert_eq!(
+        std::fs::read_to_string(trashed[0].join("SKILL.md"))?,
+        EDITED_SKILL
+    );
+    let detail = fixture.detail(&resource_id)?;
+    assert!(PluginFixture::claude_receipt(&detail).is_none());
+    assert!(edited_beside_plugin(&detail).is_none());
+    Ok(())
+}
+
+#[test]
+fn a_copy_edited_again_after_move_to_trash_was_prepared_stays() -> TestResult {
+    let (fixture, resource_id) = edited_copy_beside_plugin()?;
+    let detail = fixture.detail(&resource_id)?;
+    let (_, installation_id) = edited_beside_plugin(&detail).ok_or("no line")?;
+    let removal = deletion_plan(&fixture, &detail)?
+        .changed_copy_trash(&installation_id)
+        .ok_or("no Trash move for the edited copy")?;
+    let entrypoint = fixture.claude_copy().join("SKILL.md");
+    let again = EDITED_SKILL.replace("# My edit", "# My second edit");
+    std::fs::write(&entrypoint, &again)?;
+    let refused = mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::RemoveAvailability {
+            plan: Box::new(removal),
+        },
+    )
+    .err()
+    .map_or_default(|error| error.to_string());
+    assert!(
+        refused.contains("availability changed after removal was prepared"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_to_string(&entrypoint)?, again);
+    assert!(
+        !fixture.home.join(".Trash").exists()
+            || std::fs::read_dir(fixture.home.join(".Trash"))?
+                .next()
+                .is_none()
+    );
+    Ok(())
+}
+
 fn deletion_plan(
     fixture: &PluginFixture,
     detail: &engine::read_models::ResourceDetail,
@@ -865,7 +1300,7 @@ fn codex_user_target(detail: &engine::read_models::ResourceDetail) -> Option<Str
 }
 
 #[test]
-fn kitlings_copy_for_a_provided_target_is_removed_only_by_a_reviewed_removal() -> TestResult {
+fn an_unedited_copy_at_a_target_that_becomes_provided_is_removed_with_its_receipt() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
         true,
         [HarnessId::ClaudeCode],
@@ -876,36 +1311,15 @@ fn kitlings_copy_for_a_provided_target_is_removed_only_by_a_reviewed_removal() -
     let resource_id = fixture.import(SKILL)?;
     assert!(fixture.has_claude_copy());
 
-    // Enabling the plugin later never deletes Kitling's copy by itself.
     fixture.enable_plugin(true)?;
     fixture.observe();
     assert!(
-        fixture.has_claude_copy(),
-        "automatic plans never remove files"
+        !fixture.has_claude_copy(),
+        "Claude Code would load the skill twice"
     );
     let detail = fixture.detail(&resource_id)?;
     let target = claude_user_target(&detail).ok_or("no target")?;
     assert!(detail.plugin_providing(&target).is_some());
-    let receipt = PluginFixture::claude_receipt(&detail).ok_or("no Claude receipt")?;
-
-    assert_eq!(
-        detail.removable_copy(&target).map(|copy| &copy.id),
-        Some(&receipt.id)
-    );
-
-    // The reviewed removal, authorised by the copy's receipt.
-    let plan = deletion_plan(&fixture, &detail)?;
-    let removal = plan
-        .receipt_removal(receipt.id.as_str())
-        .ok_or("the copy has no removal of its own")?;
-    mutate(
-        &fixture.harness,
-        engine::mutations::LibraryMutation::RemoveAvailability {
-            plan: Box::new(removal),
-        },
-    )?;
-    assert!(!fixture.has_claude_copy());
-    let detail = fixture.detail(&resource_id)?;
     assert!(PluginFixture::claude_receipt(&detail).is_none());
 
     fixture.add_project("later")?;
@@ -915,7 +1329,55 @@ fn kitlings_copy_for_a_provided_target_is_removed_only_by_a_reviewed_removal() -
     );
     Ok(())
 }
+#[test]
+fn the_cleanup_beside_a_plugin_is_told_once_until_dismissed() -> TestResult {
+    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
+        true,
+        [HarnessId::ClaudeCode],
+    ))?;
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(false)?;
+    fixture.observe();
+    fixture.import(SKILL)?;
+    assert_eq!(
+        fixture.plugin_duplicate_cleanup()?,
+        Some(engine::read_models::PluginDuplicateCleanup::default()),
+        "nothing removed yet"
+    );
 
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    assert!(!fixture.has_claude_copy());
+    assert_eq!(
+        fixture.plugin_duplicate_cleanup()?,
+        Some(engine::read_models::PluginDuplicateCleanup {
+            removed: 1,
+            kept: Vec::new(),
+        })
+    );
+
+    let dismissed =
+        fixture
+            .harness
+            .runtime
+            .execute(LibraryCommand::DismissPluginDuplicateCleanup {
+                generation: fixture.harness.coordinator().current_generation()?,
+            });
+    assert!(matches!(
+        dismissed,
+        Ok(CommandResult::PluginDuplicateCleanupDismissed {})
+    ));
+    assert_eq!(fixture.plugin_duplicate_cleanup()?, None);
+    // A later cleanup never brings the notice back.
+    fixture.enable_plugin(false)?;
+    fixture.observe();
+    assert!(fixture.has_claude_copy());
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    assert!(!fixture.has_claude_copy());
+    assert_eq!(fixture.plugin_duplicate_cleanup()?, None);
+    Ok(())
+}
 #[test]
 fn an_install_does_not_recreate_a_missing_copy_at_a_provided_target() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
@@ -954,12 +1416,7 @@ fn an_install_does_not_recreate_a_missing_copy_at_a_provided_target() -> TestRes
             })
             .map_err(|failure| Box::<dyn std::error::Error>::from(failure.detail))
     };
-    assert!(
-        matches!(prepare(), Ok(CommandResult::TargetInstallPlan { .. })),
-        "updating the copy still there is allowed"
-    );
-
-    std::fs::remove_dir_all(fixture.claude_copy())?;
+    assert!(!fixture.has_claude_copy(), "the unedited duplicate left");
     let refused = prepare();
     assert!(
         matches!(&refused, Err(error) if error.to_string().contains("provided_by_plugin")),
@@ -1000,7 +1457,7 @@ fn before_the_first_observation_nothing_is_delivered_to_plugin_harnesses() -> Te
     );
     let copies = [
         home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md"),
-        home.join(".agents/skills/instant-skill/SKILL.md"),
+        home.join(".agents/skills/kitling-instant-skill/SKILL.md"),
     ];
     assert!(copies.iter().all(|copy| !copy.exists()));
 
@@ -1106,55 +1563,18 @@ fn a_superseded_observations_change_is_reconciled_by_the_retry() -> TestResult {
 }
 
 #[test]
-fn only_a_trusted_projects_settings_decide() -> TestResult {
-    let fixture = PluginFixture::new()?;
-    fixture.install_plugin(SKILL)?;
-    fixture.enable_plugin(true)?;
-    fixture.observe();
-    fixture.import(SKILL)?;
-    fixture.add_project("app")?;
-    let project = fixture.root.path().join("app");
-    PluginFixture::write(
-        &project.join(".claude/settings.local.json"),
-        "{\"enabledPlugins\": {\"acme-tools@acme\": false}}",
-    )?;
-    fixture.observe();
-    assert!(
-        !fixture.has_claude_copy(),
-        "the untrusted Project's settings are ignored"
-    );
-
-    fixture.trust_project("app")?;
-    fixture.observe();
-    assert!(
-        fixture.has_claude_copy(),
-        "in the trusted Project Claude Code does not load the plugin"
-    );
-    Ok(())
-}
-
-#[test]
 fn a_modified_copy_at_a_provided_target_is_not_removable_and_stays_visible() -> TestResult {
-    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
-        true,
-        [HarnessId::ClaudeCode],
-    ))?;
+    let configuration = HarnessConfiguration::new(true, [HarnessId::ClaudeCode]);
+    let mut fixture = PluginFixture::with_configuration(&configuration)?;
     fixture.install_plugin(SKILL)?;
     fixture.enable_plugin(false)?;
     fixture.observe();
     let resource_id = fixture.import(SKILL)?;
-    fixture.enable_plugin(true)?;
-    fixture.observe();
-    let target = claude_user_target(&fixture.detail(&resource_id)?).ok_or("no target")?;
-    assert!(
-        fixture
-            .detail(&resource_id)?
-            .removable_copy(&target)
-            .is_some()
-    );
-
+    fixture.harness.runtime.close();
     std::fs::write(fixture.claude_copy().join("SKILL.md"), EDITED_SKILL)?;
-    fixture.observe();
+    fixture.enable_plugin(true)?;
+    fixture.restart(&configuration);
+    let target = claude_user_target(&fixture.detail(&resource_id)?).ok_or("no target")?;
     let detail = fixture.detail(&resource_id)?;
     assert!(detail.plugin_providing(&target).is_some());
     assert!(
@@ -1196,7 +1616,7 @@ fn a_failing_observation_is_retried_and_then_stops_deferring_delivery() -> TestR
     let _ = harness.create(skill_input(domain::resource::InvocationPolicy::default()));
     let copies = [
         home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md"),
-        home.join(".agents/skills/instant-skill/SKILL.md"),
+        home.join(".agents/skills/kitling-instant-skill/SKILL.md"),
     ];
     assert!(copies.iter().all(|copy| !copy.exists()), "deferred");
 
@@ -1286,8 +1706,8 @@ fn a_slow_retry_after_the_fallback_commits_the_real_inventory_and_reconciles() -
         "the real inventory committed and reconciled"
     );
     assert!(
-        fixture.has_claude_copy(),
-        "the duplicate is not auto-deleted"
+        !fixture.has_claude_copy(),
+        "the unedited duplicate leaves once the plugin counts"
     );
     assert_eq!(
         plugin_fallback_retry(scheduler),
@@ -1365,8 +1785,8 @@ fn reconciliation_and_plain_reads_build_no_deletion_plan() -> TestResult {
     fixture.enable_plugin(true)?;
     fixture.observe();
     assert!(
-        fixture.has_claude_copy(),
-        "Kitling's copy at a provided Target"
+        !fixture.has_claude_copy(),
+        "the duplicate left once, through a plan"
     );
 
     let plan_span = "library.resource_deletion_plan";
@@ -1382,60 +1802,77 @@ fn reconciliation_and_plain_reads_build_no_deletion_plan() -> TestResult {
         plain = Some(fixture.plain_detail(&resource_id));
     });
     assert!(!opened.iter().any(|name| name == plan_span), "{opened:?}");
-    assert!(plain.ok_or("no read")??.removable_copies.is_empty());
-
-    let mut reviewed = None;
-    let opened = spans_opened(|| reviewed = Some(fixture.detail(&resource_id)));
-    assert!(
-        opened.iter().any(|name| name == plan_span),
-        "the detail view reviews"
-    );
-    assert!(!reviewed.ok_or("no read")??.removable_copies.is_empty());
+    plain.ok_or("no read")??;
     Ok(())
 }
 
 #[test]
-fn a_reverted_copy_at_a_provided_target_reads_in_sync_and_removable() -> TestResult {
-    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
-        true,
-        [HarnessId::ClaudeCode],
-    ))?;
+fn an_edited_copy_at_a_provided_target_stays_until_it_is_reverted() -> TestResult {
+    let configuration = HarnessConfiguration::new(true, [HarnessId::ClaudeCode]);
+    let mut fixture = PluginFixture::with_configuration(&configuration)?;
     fixture.install_plugin(SKILL)?;
     fixture.enable_plugin(false)?;
     fixture.observe();
     let resource_id = fixture.import(SKILL)?;
-    fixture.enable_plugin(true)?;
-    fixture.observe();
     let entrypoint = fixture.claude_copy().join("SKILL.md");
     let original = std::fs::read(&entrypoint)?;
-
+    // While Kitling is closed, the plugin is turned on and Kitling's copy edited.
+    fixture.harness.runtime.close();
     std::fs::write(&entrypoint, EDITED_SKILL)?;
-    fixture.observe();
+    fixture.enable_plugin(true)?;
+    fixture.restart(&configuration);
     let detail = fixture.detail(&resource_id)?;
     let target = claude_user_target(&detail).ok_or("no target")?;
+    assert!(detail.plugin_providing(&target).is_some());
     let receipt = PluginFixture::claude_receipt(&detail).ok_or("no Claude receipt")?;
     assert_eq!(
         receipt.status,
         domain::installation::InstallationStatus::Modified
     );
     assert!(detail.removable_copy(&target).is_none());
+    assert_eq!(std::fs::read_to_string(&entrypoint)?, EDITED_SKILL);
+    assert!(
+        fixture
+            .harness
+            .scheduler()
+            .enqueue_all_harness_reconciliation()
+    );
+    fixture.harness.runtime.run_until_idle();
+    assert_eq!(std::fs::read_to_string(&entrypoint)?, EDITED_SKILL);
+    assert_eq!(
+        fixture.plugin_duplicate_cleanup()?,
+        Some(engine::read_models::PluginDuplicateCleanup {
+            removed: 0,
+            kept: vec![resource_id.clone()],
+        }),
+        "the cleanup notice counts the edited copy it kept"
+    );
 
     std::fs::write(&entrypoint, &original)?;
     fixture.observe();
-    let detail = fixture.detail(&resource_id)?;
-    let receipt = PluginFixture::claude_receipt(&detail).ok_or("no Claude receipt")?;
-    assert_eq!(
-        receipt.status,
-        domain::installation::InstallationStatus::InSync
+    // The next reconciliation (a Library change, a plugin change, or the next start) removes it.
+    assert!(
+        fixture
+            .harness
+            .scheduler()
+            .enqueue_all_harness_reconciliation()
     );
-    assert!(detail.copy_superseded_by_plugin(receipt));
+    fixture.harness.runtime.run_until_idle();
+    assert!(
+        !fixture.has_claude_copy(),
+        "the reverted copy is unedited again"
+    );
+    let detail = fixture.detail(&resource_id)?;
+    assert!(PluginFixture::claude_receipt(&detail).is_none());
     assert_eq!(
-        detail.removable_copy(&target).map(|copy| &copy.id),
-        Some(&receipt.id)
+        fixture.plugin_duplicate_cleanup()?,
+        Some(engine::read_models::PluginDuplicateCleanup {
+            removed: 1,
+            kept: Vec::new(),
+        })
     );
     Ok(())
 }
-
 #[test]
 fn a_create_is_provided_by_plugin_only_when_every_active_target_is() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1493,7 +1930,9 @@ fn a_later_reconciliation_keeps_an_edit_taken_in_from_a_harness() -> TestResult 
     fixture.observe();
     let resource_id = fixture.import(SKILL)?;
     fixture.observe();
-    let codex_copy = fixture.home.join(".agents/skills/release-notes/SKILL.md");
+    let codex_copy = fixture
+        .home
+        .join(".agents/skills/kitling-release-notes/SKILL.md");
     let edited = EDITED_SKILL;
     std::fs::write(&codex_copy, edited)?;
     fixture.observe();

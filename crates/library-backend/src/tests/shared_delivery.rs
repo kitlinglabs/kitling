@@ -417,7 +417,7 @@ fn codex_folder_delivery_converges_beside_deepseek() -> Result<(), Box<dyn Error
         .collect::<Option<Vec<_>>>()
         .ok_or("missing target")?;
     install_each(&coordinator, &resource, &targets)?;
-    let shared = home.path().join(".agents/skills/careful-review");
+    let shared = home.path().join(".agents/skills/kitling-careful-review");
     assert!(
         fs::read_to_string(shared.join("SKILL.md"))?.contains("disable-model-invocation: true")
     );

@@ -216,30 +216,24 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
+fn the_prefix_field_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     view.update_in(cx, |view, window, cx| {
         view.show_settings(&ShowSettings, window, cx);
         view.set_settings_page(SettingsPage::Harnesses, window, cx);
-        if let Some(settings) = view.settings_view.clone() {
-            settings.update(cx, |settings, cx| {
-                settings.open_advanced();
-                cx.notify();
-            });
-        }
     });
     settle(cx);
     resize(cx, COMPACT);
     redraw(cx);
-    let (save, viewport) = cx.update(|window, _| {
+    let (field, viewport) = cx.update(|window, _| {
         (
-            rendered_node(window, "plugin-name-save").bounds(),
+            rendered_node(window, "prefix-field").bounds(),
             window.viewport_size(),
         )
     });
     assert!(
-        save.right() <= viewport.width,
-        "Save {save:?} runs past the {viewport:?} window"
+        field.right() <= viewport.width,
+        "the prefix field {field:?} runs past the {viewport:?} window"
     );
 }
 

@@ -1199,7 +1199,7 @@ fn trial_delivery_lands_in_the_trial_home() -> Result<(), Box<dyn std::error::Er
             ".claude/skills/kitling/skills/haiku",
             Some(".claude/skills/kitling"),
         ),
-        (HarnessId::Codex, ".agents/skills/haiku", None),
+        (HarnessId::Codex, ".agents/skills/kitling-haiku", None),
     ] {
         let temporary = TempDir::new()?;
         let resource = resource(ResourceKind::Skill, "haiku", "# Haiku\n");

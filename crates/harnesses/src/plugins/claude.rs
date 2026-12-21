@@ -40,7 +40,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         .flatten()
         .and_then(|bytes| enabled_plugins(&bytes))
         .unwrap_or_default();
-    let (projects, unreadable_project) = project_enablement(plugins, projects, enabled_plugins);
+    let projects = project_enablement(plugins, projects, enabled_plugins);
     Some(PluginRecords {
         installs,
         marketplaces: known.as_ref().map_or_default(marketplace_repositories),
@@ -48,7 +48,6 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         bundled_marketplaces: std::collections::BTreeSet::new(),
         user,
         projects,
-        unreadable_project,
         managed_off,
         // Claude Code has no switch for one skill of a plugin.
         skill_rules: None,

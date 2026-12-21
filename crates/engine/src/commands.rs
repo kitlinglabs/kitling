@@ -304,6 +304,13 @@ library_commands! {
         /// Removes those copies (`remove`) or keeps them, and records the decision so the review
         /// never runs again.
         ResolveNumberedCopies { remove: bool } => SerializedWrite, NumberedCopiesResolved;
+        /// What the cleanup of copies beside a harness's own plugin did; `None` once dismissed.
+        ReadPluginDuplicateCleanup {} => InteractiveRead, PluginDuplicateCleanup;
+        /// Records that the person saw that cleanup, so its notice never shows again.
+        DismissPluginDuplicateCleanup {} => SerializedWrite, PluginDuplicateCleanupDismissed;
+        /// Finishing Setup (and Try again): moves the folders from before Kitling whose
+        /// delivered name differs to the Trash.
+        MoveOldFolders {} => SerializedWrite, OldFolders;
         ReadUpstream { query: crate::upstream::UpstreamQuery } => InteractiveRead, Upstream;
         RecordUpdateCheck {
             source_id: domain::identifiers::UpstreamSourceId,
@@ -404,6 +411,9 @@ library_commands! {
         MarketplaceFollowRecorded {};
         NumberedCopies { copies: Vec<crate::read_models::NumberedCopy> };
         NumberedCopiesResolved { removed: usize };
+        PluginDuplicateCleanup { cleanup: Option<crate::read_models::PluginDuplicateCleanup> };
+        PluginDuplicateCleanupDismissed {};
+        OldFolders { folders: crate::read_models::OldFolders };
         PublicationRecorded {};
         EvalSkills { skills: Vec<crate::eval_records::EvalSkill> };
         EvalRevision { revision: Box<crate::eval_records::EvalRevision> };
@@ -815,6 +825,20 @@ fn execute_application<B: LibraryBackend>(
             backend.resolve_numbered_copies(library, remove, operation),
             |removed| ExecutionResult::NumberedCopiesResolved { removed },
         ),
+        LibraryCommand::ReadPluginDuplicateCleanup { .. } => completed(
+            backend.read_plugin_duplicate_cleanup(operation),
+            |cleanup| ExecutionResult::PluginDuplicateCleanup { cleanup },
+        ),
+        LibraryCommand::DismissPluginDuplicateCleanup { .. } => {
+            completed(backend.dismiss_plugin_duplicate_cleanup(operation), |()| {
+                ExecutionResult::PluginDuplicateCleanupDismissed {}
+            })
+        }
+        LibraryCommand::MoveOldFolders { .. } => {
+            completed(backend.move_old_folders(library, operation), |folders| {
+                ExecutionResult::OldFolders { folders }
+            })
+        }
         LibraryCommand::ReadUpstream { query, .. } => {
             let query = match query {
                 crate::upstream::UpstreamQuery::Sources { limit, offset } => {
@@ -1042,6 +1066,12 @@ fn check_actor<E>(
 ) -> Result<(), ExecutionError<E>> {
     let refusal = match command {
         LibraryCommand::ResolveNumberedCopies { .. } => "only the app may resolve numbered copies",
+        LibraryCommand::DismissPluginDuplicateCleanup { .. } => {
+            "only the app may dismiss the plugin duplicate cleanup"
+        }
+        LibraryCommand::MoveOldFolders { .. } => {
+            "only the app may move folders from before Kitling"
+        }
         LibraryCommand::RecordUpdateCheck { write, .. } if write.is_users_decision() => {
             "only the app may change source update preferences"
         }
@@ -1055,6 +1085,11 @@ fn check_actor<E>(
         {
             MUTATION_REFUSED
         }
+        // Moving a changed copy to the Trash is the person's own confirmed decision.
+        LibraryCommand::Mutate {
+            mutation: LibraryMutation::RemoveAvailability { plan },
+            ..
+        } if plan.is_changed_copy_trash() => MUTATION_REFUSED,
         _ => return Ok(()),
     };
     if operation.actor() == &crate::operation::Actor::app() {
@@ -1147,6 +1182,7 @@ mod tests {
         OperationKind::ReadApprovalReview,
         OperationKind::ReadWaitingApprovals,
         OperationKind::ReadNumberedCopies,
+        OperationKind::ReadPluginDuplicateCleanup,
         OperationKind::ReadUpstream,
         OperationKind::ReadEvalRuns,
         OperationKind::ReadEvalLatestResults,

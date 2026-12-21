@@ -969,7 +969,7 @@ fn delivered(fixture: &Fixture, file: &str) -> std::path::PathBuf {
     fixture
         .root
         .path()
-        .join("home/.cursor/skills/release-notes")
+        .join("home/.cursor/skills/kitling-release-notes")
         .join(file)
 }
 

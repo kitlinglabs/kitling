@@ -892,6 +892,38 @@ impl LibraryStore {
         .transpose()
     }
 
+    /// The marketplace plugin `resource_id` follows as a member, if any.
+    pub(super) fn member_plugin(&self, resource_id: &str) -> Result<Option<String>, LibraryError> {
+        Ok(self
+            .upstream_membership(resource_id)?
+            .and_then(|(kind, _)| marketplace_plugin(kind)))
+    }
+
+    /// Every Resource that follows a marketplace plugin as a member, with that plugin's name.
+    pub(super) fn member_plugins(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, LibraryError> {
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT members.resource_id, sources.kind_json
+             FROM upstream_members AS members
+             JOIN upstream_sources AS sources ON sources.source_id = members.source_id",
+            [],
+            "read upstream member plugins",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        rows.into_iter()
+            .filter_map(|(resource_id, kind_json)| {
+                match serde_json::from_str::<UpstreamSourceKind>(&kind_json) {
+                    Ok(kind) => marketplace_plugin(kind).map(|plugin| Ok((resource_id, plugin))),
+                    Err(error) => Some(Err(LibraryError::Invalid(format!(
+                        "decode source of {resource_id}: {error}"
+                    )))),
+                }
+            })
+            .collect()
+    }
+
     pub fn resource_summary_for_upstream(
         &self,
         resource_id: &str,
@@ -1286,5 +1318,17 @@ impl LibraryStore {
             notified_at_ms: notified,
             paused,
         }))
+    }
+}
+
+/// The marketplace plugin a member follows, from its source's stored `kind_json`.
+pub(super) fn marketplace_plugin_of(kind_json: &str) -> serde_json::Result<Option<String>> {
+    serde_json::from_str::<UpstreamSourceKind>(kind_json).map(marketplace_plugin)
+}
+
+fn marketplace_plugin(kind: UpstreamSourceKind) -> Option<String> {
+    match kind {
+        UpstreamSourceKind::Marketplace { plugin, .. } => Some(plugin.to_string()),
+        UpstreamSourceKind::Git { .. } | UpstreamSourceKind::KitlingCatalog { .. } => None,
     }
 }

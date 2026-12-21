@@ -10,7 +10,7 @@ use domain::{
 };
 use engine::canonical_bundle::CanonicalBundle;
 
-use crate::catalog::{TargetArtifact, TargetArtifactFile, render_shared_skill};
+use crate::catalog::{TargetArtifact, TargetArtifactFile, render_shared_source_skill};
 use crate::filesystem::{
     artifact_files::{canonicalize_parent_preserving_leaf, reject_non_files, validate_shape},
     confinement::{validate_confined_absolute, validate_root},
@@ -311,7 +311,7 @@ fn resolve_shared_artifact(
             harnesses.push(source.harness);
         }
     }
-    let rendered = render_shared_skill(
+    let rendered = render_shared_source_skill(
         resource,
         bundle,
         target,

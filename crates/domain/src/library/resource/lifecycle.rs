@@ -25,7 +25,10 @@ impl Resource {
     }
 
     pub fn try_from_fields(fields: ResourceFields) -> Result<Self, ValidationError> {
-        let resource = Self { fields };
+        let resource = Self {
+            fields,
+            plugin: None,
+        };
         resource.validate()?;
         Ok(resource)
     }
@@ -33,6 +36,20 @@ impl Resource {
     #[must_use]
     pub fn into_fields(self) -> ResourceFields {
         self.fields
+    }
+
+    /// The marketplace plugin this Resource follows as a member, if any (see the field).
+    #[must_use]
+    pub fn plugin(&self) -> Option<&str> {
+        self.plugin.as_deref()
+    }
+
+    /// Records the marketplace plugin this Resource follows as a member: what the Library store
+    /// read from its upstream membership.
+    #[must_use]
+    pub fn with_plugin(mut self, plugin: Option<String>) -> Self {
+        self.plugin = plugin;
+        self
     }
 
     pub fn update_metadata(
@@ -93,6 +110,7 @@ impl Resource {
     ) -> Result<ResourceTransition, ValidationError> {
         let next_resource = Self {
             fields: next_fields,
+            plugin: self.plugin.clone(),
         };
         next_resource.validate()?;
         self.transition_to(next_resource)

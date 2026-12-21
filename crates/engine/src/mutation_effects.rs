@@ -263,6 +263,7 @@ impl LibraryMutation {
             | Self::DeclineFiles { .. }
             | Self::IncludeTarget { .. }
             | Self::ExcludeTarget { .. }
+            | Self::RemoveLink { .. }
             | Self::ReplaceInstructionFile { .. }
             | Self::SyncCopies { .. }
             | Self::InstallFromUpstream { .. }
@@ -316,6 +317,7 @@ impl LibraryMutation {
             | Self::DeclineFiles { .. }
             | Self::IncludeTarget { .. }
             | Self::ExcludeTarget { .. }
+            | Self::RemoveLink { .. }
             | Self::ReplaceInstructionFile { .. }
             | Self::SyncCopies { .. }
             | Self::InstallFromUpstream { .. }
