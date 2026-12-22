@@ -101,27 +101,6 @@ fn a_sandboxed_prompt_can_be_read_and_answered(cx: &mut TestAppContext) {
     );
 }
 
-/// List rows and Run with read the supervisor's prefix; Settings and Setup read the stored
-/// one. A sandbox starts as a new Library does (prefix `kitling`), and a change in Settings
-/// reaches both.
-#[gpui::test]
-fn a_sandboxed_window_names_one_prefix_in_the_list_and_in_settings(cx: &mut TestAppContext) {
-    use crate::routes::resources::resource_presenters::current_plugin_name as list_prefix;
-    use crate::routes::settings::prefix_settings::{current_prefix, save_prefix};
-
-    let home = tempfile::tempdir().unwrap_or_else(|error| panic!("temp home: {error}"));
-    cx.update(|cx| {
-        prepare_app(desktop_app::host::Host::inert(), home.path(), cx)
-            .unwrap_or_else(|error| panic!("prepare_app: {error:#}"));
-    });
-    let read = |cx: &mut TestAppContext| cx.update(|cx| (list_prefix(cx), current_prefix()));
-    assert_eq!(read(cx), ("kitling".to_owned(), "kitling".to_owned()));
-
-    cx.update(|cx| save_prefix("af", cx))
-        .unwrap_or_else(|error| panic!("save_prefix: {error}"));
-    assert_eq!(read(cx), ("af".to_owned(), "af".to_owned()));
-}
-
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut, reason = "`#[gpui::test]` context")]
 fn the_setup_route_mounts_on_its_first_step(cx: &mut TestAppContext) {

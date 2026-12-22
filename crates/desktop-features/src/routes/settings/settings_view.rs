@@ -364,7 +364,6 @@ pub(crate) struct SettingsView {
     account: Entity<AccountView>,
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
-    prefix: Entity<super::prefix_settings::PrefixView>,
     library_file: Entity<LibraryFileView>,
     agent_setup: Entity<AgentSetupView>,
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
@@ -477,12 +476,6 @@ impl SettingsView {
                 cx,
             )
         });
-        let prefix = cx.new(|_| {
-            super::prefix_settings::PrefixView::new(
-                super::prefix_settings::Placement::Settings,
-                Some(library.clone()),
-            )
-        });
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Settings, cx));
         let parent = cx.weak_entity();
@@ -515,9 +508,6 @@ impl SettingsView {
                 }
             }),
             cx.observe(&setup_route, |view, _, cx| {
-                // Setup changes the prefix too (Continue on its Harnesses step).
-                view.prefix
-                    .update(cx, super::prefix_settings::PrefixView::sync);
                 view.refresh_facts(cx);
             }),
             cx.observe(&library_status, |_, _, cx| cx.notify()),
@@ -549,7 +539,6 @@ impl SettingsView {
             account,
             harnesses,
             sources,
-            prefix,
             library_file,
             agent_setup,
             agent_eval_budget,
@@ -853,12 +842,6 @@ impl SettingsView {
                     this.set_adopt_harness_plugins(*enabled, cx);
                 })),
         ))
-    }
-
-    /// Kitling's prefix before each of the person's own skills, which also names Kitling's
-    /// plugin in Claude Code.
-    fn render_prefix_settings(&self) -> SettingsGroup {
-        settings_panel("Prefix").child(self.prefix.clone())
     }
 
     fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> SettingsGroup {
@@ -1496,7 +1479,6 @@ impl Render for SettingsView {
                 .gap_6()
                 .child(self.harnesses.clone())
                 .child(self.render_harness_plugins_settings(cx))
-                .child(self.render_prefix_settings())
                 .child(self.render_harness_checks_settings(cx))
                 .into_any_element(),
             SettingsPage::Agents => v_flex()

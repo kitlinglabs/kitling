@@ -25,6 +25,7 @@ pub mod queries;
 pub mod read_models;
 pub mod recovery;
 pub mod responder;
+pub mod setup;
 #[cfg(test)]
 mod test_support;
 

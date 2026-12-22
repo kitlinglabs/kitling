@@ -1,8 +1,8 @@
 //! Harness spec validation: internal references, path safety, templates, and codec ids.
 
 use super::{
-    FieldTemplate, HOME_ROOT, HarnessSpec, HeadlessAuth, HeadlessSpec, PLUGIN_ROOT, PRIMARY_ROOT,
-    ScopePaths, SpecError,
+    FieldTemplate, HOME_ROOT, HarnessSpec, HeadlessAuth, HeadlessSpec, PRIMARY_ROOT, ScopePaths,
+    SpecError,
 };
 use super::{codec, resolve};
 use domain::{harness::HarnessId, resource::ResourceKind};
@@ -70,8 +70,8 @@ impl HarnessSpec {
         if !self.roots.contains_key(PRIMARY_ROOT) {
             return Err(self.invalid("the `config` root is required"));
         }
-        if self.roots.contains_key(HOME_ROOT) || self.roots.contains_key(PLUGIN_ROOT) {
-            return Err(self.invalid("the `home` and `plugin` root names are reserved"));
+        if self.roots.contains_key(HOME_ROOT) {
+            return Err(self.invalid("the `home` root name is reserved"));
         }
         for (name, root) in &self.roots {
             if let Some(env) = &root.env {
@@ -107,7 +107,7 @@ impl HarnessSpec {
             self.known_layout(&reference.layout)?;
         }
         self.known_layout(&self.user.default_layout)?;
-        if let Some(plugin) = &self.user.plugin {
+        if let Some(plugin) = self.trial_plugin() {
             self.safe(&plugin.path, false)?;
             if HarnessId::parse(&plugin.name).is_err() || plugin.name.contains(':') {
                 return Err(
@@ -355,10 +355,7 @@ impl HarnessSpec {
         Ok(())
     }
     fn known_root(&self, name: &str) -> Result<(), SpecError> {
-        if name == HOME_ROOT
-            || (name == PLUGIN_ROOT && self.user.plugin.is_some())
-            || self.roots.contains_key(name)
-        {
+        if name == HOME_ROOT || self.roots.contains_key(name) {
             Ok(())
         } else {
             Err(self.invalid(format!("unknown root {name}")))

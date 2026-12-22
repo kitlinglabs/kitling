@@ -1,0 +1,236 @@
+//! What keeps an item from being delivered under its name: the person's own folder or file there,
+//! or another item that answers to the name in the same harness. Kitling writes over neither on
+//! its own; the one Target waits, and the detail says why and offers a way on.
+
+use std::path::{Path, PathBuf};
+
+use domain::installation::{HarnessTarget, InstallationReceipt};
+use domain::resource::{NativeSourceRef, Resource, ResourceKind, SourceStatus};
+use engine::read_models::OtherResource;
+use engine::target_application::{DeliveryHold, TargetApplicationError, TargetInstallPlan};
+use harnesses::error::HarnessError;
+
+use super::taken_instruction::{changed_copy, same_path};
+use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
+
+impl SqliteLibraryBackend {
+    /// Why `plan` for `resource` waits: what already has its name there.
+    pub(super) fn delivery_hold(
+        &self,
+        resource: &Resource,
+        plan: &TargetInstallPlan,
+        targets: Option<&[HarnessTarget]>,
+    ) -> Result<Option<DeliveryHold>, SqliteLibraryBackendError> {
+        let changes_bytes = plan
+            .plan
+            .changes
+            .iter()
+            .any(|change| change.before_digest != change.after_digest);
+        if !changes_bytes {
+            return Ok(None);
+        }
+        if (plan.replaces_unverified_files()
+            || plan.instruction_file_taken(resource.kind).is_some())
+            && self.has_other_holder(&resource.id, &plan.target.id, &plan.plan.changes)
+        {
+            return Ok(Some(DeliveryHold::OtherResource));
+        }
+        if plan.instruction_file_taken(resource.kind).is_some() {
+            return Ok(Some(DeliveryHold::PersonsCopy));
+        }
+        let snapshot = self.plan_snapshot(&resource.id, targets)?;
+        let Some(target) = snapshot
+            .targets
+            .iter()
+            .find(|target| target.id == plan.target.id)
+        else {
+            return Ok(None);
+        };
+        if self.other_kind_holder(resource, target).is_some() {
+            return Ok(Some(DeliveryHold::OtherResource));
+        }
+        Ok(self
+            .persons_copy_in_the_way(resource, target, &snapshot.installation_receipts)
+            .map(|_| DeliveryHold::PersonsCopy))
+    }
+
+    /// A plan refused because a tracked copy changed is refused as [`HarnessError::NameTaken`]
+    /// when Kitling never delivered into that copy: it is the person's, not an edit to sync.
+    pub(super) fn planning_error(
+        &self,
+        request: &engine::applications::TargetInstallPlanInput,
+        error: TargetApplicationError,
+    ) -> SqliteLibraryBackendError {
+        let error = SqliteLibraryBackendError::Target(error);
+        if changed_copy(&error).is_none() {
+            return error;
+        }
+        let taken = self
+            .current_resource(&request.resource_id)
+            .and_then(|resource| {
+                let snapshot = self.plan_snapshot(&resource.id, request.targets.as_deref())?;
+                Ok(snapshot
+                    .targets
+                    .iter()
+                    .find(|target| target.id == request.target_id.as_str())
+                    .and_then(|target| {
+                        let taken = self.persons_copy_in_the_way(
+                            &resource,
+                            target,
+                            &snapshot.installation_receipts,
+                        );
+                        self.taken_names.planned(
+                            &resource.id,
+                            (&target.id, target.harness, target.scope),
+                            taken.is_some(),
+                        );
+                        taken
+                    }))
+            })
+            .ok()
+            .flatten();
+        taken.map_or(error, |path| {
+            SqliteLibraryBackendError::Target(TargetApplicationError::HarnessAdapter(Box::new(
+                HarnessError::NameTaken(path),
+            )))
+        })
+    }
+
+    /// Where delivery to `target` keeps or writes its copy of `resource`.
+    fn delivery_location(&self, resource: &Resource, target: &HarnessTarget) -> Option<PathBuf> {
+        self.harness_target_gateway
+            .in_place_folder(resource, target)
+            .or_else(|| harnesses::catalog::delivery_path(resource, target))
+    }
+
+    /// The folder or file of the person's own that delivery of `resource` to `target` would
+    /// change: no receipt covers it, Kitling never delivered into it, and it holds something
+    /// other than a version of `resource`.
+    pub(super) fn persons_copy_in_the_way(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+        receipts: &[InstallationReceipt],
+    ) -> Option<PathBuf> {
+        if resource.kind == ResourceKind::Instruction {
+            return None;
+        }
+        let path = self.delivery_location(resource, target)?;
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        if metadata.file_type().is_symlink()
+            || holds_kitlings_copy(resource, receipts, &path)
+            // One that can't be read is a problem delivery itself reports.
+            || self.holds_a_version(resource, &path).unwrap_or(true)
+        {
+            return None;
+        }
+        Some(path)
+    }
+
+    /// Whether the copy at `path` holds exactly a version of `resource` the Library has; `None`
+    /// when it can't be read.
+    fn holds_a_version(&self, resource: &Resource, path: &Path) -> Option<bool> {
+        let files = harnesses::folder_import::read_copy(path).ok()?;
+        let single_file = path.is_file();
+        let manifest = files
+            .into_iter()
+            .map(|file| file.manifest)
+            .filter(|file| !crate::edit_review::is_noise(&file.relative_path))
+            .map(|mut file| {
+                if single_file {
+                    file.relative_path.clone_from(&resource.entrypoint_path);
+                }
+                file
+            })
+            .collect::<Vec<_>>();
+        Some(
+            self.recoverable_digests(resource)
+                .iter()
+                .any(|digest| domain::bundle_digest::bundle_digest_matches(digest, &manifest)),
+        )
+    }
+
+    /// The Skill of `resource`'s name, for a Command (or the Command, for a Skill), that `target`'s
+    /// harness already has where it runs both alike (Claude Code's `/deploy`). The one it has
+    /// keeps the name: `None` once `resource` is there itself.
+    pub(super) fn other_kind_holder(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+    ) -> Option<(String, OtherResource)> {
+        let other_kind = match resource.kind {
+            ResourceKind::Skill => ResourceKind::Command,
+            ResourceKind::Command => ResourceKind::Skill,
+            ResourceKind::Agent | ResourceKind::Instruction => return None,
+        };
+        if !harnesses::spec::spec(target.harness).runs_commands_as_skills(target.scope) {
+            return None;
+        }
+        let snapshot = self
+            .with_projection_index_store(
+                storage::library_store::LibraryStore::authoritative_metadata_snapshot,
+            )
+            .ok()?;
+        let copy_at_target = |candidate: &Resource| {
+            snapshot
+                .installation_receipts
+                .iter()
+                .find(|receipt| {
+                    receipt.resource_id == candidate.id && receipt.target_id == target.id
+                })
+                .map(|receipt| receipt.artifact_root.clone())
+                .or_else(|| {
+                    candidate
+                        .sources
+                        .iter()
+                        .find(|source| source_is_at(source, target))
+                        .map(|source| source.logical_path.clone())
+                })
+        };
+        if copy_at_target(resource).is_some() {
+            return None;
+        }
+        let name = harnesses::delivered_name::delivered_name(resource, target);
+        snapshot
+            .resources
+            .iter()
+            .filter(|other| {
+                other.kind == other_kind
+                    && harnesses::delivered_name::delivered_name(other, target) == name
+            })
+            .find_map(|other| {
+                Some((
+                    copy_at_target(other)?,
+                    OtherResource {
+                        resource_id: other.id.clone(),
+                        name: other.name.clone(),
+                        kind: other.kind,
+                    },
+                ))
+            })
+    }
+}
+
+fn source_is_at(source: &NativeSourceRef, target: &HarnessTarget) -> bool {
+    source.harness == target.harness
+        && source.scope == target.scope
+        && source.project_id == target.project_id
+        && source.status != SourceStatus::Missing
+}
+
+/// Whether Kitling has delivered `resource` into the copy at `path`: a receipt covers it, or it is
+/// a folder of the person's own that delivery already brought up to date.
+pub(super) fn holds_kitlings_copy(
+    resource: &Resource,
+    receipts: &[InstallationReceipt],
+    path: &Path,
+) -> bool {
+    receipts.iter().any(|receipt| {
+        receipt.resource_id == resource.id && same_path(Path::new(&receipt.artifact_root), path)
+    }) || resource.sources.iter().any(|source| {
+        source.delivered_bundle_digest.is_some()
+            && source.status != SourceStatus::Missing
+            && (same_path(Path::new(&source.logical_path), path)
+                || same_path(Path::new(&source.real_path), path))
+    })
+}

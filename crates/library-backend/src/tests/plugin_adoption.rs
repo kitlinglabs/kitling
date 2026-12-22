@@ -477,7 +477,8 @@ fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box
 }
 
 #[test]
-fn a_user_copy_is_kept_and_the_same_bytes_are_linked() -> Result<(), Box<dyn Error>> {
+fn a_users_own_skill_keeps_its_name_beside_the_plugins_and_the_same_bytes_are_linked()
+-> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
     let theirs = &skill_md("release-notes", "Mine", "My notes");
     let edited = fixture.import_skill("release-notes", theirs)?;
@@ -503,16 +504,27 @@ fn a_user_copy_is_kept_and_the_same_bytes_are_linked() -> Result<(), Box<dyn Err
         .map(|member| (path_of(member), member.resource_id.as_str()))
         .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(followers.get("skills/changelog"), Some(&linked.as_str()));
-    assert!(
-        !followers.contains_key("skills/release-notes"),
+    assert_ne!(
+        followers.get("skills/release-notes"),
+        Some(&edited.as_str()),
         "their own release-notes does not follow the plugin"
     );
-    assert_eq!(
-        fixture.names()?,
-        ["changelog", "release-notes", "reviewer"],
-        "no second release-notes"
-    );
     let after = load_test_snapshot(fixture.library.path())?;
+    let mut slugs = after
+        .resources
+        .iter()
+        .map(|resource| (resource.slug.to_string(), resource.id == edited.as_str()))
+        .collect::<Vec<_>>();
+    slugs.sort();
+    assert_eq!(
+        slugs,
+        [
+            ("changelog".to_owned(), false),
+            ("release-notes".to_owned(), true),
+            ("release-tools-release-notes".to_owned(), false),
+            ("reviewer".to_owned(), false),
+        ]
+    );
     for id in [&edited, &linked] {
         let digest = |snapshot: &LibrarySnapshot| {
             snapshot

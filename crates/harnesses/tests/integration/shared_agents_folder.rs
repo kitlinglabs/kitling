@@ -22,7 +22,7 @@ use crate::common::{files, resource};
 
 const SLUG: &str = "careful-review";
 /// The name Kitling delivers it under at user scope.
-const DELIVERED: &str = "kitling-careful-review";
+const DELIVERED: &str = "careful-review";
 
 fn home_with(roots: &[&str]) -> Result<(TempDir, PathBuf), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
@@ -239,7 +239,7 @@ fn an_allowed_codex_skill_renders_without_reader_fields() -> Result<(), Box<dyn 
     let shared = home.join(".agents/skills").join(DELIVERED);
     assert_eq!(
         fs::read_to_string(shared.join("SKILL.md"))?,
-        "---\nname: kitling-careful-review\ndescription: Go slowly.\n---\n\n# Careful review\n",
+        "---\nname: careful-review\ndescription: Go slowly.\n---\n# Careful review\n",
     );
     assert!(!shared.join("agents").exists());
     Ok(())

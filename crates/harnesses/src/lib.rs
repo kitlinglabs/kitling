@@ -19,6 +19,7 @@ pub mod folder_import;
 pub mod inventory;
 pub mod invocation_keys;
 pub mod kitling_plugin;
+pub mod leftovers;
 pub mod linked_delivery;
 pub mod marketplace;
 pub mod marketplace_publish;

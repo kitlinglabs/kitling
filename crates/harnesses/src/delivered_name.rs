@@ -1,12 +1,10 @@
 //! The name Kitling delivers a Skill, Agent or Command under at a Target.
 //!
 //! The Library slug stays the Resource's identity (MCP URIs, editing, Discover); the delivered
-//! name is computed from it, never stored. At a user Target an item of the user's own is
-//! `<prefix>-<slug>` (Kitling's prefix, `kitling` unless the user changed it); a member of a
-//! marketplace plugin is `<plugin>-<slug>`, so two skills named `review` load side by side in
-//! every harness. Kitling's own plugin (Claude Code's skills-directory plugin) already carries
-//! the prefix as its namespace (`/kitling:review`), so own items keep their slug there. At every
-//! Project Target, the delivered name is the slug.
+//! name is computed from it, never stored. An item keeps its slug everywhere, so what a person
+//! called `deploy` stays `/deploy`. Only a member of a marketplace plugin is `<plugin>-<slug>` at
+//! a user Target, so two skills named `review` load side by side in every harness; at a Project
+//! Target it is the slug too.
 //!
 //! Folders and frontmatter `name` both use it: several harnesses require the two to match.
 
@@ -27,25 +25,14 @@ use crate::error::{HarnessError, Result};
 /// under one rather than cut it.
 pub const MAX_DELIVERED_NAME: usize = ResourceSlug::MAX_INVOCATION_BYTES;
 
-/// The name `resource` is delivered under at `target`.
+/// The name `resource` is delivered under at `target`: the same at every user Target.
 #[must_use]
 pub fn delivered_name(resource: &Resource, target: &HarnessTarget) -> String {
     let slug = resource.slug.as_str();
     if resource.kind == ResourceKind::Instruction || target.scope == Scope::Project {
         return slug.to_owned();
     }
-    if let Some(name) = engine::plugin_name::plugin_item_name(resource) {
-        return name;
-    }
-    match target.install_roots.name_prefix.as_deref() {
-        Some(prefix)
-            if !crate::spec::spec(target.harness)
-                .installs_into_plugin(target.scope, resource.kind) =>
-        {
-            engine::plugin_name::named(prefix, slug)
-        }
-        _ => slug.to_owned(),
-    }
+    engine::plugin_name::plugin_item_name(resource).unwrap_or_else(|| slug.to_owned())
 }
 
 /// Whether `name` can be delivered: at most [`MAX_DELIVERED_NAME`] bytes.
@@ -57,7 +44,7 @@ pub const fn fits(name: &str) -> bool {
 /// `resource` as delivery writes it at `target`: under its delivered name.
 ///
 /// Its frontmatter `name` is set to that name. Borrowed unchanged when the delivered name is
-/// the slug, so a delivery without a prefix writes exactly what it always did.
+/// the slug, so nothing of the person's own is rewritten.
 ///
 /// # Errors
 /// [`HarnessError::DeliveredNameTooLong`] when the delivered name is over
@@ -70,8 +57,7 @@ pub fn as_delivered<'r>(
 }
 
 /// `resource` named as a plugin item is delivered at every user Target (`<plugin>-<slug>`):
-/// how a copy Kitling wrote for it reads, whatever the prefix. Borrowed for an item of the
-/// user's own.
+/// how a copy Kitling wrote for it reads. Borrowed for an item of the user's own.
 ///
 /// # Errors
 /// As [`as_delivered`].
@@ -80,8 +66,13 @@ pub fn as_plugin_item(resource: &Resource) -> Result<Cow<'_, Resource>> {
         .map_or(Ok(Cow::Borrowed(resource)), |name| renamed(resource, name))
 }
 
-fn renamed(resource: &Resource, name: String) -> Result<Cow<'_, Resource>> {
-    if name == resource.slug.as_str() {
+/// `resource` as delivery writes it under `name`. Borrowed when that is its slug and its files say
+/// so: an item installed beside another of its name (`acme-review`) still calls itself `review`.
+///
+/// # Errors
+/// As [`as_delivered`].
+pub fn renamed(resource: &Resource, name: String) -> Result<Cow<'_, Resource>> {
+    if name == resource.slug.as_str() && says_its_name(resource, &name) {
         return Ok(Cow::Borrowed(resource));
     }
     if !fits(&name) {
@@ -99,6 +90,18 @@ fn renamed(resource: &Resource, name: String) -> Result<Cow<'_, Resource>> {
     Ok(Cow::Owned(
         Resource::try_from_fields(fields)?.with_plugin(plugin),
     ))
+}
+
+/// Whether the frontmatter `name` of `resource`, if it has one, makes `name`.
+fn says_its_name(resource: &Resource, name: &str) -> bool {
+    split_skill_frontmatter(&resource.entrypoint_content).is_none_or(|(header, _)| {
+        header
+            .iter()
+            .find_map(|line| line.strip_prefix("name:"))
+            .is_none_or(|value| {
+                domain::resource::slugify(value.trim().trim_matches(['"', '\''])).as_str() == name
+            })
+    })
 }
 
 #[cfg(test)]

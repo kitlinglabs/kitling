@@ -225,18 +225,17 @@ impl PluginFixture {
     }
 
     fn claude_copy(&self) -> std::path::PathBuf {
-        self.home
-            .join(".claude/skills/kitling/skills/release-notes")
+        self.home.join(".claude/skills/release-notes")
     }
 
     fn has_claude_copy(&self) -> bool {
         std::fs::symlink_metadata(self.claude_copy()).is_ok()
     }
 
-    /// Codex has Kitling's copy: under the slug for the person's own Resource, or under
+    /// Codex has Kitling's copy: by the slug for the person's own Resource, or under
     /// `acme-tools-release-notes` once the Resource is the plugin's member.
     fn has_codex_copy(&self) -> bool {
-        ["kitling-release-notes", "acme-tools-release-notes"]
+        ["release-notes", "acme-tools-release-notes"]
             .iter()
             .any(|name| {
                 self.home
@@ -420,9 +419,9 @@ fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> Te
     ))?;
     std::fs::create_dir_all(fixture.home.join(".cursor"))?;
     crate::test_support::install_test_harness_stub(&fixture.home, ".cursor")?;
-    let cursor_copy = fixture
-        .home
-        .join(".cursor/skills/kitling-release-notes/SKILL.md");
+    // Cursor reads Claude Code's folder, so Kitling's one copy there serves both.
+    let claude_copy = fixture.claude_copy().join("SKILL.md");
+    let cursor_copy = fixture.home.join(".cursor/skills/release-notes");
     let refresh = || {
         assert!(fixture.harness.scheduler().enqueue_refresh());
         fixture.harness.runtime.run_until_idle();
@@ -431,7 +430,8 @@ fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> Te
     fixture.enable_plugin(false)?;
     fixture.observe();
     let resource_id = fixture.import(SKILL)?;
-    assert!(cursor_copy.exists(), "no plugin gives Cursor the Skill yet");
+    assert!(claude_copy.exists(), "no plugin gives them the Skill yet");
+    assert!(!cursor_copy.exists());
 
     fixture.enable_plugin(true)?;
     fixture.observe();
@@ -449,18 +449,18 @@ fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> Te
         "Cursor loads it from Claude Code's plugin"
     );
     refresh();
-    assert!(!cursor_copy.exists(), "Kitling's duplicate goes");
+    assert!(!claude_copy.exists(), "Kitling's duplicate goes");
 
     fixture.enable_plugin(false)?;
     fixture.observe();
-    assert!(cursor_copy.exists(), "Kitling's copy comes back");
+    assert!(claude_copy.exists(), "Kitling's copy comes back");
 
-    // A copy changed in Cursor is someone's edit: it stays beside the plugin's.
-    std::fs::write(&cursor_copy, SKILL.replace("# Notes", "# My notes"))?;
+    // A changed copy is someone's edit: it stays beside the plugin's.
+    std::fs::write(&claude_copy, SKILL.replace("# Notes", "# My notes"))?;
     fixture.enable_plugin(true)?;
     fixture.observe();
     refresh();
-    assert!(cursor_copy.exists(), "an edited copy stays");
+    assert!(claude_copy.exists(), "an edited copy stays");
     Ok(())
 }
 
@@ -532,7 +532,7 @@ fn a_cursor_marketplace_plugin_is_said_to_maybe_load_a_skill_of_the_name_and_cur
     assert!(
         fixture
             .home
-            .join(".cursor/skills/kitling-release-notes/SKILL.md")
+            .join(".cursor/skills/release-notes/SKILL.md")
             .exists(),
         "Kitling can't tell the plugin is on, so Cursor keeps Kitling's copy"
     );
@@ -772,11 +772,7 @@ impl PluginFixture {
     }
 
     fn has_claude_design_copy(&self) -> bool {
-        std::fs::symlink_metadata(
-            self.home
-                .join(".claude/skills/kitling/skills/frontend-design"),
-        )
-        .is_ok()
+        std::fs::symlink_metadata(self.home.join(".claude/skills/frontend-design")).is_ok()
     }
 }
 
@@ -986,10 +982,7 @@ fn a_trusted_project_turning_a_user_plugin_off_delivers_no_user_copy() -> TestRe
         "a user copy would load in every repo"
     );
     assert!(
-        !fixture
-            .home
-            .join(".cursor/skills/kitling-release-notes")
-            .exists(),
+        !fixture.home.join(".cursor/skills/release-notes").exists(),
         "Cursor loads the same plugin"
     );
     assert!(PluginFixture::claude_receipt(&detail).is_none());
@@ -1456,8 +1449,8 @@ fn before_the_first_observation_nothing_is_delivered_to_plugin_harnesses() -> Te
         "every Target waits for the first observation, and the create says so"
     );
     let copies = [
-        home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md"),
-        home.join(".agents/skills/kitling-instant-skill/SKILL.md"),
+        home.join(".claude/skills/instant-skill/SKILL.md"),
+        home.join(".agents/skills/instant-skill/SKILL.md"),
     ];
     assert!(copies.iter().all(|copy| !copy.exists()));
 
@@ -1615,8 +1608,8 @@ fn a_failing_observation_is_retried_and_then_stops_deferring_delivery() -> TestR
     let harness = CreateHarness { runtime };
     let _ = harness.create(skill_input(domain::resource::InvocationPolicy::default()));
     let copies = [
-        home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md"),
-        home.join(".agents/skills/kitling-instant-skill/SKILL.md"),
+        home.join(".claude/skills/instant-skill/SKILL.md"),
+        home.join(".agents/skills/instant-skill/SKILL.md"),
     ];
     assert!(copies.iter().all(|copy| !copy.exists()), "deferred");
 
@@ -1930,9 +1923,7 @@ fn a_later_reconciliation_keeps_an_edit_taken_in_from_a_harness() -> TestResult 
     fixture.observe();
     let resource_id = fixture.import(SKILL)?;
     fixture.observe();
-    let codex_copy = fixture
-        .home
-        .join(".agents/skills/kitling-release-notes/SKILL.md");
+    let codex_copy = fixture.home.join(".agents/skills/release-notes/SKILL.md");
     let edited = EDITED_SKILL;
     std::fs::write(&codex_copy, edited)?;
     fixture.observe();
@@ -2088,9 +2079,7 @@ fn plugin_provided_target_is_left_alone_by_automatic_sync() -> TestResult {
     let resource_id = fixture.import(SKILL)?;
     fixture.observe();
 
-    let kitling_copy = fixture
-        .home
-        .join(".claude/skills/kitling/skills/release-notes/SKILL.md");
+    let kitling_copy = fixture.home.join(".claude/skills/release-notes/SKILL.md");
     PluginFixture::write(&kitling_copy, EDITED_SKILL)?;
     assert!(
         fixture

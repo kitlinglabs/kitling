@@ -488,13 +488,16 @@ impl InstallSheet {
                     .collect::<BTreeSet<_>>();
                 self.answers
                     .retain(|question, _| questions.contains(question));
-                if !matches!(
-                    subject.install_preview().and_then(NameClash::of),
-                    Some(NameClash::Taken { replaceable })
-                        if replaceable || self.clash == Some(ClashAnswer::KeepBoth)
-                ) {
-                    self.clash = None;
-                }
+                // Keep both is chosen until the person says otherwise: nothing of theirs changes.
+                self.clash = match subject.install_preview().and_then(NameClash::of) {
+                    Some(NameClash::Taken { replaceable: true })
+                        if self.clash == Some(ClashAnswer::ReplaceYours) =>
+                    {
+                        self.clash
+                    }
+                    Some(NameClash::Taken { .. }) => Some(ClashAnswer::KeepBoth),
+                    Some(NameClash::SameFiles) | None => None,
+                };
                 InstallPhase::Ready {
                     subject,
                     outcome: if self.read.after_conflict {

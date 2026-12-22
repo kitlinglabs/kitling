@@ -35,11 +35,6 @@ impl Trash {
     }
 
     pub(crate) fn move_item(&self, path: &Path) -> io::Result<()> {
-        self.move_item_to(path).map(drop)
-    }
-
-    /// Moves `path` to the Trash and returns where it is there, so it can be put back.
-    pub(crate) fn move_item_to(&self, path: &Path) -> io::Result<PathBuf> {
         match self {
             Self::System => move_to_system_trash(path),
             Self::Folder(folder) => move_into_folder(folder, path),
@@ -48,7 +43,7 @@ impl Trash {
 }
 
 #[cfg(target_os = "macos")]
-fn move_to_system_trash(path: &Path) -> io::Result<PathBuf> {
+fn move_to_system_trash(path: &Path) -> io::Result<()> {
     use objc2_foundation::{NSFileManager, NSURL};
     let url = NSURL::from_file_path(path).ok_or_else(|| {
         io::Error::new(
@@ -56,24 +51,20 @@ fn move_to_system_trash(path: &Path) -> io::Result<PathBuf> {
             "the path cannot be named as a file URL",
         )
     })?;
-    let mut resulting = None;
     NSFileManager::defaultManager()
-        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
-        .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
-    resulting
-        .and_then(|url| url.to_file_path())
-        .ok_or_else(|| io::Error::other("the Trash did not say where the item went"))
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| io::Error::other(error.localizedDescription().to_string()))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn move_to_system_trash(_path: &Path) -> io::Result<PathBuf> {
+fn move_to_system_trash(_path: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "there is no system Trash on this platform",
     ))
 }
 
-fn move_into_folder(folder: &Path, path: &Path) -> io::Result<PathBuf> {
+fn move_into_folder(folder: &Path, path: &Path) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -87,7 +78,7 @@ fn move_into_folder(folder: &Path, path: &Path) -> io::Result<PathBuf> {
         match fs::symlink_metadata(&destination) {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return fs::rename(path, &destination).map(|()| destination);
+                return fs::rename(path, destination);
             }
             Err(error) => return Err(error),
         }

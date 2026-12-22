@@ -24,17 +24,15 @@ mod kitling_skill;
 mod library_handles;
 mod library_requests;
 mod numbered_copies;
-mod old_folders;
 #[cfg(test)]
 mod pending_change_tests;
 mod plugin_duplicate_cleanup;
-#[cfg(test)]
-mod plugin_name_tests;
 mod project_suggestions;
 mod project_trust;
 pub mod proposals;
 mod publications;
 mod registry;
+mod setup;
 pub mod sources;
 mod subscriber_delivery;
 pub mod subscriber_mailbox;
@@ -78,7 +76,6 @@ pub struct HarnessAvailability {
     read_model: HarnessConfigurationReadModel,
     detection_landed: bool,
     root_changes: Vec<engine::harness_catalog::TargetRootChange>,
-    plugin_name: String,
 }
 
 impl HarnessAvailability {
@@ -95,11 +92,6 @@ impl HarnessAvailability {
     #[must_use]
     pub fn root_changes(&self) -> &[engine::harness_catalog::TargetRootChange] {
         &self.root_changes
-    }
-
-    #[must_use]
-    pub fn plugin_name(&self) -> &str {
-        &self.plugin_name
     }
 
     #[must_use]
@@ -123,12 +115,11 @@ impl HarnessAvailability {
 
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub fn for_test(read_model: HarnessConfigurationReadModel, detection: Detection) -> Self {
+    pub const fn for_test(read_model: HarnessConfigurationReadModel, detection: Detection) -> Self {
         Self {
             read_model,
             detection_landed: matches!(detection, Detection::Landed),
             root_changes: Vec::new(),
-            plugin_name: engine::plugin_name::DEFAULT_PREFIX.to_owned(),
         }
     }
 }
@@ -210,12 +201,10 @@ impl ApplicationSupervisor {
         }
         let mut registry = build(cx);
         let read_model = registry.current_harness_read_model();
-        let plugin_name = registry.harness_host.plugin_name();
         let harness_availability = cx.new(|_| HarnessAvailability {
             read_model,
             detection_landed: false,
             root_changes: Vec::new(),
-            plugin_name,
         });
         registry.harness_availability = Some(harness_availability.clone());
         let supervisor = Self {

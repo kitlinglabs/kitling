@@ -778,12 +778,32 @@ fn a_marketplace_members_row_names_its_plugin() -> Result<(), Box<dyn std::error
             ("Wrangler".to_owned(), Some("cloudflare".to_owned())),
         ]
     );
-    let status = store.read_model(&crate::library_store::AwaitedDelivery::Nothing, None)?;
-    assert_eq!(
-        (status.resource_count, status.own_item_count),
-        (2, 1),
-        "the prefix renames only the person's own items"
-    );
+
+    // The index holds neither the plugin's name nor the slug, but people search for what they
+    // type in a harness.
+    for (query, found) in [
+        ("cloudflare-wrangler", vec!["Wrangler"]),
+        ("/cloudflare:wrangler", vec!["Wrangler"]),
+        ("cloudflare", vec!["Wrangler"]),
+        ("$review", vec!["Review"]),
+        ("flare-wrangler", vec![]),
+        ("cloudflare review", vec![]),
+    ] {
+        for sort in [ResourceSort::Name, ResourceSort::LastObservedNewest] {
+            let request = ResourcePageRequest {
+                sort,
+                ..ResourcePageRequest::new(0, 25, query, None)
+            };
+            let page = store.indexed_resource_page(&request, None)?;
+            let names = page
+                .entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(names, found, "{query} by {sort:?}");
+            assert_eq!(page.total_count, found.len(), "{query} by {sort:?}");
+        }
+    }
     Ok(())
 }
 

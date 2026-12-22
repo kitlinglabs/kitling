@@ -647,15 +647,12 @@ fn source_location_keys<'a>(
     keys
 }
 
-/// `put_back` are the folders Setup moved to the Trash that the person put back
-/// ([`crate::SqliteLibraryBackend::put_back_folders`]): theirs again, whatever their bytes.
 pub(crate) fn refresh_snapshot_resources(
     snapshot: &LibrarySnapshot,
     harness_environment: &HarnessEnvironment,
     inventory: &mut SourceInventory,
     request: &SourceRefreshRequest,
     active_harnesses: &[HarnessId],
-    put_back: &[PathBuf],
 ) -> Result<SourceRefreshResult, harnesses::error::HarnessError> {
     let mut scan = inventory.refresh_for_harnesses(
         snapshot,
@@ -668,7 +665,7 @@ pub(crate) fn refresh_snapshot_resources(
         review_delivered_copies(snapshot, harness_environment, request, active_harnesses);
     let index = ReconciliationIndex::new(snapshot);
     for candidate in &mut scan.candidates {
-        classify_candidate_with_index(&mut candidate.item, snapshot, &index, put_back);
+        classify_candidate_with_index(&mut candidate.item, snapshot, &index);
     }
     inventory.observed_copies = observed_source_copies(snapshot, &index, &scan.candidates);
     scan.report.items = scan
@@ -1076,7 +1073,6 @@ fn classify_candidate_with_index(
     item: &mut DiscoveredResource,
     snapshot: &LibrarySnapshot,
     index: &ReconciliationIndex,
-    put_back: &[PathBuf],
 ) {
     let requires_review = matches!(
         item.status,
@@ -1115,22 +1111,11 @@ fn classify_candidate_with_index(
         return;
     }
     // Kitling's own delivered bytes, found where no receipt says they are (another Harness's
-    // folder, a link, or a copy whose receipt was lost), already belong to that Resource. A
-    // folder the person put back from the Trash is theirs, even when it holds those bytes.
-    let put_back_here = item.locations.iter().any(|location| {
-        [&location.logical_path, &location.real_path]
-            .into_iter()
-            .any(|path| {
-                put_back
-                    .iter()
-                    .any(|folder| Path::new(&logical_artifact_path(path)) == folder)
-            })
-    });
-    if !put_back_here
-        && let Some(receipt) = snapshot
-            .installation_receipts
-            .iter()
-            .find(|receipt| receipt_holds_manifest(receipt, &item.files))
+    // folder, a link, or a copy whose receipt was lost), already belong to that Resource.
+    if let Some(receipt) = snapshot
+        .installation_receipts
+        .iter()
+        .find(|receipt| receipt_holds_manifest(receipt, &item.files))
     {
         item.status = DiscoveryStatus::Superseded;
         item.linked_resource_id = Some(receipt.resource_id.to_string());

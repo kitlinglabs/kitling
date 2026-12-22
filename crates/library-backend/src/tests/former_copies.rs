@@ -1,11 +1,12 @@
-//! A user's own Claude Code copy beside Kitling's plugin, and Kitling's copies in a former one.
+//! Copies an earlier Kitling left in a plugin folder of its own, and the person's folders beside
+//! them, which never move.
 
 use super::*;
 use engine::commands::{CommandResult, LibraryCommand};
 
 const SKILL: &str = "---\nname: pr-review\ndescription: Review a diff\n---\n\n# Review\n";
 
-struct MoveFixture {
+struct FormerFixture {
     library: tempfile::TempDir,
     home: tempfile::TempDir,
     own: &'static str,
@@ -13,7 +14,7 @@ struct MoveFixture {
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
 }
 
-impl MoveFixture {
+impl FormerFixture {
     fn adopted() -> Result<Self, Box<dyn Error>> {
         Self::adopted_at(".claude/skills/pr-review", |_| Ok(()))
     }
@@ -54,25 +55,23 @@ impl MoveFixture {
         self.home.path().join(self.own).join("SKILL.md")
     }
 
-    fn plugin_copy(&self) -> PathBuf {
-        self.home
-            .path()
-            .join(".claude/skills/kitling/skills/pr-review/SKILL.md")
+    fn plain_copy(&self) -> PathBuf {
+        self.home.path().join(".claude/skills/pr-review/SKILL.md")
     }
 
-    fn install_into_plugin(&self) -> Result<(), Box<dyn Error>> {
+    fn install_all(&self) -> Result<(), Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
         if snapshot.resources.is_empty() {
             return Err("the skill was not adopted".into());
         }
         for resource in &snapshot.resources {
-            self.install_resource_into_plugin(&snapshot, resource)?;
+            self.install_resource(&snapshot, resource)?;
         }
         Ok(())
     }
 
-    fn install_resource_into_plugin(
+    fn install_resource(
         &self,
         snapshot: &LibrarySnapshot,
         resource: &domain::resource::Resource,
@@ -113,168 +112,42 @@ impl MoveFixture {
 }
 
 #[test]
-fn a_users_own_copy_never_moves_on_its_own() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted()?;
+fn a_folder_of_the_persons_is_the_copy_and_never_moves() -> Result<(), Box<dyn Error>> {
+    let fixture = FormerFixture::adopted()?;
     fixture.refresh()?;
-    assert_eq!(
-        fixture.own_copy_targets()?,
-        fixture.claude_folder_readers()?
-    );
-    fixture.install_into_plugin()?;
-    fixture.refresh()?;
-
-    assert_eq!(
-        fs::read_to_string(fixture.own_copy())?,
-        SKILL,
-        "the copy moved on its own"
-    );
-    assert!(fixture.plugin_copy().is_file());
-    assert_eq!(
-        fixture.own_copy_targets()?,
-        fixture.claude_folder_readers()?
-    );
-    let snapshot = load_test_snapshot(fixture.library.path())?;
-    assert_eq!(snapshot.resources.len(), 1, "the Library keeps the skill");
-    Ok(())
-}
-
-#[test]
-fn a_copy_edited_after_adoption_stays_where_it_is() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted()?;
-    fixture.install_into_plugin()?;
-    let edited = &skill_md("pr-review", "Review a diff", "Mine");
-    fs::write(fixture.own_copy(), edited)?;
-
-    fixture.refresh()?;
-
-    assert_eq!(fs::read_to_string(fixture.own_copy())?, *edited);
-    Ok(())
-}
-
-#[test]
-fn an_edited_copy_wins_over_the_plugin_copy() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted()?;
-    let edited = &skill_md("pr-review", "Review a diff", "Mine");
-    fs::write(fixture.own_copy(), edited)?;
-
-    assert_eq!(
-        fixture.own_copy_targets()?,
-        fixture.claude_folder_readers()?
-    );
-    assert_eq!(fs::read_to_string(fixture.own_copy())?, *edited);
-    Ok(())
-}
-
-#[test]
-fn a_copy_of_an_older_revision_stays_the_users_own() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted()?;
-    let resource = load_test_snapshot(fixture.library.path())?
-        .resources
-        .first()
-        .ok_or("the skill was not adopted")?
-        .clone();
-    storage::authoring::ResourceAuthoring::default().update_resource_at_current_head(
-        fixture.library.path(),
-        domain::inputs::UpdateResourceInput::of(&resource, "# Edited in Kitling\n"),
-    )?;
-    assert_eq!(
-        fixture.own_copy_targets()?,
-        fixture.claude_folder_readers()?
-    );
-    let store = storage::library_store::LibraryStore::open(fixture.library.path())?;
-    let adopted = &resource.files.first().ok_or("no file")?.digest;
-    assert!(store.revision_holds_file(&resource.id, adopted)?);
-    assert!(!store.revision_holds_file(&resource.id, "sha256:none")?);
-
-    fixture.install_into_plugin()?;
+    fixture.install_all()?;
     fixture.refresh()?;
 
     assert_eq!(fs::read_to_string(fixture.own_copy())?, SKILL);
+    let snapshot = load_test_snapshot(fixture.library.path())?;
+    assert_eq!(snapshot.resources.len(), 1, "the Library keeps the skill");
+    assert!(
+        snapshot.resources[0].sources.iter().all(|source| {
+            source.delivered_bundle_digest.as_deref()
+                == Some(snapshot.resources[0].bundle_digest.as_str())
+        }),
+        "delivered where it was found: {:?}",
+        snapshot.resources[0].sources
+    );
     Ok(())
 }
 
-#[cfg(unix)]
+/// A folder of theirs named `kitling`, with skills inside, is no plugin of Kitling's.
 #[test]
-fn a_linked_copy_and_an_ordinary_copy_both_stay() -> Result<(), Box<dyn Error>> {
-    const LINKED_SKILL: &str =
-        "---\nname: socratic-reasoning\ndescription: Ask before answering\n---\n\n# Ask\n";
-    let fixture = MoveFixture::adopted_at(".claude/skills/pr-review", |home| {
-        let target =
-            home.join(".claude/plugins/marketplaces/m/plugins/p/skills/socratic-reasoning");
-        fs::create_dir_all(&target)?;
-        fs::write(target.join("SKILL.md"), LINKED_SKILL)?;
-        fs::create_dir_all(home.join(".claude/skills"))?;
-        std::os::unix::fs::symlink(&target, home.join(".claude/skills/socratic-reasoning"))
+fn a_persons_folder_called_kitling_is_never_taken_for_kitlings_plugin() -> Result<(), Box<dyn Error>>
+{
+    let fixture = FormerFixture::adopted_at(".claude/skills/kitling", |home| {
+        let nested = home.join(".claude/skills/kitling/skills/pr-review");
+        fs::create_dir_all(&nested)?;
+        fs::write(nested.join("SKILL.md"), SKILL)
     })?;
-    let home = fixture.home.path();
-    let link = home.join(".claude/skills/socratic-reasoning");
-    let target = home.join(".claude/plugins/marketplaces/m/plugins/p/skills/socratic-reasoning");
-    let linked_bytes = fs::read(target.join("SKILL.md"))?;
-
-    fixture.install_into_plugin()?;
-    let plugin_skills = home.join(".claude/skills/kitling/skills");
-    assert!(
-        plugin_skills.join("socratic-reasoning/SKILL.md").is_file(),
-        "the plugin holds the linked skill too, so only the link keeps it from moving"
-    );
+    let folder = fixture.home.path().join(".claude/skills/kitling");
+    let before = tree_bytes(&folder)?;
+    fixture.install_all()?;
     fixture.refresh()?;
-
-    assert_eq!(
-        fs::read_to_string(fixture.own_copy())?,
-        SKILL,
-        "the ordinary copy moved"
-    );
-    assert!(fixture.plugin_copy().is_file());
-    assert!(
-        fs::symlink_metadata(&link).is_ok_and(|metadata| metadata.file_type().is_symlink()),
-        "the link was removed"
-    );
-    assert_eq!(fs::read_link(&link)?, target);
-    assert_eq!(fs::read(target.join("SKILL.md"))?, linked_bytes);
-    assert_eq!(fs::read(link.join("SKILL.md"))?, linked_bytes);
-    assert_eq!(
-        tree_names(&target)?,
-        ["SKILL.md"],
-        "the marketplace folder gained or lost files"
-    );
-    let statuses = load_test_snapshot(fixture.library.path())?
-        .resources
-        .iter()
-        .map(|resource| {
-            (
-                resource.slug.to_string(),
-                resource
-                    .sources
-                    .iter()
-                    .map(|source| source.status)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    assert_eq!(
-        statuses,
-        std::collections::BTreeMap::from([
-            (
-                "pr-review".to_owned(),
-                vec![SourceStatus::InSync, SourceStatus::InSync]
-            ),
-            (
-                "socratic-reasoning".to_owned(),
-                vec![SourceStatus::InSync, SourceStatus::InSync]
-            ),
-        ]),
-        "both copies stay tracked where they are"
-    );
+    fixture.refresh()?;
+    assert_eq!(tree_bytes(&folder)?, before);
     Ok(())
-}
-
-#[cfg(unix)]
-fn tree_names(folder: &Path) -> std::io::Result<Vec<String>> {
-    let mut names = fs::read_dir(folder)?
-        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    names.sort();
-    Ok(names)
 }
 
 fn kitling_manifest(name: &str) -> String {
@@ -284,18 +157,19 @@ fn kitling_manifest(name: &str) -> String {
 }
 
 #[test]
-fn a_former_kitling_plugin_folder_merges_into_the_active_one() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
+fn an_adopted_copy_in_a_former_plugin_folder_leaves_once_the_plain_one_is_there()
+-> Result<(), Box<dyn Error>> {
+    let fixture = FormerFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
         let manifest = home.join(".claude/skills/moonpay/.claude-plugin");
         fs::create_dir_all(&manifest)?;
         fs::write(manifest.join("plugin.json"), kitling_manifest("moonpay"))
     })?;
-    fixture.install_into_plugin()?;
+    fixture.install_all()?;
     fixture.refresh()?;
 
     assert!(
-        fixture.plugin_copy().is_file(),
-        "the active plugin has the skill"
+        fixture.plain_copy().is_file(),
+        "Claude Code has the skill by its own name"
     );
     assert!(
         !fixture.own_copy().exists(),
@@ -315,8 +189,8 @@ fn a_former_kitling_plugin_folder_merges_into_the_active_one() -> Result<(), Box
 }
 
 #[test]
-fn a_former_plugin_folder_beside_an_identical_active_copy_merges() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
+fn copies_in_two_former_plugin_folders_leave_one_plain_copy() -> Result<(), Box<dyn Error>> {
+    let fixture = FormerFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
         let manifest = home.join(".claude/skills/moonpay/.claude-plugin");
         fs::create_dir_all(&manifest)?;
         fs::write(manifest.join("plugin.json"), kitling_manifest("moonpay"))?;
@@ -331,50 +205,47 @@ fn a_former_plugin_folder_beside_an_identical_active_copy_merges() -> Result<(),
     })?;
     let snapshot = load_test_snapshot(fixture.library.path())?;
     assert_eq!(snapshot.resources.len(), 1, "one skill, adopted once");
-    fixture.install_into_plugin()?;
+    fixture.install_all()?;
     fixture.refresh()?;
 
     assert!(
-        fixture.plugin_copy().is_file(),
-        "the active plugin has the skill"
+        fixture.plain_copy().is_file(),
+        "Claude Code has the skill by its own name"
     );
     assert!(
         !fixture.own_copy().exists(),
         "Claude Code loads the skill once"
     );
-    assert!(
-        !fixture.home.path().join(".claude/skills/moonpay").exists(),
-        "the former plugin folder is retired"
-    );
+    for former in ["moonpay", "kitling"] {
+        assert!(
+            !fixture
+                .home
+                .path()
+                .join(".claude/skills")
+                .join(former)
+                .exists(),
+            "the former plugin folder {former} is retired"
+        );
+    }
     Ok(())
 }
 
-impl MoveFixture {
-    /// The user Targets whose harness reads `~/.claude/skills`: Claude Code, and Cursor.
-    fn claude_folder_readers(&self) -> Result<Vec<String>, Box<dyn Error>> {
-        let mut snapshot = load_test_snapshot(self.library.path())?;
-        apply_harness_inventory(&mut snapshot, &self.environment);
-        Ok(vec![
-            user_target(&snapshot.targets, HarnessId::ClaudeCode)?
-                .id
-                .to_string(),
-            user_target(&snapshot.targets, HarnessId::Cursor)?
-                .id
-                .to_string(),
-        ])
-    }
-
-    fn own_copy_targets(&self) -> Result<Vec<String>, Box<dyn Error>> {
-        let mut snapshot = load_test_snapshot(self.library.path())?;
-        apply_harness_inventory(&mut snapshot, &self.environment);
-        let resource = snapshot.resources.first().ok_or("the skill is gone")?;
-        let backend = SqliteLibraryBackend::with_harness_configuration(
-            self.library.path(),
-            self.environment.clone(),
-            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
-        );
-        Ok(backend.own_copy_targets(resource, &snapshot.projects, &snapshot.targets))
-    }
+/// An edited copy in the former folder stays, whatever else is delivered.
+#[test]
+fn an_edited_adopted_copy_in_a_former_plugin_folder_stays() -> Result<(), Box<dyn Error>> {
+    let fixture = FormerFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
+        let manifest = home.join(".claude/skills/moonpay/.claude-plugin");
+        fs::create_dir_all(&manifest)?;
+        fs::write(manifest.join("plugin.json"), kitling_manifest("moonpay"))
+    })?;
+    let edited = skill_md("pr-review", "Review a diff", "Mine");
+    fs::write(fixture.own_copy(), &edited)?;
+    fixture.install_all()?;
+    fixture.refresh()?;
+    fixture.refresh()?;
+    assert_eq!(fs::read_to_string(fixture.own_copy())?, edited);
+    assert!(fixture.plain_copy().is_file());
+    Ok(())
 }
 
 const SYNCED: &str = ".claude/skills/synced/org_user";
@@ -409,7 +280,7 @@ fn tree_bytes(folder: &Path) -> std::io::Result<std::collections::BTreeMap<PathB
     Ok(files)
 }
 
-impl MoveFixture {
+impl FormerFixture {
     fn adopt_synced_as_before(&self, name: &str) -> Result<(), Box<dyn Error>> {
         let home = self.home.path();
         let scratch = format!(".claude/skills/{name}-scratch");
@@ -463,7 +334,7 @@ impl MoveFixture {
 
 #[test]
 fn synced_skills_are_never_moved_or_removed() -> Result<(), Box<dyn Error>> {
-    let fixture = MoveFixture::adopted_at(".claude/skills/pr-review", |home| {
+    let fixture = FormerFixture::adopted_at(".claude/skills/pr-review", |home| {
         write_synced(home, &["pdf", "xlsx"])
     })?;
     let synced = fixture.home.path().join(SYNCED);
@@ -481,7 +352,7 @@ fn synced_skills_are_never_moved_or_removed() -> Result<(), Box<dyn Error>> {
     fixture.adopt_synced_as_before("pdf")?;
     fixture.adopt_synced_as_before("xlsx")?;
 
-    fixture.install_into_plugin()?;
+    fixture.install_all()?;
     fixture.refresh()?;
     fixture.observe()?;
 

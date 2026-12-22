@@ -39,6 +39,23 @@ pub struct TargetArtifact {
     pub files: Vec<TargetArtifactFile>,
 }
 
+impl TargetArtifact {
+    /// Whether this folder is the Library's own files, nothing added, changed or left out.
+    pub(crate) fn holds_exactly(&self, bundle: &CanonicalBundle) -> bool {
+        self.directory
+            && self.files.len() == bundle.files().len()
+            && self.files.iter().all(|file| {
+                bundle.files().iter().any(|canonical| {
+                    (
+                        &canonical.relative_path,
+                        canonical.executable,
+                        &canonical.content,
+                    ) == (&file.target_relative_path, file.executable, &file.content)
+                })
+            })
+    }
+}
+
 /// A Skill's `SKILL.md` as delivery writes it, before any harness's invocation fields.
 ///
 /// The entrypoint, with the `name` (slug) and `description` frontmatter added when missing.
@@ -152,7 +169,7 @@ pub fn holds_delivered_command(
 }
 
 /// `holds` for `resource` under its slug, or for a plugin item under `<plugin>-<slug>`: a copy
-/// Kitling wrote carries one of them, whatever the prefix was.
+/// Kitling wrote carries one of them.
 fn under_either_name(resource: &Resource, holds: impl Fn(&Resource) -> bool) -> bool {
     holds(resource)
         || crate::delivered_name::as_plugin_item(resource)
@@ -684,10 +701,153 @@ pub fn generated_supplemental_skill_files(resource: &Resource) -> Vec<(String, V
         .collect()
 }
 
+/// Where delivery writes `resource` at `target`: the folder or file under its delivered name, or
+/// the native command file it was found in.
+///
+/// `None` for an Instruction, whose place is its own setting, and for a kind the Target does not
+/// take.
+#[must_use]
+pub fn delivery_path(resource: &Resource, target: &HarnessTarget) -> Option<std::path::PathBuf> {
+    let adapter = spec(target.harness);
+    if !target.supports_kind(resource.kind) || !adapter.supports_kind(resource.kind) {
+        return None;
+    }
+    let name = crate::delivered_name::delivered_name(resource, target);
+    let relative = match resource.kind {
+        ResourceKind::Skill => adapter.skill_path(target.scope, &name),
+        ResourceKind::Agent => adapter.agent_path(target.scope, &name),
+        ResourceKind::Command => native_command_source_path(resource, target)
+            .unwrap_or_else(|| adapter.command_path(target.scope, &name).0),
+        ResourceKind::Instruction => return None,
+    };
+    Some(target.install_root(resource.kind).join(relative))
+}
+
+/// The harness that takes the person's Commands as Skills in the folder holding `path` (Claude
+/// Code's `~/.claude/skills`), or whose former Kitling plugin folder holds it.
+#[must_use]
+pub fn commands_as_skills_harness(
+    environment: &crate::inventory::HarnessEnvironment,
+    path: &Path,
+) -> Option<HarnessId> {
+    crate::spec::registry::HarnessRegistry::current()
+        .specs()
+        .filter(|adapter| adapter.supports_kind(ResourceKind::Command))
+        .find_map(|adapter| {
+            let root = adapter.configuration_root(environment)?;
+            let (relative, as_skill) = adapter.command_path(domain::resource::Scope::User, "_");
+            let folder = root.join(Path::new(&relative).parent()?);
+            (as_skill
+                && path.starts_with(&folder)
+                && (path.parent() == Some(folder.as_path())
+                    || crate::kitling_plugin::is_in_kitling_folder(environment, path)))
+            .then(|| HarnessId::parse(&adapter.id).ok())
+            .flatten()
+        })
+}
+
+/// Replaces the rendering with the Library's own files when `current`, already at `artifact`,
+/// holds exactly those: an item found in place is delivered as it is, never rewritten to add
+/// what a fresh copy would carry (a title, a harness's extra file) or to drop its eval cases.
+/// A run choice made in Kitling that the files do not say themselves is still written.
+pub(crate) fn keep_as_found(
+    rendered: &mut TargetArtifact,
+    resource: &Resource,
+    target: &HarnessTarget,
+    bundle: &CanonicalBundle,
+    artifact: &Path,
+    current: &[crate::fingerprint::TargetArtifactEntry],
+) {
+    let files = bundle.files();
+    if current.is_empty()
+        || current.len() != files.len()
+        || (!rendered.directory && files.len() != 1)
+    {
+        return;
+    }
+    let holds_the_library_files = files.iter().all(|file| {
+        let path = if rendered.directory {
+            artifact.join(&file.relative_path)
+        } else {
+            artifact.to_path_buf()
+        };
+        current.iter().any(|entry| {
+            Path::new(&entry.path) == path
+                && entry.executable == file.executable
+                && entry.digest == crate::fingerprint::sha256(&file.content)
+        })
+    });
+    if !holds_the_library_files || !files_say_the_policy(resource, target.harness, bundle) {
+        return;
+    }
+    rendered.files = files
+        .iter()
+        .map(|file| {
+            let target_relative_path = if rendered.directory {
+                file.relative_path.clone()
+            } else {
+                rendered.primary_relative_path.clone()
+            };
+            TargetArtifactFile {
+                relative_path: target_relative_path.clone(),
+                target_relative_path,
+                content: file.content.clone(),
+                executable: file.executable,
+                media_type: file.media_type.clone(),
+            }
+        })
+        .collect();
+}
+
+/// Whether the Library's files, read as discovery reads them, already say who may run
+/// `resource`.
+fn files_say_the_policy(resource: &Resource, harness: HarnessId, bundle: &CanonicalBundle) -> bool {
+    let files = bundle
+        .files()
+        .iter()
+        .map(|file| domain::discovery::DiscoveryFile {
+            manifest: domain::resource::ResourceFile {
+                relative_path: file.relative_path.clone(),
+                digest: String::new(),
+                size: 0,
+                media_type: file.media_type.clone(),
+                executable: file.executable,
+            },
+            content: file.content.clone(),
+        })
+        .collect::<Vec<_>>();
+    files
+        .iter()
+        .find(|file| file.manifest.relative_path == resource.entrypoint_path)
+        .is_some_and(|entrypoint| {
+            crate::discovery::candidate_metadata::metadata_for(
+                resource.kind,
+                resource.format,
+                harness,
+                &files,
+                &entrypoint.content,
+            )
+            .invocation_policy
+                == resource.invocation_policy
+        })
+}
+
 pub fn render(
     resource: &Resource,
     bundle: &CanonicalBundle,
     target: &HarnessTarget,
+) -> Result<TargetArtifact> {
+    let name = crate::delivered_name::delivered_name(resource, target);
+    render_named(resource, bundle, target, name)
+}
+
+/// [`render`] under `name` instead of the delivered name: what a copy an earlier Kitling wrote
+/// under another name holds.
+pub fn render_named(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+    name: String,
 ) -> Result<TargetArtifact> {
     let harness = target.harness;
     let adapter = spec(harness);
@@ -697,7 +857,7 @@ pub fn render(
             kind: format!("{:?}", resource.kind),
         });
     }
-    let delivered = crate::delivered_name::as_delivered(resource, target)?;
+    let delivered = crate::delivered_name::renamed(resource, name)?;
     let resource = &*delivered;
     if resource.kind == ResourceKind::Skill {
         return render_skill(resource, bundle, target);

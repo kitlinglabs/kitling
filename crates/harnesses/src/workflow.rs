@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use engine::canonical_bundle::CanonicalBundle;
 
-use crate::catalog::{TargetArtifact, render, render_shared_skill};
+use crate::catalog::{TargetArtifact, keep_as_found, render, render_shared_skill};
 use crate::filesystem::{
     FlushedQuarantine, JournalInspection, QuarantinedArtifact, ReviewedArtifact,
     artifact_files::{reject_non_files, validate_shape},
@@ -67,8 +67,6 @@ fn is_text(media_type: &str) -> bool {
 fn artifact_root(target: &HarnessTarget, rendered: &TargetArtifact) -> Result<PathBuf> {
     let install_root = Path::new(&rendered.root_path);
     let delivery = delivery_root(target, rendered);
-    // Joined below the delivery root, which exists, rather than the install root, which may
-    // not yet (Kitling's plugin folder before its first write).
     let joined = match install_root.strip_prefix(delivery).ok().and_then(|below| {
         below
             .join(&rendered.artifact_relative_path)
@@ -84,8 +82,7 @@ fn artifact_root(target: &HarnessTarget, rendered: &TargetArtifact) -> Result<Pa
 /// The root a Target's artifact is confined to while it is read and written: a Project Target's
 /// Project root (its artifact folder may be reached through a link inside the Project, so it
 /// need not lie under the rendered install root); the Target root when the install root lies
-/// inside it, as Kitling's plugin folder does (it may not exist until the first write creates
-/// it); else the rendered install root.
+/// inside it, as a trial's plugin folder does; else the rendered install root.
 fn delivery_root<'a>(target: &'a HarnessTarget, rendered: &'a TargetArtifact) -> &'a Path {
     let target_root = Path::new(&target.root_path);
     let install_root = Path::new(&rendered.root_path);
@@ -96,7 +93,26 @@ fn delivery_root<'a>(target: &'a HarnessTarget, rendered: &'a TargetArtifact) ->
     }
 }
 
+/// What delivery writes at `target`: a fresh rendering, or the files already there when they are
+/// exactly the Library's ([`keep_as_found`]).
 fn render_for_delivery(
+    resource: &domain::resource::Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+    shared_skill_harnesses: &[HarnessId],
+) -> Result<TargetArtifact> {
+    let mut rendered = render_fresh(resource, bundle, target, shared_skill_harnesses)?;
+    if resource.kind != ResourceKind::Instruction
+        && !rendered.holds_exactly(bundle)
+        && let Ok(artifact) = artifact_root(target, &rendered)
+        && let Ok(current) = inspect_artifact(delivery_root(target, &rendered), &artifact)
+    {
+        keep_as_found(&mut rendered, resource, target, bundle, &artifact, &current);
+    }
+    Ok(rendered)
+}
+
+fn render_fresh(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
     target: &HarnessTarget,
@@ -291,6 +307,19 @@ pub fn resolve_install_recovery(
     )
 }
 
+fn removal_of(entry: &TargetArtifactEntry) -> FileChange {
+    FileChange {
+        path: entry.path.clone(),
+        kind: ChangeKind::Remove,
+        before_digest: Some(entry.digest.clone()),
+        after_digest: None,
+        preview: "Remove file not present in the Kitling version".to_owned(),
+        size: entry.size,
+        executable: entry.executable,
+        binary: false,
+    }
+}
+
 pub(crate) fn plan_rendered_install(
     resource: &domain::resource::Resource,
     target: &HarnessTarget,
@@ -306,9 +335,21 @@ pub(crate) fn plan_rendered_install(
     let root = delivery_root(target, rendered);
     let artifact_root = artifact_root(target, rendered)?;
     crate::project_ownership::refuse_committed_files(resource, &artifact_root)?;
+    // A receipt for another path (the copy an earlier Kitling left) says nothing of what is here.
+    let has_receipt_here = existing.is_some_and(|receipt| {
+        crate::filesystem::paths_equivalent(Path::new(&receipt.artifact_root), &artifact_root)
+    });
+    if let Some(former) =
+        existing.filter(|receipt| !has_receipt_here && receipt.linked_alias.is_none())
+    {
+        refuse_edited_former_copy(target, former)?;
+    }
     validate_shape(&artifact_root, rendered.directory)?;
     let current = inspect_artifact(root, &artifact_root)?;
     reject_non_files(&current)?;
+    // The swap that writes the item takes its own former copy inside the folder with it.
+    let takes_former_folder =
+        crate::kitling_plugin::replaces_former_folder(target, &artifact_root, &current, existing)?;
     let current_by_path = current
         .iter()
         .map(|entry| (entry.path.as_str(), entry))
@@ -320,7 +361,7 @@ pub(crate) fn plan_rendered_install(
         .collect::<HashSet<_>>();
     // The person's saved version may update their own committed source in place, even before
     // Kitling records a receipt there.
-    let updates_own_files = existing.is_some()
+    let updates_own_files = has_receipt_here
         || crate::project_ownership::overlaps_approved_committed_source(resource, &artifact_root);
     let mut changes = rendered
         .files
@@ -356,17 +397,8 @@ pub(crate) fn plan_rendered_install(
     changes.extend(
         current
             .iter()
-            .filter(|entry| !desired_paths.contains(entry.path.as_str()))
-            .map(|entry| FileChange {
-                path: entry.path.clone(),
-                kind: ChangeKind::Remove,
-                before_digest: Some(entry.digest.clone()),
-                after_digest: None,
-                preview: "Remove file not present in the Kitling version".to_owned(),
-                size: entry.size,
-                executable: entry.executable,
-                binary: false,
-            }),
+            .filter(|entry| !takes_former_folder && !desired_paths.contains(entry.path.as_str()))
+            .map(removal_of),
     );
     let current_fingerprint = target_fingerprint(&current);
     let desired_fingerprint = target_fingerprint(&desired);
@@ -395,6 +427,19 @@ pub(crate) fn plan_rendered_install(
     })
 }
 
+/// Refuses to move an item whose former copy (under another name or folder) the person edited:
+/// the edit is taken in first, so moving never leaves it behind. A copy that is gone moves.
+fn refuse_edited_former_copy(target: &HarnessTarget, former: &InstallationReceipt) -> Result<()> {
+    let artifact = Path::new(&former.artifact_root);
+    let root = confined_copy_root(target, former)?;
+    let current = crate::leftovers::without(artifact, inspect_artifact(&root, artifact)?);
+    let expected = receipt_entries(former);
+    match observe_entries(&current, &expected) {
+        TargetObservation::Missing | TargetObservation::InSync => Ok(()),
+        TargetObservation::Modified => Err(HarnessError::FormerCopyEdited(artifact.to_path_buf())),
+    }
+}
+
 pub fn plan_install(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -411,7 +456,7 @@ pub fn plan_install(
     if !target.available {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
-    if !crate::kitling_plugin::install_root_ready(target, resource.kind) {
+    if !target.install_root(resource.kind).is_dir() {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
     if existing.is_some_and(|installation| {
@@ -433,7 +478,7 @@ pub fn plan_shared_skill_install(
     target: &HarnessTarget,
     harnesses: &[HarnessId],
 ) -> Result<InstallPlan> {
-    if !target.available || !crate::kitling_plugin::install_root_ready(target, resource.kind) {
+    if !target.available || !target.install_root(resource.kind).is_dir() {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
     let rendered = render_for_delivery(resource, bundle, target, harnesses)?;
@@ -494,7 +539,7 @@ pub fn reconstruct_installation_receipt(
     if !target.available {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
-    if !crate::kitling_plugin::install_root_ready(target, resource.kind) {
+    if !target.install_root(resource.kind).is_dir() {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
     if plan.resource_id != resource.id || plan.target_id != target.id {
@@ -548,7 +593,11 @@ pub fn inspect_installation(
     crate::filesystem::confinement::validate_unlinked_project_artifact(target, artifact)?;
     let current = inspect_artifact(&root, artifact)?;
     reject_non_files(&current)?;
-    let expected = installation
+    Ok(observe_entries(&current, &receipt_entries(installation)))
+}
+
+fn receipt_entries(installation: &InstallationReceipt) -> Vec<TargetArtifactEntry> {
+    installation
         .files
         .iter()
         .map(|file| TargetArtifactEntry {
@@ -558,8 +607,7 @@ pub fn inspect_installation(
             kind: TargetEntryKind::File,
             size: 0,
         })
-        .collect::<Vec<_>>();
-    Ok(observe_entries(&current, &expected))
+        .collect()
 }
 
 fn observe_entries(
@@ -593,7 +641,7 @@ pub fn apply_install(
     if !target.available {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
-    if !crate::kitling_plugin::install_root_ready(target, resource.kind) {
+    if !target.install_root(resource.kind).is_dir() {
         return Err(HarnessError::TargetUnavailable(target.id.to_string()));
     }
     if plan.resource_id != resource.id || plan.target_id != target.id {
@@ -670,11 +718,6 @@ pub fn apply_install(
             && previous.shared_skill_harnesses.is_empty()
     }) {
         retire_moved_artifact(target, previous);
-        crate::kitling_plugin::retire_former_folder(
-            target,
-            Path::new(&previous.artifact_root),
-            Path::new(&rendered.root_path),
-        );
     }
     if target.scope == domain::resource::Scope::Project
         && !crate::project_ownership::overlaps_committed_source(resource, &artifact_root)
@@ -708,12 +751,16 @@ fn keep_out_of_git(
     }
 }
 
-/// Removes the copy an earlier receipt recorded once the Resource now installs elsewhere, such
-/// as a Claude Code skill moving into Kitling's plugin, so the harness never loads both.
+/// Removes the copy an earlier receipt recorded once the Resource installs elsewhere.
+///
+/// It was under a prefixed name, or in Kitling's former plugin folder: the harness never loads
+/// both.
 ///
 /// The removal is the verified one ([`remove_installation`]): a copy the user changed since
 /// Kitling wrote it is left in place as theirs, and the new install stands either way.
-fn retire_moved_artifact(target: &HarnessTarget, previous: &InstallationReceipt) {
+pub fn retire_moved_artifact(target: &HarnessTarget, previous: &InstallationReceipt) {
+    let artifact_root = Path::new(&previous.artifact_root);
+    crate::leftovers::clear_copy(target, artifact_root);
     if let Err(error) = remove_installation(target, previous) {
         tracing::warn!(
             target_id = %target.id,
@@ -722,6 +769,7 @@ fn retire_moved_artifact(target: &HarnessTarget, previous: &InstallationReceipt)
             "left the previous copy in place after the install moved"
         );
     }
+    crate::kitling_plugin::retire_former_folder(target, artifact_root);
 }
 
 pub(crate) fn planned_target_fingerprint(plan: &InstallPlan) -> String {

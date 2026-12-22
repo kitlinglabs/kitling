@@ -19,17 +19,17 @@ use engine::{
     operation::OperationContext,
 };
 use harnesses::{
-    catalog::{holds_delivered_command, holds_rendered_command_skill},
+    catalog::{commands_as_skills_harness, holds_delivered_command, holds_rendered_command_skill},
     inventory::HarnessEnvironment,
     kitling_plugin::is_in_kitling_folder,
-    spec::registry::HarnessRegistry,
 };
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, source_reconciliation};
 
 /// Whether `resource` is an echo of another Resource's delivery: adopted from a harness and
 /// never changed since, with its files exactly what Kitling delivered for another Resource,
-/// and every source at that other Resource's delivered copy or inside Kitling's plugin folder.
+/// and every source at that other Resource's delivered copy or inside Kitling's former plugin
+/// folder.
 /// `recoverable_digests` are the bundle digests of its revisions.
 pub(crate) fn is_delivery_echo(
     resource: &Resource,
@@ -66,20 +66,8 @@ fn echo_shape(
         let logical = source_reconciliation::logical_artifact_path(&source.logical_path);
         delivered.iter().any(|receipt| {
             source_reconciliation::logical_artifact_path(&receipt.artifact_root) == logical
-        }) || in_kitling_plugin(environment, Path::new(&logical))
-            || in_kitling_plugin(environment, Path::new(&source.real_path))
-    })
-}
-
-fn in_kitling_plugin(environment: &HarnessEnvironment, path: &Path) -> bool {
-    plugin_folder_harness(environment, path).is_some()
-}
-
-fn plugin_folder_harness(environment: &HarnessEnvironment, path: &Path) -> Option<HarnessId> {
-    HarnessRegistry::current().specs().find_map(|spec| {
-        let harness = HarnessId::parse(&spec.id).ok()?;
-        (spec.is_in_plugin(environment, path) || is_in_kitling_folder(environment, harness, path))
-            .then_some(harness)
+        }) || is_in_kitling_folder(environment, Path::new(&logical))
+            || is_in_kitling_folder(environment, Path::new(&source.real_path))
     })
 }
 
@@ -96,8 +84,8 @@ fn command_slugs(resources: &[Resource]) -> HashSet<String> {
         .collect()
 }
 
-/// Where a Skill that could echo a same-named Command lies: the harness whose plugin folder
-/// holds its plugin sources (`None` when it has none), and its other locations, each a folder an
+/// Where a Skill that could echo a same-named Command lies: the harness that takes Commands as
+/// Skills in the folder holding it (`None` when none does), and its other locations, each a folder an
 /// earlier Kitling wrote the Command into as a skill (`~/.agents/skills/<slug>`), which must
 /// carry Kitling's command markers on disk to count.
 struct CommandEcho {
@@ -106,8 +94,8 @@ struct CommandEcho {
 }
 
 /// Whether `resource` is a Skill adopted from Kitling's copies of a same-named Command, one of
-/// `command_slugs` (without reading files from disk yet): every source at user scope, in one
-/// harness's plugin folder or elsewhere.
+/// `command_slugs` (without reading files from disk yet): every source at user scope, where one
+/// harness takes Commands as Skills or elsewhere.
 fn plugin_command_echo(
     resource: &Resource,
     command_slugs: &HashSet<String>,
@@ -130,8 +118,8 @@ fn plugin_command_echo(
             return None;
         }
         let logical = source_reconciliation::logical_artifact_path(&source.logical_path);
-        let owner = plugin_folder_harness(environment, Path::new(&logical))
-            .or_else(|| plugin_folder_harness(environment, Path::new(&source.real_path)));
+        let owner = commands_as_skills_harness(environment, Path::new(&logical))
+            .or_else(|| commands_as_skills_harness(environment, Path::new(&source.real_path)));
         match (owner, echo.harness) {
             (None, _) => {
                 let folder = std::path::PathBuf::from(&logical);
@@ -231,7 +219,7 @@ impl SqliteLibraryBackend {
     }
 
     /// Whether `resource`'s canonical bytes, and every loose location on disk, hold what
-    /// delivery writes for a same-named Command in `resources`: its plugin-folder rendering for
+    /// delivery writes for a same-named Command in `resources`: its rendering as a skill for
     /// `echo.harness`, and its marked rendering as a skill elsewhere.
     fn matches_plugin_command_echo(
         &self,
@@ -386,7 +374,7 @@ impl SqliteLibraryBackend {
             if !confirmed {
                 continue;
             }
-            // An earlier Kitling's marked copies outside its plugin folder go to the Trash, each
+            // An earlier Kitling's marked copies outside that harness's folder go to the Trash, each
             // checked again right before it moves; one that fails to move keeps the echo.
             if let Some(echo) = &command_echo
                 && !self.trash_echo_folders(resource, &snapshot.resources, echo)

@@ -415,12 +415,8 @@ impl RenderOnce for EditorFields {
         let controller = view.read(cx);
         let editor = controller.state.read(cx);
         if create_dialog {
-            let invocation = invocation_line(
-                controller.creation().plugin_name(),
-                editor.kind(),
-                &editor.name.read(cx).value(),
-            )
-            .map(SharedString::from);
+            let invocation = invocation_line(editor.kind(), &editor.name.read(cx).value())
+                .map(SharedString::from);
             return render_create_fields(&view, controller, editor, invocation, cx);
         }
         let mutation_busy = editor.authoring.is_saving();

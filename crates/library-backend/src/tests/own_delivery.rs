@@ -145,26 +145,25 @@ fn assert_own_deliveries_stay_unadopted(
     fixture: &Fixture,
     slug: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let codex = format!("kitling-{slug}");
-    assert_deliveries_named_stay_unadopted(fixture, slug, [&codex, slug])
+    assert_deliveries_named_stay_unadopted(fixture, slug, slug)
 }
 
-/// Delivers the Skill `slug` to Codex and Claude Code, where it is named `[codex, claude]`, then
-/// checks that scanning twice adopts nothing from those copies.
+/// Delivers the Skill `slug` to Codex and Claude Code, where it is named `name`, then checks
+/// that scanning twice adopts nothing from those copies.
 fn assert_deliveries_named_stay_unadopted(
     fixture: &Fixture,
     slug: &str,
-    [codex, claude]: [&str; 2],
+    name: &str,
 ) -> Result<(), Box<dyn Error>> {
     let resource = resource_named(fixture, slug)?;
     deliver(fixture, &resource, HarnessId::Codex)?;
     deliver(fixture, &resource, HarnessId::ClaudeCode)?;
     let home = fixture.home.path().canonicalize()?;
     let delivered = [
-        home.join(".agents/skills").join(codex),
-        home.join(".claude/skills/kitling/skills").join(claude),
+        home.join(".agents/skills").join(name),
+        home.join(".claude/skills").join(name),
     ];
-    for (copy, name) in delivered.iter().zip([codex, claude]) {
+    for copy in &delivered {
         let skill = fs::read_to_string(copy.join("SKILL.md"))
             .map_err(|error| format!("{copy:?} was not delivered: {error}"))?;
         assert!(
@@ -224,26 +223,14 @@ fn an_upstream_members_own_delivery_is_never_adopted_back() -> Result<(), Box<dy
 }
 
 #[test]
-fn an_own_skill_is_delivered_as_kitling_and_never_adopted_back() -> Result<(), Box<dyn Error>> {
+fn an_own_skill_is_delivered_by_its_own_name_and_never_adopted_back() -> Result<(), Box<dyn Error>>
+{
     let fixture = fixture_in(home_with_every_reader()?)?;
     ResourceAuthoring::default().create_resource(
         fixture.library.path(),
         skill_input("Agent browser", "# Drive a browser\n"),
     )?;
-    assert_deliveries_named_stay_unadopted(
-        &fixture,
-        "agent-browser",
-        ["kitling-agent-browser", "agent-browser"],
-    )?;
-    assert!(
-        !fixture
-            .home
-            .path()
-            .join(".agents/skills/agent-browser")
-            .exists(),
-        "nothing is written under the bare slug"
-    );
-    Ok(())
+    assert_own_deliveries_stay_unadopted(&fixture, "agent-browser")
 }
 
 #[test]
@@ -261,11 +248,7 @@ fn a_plugin_skill_is_named_for_its_plugin_and_never_adopted_back() -> Result<(),
         Some("release-tools"),
         "the Library reads the plugin a member follows"
     );
-    assert_deliveries_named_stay_unadopted(
-        &fixture,
-        "wrangler",
-        ["release-tools-wrangler", "release-tools-wrangler"],
-    )
+    assert_deliveries_named_stay_unadopted(&fixture, "wrangler", "release-tools-wrangler")
 }
 
 #[test]
@@ -289,9 +272,9 @@ fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Er
     let member = resource_named(&fixture, "release-notes")?;
     deliver(&fixture, &member, HarnessId::Codex)?;
     let home = fixture.home.path();
-    let copy = home.join(".cursor/skills/kitling-release-notes");
+    let copy = home.join(".cursor/skills/release-notes");
     fs::create_dir_all(copy.parent().ok_or("no parent")?)?;
-    let delivered = home.join(".agents/skills/kitling-release-notes");
+    let delivered = home.join(".agents/skills/release-notes");
     fs::create_dir_all(&copy)?;
     for (path, content) in tree(&delivered)? {
         let target = copy.join(path.strip_prefix(&delivered)?);
@@ -305,7 +288,7 @@ fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Er
         .iter()
         .filter(|candidate| {
             candidate.item.locations.iter().any(|location| {
-                Path::new(&location.logical_path).ends_with(".cursor/skills/kitling-release-notes")
+                Path::new(&location.logical_path).ends_with(".cursor/skills/release-notes")
             })
         })
         .map(|candidate| {
@@ -335,10 +318,7 @@ fn a_receiptless_copy_of_a_member_differing_only_by_invocation_policy_is_not_ado
         &[],
     )?;
     let count = resources(&fixture)?.len();
-    let copy = fixture
-        .home
-        .path()
-        .join(".claude/skills/kitling/skills/release-notes");
+    let copy = fixture.home.path().join(".claude/skills/release-notes");
     fs::create_dir_all(copy.join("agents"))?;
     fs::write(
         copy.join("SKILL.md"),
@@ -387,7 +367,7 @@ fn codex_render(name: &str, content: &str) -> Result<Files<String>, Box<dyn Erro
         .home
         .path()
         .join(".agents/skills")
-        .join(format!("kitling-{}", resource.slug));
+        .join(&resource.slug);
     tree(&delivered)?
         .into_iter()
         .map(|(path, content)| {
@@ -411,7 +391,7 @@ fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), 
         fixture.library.path(),
         skill_input("Agent browser", "# Drive a browser\n"),
     )?;
-    let delivered = home.join(".agents/skills/kitling-agent-browser");
+    let delivered = home.join(".agents/skills/agent-browser");
     let echo = authoring.adopt_native_resource(
         fixture.library.path(),
         storage::authoring::AdoptedResourceInput {
@@ -448,11 +428,9 @@ fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), 
         &resource_named(&fixture, &echo.slug)?,
         HarnessId::Codex,
     )?;
-    let echo_copy = home
-        .join(".agents/skills")
-        .join(format!("kitling-{}", echo.slug));
+    let echo_copy = home.join(".agents/skills").join(&echo.slug);
     assert!(echo_copy.join("SKILL.md").is_file());
-    let link = home.join(".pi/agent/skills/kitling-agent-browser");
+    let link = home.join(".pi/agent/skills/agent-browser");
     fs::create_dir_all(link.parent().ok_or("no parent")?)?;
     symlink(&delivered, &link)?;
     let original_bytes = tree(&delivered)?;
@@ -590,7 +568,7 @@ fn install_plugin_members(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(
 }
 
 #[test]
-fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
+fn a_receiptless_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
 -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;
     let command_doc = "---\ndescription: Display Stripe test cards\n---\n\nShow test cards.\n";
@@ -606,33 +584,14 @@ fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
         scratch
             .home
             .path()
-            .join(".claude/skills/kitling/skills/release-tools-test-cards/SKILL.md"),
+            .join(".claude/skills/release-tools-test-cards/SKILL.md"),
     )?;
 
     let plugin_copy = fixture
         .home
         .path()
-        .join(".claude/skills/kitling/skills/release-tools-test-cards");
+        .join(".claude/skills/release-tools-test-cards");
     fs::create_dir_all(&plugin_copy)?;
-    fs::create_dir_all(
-        fixture
-            .home
-            .path()
-            .join(".claude/skills/kitling/.claude-plugin"),
-    )?;
-    let manifest = fs::read(
-        scratch
-            .home
-            .path()
-            .join(".claude/skills/kitling/.claude-plugin/plugin.json"),
-    )?;
-    fs::write(
-        fixture
-            .home
-            .path()
-            .join(".claude/skills/kitling/.claude-plugin/plugin.json"),
-        manifest,
-    )?;
     fs::write(plugin_copy.join("SKILL.md"), delivered_skill)?;
 
     let candidates = observe(&fixture)?;
@@ -644,7 +603,7 @@ fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
             .map(|r| (r.slug.to_string(), r.kind))
             .collect::<Vec<_>>(),
         vec![("test-cards".to_owned(), ResourceKind::Command)],
-        "upstream Command copy in Kitling's plugin folder must not spawn a Skill duplicate"
+        "an upstream Command's copy in Claude Code must not spawn a Skill duplicate"
     );
     assert!(all[0].sources.is_empty());
     Ok(())
@@ -733,7 +692,7 @@ fn seed_plugin_command_echo(
         .home
         .path()
         .canonicalize()?
-        .join(".claude/skills/kitling/skills/release-tools-revise-claude-md");
+        .join(".claude/skills/release-tools-revise-claude-md");
     let skill_bytes = fs::read(plugin_copy.join("SKILL.md"))?;
 
     let echo = ResourceAuthoring::default().adopt_native_resource(
@@ -768,7 +727,7 @@ fn seed_plugin_command_echo(
         .home
         .path()
         .canonicalize()?
-        .join(".agents/skills/kitling-revise-claude-md");
+        .join(".agents/skills/revise-claude-md");
     assert!(codex_copy.join("SKILL.md").is_file());
 
     if turn_command_off {
@@ -883,7 +842,7 @@ fn rendered_command_skill() -> Result<Vec<u8>, Box<dyn Error>> {
             .home
             .path()
             .canonicalize()?
-            .join(".claude/skills/kitling/skills/release-tools-revise-claude-md/SKILL.md"),
+            .join(".claude/skills/release-tools-revise-claude-md/SKILL.md"),
     )?;
     // An earlier Kitling named the Command's skill without its plugin's name.
     Ok(skill

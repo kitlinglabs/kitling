@@ -30,10 +30,14 @@ Shared domain vocabulary for Rust types, documentation, and product copy. Archit
 | **Skills-only harness** | A harness whose spec sets `skills_only = true` (`kinds = ["skill"]`). Never enabled automatically by detection alone. |
 | **Detected / Enabled / Active** | **Detected**: installed on this Mac (command, app, or extension found). **Enabled**: chosen by the person in a confirmed Setup or Settings; nothing is enabled before Setup is confirmed. **Active**: supported, detected, and enabled; receives discovery, watching, usage scans, and automatic delivery. |
 | **Setup stage** | Where the person is with Setup: **Not set up** (Setup not confirmed, including skipped with "Skip for now"), **Library only** (confirmed with no harness chosen; nothing is delivered), or **Delivering** (at least one harness chosen). |
+| **Setup review** | The Setup step that lists what turning the chosen harnesses on would keep, add and ask about, before anything is written. |
+| **Undo setup** | Giving the user harness folders back as they were before Kitling: added copies leave, replaced files return, edited copies stay. The Library keeps every item. |
 | **Scope** | `user` (the harness's global config root) or `project` (a registered Project folder). |
 | **Target** | One `(Harness, Scope, Project, install roots)` delivery destination. |
 | **Target artifact** | Harness-native files compiled from a canonical Resource for one Target. |
 | **Installation receipt** | Durable record of a completed Target write (identity, paths, digests, status, optional **linked alias**). The sole authority for Kitling-owned updates or removals. |
+| **Delivered name** | The one name a Resource has in every user Target: its slug, or `<plugin>-<slug>` / `<repo>-<slug>` for an item from elsewhere. |
+| **Name taken** | Something Kitling did not deliver already has the delivered name at a Target. Only that Target waits, until the person renames or replaces. |
 | **Availability** | Whether a Resource is present in a Harness via a tracked Native source or an Installation receipt (distinct from ownership). |
 | **Compatibility** | How faithfully a Resource renders for a Target: `exact`, `mapped`, `lossy`, or `unsupported`. |
 | **Installation status** | Relationship between a Target and its receipt: `in sync`, `outdated`, `modified`, `missing`, `blocked`, or `not installed`. |

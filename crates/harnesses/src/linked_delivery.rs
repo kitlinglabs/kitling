@@ -21,7 +21,7 @@ use crate::filesystem::{
     replace_file_with_symlink_alias, replacement_quarantine, restore_quarantine,
     validate_symlink_alias,
 };
-use crate::spec::{linked_delivery_eligible, linked_delivery_eligible_at};
+use crate::spec::linked_delivery_eligible;
 use crate::workflow::same_harness_set;
 use crate::{
     error::{HarnessError, Result},
@@ -219,12 +219,7 @@ pub fn plan_pending_link(
         resource.kind,
         ResourceKind::Instruction | ResourceKind::Skill
     ) || !linked_scope_allowed(target)
-        || !linked_delivery_eligible_at(
-            owner_target.harness,
-            target.harness,
-            resource.kind,
-            target.scope,
-        )
+        || !linked_delivery_eligible(owner_target.harness, target.harness, resource.kind)
         || target.scope != owner_target.scope
         || target.project_id != owner_target.project_id
         || !target.available
@@ -464,9 +459,7 @@ fn plan_link(
     if !in_sync {
         crate::project_ownership::refuse_committed_modification(resource, &alias)?;
     }
-    let changes = if in_sync
-        && existing.is_some_and(|receipt| receipt.linked_alias.as_ref() == Some(&link))
-    {
+    let changes = if in_sync && existing.is_some_and(|receipt| records_link(receipt, &link)) {
         Vec::new()
     } else {
         vec![FileChange {
@@ -502,6 +495,12 @@ fn plan_link(
     })
 }
 
+/// Whether `receipt` already says this link holds the current version: a version that changed no
+/// delivered byte (an eval saved with the Skill) still has to be recorded.
+fn records_link(receipt: &InstallationReceipt, link: &LinkedAlias) -> bool {
+    receipt.status == InstallationStatus::InSync && receipt.linked_alias.as_ref() == Some(link)
+}
+
 fn plan_through_folder(
     resource: &Resource,
     target: &HarnessTarget,
@@ -521,7 +520,7 @@ fn plan_through_folder(
     }) {
         return Err(HarnessError::ReceiptTargetMismatch);
     }
-    let changes = if existing.is_some_and(|receipt| receipt.linked_alias.as_ref() == Some(&link)) {
+    let changes = if existing.is_some_and(|receipt| records_link(receipt, &link)) {
         Vec::new()
     } else {
         vec![FileChange {
@@ -623,7 +622,7 @@ pub fn apply_linked_delivery(
     // An occupied destination is accepted only when `receipt` verifies it is exactly the
     // reviewed link, matching the Update/Restore plans produced by `plan_linked_delivery`, or
     // is the regular file a `plan_linked_replacement` Restore reviewed.
-    receipt(
+    let linked = receipt(
         resource,
         bundle,
         target,
@@ -631,7 +630,14 @@ pub fn apply_linked_delivery(
         existing,
         link.clone(),
         installed_at,
-    )
+    )?;
+    if let Some(previous) = existing.filter(|previous| {
+        previous.linked_alias.is_none()
+            && !crate::filesystem::paths_equivalent(Path::new(&previous.artifact_root), &alias)
+    }) {
+        crate::workflow::retire_moved_artifact(target, previous);
+    }
+    Ok(linked)
 }
 
 fn reviewed_replacement<'plan>(

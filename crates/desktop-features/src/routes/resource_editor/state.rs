@@ -52,13 +52,13 @@ pub(crate) const NAME_WITHOUT_ASCII_LETTER_OR_DIGIT: &str =
 pub(crate) const DESCRIPTION_REQUIRED: &str =
     "Describe when to use it. AI harnesses read this to decide when to load it on their own.";
 
-pub(crate) fn invocation_line(plugin: &str, kind: ResourceKind, name: &str) -> Option<String> {
+pub(crate) fn invocation_line(kind: ResourceKind, name: &str) -> Option<String> {
     if kind == ResourceKind::Instruction || !ResourceSlug::follows_name(name) {
         return None;
     }
     let slug = ResourceSlug::for_invocation(name, kind);
     let slash = if kind == ResourceKind::Agent { "" } else { "/" };
-    Some(format!("Claude Code calls it {slash}{plugin}:{slug}"))
+    Some(format!("Claude Code calls it {slash}{slug}"))
 }
 
 fn lacks_identifier(name: &str) -> bool {

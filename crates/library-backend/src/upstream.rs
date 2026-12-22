@@ -13,7 +13,7 @@ use domain::library::{LibrarySnapshot, Project};
 use domain::resource::{ResourceKind, SourceStatus};
 use domain::{
     errors::{ConflictError, ValidationError},
-    identifiers::{BundleDigest, ResourceId, UpstreamSourceId},
+    identifiers::{BundleDigest, ResourceId, ResourceSlug, UpstreamSourceId},
     lineage::Precondition,
     three_way::{ThreeWayFiles, plan_three_way},
     trust::remote_text,
@@ -139,6 +139,48 @@ fn member_files(
     }
 }
 
+/// Two members of one source with one name: the first has it, and each later one is asked about
+/// as a taken name is, with the source's longer name when that is free. A plugin's items all
+/// carry that name where they are delivered, so a second one always needs another.
+fn name_repeated_members(
+    kind: &UpstreamSourceKind,
+    repository: Option<&domain::upstream::SourceUrl>,
+    library: &LibrarySnapshot,
+    reads: &mut [MemberRead],
+) {
+    let longer_of = |slug: &ResourceSlug| engine::plugin_name::longer_slug(kind, repository, slug);
+    let is_plugin = matches!(kind, UpstreamSourceKind::Marketplace { .. });
+    let mut taken = library
+        .resources
+        .iter()
+        .map(|resource| (resource.kind, resource.slug.clone()))
+        .collect::<std::collections::HashSet<_>>();
+    for (preview, _) in reads
+        .iter_mut()
+        .filter_map(|read| read.preview.as_mut().ok())
+    {
+        let slug = domain::resource::slugify(&preview.name);
+        if !preview.name_taken {
+            if taken.insert((preview.kind, slug.clone())) {
+                if is_plugin && let Some(longer) = longer_of(&slug) {
+                    taken.insert((preview.kind, longer));
+                }
+                continue;
+            }
+            preview.name_taken = true;
+            preview.keep_both_slug = longer_of(&slug).map(|longer| longer.to_string());
+        }
+        let is_free = preview
+            .keep_both_slug
+            .as_deref()
+            .and_then(|longer| ResourceSlug::try_new(longer).ok())
+            .is_some_and(|longer| taken.insert((preview.kind, longer)));
+        if !is_free {
+            preview.keep_both_slug = None;
+        }
+    }
+}
+
 impl SqliteLibraryBackend {
     fn stored_member_kind(
         &self,
@@ -193,7 +235,7 @@ impl SqliteLibraryBackend {
             address,
             Some(snapshot.commit.to_string()),
             &bundle,
-            Some(kind),
+            Some((kind, snapshot.repository.as_ref())),
             project,
         )?;
         Ok(MemberRead {
@@ -274,7 +316,7 @@ impl SqliteLibraryBackend {
             ));
         }
         let library = self.preview_library()?;
-        let reads = folders
+        let mut reads = folders
             .iter()
             .map(|(path, member_kind)| {
                 self.read_member(
@@ -287,6 +329,7 @@ impl SqliteLibraryBackend {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        name_repeated_members(kind, snapshot.repository.as_ref(), &library, &mut reads);
         Ok((reads, yours))
     }
 
@@ -920,6 +963,7 @@ impl SqliteLibraryBackend {
                     MemberChoice::Replace(resource_id) => {
                         MemberResource::Replace(resource_id.clone())
                     }
+                    MemberChoice::InstallAs(slug) => MemberResource::NewAs(slug.clone()),
                     MemberChoice::Install | MemberChoice::Skip => MemberResource::New,
                 },
             });
@@ -1016,10 +1060,10 @@ impl SqliteLibraryBackend {
             .map_err(|error| review_error(&error, source_id.as_str()))?;
         let mut members = Vec::with_capacity(reads.len());
         for read in reads {
-            let review = &as_install
+            let answered = as_install
                 .member(read.upstream_path.as_ref())
-                .ok_or_else(|| invalid("a member was not reviewed", "members"))?
-                .review;
+                .ok_or_else(|| invalid("a member was not reviewed", "members"))?;
+            let review = &answered.review;
             let (preview, bundle) = read
                 .preview
                 .map_err(|refusal| invalid(refusal.to_string(), "members"))?;
@@ -1030,7 +1074,10 @@ impl SqliteLibraryBackend {
                 allowed: review.allowed.clone(),
                 declined: review.declined.clone(),
                 excluded_targets: review.excluded_target_ids.clone(),
-                becomes: MemberResource::New,
+                becomes: match &answered.choice {
+                    MemberChoice::InstallAs(slug) => MemberResource::NewAs(slug.clone()),
+                    _ => MemberResource::New,
+                },
             });
         }
         let resources = ResourceAuthoring::default().add_upstream_members(

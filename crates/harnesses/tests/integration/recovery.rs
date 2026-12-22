@@ -427,7 +427,6 @@ fn recovery_skips_kind_ineligible_targets_without_rendering()
         command: Some(target.root_path.clone()),
         instruction: Some(target.root_path.clone()),
         agent: None,
-        name_prefix: None,
     };
     let resource = resource(ResourceKind::Agent, "unsupported-agent", "# Unsupported\n");
     let bundle = files(&resource, false);

@@ -35,7 +35,7 @@ use domain::{
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{
     App, Context, Entity, Focusable as _, PathPromptOptions, PromptButton, PromptLevel,
-    SharedString, StyleRefinement, Window, div, prelude::*, px, size,
+    StyleRefinement, Window, div, prelude::*, px, size,
 };
 use gpui_component::{
     ActiveTheme as _, StyledExt as _, WindowExt as _, h_flex,
@@ -136,7 +136,6 @@ impl CreateResourceContext {
 #[derive(Default)]
 pub(crate) struct ResourceCreation {
     context: Option<CreateResourceContext>,
-    plugin_name: SharedString,
 }
 
 impl ResourceCreation {
@@ -144,13 +143,8 @@ impl ResourceCreation {
         self.context.as_ref()
     }
 
-    pub(crate) const fn plugin_name(&self) -> &SharedString {
-        &self.plugin_name
-    }
-
     pub(crate) fn begin_creation(&mut self, context: CreateResourceContext) {
         self.context = Some(context);
-        self.plugin_name = crate::routes::settings::prefix_settings::current_prefix().into();
     }
 
     pub(crate) fn end_creation(&mut self) {

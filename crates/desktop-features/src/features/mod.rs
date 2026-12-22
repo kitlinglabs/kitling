@@ -13,4 +13,5 @@ pub mod relative_time;
 pub mod resource_components;
 pub(crate) mod retry;
 pub mod settings_layout;
+pub(crate) mod setup_undo;
 pub mod sidebar;

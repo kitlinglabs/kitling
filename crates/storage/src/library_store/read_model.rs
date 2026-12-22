@@ -38,22 +38,6 @@ impl LibraryStore {
                 |row| row.get::<_, i64>(0),
             )
             .context("count listed resources")?;
-        // What the prefix renames: Skills, Agents and Commands of the person's own. A marketplace
-        // plugin's members keep their plugin's name.
-        let own_item_count = self
-            .connection
-            .query_row(
-                "SELECT COUNT(*) FROM resources
-                 WHERE resources.kind != 'instruction'
-                   AND resources.id NOT IN (
-                       SELECT members.resource_id
-                       FROM upstream_members AS members
-                       JOIN upstream_sources AS sources ON sources.source_id = members.source_id
-                       WHERE sources.kind = 'marketplace')",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .context("count own items")?;
         let installed_target_count = installed_target_count(&self.connection, active_harnesses)?;
         let recovery_operations = self
             .operations(Some(OperationLedgerState::RecoveryRequired))?
@@ -68,7 +52,6 @@ impl LibraryStore {
         let (tags, untagged_count) = self.tag_summaries()?;
         Ok(LibraryReadModel {
             resource_count: usize_from_i64(resource_count, "indexed resource count")?,
-            own_item_count: usize_from_i64(own_item_count, "own item count")?,
             installed_target_count,
             attention_count: attention.count,
             attention_names: attention.names,

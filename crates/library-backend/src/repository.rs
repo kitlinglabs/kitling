@@ -233,6 +233,7 @@ impl SqliteLibraryBackend {
                 harness_lens,
                 entry.insights.load_count > 0,
             );
+            entry.name_taken_in = self.taken_names.of(entry.id.as_str(), &active_harnesses);
         }
 
         // A skill, agent, or command an enabled plugin loads at user scope is available there,

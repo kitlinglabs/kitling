@@ -106,8 +106,7 @@ impl Fixture {
     }
 
     fn delivered(&self) -> PathBuf {
-        self.home
-            .join(".claude/skills/kitling/skills/kitling/SKILL.md")
+        self.home.join(".claude/skills/kitling/SKILL.md")
     }
 }
 

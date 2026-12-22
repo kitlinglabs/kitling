@@ -4,9 +4,9 @@
 //! this dialog before its plugins are read ([`ReviewSheet`]), then shows the questions in place.
 
 use super::install_questions_presenters::{
-    ADD, BatchAnswers, BatchQuestions, BatchSection, KEEP_ALL_MINE, REPLACE, REPLACE_ALL,
-    SHARED_NOTE, SHOW_ALL, SHOW_FEWER, TOOL_ACCESS, keeping_yours, name_options, names_heading,
-    quiet_line, quiet_names, replace_note, shared_heading,
+    ADD, BatchAnswers, BatchQuestions, BatchSection, KEEP_ALL_MINE, NEW_NAME, NameChoice,
+    REPLACE_ALL, SHARED_NOTE, SHOW_ALL, SHOW_FEWER, TOOL_ACCESS, both_line, cant_replace,
+    name_options, names_heading, quiet_line, quiet_names, replace_note, shared_heading,
 };
 use crate::routes::discover::sources::add_from_git::CANCEL;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
@@ -23,10 +23,14 @@ use gpui::{
 };
 use gpui_base::{RadioGroup, TestSupportExt as _};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, checkbox::Checkbox, h_flex,
-    separator::Separator, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    separator::Separator,
+    v_flex,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub(crate) type AddAction = Rc<dyn Fn(&BatchAnswers, &mut Window, &mut App)>;
@@ -37,6 +41,8 @@ pub(crate) struct BatchInstallQuestionsView {
     answers: BatchAnswers,
     all_tools: BTreeSet<usize>,
     quiet_open: bool,
+    /// The fields for names the person types, by section and row, made with the first frame.
+    name_fields: BTreeMap<usize, Entity<InputState>>,
     on_add: AddAction,
     on_cancel: CancelAction,
     focus: FocusHandle,
@@ -54,6 +60,7 @@ impl BatchInstallQuestionsView {
             questions,
             all_tools: BTreeSet::new(),
             quiet_open: false,
+            name_fields: BTreeMap::new(),
             on_add,
             on_cancel,
             focus: cx.focus_handle(),
@@ -205,9 +212,44 @@ impl BatchInstallQuestionsView {
         ))
     }
 
+    /// The names the person must type, as `(section, row, clash)`: rows are numbered through the
+    /// whole dialog, as [`Self::name_row`] numbers them.
+    fn unnamed(&self) -> Vec<(usize, usize, MemberClash)> {
+        let mut row = 0;
+        let mut unnamed = Vec::new();
+        for (section, questions) in self.questions.sections.iter().enumerate() {
+            for clash in questions.questions.name_questions() {
+                if clash.both_as.is_none() {
+                    unnamed.push((section, row, clash.clone()));
+                }
+                row += 1;
+            }
+        }
+        unnamed
+    }
+
+    fn ensure_name_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (section, row, clash) in self.unnamed() {
+            if self.name_fields.contains_key(&row) {
+                continue;
+            }
+            let field = cx.new(|cx| InputState::new(window, cx));
+            cx.subscribe(&field, move |this, field, event, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(answers) = this.answers.sections.get_mut(section)
+                {
+                    let typed = field.read(cx).value().to_string();
+                    answers.typed.insert(clash.upstream_path.clone(), typed);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.name_fields.insert(row, field);
+        }
+    }
+
     /// One taken name of the install at `section`, the `index`th of the dialog: the name, then
-    /// Keep yours and Replace as a radio group named by it, or that it keeps yours when it
-    /// cannot be replaced.
+    /// its answers as a radio group named by it, and what the chosen one does.
     fn name_row(
         &self,
         section: usize,
@@ -215,46 +257,37 @@ impl BatchInstallQuestionsView {
         clash: &MemberClash,
         cx: &Context<Self>,
     ) -> AnyElement {
+        const OPTIONS: usize = 3;
         let name = visible_text(&clash.name);
-        let row = name_line(("install-questions-name", index), name.clone());
-        if let Some(keeping) = keeping_yours(clash) {
-            return row
-                .child(muted(("install-questions-keeping", index), keeping, cx))
-                .into_any_element();
-        }
-        let replace = self
+        let chosen = self
             .answers
             .sections
             .get(section)
-            .is_some_and(|answers| answers.replace.contains(&clash.upstream_path));
+            .map_or_default(|answers| answers.name(clash));
         let radios = name_options(clash)
             .iter()
             .enumerate()
-            .map(|(option, text)| {
-                let value = *text == REPLACE;
+            .map(|(option, choice)| {
+                let choice = *choice;
                 let path = clash.upstream_path.clone();
                 let view = cx.weak_entity();
                 radio(
-                    ("install-questions-clash-option", index * 2 + option),
-                    (*text).into(),
-                    replace == value,
+                    ("install-questions-clash-option", index * OPTIONS + option),
+                    choice.label().into(),
+                    chosen == choice,
                     cx,
                 )
                 .on_change(move |_, _, _, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if let Some(answers) = this.answers.sections.get_mut(section) {
-                            if value {
-                                answers.replace.insert(path.clone());
-                            } else {
-                                answers.replace.remove(&path);
-                            }
+                            answers.names.insert(path.clone(), choice);
                         }
                         cx.notify();
                     });
                 })
             })
             .collect::<Vec<_>>();
-        row.child(
+        let row = name_line(("install-questions-name", index), name.clone()).child(
             RadioGroup::new(("install-questions-clash", index))
                 .aria_label(name)
                 .axis(Axis::Horizontal)
@@ -262,8 +295,42 @@ impl BatchInstallQuestionsView {
                 .flex_none()
                 .gap_1()
                 .children(radios),
-        )
-        .into_any_element()
+        );
+        let both = chosen == NameChoice::KeepBoth;
+        let field = self
+            .name_fields
+            .get(&index)
+            .filter(|_| both && clash.both_as.is_none());
+        let below = [
+            both.then(|| both_line(clash))
+                .flatten()
+                .map(|line| muted(("install-questions-both", index), line, cx)),
+            field.map(|field| {
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_sm().child(NEW_NAME))
+                    .child(
+                        div()
+                            .id(("install-questions-new-name", index))
+                            .test_support()
+                            .flex_1()
+                            .child(Input::new(field).aria_label(NEW_NAME).small()),
+                    )
+                    .into_any_element()
+            }),
+            cant_replace(clash)
+                .map(|line| muted(("install-questions-cant-replace", index), line, cx)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        v_flex()
+            .child(row)
+            .when(!below.is_empty(), |this| {
+                this.child(v_flex().px(px(14.)).pb(px(10.)).gap_1().children(below))
+            })
+            .into_any_element()
     }
 
     fn shared(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -553,7 +620,8 @@ impl Focusable for BatchInstallQuestionsView {
 }
 
 impl Render for BatchInstallQuestionsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_name_fields(window, cx);
         let children = if self.questions.single() {
             self.single(cx)
         } else {
@@ -571,17 +639,26 @@ impl Render for BatchInstallQuestionsView {
 
 pub(crate) struct InstallQuestionsFooter {
     questions: Entity<BatchInstallQuestionsView>,
+    _answers_changed: gpui::Subscription,
 }
 
 impl InstallQuestionsFooter {
-    pub(crate) const fn new(questions: Entity<BatchInstallQuestionsView>) -> Self {
-        Self { questions }
+    pub(crate) fn new(
+        questions: Entity<BatchInstallQuestionsView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            _answers_changed: cx.observe(&questions, |_, _, cx| cx.notify()),
+            questions,
+        }
     }
 }
 
 impl Render for InstallQuestionsFooter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cancel = Rc::clone(&self.questions.read(cx).on_cancel);
+        let view = self.questions.read(cx);
+        let cancel = Rc::clone(&view.on_cancel);
+        let waits = view.answers.waits_for_a_name(&view.questions);
         let questions = self.questions.clone();
         sheet_footer()
             .child(
@@ -592,6 +669,7 @@ impl Render for InstallQuestionsFooter {
             .child(
                 app_button("install-questions-add", ButtonRole::Primary)
                     .label(SharedString::from(ADD))
+                    .disabled(waits)
                     .on_click(move |_, window, cx| {
                         let (answers, add) = {
                             let view = questions.read(cx);
@@ -649,7 +727,7 @@ impl ReviewSheet {
         cx: &mut Context<Self>,
     ) {
         self.title = title.into();
-        let footer = cx.new(|_| InstallQuestionsFooter::new(questions.clone()));
+        let footer = cx.new(|cx| InstallQuestionsFooter::new(questions.clone(), cx));
         self.asking = Some((questions, footer));
         cx.notify();
     }
@@ -664,6 +742,9 @@ impl ReviewSheet {
         };
         let (answers, add) = {
             let view = questions.read(cx);
+            if view.answers.waits_for_a_name(&view.questions) {
+                return;
+            }
             (view.answers.clone(), Rc::clone(&view.on_add))
         };
         add(&answers, window, cx);
@@ -763,6 +844,7 @@ mod tests {
             name: name.into(),
             kind,
             options,
+            both_as: domain::identifiers::ResourceSlug::try_new(format!("acme-{name}")).ok(),
         }
     }
 
@@ -786,7 +868,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn keep_yours_only_offers_no_replace_and_show_all_lists_every_tool(
+    fn a_name_that_cant_be_replaced_says_why_and_show_all_lists_every_tool(
         cx: &mut gpui::TestAppContext,
     ) {
         let questions = InstallQuestions {
@@ -806,7 +888,7 @@ mod tests {
                 clash(
                     "reviewer",
                     ResourceKind::Agent,
-                    ClashOptions::KeepYoursOnly(NotReplaceable::EditedIn(HarnessId::Codex)),
+                    ClashOptions::CantReplace(NotReplaceable::EditedIn(HarnessId::Codex)),
                 ),
             ],
             ..InstallQuestions::default()
@@ -818,18 +900,23 @@ mod tests {
             },
             cx,
         );
-        assert!(drawn(("install-questions-clash-option", 0usize), cx));
-        assert!(drawn(("install-questions-clash-option", 1usize), cx));
-        assert!(
-            !drawn(("install-questions-clash", 1usize), cx),
-            "no choice for a name that can't be replaced"
-        );
-        assert!(!drawn(("install-questions-clash-option", 2usize), cx));
-        assert!(!drawn(("install-questions-clash-option", 3usize), cx));
+        // Keep both, Keep yours and Replace for study; no Replace for reviewer.
+        for (option, offered) in [(0_usize, true), (2, true), (3, true), (4, true), (5, false)] {
+            assert_eq!(
+                drawn(("install-questions-clash-option", option), cx),
+                offered,
+                "option {option}"
+            );
+        }
         cx.update(|window, _| {
             assert_eq!(
-                rendered_node(window, ("install-questions-keeping", 1usize)).label(),
-                Some("Keeping yours: you edited it in Codex")
+                rendered_node(window, ("install-questions-both", 0usize)).label(),
+                Some("Adds it as acme-study. Yours keeps its name."),
+                "Keep both is chosen until the person says otherwise"
+            );
+            assert_eq!(
+                rendered_node(window, ("install-questions-cant-replace", 1usize)).label(),
+                Some("Can't replace yours: you edited it in Codex.")
             );
             assert_eq!(
                 rendered_node(window, "install-questions-tools").label(),
@@ -903,13 +990,20 @@ mod tests {
             "one name needs no Replace all"
         );
         // notes' row follows review-kit's two.
-        assert!(drawn(("install-questions-clash-option", 5usize), cx));
+        assert!(drawn(("install-questions-clash-option", 8usize), cx));
         click(("install-questions-replace-all", 0usize), cx);
-        let replaced = view.read_with(cx, |view, _| view.answers().sections[0].replace.len());
-        assert_eq!(replaced, 2);
+        let answers = |cx: &VisualTestContext| {
+            view.read_with(cx, |view, _| {
+                view.answers().sections[0]
+                    .names
+                    .values()
+                    .copied()
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(answers(cx), [NameChoice::Replace; 2]);
         click(("install-questions-keep-all", 0usize), cx);
-        let replaced = view.read_with(cx, |view, _| view.answers().sections[0].replace.len());
-        assert_eq!(replaced, 0);
+        assert_eq!(answers(cx), [NameChoice::KeepYours; 2]);
         assert!(!drawn("install-questions-quiet-names", cx));
         click("install-questions-quiet-toggle", cx);
         cx.update(|window, _| {
@@ -918,5 +1012,40 @@ mod tests {
                 Some("plain and quiet")
             );
         });
+    }
+
+    #[gpui::test]
+    fn a_name_whose_longer_one_is_taken_is_asked_for_and_add_waits(cx: &mut gpui::TestAppContext) {
+        let mut review = clash("review", ResourceKind::Skill, ClashOptions::KeepOrReplace);
+        review.both_as = None;
+        let questions = BatchQuestions {
+            sections: vec![section(
+                "skills",
+                InstallQuestions {
+                    clashes: vec![review],
+                    ..InstallQuestions::default()
+                },
+            )],
+            shared: Vec::new(),
+        };
+        let (view, cx) = view(questions, cx);
+        assert!(drawn(("install-questions-new-name", 0usize), cx));
+        let waits = |cx: &VisualTestContext| {
+            view.read_with(cx, |view, _| view.answers.waits_for_a_name(&view.questions))
+        };
+        assert!(waits(cx));
+        let field = view.read_with(cx, |view, _| view.name_fields[&0].clone());
+        field.update_in(cx, |field, window, cx| {
+            field.set_value("Team review", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+        cx.run_until_parked();
+        assert!(!waits(cx));
+
+        click(("install-questions-clash-option", 1usize), cx);
+        assert!(
+            !drawn(("install-questions-new-name", 0usize), cx),
+            "Keep yours adds nothing to name"
+        );
     }
 }

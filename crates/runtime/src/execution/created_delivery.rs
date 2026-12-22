@@ -222,24 +222,17 @@ fn deliver_created_target(
             return;
         }
     };
-    if plan.replaces_unverified_files()
-        || plan
-            .instruction_file_taken(current_detail.resource.kind)
-            .is_some()
-    {
-        if plan.held_by_other_resource || plan.sync_blocked_by_guard {
-            if let Some(path) = plan.instruction_file_taken(current_detail.resource.kind) {
-                super::harness_reconciliation::log_instruction_file_taken(
-                    path,
-                    resource_id,
-                    &target.id,
-                );
-            }
+    if plan.hold.is_some() {
+        outcome.collisions.push(target.harness);
+        return;
+    }
+    if plan.replaces_unverified_files() {
+        if plan.sync_blocked_by_guard {
             outcome.collisions.push(target.harness);
             return;
         }
-        // Unmanaged files (or the user's own global instruction file) with no other Resource
-        // holding them: back up into the new Resource's Version history, then install.
+        // Kitling's own copy with files added to it: they are kept in the Resource's Version
+        // history, then it is written again.
         match execute_library_mutation(
             coordinator,
             LibraryMutation::SyncCopies {

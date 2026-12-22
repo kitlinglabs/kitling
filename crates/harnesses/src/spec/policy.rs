@@ -124,36 +124,16 @@ impl HarnessSpec {
         environment.root(&self.id, name)
     }
 
-    /// Resolves a root an install override names; [`PLUGIN_ROOT`] is the plugin folder inside
-    /// the `config` root, so the two never disagree.
-    fn install_root(&self, environment: &HarnessEnvironment, name: &str) -> Option<PathBuf> {
-        if name == super::PLUGIN_ROOT {
-            return self.plugin_folder(environment);
-        }
-        self.root(environment, name).map(Path::to_path_buf)
+    /// Whether the harness runs what a plugin holds under the plugin's name, as it runs a trial's.
+    #[must_use]
+    pub fn namespaces_by_plugin(&self) -> bool {
+        self.trial_plugin().is_some()
     }
 
+    /// The plugin this harness's trials deliver in, if they need one.
     #[must_use]
-    pub(crate) fn plugin_folder(&self, environment: &HarnessEnvironment) -> Option<PathBuf> {
-        let plugin = self.active_plugin(environment)?;
-        Some(self.configuration_root(environment)?.join(&plugin.path))
-    }
-
-    #[must_use]
-    pub(crate) fn active_plugin(
-        &self,
-        environment: &HarnessEnvironment,
-    ) -> Option<super::UserPluginSpec> {
-        let plugin = self.user.plugin.as_ref()?;
-        let name = environment.plugin_name();
-        let path = Path::new(&plugin.path)
-            .parent()
-            .map_or_else(|| PathBuf::from(&name), |parent| parent.join(&name));
-        Some(super::UserPluginSpec {
-            path: path.to_string_lossy().into_owned(),
-            name,
-            manifest: plugin.manifest.clone(),
-        })
+    pub(crate) fn trial_plugin(&self) -> Option<&super::TrialPluginSpec> {
+        self.headless.as_ref()?.plugin.as_ref()
     }
 
     #[must_use]
@@ -312,8 +292,8 @@ impl HarnessSpec {
                     return Some(None);
                 }
                 let path = match name {
-                    Some(name) => self.install_root(environment, name)?,
-                    None => root.to_path_buf(),
+                    Some(name) => self.root(environment, name)?,
+                    None => root,
                 };
                 Some(Some(path.to_string_lossy().into_owned()))
             };
@@ -335,7 +315,6 @@ impl HarnessSpec {
                     agent,
                     command,
                     instruction,
-                    name_prefix: Some(environment.plugin_name()),
                 },
                 identity: target.identity.clone(),
                 label_suffix: target.label_suffix.clone(),
@@ -434,34 +413,21 @@ impl HarnessSpec {
         }
 
         let exact_target_match = source_matches_primary_target(source, target, kind);
-        // A Target that installs into Kitling's plugin counts only the plugin's copy: the
-        // user's own folder beside it holds their copy, which Kitling moves into the plugin.
-        let matches = if self.installs_into_plugin(target.scope, kind) {
-            exact_target_match
-        } else {
-            exact_target_match
-                || self
-                    .target_discovery_roots(environment, target, kind)
-                    .iter()
-                    .any(|root| source_path_belongs_to_root(source, root))
-        };
-        // Resolving the harness-managed folders reads the filesystem: only a match needs it.
-        matches && !environment.is_harness_managed_source(source)
-    }
-
-    #[must_use]
-    pub fn is_in_plugin(&self, environment: &HarnessEnvironment, path: &Path) -> bool {
-        self.plugin_folder(environment)
-            .is_some_and(|folder| path.starts_with(folder))
-    }
-
-    #[must_use]
-    pub fn installs_into_plugin(&self, scope: Scope, kind: ResourceKind) -> bool {
-        scope == Scope::User
-            && self.user.plugin.is_some()
-            && self.user.targets.iter().any(|target| {
-                target.install.for_kind(kind).map(String::as_str) == Some(super::PLUGIN_ROOT)
-            })
+        let matches = exact_target_match
+            || self
+                .target_discovery_roots(environment, target, kind)
+                .iter()
+                .any(|root| source_path_belongs_to_root(source, root));
+        // Resolving the folders Kitling and the harness manage reads the filesystem: only a
+        // match needs it. A copy in Kitling's former plugin folder is on its way out, never
+        // where the item is delivered.
+        matches
+            && !environment.is_harness_managed_source(source)
+            && !(target.scope == Scope::User
+                && crate::kitling_plugin::is_in_kitling_folder(
+                    environment,
+                    Path::new(&source.logical_path),
+                ))
     }
 
     #[must_use]
@@ -497,7 +463,6 @@ impl HarnessSpec {
                         .map(|instruction| &instruction.paths),
                 ),
             ),
-            name_prefix: None,
         }
     }
 
@@ -571,6 +536,13 @@ impl HarnessSpec {
                 (expand_slug(&target.path, slug), target.as_skill)
             },
         )
+    }
+
+    /// Whether the harness runs Commands and Skills by one set of names at `scope`, since it takes
+    /// a Command as a Skill.
+    #[must_use]
+    pub fn runs_commands_as_skills(&self, scope: Scope) -> bool {
+        self.supports_kind(ResourceKind::Command) && self.command_path(scope, "_").1
     }
 
     #[must_use]

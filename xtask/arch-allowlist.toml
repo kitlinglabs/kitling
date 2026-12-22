@@ -60,7 +60,7 @@ count = 2
 rule = "harness-named-in-code"
 file = "crates/engine/src/delivery/target_application.rs"
 target = "a built-in HarnessId"
-count = 5
+count = 4
 
 [[violation]]
 rule = "harness-named-in-code"

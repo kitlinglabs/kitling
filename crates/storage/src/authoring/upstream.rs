@@ -31,7 +31,7 @@ use crate::library_store::{
 };
 use domain::{
     errors::{ConflictError, NotFoundError, ValidationError},
-    identifiers::{BundleDigest, ResourceId, UpstreamSourceId},
+    identifiers::{BundleDigest, ResourceId, ResourceSlug, UpstreamSourceId},
     lineage::Precondition,
     resource::{Resource, ResourceFile, SourceStatus},
     revision::RevisionOrigin,
@@ -274,11 +274,24 @@ pub struct UpstreamInstallMember {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MemberResource {
+    /// A new Resource under its own name, refused when that is taken.
     New,
+    /// A new Resource under this name, since its own is taken.
+    NewAs(ResourceSlug),
     /// An existing Resource of the same kind follows the source instead of a new one: its files
     /// stay, and the member's upstream files become its baseline.
     Link(ResourceId),
     Replace(ResourceId),
+}
+
+impl MemberResource {
+    /// The slug a new Resource takes: the one given, else what `name` makes.
+    pub(super) fn slug_or(self, name: &str) -> ResourceSlug {
+        match self {
+            Self::NewAs(slug) => slug,
+            Self::New | Self::Link(_) | Self::Replace(_) => domain::resource::slugify(name),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -350,8 +363,8 @@ where
     I: IdGenerator,
     C: Clock,
 {
-    /// A name already in use takes the first free slug. Returns the new and the replaced
-    /// Resources, whose files changed.
+    /// A new member's name must be free: the one that has it keeps it. Returns the new and the
+    /// replaced Resources, whose files changed.
     #[expect(
         clippy::too_many_lines,
         reason = "one transaction for every member, its baseline, and the source rows"
@@ -534,9 +547,10 @@ where
                     new_ids.push(replaced.clone());
                     replaced
                 }
-                MemberResource::New => {
+                named @ (MemberResource::New | MemberResource::NewAs(_)) => {
+                    let slug = named.slug_or(&folder.name);
                     let resource =
-                        folder.new_resource(&snapshot, &self.ids.next_id(), &timestamp)?;
+                        folder.new_resource(&snapshot, slug, &self.ids.next_id(), &timestamp)?;
                     let resource_id = ResourceId::try_new(resource.id.to_string())?;
                     rows.approvals
                         .extend(kept_approvals(&resource_id, &allowed, &folder.manifest));

@@ -332,10 +332,17 @@ fn only_the_app_resolves_copies_and_publications() -> Result<(), Box<dyn Error>>
             "only the app may dismiss the plugin duplicate cleanup",
         ),
         (
-            LibraryCommand::MoveOldFolders {
+            LibraryCommand::UndoSetup {
                 generation: GENERATION,
             },
-            "only the app may move folders from before Kitling",
+            "only the app may undo Setup",
+        ),
+        (
+            LibraryCommand::RecordSetupChoices {
+                generation: GENERATION,
+                choices: Vec::new(),
+            },
+            "only the app may answer for Setup",
         ),
         (
             LibraryCommand::RecordPublication {

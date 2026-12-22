@@ -475,10 +475,7 @@ fn create_responses_report_create_time_delivery_per_harness() -> TestResult {
     );
     assert_eq!(delivery["failed"], serde_json::json!([]));
     assert_eq!(delivery["collisions"], serde_json::json!([]));
-    assert!(
-        home.join(".claude/skills/kitling/skills/delivered/SKILL.md")
-            .is_file()
-    );
+    assert!(home.join(".claude/skills/delivered/SKILL.md").is_file());
     Ok(())
 }
 
@@ -969,7 +966,7 @@ fn delivered(fixture: &Fixture, file: &str) -> std::path::PathBuf {
     fixture
         .root
         .path()
-        .join("home/.cursor/skills/kitling-release-notes")
+        .join("home/.cursor/skills/release-notes")
         .join(file)
 }
 
@@ -1293,7 +1290,7 @@ fn a_cli_create_writes_no_copy_where_an_enabled_plugin_provides_it() -> TestResu
         created.data.ok_or("create data")?["delivery"]["status"],
         "provided_by_plugin"
     );
-    assert!(!home.join(".claude/skills/kitling/skills/notes").exists());
+    assert!(!home.join(".claude/skills/notes").exists());
     Ok(())
 }
 
@@ -1398,7 +1395,7 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     let message = &installed.error.as_ref().ok_or("no error")?.message;
     assert!(message.contains("provided_by_plugin"), "{message}");
     assert!(message.contains("acme-tools"), "{message}");
-    assert!(!home.join(".claude/skills/kitling/skills/notes").exists());
+    assert!(!home.join(".claude/skills/notes").exists());
     Ok(())
 }
 
@@ -1416,7 +1413,7 @@ fn an_agent_restores_an_earlier_version_and_it_is_delivered() -> TestResult {
     let runtime = Arc::new(runtime);
     let host =
         Host::new(Arc::clone(&runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
-    let delivered = home.join(".claude/skills/kitling/skills/review/SKILL.md");
+    let delivered = home.join(".claude/skills/review/SKILL.md");
     let created = send(&host, "agent:codex", create("Review"));
     assert!(created.ok, "{created:?}");
     let first = send(&host, "agent:codex", get("review"));
@@ -1504,7 +1501,7 @@ fn a_delivery_never_replaces_a_file_kitling_did_not_write() -> TestResult {
     assert!(created.ok, "{created:?}");
     std::fs::create_dir_all(home.join(".claude"))?;
     crate::test_support::install_test_harness_stub(&home, ".claude")?;
-    let mine = home.join(".claude/skills/kitling/skills/notes/SKILL.md");
+    let mine = home.join(".claude/skills/notes/SKILL.md");
     std::fs::create_dir_all(mine.parent().ok_or("no parent")?)?;
     std::fs::write(&mine, MINE)?;
 
@@ -1628,7 +1625,7 @@ fn a_delivery_writes_only_the_target_its_preview_saw() -> TestResult {
         if_match: None,
         expected_target_fingerprint: Some(expected.to_owned()),
     };
-    let delivered_skill = home.join(".claude/skills/kitling/skills/notes/SKILL.md");
+    let delivered_skill = home.join(".claude/skills/notes/SKILL.md");
 
     let preview = send(
         &host,
@@ -1768,7 +1765,7 @@ fn delivering_fixture() -> TestResult<(Fixture, std::path::PathBuf)> {
     ) = test_library(claude_code_only(), &[".claude"])?;
     let host =
         Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
-    let delivered = home.join(".claude/skills/kitling/skills/review/SKILL.md");
+    let delivered = home.join(".claude/skills/review/SKILL.md");
     Ok((Fixture { root, host }, delivered))
 }
 

@@ -45,8 +45,8 @@ pub(super) struct InstallMetadata {
 
 impl SqliteLibraryBackend {
     /// A recorded Target keeps its identity and root, but its install folders follow the
-    /// environment, so a renamed Kitling plugin is delivered to its new folder rather than
-    /// refused as a changed Target.
+    /// environment, so one recorded by an earlier Kitling, which delivered into its plugin folder,
+    /// is delivered where the harness takes items now rather than refused as a changed Target.
     pub(super) fn resolve_current_install_target(
         &self,
         target_id: &str,
@@ -233,7 +233,7 @@ impl SqliteLibraryBackend {
             head_revision_id,
             target: identity,
             plan,
-            held_by_other_resource: false,
+            hold: None,
             sync_blocked_by_guard: false,
         }))
     }
@@ -246,11 +246,10 @@ impl SqliteLibraryBackend {
         alias_target: &HarnessTarget,
     ) -> Option<domain::installation::LinkedAlias> {
         let owner_target = snapshot.targets.iter().find(|target| {
-            harnesses::spec::linked_delivery_eligible_at(
+            harnesses::spec::linked_delivery_eligible(
                 target.harness,
                 alias_target.harness,
                 resource.kind,
-                alias_target.scope,
             ) && target.scope == alias_target.scope
                 && target.project_id == alias_target.project_id
                 && target.available
@@ -413,6 +412,7 @@ impl SqliteLibraryBackend {
             .ok_or_else(|| LibraryError::Conflict("target changed after preview".to_owned()))?;
         let bundle = files;
         self.validate_linked_owner(&resource, &bundle, &target, plan)?;
+        self.record_before_delivery(&resource, &target, plan, existing.as_ref())?;
         let installed = self.harness_target_gateway.apply(
             &resource,
             &bundle,
@@ -514,11 +514,10 @@ impl SqliteLibraryBackend {
             || plan.owner_plan.resource_id != resource.id
             || plan.owner_plan.target_id != plan.owner_target.id
             || plan.aliases.len() != 1
-            || !harnesses::spec::linked_delivery_eligible_at(
+            || !harnesses::spec::linked_delivery_eligible(
                 plan.owner_target.harness,
                 plan.aliases[0].target.harness,
                 resource.kind,
-                plan.aliases[0].target.scope,
             )
         {
             return Err(
@@ -588,6 +587,8 @@ impl SqliteLibraryBackend {
             );
         }
         let now = SystemDependencies.now();
+        self.record_before_delivery(&resource, &plan.owner_target, &plan.owner_plan, None)?;
+        self.record_before_delivery(&resource, &alias.target, &alias.plan, None)?;
         let mut owner_receipt = self.harness_target_gateway.apply(
             &resource,
             &bundle,

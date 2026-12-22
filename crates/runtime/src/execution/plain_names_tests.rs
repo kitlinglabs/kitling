@@ -1,0 +1,1202 @@
+//! A person's items keep their names and their folders: what automatic delivery does to a home
+//! that already has skills, and to one an earlier Kitling delivered into under other names.
+
+use super::*;
+use crate::test_support::TestResult;
+use domain::harness::HarnessId;
+use domain::installation::{InstallationReceipt, ReceiptFile};
+use domain::resource::{ResourceKind, Scope};
+use engine::read_models::{AlsoLoaded, ResourceDetail, TakenCopyReason};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+const DEPLOY: &str = "---\nname: deploy\ndescription: Ships it.\n---\nRun the script.\n";
+
+struct PlainHome {
+    root: tempfile::TempDir,
+    home: PathBuf,
+    enabled: Vec<HarnessId>,
+    harness: CreateHarness,
+}
+
+/// What one path under the home is: bytes, mode and inode for a file.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Entry {
+    Folder,
+    File {
+        bytes: Vec<u8>,
+        mode: u32,
+        inode: u64,
+    },
+    Link(PathBuf),
+}
+
+fn tree(folder: &Path) -> TestResult<BTreeMap<PathBuf, Entry>> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let mut entries = BTreeMap::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        for entry in std::fs::read_dir(&current)? {
+            let path = entry?.path();
+            let metadata = std::fs::symlink_metadata(&path)?;
+            let kind = if metadata.is_symlink() {
+                Entry::Link(std::fs::read_link(&path)?)
+            } else if metadata.is_dir() {
+                pending.push(path.clone());
+                Entry::Folder
+            } else {
+                Entry::File {
+                    bytes: std::fs::read(&path)?,
+                    mode: metadata.permissions().mode(),
+                    inode: metadata.ino(),
+                }
+            };
+            entries.insert(path.strip_prefix(folder)?.to_path_buf(), kind);
+        }
+    }
+    Ok(entries)
+}
+
+impl PlainHome {
+    /// A home with a folder for each of `enabled`, prepared before Kitling opens it.
+    fn new(
+        enabled: &[HarnessId],
+        prepare: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> TestResult<Self> {
+        let root = tempfile::tempdir()?;
+        let home = root.path().canonicalize()?.join("home");
+        for harness in enabled {
+            let folder = match harness {
+                HarnessId::ClaudeCode => ".claude",
+                HarnessId::Codex => ".codex",
+                HarnessId::Cursor => ".cursor",
+                HarnessId::Amp => ".config/amp",
+                HarnessId::OpenCode => ".config/opencode",
+                other => return Err(format!("no folder known for {other:?}").into()),
+            };
+            std::fs::create_dir_all(home.join(folder))?;
+        }
+        std::fs::create_dir_all(root.path().join("library"))?;
+        prepare(&home)?;
+        let harness = open(&home, root.path(), enabled);
+        Ok(Self {
+            root,
+            home,
+            enabled: enabled.to_vec(),
+            harness,
+        })
+    }
+
+    fn library(&self) -> PathBuf {
+        self.root.path().join("library")
+    }
+
+    /// Adopts what is there and delivers, as the app does after each scan.
+    fn settle(&self) -> TestResult {
+        observe_and_adopt(&self.harness)?;
+        assert!(self.harness.scheduler().enqueue_refresh());
+        reconcile_everything(&self.harness);
+        Ok(())
+    }
+
+    fn create(&self, kind: ResourceKind, name: &str, content: &str) -> TestResult {
+        mutate(
+            &self.harness,
+            engine::mutations::LibraryMutation::CreateResource {
+                input: domain::inputs::CreateResourceInput {
+                    name: name.into(),
+                    description: "Ships it.".into(),
+                    kind,
+                    content: content.into(),
+                    tags: Vec::new(),
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                },
+                project_id: None,
+                idempotency_key: None,
+            },
+        )?;
+        reconcile_everything(&self.harness);
+        Ok(())
+    }
+
+    fn snapshot(&self) -> TestResult<domain::library::LibrarySnapshot> {
+        Ok(storage::library_store::LibraryStore::open(self.library())?
+            .authoritative_metadata_snapshot()?)
+    }
+
+    fn detail(&self, kind: ResourceKind) -> TestResult<ResourceDetail> {
+        let resource_id = self
+            .snapshot()?
+            .resources
+            .into_iter()
+            .find(|resource| resource.kind == kind)
+            .ok_or("no such Resource")?
+            .id
+            .clone();
+        match self
+            .harness
+            .runtime
+            .execute(LibraryCommand::ReadResourceReview {
+                generation: self.harness.coordinator().current_generation()?,
+                resource_id,
+            }) {
+            Ok(CommandResult::Resource { detail, .. }) => Ok(*detail),
+            Ok(_) => Err("read returned another result".into()),
+            Err(failure) => Err(failure.detail.into()),
+        }
+    }
+
+    fn name_taken_in(&self, kind: ResourceKind) -> TestResult<Vec<HarnessId>> {
+        let request = engine::queries::ResourcePageRequest::new(0, 25, "", Some(kind));
+        let page = match self
+            .harness
+            .runtime
+            .execute(LibraryCommand::ReadResourcePage {
+                generation: self.harness.coordinator().current_generation()?,
+                request,
+            }) {
+            Ok(CommandResult::Page { page, .. }) => page,
+            Ok(_) => return Err("read returned another result".into()),
+            Err(failure) => return Err(failure.detail.into()),
+        };
+        let [row] = page.entries.as_slice() else {
+            return Err(format!("one {kind:?} expected: {:?}", page.entries).into());
+        };
+        Ok(row.name_taken_in.clone())
+    }
+
+    /// The distinct skill folders named `slug` or `*-slug` each harness loads.
+    fn loads(&self, slug: &str) -> TestResult<BTreeMap<HarnessId, Vec<PathBuf>>> {
+        let environment = harnesses::inventory::HarnessEnvironment::for_home(&self.home);
+        let mut loads = BTreeMap::<HarnessId, Vec<PathBuf>>::new();
+        for candidate in
+            harnesses::discovery::discover_native_resources(&environment, &[])?.candidates
+        {
+            for location in candidate.item.locations {
+                let real = PathBuf::from(&location.real_path);
+                let named = real
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == slug || name.ends_with(&format!("-{slug}")));
+                let folders = loads.entry(location.harness).or_default();
+                if named && !folders.contains(&real) {
+                    folders.push(real);
+                }
+            }
+        }
+        loads.retain(|harness, _| self.enabled.contains(harness));
+        Ok(loads)
+    }
+
+    /// Closes the Library, lets `change` rewrite what an earlier Kitling left, and opens it
+    /// again.
+    fn reopen(
+        &mut self,
+        change: impl FnOnce(&Path, &mut domain::library::LibrarySnapshot) -> TestResult,
+    ) -> TestResult {
+        self.harness.runtime.close();
+        let mut store = storage::library_store::LibraryStore::open(self.library())?;
+        let mut snapshot = store.authoritative_metadata_snapshot()?;
+        change(&self.home, &mut snapshot)?;
+        store.publish_authoritative_snapshot(&snapshot, "an-earlier-kitling")?;
+        drop(store);
+        self.harness = open(&self.home, self.root.path(), &self.enabled);
+        Ok(())
+    }
+}
+
+fn open(home: &Path, root: &Path, enabled: &[HarnessId]) -> CreateHarness {
+    CreateHarness::new(
+        home,
+        &root.join("library"),
+        &HarnessConfiguration::new(true, enabled.iter().copied()),
+    )
+}
+
+fn write(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, content)
+}
+
+/// Moves the copy `receipt` records to `folder`, named `name` in its frontmatter, as an earlier
+/// Kitling delivered it.
+fn make_former(receipt: &mut InstallationReceipt, folder: &Path, name: &str) -> TestResult {
+    let current = PathBuf::from(&receipt.artifact_root);
+    let mut files = Vec::new();
+    for file in &receipt.files {
+        let mut content = std::fs::read_to_string(current.join(&file.relative_path))?;
+        if file.relative_path == "SKILL.md" {
+            content = content.replace("name: deploy\n", &format!("name: {name}\n"));
+        }
+        files.push((file.relative_path.clone(), content));
+    }
+    receipt.files.clear();
+    for (relative_path, content) in files {
+        let path = folder.join(&relative_path);
+        write(&path, &content)?;
+        receipt.files.push(ReceiptFile {
+            relative_path,
+            absolute_path: path.to_string_lossy().into_owned(),
+            digest: harnesses::fingerprint::sha256(content.as_bytes()),
+            executable: false,
+        });
+    }
+    receipt.linked_alias = None;
+    receipt.shared_skill_harnesses.clear();
+    receipt.artifact_root = folder.to_string_lossy().into_owned();
+    receipt.absolute_path = folder.join("SKILL.md").to_string_lossy().into_owned();
+    receipt.digest = harnesses::fingerprint::target_fingerprint(
+        &receipt
+            .files
+            .iter()
+            .map(|file| harnesses::fingerprint::TargetArtifactEntry {
+                path: file.absolute_path.clone(),
+                digest: file.digest.clone(),
+                executable: false,
+                kind: harnesses::fingerprint::TargetEntryKind::File,
+                size: 0,
+            })
+            .collect::<Vec<_>>(),
+    );
+    Ok(())
+}
+
+/// Takes away the plain copies the former ones stand for.
+fn remove_copy(copy: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(copy)?.is_symlink() {
+        std::fs::remove_file(copy)
+    } else {
+        std::fs::remove_dir_all(copy)
+    }
+}
+
+fn write_plugin_manifest(folder: &Path, name: &str) -> std::io::Result<()> {
+    write(
+        &folder.join(".claude-plugin/plugin.json"),
+        &format!(
+            "{{\n  \"name\": \"{name}\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Your Kitling library. Kitling writes this folder; edit its skills in Kitling.\"\n}}\n"
+        ),
+    )
+}
+
+/// A home where an earlier Kitling delivered `deploy` with the prefix `prefix`: into its plugin
+/// in Claude Code, and as `<prefix>-deploy` in Codex.
+fn delivered_with_prefix(prefix: &str) -> TestResult<PlainHome> {
+    delivered_with_prefix_to(prefix, &[HarnessId::ClaudeCode, HarnessId::Codex])
+}
+
+fn delivered_with_prefix_to(prefix: &str, enabled: &[HarnessId]) -> TestResult<PlainHome> {
+    let mut home = PlainHome::new(enabled, |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+    let prefix = prefix.to_owned();
+    home.reopen(|home, snapshot| {
+        assert_eq!(snapshot.installation_receipts.len(), enabled.len());
+        let plugin = home.join(".claude/skills").join(&prefix);
+        write_plugin_manifest(&plugin, &prefix)?;
+        let plain = snapshot
+            .installation_receipts
+            .iter()
+            .map(|receipt| PathBuf::from(&receipt.artifact_root))
+            .collect::<Vec<_>>();
+        for receipt in &mut snapshot.installation_receipts {
+            if receipt.harness == HarnessId::ClaudeCode {
+                make_former(receipt, &plugin.join("skills/deploy"), "deploy")?;
+            } else {
+                let name = format!("{prefix}-deploy");
+                make_former(receipt, &home.join(".agents/skills").join(&name), &name)?;
+            }
+        }
+        for copy in plain {
+            remove_copy(&copy)?;
+        }
+        Ok(())
+    })?;
+    Ok(home)
+}
+
+/// The home holds `deploy` by its own name in both harnesses and nothing of the earlier names.
+fn assert_plain(home: &PlainHome, prefix: &str, body: &str) -> TestResult {
+    for folder in [".claude/skills", ".agents/skills"] {
+        let text = std::fs::read_to_string(home.home.join(folder).join("deploy/SKILL.md"))?;
+        assert!(
+            text.contains("name: deploy\n") && text.contains(body),
+            "{folder}: {text}"
+        );
+        let left = std::fs::read_dir(home.home.join(folder))?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(left, ["deploy"], "{folder}, prefix {prefix}");
+    }
+    let snapshot = home.snapshot()?;
+    assert_eq!(snapshot.resources.len(), 1, "{:?}", snapshot.resources);
+    assert_eq!(snapshot.installation_receipts.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn the_same_skill_in_two_harnesses_is_one_resource_and_no_original_changes() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    // No title, no blank line after the frontmatter, eval cases, a script and a private mode:
+    // everything a fresh copy would be written differently from.
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        for folder in [".claude/skills/deploy", ".agents/skills/deploy"] {
+            let folder = home.join(folder);
+            write(&folder.join("SKILL.md"), DEPLOY)?;
+            write(&folder.join("scripts/ship.sh"), "#!/bin/sh\necho ship\n")?;
+            write(&folder.join("evals/ships/prompt.md"), "Ship it.\n")?;
+            for (file, mode) in [("SKILL.md", 0o600), ("scripts/ship.sh", 0o750)] {
+                std::fs::set_permissions(folder.join(file), std::fs::Permissions::from_mode(mode))?;
+            }
+        }
+        write(
+            &home.join(".claude/agents/reviewer.md"),
+            "---\nname: reviewer\ndescription: Reviews.\n---\nReview it.\n",
+        )?;
+        write(&home.join(".claude/commands/ship.md"), "Ship $ARGUMENTS\n")
+    })?;
+    let folders = [
+        ".claude/skills",
+        ".claude/agents",
+        ".claude/commands",
+        ".agents",
+    ];
+    let before = folders
+        .iter()
+        .map(|folder| tree(&home.home.join(folder)))
+        .collect::<TestResult<Vec<_>>>()?;
+
+    home.settle()?;
+    home.settle()?;
+
+    for (folder, before) in folders.iter().zip(before) {
+        assert_eq!(tree(&home.home.join(folder))?, before, "{folder}");
+    }
+    let mut kinds = home
+        .snapshot()?
+        .resources
+        .iter()
+        .map(|resource| (resource.slug.to_string(), resource.kind.wire_value()))
+        .collect::<Vec<_>>();
+    kinds.sort_unstable();
+    assert_eq!(
+        kinds,
+        [
+            ("deploy".to_owned(), "skill"),
+            ("reviewer".to_owned(), "agent"),
+            ("ship".to_owned(), "command"),
+        ]
+    );
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert_eq!(detail.taken_copies, [], "nothing waits");
+    assert_eq!(detail.own_copy_targets, [] as [String; 0]);
+    Ok(())
+}
+
+#[test]
+fn claude_code_cursor_and_amp_each_load_a_skill_once() -> TestResult {
+    let enabled = [HarnessId::ClaudeCode, HarnessId::Cursor, HarnessId::Amp];
+    // Written by Kitling, and found in the one folder all three read.
+    let created = PlainHome::new(&enabled, |_| Ok(()))?;
+    created.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+    let found = PlainHome::new(&enabled, |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    found.settle()?;
+    for home in [created, found] {
+        let folder = home.home.join(".claude/skills/deploy");
+        assert_eq!(
+            home.loads("deploy")?,
+            enabled
+                .into_iter()
+                .map(|harness| (harness, vec![folder.clone()]))
+                .collect()
+        );
+    }
+    Ok(())
+}
+
+/// With Codex on too, Cursor reads both skill folders: Claude Code's is a link to Codex's, so
+/// there is one skill to load.
+#[test]
+fn a_harness_reading_two_folders_finds_one_skill_in_them() -> TestResult {
+    let home = PlainHome::new(
+        &[HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor],
+        |_| Ok(()),
+    )?;
+    home.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+    let folder = home.home.join(".agents/skills/deploy");
+    for (harness, folders) in home.loads("deploy")? {
+        assert_eq!(folders, std::slice::from_ref(&folder), "{harness:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_skill_turned_off_for_cursor_is_said_to_load_from_claude_code() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Cursor], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert_eq!(detail.also_loaded, [], "on in both");
+    let cursor = detail
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
+        .ok_or("no Cursor target")?
+        .id
+        .to_string();
+
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::ExcludeTarget {
+            resource_id: detail.resource.id.clone(),
+            target_id: cursor.clone(),
+        },
+    )?;
+    reconcile_everything(&home.harness);
+
+    assert!(!home.home.join(".cursor/skills/deploy").exists());
+    assert!(home.home.join(".claude/skills/deploy/SKILL.md").is_file());
+    assert_eq!(
+        home.detail(ResourceKind::Skill)?.also_loaded,
+        [AlsoLoaded {
+            target_id: cursor,
+            from: HarnessId::ClaudeCode,
+        }]
+    );
+    Ok(())
+}
+
+/// Claude Code runs Skills and Commands by one set of names: the one it has keeps the name, and
+/// the other waits there with the reason.
+#[test]
+fn a_skill_and_a_command_of_one_name_never_overwrite_each_other_in_claude_code() -> TestResult {
+    const COMMAND: &str = "Ship $ARGUMENTS\n";
+    let created = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::OpenCode], |_| Ok(()))?;
+    created.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+    let skill = created.home.join(".claude/skills/deploy/SKILL.md");
+    let written = std::fs::read(&skill)?;
+    created.create(ResourceKind::Command, "deploy", COMMAND)?;
+
+    // The person's own command file, and a Skill made in Kitling after it.
+    let found = PlainHome::new(&[HarnessId::ClaudeCode], |home| {
+        write(&home.join(".claude/commands/deploy.md"), COMMAND)
+    })?;
+    found.settle()?;
+    found.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+
+    assert_eq!(std::fs::read(&skill)?, written, "the Skill's copy stays");
+    assert_eq!(
+        std::fs::read_to_string(found.home.join(".claude/commands/deploy.md"))?,
+        COMMAND
+    );
+    assert!(!found.home.join(".claude/skills/deploy").exists());
+    for (home, held, holder) in [
+        (&created, ResourceKind::Command, ResourceKind::Skill),
+        (&found, ResourceKind::Skill, ResourceKind::Command),
+    ] {
+        // Before the detail is read: the delivery that waited is what tells the list.
+        assert_eq!(home.name_taken_in(held)?, [HarnessId::ClaudeCode]);
+        assert_eq!(home.name_taken_in(holder)?, []);
+        let detail = home.detail(held)?;
+        let [taken] = detail.taken_copies.as_slice() else {
+            return Err(format!("one line expected: {:?}", detail.taken_copies).into());
+        };
+        assert!(
+            matches!(&taken.reason, TakenCopyReason::NameInUse(other) if other.kind == holder),
+            "{held:?}: {:?}",
+            taken.reason
+        );
+        assert_eq!(home.detail(holder)?.taken_copies, [], "{holder:?} is there");
+    }
+    assert!(
+        created
+            .home
+            .join(".config/opencode/commands/deploy.md")
+            .is_file(),
+        "only the Claude Code Target waits"
+    );
+    Ok(())
+}
+
+#[test]
+fn unrelated_broken_links_and_folders_stay_in_place() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(
+            &home.join(".claude/skills/notes/README.md"),
+            "Not a skill.\n",
+        )?;
+        write(&home.join(".agents/skills/kitling/todo.txt"), "Mine.\n")?;
+        std::os::unix::fs::symlink(home.join("dev/gone"), home.join(".claude/skills/gone"))?;
+        std::os::unix::fs::symlink("nowhere", home.join(".agents/skills/broken"))
+    })?;
+    let kept = |home: &PlainHome| -> TestResult<Vec<(PathBuf, Entry)>> {
+        let mut kept = Vec::new();
+        for folder in [".claude/skills", ".agents/skills"] {
+            kept.extend(
+                tree(&home.home.join(folder))?
+                    .into_iter()
+                    .filter(|(path, _)| !path.starts_with("deploy"))
+                    .map(|(path, entry)| (Path::new(folder).join(path), entry)),
+            );
+        }
+        Ok(kept)
+    };
+    let before = kept(&home)?;
+    assert_eq!(before.len(), 6, "{before:?}");
+    home.settle()?;
+    home.settle()?;
+    assert_eq!(kept(&home)?, before);
+    assert!(
+        home.home.join(".agents/skills/deploy/SKILL.md").is_file(),
+        "and delivery goes on around them"
+    );
+    assert!(!home.home.join(".Trash").exists());
+    Ok(())
+}
+
+#[test]
+fn copies_under_a_prefix_and_in_the_plugin_become_plain_and_a_second_pass_changes_nothing()
+-> TestResult {
+    for prefix in ["kitling", "af"] {
+        let home = delivered_with_prefix(prefix)?;
+        home.settle()?;
+        assert_plain(&home, prefix, "Run the script.")?;
+        let before = tree(&home.home)?;
+        home.settle()?;
+        assert_eq!(tree(&home.home)?, before, "prefix {prefix}: run twice");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_move_interrupted_after_the_new_copy_was_written_finishes() -> TestResult {
+    for (harness, folder) in [
+        (HarnessId::ClaudeCode, ".claude/skills"),
+        (HarnessId::Codex, ".agents/skills"),
+    ] {
+        // What delivery writes, taken from a home it finished in.
+        let finished = PlainHome::new(&[harness], |_| Ok(()))?;
+        finished.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+        let written = tree(&finished.home.join(folder).join("deploy"))?;
+
+        let home = delivered_with_prefix_to("kitling", &[harness])?;
+        let former = tree(&home.home.join(folder))?.len();
+        for (path, entry) in written {
+            if let Entry::File { bytes, .. } = entry {
+                let path = home.home.join(folder).join("deploy").join(path);
+                write(&path, &String::from_utf8(bytes)?)?;
+            }
+        }
+        assert!(
+            tree(&home.home.join(folder))?.len() > former,
+            "both are there"
+        );
+
+        home.settle()?;
+        let left = std::fs::read_dir(home.home.join(folder))?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(left, ["deploy"], "{harness:?}");
+        let snapshot = home.snapshot()?;
+        assert_eq!(snapshot.resources.len(), 1);
+        assert_eq!(
+            snapshot
+                .installation_receipts
+                .iter()
+                .map(|receipt| Path::new(&receipt.artifact_root).to_path_buf())
+                .collect::<Vec<_>>(),
+            [home.home.join(folder).join("deploy")]
+        );
+    }
+    Ok(())
+}
+
+/// Finder and Python leave files in a folder that is looked at or run: they never keep a former
+/// copy loading beside the plain one.
+#[test]
+fn leftovers_in_a_former_copy_do_not_keep_it() -> TestResult {
+    let home = delivered_with_prefix("kitling")?;
+    for leftover in [
+        ".agents/skills/kitling-deploy/.DS_Store",
+        ".agents/skills/kitling-deploy/scripts/__pycache__/ship.pyc",
+        ".claude/skills/kitling/.DS_Store",
+    ] {
+        write(&home.home.join(leftover), "leftover")?;
+    }
+    home.settle()?;
+    assert_plain(&home, "kitling", "Run the script.")
+}
+
+#[test]
+fn an_edited_former_copy_waits_and_its_edit_becomes_the_plain_copys() -> TestResult {
+    let home = delivered_with_prefix("kitling")?;
+    let former = home.home.join(".agents/skills/kitling-deploy/SKILL.md");
+    let edited = std::fs::read_to_string(&former)?.replace("Run the script.", "Run it twice.");
+    std::fs::write(&former, &edited)?;
+
+    // A pass before anything saw the edit.
+    reconcile_everything(&home.harness);
+    assert_eq!(
+        std::fs::read_to_string(&former)?,
+        edited,
+        "the edit is not taken in yet, so nothing moves the copy"
+    );
+    assert!(!home.home.join(".agents/skills/deploy").exists());
+
+    home.settle()?;
+    assert_plain(&home, "kitling", "Run it twice.")?;
+    let snapshot = home.snapshot()?;
+    assert!(
+        storage::load_resource_files(&home.library(), &snapshot.resources[0])?
+            .files()
+            .iter()
+            .any(|file| {
+                let text = String::from_utf8_lossy(&file.content);
+                text.contains("Run it twice.") && text.contains("name: deploy\n")
+            }),
+        "the Library took the edit in, and not the earlier name"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_former_copy_stays_while_the_persons_folder_has_its_plain_name() -> TestResult {
+    const MINE: &str = "---\nname: deploy\ndescription: Mine.\n---\nMy own way.\n";
+    let home = delivered_with_prefix("kitling")?;
+    let mine = home.home.join(".agents/skills/deploy/SKILL.md");
+    write(&mine, MINE)?;
+    home.settle()?;
+    assert_eq!(std::fs::read_to_string(&mine)?, MINE, "never written over");
+    assert!(
+        home.home
+            .join(".agents/skills/kitling-deploy/SKILL.md")
+            .is_file(),
+        "Codex keeps Kitling's copy until the person chooses"
+    );
+    Ok(())
+}
+
+/// Everything under the home as a person would compare it: no inodes, since a file put back is a
+/// new one.
+fn contents(home: &PlainHome) -> TestResult<BTreeMap<PathBuf, Entry>> {
+    let mut entries = tree(&home.home)?;
+    for entry in entries.values_mut() {
+        if let Entry::File { inode, .. } = entry {
+            *inode = 0;
+        }
+    }
+    Ok(entries)
+}
+
+const MY_REVIEW: &str = "---\nname: review\ndescription: Reviews.\n---\nMine for Claude.\n";
+const OTHER_REVIEW: &str = "---\nname: review\ndescription: Reviews.\n---\nMine for Codex.\n";
+
+/// A home with the person's skills, set up: `deploy` only in Claude Code, `review` in Claude Code
+/// and Codex with other content, and Codex's replaced because the person chose Claude Code's.
+/// Returns what the home held before Kitling delivered anything.
+fn set_up_home() -> TestResult<(PlainHome, BTreeMap<PathBuf, Entry>)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut home = PlainHome::new(
+        &[HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp],
+        |home| {
+            write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)?;
+            write(&home.join(".claude/skills/deploy/run.sh"), "echo ship\n")?;
+            std::fs::set_permissions(
+                home.join(".claude/skills/deploy/run.sh"),
+                std::fs::Permissions::from_mode(0o750),
+            )?;
+            write(&home.join(".claude/skills/review/SKILL.md"), MY_REVIEW)?;
+            let codex = home.join(".agents/skills/review");
+            write(&codex.join("SKILL.md"), OTHER_REVIEW)?;
+            write(&codex.join("notes.txt"), "only here\n")?;
+            write(&codex.join(".private"), "never adopted\n")?;
+            std::fs::set_permissions(
+                codex.join("SKILL.md"),
+                std::fs::Permissions::from_mode(0o600),
+            )?;
+            std::os::unix::fs::symlink("/nowhere", home.join(".agents/skills/gone"))
+        },
+    )?;
+    let before = contents(&home)?;
+    home.settle()?;
+    let review = home
+        .snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.slug.as_str() == "review")
+        .ok_or("review was not adopted")?;
+    let codex = home.target(HarnessId::Codex)?;
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::SyncCopies {
+            resource_id: review.id.clone(),
+            target_ids: vec![codex],
+        },
+    )?;
+    reconcile_everything(&home.harness);
+    assert_eq!(
+        std::fs::read_to_string(home.home.join(".agents/skills/review/SKILL.md"))?,
+        MY_REVIEW,
+        "the chosen version replaced the other"
+    );
+    assert!(home.home.join(".agents/skills/deploy/SKILL.md").exists());
+    assert_ne!(contents(&home)?, before);
+    home.close_harnesses();
+    Ok((home, before))
+}
+
+impl PlainHome {
+    fn target(&self, harness: HarnessId) -> TestResult<String> {
+        Ok(self
+            .detail(ResourceKind::Skill)?
+            .targets
+            .into_iter()
+            .find(|target| target.harness == harness && target.scope == Scope::User)
+            .ok_or("no such Target")?
+            .id
+            .to_string())
+    }
+
+    /// Library only, as the app leaves it before undoing Setup.
+    fn close_harnesses(&mut self) {
+        self.harness.runtime.close();
+        self.enabled.clear();
+        self.harness = open(&self.home, self.root.path(), &[]);
+    }
+
+    fn undo_available(&self) -> TestResult<bool> {
+        match self.harness.runtime.execute(LibraryCommand::ReadSetupUndo {
+            generation: self.harness.coordinator().current_generation()?,
+        }) {
+            Ok(CommandResult::SetupUndo { available }) => Ok(available),
+            Ok(_) => Err("read returned another result".into()),
+            Err(failure) => Err(failure.detail.into()),
+        }
+    }
+
+    fn undo(&self) -> TestResult<Vec<String>> {
+        Ok(self
+            .undone()?
+            .kept
+            .into_iter()
+            .map(|kept| kept.path)
+            .collect())
+    }
+
+    fn undone(&self) -> TestResult<engine::setup::SetupUndone> {
+        match self.harness.runtime.execute(LibraryCommand::UndoSetup {
+            generation: self.harness.coordinator().current_generation()?,
+        }) {
+            Ok(CommandResult::SetupUndone { undone }) => Ok(undone),
+            Ok(_) => Err("undo returned another result".into()),
+            Err(failure) => Err(failure.detail.into()),
+        }
+    }
+}
+
+#[test]
+fn undoing_setup_gives_every_folder_back_as_it_was() -> TestResult {
+    let (mut home, before) = set_up_home()?;
+    assert!(home.undo_available()?);
+    assert_eq!(home.undo()?, Vec::<String>::new());
+    assert_eq!(contents(&home)?, before);
+    let snapshot = home.snapshot()?;
+    assert_eq!(snapshot.resources.len(), 2, "the Library keeps its items");
+    assert!(snapshot.installation_receipts.is_empty());
+
+    assert!(!home.undo_available()?, "nothing is left to undo");
+    assert_eq!(home.undo()?, Vec::<String>::new());
+    home.settle()?;
+    home.close_harnesses();
+    assert_eq!(contents(&home)?, before, "Library only writes nothing");
+    Ok(())
+}
+
+#[test]
+fn undoing_setup_leaves_and_names_a_copy_edited_since() -> TestResult {
+    let (home, mut before) = set_up_home()?;
+    let copy = home.home.join(".agents/skills/deploy");
+    std::fs::write(copy.join("SKILL.md"), format!("{DEPLOY}Edited here.\n"))?;
+    let edited = contents(&home)?;
+    assert_eq!(home.undo()?, [copy.to_string_lossy()]);
+    before.extend(
+        edited
+            .into_iter()
+            .filter(|(path, _)| path.starts_with(".agents/skills/deploy")),
+    );
+    assert_eq!(contents(&home)?, before);
+    assert!(!home.undo_available()?);
+    Ok(())
+}
+
+#[test]
+fn a_copy_whose_edit_is_in_the_library_stays_when_setup_is_undone() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    home.settle()?;
+    let copy = home.home.join(".agents/skills/deploy");
+    let edited = format!("{DEPLOY}Edited here.\n");
+    std::fs::write(copy.join("SKILL.md"), &edited)?;
+    home.settle()?;
+    let original = home.home.join(".claude/skills/deploy/SKILL.md");
+    assert_eq!(
+        std::fs::read_to_string(&original)?,
+        edited,
+        "the edit reached the person's own folder"
+    );
+    let mut home = home;
+    home.close_harnesses();
+    assert_eq!(home.undo()?, [copy.to_string_lossy()]);
+    assert_eq!(std::fs::read_to_string(copy.join("SKILL.md"))?, edited);
+    assert_eq!(std::fs::read_to_string(original)?, DEPLOY);
+    Ok(())
+}
+
+#[test]
+fn setup_can_be_undone_after_reopening_and_after_an_undo_that_stopped() -> TestResult {
+    let (mut home, before) = set_up_home()?;
+    // An undo that stopped after its first folder.
+    std::fs::remove_dir_all(home.home.join(".agents/skills/deploy"))?;
+    std::fs::rename(
+        home.home.join(".agents/skills/review"),
+        home.home.join(".agents/skills/.review.kitling-undone"),
+    )?;
+    home.reopen(|_, _| Ok(()))?;
+    assert!(home.undo_available()?);
+    assert_eq!(home.undo()?, Vec::<String>::new());
+    assert_eq!(contents(&home)?, before);
+    Ok(())
+}
+
+/// The home [`set_up_home`] starts from, with nothing set up: the preview asks about `review`.
+fn clashing_home() -> TestResult<(PlainHome, engine::setup::SetupPreview)> {
+    let chosen = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp];
+    let mut home = PlainHome::new(&chosen, |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".claude/skills/review/SKILL.md"), MY_REVIEW)?;
+        write(&home.join(".claude/skills/review/checklist.md"), "one\n")?;
+        write(&home.join(".agents/skills/review/SKILL.md"), OTHER_REVIEW)
+    })?;
+    home.close_harnesses();
+    let before = tree(&home.home)?;
+    let library = home.snapshot()?;
+    let preview = crate::setup_preview::preview_setup(
+        &home.library(),
+        &harnesses::inventory::HarnessEnvironment::for_home(&home.home),
+        &chosen,
+    )?;
+    assert_eq!(tree(&home.home)?, before, "a preview writes nothing");
+    assert_eq!(home.snapshot()?.resources, library.resources);
+    Ok((home, preview))
+}
+
+impl PlainHome {
+    /// Answers `choice` and turns the harnesses on, as finishing Setup does.
+    fn set_up(&mut self, choice: engine::setup::SetupChoice) -> TestResult {
+        match self
+            .harness
+            .runtime
+            .execute(LibraryCommand::RecordSetupChoices {
+                generation: self.harness.coordinator().current_generation()?,
+                choices: vec![choice],
+            }) {
+            Ok(CommandResult::SetupChoicesRecorded {}) => {}
+            Ok(_) => return Err("recording the choice returned another result".into()),
+            Err(failure) => return Err(failure.detail.into()),
+        }
+        self.harness.runtime.close();
+        self.enabled = vec![HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp];
+        self.harness = open(&self.home, self.root.path(), &self.enabled);
+        for _ in 0..2 {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    fn review(&self, folder: &str) -> std::io::Result<String> {
+        std::fs::read_to_string(self.home.join(folder).join("review/SKILL.md"))
+    }
+
+    /// What Version history keeps of the item `slug`.
+    fn versions(&self, slug: &str) -> TestResult<Vec<String>> {
+        let mut store = storage::library_store::LibraryStore::open(self.library())?;
+        let resource = store
+            .authoritative_metadata_snapshot()?
+            .resources
+            .into_iter()
+            .find(|resource| resource.slug.as_str() == slug)
+            .ok_or("no such item")?;
+        let mut versions = Vec::new();
+        for revision in store.resource_revision_history(resource.id.as_str(), 20)? {
+            let files = store.revision_files(&resource.id, revision.revision_id())?;
+            versions.extend(
+                files
+                    .files
+                    .iter()
+                    .filter(|file| file.relative_path == "SKILL.md")
+                    .filter_map(|file| match &file.content {
+                        engine::read_models::RevisionFileContent::Text(text) => Some(text.clone()),
+                        engine::read_models::RevisionFileContent::Binary(_) => None,
+                    }),
+            );
+        }
+        Ok(versions)
+    }
+}
+
+#[test]
+fn a_preview_says_what_stays_what_is_added_and_what_to_choose() -> TestResult {
+    use engine::setup::SetupOutcome::{Added, Kept, Waits};
+    let (home, preview) = clashing_home()?;
+    let files = preview
+        .files
+        .iter()
+        .map(|file| {
+            Ok((
+                Path::new(&file.path)
+                    .strip_prefix(&home.home)?
+                    .to_string_lossy()
+                    .into_owned(),
+                file.outcome,
+            ))
+        })
+        .collect::<TestResult<Vec<_>>>()?;
+    assert_eq!(
+        files,
+        [
+            (".agents/skills/deploy".to_owned(), Added),
+            (".agents/skills/review".to_owned(), Waits),
+            (".claude/skills/deploy".to_owned(), Kept),
+            (".claude/skills/review".to_owned(), Kept),
+        ]
+    );
+    let [question] = preview.questions.as_slice() else {
+        return Err(format!("{:?}", preview.questions).into());
+    };
+    assert_eq!(question.slug.as_str(), "review");
+    let versions = question
+        .versions
+        .iter()
+        .map(|version| {
+            (
+                version.harnesses.contains(&HarnessId::ClaudeCode),
+                version.slug.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(versions, [(true, "review"), (false, "review-codex")]);
+    Ok(())
+}
+
+#[test]
+fn a_real_setup_does_what_its_preview_said() -> TestResult {
+    let (mut home, preview) = clashing_home()?;
+    let said = preview
+        .files
+        .iter()
+        .map(|file| PathBuf::from(&file.path))
+        .collect::<Vec<_>>();
+    home.enabled = vec![HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp];
+    home.harness.runtime.close();
+    home.harness = open(&home.home, home.root.path(), &home.enabled);
+    home.settle()?;
+    let mut there = Vec::new();
+    for folder in [".agents/skills", ".claude/skills", ".config/amp/skills"] {
+        if let Ok(entries) = std::fs::read_dir(home.home.join(folder)) {
+            for entry in entries {
+                there.push(entry?.path());
+            }
+        }
+    }
+    there.sort();
+    assert_eq!(there, said);
+    Ok(())
+}
+
+#[test]
+fn the_version_chosen_in_setup_is_the_item_and_the_other_is_kept_in_history() -> TestResult {
+    for (version, chosen, other) in [(0, MY_REVIEW, OTHER_REVIEW), (1, OTHER_REVIEW, MY_REVIEW)] {
+        let (mut home, preview) = clashing_home()?;
+        let before = contents(&home)?;
+        let choice = preview.questions[0]
+            .use_version(version)
+            .ok_or("a version")?;
+        home.set_up(choice)?;
+        assert_eq!(
+            home.snapshot()?.resources.len(),
+            2,
+            "one review, one deploy"
+        );
+        assert_eq!(home.review(".claude/skills")?, chosen, "version {version}");
+        assert_eq!(home.review(".agents/skills")?, chosen, "version {version}");
+        assert!(home.versions("review")?.iter().any(|text| text == other));
+
+        home.close_harnesses();
+        assert_eq!(home.undo()?, Vec::<String>::new());
+        assert_eq!(contents(&home)?, before, "version {version}");
+    }
+    Ok(())
+}
+
+#[test]
+fn keeping_both_versions_in_setup_touches_neither_and_gives_each_harness_both() -> TestResult {
+    let (mut home, preview) = clashing_home()?;
+    let choice = preview.questions[0].keep_all();
+    home.set_up(choice)?;
+    let mut slugs = home
+        .snapshot()?
+        .resources
+        .iter()
+        .map(|resource| resource.slug.to_string())
+        .collect::<Vec<_>>();
+    slugs.sort();
+    assert_eq!(slugs, ["deploy", "review", "review-codex"]);
+    assert_eq!(home.review(".claude/skills")?, MY_REVIEW);
+    assert_eq!(home.review(".agents/skills")?, OTHER_REVIEW);
+    let delivered =
+        std::fs::read_to_string(home.home.join(".claude/skills/review-codex/SKILL.md"))?;
+    assert!(
+        delivered.contains("name: review-codex") && delivered.contains("Mine for Codex."),
+        "{delivered}"
+    );
+    Ok(())
+}
+
+/// The files under `folder`, with their modes.
+fn files_in(folder: &Path) -> TestResult<BTreeMap<PathBuf, (Vec<u8>, u32)>> {
+    Ok(tree(folder)?
+        .into_iter()
+        .filter_map(|(path, entry)| match entry {
+            Entry::File { bytes, mode, .. } => Some((path, (bytes, mode))),
+            _ => None,
+        })
+        .collect())
+}
+
+#[test]
+fn a_replaced_original_whose_copy_was_edited_is_kept_exactly_and_named() -> TestResult {
+    let (mut home, before) = set_up_home()?;
+    let copy = home.home.join(".agents/skills/review");
+    let original = before
+        .iter()
+        .filter_map(
+            |(path, entry)| match (path.strip_prefix(".agents/skills/review"), entry) {
+                (Ok(path), Entry::File { bytes, mode, .. }) => {
+                    Some((path.to_path_buf(), (bytes.clone(), *mode)))
+                }
+                _ => None,
+            },
+        )
+        .collect::<BTreeMap<_, _>>();
+    assert!(original.contains_key(Path::new(".private")));
+    std::fs::write(copy.join("SKILL.md"), "Edited since.\n")?;
+
+    let undone = home.undone()?;
+    let [kept] = undone.kept.as_slice() else {
+        return Err(format!("{undone:?}").into());
+    };
+    assert_eq!(Path::new(&kept.path), copy);
+    assert_eq!(
+        std::fs::read_to_string(copy.join("SKILL.md"))?,
+        "Edited since.\n"
+    );
+    let first = PathBuf::from(kept.original.as_ref().ok_or("where the original is")?);
+    assert_eq!(files_in(&first)?, original);
+
+    // Set up again, where that same path is replaced, edited and undone once more.
+    let second_original = files_in(&copy)?;
+    home.harness.runtime.close();
+    home.enabled = vec![HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp];
+    home.harness = open(&home.home, home.root.path(), &home.enabled);
+    std::fs::write(
+        copy.join("SKILL.md"),
+        "---\nname: review\ndescription: Reviews.\n---\nAnother.\n",
+    )?;
+    let second_original = {
+        let mut files = second_original;
+        files.insert(
+            "SKILL.md".into(),
+            files_in(&copy)?["SKILL.md".as_ref() as &Path].clone(),
+        );
+        files
+    };
+    home.settle()?;
+    let review = home
+        .snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.slug.as_str() == "review")
+        .ok_or("review")?;
+    let codex = home.target(HarnessId::Codex)?;
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::SyncCopies {
+            resource_id: review.id.clone(),
+            target_ids: vec![codex],
+        },
+    )?;
+    home.close_harnesses();
+    std::fs::write(copy.join("SKILL.md"), "Edited again.\n")?;
+    let undone = home.undone()?;
+    let second = undone
+        .kept
+        .iter()
+        .find(|kept| Path::new(&kept.path) == copy)
+        .and_then(|kept| kept.original.clone())
+        .ok_or("where the second original is")?;
+    assert_ne!(Path::new(&second), first);
+    assert_eq!(files_in(Path::new(&second))?, second_original);
+    assert_eq!(files_in(&first)?, original, "the first one is as it was");
+    Ok(())
+}
+
+#[test]
+fn the_original_of_the_persons_own_folder_edited_since_is_kept_too() -> TestResult {
+    let mut home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    let own = home.home.join(".claude/skills/deploy");
+    let original = files_in(&own)?;
+    home.settle()?;
+    std::fs::write(
+        home.home.join(".agents/skills/deploy/SKILL.md"),
+        format!("{DEPLOY}Edited in Codex.\n"),
+    )?;
+    home.settle()?;
+    assert_ne!(files_in(&own)?, original, "Kitling brought the edit here");
+    home.close_harnesses();
+    std::fs::write(own.join("SKILL.md"), "Mine again.\n")?;
+    let undone = home.undone()?;
+    let kept = undone
+        .kept
+        .iter()
+        .find(|kept| Path::new(&kept.path) == own)
+        .and_then(|kept| kept.original.clone())
+        .ok_or("where the original is")?;
+    assert_eq!(files_in(Path::new(&kept))?, original);
+    assert_eq!(
+        std::fs::read_to_string(own.join("SKILL.md"))?,
+        "Mine again.\n"
+    );
+    Ok(())
+}
+
+/// An earlier Kitling moved the person's folders to the Trash and recorded no original, so
+/// undoing can only take its own copies away, and says no more than that.
+#[test]
+fn undoing_a_library_from_an_earlier_kitling_only_takes_its_copies_away() -> TestResult {
+    let mut home = delivered_with_prefix("kitling")?;
+    home.settle()?;
+    home.close_harnesses();
+    let undone = home.undone()?;
+    assert_eq!((undone.restored, undone.kept.len()), (0, 0));
+    assert_eq!(undone.removed, 2);
+    assert!(!home.home.join(".claude/skills/deploy").exists());
+    assert_eq!(home.snapshot()?.resources.len(), 1, "the item stays");
+    assert!(home.versions("deploy")?[0].contains("Run the script."));
+    Ok(())
+}

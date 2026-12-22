@@ -4,7 +4,8 @@ use super::adoption::{adopted_bundle, free_slug};
 use super::bundle_transaction::commit;
 use super::resources::apply_resource_transition;
 use super::validation::{
-    validate_description, validate_generated, validate_name, validate_resource_id,
+    ensure_unique_slug, validate_description, validate_generated, validate_name,
+    validate_resource_id,
 };
 use super::write_session::{hydrate_for_write, load_for_write};
 use super::{
@@ -14,7 +15,7 @@ use super::{
 use crate::library_store::RevisionOrigins;
 use domain::{
     errors::{NotFoundError, ValidationError},
-    identifiers::BundleDigest,
+    identifiers::{BundleDigest, ResourceSlug},
     library::LibrarySnapshot,
     resource::{
         InvocationPolicy, RepresentationFormat, Resource, ResourceFields, ResourceFile,
@@ -50,7 +51,7 @@ pub(super) struct CheckedFolder {
     pub(super) manifest: Vec<ResourceFile>,
     pub(super) bundle_digest: BundleDigest,
     pub(super) folder_name: String,
-    name: String,
+    pub(super) name: String,
     description: String,
     kind: ResourceKind,
     invocation_policy: InvocationPolicy,
@@ -119,16 +120,19 @@ impl CheckedFolder {
         )?)
     }
 
+    /// The Resource these files become, named `slug`, which must be free.
     pub(super) fn new_resource(
         &self,
         snapshot: &LibrarySnapshot,
+        slug: ResourceSlug,
         resource_id: &str,
         timestamp: &str,
     ) -> Result<Resource, AuthoringError> {
+        ensure_unique_slug(snapshot, &slug, self.kind, None)?;
         Ok(Resource::try_from_fields(ResourceFields {
             id: validate_resource_id(resource_id)?,
             name: self.name.clone(),
-            slug: free_slug(snapshot, slugify(&self.name), self.kind)?,
+            slug,
             description: self.description.clone(),
             kind: self.kind,
             invocation_policy: self.invocation_policy,
@@ -168,7 +172,8 @@ where
         let mut session = LibraryWriteSession::acquire(data_root)?;
         let mut snapshot = load_for_write(&mut session, true)?;
         let timestamp = validate_generated(&self.clock.now(), "clock")?;
-        let resource = folder.new_resource(&snapshot, &self.ids.next_id(), &timestamp)?;
+        let slug = free_slug(&snapshot, slugify(&folder.name), folder.kind)?;
+        let resource = folder.new_resource(&snapshot, slug, &self.ids.next_id(), &timestamp)?;
         // The Project must still be registered: an import into it never falls back to user
         // scope.
         if let Some(project_id) = project_id {

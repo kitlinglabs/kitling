@@ -91,7 +91,6 @@ pub(crate) mod validation;
 
 pub const PRIMARY_ROOT: &str = "config";
 pub const HOME_ROOT: &str = "home";
-pub const PLUGIN_ROOT: &str = "plugin";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -109,8 +108,7 @@ pub struct HarnessSpec {
     #[serde(default)]
     pub skills_only: bool,
     /// What a person types in the harness to run a delivered Skill by hand: `{slug}` is the
-    /// Skill's name, `{plugin}` the name of Kitling's plugin. `None`: the harness runs a Skill
-    /// only when its model chooses it.
+    /// Skill's delivered name. `None`: the harness runs a Skill only when its model chooses it.
     #[serde(default)]
     pub skill_command: Option<String>,
     pub kinds: Vec<ResourceKind>,
@@ -183,7 +181,7 @@ impl DetectSpec {
 /// How a harness runs one prompt headless: its command, arguments, isolation and login.
 ///
 /// Trial arguments may hold placeholders the runner fills: `{model}`, `{workspace}`, `{plugin}`
-/// (the trial home's Kitling plugin folder), `{skill}` (the delivered skill folder) and
+/// (the trial home's [`TrialPluginSpec`] folder), `{skill}` (the delivered skill folder) and
 /// `{budget_usd}`. Nothing from a case is ever placed in an argument other than the prompt.
 ///
 /// ```toml
@@ -217,6 +215,10 @@ pub struct HeadlessSpec {
     pub workspace_args: Vec<String>,
     #[serde(default)]
     pub delivery_args: Vec<String>,
+    /// The plugin a trial delivers its Skill in, for a harness whose isolated trial ignores the
+    /// user's own skill folders. `None`: a trial delivers as an install does.
+    #[serde(default)]
+    pub plugin: Option<TrialPluginSpec>,
     #[serde(default)]
     pub budget_args: Vec<String>,
     /// Arguments that cap a trigger trial's turns, with `{max_turns}`, for a harness that has a
@@ -377,18 +379,17 @@ pub struct UserSpec {
     pub layouts: Vec<UserLayoutRef>,
     pub default_layout: String,
     pub targets: Vec<UserTargetSpec>,
-    #[serde(default)]
-    pub plugin: Option<UserPluginSpec>,
 }
 
-/// A plugin folder Kitling owns inside the `config` root.
+/// The plugin folder a trial writes inside its own `config` root; its manifest makes the
+/// harness load it (Claude Code's `--plugin-dir`).
 ///
-/// User Targets install Skills, Agents and Commands into it by naming the reserved
-/// [`PLUGIN_ROOT`] in `install`; its manifest makes the harness load it (Claude Code's
-/// skills-directory plugins).
+/// An earlier Kitling delivered the person's own items into such a folder too, under this name
+/// or one they chose; its manifest still tells Kitling's folder from theirs
+/// ([`crate::kitling_plugin::is_in_kitling_folder`]).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct UserPluginSpec {
+pub struct TrialPluginSpec {
     pub path: String,
     pub name: String,
     pub manifest: String,
@@ -1073,22 +1074,17 @@ pub fn install_url(harness: HarnessId) -> Option<&'static str> {
         .and_then(|spec| spec.install_url.as_deref())
 }
 
-/// The placeholders a `skill_command` names: the Skill's name and Kitling's plugin's.
+/// The placeholder a `skill_command` names: the Skill's delivered name.
 pub(crate) const SKILL_COMMAND_SLUG: &str = "{slug}";
-const SKILL_COMMAND_PLUGIN: &str = "{plugin}";
 
-/// What a person types in `harness` to run the delivered Skill `slug` by hand, with `plugin`
-/// the name of Kitling's plugin; `None` when the harness runs Skills only by its model's choice.
+/// What a person types in `harness` to run the Skill delivered as `name` by hand; `None` when
+/// the harness runs Skills only by its model's choice.
 #[must_use]
-pub fn skill_command(harness: HarnessId, slug: &str, plugin: &str) -> Option<String> {
+pub fn skill_command(harness: HarnessId, name: &str) -> Option<String> {
     HarnessRegistry::current()
         .spec(harness)
         .and_then(|spec| spec.skill_command.as_deref())
-        .map(|template| {
-            template
-                .replace(SKILL_COMMAND_PLUGIN, plugin)
-                .replace(SKILL_COMMAND_SLUG, slug)
-        })
+        .map(|template| template.replace(SKILL_COMMAND_SLUG, name))
 }
 
 pub(crate) fn runtime_probe_specs(harness: HarnessId) -> Vec<RuntimeProbeSpec> {
@@ -1122,18 +1118,6 @@ pub fn linked_delivery_eligible(owner: HarnessId, alias: HarnessId, kind: Resour
         && owner.supports_kind(kind)
         && alias.supports_kind(kind)
         && owner.kind_codec(kind) == alias.kind_codec(kind)
-}
-
-/// [`linked_delivery_eligible`] at `scope`: never for a kind the alias installs into Kitling's
-/// own plugin, whose files are regular copies.
-#[must_use]
-pub fn linked_delivery_eligible_at(
-    owner: HarnessId,
-    alias: HarnessId,
-    kind: ResourceKind,
-    scope: domain::resource::Scope,
-) -> bool {
-    linked_delivery_eligible(owner, alias, kind) && !spec(alias).installs_into_plugin(scope, kind)
 }
 
 #[cfg(test)]

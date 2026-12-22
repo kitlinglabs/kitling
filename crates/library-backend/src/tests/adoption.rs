@@ -101,7 +101,7 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
 -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
     let earlier = tempdir()?;
-    let (environment, claude, plugin_copy) =
+    let (environment, claude, claude_copy) =
         deliver_command_to_claude_code(home.path(), earlier.path())?;
 
     let fresh = tempdir()?;
@@ -115,16 +115,15 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
     assert!(
         adopted[0].sources.iter().any(|source| {
             source.harness == HarnessId::ClaudeCode
-                && paths_match(&source.real_path, &plugin_copy.to_string_lossy())
+                && paths_match(&source.real_path, &claude_copy.to_string_lossy())
         }),
-        "the plugin copy is one of the Command's sources: {:?}",
+        "the copy is one of the Command's sources: {:?}",
         adopted[0].sources
     );
     let command = &adopted[0];
     let detail = fresh_coordinator.review(&command.id)?;
-    // The person's prompt serves Codex under its own name; the plugin copy is Kitling's.
     assert!(
-        detail.own_copy_targets == ["codex:user:user"] && detail.taken_copies.is_empty(),
+        detail.own_copy_targets.is_empty() && detail.taken_copies.is_empty(),
         "own copies {:?}, taken copies {:?}",
         detail.own_copy_targets,
         detail.taken_copies
@@ -153,43 +152,29 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
 }
 
 #[test]
-fn a_changed_or_moved_command_skill_stays_a_skill() -> Result<(), Box<dyn Error>> {
-    for moved in [false, true] {
-        let home = tempdir()?;
-        let earlier = tempdir()?;
-        let (environment, _, plugin_copy) =
-            deliver_command_to_claude_code(home.path(), earlier.path())?;
-        if moved {
-            fs::rename(
-                &plugin_copy,
-                home.path().join(".claude/skills/explain-error"),
-            )?;
-        } else {
-            let edited = fs::read_to_string(plugin_copy.join("SKILL.md"))?.replace(
-                "Explain the given error code.",
-                "Explain the code and the fix.",
-            );
-            fs::write(plugin_copy.join("SKILL.md"), edited)?;
-        }
+fn a_changed_command_skill_stays_a_skill() -> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let earlier = tempdir()?;
+    let (environment, _, claude_copy) =
+        deliver_command_to_claude_code(home.path(), earlier.path())?;
+    let edited = fs::read_to_string(claude_copy.join("SKILL.md"))?.replace(
+        "Explain the given error code.",
+        "Explain the code and the fix.",
+    );
+    fs::write(claude_copy.join("SKILL.md"), edited)?;
 
-        let fresh = tempdir()?;
-        adopt_home(fresh.path(), &environment)?;
-        let mut kinds: Vec<_> = load_test_snapshot(fresh.path())?
-            .resources
-            .iter()
-            .map(|resource| (resource.slug.to_string(), resource.kind.wire_value()))
-            .collect();
-        kinds.sort_unstable();
-        let mut expected = [
-            (
-                "explain-error".to_owned(),
-                ResourceKind::Command.wire_value(),
-            ),
-            ("explain-error".to_owned(), ResourceKind::Skill.wire_value()),
-        ];
-        expected.sort_unstable();
-        assert_eq!(kinds, expected, "moved: {moved}");
-    }
+    let fresh = tempdir()?;
+    adopt_home(fresh.path(), &environment)?;
+    let mut kinds: Vec<_> = load_test_snapshot(fresh.path())?
+        .resources
+        .iter()
+        .map(|resource| (resource.slug.to_string(), resource.kind.wire_value()))
+        .collect();
+    kinds.sort_unstable();
+    let mut expected = [ResourceKind::Command, ResourceKind::Skill]
+        .map(|kind| ("explain-error".to_owned(), kind.wire_value()));
+    expected.sort_unstable();
+    assert_eq!(kinds, expected);
     Ok(())
 }
 
@@ -207,7 +192,7 @@ fn deliver_command_to_claude_code(
     let environment = installed_home_environment(home);
 
     let coordinator = adopt_home(earlier, &environment)?;
-    // An install into Claude Code's plugin waits for the first plugin observation.
+    // An install into Claude Code waits for the first plugin observation.
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
     })?;
@@ -240,12 +225,12 @@ fn deliver_command_to_claude_code(
     coordinator.mutate(LibraryMutation::Install {
         plan: Box::new(plan.into_plan()),
     })?;
-    let plugin_copy = home.join(".claude/skills/kitling/skills/explain-error");
+    let claude_copy = home.join(".claude/skills/explain-error");
     assert!(
-        plugin_copy.join("SKILL.md").is_file(),
+        claude_copy.join("SKILL.md").is_file(),
         "Claude Code gets the Command as a skill"
     );
-    Ok((environment, claude.clone(), plugin_copy))
+    Ok((environment, claude.clone(), claude_copy))
 }
 
 fn adopt_home(
@@ -395,7 +380,6 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
         &mut SourceInventory::default(),
         &SourceRefreshRequest::full_scan(),
         &harnesses::inventory::supported_harnesses(),
-        &[],
     )?;
     let mut verified_locations = 0;
     let mut verified_files = 0;

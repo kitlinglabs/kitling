@@ -494,6 +494,14 @@ impl SqliteLibraryBackend {
             }) {
                 continue;
             }
+            // A copy Kitling never delivered into is the person's own: it waits for their choice.
+            if !crate::name_clash::holds_kitlings_copy(
+                resource,
+                &snapshot.installation_receipts,
+                Path::new(&group[0].real_path),
+            ) {
+                continue;
+            }
             let all_at_location = resource
                 .sources
                 .iter()
@@ -562,6 +570,12 @@ impl SqliteLibraryBackend {
                 SqliteLibraryBackendError::conflict("the AI harness is no longer available")
             })
         };
+        let edited_path = match edit.source {
+            EditedCopy::Delivered(source) => source.artifact_root.clone(),
+            EditedCopy::Tracked(source) => {
+                super::source_reconciliation::logical_artifact_path(&source.logical_path)
+            }
+        };
         match edit.source {
             EditedCopy::Delivered(source) => {
                 self.adopt_delivered_copy(
@@ -579,6 +593,7 @@ impl SqliteLibraryBackend {
                 (source, storage::authoring::CopyOrigin::Adopted),
             )?,
         }
+        self.record_edited_copy(&edited_path)?;
         if !edit.tracked.is_empty() {
             let head = self.current_resource(&resource.id)?.bundle_digest.clone();
             for (location, copy_digest) in &edit.tracked {

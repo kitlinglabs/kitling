@@ -310,14 +310,14 @@ fn provenance_names_where_the_current_content_came_from() -> TestResult {
         (
             Some(RevisionOrigin::EditedInHarness {
                 harness: domain::harness::HarnessId::ClaudeCode,
-                path: "~/.claude/skills/kitling/skills/review".to_owned(),
+                path: "~/.claude/skills/review".to_owned(),
             }),
             ResourceOrigin::Created,
             provenance(
                 ProvenanceKind::Adopted,
-                "Edited in claude-code at ~/.claude/skills/kitling/skills/review",
+                "Edited in claude-code at ~/.claude/skills/review",
                 None,
-                Some("~/.claude/skills/kitling/skills/review"),
+                Some("~/.claude/skills/review"),
                 None,
             ),
         ),

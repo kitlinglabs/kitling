@@ -20,7 +20,6 @@ const PREFERENCE_FILE_NAME: &str = "setup-preferences";
 const AGENT_WRITES_FILE_NAME: &str = "agent-writes";
 const AGENT_EVALS_FILE_NAME: &str = "agent-evals";
 const DAILY_UPDATE_CHECKS_FILE_NAME: &str = "update-checks";
-const PLUGIN_NAME_FILE_NAME: &str = "plugin-name";
 const DISMISSED_SUGGESTIONS_FILE_NAME: &str = "dismissed-project-suggestions";
 const WINDOW_FRAME_FILE_NAME: &str = "window-frame";
 const WHATS_NEW_SEEN_FILE_NAME: &str = "whats-new-seen";
@@ -384,33 +383,6 @@ pub fn save_whats_new_seen(version: &str) -> Result<(), PreferenceError> {
     })
 }
 
-/// Kitling's prefix as the user chose it (Settings → Harnesses, "Prefix"), which is also its
-/// plugin's name in Claude Code, or `None` for the default `kitling`.
-///
-/// A missing, unreadable, or invalid file reads as `None`, so a damaged preference falls back to
-/// the default folder rather than to a folder nobody chose.
-#[must_use]
-pub fn load_plugin_name() -> Option<String> {
-    load_plugin_name_from(&preference_file_path()?.with_file_name(PLUGIN_NAME_FILE_NAME))
-}
-
-fn load_plugin_name_from(path: &Path) -> Option<String> {
-    let name = fs::read_to_string(path).ok()?.trim().to_owned();
-    engine::plugin_name::valid_plugin_name(&name).then_some(name)
-}
-
-pub fn save_plugin_name(name: Option<&str>) -> Result<(), PreferenceError> {
-    save_setting(PLUGIN_NAME_FILE_NAME, |path| {
-        name.map_or_else(
-            || match fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            },
-            |name| write_private_file(path, name.as_bytes()),
-        )
-    })
-}
-
 /// The folders the user asked Kitling not to suggest as Projects again ("Don't suggest").
 ///
 /// A missing or unreadable file reads as none: at worst a dismissed folder is offered again,
@@ -448,14 +420,9 @@ fn save_dismissed_project_suggestions_to(path: &Path, paths: &[PathBuf]) -> io::
     write_private_file(path, lines.join("\n").as_bytes())
 }
 
-pub fn check_plugin_name(name: &str) -> Result<(), engine::plugin_name::PluginNameProblem> {
-    harnesses::kitling_plugin::check_plugin_name(&process_harness_environment(), name)
-}
-
 #[must_use]
 pub fn process_harness_environment() -> harnesses::inventory::HarnessEnvironment {
     harnesses::inventory::HarnessEnvironment::from_current_process()
-        .with_plugin_name(load_plugin_name())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1639,22 +1606,6 @@ mod tests {
         assert_eq!(load_whats_new_seen_from(&path), None, "empty");
         write_private_file(&path, b"0.2.0\n")?;
         assert_eq!(load_whats_new_seen_from(&path).as_deref(), Some("0.2.0"));
-        Ok(())
-    }
-
-    #[test]
-    fn plugin_name_defaults_to_none_and_an_invalid_one_reads_as_none() -> io::Result<()> {
-        let temporary = tempdir()?;
-        let path = temporary.path().join("plugin-name");
-        assert_eq!(load_plugin_name_from(&path), None, "the default by default");
-        write_private_file(&path, b"moonpay\n")?;
-        assert_eq!(load_plugin_name_from(&path).as_deref(), Some("moonpay"));
-        write_private_file(&path, b"../elsewhere")?;
-        assert_eq!(
-            load_plugin_name_from(&path),
-            None,
-            "never a folder nobody chose"
-        );
         Ok(())
     }
 

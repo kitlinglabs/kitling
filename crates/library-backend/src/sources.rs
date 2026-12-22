@@ -2,11 +2,12 @@
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, delivery};
 use domain::discovery::DiscoveryCandidate;
+use domain::resource::{ResourceKind, slugify};
 use engine::mutations::{MutationFailure, MutationOutcome};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
-use storage::authoring::AuthoringError;
+use storage::authoring::{AdoptedResourceInput, AuthoringError};
 
 fn log_adoption_failure(candidate: &DiscoveryCandidate, error: &dyn fmt::Display) {
     tracing::warn!(
@@ -93,6 +94,41 @@ impl SqliteLibraryBackend {
         }
     }
 
+    /// Leaves [`AdoptedResourceInput::delivered_command_harness`] only on a Skill some Command,
+    /// in the Library or in this batch, answers for. Any other Skill is adopted in its turn.
+    fn keep_command_hints_with_a_command(
+        &self,
+        inputs: &mut [AdoptedResourceInput],
+    ) -> Result<(), SqliteLibraryBackendError> {
+        if inputs
+            .iter()
+            .all(|input| input.delivered_command_harness.is_none())
+        {
+            return Ok(());
+        }
+        let snapshot = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+        let batch = inputs
+            .iter()
+            .filter(|input| input.kind == ResourceKind::Command)
+            .map(|input| slugify(&input.name))
+            .collect::<HashSet<_>>();
+        for input in inputs
+            .iter_mut()
+            .filter(|input| input.delivered_command_harness.is_some())
+        {
+            let slug = slugify(&input.name);
+            let answered = batch.contains(&slug)
+                || snapshot.resources.iter().any(|resource| {
+                    resource.kind == ResourceKind::Command
+                        && engine::plugin_name::answers_to(resource, &slug)
+                });
+            if !answered {
+                input.delivered_command_harness = None;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn adopt_native_resources(
         &self,
         candidates: &[DiscoveryCandidate],
@@ -143,6 +179,8 @@ impl SqliteLibraryBackend {
             }
         }
 
+        self.name_kept_versions(&mut inputs)?;
+        self.keep_command_hints_with_a_command(&mut inputs)?;
         let outcomes = authoring.adopt_native_resources(&self.data_root, inputs)?;
         if outcomes.len() != pending.len() {
             return Err(SqliteLibraryBackendError::Authoring(

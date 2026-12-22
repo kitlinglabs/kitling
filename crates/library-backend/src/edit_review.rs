@@ -137,6 +137,22 @@ impl SqliteLibraryBackend {
         Some(copy_files(&edit))
     }
 
+    /// The version `raw_files` make of `resource`: their edit to what was delivered, merged with
+    /// any later Library version. `None` when it can't be read against its delivered version, or
+    /// the two changed the same lines.
+    pub(super) fn merged_edit_from_raw(
+        &self,
+        resource: &Resource,
+        receipt: &InstallationReceipt,
+        target: &HarnessTarget,
+        raw_files: &[DiscoveryFile],
+        single_file: bool,
+    ) -> Option<CopyFiles> {
+        let copy = copy_files_from_discovery(raw_files, single_file, resource).ok()?;
+        self.edit_against_delivery(resource, receipt, target, &copy, single_file)
+            .ok()
+    }
+
     fn review_copy(
         &self,
         resource: &Resource,
@@ -252,7 +268,7 @@ impl SqliteLibraryBackend {
                 store.delivery_resource_with_files(&crate::RULES, resource.id.as_str())
             })
             .ok()??;
-        render_at(&delivery, target, head)
+        render_at(&delivery, target, receipt, head)
             .filter(|rendered| rendered.recorded_by(receipt))
             .map(|rendered| (head.clone(), rendered))
     }
@@ -355,19 +371,49 @@ impl SqliteLibraryBackend {
             .ok()?;
             let delivery =
                 harnesses::file_approvals::delivery_bundle(&version, &bundle, &approved).ok()?;
-            render_at(&delivery, target, &files)
+            render_at(&delivery, target, receipt, &files)
                 .filter(|rendered| rendered.recorded_by(receipt))
                 .map(|rendered| (files, rendered))
         })
     }
 }
 
+/// What delivery wrote for `receipt`: under the name its copy has, which for one an earlier
+/// Kitling delivered is not the one delivery uses now.
 fn render_at(
     delivery: &DeliveryBundle,
     target: &HarnessTarget,
+    receipt: &InstallationReceipt,
     library: &Files,
 ) -> Option<Rendered> {
-    let artifact = harnesses::catalog::render(&delivery.resource, &delivery.bundle, target).ok()?;
+    let copy = Path::new(&receipt.artifact_root);
+    let former_name = SqliteLibraryBackend::is_former_copy(&delivery.resource, receipt, target)
+        .then(|| {
+            let is_file = receipt
+                .files
+                .first()
+                .is_some_and(|file| Path::new(&file.absolute_path) == copy);
+            if is_file {
+                copy.file_stem()
+            } else {
+                copy.file_name()
+            }?
+            .to_str()
+        })
+        .flatten();
+    let artifact = former_name
+        .map_or_else(
+            || harnesses::catalog::render(&delivery.resource, &delivery.bundle, target),
+            |name| {
+                harnesses::catalog::render_named(
+                    &delivery.resource,
+                    &delivery.bundle,
+                    target,
+                    name.to_owned(),
+                )
+            },
+        )
+        .ok()?;
     let entrypoint = &delivery.resource.entrypoint_path;
     Some(Rendered {
         files: artifact
@@ -473,15 +519,9 @@ fn copy_files_from_discovery(
     Ok(copy)
 }
 
-/// Whether a file at `relative` in a copy is a leftover that is never an edit: Finder's
-/// `.DS_Store` and Python's `__pycache__/`.
+/// Whether a file at `relative` in a copy is a leftover that is never an edit.
 pub(super) fn is_noise(relative: &str) -> bool {
-    Path::new(relative).components().any(|component| {
-        matches!(
-            component.as_os_str().to_str(),
-            Some(".DS_Store" | "__pycache__")
-        )
-    })
+    harnesses::leftovers::is_leftover(Path::new(relative))
 }
 
 pub(super) fn only_noise_changed(path: &Path, receipt: &InstallationReceipt) -> bool {

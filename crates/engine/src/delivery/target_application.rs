@@ -113,10 +113,21 @@ pub struct TargetInstallPlan {
     pub head_revision_id: RevisionId,
     pub target: TargetIdentity,
     pub plan: InstallPlan,
-    pub held_by_other_resource: bool,
+    /// Why automatic delivery leaves this Target alone, when it does.
+    pub hold: Option<DeliveryHold>,
     /// Whether the in-memory fight guard is blocking automatic overwrites for this
     /// `(resource_id, target_id)` because the copy kept changing.
     pub sync_blocked_by_guard: bool,
+}
+
+/// What already has the name a Resource would be delivered under.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryHold {
+    /// Another Resource, by its copy there or by the name alone where the harness runs Commands
+    /// and Skills alike.
+    OtherResource,
+    /// A folder or file of the person's own with other content.
+    PersonsCopy,
 }
 
 impl TargetInstallPlan {
@@ -134,7 +145,8 @@ impl TargetInstallPlan {
                     })
             })
         });
-        (!self.plan.changes.is_empty() || needs_source_baseline)
+        self.hold.is_none()
+            && (!self.plan.changes.is_empty() || needs_source_baseline)
             && !self.replaces_unverified_files()
     }
 
@@ -203,8 +215,8 @@ pub struct AutomaticDeliveryOrder {
 /// Orders automatic delivery so Codex owns shared Skills and Instructions.
 ///
 /// Codex Targets are delivered first for those kinds. A Claude Code Target in the same scope
-/// links to Codex's Instruction; Claude Code's Skills are its own copies in Kitling's plugin, so
-/// they are never paired. An Instruction restricted to one Harness is never linked.
+/// links to Codex's Instruction as one group; its Skill links to Codex's copy once that is there.
+/// An Instruction restricted to one Harness is never linked.
 #[must_use]
 pub fn automatic_delivery_order(
     resource: &Resource,
@@ -290,9 +302,9 @@ pub fn automatic_target_is_eligible(
 /// native copy in the repository—already delivers this Skill into a folder `target`'s harness
 /// reads.
 ///
-/// At user scope, readers of `~/.agents/skills` (Pi, `DeepSeek`, Gemini CLI, GitHub Copilot, Amp)
-/// step aside while Codex delivers there, whereas Cursor keeps its own `~/.cursor` copy because
-/// Cursor Cloud Agents sync `~/.cursor`. At project scope, Kitling writes copies out of git via
+/// At user scope, readers of `~/.agents/skills` (Pi, `DeepSeek`, Gemini CLI, GitHub Copilot, Amp,
+/// Cursor) step aside while Codex delivers there, and Cursor and Amp while Claude Code delivers
+/// into `~/.claude/skills`: a copy of their own would load the Skill twice. At project scope, Kitling writes copies out of git via
 /// `.git/info/exclude`, so every reader of `.claude/skills` (Cursor, Copilot, Cline) or
 /// `.agents/skills` (Cursor, `DeepSeek`, Pi, Gemini CLI, Copilot) steps aside whenever that folder
 /// already holds the current Skill, leaving the repository with the fewest folders possible.
@@ -304,9 +316,6 @@ pub fn served_through_a_reader(
     readers_of: impl Fn(HarnessId, Scope) -> Vec<HarnessId>,
 ) -> bool {
     if detail.resource.kind != domain::resource::ResourceKind::Skill {
-        return false;
-    }
-    if target.scope == Scope::User && target.harness == HarnessId::Cursor {
         return false;
     }
     let served_by_target = detail.targets.iter().any(|other| {
@@ -337,6 +346,66 @@ pub fn served_through_a_reader(
                 == detail.resource.bundle_digest.as_str()
             && readers_of(source.harness, Scope::Project).contains(&target.harness)
     })
+}
+
+/// The user Targets the person took the Skill away from whose harness still loads it, each with
+/// the active harness whose folder it reads: turning it off there leaves that folder as it is.
+#[must_use]
+pub fn also_loaded(
+    detail: &crate::read_models::ResourceDetail,
+    active_harnesses: &[HarnessId],
+    readers_of: impl Fn(HarnessId, Scope) -> Vec<HarnessId>,
+) -> Vec<crate::read_models::AlsoLoaded> {
+    if detail.resource.kind != domain::resource::ResourceKind::Skill {
+        return Vec::new();
+    }
+    let has_it = |target: &HarnessTarget| {
+        detail
+            .linked_target_ids
+            .iter()
+            .any(|id| id == target.id.as_str())
+            || detail.installation_receipts.iter().any(|receipt| {
+                receipt.target_id == target.id
+                    && !matches!(
+                        receipt.status,
+                        domain::installation::InstallationStatus::Missing
+                            | domain::installation::InstallationStatus::NotInstalled
+                    )
+            })
+            || detail.resource.sources.iter().any(|source| {
+                source.harness == target.harness
+                    && source.scope == Scope::User
+                    && source.status != SourceStatus::Missing
+            })
+    };
+    detail
+        .targets
+        .iter()
+        .filter(|target| {
+            target.scope == Scope::User
+                && active_harnesses.contains(&target.harness)
+                && detail
+                    .excluded_target_ids
+                    .iter()
+                    .any(|id| id == target.id.as_str())
+        })
+        .filter_map(|target| {
+            detail
+                .targets
+                .iter()
+                .find(|other| {
+                    other.harness != target.harness
+                        && other.scope == Scope::User
+                        && active_harnesses.contains(&other.harness)
+                        && readers_of(other.harness, Scope::User).contains(&target.harness)
+                        && has_it(other)
+                })
+                .map(|other| crate::read_models::AlsoLoaded {
+                    target_id: target.id.to_string(),
+                    from: other.harness,
+                })
+        })
+        .collect()
 }
 
 /// Whether the repository's committed copy of `resource` already serves `target`: a Project
@@ -680,7 +749,7 @@ where
                 head_revision_id: context.head_revision_id.clone(),
                 target: TargetIdentity::for_resource(&context.target, context.resource.kind),
                 plan,
-                held_by_other_resource: false,
+                hold: None,
                 sync_blocked_by_guard: false,
             },
             delivery,
@@ -1573,6 +1642,7 @@ mod tests {
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies: Vec::new(),
         };
         assert!(automatic_target_is_eligible(&detail, &target));
@@ -1615,6 +1685,7 @@ mod tests {
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies: Vec::new(),
         };
         assert!(automatic_target_is_eligible(&detail, &target));
@@ -1707,6 +1778,7 @@ mod tests {
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies: Vec::new(),
         };
         detail.withheld_by_project = true;
@@ -1774,6 +1846,7 @@ mod tests {
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies: Vec::new(),
         }
     }
@@ -1835,7 +1908,7 @@ mod tests {
     }
 
     #[test]
-    fn cursor_alone_keeps_its_own_copy() {
+    fn cursor_takes_the_copy_it_already_reads_in_another_harnesss_folder() {
         let alone = reader_detail(&[HarnessId::Cursor]);
         let cursor = target_of(&alone, HarnessId::Cursor);
         assert!(!served_through_a_reader(
@@ -1845,12 +1918,13 @@ mod tests {
             builtin_readers
         ));
 
-        let all = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
-        let detail = reader_detail(&all);
-        assert!(
-            !served_through_a_reader(&detail, &cursor, &all, builtin_readers),
-            "Cursor keeps its own copy beside Claude Code's and Codex's"
-        );
+        for owner in [HarnessId::ClaudeCode, HarnessId::Codex] {
+            let both = [owner, HarnessId::Cursor];
+            assert!(
+                served_through_a_reader(&reader_detail(&both), &cursor, &both, builtin_readers),
+                "a copy of its own beside {owner:?}'s would load the Skill twice"
+            );
+        }
     }
 
     #[test]
@@ -1993,7 +2067,7 @@ mod tests {
                 linked_alias: None,
                 changes: Vec::new(),
             },
-            held_by_other_resource: false,
+            hold: None,
             sync_blocked_by_guard: false,
         };
         assert!(!projection.needs_automatic_delivery(&resource));
@@ -2079,7 +2153,7 @@ mod tests {
                 linked_alias: None,
                 changes: vec![change(ChangeKind::Restore)],
             },
-            held_by_other_resource: false,
+            hold: None,
             sync_blocked_by_guard: false,
         };
         assert_eq!(
@@ -2133,7 +2207,7 @@ mod tests {
                     binary: false,
                 }],
             },
-            held_by_other_resource: false,
+            hold: None,
             sync_blocked_by_guard: false,
         };
         assert_eq!(projection.instruction_file_taken(instruction.kind), None);
@@ -2180,6 +2254,7 @@ mod tests {
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies: Vec::new(),
         }
     }

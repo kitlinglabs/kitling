@@ -299,6 +299,103 @@ fn an_edited_row_says_where_it_was_edited() {
 }
 
 #[test]
+fn a_row_shows_its_full_name_only_when_nothing_else_it_shows_matched() {
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
+    let row = |name: &str, plugin: Option<&str>| ResourceListEntry {
+        description: "Makes agents".to_owned(),
+        plugin: plugin.map(str::to_owned),
+        ..test_list_entry(name)
+    };
+    let labels = |query: &str, row: ResourceListEntry| {
+        let page = test_resource_page(&ResourcePageRequest::new(0, 25, query, None), vec![row]);
+        super::resource_row_labels(&std::sync::Arc::new(page), None, 0)
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| panic!("one row"))
+    };
+    let creator = || row("agent-creator", Some("plugin-dev"));
+    for (query, shown) in [
+        ("", false),
+        ("agent", false),
+        ("plugin-dev", false),
+        ("plugin-dev-agent", true),
+        ("/plugin-dev:agent-creator", true),
+        ("makes", false),
+    ] {
+        let labels = labels(query, creator());
+        assert_eq!(labels.found_by_full_name, shown, "{query}");
+        assert_eq!(
+            labels.full_name.as_deref(),
+            Some("plugin-dev-agent-creator")
+        );
+    }
+    assert_eq!(labels("", row("deploy", None)).full_name, None);
+}
+
+#[test]
+fn a_taken_name_says_so_unless_the_row_is_off() {
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
+    let row = |off, name_taken_in| ResourceListEntry {
+        off,
+        name_taken_in,
+        ..test_list_entry("explorer")
+    };
+    let page = test_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None),
+        vec![
+            row(false, vec![HarnessId::Cursor]),
+            row(false, vec![HarnessId::Codex, HarnessId::Cursor]),
+            row(true, vec![HarnessId::Cursor]),
+            row(false, Vec::new()),
+        ],
+    );
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let problems = (0..rows.len())
+        .filter_map(|index| rows.get(index))
+        .map(|labels| labels.problem.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        problems,
+        [
+            Some("Not in Cursor: name already used"),
+            Some("Not in Codex and Cursor: name already used"),
+            None,
+            None
+        ]
+    );
+    assert!(rows.get(0).is_some_and(|labels| {
+        labels
+            .accessible_label
+            .ends_with(", Not in Cursor: name already used")
+    }));
+}
+
+#[test]
+fn the_plugin_a_row_shows_tells_two_of_one_name_apart() {
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
+    let row = |id: &str, plugin: &str| ResourceListEntry {
+        name: "code-reviewer".to_owned(),
+        description: "Reviews code".to_owned(),
+        plugin: Some(plugin.to_owned()),
+        ..test_list_entry(id)
+    };
+    let page = test_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None),
+        vec![row("a", "feature-dev"), row("b", "pr-review-toolkit")],
+    );
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    for index in 0..2 {
+        assert_eq!(
+            rows.get(index).map(|labels| labels.description.as_ref()),
+            Some("Reviews code")
+        );
+    }
+}
+
+#[test]
 fn rows_sharing_a_name_say_where_each_came_from() {
     use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
     use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};

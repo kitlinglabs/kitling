@@ -1,29 +1,29 @@
 //! The setup page as its own GPUI view over [`SetupRoute`].
 //!
-//! Setup asks only what applies: which harnesses share the Library, optionally repositories and
+//! Setup asks only what applies: which harnesses share the Library, then, before anything is
+//! written, what turning them on will change and which version of a name to use, optionally repositories and
 //! marketplaces (when at least one harness is detected) and the command-line tool / agent
 //! connections (when a harness is chosen and the CLI binary is bundled), then the Library being
-//! added and ready. The plugin name stays `kitling` by default and remains editable in Settings.
-//! The scan runs from the start, since it only reads; adding waits for the harness choice,
+//! added and ready.
+//! The scan runs from the start, since it only reads; adding waits for the reviewed choice,
 //! because adding a copy delivers it to every enabled harness.
 
 use crate::actions::{ContinueSetup, SkipSetup};
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
+use crate::features::setup_undo::{SetupUndoView, SetupUndoneEvent};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::settings::harness_presenters::SKILLS_ONLY;
-use crate::routes::settings::prefix_settings::{Placement as PrefixPlacement, PrefixView};
 use crate::routes::setup::setup_agents_view::SetupAgentsView;
 use crate::routes::setup::setup_presenters::{
-    OldFoldersAction, TryIt, adoption_progress_label, adoption_progress_percent,
-    library_size_label, old_folders_lines, ready_summary_label, setup_action_label, try_it,
+    TryIt, adoption_progress_label, adoption_progress_percent, library_size_label,
+    ready_summary_label, setup_action_label, try_it,
 };
+use crate::routes::setup::setup_review_view::SetupReviewView;
 use crate::routes::setup::setup_route::{SetupRoute, SetupStep, StepPlan, ToolChoices};
 use crate::routes::setup::setup_sources_view::SetupSourcesView;
-use crate::shell::shell_state::ShellState;
 use desktop_app::agent_setup::McpClient;
-use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as app_button};
@@ -54,7 +54,9 @@ const FOX_SIZE: f32 = 88.;
 pub(crate) const CONTENT_MAX_WIDTH: f32 = 960.;
 const HARNESSES_PLACE: &str = "Settings → Harnesses";
 /// The Tools step's note on a first run, before anything has been chosen.
-const NOTHING_CHANGES_YET: &str = "Kitling won’t change any harness folders until you choose.";
+const NOTHING_CHANGES_YET: &str =
+    "You see what will change before Kitling touches any harness folder.";
+pub(crate) const SET_UP: &str = "Set up";
 pub(crate) const NONE_FOUND_HEADING: &str = "No AI harness on this Mac yet";
 const NONE_FOUND_DETAIL: &str =
     "Install one now or later and open it once. Kitling will offer to deliver your Library to it.";
@@ -75,6 +77,10 @@ const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
             "Which AI harnesses should share your Library?",
             "Each one gets your skills, and the agents and commands it supports.",
         ),
+        SetupStep::Review => (
+            "What Setup will do",
+            "Nothing has changed yet. Your files stay as they are, and you can undo Setup later.",
+        ),
         SetupStep::Sources => (
             "Where do you get your plugins?",
             "Paste any GitHub repository or marketplace: your own, your team’s, or one you follow.",
@@ -87,34 +93,18 @@ const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
     }
 }
 
-/// The Ready screen's line about the folders from before Kitling.
-enum OldFoldersLine {
-    None,
-    Busy { _change: Task<()> },
-    Done(engine::read_models::OldFolders),
-}
-
 pub(crate) struct SetupView {
     route: Entity<SetupRoute>,
     library: Entity<LibrarySessionController>,
     agents: Entity<SetupAgentsView>,
+    review: Entity<SetupReviewView>,
     sources: Entity<SetupSourcesView>,
+    undo: Entity<SetupUndoView>,
     library_file: Entity<LibraryFileView>,
     save_error: Option<SharedString>,
     saving: Option<Task<()>>,
     focused_step: Option<SetupStep>,
     first_tool_focus: FocusHandle,
-    /// Kitling's prefix: one line on the Harnesses step, read again each time Setup is shown
-    /// (Settings may have changed it).
-    prefix: Entity<PrefixView>,
-    /// What moving the folders from before Kitling did, for the Ready screen until Open
-    /// Library.
-    old_folders: OldFoldersLine,
-    /// Setup finished in front of the person since it was last shown: it moves the folders
-    /// once.
-    finished: bool,
-    /// The window shows Setup.
-    shown: bool,
     installable: Vec<(HarnessId, Option<&'static str>)>,
     found_none: Option<bool>,
     found_announcement: Option<SharedString>,
@@ -126,16 +116,12 @@ impl EventEmitter<SetupEvent> for SetupView {}
 impl SetupView {
     pub(crate) fn new(
         library: Entity<LibrarySessionController>,
-        shell_state: &Entity<ShellState>,
         catalog: &engine::harness_catalog::HarnessCatalog,
         cx: &mut Context<Self>,
     ) -> Self {
         let route = library.read(cx).setup_route().clone();
         let mut subscriptions = vec![
-            cx.observe(&route, |view, _, cx| {
-                view.notice_finished(cx);
-                cx.notify();
-            }),
+            cx.observe(&route, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
         ];
         if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -149,15 +135,6 @@ impl SetupView {
         }
         let library_status = library.read(cx).library_route().read(cx).status().clone();
         subscriptions.push(cx.observe(&library_status, |_, _, cx| cx.notify()));
-        let shown = shell_state.read(cx).route() == Route::Setup;
-        subscriptions.push(cx.observe(shell_state, |view, shell_state, cx| {
-            let now_shown = shell_state.read(cx).route() == Route::Setup;
-            if now_shown && !view.shown {
-                view.prefix.update(cx, PrefixView::reload);
-                setup_shown_again(&mut view.finished);
-            }
-            view.shown = now_shown;
-        }));
         let agents = cx.new(|cx| SetupAgentsView::new(route.clone(), cx));
         // Skip Agents automatically if the background CLI check reports it unavailable.
         subscriptions.push(cx.observe(&agents, |view, _, cx| {
@@ -165,26 +142,27 @@ impl SetupView {
             cx.notify();
         }));
         let sources = cx.new(|cx| SetupSourcesView::new(library.clone(), cx));
+        let review = cx.new(|_| SetupReviewView::new(library.clone()));
+        subscriptions.push(cx.observe(&review, |_, _, cx| cx.notify()));
+        let undo = cx.new(|cx| SetupUndoView::new(library.clone(), cx));
+        subscriptions.push(cx.observe(&undo, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.subscribe(&undo, |view, _, _: &SetupUndoneEvent, cx| {
+            view.route.update(cx, SetupRoute::choose_none);
+        }));
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Setup, cx));
-        let prefix = cx.new(|_| PrefixView::new(PrefixPlacement::Setup, None));
-        // Reopened on the Ready screen: the folders moved when it first got there.
-        let finished = route.read(cx).step() == SetupStep::Ready
-            && route.read(cx).session().state() == SetupState::Complete;
         let mut view = Self {
             route,
             library,
             agents,
+            review,
             sources,
+            undo,
             library_file,
             save_error: None,
             saving: None,
             focused_step: None,
             first_tool_focus: cx.focus_handle(),
-            prefix,
-            old_folders: OldFoldersLine::None,
-            finished,
-            shown,
             // Every built-in harness, the skills-only ones marked as such.
             installable: catalog
                 .harnesses
@@ -209,7 +187,13 @@ impl SetupView {
         if step == SetupStep::Sources && !Self::detection_landed(cx) {
             return;
         }
-        let applicable = self.plan(cx).applicable(step);
+        let plan = self.plan(cx);
+        let applicable = if step == SetupStep::Review && !plan.review {
+            // The last chosen harness is gone, so there is a choice to make again.
+            SetupStep::Tools
+        } else {
+            plan.applicable(step)
+        };
         if applicable != step {
             self.set_step(applicable, cx);
         }
@@ -225,54 +209,18 @@ impl SetupView {
             })
     }
 
-    /// Setup just finished: the folders from before Kitling whose name changes move to the
-    /// Trash, and the Ready screen says so.
-    fn notice_finished(&mut self, cx: &mut Context<Self>) {
-        let route = self.route.read(cx);
-        let (step, state) = (route.step(), route.session().state());
-        if finished_in_setup(&mut self.finished, step, state, self.shown) {
-            self.move_old_folders(cx);
-        }
-    }
-
-    /// Moves the folders from before Kitling to the Trash (Try again too).
-    fn move_old_folders(&mut self, cx: &mut Context<Self>) {
-        let Some(library) = self.library.read(cx).library_id(cx) else {
-            return;
-        };
-        let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-        else {
-            return;
-        };
-        let change = supervisor.handle().move_old_folders(&library, cx);
-        let change = cx.spawn(async move |view, cx| {
-            let result = change.await;
-            let _ = view.update(cx, |view, cx| {
-                view.old_folders = match result {
-                    Ok(folders) => OldFoldersLine::Done(folders),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not move the folders from before Kitling");
-                        OldFoldersLine::None
-                    }
-                };
-                cx.notify();
-            });
-        });
-        self.old_folders = OldFoldersLine::Busy { _change: change };
-        cx.notify();
-    }
-
     fn step(&self, cx: &App) -> SetupStep {
         self.route.read(cx).step()
     }
 
-    /// The steps this run shows: Sources only when at least one harness is detected, and Agents
+    /// The steps this run shows: Review only when a harness is chosen, Sources only when at least one harness is detected, and Agents
     /// only when a chosen harness can be connected to Kitling's MCP server and the bundled CLI
     /// binary is available.
     fn plan(&self, cx: &mut App) -> StepPlan {
         let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
         let choices = ToolChoices::current(chosen.as_deref(), cx);
         StepPlan {
+            review: !choices.chosen.is_empty(),
             sources: !choices.detected.is_empty(),
             agents: choices
                 .chosen
@@ -305,8 +253,15 @@ impl SetupView {
 
     fn set_step(&self, step: SetupStep, cx: &mut Context<Self>) {
         self.route.update(cx, |route, cx| route.set_step(step, cx));
-        if step == SetupStep::Agents {
-            self.agents.update(cx, |agents, cx| agents.check(cx));
+        match step {
+            SetupStep::Agents => self.agents.update(cx, |agents, cx| agents.check(cx)),
+            SetupStep::Review => {
+                let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
+                let chosen = ToolChoices::current(chosen.as_deref(), cx).chosen;
+                self.review.update(cx, |review, cx| review.load(chosen, cx));
+            }
+            SetupStep::Ready => self.undo.update(cx, SetupUndoView::check),
+            SetupStep::Tools | SetupStep::Sources => {}
         }
     }
 
@@ -332,16 +287,18 @@ impl SetupView {
         let plan = self.plan(cx);
         let step = self.step(cx);
         match step {
+            SetupStep::Review if self.review.read(cx).is_loading() => {}
             step if step == plan.saving_step() => self.save_choices(window, cx),
-            step @ (SetupStep::Tools | SetupStep::Sources | SetupStep::Agents) => {
+            step @ (SetupStep::Tools
+            | SetupStep::Review
+            | SetupStep::Sources
+            | SetupStep::Agents) => {
                 self.set_step(plan.next(step), cx);
             }
             SetupStep::Ready => {
                 if self.route.read(cx).session().primary_action()
                     == Some(SetupAction::ReturnToLibrary)
                 {
-                    // The Ready lines stay until Open Library.
-                    self.old_folders = OldFoldersLine::None;
                     cx.emit(SetupEvent::ReturnToLibrary);
                 }
             }
@@ -362,15 +319,23 @@ impl SetupView {
     fn save_choices(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.save_error = None;
         cx.notify();
-        // The prefix line says why it can't be saved, and Setup stays here.
-        if self.prefix.update(cx, PrefixView::commit).is_err() {
-            return;
-        }
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(saved) = this.update(cx, |this, cx| this.save_harnesses(cx)) else {
+            // The answers are kept before any harness is on, so what they are about is never
+            // delivered without them.
+            let Ok(answers) = this.update(cx, |this, cx| this.save_answers(cx)) else {
                 return;
             };
-            let result = saved.await;
+            let result = if let Err(error) = answers.await {
+                tracing::warn!(%error, "couldn't save the versions chosen in Setup");
+                Err(COULDNT_SAVE_ANSWERS.into())
+            } else {
+                let Ok(saved) = this.update(cx, |this, cx| this.save_harnesses(cx)) else {
+                    return;
+                };
+                saved.await.map_err(|error| {
+                    SharedString::from(crate::presenters::preference_error_message(&error))
+                })
+            };
             let _ = this.update_in(cx, |this, _, cx| {
                 this.saving = None;
                 match result {
@@ -386,13 +351,32 @@ impl SetupView {
                         this.set_step(plan.next(plan.saving_step()), cx);
                     }
                     Err(error) => {
-                        this.save_error =
-                            Some(crate::presenters::preference_error_message(&error).into());
+                        this.save_error = Some(error);
                     }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    fn save_answers(
+        &self,
+        cx: &Context<Self>,
+    ) -> Task<Result<(), desktop_app::supervisor::SupervisorRequestError>> {
+        let choices = self.review.read(cx).choices();
+        if choices.is_empty() || self.step(cx) != SetupStep::Review {
+            return Task::ready(Ok(()));
+        }
+        let library = self.library.read(cx).library_id(cx);
+        let handle = cx
+            .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .map(desktop_app::supervisor::ApplicationSupervisor::handle);
+        match (library, handle) {
+            (Some(library), Some(handle)) => handle.record_setup_choices(&library, choices, cx),
+            _ => Task::ready(Err(
+                desktop_app::supervisor::SupervisorRequestError::NotOpen,
+            )),
+        }
     }
 
     fn save_harnesses(
@@ -463,10 +447,6 @@ impl SetupView {
                     .left_0()
                     .size(px(1.))
             }))
-            // How the person's skills will be named, with Change for the prefix.
-            .when(!choices.detected.is_empty(), |this| {
-                this.child(self.prefix.clone())
-            })
             // Another Mac's Library goes only into a new one, so a rerun does not offer it. It
             // comes before the note, which is about the harnesses, so it is seen before Continue.
             .when(first_run, |this| this.child(self.library_file.clone()))
@@ -631,10 +611,14 @@ impl SetupView {
     ) -> AnyElement {
         let (heading, detail) = match step {
             SetupStep::Tools if Self::finds_none(cx) => (NONE_FOUND_HEADING, NONE_FOUND_DETAIL),
+            SetupStep::Review if self.review.read(cx).asks() => {
+                (step_copy(step).0, REVIEW_WITH_CHOICES)
+            }
             _ => step_copy(step),
         };
         let body = match step {
             SetupStep::Tools => self.render_tools(window, cx),
+            SetupStep::Review => self.review.clone().into_any_element(),
             SetupStep::Sources => self.render_sources(window, cx),
             SetupStep::Agents | SetupStep::Ready => self.agents.clone().into_any_element(),
         };
@@ -686,7 +670,7 @@ impl SetupView {
         let try_it = setup
             .sample_skill()
             .filter(|_| complete)
-            .and_then(|skill| try_it(&shared, skill, self.prefix.read(cx).in_use()));
+            .and_then(|skill| try_it(&shared, skill));
         let is_dark = cx.theme().mode.is_dark();
         let try_it = try_it.map(|(harness, step)| try_it_card(harness, &step, is_dark, cx));
         // Done with no harness sharing the Library: say when it will.
@@ -711,7 +695,6 @@ impl SetupView {
                     }),
             )
             .children(progress.map(|bar| div().mt_6().child(bar)))
-            .when(complete, |this| this.children(self.old_folders_lines(cx)))
             .children(try_it.map(|card| div().mt_8().child(card)))
             .when(no_harness, |this| {
                 // Nothing reaches a harness yet; what is added stays in the Library.
@@ -734,44 +717,10 @@ impl SetupView {
                         .child(line),
                 )
             })
-            .into_any_element()
-    }
-
-    /// "203 old folders are in the Trash. Show", or "3 folders couldn't move. Try again";
-    /// nothing when nothing moved.
-    fn old_folders_lines(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let OldFoldersLine::Done(folders) = &self.old_folders else {
-            return Vec::new();
-        };
-        old_folders_lines(folders)
-            .into_iter()
-            .map(|(id, line, action)| {
-                let trashed = folders.trashed.first().map(std::path::PathBuf::from);
-                h_flex()
-                    .mt_6()
-                    .gap_2()
-                    .items_center()
-                    .child(muted_line(id, line, cx))
-                    .child(
-                        gpui_component::button::ButtonVariants::link(app_button(
-                            SharedString::from(format!("{id}-action")),
-                            ButtonRole::Neutral,
-                        ))
-                        .label(action.label())
-                        .on_click(cx.listener(move |this, _, _, cx| match action {
-                            // Finder shows the Trash with the first of them selected; Put Back
-                            // there returns a folder, and Kitling leaves it where it is.
-                            OldFoldersAction::Show => {
-                                if let Some(trashed) = &trashed {
-                                    cx.reveal_path(trashed);
-                                }
-                            }
-                            OldFoldersAction::TryAgain => this.move_old_folders(cx),
-                        })),
-                    )
-                    .into_any_element()
+            .when(self.undo.read(cx).shows(), |this| {
+                this.child(div().mt_8().w_full().child(self.undo.clone()))
             })
-            .collect()
+            .into_any_element()
     }
 
     #[expect(clippy::too_many_lines, reason = "the footer's ways out, by step")]
@@ -789,6 +738,7 @@ impl SetupView {
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
         let os = cx.platform_info().os;
         let (label, enabled) = footer_primary(step, primary, finds_none);
+        let enabled = enabled && !(step == SetupStep::Review && self.review.read(cx).is_loading());
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
         let exit = footer_exit(step, awaiting, self.route.read(cx).is_rerun());
@@ -897,6 +847,7 @@ fn footer_primary(
             (setup_action_label(action), true)
         }),
         SetupStep::Tools if finds_none => (CONTINUE_WITHOUT_ONE, true),
+        SetupStep::Review => (SET_UP, true),
         _ => ("Continue", true),
     }
 }
@@ -904,10 +855,16 @@ fn footer_primary(
 impl Render for SetupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = self.step(cx);
-        if !matches!(step, SetupStep::Tools | SetupStep::Sources) {
+        let setup_focus_handle = self.route.focus_handle(cx);
+        if step == SetupStep::Review && self.focused_step != Some(SetupStep::Review) {
+            // The harness that had focus is gone; from here Return still sets up.
+            self.focused_step = Some(SetupStep::Review);
+            let route = setup_focus_handle.clone();
+            window.defer(cx, move |window, cx| route.focus(window, cx));
+        }
+        if matches!(step, SetupStep::Agents | SetupStep::Ready) {
             self.focused_step = None;
         }
-        let setup_focus_handle = self.route.focus_handle(cx);
         let content = if step == SetupStep::Ready {
             self.render_ready(cx)
         } else {
@@ -983,19 +940,22 @@ enum FooterExit {
 
 const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<FooterExit> {
     match step {
-        SetupStep::Tools if awaiting => Some(FooterExit::SkipForNow),
-        SetupStep::Tools if rerun => Some(FooterExit::Cancel),
+        SetupStep::Tools | SetupStep::Review if awaiting => Some(FooterExit::SkipForNow),
+        SetupStep::Tools | SetupStep::Review if rerun => Some(FooterExit::Cancel),
         SetupStep::Sources | SetupStep::Agents if rerun => Some(FooterExit::Done),
         _ => None,
     }
 }
 
+const REVIEW_WITH_CHOICES: &str = "Nothing has changed yet. Only the versions you don’t use are \
+                                   replaced, and you can undo Setup later.";
+const COULDNT_SAVE_ANSWERS: &str = "Couldn’t save the versions you chose. Try again.";
 pub(crate) const CHOICES_SAVED: &str = "Your harnesses are saved.";
 
 const fn saved_note(step: SetupStep) -> Option<&'static str> {
     match step {
         SetupStep::Sources | SetupStep::Agents => Some(CHOICES_SAVED),
-        SetupStep::Tools | SetupStep::Ready => None,
+        SetupStep::Tools | SetupStep::Review | SetupStep::Ready => None,
     }
 }
 
@@ -1341,32 +1301,6 @@ impl RenderOnce for SetupHeader {
     }
 }
 
-/// Whether Setup just finished in front of the person (`shown`): the Ready step with nothing
-/// left to adopt, the first time since Setup was shown (`finished`). A scan after Setup that
-/// adopts a folder found since runs Setup's session to Complete again by itself; that is no
-/// finish. Running Setup again finds nothing new to add, so its session stays Complete
-/// throughout; reaching Ready is its finish.
-fn finished_in_setup(finished: &mut bool, step: SetupStep, state: SetupState, shown: bool) -> bool {
-    if !shown || *finished || step != SetupStep::Ready || state != SetupState::Complete {
-        return false;
-    }
-    *finished = true;
-    true
-}
-
-/// Setup is shown again (Run setup again): finishing it moves the folders again.
-const fn setup_shown_again(finished: &mut bool) {
-    *finished = false;
-}
-
-/// Applies the prefix the user stored (`name`, `None` for the default): Kitling renames its own
-/// copies.
-pub(crate) fn apply_prefix(name: Option<String>, cx: &mut App) {
-    if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>() {
-        supervisor.handle().set_plugin_name(cx, name);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1403,9 +1337,11 @@ mod tests {
 
     #[test]
     fn the_footer_exit_follows_the_run_and_the_step() {
-        use SetupStep::{Agents, Ready, Sources, Tools};
+        use SetupStep::{Agents, Ready, Review, Sources, Tools};
         for (step, awaiting, rerun, exit) in [
             (Tools, true, false, Some(FooterExit::SkipForNow)),
+            (Review, true, false, Some(FooterExit::SkipForNow)),
+            (Review, false, true, Some(FooterExit::Cancel)),
             (Sources, false, false, None),
             (Agents, false, false, None),
             (Tools, false, true, Some(FooterExit::Cancel)),
@@ -1420,52 +1356,13 @@ mod tests {
     }
 
     #[test]
-    fn only_finishing_setup_in_front_of_the_person_moves_the_old_folders() {
-        use SetupState::{Adopting, Complete, Ready, Scanning};
-        let mut done = false;
-        let mut finishes = |step, state, shown| finished_in_setup(&mut done, step, state, shown);
-        assert!(!finishes(SetupStep::Tools, Scanning, true));
-        assert!(!finishes(SetupStep::Tools, Ready, true));
-        assert!(
-            !finishes(SetupStep::Ready, Adopting, true),
-            "the last Continue starts adopting"
-        );
-        assert!(
-            finishes(SetupStep::Ready, Complete, true),
-            "the person finished Setup"
-        );
-        assert!(!finishes(SetupStep::Ready, Complete, true), "once");
-        // In the Library, a check adopts a skill folder found since.
-        assert!(!finishes(SetupStep::Ready, Ready, false));
-        assert!(!finishes(SetupStep::Ready, Adopting, false));
-        assert!(
-            !finishes(SetupStep::Ready, Complete, false),
-            "a later adoption is no finish"
-        );
-    }
-
-    #[test]
-    fn running_setup_again_moves_the_old_folders_when_it_finishes_with_nothing_new() {
-        let mut done = true;
-        // Run setup again: the session stays Complete, as nothing new is found to add.
-        setup_shown_again(&mut done);
-        let mut finishes = |step| finished_in_setup(&mut done, step, SetupState::Complete, true);
-        assert!(!finishes(SetupStep::Tools), "nothing moves before Continue");
-        assert!(!finishes(SetupStep::Sources));
-        assert!(
-            finishes(SetupStep::Ready),
-            "finishing it again moves what it finds"
-        );
-        assert!(!finishes(SetupStep::Sources), "Back");
-        assert!(
-            !finishes(SetupStep::Ready),
-            "and Continue again moves nothing more"
-        );
-    }
-
-    #[test]
     fn question_steps_each_ask_one_thing() {
-        for step in [SetupStep::Tools, SetupStep::Sources, SetupStep::Agents] {
+        for step in [
+            SetupStep::Tools,
+            SetupStep::Review,
+            SetupStep::Sources,
+            SetupStep::Agents,
+        ] {
             let (heading, detail) = step_copy(step);
             assert!(!heading.is_empty() && !detail.is_empty());
         }

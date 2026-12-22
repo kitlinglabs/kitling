@@ -2,7 +2,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     env,
     path::{Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock},
 };
 
 use domain::{
@@ -79,51 +78,11 @@ pub fn detect_commands(environment: &HarnessEnvironment) -> Vec<(PathBuf, &'stat
 ///
 /// Roots are resolved once from the `roots` table of every spec in a [`HarnessRegistry`], keyed by
 /// spec id and root name.
-///
-/// Equality compares the plugin name by value, not by which clones share it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessEnvironment {
     pub(crate) home_dir: Option<PathBuf>,
     roots: BTreeMap<String, BTreeMap<String, ResolvedRoot>>,
     managed: ManagedRoot,
-    plugin_name: SharedPluginName,
-}
-
-impl PartialEq for HarnessEnvironment {
-    fn eq(&self, other: &Self) -> bool {
-        self.home_dir == other.home_dir
-            && self.roots == other.roots
-            && self.managed == other.managed
-            && self.plugin_name() == other.plugin_name()
-    }
-}
-
-impl Eq for HarnessEnvironment {}
-
-#[derive(Clone, Debug)]
-struct SharedPluginName(Arc<RwLock<String>>);
-
-impl Default for SharedPluginName {
-    fn default() -> Self {
-        Self::new(engine::plugin_name::DEFAULT_PREFIX.to_owned())
-    }
-}
-
-impl SharedPluginName {
-    fn new(name: String) -> Self {
-        Self(Arc::new(RwLock::new(name)))
-    }
-
-    fn get(&self) -> String {
-        self.0
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn set(&self, name: String) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = name;
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -215,44 +174,7 @@ impl HarnessEnvironment {
             home_dir,
             roots,
             managed: ManagedRoot::None,
-            plugin_name: SharedPluginName::default(),
         }
-    }
-
-    /// Sets Kitling's prefix to `name`; `None`, or a name
-    /// [`engine::plugin_name::valid_plugin_name`] refuses, is the default,
-    /// [`engine::plugin_name::DEFAULT_PREFIX`].
-    ///
-    /// The prefix names Kitling's own plugin: its folder is `skills/<name>` and its manifest
-    /// carries `name`. Every other user Target carries it too
-    /// ([`domain::installation::ResourceInstallRoots::name_prefix`]), so what Kitling delivers
-    /// there is named `<name>-<slug>` ([`crate::delivered_name`]).
-    ///
-    /// The result no longer shares its name with `self`'s other clones: renaming one of them
-    /// ([`Self::rename_plugin`]) leaves it alone.
-    #[must_use]
-    pub fn with_plugin_name(mut self, name: Option<String>) -> Self {
-        self.plugin_name = SharedPluginName::new(Self::valid_plugin_name(name));
-        self
-    }
-
-    /// Renames Kitling's own plugin in this environment and every clone of it (but not those
-    /// [`Self::with_plugin_name`] made since), as [`Self::with_plugin_name`] names it: what
-    /// delivers through any of them from now on uses `name`. It moves nothing already
-    /// delivered; reconciling the harnesses does.
-    pub fn rename_plugin(&self, name: Option<String>) {
-        self.plugin_name.set(Self::valid_plugin_name(name));
-    }
-
-    fn valid_plugin_name(name: Option<String>) -> String {
-        name.filter(|name| engine::plugin_name::valid_plugin_name(name))
-            .unwrap_or_else(|| engine::plugin_name::DEFAULT_PREFIX.to_owned())
-    }
-
-    /// Kitling's prefix, which is also its plugin's name ([`Self::with_plugin_name`]).
-    #[must_use]
-    pub fn plugin_name(&self) -> String {
-        self.plugin_name.get()
     }
 
     pub(crate) fn root(&self, spec_id: &str, name: &str) -> Option<&Path> {

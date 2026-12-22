@@ -58,8 +58,6 @@ fn delete_resource_removes_clean_install_and_adopted_source() -> Result<(), Box<
         }
     ));
     assert!(native_skill.exists());
-    let kitlings_copy = home.path().join(".cursor/skills/kitling-delete-me");
-    assert!(kitlings_copy.exists());
 
     let current = load_test_snapshot(library.path())?;
     let plan_result = coordinator.execute(LibraryCommand::PrepareResourceDeletion {
@@ -72,8 +70,8 @@ fn delete_resource_removes_clean_install_and_adopted_source() -> Result<(), Box<
     };
     assert_eq!(
         plan.artifacts.len(),
-        2,
-        "the adopted folder and Kitling's copy: {:?}",
+        1,
+        "the adopted folder is the copy Kitling delivers: {:?}",
         plan.artifacts
     );
     assert!(
@@ -93,14 +91,13 @@ fn delete_resource_removes_clean_install_and_adopted_source() -> Result<(), Box<
         deleted,
         CommandResult::Mutation {
             outcome: MutationOutcome::ResourceDeleted {
-                native_artifact_count: 2,
+                native_artifact_count: 1,
                 ..
             },
             ..
         }
     ));
     assert!(!native_skill.exists());
-    assert!(!kitlings_copy.exists());
     assert!(!library.path().join("resources").join(&resource.id).exists());
     let final_snapshot = load_test_snapshot(library.path())?;
     assert_eq!(

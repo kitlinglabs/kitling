@@ -294,6 +294,35 @@ pub struct ResourceRowLabels {
     pub installed_nowhere: bool,
     pub off: bool,
     pub edit_lead: Option<SharedString>,
+    /// What needs the person ("Not in Cursor: name already used"), in place of the description.
+    pub problem: Option<SharedString>,
+    /// The name harnesses use, where it is not the title.
+    pub full_name: Option<SharedString>,
+    /// Whether the search matched `full_name` and nothing else the row shows.
+    pub found_by_full_name: bool,
+}
+
+/// "Not in Cursor: name already used", for harnesses something else has the row's name in.
+fn name_taken_problem(row: &ResourceListEntry) -> Option<SharedString> {
+    (!row.off && !row.name_taken_in.is_empty()).then(|| {
+        format!(
+            "Not in {}: name already used",
+            crate::routes::discover::discover_presenters::harness_names(&row.name_taken_in)
+        )
+        .into()
+    })
+}
+
+fn found_by_full_name(row: &ResourceListEntry, full_name: &str, query: &str) -> bool {
+    let Some(searched) = engine::plugin_name::searched_name(query) else {
+        return false;
+    };
+    let shown = |text: &str| text.to_lowercase().contains(&searched);
+    shown(full_name)
+        && !shown(&row.name)
+        && !shown(&row.description)
+        && !row.plugin.as_deref().is_some_and(shown)
+        && !row.tags.iter().any(|tag| shown(tag))
 }
 
 /// The row's lead for an edit `row` took in from a harness ("Edited in Claude Code just now");
@@ -349,8 +378,9 @@ pub struct ResourceRows {
     page: Option<Arc<ResourcePage>>,
     lens: Option<HarnessId>,
     now_ms: i64,
-    /// Names (lowercased) more than one row carries; those rows also say where they came from.
-    shared_names: std::collections::HashSet<String>,
+    /// Names (lowercased) more than one row of the same plugin, or of none, carries; those rows
+    /// also say where they came from. The plugin a row shows tells the others apart.
+    shared_names: std::collections::HashSet<(String, Option<String>)>,
     labels: Box<[std::cell::OnceCell<ResourceRowLabels>]>,
 }
 
@@ -394,13 +424,17 @@ impl ResourceRows {
         Some(self.labels.get(index)?.get_or_init(|| {
             row_labels(
                 row,
-                &page.scope,
+                page,
                 self.lens,
                 self.now_ms,
-                self.shared_names.contains(&row.name.to_lowercase()),
+                self.shared_names.contains(&shared_name(row)),
             )
         }))
     }
+}
+
+fn shared_name(row: &ResourceListEntry) -> (String, Option<String>) {
+    (row.name.to_lowercase(), row.plugin.clone())
 }
 
 pub(crate) fn resource_row_labels(
@@ -408,9 +442,9 @@ pub(crate) fn resource_row_labels(
     lens: Option<HarnessId>,
     now_ms: i64,
 ) -> Rc<ResourceRows> {
-    let mut name_counts = std::collections::HashMap::<String, usize>::new();
+    let mut name_counts = std::collections::HashMap::<_, usize>::new();
     for row in &page.entries {
-        *name_counts.entry(row.name.to_lowercase()).or_default() += 1;
+        *name_counts.entry(shared_name(row)).or_default() += 1;
     }
     let shared_names = name_counts
         .into_iter()
@@ -431,13 +465,13 @@ pub(crate) fn resource_row_labels(
 
 fn row_labels(
     row: &ResourceListEntry,
-    scope: &engine::queries::ResourceScope,
+    page: &ResourcePage,
     lens: Option<HarnessId>,
     now_ms: i64,
     shares_its_name: bool,
 ) -> ResourceRowLabels {
     // An Off row is in no harness on purpose, and says Off instead.
-    let installed_nowhere = !row.off && resource_row_not_installed_anywhere(row, scope);
+    let installed_nowhere = !row.off && resource_row_not_installed_anywhere(row, &page.scope);
     let mut accessible_label =
         resource_row_accessible_label(lens, row, kind_label(row.kind), now_ms);
     let origin = shares_its_name.then(|| resource_row_origin(row));
@@ -458,6 +492,23 @@ fn row_labels(
         accessible_label.push_str(", ");
         accessible_label.push_str(lead);
     }
+    let problem = name_taken_problem(row);
+    if let Some(problem) = &problem {
+        accessible_label.push_str(", ");
+        accessible_label.push_str(problem);
+    }
+    // On a Project's page every item is delivered by its slug.
+    let plugin = row
+        .plugin
+        .as_deref()
+        .filter(|_| page.scope.project_id().is_none());
+    let full_name = crate::routes::resources::run_with::row_delivered_name(
+        row.kind,
+        row.slug.as_str(),
+        plugin,
+        &row.loaded_paths,
+    )
+    .filter(|name| *name != row.name);
     let summary = resource_description_summary(&row.description);
     let (description, full_description) = match &origin {
         Some(origin) => (
@@ -482,6 +533,11 @@ fn row_labels(
         installed_nowhere,
         off: row.off,
         edit_lead,
+        problem,
+        found_by_full_name: full_name
+            .as_deref()
+            .is_some_and(|name| found_by_full_name(row, name, &page.query)),
+        full_name: full_name.map(SharedString::from),
     }
 }
 

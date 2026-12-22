@@ -1,0 +1,420 @@
+//! What Setup would do with the chosen harnesses, worked out before anything is written.
+//!
+//! The same
+//! adoption and the same install plans run on a throwaway copy of the Library, whose backend
+//! refuses every write to a harness folder.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use domain::discovery::{DiscoveryCandidate, DiscoveryStatus};
+use domain::harness::HarnessId;
+use domain::identifiers::{ResourceId, ResourceSlug};
+use domain::resource::{ResourceKind, Scope, slugify};
+use engine::commands::{CommandResult, LibraryCommand};
+use engine::coordinator::LibraryCoordinator;
+use engine::mutations::LibraryMutation;
+use engine::read_models::ResourceDetail;
+use engine::setup::{SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupVersion};
+use harnesses::configuration::HarnessConfiguration;
+use harnesses::inventory::HarnessEnvironment;
+use library_backend::SqliteLibraryBackend;
+
+const ADOPTION_BATCH: usize = 512;
+const READ_BATCH: usize = 256;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SetupPreviewError(String);
+
+impl SetupPreviewError {
+    fn new(error: impl std::fmt::Display) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// One place a harness keeps an item: what is there now.
+struct FoundCopy {
+    kind: ResourceKind,
+    slug: String,
+    name: String,
+    fingerprint: String,
+    harnesses: BTreeSet<HarnessId>,
+}
+
+/// Reads the harness folders and `library`, and writes to neither.
+pub fn preview_setup(
+    library: &Path,
+    environment: &HarnessEnvironment,
+    chosen: &[HarnessId],
+) -> Result<SetupPreview, SetupPreviewError> {
+    let scratch = storage::scratch_library::ScratchLibrary::of(library, &std::env::temp_dir())
+        .map_err(SetupPreviewError::new)?;
+    let configuration = HarnessConfiguration::new(true, chosen.iter().copied());
+    let active = configuration.active_harnesses(environment);
+    let preview = Preview {
+        coordinator: LibraryCoordinator::new(
+            engine::ids::LibraryId::from_u128(0),
+            SqliteLibraryBackend::with_harness_configuration(
+                scratch.path(),
+                environment.clone(),
+                configuration,
+            )
+            .for_preview(),
+            engine::config::CoordinatorConfig::default(),
+        ),
+        active,
+    };
+    let candidates = preview.adopt(environment)?;
+    preview.deliver(&found_copies(&candidates, environment, &preview.active))
+}
+
+struct Preview {
+    coordinator: LibraryCoordinator<SqliteLibraryBackend>,
+    active: Vec<HarnessId>,
+}
+
+impl Preview {
+    fn execute(
+        &self,
+        command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
+    ) -> Result<CommandResult, SetupPreviewError> {
+        let generation = self
+            .coordinator
+            .current_generation()
+            .map_err(SetupPreviewError::new)?;
+        self.coordinator
+            .execute(command(generation))
+            .map_err(SetupPreviewError::new)
+    }
+
+    /// Takes in what the chosen harnesses have, as confirming Setup does.
+    fn adopt(
+        &self,
+        environment: &HarnessEnvironment,
+    ) -> Result<Vec<DiscoveryCandidate>, SetupPreviewError> {
+        self.execute(|generation| LibraryCommand::ObservePlugins { generation })?;
+        let CommandResult::SourceRefresh { result, .. } =
+            self.execute(|generation| LibraryCommand::ObserveSources {
+                generation,
+                request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+            })?
+        else {
+            return Err(SetupPreviewError::new("the harness folders were not read"));
+        };
+        let candidates = result
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.candidate)
+            .collect::<Vec<_>>();
+        let new = candidates
+            .iter()
+            .filter(|candidate| {
+                !matches!(
+                    candidate.item.status,
+                    DiscoveryStatus::Adopted | DiscoveryStatus::Superseded
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for batch in new.chunks(ADOPTION_BATCH) {
+            self.execute(|generation| LibraryCommand::Mutate {
+                generation,
+                mutation: LibraryMutation::AdoptNativeResources {
+                    candidates: batch.to_vec().into_boxed_slice(),
+                },
+            })?;
+        }
+        if crate::preferences::adoption_settings(environment.home_dir()).adopt {
+            while let CommandResult::PluginsAdopted { pass } =
+                self.execute(|generation| LibraryCommand::AdoptHarnessPlugins {
+                    generation,
+                    update: false,
+                })?
+                && pass.remaining
+            {}
+        }
+        Ok(candidates)
+    }
+
+    fn deliver(
+        &self,
+        found: &BTreeMap<String, FoundCopy>,
+    ) -> Result<SetupPreview, SetupPreviewError> {
+        let mut files = found
+            .iter()
+            .map(|(path, copy)| {
+                (
+                    path.clone(),
+                    SetupFile {
+                        harnesses: copy.harnesses.iter().copied().collect(),
+                        kind: copy.kind,
+                        name: copy.name.clone(),
+                        path: path.clone(),
+                        outcome: SetupOutcome::Kept,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let details = self.details()?;
+        let mut names = details
+            .iter()
+            .map(|detail| detail.resource.slug.to_string())
+            .collect::<BTreeSet<_>>();
+        let mut questions = Vec::new();
+        for detail in &details {
+            let held = self.plan(detail, &mut files)?;
+            questions.extend(question(detail, &held, found, &mut names));
+        }
+        questions.sort_by(|left, right| left.slug.cmp(&right.slug));
+        Ok(SetupPreview {
+            files: files.into_values().collect(),
+            questions,
+        })
+    }
+
+    fn details(&self) -> Result<Vec<ResourceDetail>, SetupPreviewError> {
+        let mut details = Vec::new();
+        let mut after = None::<ResourceId>;
+        loop {
+            let CommandResult::ResourceIds { resource_ids } =
+                self.execute(|generation| LibraryCommand::ReadResourceIds {
+                    generation,
+                    after: after.clone(),
+                    limit: READ_BATCH,
+                })?
+            else {
+                return Err(SetupPreviewError::new("the items were not read"));
+            };
+            for resource_id in &resource_ids {
+                if let CommandResult::Resource { detail } =
+                    self.execute(|generation| LibraryCommand::ReadResource {
+                        generation,
+                        resource_id: resource_id.clone(),
+                    })?
+                {
+                    details.push(*detail);
+                }
+            }
+            if resource_ids.len() < READ_BATCH {
+                return Ok(details);
+            }
+            after = resource_ids.into_iter().next_back();
+        }
+    }
+
+    /// Adds what delivering `detail` writes to `files`; returns the person's own files its name
+    /// is held by.
+    fn plan(
+        &self,
+        detail: &ResourceDetail,
+        files: &mut BTreeMap<String, SetupFile>,
+    ) -> Result<Vec<String>, SetupPreviewError> {
+        let mut held = Vec::new();
+        if detail.permissions_unreadable {
+            return Ok(held);
+        }
+        let targets: Arc<[_]> = detail.targets.as_slice().into();
+        for target in
+            crate::execution::harness_reconciliation::first_delivery_targets(detail, &self.active)
+        {
+            let kind = detail.resource.kind;
+            if target.scope != Scope::User
+                || (kind != ResourceKind::Instruction
+                    && detail
+                        .own_copy_targets
+                        .iter()
+                        .any(|own| own.as_str() == target.id.as_str()))
+            {
+                continue;
+            }
+            let generation = self
+                .coordinator
+                .current_generation()
+                .map_err(SetupPreviewError::new)?;
+            let planned = self
+                .coordinator
+                .execute(LibraryCommand::PrepareInstallPlan {
+                    generation,
+                    resource_id: detail.resource.id.clone(),
+                    target_id: target.id.to_string(),
+                    expected_target_root: target.install_root(kind).to_string_lossy().into_owned(),
+                    precondition: detail.precondition(),
+                    targets: Some(Arc::clone(&targets)),
+                });
+            let (path, outcome) = match planned {
+                Ok(CommandResult::TargetInstallPlan { plan }) => {
+                    let Some(path) = delivered_at(&plan, detail, &target) else {
+                        continue;
+                    };
+                    if plan.hold.is_some() {
+                        (path, SetupOutcome::Waits)
+                    } else if !plan.needs_automatic_delivery(&detail.resource) {
+                        continue;
+                    } else if std::fs::symlink_metadata(&path).is_ok() {
+                        (path, SetupOutcome::Kept)
+                    } else {
+                        (path, SetupOutcome::Added)
+                    }
+                }
+                Err(error) => match crate::execution::harness_reconciliation::name_taken_at(&error)
+                {
+                    Some(path) => (path.to_string_lossy().into_owned(), SetupOutcome::Waits),
+                    // The real delivery leaves this one alone, too.
+                    None => continue,
+                },
+                Ok(_) => continue,
+            };
+            let path = library_backend::artifact_path(&path);
+            if outcome == SetupOutcome::Waits {
+                held.push(path.clone());
+            }
+            let file = files.entry(path.clone()).or_insert_with(|| SetupFile {
+                harnesses: Vec::new(),
+                kind,
+                name: detail.resource.name.clone(),
+                path,
+                outcome,
+            });
+            if !file.harnesses.contains(&target.harness) {
+                file.harnesses.push(target.harness);
+            }
+            if outcome == SetupOutcome::Waits {
+                file.outcome = outcome;
+            }
+        }
+        Ok(held)
+    }
+}
+
+fn delivered_at(
+    plan: &engine::target_application::TargetInstallPlan,
+    detail: &ResourceDetail,
+    target: &domain::installation::HarnessTarget,
+) -> Option<String> {
+    plan.plan
+        .shared_source
+        .as_ref()
+        .map(|shared| shared.artifact_path.clone())
+        .or_else(|| {
+            harnesses::catalog::delivery_path(&detail.resource, target)
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+        .or_else(|| plan.plan.changes.first().map(|change| change.path.clone()))
+}
+
+/// The person's own user files, by path.
+fn found_copies(
+    candidates: &[DiscoveryCandidate],
+    environment: &HarnessEnvironment,
+    active: &[HarnessId],
+) -> BTreeMap<String, FoundCopy> {
+    let managed = environment.harness_managed_folders();
+    let mut found = BTreeMap::<String, FoundCopy>::new();
+    for candidate in candidates {
+        for location in candidate.item.locations.iter().filter(|location| {
+            location.scope == Scope::User
+                && active.contains(&location.harness)
+                && !managed.holds(Path::new(&location.real_path))
+        }) {
+            found
+                .entry(library_backend::artifact_path(&location.logical_path))
+                .or_insert_with(|| FoundCopy {
+                    kind: candidate.item.kind,
+                    slug: slugify(&candidate.item.name).to_string(),
+                    name: candidate.item.name.clone(),
+                    fingerprint: candidate.item.fingerprint.clone(),
+                    harnesses: BTreeSet::new(),
+                })
+                .harnesses
+                .insert(location.harness);
+        }
+    }
+    found
+}
+
+/// The question `held` raises: the person's files of the item's name with other content than
+/// the version adoption picked.
+fn question(
+    detail: &ResourceDetail,
+    held: &[String],
+    found: &BTreeMap<String, FoundCopy>,
+    names: &mut BTreeSet<String>,
+) -> Option<SetupQuestion> {
+    let resource = &detail.resource;
+    if resource.kind == ResourceKind::Instruction {
+        return None;
+    }
+    let same_name =
+        |copy: &FoundCopy| copy.kind == resource.kind && copy.slug == resource.slug.as_str();
+    let mut others = BTreeMap::<&str, SetupVersion>::new();
+    for path in held {
+        let Some(copy) = found.get(path).filter(|copy| same_name(copy)) else {
+            continue;
+        };
+        if let Some(version) = others.get_mut(copy.fingerprint.as_str()) {
+            if !version.paths.contains(path) {
+                version.add(path, copy);
+            }
+            continue;
+        }
+        let first = *copy.harnesses.first()?;
+        let slug = free_name(resource.slug.as_str(), first, names)?;
+        let mut version = SetupVersion {
+            harnesses: Vec::new(),
+            paths: Vec::new(),
+            slug,
+        };
+        version.add(path, copy);
+        others.insert(&copy.fingerprint, version);
+    }
+    if others.is_empty() {
+        return None;
+    }
+    let mut picked = SetupVersion {
+        harnesses: Vec::new(),
+        paths: Vec::new(),
+        slug: resource.slug.clone(),
+    };
+    for (path, copy) in found
+        .iter()
+        .filter(|(_, copy)| same_name(copy) && !others.contains_key(copy.fingerprint.as_str()))
+    {
+        picked.add(path, copy);
+    }
+    let mut versions = vec![picked];
+    let mut others = others.into_values().collect::<Vec<_>>();
+    others.sort_by(|left, right| left.paths.cmp(&right.paths));
+    versions.extend(others);
+    Some(SetupQuestion {
+        kind: resource.kind,
+        slug: resource.slug.clone(),
+        versions,
+    })
+}
+
+trait AddCopy {
+    fn add(&mut self, path: &str, copy: &FoundCopy);
+}
+
+impl AddCopy for SetupVersion {
+    fn add(&mut self, path: &str, copy: &FoundCopy) {
+        self.paths.push(path.to_owned());
+        for harness in &copy.harnesses {
+            if !self.harnesses.contains(harness) {
+                self.harnesses.push(*harness);
+            }
+        }
+    }
+}
+
+/// `deploy-codex`, or the next one free.
+fn free_name(slug: &str, harness: HarnessId, names: &mut BTreeSet<String>) -> Option<ResourceSlug> {
+    let longer = format!("{slug}-{}", harness.wire_value());
+    let name = std::iter::once(longer.clone())
+        .chain((2..100).map(|number| format!("{longer}-{number}")))
+        .find(|name| !names.contains(name))?;
+    names.insert(name.clone());
+    ResourceSlug::try_new(name).ok()
+}

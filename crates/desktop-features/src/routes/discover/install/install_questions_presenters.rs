@@ -1,10 +1,11 @@
 //! Copy for the questions adding a source asks once, before it installs.
 //!
-//! The questions are tool access and, per taken name, Keep yours or Replace. Also how the
+//! The questions are tool access and, per taken name, Keep both, Keep yours or Replace. Also how the
 //! answers become the install's [`InstallChoices`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use domain::identifiers::ResourceSlug;
 use domain::resource::ResourceKind;
 use domain::trust::visible_text;
 use domain::upstream::UpstreamPath;
@@ -19,7 +20,10 @@ pub(crate) const ADD: &str = "Add";
 pub(crate) const TOOL_ACCESS: &str = "Tool access";
 pub(crate) const SHOW_ALL: &str = "Show all";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
+pub(crate) const KEEP_BOTH: &str = "Keep both";
 pub(crate) const KEEP_YOURS: &str = "Keep yours";
+/// The field a name is typed in when the longer one is taken too.
+pub(crate) const NEW_NAME: &str = "Name for the new one";
 pub(crate) const REPLACE: &str = "Replace";
 pub(crate) const NOTHING_ADDED: &str = "Nothing added: you kept your own";
 
@@ -49,25 +53,76 @@ pub(crate) fn add_subtitle(source: Option<&str>, plugins: usize, items: usize) -
     }
 }
 
+/// The person's answer for one taken name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum NameChoice {
+    #[default]
+    KeepBoth,
+    KeepYours,
+    Replace,
+}
+
+impl NameChoice {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::KeepBoth => KEEP_BOTH,
+            Self::KeepYours => KEEP_YOURS,
+            Self::Replace => REPLACE,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct InstallAnswers {
     pub(crate) allow_permissions: bool,
-    pub(crate) replace: BTreeSet<Option<UpstreamPath>>,
+    /// The answers given; a name not here keeps both.
+    pub(crate) names: BTreeMap<Option<UpstreamPath>, NameChoice>,
+    /// What the person typed for the names whose longer one is taken too.
+    pub(crate) typed: BTreeMap<Option<UpstreamPath>, String>,
 }
 
 impl InstallAnswers {
+    pub(crate) fn name(&self, clash: &MemberClash) -> NameChoice {
+        let chosen = self
+            .names
+            .get(&clash.upstream_path)
+            .copied()
+            .unwrap_or_default();
+        if chosen == NameChoice::Replace && clash.options != ClashOptions::KeepOrReplace {
+            return NameChoice::KeepBoth;
+        }
+        chosen
+    }
+
+    /// The name the incoming one of `clash` takes when both stay: the source's longer one, else
+    /// what the person typed, once that makes a name.
+    fn both_as(&self, clash: &MemberClash) -> Option<ResourceSlug> {
+        clash.both_as.clone().or_else(|| {
+            let typed = self.typed.get(&clash.upstream_path)?;
+            (typed.trim() != clash.name && ResourceSlug::follows_name(typed))
+                .then(|| ResourceSlug::for_invocation(typed, clash.kind))
+        })
+    }
+
+    /// Whether a name kept with both still waits for the person to type one.
+    pub(crate) fn waits_for_a_name(&self, questions: &InstallQuestions) -> bool {
+        questions
+            .name_questions()
+            .any(|clash| self.name(clash) == NameChoice::KeepBoth && self.both_as(clash).is_none())
+    }
+
     pub(crate) fn choices(&self, questions: &InstallQuestions) -> InstallChoices {
         InstallChoices {
             allow_permissions: self.allow_permissions,
             names: questions
                 .name_questions()
                 .map(|clash| {
-                    let answer = if clash.options == ClashOptions::KeepOrReplace
-                        && self.replace.contains(&clash.upstream_path)
-                    {
-                        NameAnswer::Replace
-                    } else {
-                        NameAnswer::KeepYours
+                    let answer = match self.name(clash) {
+                        NameChoice::KeepBoth => self
+                            .both_as(clash)
+                            .map_or(NameAnswer::KeepYours, NameAnswer::KeepBoth),
+                        NameChoice::KeepYours => NameAnswer::KeepYours,
+                        NameChoice::Replace => NameAnswer::Replace,
                     };
                     (clash.upstream_path.clone(), answer)
                 })
@@ -266,32 +321,44 @@ pub(crate) fn replace_note(clashes: &[&MemberClash]) -> Option<String> {
     ))
 }
 
-/// The answers a name offers: Keep yours and Replace, or only Keep yours when the person's own
-/// cannot become the incoming one.
-pub(crate) const fn name_options(clash: &MemberClash) -> &'static [&'static str] {
+/// The answers a name offers: Replace only when the person's own can become the incoming one.
+pub(crate) const fn name_options(clash: &MemberClash) -> &'static [NameChoice] {
     match clash.options {
-        ClashOptions::KeepOrReplace => &[KEEP_YOURS, REPLACE],
-        ClashOptions::TakesOver | ClashOptions::KeepYoursOnly(_) => &[KEEP_YOURS],
+        ClashOptions::KeepOrReplace => &[
+            NameChoice::KeepBoth,
+            NameChoice::KeepYours,
+            NameChoice::Replace,
+        ],
+        ClashOptions::TakesOver | ClashOptions::CantReplace(_) => {
+            &[NameChoice::KeepBoth, NameChoice::KeepYours]
+        }
     }
 }
 
-/// What a name whose Resource cannot become the incoming one says instead of asking, with the
-/// reason in the person's words: "Keeping yours: you edited it in Codex". `None` for a name
-/// that is asked or taken over.
-pub(crate) fn keeping_yours(clash: &MemberClash) -> Option<String> {
-    let ClashOptions::KeepYoursOnly(reason) = clash.options else {
+/// Under a name kept with both: "Adds it as acme-review." `None` when the person names it.
+pub(crate) fn both_line(clash: &MemberClash) -> Option<String> {
+    clash
+        .both_as
+        .as_ref()
+        .map(|slug| format!("Adds it as {slug}. Yours keeps its name."))
+}
+
+/// Why a name offers no Replace: "Can't replace yours: you edited it in Codex."
+pub(crate) fn cant_replace(clash: &MemberClash) -> Option<String> {
+    let ClashOptions::CantReplace(reason) = clash.options else {
         return None;
     };
     Some(match reason {
-        NotReplaceable::EditedIn(harness) => {
-            format!("Keeping yours: you edited it in {}", display_name(harness))
-        }
+        NotReplaceable::EditedIn(harness) => format!(
+            "Can't replace yours: you edited it in {}.",
+            display_name(harness)
+        ),
         NotReplaceable::OutOfReach(harness) => format!(
-            "Keeping yours: Kitling can't change your copy in {}",
+            "Can't replace yours: Kitling can't change your copy in {}.",
             display_name(harness)
         ),
         NotReplaceable::Linked(harness) => format!(
-            "Keeping yours: your copy in {} is a link to your own files",
+            "Can't replace yours: your copy in {} is a link to your own files.",
             display_name(harness)
         ),
     })
@@ -356,9 +423,7 @@ impl SharedName {
             self.bringers
                 .iter()
                 .enumerate()
-                .filter(|(_, bringer)| {
-                    !matches!(bringer.clash, Some(ClashOptions::KeepYoursOnly(_)))
-                })
+                .filter(|(_, bringer)| !matches!(bringer.clash, Some(ClashOptions::CantReplace(_))))
                 .map(|(index, _)| SharedAnswer::From(index)),
         );
         options
@@ -568,11 +633,24 @@ impl BatchAnswers {
         ) else {
             return;
         };
-        answers.replace = if replace {
-            asked.replaceable().cloned().collect()
+        let choice = if replace {
+            NameChoice::Replace
         } else {
-            BTreeSet::new()
+            NameChoice::KeepYours
         };
+        answers.names = asked
+            .replaceable()
+            .map(|path| (path.clone(), choice))
+            .collect();
+    }
+
+    /// Whether a name still waits for the person to type one, so nothing can be added yet.
+    pub(crate) fn waits_for_a_name(&self, questions: &BatchQuestions) -> bool {
+        questions
+            .sections
+            .iter()
+            .zip(&self.sections)
+            .any(|(section, answers)| answers.waits_for_a_name(&section.questions))
     }
 
     /// Each install's choices, in order, with the members it leaves out because the person
@@ -692,6 +770,7 @@ mod tests {
             name: name.into(),
             kind,
             options,
+            both_as: ResourceSlug::try_new(format!("acme-{name}")).ok(),
         }
     }
 
@@ -841,7 +920,7 @@ mod tests {
         let reviewer = clash(
             "reviewer",
             ResourceKind::Agent,
-            ClashOptions::KeepYoursOnly(NotReplaceable::EditedIn(HarnessId::Codex)),
+            ClashOptions::CantReplace(NotReplaceable::EditedIn(HarnessId::Codex)),
         );
         assert_eq!(
             names_heading(&[&study, &apply]),
@@ -860,38 +939,35 @@ mod tests {
             Some("Replace keeps your version in the skill's history, so you can go back.")
         );
         assert_eq!(replace_note(&[&reviewer]), None, "nothing can be replaced");
-        assert_eq!(name_options(&study), [KEEP_YOURS, REPLACE].as_slice());
-        assert_eq!(name_options(&reviewer), [KEEP_YOURS].as_slice());
         assert_eq!(
-            keeping_yours(&study),
-            None,
-            "a name that can be replaced is asked"
+            name_options(&study),
+            [
+                NameChoice::KeepBoth,
+                NameChoice::KeepYours,
+                NameChoice::Replace
+            ]
         );
         assert_eq!(
-            keeping_yours(&reviewer).as_deref(),
-            Some("Keeping yours: you edited it in Codex")
+            name_options(&reviewer),
+            [NameChoice::KeepBoth, NameChoice::KeepYours]
         );
-    }
-
-    #[test]
-    fn keeping_yours_says_why() {
-        let edited = clash(
-            "refs",
-            ResourceKind::Command,
-            ClashOptions::KeepYoursOnly(NotReplaceable::EditedIn(HarnessId::OpenCode)),
+        assert_eq!(
+            both_line(&study).as_deref(),
+            Some("Adds it as acme-study. Yours keeps its name.")
+        );
+        assert_eq!(cant_replace(&study), None);
+        assert_eq!(
+            cant_replace(&reviewer).as_deref(),
+            Some("Can't replace yours: you edited it in Codex.")
         );
         let unreachable = clash(
             "refs",
             ResourceKind::Command,
-            ClashOptions::KeepYoursOnly(NotReplaceable::OutOfReach(HarnessId::Cursor)),
+            ClashOptions::CantReplace(NotReplaceable::OutOfReach(HarnessId::Cursor)),
         );
         assert_eq!(
-            keeping_yours(&edited).as_deref(),
-            Some("Keeping yours: you edited it in OpenCode")
-        );
-        assert_eq!(
-            keeping_yours(&unreachable).as_deref(),
-            Some("Keeping yours: Kitling can't change your copy in Cursor")
+            cant_replace(&unreachable).as_deref(),
+            Some("Can't replace yours: Kitling can't change your copy in Cursor.")
         );
     }
 
@@ -905,20 +981,26 @@ mod tests {
                 clash(
                     "reviewer",
                     ResourceKind::Agent,
-                    ClashOptions::KeepYoursOnly(NotReplaceable::EditedIn(HarnessId::Codex)),
+                    ClashOptions::CantReplace(NotReplaceable::EditedIn(HarnessId::Codex)),
                 ),
             ],
             ..InstallQuestions::default()
         };
         assert!(asks_anything(&questions));
+        let both = |name: &str| {
+            NameAnswer::KeepBoth(
+                ResourceSlug::try_new(format!("acme-{name}"))
+                    .unwrap_or_else(|error| panic!("{error}")),
+            )
+        };
         assert_eq!(
             InstallAnswers::default().choices(&questions),
             InstallChoices {
                 allow_permissions: false,
                 names: [
-                    (path("notes"), NameAnswer::KeepYours),
-                    (path("review"), NameAnswer::KeepYours),
-                    (path("reviewer"), NameAnswer::KeepYours),
+                    (path("notes"), both("notes")),
+                    (path("review"), both("review")),
+                    (path("reviewer"), both("reviewer")),
                 ]
                 .into_iter()
                 .collect(),
@@ -926,7 +1008,14 @@ mod tests {
         );
         let answers = InstallAnswers {
             allow_permissions: true,
-            replace: [path("review"), path("reviewer")].into_iter().collect(),
+            names: [
+                (path("notes"), NameChoice::KeepYours),
+                (path("review"), NameChoice::Replace),
+                (path("reviewer"), NameChoice::Replace),
+            ]
+            .into_iter()
+            .collect(),
+            ..InstallAnswers::default()
         };
         assert_eq!(
             answers.choices(&questions),
@@ -935,7 +1024,7 @@ mod tests {
                 names: [
                     (path("notes"), NameAnswer::KeepYours),
                     (path("review"), NameAnswer::Replace),
-                    (path("reviewer"), NameAnswer::KeepYours),
+                    (path("reviewer"), both("reviewer")),
                 ]
                 .into_iter()
                 .collect(),
@@ -946,5 +1035,35 @@ mod tests {
             ..InstallQuestions::default()
         };
         assert!(!asks_anything(&linking), "a name that links asks nothing");
+    }
+
+    #[test]
+    fn a_name_whose_longer_one_is_taken_waits_until_the_person_types_a_new_one() {
+        let mut review = clash("review", ResourceKind::Skill, ClashOptions::KeepOrReplace);
+        review.both_as = None;
+        let questions = InstallQuestions {
+            clashes: vec![review],
+            ..InstallQuestions::default()
+        };
+        let typed = |text: &str| InstallAnswers {
+            typed: std::iter::once((path("review"), text.to_owned())).collect(),
+            ..InstallAnswers::default()
+        };
+        for waiting in [InstallAnswers::default(), typed("  "), typed("review")] {
+            assert!(waiting.waits_for_a_name(&questions), "{waiting:?}");
+        }
+        let named = typed("Team review");
+        assert!(!named.waits_for_a_name(&questions));
+        assert_eq!(
+            named.choices(&questions).names[&path("review")],
+            NameAnswer::KeepBoth(
+                ResourceSlug::try_new("team-review").unwrap_or_else(|error| panic!("{error}"))
+            )
+        );
+        let mine = InstallAnswers {
+            names: std::iter::once((path("review"), NameChoice::KeepYours)).collect(),
+            ..InstallAnswers::default()
+        };
+        assert!(!mine.waits_for_a_name(&questions), "nothing to name");
     }
 }

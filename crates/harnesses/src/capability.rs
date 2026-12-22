@@ -32,6 +32,18 @@ impl NativeHarnessTargetGateway {
         Self { environment }
     }
 
+    /// The folder `resource` was found in, when delivery to `target` keeps that one up to date (a
+    /// folder several harnesses read) rather than writing a folder of the Target's own.
+    #[must_use]
+    pub fn in_place_folder(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+    ) -> Option<std::path::PathBuf> {
+        shared_delivery::inferred_shared_delivery(&self.environment, resource, target)
+            .map(|shared| shared.artifact_path.into())
+    }
+
     pub fn plan_shared_skill(
         &self,
         resource: &Resource,
@@ -391,7 +403,6 @@ impl HarnessTargetGateway for NativeHarnessTargetGateway {
             );
         }
         Self::ensure_supported(target)?;
-        crate::kitling_plugin::ensure(&self.environment, target, resource.kind)?;
         crate::workflow::apply_install(resource, bundle, target, plan, existing, installed_at)
     }
 

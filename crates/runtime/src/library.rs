@@ -133,6 +133,7 @@ impl LibraryRuntime {
         .with_plugin_changes(scheduler.plugin_changes())
         .with_own_harness_writes(scheduler.own_harness_writes())
         .with_awaited_delivery(scheduler.awaited_delivery())
+        .with_taken_names(scheduler.taken_names())
         // Kitling can't tell a person's edit to a harness copy from an agent's, so with agent
         // writes off (Settings › Agent access) an edit asks instead of being taken in.
         .with_edit_flow(runtime_edit_flow(harness_environment.home_dir()));
@@ -314,6 +315,15 @@ impl LibraryRuntime {
     /// the writer gate, so they never wait behind a write or a long scan; anything else (a
     /// draft write) takes the gate.
     ///
+    /// What delivering to `chosen` would do, worked out on a throwaway copy of the Library. Run it
+    /// off the foreground.
+    pub fn preview_setup(
+        &self,
+        chosen: &[domain::harness::HarnessId],
+    ) -> Result<engine::setup::SetupPreview, crate::setup_preview::SetupPreviewError> {
+        crate::setup_preview::preview_setup(&self.location.root, &self.harness_environment, chosen)
+    }
+
     /// Direct commands have their own admission budget, apart from the lanes' slots. When it is
     /// full the call blocks for up to [`DIRECT_ADMISSION_WAIT`] for a slot, so it must run on a
     /// background thread, never a UI thread.

@@ -44,6 +44,30 @@ fn row_summaries_drop_model_trigger_boilerplate() {
             "Build AI agents on Cloudflare Workers. Load when creating stateful agents.",
             "Build AI agents on Cloudflare Workers.",
         ),
+        (
+            "Use this agent when you need to review code for adherence to project guidelines.",
+            "Review code for adherence to project guidelines.",
+        ),
+        (
+            "Use this agent when you need marketing strategy or SEO guidance.",
+            "Marketing strategy or SEO guidance.",
+        ),
+        (
+            "Use this agent to verify that an application is configured.",
+            "Verify that an application is configured.",
+        ),
+        (
+            "Use this agent when the user asks to \"create an agent\".",
+            "When the user asks to \"create an agent\".",
+        ),
+        (
+            "Use this skill whenever the user names a Word file.",
+            "Whenever the user names a Word file.",
+        ),
+        (
+            "Use this agent proactively after writing code.",
+            "Use this agent proactively after writing code.",
+        ),
         // Useful "Use for" guidance after the first sentence is kept.
         (
             "Activate backend engineer persona. Use for API design and database work.",
@@ -1708,37 +1732,47 @@ fn link_lines_say_where_the_link_points_and_offer_only_removing_that_link() {
 }
 
 #[test]
-fn an_old_folder_that_could_not_move_names_the_folder_and_who_loads_it() {
+fn a_taken_name_names_the_persons_copy_and_replace_takes_every_harness_reading_it() {
     use engine::read_models::{TakenCopy, TakenCopyReason};
     let mut detail = taken_copies_detail();
-    detail.taken_copies = vec![
-        TakenCopy {
-            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
-            path: "/home/.agents/skills/agents-sdk".into(),
-            reason: TakenCopyReason::CouldntMove {
-                path: "~/.agents/skills/agents-sdk".into(),
-            },
+    detail.taken_copies = vec![TakenCopy {
+        target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+        path: "/home/.agents/skills/deploy".into(),
+        reason: TakenCopyReason::NameTaken {
+            path: "~/.agents/skills/deploy".into(),
         },
-        TakenCopy {
-            target_ids: vec!["codex:user:user".into()],
-            path: "/home/.agents/skills/notes".into(),
-            reason: TakenCopyReason::CouldntMove {
-                path: "~/.agents/skills/notes".into(),
-            },
-        },
-    ];
+    }];
     assert_eq!(
         taken_copy_lines(&detail),
         [
-            "Not synced: couldn't move ~/.agents/skills/agents-sdk to the Trash. Codex and \
-             Cursor load it beside Kitling's copy.",
-            "Not synced: couldn't move ~/.agents/skills/notes to the Trash. Codex loads it \
-             beside Kitling's copy.",
+            "Not synced: name already used in Codex and Cursor by your own files at ~/.agents/skills/deploy."
         ]
     );
+    assert_eq!(taken_copy_kinds(&detail), [TakenCopyKind::NameTaken]);
     assert_eq!(
-        taken_copy_kinds(&detail),
-        [TakenCopyKind::CouldntMove, TakenCopyKind::CouldntMove]
+        taken_copy_replace_mutation(&detail, 0),
+        Some(engine::mutations::LibraryMutation::SyncCopies {
+            resource_id: detail.resource.id.clone(),
+            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+        })
+    );
+    assert_eq!(
+        taken_copy_replace_mutation(&taken_copies_detail(), 0),
+        None,
+        "only the person's own copy is replaced from its line"
+    );
+}
+
+#[test]
+fn a_harness_reading_anothers_folder_is_said_to_load_the_skill_from_there() {
+    let mut detail = taken_copies_detail();
+    detail.also_loaded = vec![engine::read_models::AlsoLoaded {
+        target_id: "cursor:user:user".into(),
+        from: domain::harness::HarnessId::ClaudeCode,
+    }];
+    assert_eq!(
+        also_loaded_lines(&detail),
+        ["Cursor also loads this from Claude Code"]
     );
 }
 

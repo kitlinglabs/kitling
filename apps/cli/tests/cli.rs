@@ -1985,7 +1985,7 @@ fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     let skill = fixture
         .home
         .home()
-        .join(".claude/skills/kitling/skills")
+        .join(".claude/skills")
         .join("review")
         .join("SKILL.md");
     assert_eq!(
@@ -1998,63 +1998,6 @@ fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     assert_eq!(removed.status.code(), Some(0), "{removed:?}");
     assert!(!skill.exists());
     assert!(!skill.parent().ok_or("parent")?.exists());
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_renamed_plugin_moves_its_skills_into_the_new_folder() -> TestResult {
-    let fixture = Fixture::new()?;
-    let body = fixture.file("review.md", "Check the diff.\n")?;
-    let created = fixture.run(&[
-        "skill",
-        "create",
-        "--name",
-        "Review",
-        "--description",
-        "Checks code",
-        "--file",
-        &body.to_string_lossy(),
-    ])?;
-    assert_eq!(created.status.code(), Some(0), "{created:?}");
-    let claude = fixture.home.home().join(".claude");
-    std::fs::create_dir_all(&claude)?;
-    install_claude_stub(fixture.home.home())?;
-    fixture.choose_claude_code()?;
-    let install = || {
-        fixture.run(&[
-            "install",
-            "review",
-            "--harness",
-            "claude-code",
-            "--scope",
-            "user",
-        ])
-    };
-    let installed = install()?;
-    assert_eq!(installed.status.code(), Some(0), "{installed:?}");
-    let old_folder = claude.join("skills/kitling");
-    assert!(old_folder.join("skills/review/SKILL.md").is_file());
-
-    let preferences = fixture
-        .home
-        .home()
-        .join("Library/Application Support/Kitling");
-    std::fs::create_dir_all(&preferences)?;
-    std::fs::write(preferences.join("plugin-name"), "moonpay")?;
-    let moved = install()?;
-    assert_eq!(moved.status.code(), Some(0), "{moved:?}");
-
-    let new_folder = claude.join("skills/moonpay");
-    assert!(new_folder.join("skills/review/SKILL.md").is_file());
-    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(
-        new_folder.join(".claude-plugin/plugin.json"),
-    )?)?;
-    assert_eq!(manifest["name"], "moonpay");
-    assert!(
-        !old_folder.exists(),
-        "the old plugin folder is removed once Kitling's copies left it"
-    );
     Ok(())
 }
 
@@ -3602,11 +3545,7 @@ fn mcp_delete_removes_every_kind_after_a_dry_run() -> TestResult {
         assert_eq!(after["error"]["code"], "not_found", "{kind}: {after}");
     }
     assert!(
-        !fixture
-            .home
-            .home()
-            .join(".claude/skills/kitling/skills/doomed")
-            .exists(),
+        !fixture.home.home().join(".claude/skills/doomed").exists(),
         "deleting a skill removes its installed copy"
     );
     Ok(())
@@ -3633,10 +3572,7 @@ fn mcp_install_plans_writes_and_reports_already_installed() -> TestResult {
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
     install_claude_stub(fixture.home.home())?;
     fixture.choose_claude_code()?;
-    let skill = fixture
-        .home
-        .home()
-        .join(".claude/skills/kitling/skills/review/SKILL.md");
+    let skill = fixture.home.home().join(".claude/skills/review/SKILL.md");
     let install = |dry_run: bool| {
         mcp_tool(
             &fixture,

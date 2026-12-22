@@ -165,6 +165,9 @@ struct ResourcePageQuery<'a> {
     active_harnesses_key: Option<ActiveHarnessesKey>,
     harness_inactive: bool,
     search_query: Option<String>,
+    /// The search as a name harnesses use. It follows from `search_query`, so no cache key
+    /// holds it.
+    searched_name: Option<String>,
     kind_wire: Option<&'static str>,
     harness_wire: Option<&'static str>,
     project_id: Option<&'a str>,
@@ -191,6 +194,7 @@ impl<'a> ResourcePageQuery<'a> {
             active_harnesses_key: active_harnesses.map(ActiveHarnessesKey::of),
             harness_inactive,
             search_query: fts_query(&request.query),
+            searched_name: engine::plugin_name::searched_name(&request.query),
             kind_wire: request.kind.map(ResourceKind::wire_value),
             harness_wire: request.harness.map(HarnessId::wire_value),
             project_id: request.scope.project_id(),
@@ -234,12 +238,24 @@ impl<'a> ResourcePageQuery<'a> {
             .map(|_| format!("?{}", after + 1))
     }
 
+    fn name_parameter(&self, bound: usize) -> Option<String> {
+        let after = bound
+            + usize::from(self.tag_value.is_some())
+            + usize::from(self.source_value.is_some());
+        self.searched_name
+            .as_ref()
+            .map(|_| format!("?{}", after + 1))
+    }
+
     fn push_filter_values<'v>(&'v self, values: &mut Vec<&'v dyn ToSql>) {
         if self.tag_value.is_some() {
             values.push(&self.tag_value);
         }
         if self.source_value.is_some() {
             values.push(&self.source_value);
+        }
+        if self.searched_name.is_some() {
+            values.push(&self.searched_name);
         }
     }
 
@@ -374,6 +390,7 @@ impl<'a> ResourcePageQuery<'a> {
                 kind_parameter: "NULL",
                 kind_operator: engine::queries::ResourceFilterOperator::Is,
                 search_parameter: "NULL",
+                name_parameter: None,
                 harness_parameter: "harness.value",
                 harness_operator: engine::queries::ResourceFilterOperator::Is,
                 harness_inactive: false,
@@ -418,16 +435,29 @@ impl<'a> ResourcePageQuery<'a> {
         Ok(counts)
     }
 
+    /// [`Self::tag_counts`] binds no tag, so the name follows its six values and the source.
+    fn tag_counts_name_parameter(&self) -> Option<&'static str> {
+        self.searched_name.as_ref().map(|_| {
+            if self.source_value.is_some() {
+                "?8"
+            } else {
+                "?7"
+            }
+        })
+    }
+
     /// On and Off counts per tag, plus untagged On and Off counts, under every active page
     /// filter except the tag filter itself.
     fn tag_counts(&self, store: &LibraryStore) -> Result<CachedTagCounts, LibraryError> {
         let source_parameter = self.source_value.as_ref().map(|_| "?7");
+        let name_parameter = self.tag_counts_name_parameter();
         let filter_sql = resource_filters(ResourceFilterSql {
             resource_alias: "resource",
             kind_all_parameter: "?1 = 1",
             kind_parameter: "?2",
             kind_operator: self.request.kind_operator,
             search_parameter: "?3",
+            name_parameter,
             harness_parameter: "?4",
             harness_operator: self.request.harness_operator,
             harness_inactive: self.harness_inactive,
@@ -450,6 +480,9 @@ impl<'a> ResourcePageQuery<'a> {
         ];
         if self.source_value.is_some() {
             values.push(&self.source_value);
+        }
+        if self.searched_name.is_some() {
+            values.push(&self.searched_name);
         }
         let tagged_sql = format!(
             "SELECT tag.value,
@@ -627,6 +660,7 @@ impl<'a> ResourcePageQuery<'a> {
     fn kind_counts(&self, store: &LibraryStore) -> Result<([usize; 4], [usize; 4]), LibraryError> {
         let tag_parameter = self.tag_parameter(4);
         let source_parameter = self.source_parameter(4);
+        let name_parameter = self.name_parameter(4);
         let sql = format!(
             "SELECT resource.kind,
                     EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
@@ -640,6 +674,7 @@ impl<'a> ResourcePageQuery<'a> {
                 kind_parameter: "NULL",
                 kind_operator: self.request.kind_operator,
                 search_parameter: "?1",
+                name_parameter: name_parameter.as_deref(),
                 harness_parameter: "?2",
                 harness_operator: self.request.harness_operator,
                 harness_inactive: self.harness_inactive,
@@ -741,12 +776,14 @@ impl<'a> ResourcePageQuery<'a> {
     fn entries_sql(&self) -> String {
         let tag_parameter = self.tag_parameter(self.entries_parameter_count());
         let source_parameter = self.source_parameter(self.entries_parameter_count());
+        let name_parameter = self.name_parameter(self.entries_parameter_count());
         let filter = resource_filters(ResourceFilterSql {
             resource_alias: "resource",
             kind_all_parameter: "?4 = 1",
             kind_parameter: "?5",
             kind_operator: self.request.kind_operator,
             search_parameter: "?6",
+            name_parameter: name_parameter.as_deref(),
             harness_parameter: "?7",
             harness_operator: self.request.harness_operator,
             harness_inactive: self.harness_inactive,
@@ -849,19 +886,26 @@ impl<'a> ResourcePageQuery<'a> {
         };
         let filtered = if relevance {
             // The name itself, then names starting with the query, then `bm25` over the
-            // indexed fields with the weights Prompt search uses (no slug column here).
+            // indexed fields with the weights Prompt search uses (no slug column here), then
+            // what only the name harnesses use matches.
             let [name, _, description, tags] = domain::text_relevance::FIELD_WEIGHTS;
             format!(
-                "filtered AS (
+                "ranked AS MATERIALIZED (
+                     SELECT rowid AS resource_rowid,
+                            bm25(resource_search, {name:?}, {description:?}, {tags:?}) AS relevance
+                     FROM resource_search
+                     WHERE resource_search MATCH ?6
+                 ), filtered AS (
                      SELECT resource.id,
                             CASE WHEN lower(resource.name) = lower(?14) THEN 0
                                  WHEN substr(lower(resource.name), 1, length(?14)) = lower(?14)
                                  THEN 1
+                                 WHEN ranked.resource_rowid IS NULL THEN 3
                                  ELSE 2 END AS name_tier,
-                            bm25(resource_search, {name:?}, {description:?}, {tags:?}) AS relevance
+                            COALESCE(ranked.relevance, 0.0) AS relevance
                      FROM resources AS resource
-                     JOIN resource_search ON resource_search.rowid = resource.rowid
-                     WHERE resource_search MATCH ?6 AND {filter}
+                     LEFT JOIN ranked ON ranked.resource_rowid = resource.rowid
+                     WHERE {filter}
                  )"
             )
         } else {
@@ -914,6 +958,8 @@ struct ResourceFilterSql<'a> {
     kind_parameter: &'a str,
     kind_operator: engine::queries::ResourceFilterOperator,
     search_parameter: &'a str,
+    /// The search as a name harnesses use, matched from the start of any of its words.
+    name_parameter: Option<&'a str>,
     harness_parameter: &'a str,
     harness_operator: engine::queries::ResourceFilterOperator,
     harness_inactive: bool,
@@ -932,6 +978,22 @@ enum TagFilterSql<'a> {
     Untagged,
 }
 
+/// Whether the name harnesses use (`<plugin>-<slug>`, or the slug) has `parameter` at the start of
+/// one of its words. The search index holds neither part.
+fn harness_name_match(resource_alias: &str, parameter: &str) -> String {
+    format!(
+        "OR instr(
+             '-' || COALESCE((
+                 SELECT json_extract(sources.kind_json, '$.plugin') || '-'
+                 FROM upstream_members AS members
+                 JOIN upstream_sources AS sources ON sources.source_id = members.source_id
+                 WHERE members.resource_id = {resource_alias}.id
+             ), '') || COALESCE({resource_alias}.slug, ''),
+             '-' || {parameter}
+         ) > 0"
+    )
+}
+
 fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
     let ResourceFilterSql {
         resource_alias,
@@ -939,6 +1001,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         kind_parameter,
         kind_operator,
         search_parameter,
+        name_parameter,
         harness_parameter,
         harness_operator,
         harness_inactive,
@@ -971,6 +1034,9 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         }
         None => "1 = 1".to_owned(),
     };
+    let name_match = name_parameter.map_or_else(String::new, |parameter| {
+        harness_name_match(resource_alias, parameter)
+    });
     let source_filter = source.map_or_else(
         || "1 = 1".to_owned(),
         |parameter| {
@@ -1016,7 +1082,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         "({kind_all_parameter} OR {resource_alias}.kind {kind_comparison} {kind_parameter})
          AND ({search_parameter} IS NULL OR {resource_alias}.rowid IN (
              SELECT rowid FROM resource_search WHERE resource_search MATCH {search_parameter}
-         ))
+         ) {name_match})
          AND {harness_filter}
          AND {project_scope_filter}
          AND {off_filter}
@@ -1205,6 +1271,7 @@ fn resource_list_entry_from_row(
         edited_in,
         plugin,
         loaded_paths: Vec::new(),
+        name_taken_in: Vec::new(),
     })
 }
 

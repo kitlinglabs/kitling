@@ -55,4 +55,12 @@ impl LibraryStore {
             .context("forget delivery in sync")?;
         Ok(())
     }
+
+    /// Forgets every Target found in sync, so the next pass reads the harness folders again.
+    pub fn forget_all_delivery_in_sync(&self) -> Result<(), LibraryError> {
+        self.connection
+            .execute("DELETE FROM delivery_in_sync", [])
+            .context("forget delivery in sync")?;
+        Ok(())
+    }
 }

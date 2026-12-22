@@ -37,6 +37,7 @@ pub fn test_list_entry(id: &str) -> ResourceListEntry {
         edited_in: None,
         plugin: None,
         loaded_paths: Vec::new(),
+        name_taken_in: Vec::new(),
     }
 }
 
@@ -144,6 +145,7 @@ pub fn test_resource_detail(id: &str, revision: &str, content: &str) -> Resource
         instruction_overrides: Vec::new(),
         taken_copies: Vec::new(),
         linked_target_ids: Vec::new(),
+        also_loaded: Vec::new(),
         recent_saved_copies: Vec::new(),
     }
 }

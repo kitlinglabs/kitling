@@ -522,7 +522,7 @@ fn queue_replacing_mine<'a>(
         false,
         cx,
     );
-    click(("install-questions-clash-option", 1usize), cx);
+    click(("install-questions-clash-option", 2usize), cx);
     settle_library(cx);
     click("install-questions-add", cx);
     settle_library(cx);
@@ -615,9 +615,9 @@ fn a_queue_asks_every_plugins_questions_in_one_sheet(cx: &mut gpui::TestAppConte
     );
     assert!(content_of(&library, "review").is_some_and(|content| content.contains("Mine")));
     // Replace on review-kit's review and on notes-kit's notes.
-    click(("install-questions-clash-option", 1usize), cx);
+    click(("install-questions-clash-option", 2usize), cx);
     settle_library(cx);
-    click(("install-questions-clash-option", 3usize), cx);
+    click(("install-questions-clash-option", 5usize), cx);
     settle_library(cx);
     click("install-questions-add", cx);
     settle_library(cx);
@@ -707,7 +707,7 @@ fn cancel_in_the_batch_sheet_installs_nothing(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = queue_of_two_clashing(&library, cx);
     assert!(asking(&view, cx), "the questions ask");
-    click(("install-questions-clash-option", 1usize), cx);
+    click(("install-questions-clash-option", 2usize), cx);
     settle_library(cx);
     click("install-questions-cancel", cx);
     settle_library(cx);

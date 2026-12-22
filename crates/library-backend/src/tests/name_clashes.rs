@@ -7,7 +7,7 @@ use super::upstream::{
 use super::*;
 use domain::revision::RevisionOrigin;
 use domain::trust::ApprovalKind;
-use domain::upstream::{UpstreamPath, UpstreamSnapshot, UpstreamSourceKind};
+use domain::upstream::{UpstreamSnapshot, UpstreamSourceKind};
 use engine::install_preview::{InstallPreview, ReviewedInstall, WaitingApprovals};
 use engine::one_click::{
     InstallChoices, NameAnswer, OneClickRefusal, install_questions, one_click_members,
@@ -489,37 +489,197 @@ fn an_identical_clashing_member_links() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[test]
-fn an_unanswered_taken_name_is_never_installed_under_another_name() -> Result<(), Box<dyn Error>> {
-    let fixture = fixture()?;
-    let kind = plugin_kind("plugins/release-tools", None)?;
-    let snapshot = snapshot(
-        'a',
-        &[
-            ("skills/own/SKILL.md", THEIR_OWN, false),
-            ("skills/notes/SKILL.md", super::upstream::NOTES, false),
-        ],
+fn slugs(fixture: &Fixture) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut slugs = load_test_snapshot(fixture.library.path())?
+        .resources
+        .into_iter()
+        .map(|resource| resource.slug.to_string())
+        .collect::<Vec<_>>();
+    slugs.sort();
+    Ok(slugs)
+}
+
+fn git_kind(url: &str) -> Result<UpstreamSourceKind, Box<dyn Error>> {
+    Ok(UpstreamSourceKind::Git {
+        url: domain::upstream::SourceUrl::parse(url)?,
+        path: None,
+        reference: None,
+    })
+}
+
+const REVIEW: &str = "---\nname: review\ndescription: Reviews.\n---\n\n# Review\n";
+
+fn with_own_review(fixture: &Fixture) -> Result<ResourceId, Box<dyn Error>> {
+    let own = ResourceAuthoring::default().create_resource(
+        fixture.library.path(),
+        skill_input("review", "# My review\n"),
     )?;
-    let reviewed = one_click(&fixture, &kind, &snapshot)?;
-    let own = reviewed
-        .member(UpstreamPath::parse("skills/own").ok().as_ref())
-        .ok_or("the taken member is reviewed")?;
-    assert_eq!(own.choice, MemberChoice::Skip);
-    install_plugin(&fixture, &kind, &snapshot, reviewed)?;
-    assert_eq!(names(&fixture)?, ["Own skill", "release-notes"]);
-    let only = snapshot_of_own()?;
+    Ok(ResourceId::try_new(own.id.to_string())?)
+}
+
+/// `acme/review` brings a `review` beside the person's: theirs keeps the name, and the newcomer
+/// takes its source's too.
+#[test]
+fn a_repositorys_skill_of_a_taken_name_takes_a_longer_one() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let own = with_own_review(&fixture)?;
+    let kind = git_kind("https://github.com/acme/review")?;
+    let snapshot = snapshot('a', &[("SKILL.md", REVIEW, false)])?;
+    let questions = install_questions(&plugin_preview(&fixture, &kind, &snapshot)?);
     assert_eq!(
-        one_click_members(
-            &plugin_preview(&fixture, &kind, &only)?,
-            &InstallChoices::default()
-        ),
-        Err(OneClickRefusal::NothingToAdd)
+        questions.clashes[0]
+            .both_as
+            .as_ref()
+            .map(domain::identifiers::ResourceSlug::as_str),
+        Some("acme-review"),
+        "what Keep both says it is added as"
+    );
+
+    install_one_click(&fixture, &kind, &snapshot)?;
+
+    assert_eq!(slugs(&fixture)?, ["acme-review", "own-skill", "review"]);
+    assert_eq!(resource(&fixture, &own)?.slug, "review");
+    Ok(())
+}
+
+/// With the longer name taken too, there is no number to fall back on: only the person can name
+/// it, and until they do nothing of it is installed.
+/// A Kitling pick says only which pick it is: its files' repository names the newcomer.
+#[test]
+fn a_kitling_picks_skill_of_a_taken_name_is_named_for_its_repository() -> Result<(), Box<dyn Error>>
+{
+    let fixture = fixture()?;
+    with_own_review(&fixture)?;
+    let kind = UpstreamSourceKind::KitlingCatalog {
+        entry: domain::upstream::UpstreamName::parse("review")?,
+    };
+    let snapshot = snapshot('a', &[("SKILL.md", REVIEW, false)])?.from_repository(
+        domain::upstream::SourceUrl::parse("https://github.com/acme/skills")?,
+    );
+    install_one_click_with(&fixture, &kind, &snapshot, &InstallChoices::default())?;
+    assert_eq!(
+        slugs(&fixture)?
+            .into_iter()
+            .filter(|slug| slug.ends_with("review"))
+            .collect::<Vec<_>>(),
+        ["review", "skills-review"]
     );
     Ok(())
 }
 
-fn snapshot_of_own() -> Result<UpstreamSnapshot, Box<dyn Error>> {
-    snapshot('b', &[("skills/own/SKILL.md", THEIR_OWN, false)])
+#[test]
+fn a_skill_whose_longer_name_is_taken_too_is_asked_about() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    with_own_review(&fixture)?;
+    ResourceAuthoring::default().create_resource(
+        fixture.library.path(),
+        skill_input("acme-review", "# Another\n"),
+    )?;
+    let before = slugs(&fixture)?;
+    let kind = git_kind("https://github.com/acme/review")?;
+    let snapshot = snapshot('a', &[("SKILL.md", REVIEW, false)])?;
+    let preview = plugin_preview(&fixture, &kind, &snapshot)?;
+    assert_eq!(install_questions(&preview).clashes[0].both_as, None);
+    assert_eq!(
+        one_click_members(&preview, &InstallChoices::default()),
+        Err(OneClickRefusal::NothingToAdd)
+    );
+    let named = |slug: &str| -> Result<InstallChoices, Box<dyn Error>> {
+        Ok(InstallChoices {
+            names: std::collections::BTreeMap::from([(
+                None,
+                NameAnswer::KeepBoth(domain::identifiers::ResourceSlug::try_new(slug)?),
+            )]),
+            ..InstallChoices::default()
+        })
+    };
+    let Err(refused) = install_one_click_with(&fixture, &kind, &snapshot, &named("review")?) else {
+        return Err("a name still taken is refused".into());
+    };
+    let refused = format!("{refused:?}");
+    assert!(
+        refused.contains("NameTaken(ResourceNameTaken") && refused.contains("slug: \"review\""),
+        "{refused}"
+    );
+    assert_eq!(slugs(&fixture)?, before);
+
+    install_one_click_with(&fixture, &kind, &snapshot, &named("team-review")?)?;
+    assert!(slugs(&fixture)?.contains(&"team-review".to_owned()));
+    Ok(())
+}
+
+/// The person's `review` and plugin release-tools' `review`, in every harness that takes skills:
+/// each by its own name, in its folder and in what it says it is called.
+#[test]
+fn an_own_skill_and_a_plugins_of_one_name_are_both_delivered_everywhere()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let own = with_own_review(&fixture)?;
+    let kind = plugin_kind("plugins/release-tools", None)?;
+    let snapshot = snapshot('a', &[("skills/review/SKILL.md", REVIEW, false)])?;
+    let theirs = install_one_click(&fixture, &kind, &snapshot)?;
+    let [theirs] = theirs.as_slice() else {
+        return Err(format!("one member expected: {theirs:?}").into());
+    };
+    let store = LibraryStore::open(fixture.library.path())?;
+    let environment = installed_home_environment(fixture.home.path());
+    let mut library = load_test_snapshot(fixture.library.path())?;
+    apply_harness_inventory(&mut library, &environment);
+    let mut harnesses = std::collections::BTreeSet::new();
+    for target in library
+        .targets
+        .iter()
+        .filter(|target| target.scope == Scope::User && target.supports_kind(ResourceKind::Skill))
+    {
+        for (id, name) in [(&own, "review"), (theirs, "release-tools-review")] {
+            let delivered = store
+                .delivery_resource_with_files(&crate::RULES, id.as_str())?
+                .ok_or("delivered")?;
+            let rendered =
+                harnesses::catalog::render(&delivered.resource, &delivered.bundle, target)?;
+            assert!(
+                rendered
+                    .artifact_relative_path
+                    .ends_with(&format!("/{name}")),
+                "{:?}: {}",
+                target.harness,
+                rendered.artifact_relative_path
+            );
+            let text = String::from_utf8_lossy(&rendered.files[0].content).into_owned();
+            assert!(text.contains(&format!("name: {name}\n")), "{text}");
+        }
+        harnesses.insert(target.harness);
+    }
+    assert!(harnesses.len() >= 5, "{harnesses:?}");
+    Ok(())
+}
+
+/// Two skills of one name in one source: a repository's second takes the longer name, and a
+/// plugin's is asked about, since both would be delivered as `release-tools-review`.
+#[test]
+fn a_second_skill_of_one_name_in_one_source_never_takes_the_firsts() -> Result<(), Box<dyn Error>> {
+    const ANOTHER: &str = "---\nname: review\ndescription: Another.\n---\n\n# Another\n";
+    let second = |kind: &UpstreamSourceKind| -> Result<Option<String>, Box<dyn Error>> {
+        let fixture = fixture()?;
+        let snapshot = snapshot(
+            'a',
+            &[
+                ("skills/first/SKILL.md", REVIEW, false),
+                ("skills/second/SKILL.md", ANOTHER, false),
+            ],
+        )?;
+        let questions = install_questions(&plugin_preview(&fixture, kind, &snapshot)?);
+        let [clash] = questions.clashes.as_slice() else {
+            return Err(format!("one clash expected: {:?}", questions.clashes).into());
+        };
+        Ok(clash.both_as.as_ref().map(ToString::to_string))
+    };
+    assert_eq!(
+        second(&git_kind("https://github.com/acme/skills")?)?.as_deref(),
+        Some("skills-review")
+    );
+    assert_eq!(second(&plugin_kind("plugins/release-tools", None)?)?, None);
+    Ok(())
 }
 
 const REVIEWER: &str = "---\nname: reviewer\ndescription: Reviews changes.\n---\nReview.\n";

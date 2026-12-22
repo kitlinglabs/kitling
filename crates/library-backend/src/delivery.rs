@@ -94,6 +94,8 @@ pub(crate) fn adopted_input(
     })
 }
 
+/// The harness whose Command `candidate` may be, delivered as a Skill: every location is where that harness takes Commands as Skills, or in the plugin folder an
+/// earlier Kitling delivered them into. Its bytes decide ([`storage::authoring`]).
 pub(crate) fn delivered_command_harness(
     environment: &harnesses::inventory::HarnessEnvironment,
     candidate: &DiscoveryCandidate,
@@ -101,35 +103,22 @@ pub(crate) fn delivered_command_harness(
     if candidate.item.kind != ResourceKind::Skill {
         return None;
     }
-    let locations = &candidate.item.locations;
-    if locations.is_empty()
-        || !locations
-            .iter()
-            .all(|location| location.scope == domain::resource::Scope::User)
-    {
-        return None;
-    }
-    harnesses::spec::registry::HarnessRegistry::current()
-        .specs()
-        .find_map(|spec| {
-            let harness = domain::harness::HarnessId::parse(&spec.id).ok()?;
-            (spec.supports_kind(ResourceKind::Command)
-                && locations.iter().all(|location| {
-                    let logical = std::path::Path::new(&location.logical_path);
-                    let real = std::path::Path::new(&location.real_path);
-                    spec.is_in_plugin(environment, logical)
-                        || spec.is_in_plugin(environment, real)
-                        || harnesses::kitling_plugin::is_in_kitling_folder(
+    let mut harnesses = candidate.item.locations.iter().map(|location| {
+        (location.scope == domain::resource::Scope::User)
+            .then(|| {
+                [&location.logical_path, &location.real_path]
+                    .into_iter()
+                    .find_map(|path| {
+                        harnesses::catalog::commands_as_skills_harness(
                             environment,
-                            harness,
-                            logical,
+                            std::path::Path::new(path),
                         )
-                        || harnesses::kitling_plugin::is_in_kitling_folder(
-                            environment,
-                            harness,
-                            real,
-                        )
-                }))
-            .then_some(harness)
-        })
+                    })
+            })
+            .flatten()
+    });
+    let first = harnesses.next()??;
+    harnesses
+        .all(|harness| harness == Some(first))
+        .then_some(first)
 }

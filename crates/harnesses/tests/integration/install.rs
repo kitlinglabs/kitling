@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 
 use domain::{
     harness::HarnessId,
-    installation::InstallationStatus,
-    resource::{NativeSourceRef, RepresentationFormat, ResourceKind, Scope, SourceStatus},
+    installation::{InstallationReceipt, InstallationStatus},
+    resource::{
+        NativeSourceRef, RepresentationFormat, Resource, ResourceKind, Scope, SourceStatus,
+    },
 };
 use engine::{
     canonical_bundle::{CanonicalBundle, CanonicalBundleFile},
@@ -1066,65 +1068,130 @@ fn two_way_or_third_folder_links_share_no_folder() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-fn claude_plugin_target(
+/// Claude Code's user Target as an earlier Kitling saw it, delivering into its plugin folder
+/// `skills/<name>`, with the manifest it wrote there.
+fn former_plugin_target(
     home: &Path,
+    name: &str,
 ) -> Result<domain::installation::HarnessTarget, Box<dyn std::error::Error>> {
     let mut plugin = target(home, HarnessId::ClaudeCode)?;
-    plugin.install_roots.skill = Some(
-        Path::new(&plugin.root_path)
-            .join("skills/kitling")
-            .to_string_lossy()
-            .into_owned(),
-    );
+    let folder = Path::new(&plugin.root_path).join("skills").join(name);
+    fs::create_dir_all(folder.join(".claude-plugin"))?;
+    fs::write(
+        folder.join(".claude-plugin/plugin.json"),
+        format!(
+            "{{\n  \"name\": \"{name}\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Your Kitling library. Kitling writes this folder; edit its skills in Kitling.\"\n}}\n"
+        ),
+    )?;
+    plugin.install_roots.skill = Some(folder.to_string_lossy().into_owned());
     Ok(plugin)
 }
 
+/// `slug` as an earlier Kitling delivered it into its plugin folder.
+fn former_copy(
+    home: &Path,
+    slug: &str,
+) -> Result<(Resource, InstallationReceipt), Box<dyn std::error::Error>> {
+    let former = former_plugin_target(home, "kitling")?;
+    let resource = resource(ResourceKind::Skill, slug, "# Review\n");
+    let bundle = files(&resource, false);
+    let plan = plan_install(&resource, &bundle, &former, None)?;
+    let receipt = apply_install(&resource, &bundle, &former, &plan, None, "before")?;
+    assert!(Path::new(&receipt.artifact_root).ends_with(format!("skills/kitling/skills/{slug}")));
+    Ok((resource, receipt))
+}
+
 #[test]
-fn moving_into_the_plugin_removes_the_copy_kitling_wrote_before()
+fn leaving_the_plugin_folder_removes_the_copy_and_retires_the_folder()
 -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
-    let legacy = target(temporary.path(), HarnessId::ClaudeCode)?;
-    let plugin = claude_plugin_target(temporary.path())?;
-    let resource = resource(ResourceKind::Skill, "pr-review", "# Review\n");
+    let (resource, old) = former_copy(temporary.path(), "pr-review")?;
     let bundle = files(&resource, false);
-    let old_plan = plan_install(&resource, &bundle, &legacy, None)?;
-    let old = apply_install(&resource, &bundle, &legacy, &old_plan, None, "before")?;
-    assert!(Path::new(&old.artifact_root).is_dir());
+    let claude = target(temporary.path(), HarnessId::ClaudeCode)?;
 
-    let plan = plan_install(&resource, &bundle, &plugin, Some(&old))?;
-    let moved = apply_install(&resource, &bundle, &plugin, &plan, Some(&old), "after")?;
+    let plan = plan_install(&resource, &bundle, &claude, Some(&old))?;
+    let moved = apply_install(&resource, &bundle, &claude, &plan, Some(&old), "after")?;
 
+    let skills = temporary.path().join(".claude/skills");
+    assert_eq!(moved.id, old.id, "the same delivery, elsewhere");
+    assert_eq!(Path::new(&moved.artifact_root), skills.join("pr-review"));
+    assert!(skills.join("pr-review/SKILL.md").is_file());
     assert!(
-        moved
-            .artifact_root
-            .ends_with("skills/kitling/skills/pr-review")
-    );
-    assert!(Path::new(&moved.artifact_root).join("SKILL.md").is_file());
-    assert!(
-        !Path::new(&old.artifact_root).exists(),
-        "the copy at the old path is removed so Claude Code loads the skill once"
+        !skills.join("kitling").exists(),
+        "nothing but Kitling's manifest was left, so the folder went"
     );
     Ok(())
 }
 
 #[test]
-fn moving_into_the_plugin_keeps_an_old_copy_the_user_changed()
+fn an_edited_copy_in_the_plugin_folder_is_never_left_behind_by_a_move()
 -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
-    let legacy = target(temporary.path(), HarnessId::ClaudeCode)?;
-    let plugin = claude_plugin_target(temporary.path())?;
-    let resource = resource(ResourceKind::Skill, "pr-review", "# Review\n");
+    let (resource, old) = former_copy(temporary.path(), "pr-review")?;
     let bundle = files(&resource, false);
-    let old_plan = plan_install(&resource, &bundle, &legacy, None)?;
-    let old = apply_install(&resource, &bundle, &legacy, &old_plan, None, "before")?;
-    let edited = Path::new(&old.artifact_root).join("SKILL.md");
-    fs::write(&edited, "# Review, my way\n")?;
+    let claude = target(temporary.path(), HarnessId::ClaudeCode)?;
+    let copy = Path::new(&old.artifact_root).join("SKILL.md");
+    let planned_before = plan_install(&resource, &bundle, &claude, Some(&old))?;
+    fs::write(&copy, "# Review, my way\n")?;
 
-    let plan = plan_install(&resource, &bundle, &plugin, Some(&old))?;
-    let moved = apply_install(&resource, &bundle, &plugin, &plan, Some(&old), "after")?;
+    assert!(matches!(
+        plan_install(&resource, &bundle, &claude, Some(&old)),
+        Err(HarnessError::FormerCopyEdited(path)) if path == Path::new(&old.artifact_root)
+    ));
+    assert!(!temporary.path().join(".claude/skills/pr-review").exists());
 
-    assert!(Path::new(&moved.artifact_root).join("SKILL.md").is_file());
-    assert_eq!(fs::read_to_string(&edited)?, "# Review, my way\n");
+    // Edited after the move was planned: the new copy stands, and the edit stays too.
+    apply_install(
+        &resource,
+        &bundle,
+        &claude,
+        &planned_before,
+        Some(&old),
+        "after",
+    )?;
+    assert_eq!(fs::read_to_string(&copy)?, "# Review, my way\n");
+    Ok(())
+}
+
+/// Kitling's own `kitling` skill goes where its former plugin folder is: it waits for the other
+/// items to leave, then takes the folder's place in one swap.
+#[test]
+fn a_skill_named_like_the_plugin_folder_takes_its_place_once_it_is_empty()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temporary = TempDir::new()?;
+    let (review, old_review) = former_copy(temporary.path(), "pr-review")?;
+    let (kitling, old_kitling) = former_copy(temporary.path(), "kitling")?;
+    let claude = target(temporary.path(), HarnessId::ClaudeCode)?;
+    let skills = temporary.path().join(".claude/skills");
+
+    assert!(matches!(
+        plan_install(&kitling, &files(&kitling, false), &claude, Some(&old_kitling)),
+        Err(HarnessError::FormerFolderInTheWay(folder)) if folder == skills.join("kitling")
+    ));
+
+    let bundle = files(&review, false);
+    let plan = plan_install(&review, &bundle, &claude, Some(&old_review))?;
+    apply_install(&review, &bundle, &claude, &plan, Some(&old_review), "after")?;
+    assert!(
+        Path::new(&old_kitling.artifact_root)
+            .join("SKILL.md")
+            .is_file()
+    );
+
+    let bundle = files(&kitling, false);
+    let plan = plan_install(&kitling, &bundle, &claude, Some(&old_kitling))?;
+    apply_install(
+        &kitling,
+        &bundle,
+        &claude,
+        &plan,
+        Some(&old_kitling),
+        "after",
+    )?;
+    let left = fs::read_dir(skills.join("kitling"))?
+        .map(|entry| Ok(entry?.file_name().into_string().unwrap_or_default()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(left, ["SKILL.md"], "a plain skill folder now");
     Ok(())
 }
 
@@ -1199,7 +1266,7 @@ fn trial_delivery_lands_in_the_trial_home() -> Result<(), Box<dyn std::error::Er
             ".claude/skills/kitling/skills/haiku",
             Some(".claude/skills/kitling"),
         ),
-        (HarnessId::Codex, ".agents/skills/kitling-haiku", None),
+        (HarnessId::Codex, ".agents/skills/haiku", None),
     ] {
         let temporary = TempDir::new()?;
         let resource = resource(ResourceKind::Skill, "haiku", "# Haiku\n");

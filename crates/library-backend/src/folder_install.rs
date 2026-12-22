@@ -205,7 +205,10 @@ impl SqliteLibraryBackend {
         address: String,
         commit: Option<String>,
         bundle: &FolderBundle,
-        source: Option<&domain::upstream::UpstreamSourceKind>,
+        source: Option<(
+            &domain::upstream::UpstreamSourceKind,
+            Option<&domain::upstream::SourceUrl>,
+        )>,
         project: Option<&Project>,
     ) -> Result<InstallPreview, SqliteLibraryBackendError> {
         let library_names = snapshot
@@ -256,7 +259,8 @@ impl SqliteLibraryBackend {
                     && resource.entrypoint_path == bundle.entrypoint_path
                     && (resource.kind == domain::resource::ResourceKind::Skill
                         || resource.format == bundle.format)
-                    && !self.follows_a_source(resource_id.as_str(), source)? =>
+                    && !self
+                        .follows_a_source(resource_id.as_str(), source.map(|(kind, _)| kind))? =>
             {
                 Some(resource_id.clone())
             }
@@ -294,10 +298,25 @@ impl SqliteLibraryBackend {
             linkable,
             replaceable,
             same_files,
-            keep_both_slug: if name_taken {
-                storage::authoring::folder_import::import_slug(snapshot, &bundle.name, bundle.kind)
-            } else {
-                None
+            // A folder of the person's own takes the next free number; an item from elsewhere its
+            // source's name, never a number.
+            keep_both_slug: match source {
+                _ if !name_taken => None,
+                Some((source, repository)) => {
+                    engine::plugin_name::longer_slug(source, repository, &slug)
+                        .filter(|longer| {
+                            !snapshot.resources.iter().any(|resource| {
+                                resource.kind == bundle.kind
+                                    && engine::plugin_name::answers_to(resource, longer.as_str())
+                            })
+                        })
+                        .map(|longer| longer.to_string())
+                }
+                None => storage::authoring::folder_import::import_slug(
+                    snapshot,
+                    &bundle.name,
+                    bundle.kind,
+                ),
             },
             bundle_digest: bundle.digest.clone(),
             files: bundle

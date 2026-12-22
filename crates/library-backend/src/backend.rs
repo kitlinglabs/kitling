@@ -357,6 +357,7 @@ impl SqliteLibraryBackend {
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies,
         };
         // Like the copy review above, only the app's detail view inspects the copies on disk and
@@ -369,8 +370,13 @@ impl SqliteLibraryBackend {
             detail.instruction_overrides =
                 super::taken_instruction::instruction_overrides(&detail, &active_harnesses);
             detail.taken_copies = self.taken_copies(&detail, &active_harnesses);
-            detail.taken_copies.extend(self.old_folder_lines(&detail));
+            self.taken_names.reviewed(&detail);
             detail.linked_target_ids = self.linked_target_ids(&detail, &active_harnesses);
+            detail.also_loaded = engine::target_application::also_loaded(
+                &detail,
+                &active_harnesses,
+                harnesses::inventory::skill_folder_readers,
+            );
             scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
         }
         Ok(OperationResult::Completed(detail))
@@ -766,7 +772,11 @@ impl LibraryResourcePort for SqliteLibraryBackend {
             }
             _ => {}
         }
-        self.execute_mutation(library, mutation, operation)
+        let result = self.execute_mutation(library, mutation, operation)?;
+        if matches!(mutation, LibraryMutation::AdoptNativeResources { .. }) {
+            self.settle_setup_choices(library, operation);
+        }
+        Ok(result)
     }
 }
 
@@ -776,7 +786,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
-        self.move_copies_into_plugins(library, operation);
+        self.retire_former_copies(library, operation);
         self.remove_copies_another_plugin_gives(library, operation);
         self.remove_stale_placeholders();
         self.compact_read_model(library, operation, RecoveryRepair::ProvenLinkedInstalls)
@@ -829,12 +839,33 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         Ok(OperationResult::Completed(()))
     }
 
-    fn move_old_folders(
+    fn read_setup_undo(
         &mut self,
-        _library: &LibraryId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<engine::read_models::OldFolders>, Self::Error> {
-        Self::move_old_folders(self, operation)
+    ) -> Result<OperationResult<bool>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.has_setup_to_undo().map(OperationResult::Completed)
+    }
+
+    fn undo_setup(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::setup::SetupUndone>, Self::Error> {
+        Self::undo_setup(self, operation)
+    }
+
+    fn record_setup_choices(
+        &mut self,
+        choices: &[engine::setup::SetupChoice],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.record_choices(choices, operation)?;
+        Ok(OperationResult::Completed(()))
     }
 
     fn read_project_trust(
@@ -942,14 +973,12 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         if request.full_scan {
             self.restore_missing_library_files(&snapshot.resources);
         }
-        let put_back = self.put_back_folders();
         let result = source_reconciliation::refresh_snapshot_resources(
             &snapshot,
             &self.harness_environment,
             &mut self.source_inventory,
             request,
             &active_harnesses,
-            &put_back,
         )?;
         // Plugin records are read here, at native observation, and nowhere on the delivery
         // path: reconciliation consults the cache this refreshes. Only trusted Projects'
@@ -988,7 +1017,13 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         // the new head before the reviewed copies and the bytes read at each tracked source are
         // persisted, so the copy it refreshed never reads as changed. A delivered copy still
         // settling keeps its receipt as it was, so the next observation finds the edit again.
-        let edits = self.adopt_edited_copies(library, operation);
+        // The items an answer is about may all be here already, so nothing is adopted.
+        let answered = !self.preview && self.settle_setup_choices(library, operation);
+        let edits = if self.preview {
+            super::edited_copies::EditPass::default()
+        } else {
+            self.adopt_edited_copies(library, operation)
+        };
         let statuses_persisted = self.persist_source_statuses(
             &result.missing_sources,
             &recovered_sources,
@@ -1010,6 +1045,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         };
         let indexed_model = if statuses_persisted
             || echoes_removed
+            || answered
             || edits.adopted
             || edits.synced
             || !result.missing_sources.is_empty()
@@ -1416,7 +1452,7 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
             &request.expected_target_root,
             &request.precondition,
         )
-        .map_err(SqliteLibraryBackendError::Target)?;
+        .map_err(|error| self.planning_error(request, error))?;
         if can_own_linked_delivery(plan.target.harness, domain::resource::ResourceKind::Skill)
             && plan.plan.shared_source.is_none()
             && plan.plan.linked_alias.is_none()
@@ -1431,11 +1467,10 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
                     receipt.resource_id == resource.id && receipt.target_id == owner_target.id
                 })
                 && let Some(alias_target) = snapshot.targets.iter().find(|target| {
-                    harnesses::spec::linked_delivery_eligible_at(
+                    harnesses::spec::linked_delivery_eligible(
                         owner_target.harness,
                         target.harness,
                         domain::resource::ResourceKind::Skill,
-                        target.scope,
                     ) && target.scope == owner_target.scope
                         && target.project_id == owner_target.project_id
                         && target.available
@@ -1495,10 +1530,18 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
                 && instruction_path_free
             {
                 let snapshot = self.plan_snapshot(&resource.id, request.targets.as_deref())?;
+                // A user Skill links only as a new folder: whatever is there already, the
+                // person's or Kitling's own regular copy, stays a real one.
+                let is_new = |target: &domain::installation::HarnessTarget| {
+                    resource.kind != domain::resource::ResourceKind::Skill
+                        || target.scope != domain::resource::Scope::User
+                        || harnesses::catalog::delivery_path(&resource, target)
+                            .is_some_and(|path| std::fs::symlink_metadata(path).is_err())
+                };
                 let alias_target = snapshot
                     .targets
                     .iter()
-                    .find(|target| target.id == plan.target.id);
+                    .find(|target| target.id == plan.target.id && is_new(target));
                 // A folder Kitling adopted as this Resource's own native source already holds it
                 // at the alias path: the plan leaves that real folder as it is, and a link over
                 // it would only be refused as a changed target.
@@ -1542,11 +1585,13 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
         plan.sync_blocked_by_guard =
             self.sync_guard
                 .is_blocked(&resource.id, &plan.target.id, self.edit_flow.now());
-        if plan.replaces_unverified_files() || plan.instruction_file_taken(resource.kind).is_some()
-        {
-            plan.held_by_other_resource =
-                self.has_other_holder(&resource.id, &plan.target.id, &plan.plan.changes);
-        }
+        plan.hold = self.delivery_hold(&resource, &plan, request.targets.as_deref())?;
+        self.taken_names.planned(
+            &resource.id,
+            (&plan.target.id, plan.target.harness, plan.target.scope),
+            // An Instruction has a file, not a name.
+            plan.hold.is_some() && resource.kind != domain::resource::ResourceKind::Instruction,
+        );
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
@@ -1607,12 +1652,8 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
             )
             .into());
         }
-        if !harnesses::spec::linked_delivery_eligible_at(
-            owner.harness,
-            alias.harness,
-            resource.kind,
-            alias.scope,
-        ) || !owner.available
+        if !harnesses::spec::linked_delivery_eligible(owner.harness, alias.harness, resource.kind)
+            || !owner.available
             || !alias.available
             || owner.scope != alias.scope
             || owner.project_id != alias.project_id
@@ -1979,6 +2020,7 @@ fn project_trust_resource_detail<'d>(
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
+            also_loaded: Vec::new(),
             recent_saved_copies: Vec::new(),
         });
     }

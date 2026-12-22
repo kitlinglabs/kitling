@@ -308,9 +308,13 @@ library_commands! {
         ReadPluginDuplicateCleanup {} => InteractiveRead, PluginDuplicateCleanup;
         /// Records that the person saw that cleanup, so its notice never shows again.
         DismissPluginDuplicateCleanup {} => SerializedWrite, PluginDuplicateCleanupDismissed;
-        /// Finishing Setup (and Try again): moves the folders from before Kitling whose
-        /// delivered name differs to the Trash.
-        MoveOldFolders {} => SerializedWrite, OldFolders;
+        /// Whether undoing Setup would change anything.
+        ReadSetupUndo {} => InteractiveRead, SetupUndo;
+        /// Gives the harness folders back as they were before Kitling, but for copies edited
+        /// since.
+        UndoSetup {} => SerializedWrite, SetupUndone;
+        /// Records the answers given in Setup, before the harnesses are saved.
+        RecordSetupChoices { choices: Vec<crate::setup::SetupChoice> } => SerializedWrite, SetupChoicesRecorded;
         ReadUpstream { query: crate::upstream::UpstreamQuery } => InteractiveRead, Upstream;
         RecordUpdateCheck {
             source_id: domain::identifiers::UpstreamSourceId,
@@ -413,7 +417,9 @@ library_commands! {
         NumberedCopiesResolved { removed: usize };
         PluginDuplicateCleanup { cleanup: Option<crate::read_models::PluginDuplicateCleanup> };
         PluginDuplicateCleanupDismissed {};
-        OldFolders { folders: crate::read_models::OldFolders };
+        SetupUndo { available: bool };
+        SetupUndone { undone: crate::setup::SetupUndone };
+        SetupChoicesRecorded {};
         PublicationRecorded {};
         EvalSkills { skills: Vec<crate::eval_records::EvalSkill> };
         EvalRevision { revision: Box<crate::eval_records::EvalRevision> };
@@ -834,9 +840,17 @@ fn execute_application<B: LibraryBackend>(
                 ExecutionResult::PluginDuplicateCleanupDismissed {}
             })
         }
-        LibraryCommand::MoveOldFolders { .. } => {
-            completed(backend.move_old_folders(library, operation), |folders| {
-                ExecutionResult::OldFolders { folders }
+        LibraryCommand::ReadSetupUndo { .. } => {
+            completed(backend.read_setup_undo(operation), |available| {
+                ExecutionResult::SetupUndo { available }
+            })
+        }
+        LibraryCommand::UndoSetup { .. } => completed(backend.undo_setup(operation), |undone| {
+            ExecutionResult::SetupUndone { undone }
+        }),
+        LibraryCommand::RecordSetupChoices { choices, .. } => {
+            completed(backend.record_setup_choices(&choices, operation), |()| {
+                ExecutionResult::SetupChoicesRecorded {}
             })
         }
         LibraryCommand::ReadUpstream { query, .. } => {
@@ -1069,9 +1083,8 @@ fn check_actor<E>(
         LibraryCommand::DismissPluginDuplicateCleanup { .. } => {
             "only the app may dismiss the plugin duplicate cleanup"
         }
-        LibraryCommand::MoveOldFolders { .. } => {
-            "only the app may move folders from before Kitling"
-        }
+        LibraryCommand::UndoSetup { .. } => "only the app may undo Setup",
+        LibraryCommand::RecordSetupChoices { .. } => "only the app may answer for Setup",
         LibraryCommand::RecordUpdateCheck { write, .. } if write.is_users_decision() => {
             "only the app may change source update preferences"
         }
@@ -1183,6 +1196,7 @@ mod tests {
         OperationKind::ReadWaitingApprovals,
         OperationKind::ReadNumberedCopies,
         OperationKind::ReadPluginDuplicateCleanup,
+        OperationKind::ReadSetupUndo,
         OperationKind::ReadUpstream,
         OperationKind::ReadEvalRuns,
         OperationKind::ReadEvalLatestResults,

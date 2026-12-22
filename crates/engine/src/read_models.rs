@@ -147,9 +147,6 @@ pub struct LibraryStatusReadModel {
     pub library_id: LibraryId,
     pub generation: Generation,
     pub resource_count: usize,
-    /// The person's own Skills, Agents and Commands: what Kitling's prefix renames. A
-    /// marketplace plugin's members keep their plugin's name.
-    pub own_item_count: usize,
     pub attention_count: usize,
     pub attention_names: Vec<String>,
     pub attention_resource_count: usize,
@@ -289,6 +286,9 @@ pub struct ResourceListEntry {
     /// the person's own folder or file (a native source). Its name is what the harness knows the
     /// Resource by.
     pub loaded_paths: Vec<(HarnessId, String)>,
+    /// Active harnesses that wait for it because something else has its name there, as the last
+    /// delivery pass found them.
+    pub name_taken_in: Vec<HarnessId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -366,17 +366,6 @@ impl ResourcePage {
     }
 }
 
-/// What moving the folders from before Kitling to the Trash did: where the moved folders are in
-/// the Trash now (Show reveals them), how many could not move, and how many broken links could
-/// not be removed.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct OldFolders {
-    /// The moved folders still in the Trash, as absolute paths.
-    pub trashed: Vec<String>,
-    pub failed: usize,
-    pub failed_links: usize,
-}
-
 /// What the cleanup of Kitling's copies beside a harness's own plugin did, until the person
 /// dismisses its notice.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -450,6 +439,9 @@ pub struct ResourceDetail {
     /// sync, so that harness gets Kitling's version without a copy of its own. Decided only by
     /// the app's detail read, which inspects the files on disk; empty otherwise.
     pub linked_target_ids: Vec<String>,
+    /// Targets the person took the Resource away from whose harness loads it all the same, since
+    /// it reads another harness's folder. Decided only by the app's detail read; empty otherwise.
+    pub also_loaded: Vec<AlsoLoaded>,
     /// Harness copies saved into Version history against the Resource's current head before
     /// syncing Kitling's version over them (one entry per harness, newest first); clears
     /// automatically when the head moves.
@@ -470,6 +462,13 @@ pub struct InstructionOverride {
     pub file_name: String,
 }
 
+/// "Cursor also loads this from Claude Code".
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AlsoLoaded {
+    pub target_id: String,
+    pub from: HarnessId,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TakenInstructionFile {
     pub target_id: String,
@@ -487,7 +486,7 @@ pub struct TakenCopy {
 pub enum TakenCopyReason {
     CouldntUpdate(String),
     /// Another Resource of the same name already holds the folder or file this one would be
-    /// delivered to (Claude Code reads Commands and Skills from one plugin folder per name).
+    /// delivered to, or answers to the name there (Claude Code runs Commands and Skills alike).
     /// Kitling never writes one Resource's version over another's copy.
     NameInUse(OtherResource),
     /// Kitling's copy was edited here and can't be read; why, in plain words ("its frontmatter
@@ -518,10 +517,10 @@ pub enum TakenCopyReason {
     LinkOutside {
         points_to: String,
     },
-    /// A folder from before Kitling that Setup could not move to the Trash: it stays as it is,
-    /// and harnesses load it beside Kitling's copy. Try again moves it. `path` is spelled from
-    /// home.
-    CouldntMove {
+    /// The person's own folder or file already has this name there and holds other content:
+    /// Kitling leaves it alone until they rename this item or replace theirs (which saves their
+    /// content into Version history first). `path` is spelled from home.
+    NameTaken {
         path: String,
     },
 }
@@ -755,6 +754,7 @@ impl From<&Resource> for ResourceListEntry {
             edited_in: None,
             plugin: resource.plugin().map(str::to_owned),
             loaded_paths: Vec::new(),
+            name_taken_in: Vec::new(),
         }
     }
 }
@@ -802,7 +802,6 @@ impl LibraryStatusReadModel {
             library_id,
             generation: Generation::default(),
             resource_count: 0,
-            own_item_count: 0,
             attention_count: 0,
             attention_names: Vec::new(),
             attention_resource_count: 0,

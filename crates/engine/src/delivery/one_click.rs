@@ -5,13 +5,16 @@
 //! every member is answered Allow or Don't allow by [`InstallChoices::allow_permissions`], so a
 //! fresh install leaves nothing waiting. A member whose name the Library already uses takes
 //! that Resource over when it holds the same content everywhere; otherwise the person answers
-//! once ([`InstallChoices::names`]): keep theirs (the member is skipped), or replace it, so the
-//! Library's Resource follows the source with the incoming files as its newest version and
-//! keeps its earlier ones. Nothing installs under another name and no clash is left to answer.
+//! once ([`InstallChoices::names`]): keep both, so the incoming one takes a longer name; keep only
+//! theirs (the member is skipped); or replace it, so the Library's Resource follows the source
+//! with the incoming files as its newest version and keeps its earlier ones. No clash is left to
+//! answer.
 
 use std::collections::BTreeMap;
 
-use domain::{resource::ResourceKind, trust::FileApproval, upstream::UpstreamPath};
+use domain::{
+    identifiers::ResourceSlug, resource::ResourceKind, trust::FileApproval, upstream::UpstreamPath,
+};
 
 use crate::install_preview::{
     InstallDecision, InstallPreview, InstallRefusal, NotReplaceable, Permission, PermissionsAsk,
@@ -30,8 +33,10 @@ pub struct InstallChoices {
     pub names: BTreeMap<Option<UpstreamPath>, NameAnswer>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NameAnswer {
+    /// The incoming one installs under this name.
+    KeepBoth(ResourceSlug),
     KeepYours,
     Replace,
 }
@@ -49,10 +54,10 @@ pub enum OneClickRefusal {
 /// One member of a one-click install.
 ///
 /// It is bound to its previewed digest and scope. Every permission question is allowed when
-/// `choices` allow permissions and declined otherwise, so none waits. A taken name answered
-/// Keep yours is skipped. One answered Replace replaces the Resource that has the name, or is
-/// skipped when that Resource cannot become this member: it never installs under another
-/// name. Any other member takes [`MemberChoice::automatic`].
+/// `choices` allow permissions and declined otherwise, so none waits. A taken name answered Keep
+/// both installs under the name given, and one answered Keep yours is skipped. One answered
+/// Replace replaces the Resource that has the name, or is skipped when that Resource cannot become
+/// this member. Any other member takes [`MemberChoice::automatic`].
 #[must_use]
 pub fn one_click_member(
     upstream_path: Option<UpstreamPath>,
@@ -74,6 +79,7 @@ pub fn one_click_member(
         .get(&upstream_path)
         .filter(|_| preview.name_taken);
     let choice = match (answer, preview.replaceable_id()) {
+        (Some(NameAnswer::KeepBoth(slug)), _) => MemberChoice::InstallAs(slug.clone()),
         (Some(NameAnswer::KeepYours), _) | (Some(NameAnswer::Replace), None) => MemberChoice::Skip,
         (Some(NameAnswer::Replace), Some(resource_id)) => {
             MemberChoice::Replace(resource_id.clone())
@@ -141,14 +147,16 @@ pub struct MemberClash {
     pub name: String,
     pub kind: ResourceKind,
     pub options: ClashOptions,
+    /// The name the incoming one takes when both stay; `None` when the person must give one.
+    pub both_as: Option<ResourceSlug>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClashOptions {
     TakesOver,
     KeepOrReplace,
-    /// Only Keep yours, for the reason given: the Library's Resource cannot become this one.
-    KeepYoursOnly(NotReplaceable),
+    /// Not Replace, for the reason given: the Library's Resource cannot become this one.
+    CantReplace(NotReplaceable),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -221,6 +229,10 @@ pub fn install_questions(preview: &UpstreamInstallPreview) -> InstallQuestions {
                 name: incoming.name.clone(),
                 kind: incoming.kind,
                 options: clash_options(incoming),
+                both_as: incoming
+                    .keep_both_slug
+                    .clone()
+                    .and_then(|slug| ResourceSlug::try_new(slug).ok()),
             });
         }
     }
@@ -236,7 +248,7 @@ fn clash_options(incoming: &InstallPreview) -> ClashOptions {
     }
     // A taken name always says whether it can be replaced.
     match incoming.replaceable {
-        Some(Err(reason)) => ClashOptions::KeepYoursOnly(reason),
+        Some(Err(reason)) => ClashOptions::CantReplace(reason),
         Some(Ok(_)) | None => ClashOptions::KeepOrReplace,
     }
 }
@@ -581,7 +593,7 @@ mod tests {
                 ("lint", ClashOptions::TakesOver),
                 (
                     "reviewer",
-                    ClashOptions::KeepYoursOnly(NotReplaceable::EditedIn(HarnessId::Codex))
+                    ClashOptions::CantReplace(NotReplaceable::EditedIn(HarnessId::Codex))
                 )
             ]
         );
@@ -635,5 +647,30 @@ mod tests {
         search.same_files = true;
         search.replaceable = Some(Err(NotReplaceable::EditedIn(HarnessId::Cursor)));
         assert_eq!(MemberChoice::automatic(&search), MemberChoice::Skip);
+    }
+
+    #[test]
+    fn keep_both_installs_under_the_name_given_and_is_what_an_unasked_install_does() {
+        let slug =
+            |value: &str| ResourceSlug::try_new(value).unwrap_or_else(|error| panic!("{error}"));
+        let mut review = taken(preview("review", Vec::new()), false);
+        review.keep_both_slug = Some("acme-review".into());
+        assert_eq!(
+            MemberChoice::automatic(&review),
+            MemberChoice::InstallAs(slug("acme-review"))
+        );
+        let source = source(vec![("review", review)]);
+        assert_eq!(
+            install_questions(&source).clashes[0].both_as,
+            Some(slug("acme-review"))
+        );
+        let named = InstallChoices {
+            names: BTreeMap::from([(path("review"), NameAnswer::KeepBoth(slug("their-review")))]),
+            ..InstallChoices::default()
+        };
+        assert_eq!(
+            one_click_members(&source, &named).map(|members| members[0].choice.clone()),
+            Ok(MemberChoice::InstallAs(slug("their-review")))
+        );
     }
 }

@@ -240,6 +240,8 @@ pub struct InstallPreview {
     /// delivers them to that harness. A one-click install then takes it over without asking,
     /// since nothing of the person's is lost.
     pub same_files: bool,
+    /// For a taken name: the free one this installs under beside the Library's own (Keep both).
+    /// `None` when that is taken too, so the person names it.
     pub keep_both_slug: Option<String>,
     pub bundle_digest: BundleDigest,
     pub files: Vec<PreviewFile>,
@@ -304,7 +306,7 @@ pub enum InstallReviewError {
     SourceChanged,
     #[error("an answer does not match the review: {0}")]
     UnknownAnswer(String),
-    #[error("{0} already exists: link, rename, or skip it")]
+    #[error("{0} already exists: keep both, link, replace, or skip it")]
     NameTaken(String),
     #[error("the choice for {0} does not fit")]
     UnknownChoice(String),

@@ -33,15 +33,14 @@ struct Fixture {
     targets: Vec<HarnessTarget>,
 }
 
-fn fixture(prefix: &str) -> TestResult<Fixture> {
+fn fixture() -> TestResult<Fixture> {
     let home = tempfile::tempdir()?;
     for folder in CONFIG_FOLDERS {
         std::fs::create_dir_all(home.path().join(folder))?;
     }
     let project = home.path().join("app");
     std::fs::create_dir_all(&project)?;
-    let environment =
-        HarnessEnvironment::for_home(home.path()).with_plugin_name(Some(prefix.to_owned()));
+    let environment = HarnessEnvironment::for_home(home.path());
     let projects = [Project {
         id: "project-1".to_owned(),
         name: "app".to_owned(),
@@ -115,85 +114,82 @@ fn written_path(artifact: &TargetArtifact) -> std::path::PathBuf {
 }
 
 #[test]
-fn an_own_skill_is_prefixed_everywhere_but_in_kitlings_own_plugin() -> TestResult {
-    let fixture = fixture("kitling")?;
-    let review = item(ResourceKind::Skill, "review")?;
+fn an_own_item_keeps_its_name_in_every_harness() -> TestResult {
+    let fixture = fixture()?;
     let home = fixture.home.path();
-
-    let claude = rendered(&review, fixture.user(HarnessId::ClaudeCode)?)?;
-    assert_eq!(
-        written_path(&claude),
-        home.join(".claude/skills/kitling/skills/review"),
-        "Claude Code shows /kitling:review"
-    );
-    assert!(entrypoint_text(&claude).contains("\nname: review\n"));
-
-    let codex = rendered(&review, fixture.user(HarnessId::Codex)?)?;
-    assert_eq!(
-        written_path(&codex),
-        home.join(".agents/skills/kitling-review")
-    );
-    assert!(entrypoint_text(&codex).starts_with("---\nname: kitling-review\n"));
-
-    let others = fixture
-        .taking(ResourceKind::Skill, Scope::User)
-        .into_iter()
-        .filter(|target| target.harness != HarnessId::ClaudeCode)
-        .collect::<Vec<_>>();
-    assert!(
-        others.len() >= 5,
-        "every other harness takes skills: {others:?}"
-    );
-    for target in others {
-        let artifact = rendered(&review, target)?;
-        assert_eq!(
-            written_name(&artifact),
-            "kitling-review",
-            "{:?} folder",
-            target.harness
-        );
-        assert!(
-            entrypoint_text(&artifact).contains("name: kitling-review\n"),
-            "{:?} frontmatter: {}",
-            target.harness,
-            entrypoint_text(&artifact)
-        );
+    for (kind, at_least) in [
+        (ResourceKind::Skill, 5),
+        (ResourceKind::Agent, 2),
+        (ResourceKind::Command, 2),
+    ] {
+        let review = item(kind, "review")?;
+        let targets = fixture.taking(kind, Scope::User);
+        assert!(targets.len() >= at_least, "{kind:?}: {targets:?}");
+        for target in targets {
+            let artifact = rendered(&review, target)?;
+            assert_eq!(
+                written_name(&artifact),
+                "review",
+                "{kind:?} {:?}",
+                target.harness
+            );
+            assert_eq!(
+                crate::catalog::delivery_path(&review, target),
+                Some(written_path(&artifact)),
+                "{kind:?} {:?}: the path is known without rendering",
+                target.harness
+            );
+            let text = entrypoint_text(&artifact);
+            assert!(
+                !text.contains("name:")
+                    || text.contains("name: review\n")
+                    || text.contains("name = \"review\""),
+                "{kind:?} {:?} frontmatter: {text}",
+                target.harness
+            );
+        }
     }
+    let claude = fixture.user(HarnessId::ClaudeCode)?;
+    let written = |kind| -> TestResult<std::path::PathBuf> {
+        Ok(written_path(&rendered(&item(kind, "review")?, claude)?))
+    };
+    assert_eq!(
+        written(ResourceKind::Skill)?,
+        home.join(".claude/skills/review")
+    );
+    assert_eq!(
+        written(ResourceKind::Agent)?,
+        home.join(".claude/agents/review.md")
+    );
+    assert_eq!(
+        written(ResourceKind::Command)?,
+        home.join(".claude/skills/review")
+    );
     Ok(())
 }
 
 #[test]
-fn a_plugin_skill_is_named_for_its_plugin_in_every_user_target() -> TestResult {
-    for prefix in ["kitling", "af"] {
-        let fixture = fixture(prefix)?;
-        let wrangler =
-            item(ResourceKind::Skill, "wrangler")?.with_plugin(Some("cloudflare".to_owned()));
-
-        let claude = rendered(&wrangler, fixture.user(HarnessId::ClaudeCode)?)?;
+fn a_plugin_item_is_named_for_its_plugin_in_every_user_target() -> TestResult {
+    let fixture = fixture()?;
+    let own = item(ResourceKind::Skill, "review")?;
+    let moonpay = item(ResourceKind::Skill, "review")?.with_plugin(Some("moonpay".to_owned()));
+    for target in fixture.taking(ResourceKind::Skill, Scope::User) {
+        assert_eq!(written_name(&rendered(&own, target)?), "review");
+        let artifact = rendered(&moonpay, target)?;
         assert_eq!(
-            written_path(&claude),
-            fixture.home.path().join(format!(
-                ".claude/skills/{prefix}/skills/cloudflare-wrangler"
-            )),
-            "Claude Code without the cloudflare plugin shows /{prefix}:cloudflare-wrangler"
+            written_name(&artifact),
+            "moonpay-review",
+            "{:?}",
+            target.harness
         );
-        for target in fixture.taking(ResourceKind::Skill, Scope::User) {
-            let artifact = rendered(&wrangler, target)?;
-            assert_eq!(
-                written_name(&artifact),
-                "cloudflare-wrangler",
-                "{:?}, prefix {prefix}",
-                target.harness
-            );
-            assert!(entrypoint_text(&artifact).contains("name: cloudflare-wrangler\n"));
-        }
+        assert!(entrypoint_text(&artifact).contains("name: moonpay-review\n"));
     }
     Ok(())
 }
 
 #[test]
 fn project_items_keep_their_slug() -> TestResult {
-    let fixture = fixture("kitling")?;
+    let fixture = fixture()?;
     for kind in [
         ResourceKind::Skill,
         ResourceKind::Agent,
@@ -210,81 +206,53 @@ fn project_items_keep_their_slug() -> TestResult {
                 "{kind:?} {:?}",
                 target.harness
             );
-            assert!(!entrypoint_text(&artifact).contains("kitling-deploy"));
         }
     }
     Ok(())
 }
 
 #[test]
-fn agents_and_commands_follow_the_same_names() -> TestResult {
-    let fixture = fixture("kitling")?;
-    let home = fixture.home.path();
-    for kind in [ResourceKind::Agent, ResourceKind::Command] {
-        let review = item(kind, "review")?;
-        let targets = fixture.taking(kind, Scope::User);
-        assert!(targets.len() >= 2, "{kind:?} has user Targets: {targets:?}");
-        for target in targets {
-            let artifact = rendered(&review, target)?;
-            let expected = if target.harness == HarnessId::ClaudeCode {
-                "review"
-            } else {
-                "kitling-review"
-            };
-            assert_eq!(
-                written_name(&artifact),
-                expected,
-                "{kind:?} {:?}",
-                target.harness
-            );
-            if entrypoint_text(&artifact).contains("name:") {
-                assert!(
-                    entrypoint_text(&artifact).contains(&format!("name: {expected}")),
-                    "{kind:?} {:?}: {}",
-                    target.harness,
-                    entrypoint_text(&artifact)
-                );
-            }
-        }
-    }
-    let agent = rendered(
-        &item(ResourceKind::Agent, "review")?,
-        fixture.user(HarnessId::ClaudeCode)?,
-    )?;
-    assert_eq!(
-        written_path(&agent),
-        home.join(".claude/skills/kitling/agents/review.md"),
-        "Claude Code shows the agent as kitling:review"
-    );
-    Ok(())
-}
-
-#[test]
-fn kitlings_own_skill_named_like_the_prefix_is_not_doubled() -> TestResult {
-    let fixture = fixture("kitling")?;
-    let kitling = item(ResourceKind::Skill, "kitling")?;
-    let codex = rendered(&kitling, fixture.user(HarnessId::Codex)?)?;
-    assert_eq!(written_name(&codex), "kitling");
+fn a_plugin_skill_named_like_its_plugin_is_not_doubled() -> TestResult {
+    let fixture = fixture()?;
+    let deploy = item(ResourceKind::Skill, "deploy")?.with_plugin(Some("deploy".to_owned()));
+    let codex = rendered(&deploy, fixture.user(HarnessId::Codex)?)?;
+    assert_eq!(written_name(&codex), "deploy");
     Ok(())
 }
 
 #[test]
 fn a_delivered_name_over_64_characters_is_refused_not_cut() -> TestResult {
-    let fixture = fixture("kitling")?;
+    let fixture = fixture()?;
     let slug = format!("review-{}", "a".repeat(52));
     assert_eq!(slug.len(), 59);
-    let long = item(ResourceKind::Skill, &slug)?;
     let codex = fixture.user(HarnessId::Codex)?;
+    let own = item(ResourceKind::Skill, &slug)?;
+    assert_eq!(written_name(&rendered(&own, codex)?), slug);
+    let long = own.with_plugin(Some("moonpay".to_owned()));
     match render(&long, &bundle(&long, &[]), codex) {
         Err(HarnessError::DeliveredNameTooLong { name }) => {
-            assert_eq!(name, format!("kitling-{slug}"));
+            assert_eq!(name, format!("moonpay-{slug}"));
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
-    assert_eq!(
-        written_name(&rendered(&long, fixture.user(HarnessId::ClaudeCode)?)?),
-        slug,
-        "Kitling's plugin needs no prefix, so the name fits there"
-    );
+    Ok(())
+}
+
+#[test]
+fn an_item_installed_beside_another_of_its_name_says_the_longer_one() -> TestResult {
+    let fixture = fixture()?;
+    let mut fields = item(ResourceKind::Skill, "review")?.into_fields();
+    fields.slug = domain::identifiers::ResourceSlug::try_new("acme-review")?;
+    let newcomer = Resource::try_from_fields(fields)?;
+    for target in fixture.taking(ResourceKind::Skill, Scope::User) {
+        let artifact = rendered(&newcomer, target)?;
+        assert_eq!(
+            written_name(&artifact),
+            "acme-review",
+            "{:?}",
+            target.harness
+        );
+        assert!(entrypoint_text(&artifact).contains("name: acme-review\n"));
+    }
     Ok(())
 }

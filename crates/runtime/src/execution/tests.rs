@@ -166,8 +166,8 @@ fn paused_create_defers_delivery_until_automatic_work_resumes() -> TestResult {
         return Err("paused create did not defer delivery".into());
     };
     let delivered = [
-        home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md"),
-        home.join(".agents/skills/kitling-instant-skill/SKILL.md"),
+        home.join(".claude/skills/instant-skill/SKILL.md"),
+        home.join(".agents/skills/instant-skill/SKILL.md"),
     ];
     assert!(delivered.iter().all(|path| !path.exists()));
 
@@ -202,7 +202,7 @@ fn linked_group_failure_still_delivers_the_remaining_harnesses() -> TestResult {
     std::fs::create_dir_all(home.join(".codex"))?;
     std::fs::create_dir_all(home.join(".cursor"))?;
     // The shared Codex bundle location cannot be written, so Codex fails while Claude Code
-    // (its own copy in Kitling's plugin) and Cursor remain deliverable.
+    // still gets a copy of its own, which Cursor reads too.
     let shared = home.join(".agents/skills");
     std::fs::create_dir_all(&shared)?;
     std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o555))?;
@@ -260,9 +260,12 @@ fn linked_group_failure_still_delivers_the_remaining_harnesses() -> TestResult {
     );
     assert!(delivery.collisions.is_empty(), "{delivery:?}");
     assert!(
-        home.join(".cursor/skills/kitling-instant-skill/SKILL.md")
-            .is_file(),
-        "Cursor delivery was skipped after the linked failure"
+        std::fs::symlink_metadata(home.join(".claude/skills/instant-skill"))?.is_dir(),
+        "Claude Code delivery was skipped after Codex's failure"
+    );
+    assert!(
+        !home.join(".cursor/skills/instant-skill").exists(),
+        "Cursor reads Claude Code's folder"
     );
     Ok(())
 }
@@ -340,15 +343,8 @@ fn completed_create_skips_disabled_harness() -> TestResult {
             ..
         }) if delivered_cleanly(delivery)
     ));
-    assert!(
-        home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md")
-            .is_file()
-    );
-    assert!(
-        !home
-            .join(".agents/skills/kitling-instant-skill/SKILL.md")
-            .exists()
-    );
+    assert!(home.join(".claude/skills/instant-skill/SKILL.md").is_file());
+    assert!(!home.join(".agents/skills/instant-skill/SKILL.md").exists());
     Ok(())
 }
 
@@ -374,7 +370,7 @@ fn before_setup_is_confirmed_a_new_skill_reaches_no_harness_folder() -> TestResu
         "the create itself completes"
     );
     assert!(!home.join(".claude/skills/kitling").exists());
-    assert!(!home.join(".agents/skills/kitling-instant-skill").exists());
+    assert!(!home.join(".agents/skills/instant-skill").exists());
     let snapshot =
         storage::library_store::LibraryStore::open(&library)?.authoritative_snapshot()?;
     assert_eq!(snapshot.resources.len(), 1);
@@ -399,8 +395,15 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back() -> TestRe
     let library = root.path().join("library");
     std::fs::create_dir_all(&library)?;
     std::fs::create_dir_all(home.join(".claude"))?;
-    std::fs::create_dir_all(home.join(".codex"))?;
-    let harness = CreateHarness::new(&home, &library, &linked_configuration());
+    std::fs::create_dir_all(home.join(".config/opencode"))?;
+    let configuration = HarnessConfiguration::new(
+        true,
+        [
+            domain::harness::HarnessId::ClaudeCode,
+            domain::harness::HarnessId::OpenCode,
+        ],
+    );
+    let harness = CreateHarness::new(&home, &library, &configuration);
     let MutationOutcome::Resource { resource_id } = mutate(
         &harness,
         LibraryMutation::CreateResource {
@@ -412,16 +415,16 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back() -> TestRe
     else {
         return Err("the create named no Resource".into());
     };
-    let claude = home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md");
-    let codex = home.join(".agents/skills/kitling-instant-skill/SKILL.md");
-    assert!(claude.is_file() && codex.is_file(), "delivered to both");
-    std::fs::write(&codex, "# Instant Skill\nEdited in Codex.\n")?;
+    let claude = home.join(".claude/skills/instant-skill/SKILL.md");
+    let opencode = home.join(".config/opencode/skills/instant-skill/SKILL.md");
+    assert!(claude.is_file() && opencode.is_file(), "delivered to both");
+    std::fs::write(&opencode, "# Instant Skill\nEdited in OpenCode.\n")?;
 
     let skill_off = TurnedOffResource {
         resource_id: resource_id.clone(),
         removed: 1,
         left: vec![CopyLeft {
-            harness: domain::harness::HarnessId::Codex,
+            harness: domain::harness::HarnessId::OpenCode,
             reason: CopyLeftReason::Changed,
         }],
         plugin_loads: Vec::new(),
@@ -441,8 +444,8 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back() -> TestRe
     );
     assert!(!claude.exists(), "Kitling's own copy left");
     assert_eq!(
-        std::fs::read_to_string(&codex)?,
-        "# Instant Skill\nEdited in Codex.\n",
+        std::fs::read_to_string(&opencode)?,
+        "# Instant Skill\nEdited in OpenCode.\n",
         "the changed copy stays as it is"
     );
     // A pass over every active harness, as a harness turned on later starts, writes nothing.
@@ -534,11 +537,7 @@ fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off() -> TestResul
         [(&instruction, true)],
         "the Instruction stays on and says why"
     );
-    assert!(
-        !home
-            .join(".claude/skills/kitling/skills/instant-skill/SKILL.md")
-            .exists()
-    );
+    assert!(!home.join(".claude/skills/instant-skill/SKILL.md").exists());
     Ok(())
 }
 
@@ -565,7 +564,7 @@ fn mutate_instruction(harness: &CreateHarness) -> TestResult<domain::identifiers
 }
 
 #[test]
-fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin() -> TestResult {
+fn completed_skill_create_links_claude_to_codexs_copy() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -585,26 +584,29 @@ fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin() -> TestResul
             ..
         }) if delivered_cleanly(delivery)
     ));
-    let owner = home.join(".agents/skills/kitling-instant-skill");
-    let plugin_copy = home.join(".claude/skills/kitling/skills/instant-skill");
+    let owner = home.join(".agents/skills/instant-skill");
+    let link = home.join(".claude/skills/instant-skill");
     assert!(std::fs::symlink_metadata(&owner)?.is_dir());
     assert!(
-        std::fs::symlink_metadata(&plugin_copy)?.is_dir(),
-        "Claude Code's copy is a regular folder in Kitling's plugin, never a link"
+        std::fs::symlink_metadata(&link)?.is_symlink(),
+        "Claude Code's new folder is a link, so a harness reading both loads one skill"
     );
+    assert_eq!(link.canonicalize()?, owner.canonicalize()?);
     assert!(
-        std::fs::read_to_string(plugin_copy.join("SKILL.md"))?
-            .contains("disable-model-invocation: true")
+        std::fs::read_to_string(link.join("SKILL.md"))?.contains("disable-model-invocation: true")
     );
     assert!(owner.join("SKILL.md").is_file());
     let snapshot =
         storage::library_store::LibraryStore::open(&library)?.authoritative_snapshot()?;
     assert_eq!(snapshot.installation_receipts.len(), 2);
-    assert!(
-        snapshot.installation_receipts.iter().all(|receipt| {
-            receipt.linked_alias.is_none() && receipt.shared_skill_harnesses.is_empty()
-        }),
-        "each harness owns its own copy"
+    assert_eq!(
+        snapshot
+            .installation_receipts
+            .iter()
+            .filter(|receipt| receipt.linked_alias.is_some())
+            .map(|receipt| receipt.harness)
+            .collect::<Vec<_>>(),
+        [domain::harness::HarnessId::ClaudeCode]
     );
     let coordinator = test_coordinator(&home, &library, &linked_configuration());
     let CommandResult::SourceRefresh { result, .. } =
@@ -624,11 +626,11 @@ fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin() -> TestResul
 }
 
 #[test]
-fn partial_create_delivery_backs_up_unmanaged_file_and_installs() -> TestResult {
+fn a_create_never_writes_over_a_folder_of_the_persons_with_its_name() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
-    let unmanaged = home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md");
+    let unmanaged = home.join(".claude/skills/instant-skill/SKILL.md");
     std::fs::create_dir_all(unmanaged.parent().ok_or("missing parent")?)?;
     std::fs::write(&unmanaged, "# Unmanaged\n")?;
     let outcome = create_skill(
@@ -656,44 +658,24 @@ fn partial_create_delivery_backs_up_unmanaged_file_and_installs() -> TestResult 
         _ => return Err("unexpected create outcome".into()),
     };
     assert_eq!(read_model.resource_count, 1);
-    assert!(delivery.collisions.is_empty(), "{delivery:?}");
-    assert!(delivery.failed.is_empty(), "{delivery:?}");
-    assert!(
-        delivery
-            .delivered
-            .contains(&domain::harness::HarnessId::ClaudeCode),
-        "{delivery:?}"
-    );
-    assert!(
-        delivery
-            .delivered
-            .contains(&domain::harness::HarnessId::Codex),
-        "{delivery:?}"
-    );
-    let installed = std::fs::read_to_string(&unmanaged)?;
-    assert!(
-        installed.contains("# Instant Skill"),
-        "Kitling's version installed over unmanaged file: {installed}"
-    );
-    assert!(
-        home.join(".agents/skills/kitling-instant-skill/SKILL.md")
-            .is_file()
-    );
-    let mut store = storage::library_store::LibraryStore::open(&library)?;
-    let resource_id = store.authoritative_snapshot()?.resources[0].id.clone();
-    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
     assert_eq!(
-        history
-            .iter()
-            .filter(|revision| revision.is_saved_copy())
-            .count(),
-        1,
-        "unmanaged file saved as backup: {history:?}"
+        (
+            delivery.collisions.as_slice(),
+            delivery.failed.as_slice(),
+            delivery.delivered.as_slice()
+        ),
+        (
+            &[domain::harness::HarnessId::ClaudeCode][..],
+            &[][..],
+            &[domain::harness::HarnessId::Codex][..]
+        )
     );
-    assert!(store.revision_holds_file(
-        &resource_id,
-        &harnesses::fingerprint::sha256(b"# Unmanaged\n"),
-    )?);
+    assert_eq!(
+        std::fs::read_to_string(&unmanaged)?,
+        "# Unmanaged\n",
+        "Kitling holds no receipt for it, so it waits for the person"
+    );
+    assert!(home.join(".agents/skills/instant-skill/SKILL.md").is_file());
     Ok(())
 }
 
@@ -2096,6 +2078,9 @@ mod plugin;
 #[path = "delivery_attention_tests.rs"]
 mod delivery_attention;
 
+#[path = "plain_names_tests.rs"]
+mod plain_names;
+
 fn panicking_runtime(root: &Path, panics: usize) -> TestResult<CreateHarness> {
     let home = root.join("home");
     let library = root.join("library");
@@ -2351,8 +2336,8 @@ fn two_undelivered_skills(root: &Path) -> TestResult<(CreateHarness, [std::path:
     }
     harness.scheduler().set_automatic_paused(false);
     let delivered = [
-        home.join(".claude/skills/kitling/skills/first-skill/SKILL.md"),
-        home.join(".claude/skills/kitling/skills/second-skill/SKILL.md"),
+        home.join(".claude/skills/first-skill/SKILL.md"),
+        home.join(".claude/skills/second-skill/SKILL.md"),
     ];
     assert!(delivered.iter().all(|path| !path.exists()));
     Ok((harness, delivered))
@@ -2520,22 +2505,6 @@ fn adopted_skill(
 const ADOPTED_SKILL: &str =
     "---\nname: adopted-skill\ndescription: An adopted skill.\n---\n\nAdopted.\n";
 
-/// Finishing Setup (or Try again): moves the folders from before Kitling to the Trash.
-fn change_old_folders(harness: &CreateHarness) -> TestResult<engine::read_models::OldFolders> {
-    let generation = harness.coordinator().current_generation()?;
-    let folders = match harness
-        .runtime
-        .execute(LibraryCommand::MoveOldFolders { generation })
-    {
-        Ok(CommandResult::OldFolders { folders }) => folders,
-        Ok(_) => return Err("the old folders returned another result".into()),
-        Err(failure) => return Err(failure.detail.into()),
-    };
-    // As the app does after each change: every harness is reconciled.
-    reconcile_everything(harness);
-    Ok(folders)
-}
-
 fn reconcile_everything(harness: &CreateHarness) {
     assert!(harness.scheduler().enqueue_all_harness_reconciliation());
     harness.runtime.run_until_idle();
@@ -2559,173 +2528,48 @@ fn only_resource_detail(
     }
 }
 
-fn trashed(home: &Path) -> Vec<String> {
-    std::fs::read_dir(home.join(".Trash")).map_or_else(
-        |_| Vec::new(),
-        |entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        },
-    )
-}
-
-fn has_claude_receipt(detail: &engine::read_models::ResourceDetail) -> bool {
-    detail
-        .installation_receipts
-        .iter()
-        .any(|receipt| receipt.harness == domain::harness::HarnessId::ClaudeCode)
-}
-
 #[test]
-fn an_adopted_claude_skill_stays_until_setup_finishes_and_then_goes_to_the_trash() -> TestResult {
+fn an_adopted_claude_skill_stays_and_codex_gets_it_by_the_same_name() -> TestResult {
     let root = tempfile::tempdir()?;
     let (harness, home, library) = adopted_claude_skill(root.path())?;
-    let source = home.join(".claude/skills/adopted-skill");
-    let plugin_copy = home.join(".claude/skills/kitling/skills/adopted-skill/SKILL.md");
+    reconcile_everything(&harness);
 
-    assert!(
-        home.join(".agents/skills/kitling-adopted-skill/SKILL.md")
-            .is_file(),
+    assert_eq!(
+        std::fs::read_to_string(home.join(".claude/skills/adopted-skill/SKILL.md"))?,
+        ADOPTED_SKILL
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join(".agents/skills/adopted-skill/SKILL.md"))?,
+        ADOPTED_SKILL,
         "Codex receives the adopted skill"
     );
     assert_eq!(
-        std::fs::read_to_string(source.join("SKILL.md"))?,
-        ADOPTED_SKILL,
-        "the person's folder stays until they finish Setup"
-    );
-    assert!(
-        !plugin_copy.exists(),
-        "their folder serves Claude Code, so Kitling's plugin adds no second copy"
-    );
-
-    let folders = change_old_folders(&harness)?;
-
-    assert_eq!(
-        (folders.trashed.len(), folders.failed),
-        (1, 0),
-        "the Ready line counts it"
-    );
-    assert!(!source.exists(), "finishing Setup moves the folder");
-    assert_eq!(trashed(&home), ["adopted-skill"], "it went to the Trash");
-    assert_eq!(
-        std::fs::read_to_string(home.join(".Trash/adopted-skill/SKILL.md"))?,
-        ADOPTED_SKILL
-    );
-    assert!(
-        std::fs::read_to_string(&plugin_copy)?.contains("Adopted."),
-        "Kitling's plugin copy takes its place"
-    );
-    let detail = only_resource_detail(&harness, &library)?;
-    assert!(
-        detail.own_copy_targets.is_empty(),
-        "{:?}",
-        detail.own_copy_targets
-    );
-    assert!(
-        has_claude_receipt(&detail),
-        "Claude Code receipt recorded in Kitling's plugin"
+        only_resource_detail(&harness, &library)?.taken_copies,
+        [],
+        "nothing waits"
     );
     Ok(())
 }
 
 #[test]
-fn a_folder_put_back_from_the_trash_stays_and_its_harness_loads_it_once() -> TestResult {
-    // A folder Claude Code reads beside Kitling's plugin, and one Codex reads beside Kitling's
-    // prefixed copy.
-    for (folder, kitlings_copy) in [
-        (
-            ".claude/skills/adopted-skill",
-            ".claude/skills/kitling/skills/adopted-skill",
-        ),
-        (
-            ".agents/skills/adopted-skill",
-            ".agents/skills/kitling-adopted-skill",
-        ),
-    ] {
-        let root = tempfile::tempdir()?;
-        let (harness, home, library) = adopted_skill(root.path(), folder)?;
-        let source = home.join(folder);
-        let folders = change_old_folders(&harness)?;
-        let [trashed_folder] = folders.trashed.as_slice() else {
-            return Err(format!("{folder}: {folders:?}").into());
-        };
-        assert!(
-            home.join(kitlings_copy).is_dir(),
-            "{folder}: Kitling's copy took over"
-        );
-
-        // Finder's Put Back.
-        std::fs::rename(trashed_folder, &source)?;
-        observe_and_adopt(&harness)?;
-        reconcile_everything(&harness);
-
-        assert_eq!(
-            std::fs::read_to_string(source.join("SKILL.md"))?,
-            ADOPTED_SKILL,
-            "{folder}: the folder stays where it was put back"
-        );
-        assert!(
-            !home.join(kitlings_copy).exists(),
-            "{folder}: its harness loads the skill once, from the folder put back"
-        );
-        let detail = only_resource_detail(&harness, &library)?;
-        assert_eq!(detail.taken_copies, [], "{folder}: no Not synced line");
-
-        // Try again, or Setup run again, never moves it again.
-        let again = change_old_folders(&harness)?;
-
-        assert_eq!(
-            std::fs::read_to_string(source.join("SKILL.md"))?,
-            ADOPTED_SKILL,
-            "{folder}: never moved again"
-        );
-        assert!(trashed(&home).is_empty(), "{folder}: {:?}", trashed(&home));
-        assert_eq!(again.trashed, [] as [String; 0], "{folder}");
-        assert!(!home.join(kitlings_copy).exists(), "{folder}");
-    }
-    Ok(())
-}
-
-#[test]
-fn a_scan_after_setup_never_removes_a_claude_skill_the_person_made() -> TestResult {
+fn an_edit_to_an_adopted_folder_stays_and_reaches_the_other_harness() -> TestResult {
     let root = tempfile::tempdir()?;
     let (harness, home, _library) = adopted_claude_skill(root.path())?;
-    change_old_folders(&harness)?;
     let later = home.join(".claude/skills/later-skill");
     std::fs::create_dir_all(&later)?;
     let made = "---\nname: later-skill\ndescription: Made after Setup.\n---\n\nLater.\n";
     std::fs::write(later.join("SKILL.md"), made)?;
-
     observe_and_adopt(&harness)?;
     reconcile_everything(&harness);
-
     assert_eq!(std::fs::read_to_string(later.join("SKILL.md"))?, made);
-    assert!(
-        home.join(".agents/skills/kitling-later-skill/SKILL.md")
-            .is_file(),
-        "Codex receives it"
-    );
-    assert!(
-        !home
-            .join(".claude/skills/kitling/skills/later-skill")
-            .exists(),
-        "their folder serves Claude Code"
-    );
+    assert!(home.join(".agents/skills/later-skill/SKILL.md").is_file());
 
-    // Edited after adoption: their edit stays where they made it.
     let edited = made.replace("Later.", "Mine.");
     std::fs::write(later.join("SKILL.md"), &edited)?;
     observe_and_adopt(&harness)?;
     reconcile_everything(&harness);
 
     assert_eq!(std::fs::read_to_string(later.join("SKILL.md"))?, edited);
-    assert_eq!(
-        trashed(&home),
-        ["adopted-skill"],
-        "only Setup's move used the Trash"
-    );
     Ok(())
 }
 
@@ -2746,7 +2590,7 @@ fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
         return Err("create did not complete".into());
     };
     harness.runtime.run_until_idle();
-    let owner = home.join(".agents/skills/kitling-instant-skill/SKILL.md");
+    let owner = home.join(".agents/skills/instant-skill/SKILL.md");
     assert!(owner.is_file(), "Codex holds the delivered copy");
 
     let edited = format!(
@@ -2838,7 +2682,7 @@ fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target() -> TestR
             },
         )
     };
-    let copy = home.join(".claude/skills/kitling/agents/release-reviewer.md");
+    let copy = home.join(".claude/agents/release-reviewer.md");
 
     // The earlier Library delivers the agent, then is set aside.
     let earlier_library = root.path().join("earlier-library");
@@ -2888,7 +2732,7 @@ fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target() -> TestR
 }
 
 #[test]
-fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target() -> TestResult {
+fn a_rebuilt_library_keeps_a_differing_copy_until_the_person_replaces_it() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     std::fs::create_dir_all(home.join(".claude"))?;
@@ -2911,7 +2755,7 @@ fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target() -> TestRes
             },
         )
     };
-    let copy = home.join(".claude/skills/kitling/agents/release-reviewer.md");
+    let copy = home.join(".claude/agents/release-reviewer.md");
 
     let earlier_library = root.path().join("earlier-library");
     std::fs::create_dir_all(&earlier_library)?;
@@ -2934,10 +2778,38 @@ fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target() -> TestRes
     );
     harness.runtime.run_until_idle();
 
-    assert!(
-        std::fs::read_to_string(&copy)?.contains("# Review"),
-        "Kitling's version replaced the unmanaged differing copy"
+    assert_eq!(
+        std::fs::read_to_string(&copy)?,
+        "# Edited outside Kitling\n",
+        "a rebuilt Library has no receipt for it"
     );
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: resource_id.clone(),
+        })
+    else {
+        return Err("detail read failed".into());
+    };
+    let [taken] = detail.taken_copies.as_slice() else {
+        return Err(format!("one line expected: {:?}", detail.taken_copies).into());
+    };
+    assert_eq!(
+        taken.reason,
+        engine::read_models::TakenCopyReason::NameTaken {
+            path: "~/.claude/agents/release-reviewer.md".into()
+        }
+    );
+
+    // Replace.
+    mutate(
+        &harness,
+        engine::mutations::LibraryMutation::SyncCopies {
+            resource_id: resource_id.clone(),
+            target_ids: taken.target_ids.clone(),
+        },
+    )?;
+    assert!(std::fs::read_to_string(&copy)?.contains("# Review"));
     let Ok(CommandResult::Resource { detail, .. }) =
         harness.runtime.execute(LibraryCommand::ReadResource {
             generation: harness.coordinator().current_generation()?,
@@ -3092,7 +2964,7 @@ fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy() -> Tes
 }
 
 #[test]
-fn a_differing_copy_beside_the_plugin_stays_and_serves_claude_code() -> TestResult {
+fn a_differing_copy_of_the_persons_stays_and_the_detail_says_so() -> TestResult {
     const LIBRARY_SKILL: &str =
         "---\nname: code-review\ndescription: Library review\n---\n\n# Library review\n";
     const USER_SKILL: &str =
@@ -3126,13 +2998,7 @@ fn a_differing_copy_beside_the_plugin_stays_and_serves_claude_code() -> TestResu
     assert_eq!(
         std::fs::read_to_string(beside.join("SKILL.md"))?,
         USER_SKILL,
-        "their copy beside Kitling's plugin stays, untouched"
-    );
-    assert!(
-        !home
-            .join(".claude/skills/kitling/skills/code-review")
-            .exists(),
-        "their copy serves Claude Code, so Kitling's plugin adds no second one"
+        "their copy stays, untouched"
     );
     let resource_id = storage::library_store::LibraryStore::open(&library)?
         .authoritative_snapshot()?
@@ -3147,7 +3013,17 @@ fn a_differing_copy_beside_the_plugin_stays_and_serves_claude_code() -> TestResu
     else {
         return Err("detail read failed".into());
     };
-    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    assert!(
+        matches!(
+            detail.taken_copies.as_slice(),
+            [engine::read_models::TakenCopy {
+                reason: engine::read_models::TakenCopyReason::NameTaken { path },
+                ..
+            }] if path == "~/.claude/skills/code-review"
+        ),
+        "{:?}",
+        detail.taken_copies
+    );
     Ok(())
 }
 
@@ -3167,7 +3043,7 @@ fn permission_denied_target_is_left_alone_and_surfaces_error() -> TestResult {
     let home = root.path().canonicalize()?.join("home");
     let library = root.path().join("library");
     std::fs::create_dir_all(&library)?;
-    let blocked_dir = home.join(".cursor/skills/kitling-guarded-skill");
+    let blocked_dir = home.join(".cursor/skills/guarded-skill");
     std::fs::create_dir_all(&blocked_dir)?;
     let original = "---\nname: guarded-skill\ndescription: Mine\n---\n\n# Locked\n";
     std::fs::write(blocked_dir.join("SKILL.md"), original)?;
@@ -3249,7 +3125,7 @@ fn symlink_at_target_is_left_alone_and_surfaces_error() -> TestResult {
     let external_content = "---\nname: linked-skill\ndescription: External\n---\n\n# External\n";
     std::fs::write(external.join("SKILL.md"), external_content)?;
     std::fs::create_dir_all(home.join(".cursor/skills"))?;
-    let link_path = home.join(".cursor/skills/kitling-linked-skill");
+    let link_path = home.join(".cursor/skills/linked-skill");
     std::os::unix::fs::symlink(&external, &link_path)?;
 
     let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]);
@@ -3408,7 +3284,7 @@ fn name_in_use_target_is_left_alone_by_automatic_sync() -> TestResult {
         return Err("skill create failed".into());
     };
     harness.runtime.run_until_idle();
-    let plugin_file = home.join(".claude/skills/kitling/skills/fix-lint/SKILL.md");
+    let plugin_file = home.join(".claude/skills/fix-lint/SKILL.md");
     let skill_bytes = std::fs::read_to_string(&plugin_file)?;
     assert!(skill_bytes.contains("# Skill fix-lint"));
 
@@ -3518,7 +3394,7 @@ fn excluded_target_is_left_alone_by_automatic_sync() -> TestResult {
             target_id: cursor_target,
         },
     )?;
-    let copy_file = home.join(".cursor/skills/kitling-review/SKILL.md");
+    let copy_file = home.join(".cursor/skills/review/SKILL.md");
     std::fs::write(&copy_file, "# User kept copy\n")?;
     assert!(
         harness
@@ -3617,7 +3493,7 @@ fn a_copy_at_a_target_that_no_longer_takes_its_kind_is_removed() -> TestResult {
         "2026-12-01T00:00:00Z",
     )?;
     let copy = std::path::PathBuf::from(&receipt.absolute_path);
-    assert_eq!(copy, home.join(".codex/prompts/kitling-fix-lint.md"));
+    assert_eq!(copy, home.join(".codex/prompts/fix-lint.md"));
     assert!(copy.is_file());
     snapshot.installation_receipts.push(receipt);
     store.publish_authoritative_receipts(&snapshot, "earlier-codex-prompt")?;
@@ -3645,7 +3521,8 @@ fn a_copy_at_a_target_that_no_longer_takes_its_kind_is_removed() -> TestResult {
 }
 
 #[test]
-fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_stays_alone()
+#[allow(clippy::too_many_lines)]
+fn a_users_instruction_file_is_replaced_only_when_asked_and_never_by_a_second_instruction()
 -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
@@ -3679,10 +3556,30 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     };
     harness.runtime.run_until_idle();
 
-    assert!(
-        std::fs::read_to_string(&claude_md)?.contains("# Team conventions"),
-        "user CLAUDE.md replaced automatically"
+    assert_eq!(
+        std::fs::read_to_string(&claude_md)?,
+        "# User personal notes\n",
+        "the person's own file waits for Replace or Keep"
     );
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: first_id.clone(),
+        })
+    else {
+        return Err("first instruction detail failed".into());
+    };
+    let [taken] = detail.taken_instruction_files.as_slice() else {
+        return Err(format!("one line expected: {:?}", detail.taken_instruction_files).into());
+    };
+    mutate(
+        &harness,
+        engine::mutations::LibraryMutation::ReplaceInstructionFile {
+            resource_id: first_id.clone(),
+            target_id: taken.target_id.clone(),
+        },
+    )?;
+    assert!(std::fs::read_to_string(&claude_md)?.contains("# Team conventions"));
     let store = storage::library_store::LibraryStore::open(&library)?;
     assert!(store.revision_holds_file(
         &first_id,
@@ -3873,13 +3770,9 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     assert_eq!(tally.delivered, 0);
     assert_eq!(tally.left_alone, 2);
     assert_eq!(tally.failed, 0);
-    assert!(!home.join(".codex/prompts/kitling-ai-daily.md").exists());
-    assert!(!home.join(".cursor/commands/kitling-ai-daily.md").exists());
-    assert!(
-        !home
-            .join(".config/opencode/commands/kitling-ai-daily.md")
-            .exists()
-    );
+    assert!(!home.join(".codex/prompts/ai-daily.md").exists());
+    assert!(!home.join(".cursor/commands/ai-daily.md").exists());
+    assert!(!home.join(".config/opencode/commands/ai-daily.md").exists());
     // Approving permissions clears the gate and delivers cleanly to both harnesses.
     let harness = CreateHarness::new(&home, &library, &config);
     let Ok(CommandResult::Resource { detail, .. }) =
@@ -3902,14 +3795,11 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     )?;
     harness.runtime.run_until_idle();
     assert!(
-        !home.join(".codex/prompts/kitling-ai-daily.md").exists(),
+        !home.join(".codex/prompts/ai-daily.md").exists(),
         "deprecated ~/.codex/prompts is not delivered to"
     );
-    assert!(home.join(".cursor/commands/kitling-ai-daily.md").exists());
-    assert!(
-        home.join(".config/opencode/commands/kitling-ai-daily.md")
-            .exists()
-    );
+    assert!(home.join(".cursor/commands/ai-daily.md").exists());
+    assert!(home.join(".config/opencode/commands/ai-daily.md").exists());
     Ok(())
 }
 
@@ -3936,7 +3826,7 @@ impl InSyncFixture {
             configuration.clone(),
             domain::resource::InvocationPolicy::default(),
         )?;
-        let copy = home.join(".cursor/skills/kitling-instant-skill/SKILL.md");
+        let copy = home.join(".cursor/skills/instant-skill/SKILL.md");
         assert!(copy.is_file(), "{copy:?}");
         let resource_id = storage::library_store::LibraryStore::open(&library)?
             .authoritative_snapshot()?

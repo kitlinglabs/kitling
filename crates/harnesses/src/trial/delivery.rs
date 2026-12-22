@@ -1,8 +1,8 @@
 //! Delivers one Revision into a trial's temporary home.
 //!
 //! The trial uses the normal delivery code: the harness's user Target below the trial home, the
-//! same render and transactional apply as a real install, and Kitling's plugin folder where the
-//! spec has one. So a trial tests Kitling's per-harness translation too, and the Library head
+//! same render and transactional apply as a real install, into a plugin folder where the harness's
+//! isolated trial ignores its own skill folders. So a trial tests Kitling's per-harness translation too, and the Library head
 //! never moves.
 
 use std::path::{Path, PathBuf};
@@ -84,13 +84,17 @@ pub fn deliver_skill(
         path: configuration.clone(),
         source,
     })?;
-    let user = spec
+    let mut user = spec
         .user_targets(&environment)
         .into_iter()
         .next()
         .ok_or_else(|| HarnessError::TargetShape(configuration.clone()))?;
     let id = TargetId::for_harness(spec.wire_id(), Scope::User, &user.identity)
         .map_err(|_| HarnessError::TargetShape(configuration.clone()))?;
+    let plugin_folder = crate::kitling_plugin::write_trial_plugin(&environment, spec)?;
+    if let Some(folder) = &plugin_folder {
+        user.install_roots.skill = Some(folder.to_string_lossy().into_owned());
+    }
     let target = HarnessTarget {
         id,
         harness,
@@ -101,19 +105,13 @@ pub fn deliver_skill(
         project_id: None,
         available: true,
     };
-    crate::kitling_plugin::ensure(&environment, &target, ResourceKind::Skill)?;
-    let gateway = NativeHarnessTargetGateway::new(environment.clone());
+    let gateway = NativeHarnessTargetGateway::new(environment);
     let plan = gateway.render(resource, bundle, &target, None)?;
     gateway.apply(resource, bundle, &target, &plan, None, TRIAL_INSTALLED_AT)?;
-    // Named as delivery names it there: `kitling-haiku`, or `haiku` in Kitling's own plugin.
     let name = crate::delivered_name::delivered_name(resource, &target);
     let folder = target
         .install_root(ResourceKind::Skill)
         .join(spec.skill_path(Scope::User, &name));
-    let plugin_folder = spec
-        .installs_into_plugin(Scope::User, ResourceKind::Skill)
-        .then(|| spec.plugin_folder(&environment))
-        .flatten();
     Ok(TrialDelivery {
         skill: SkillUnderTest { name, folder },
         plugin_folder,

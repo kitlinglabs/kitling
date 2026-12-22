@@ -1128,7 +1128,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
 read -r _session
 printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s1"}}'
 read -r _prompt
-printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"read","title":"Read","locations":[{"path":"%s/.cursor/skills/kitling-haiku-writer/SKILL.md"}]}}}\n' "$HOME"
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"read","title":"Read","locations":[{"path":"%s/.cursor/skills/haiku-writer/SKILL.md"}]}}}\n' "$HOME"
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Rain"}}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
 sleep 30

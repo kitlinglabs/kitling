@@ -100,6 +100,8 @@ pub enum Seed {
     /// The fixture Library delivering to Claude Code, its evals not set up yet.
     EvalsNotSetUp,
     ClaudeCodeInstalled,
+    /// Claude Code and Codex installed, each with a `release-check` skill of its own content.
+    SameNameInTwoHarnesses,
     /// Claude Code installed and chosen in a confirmed Setup, as for a person who has set up.
     ClaudeCodeChosen,
     /// An empty Library whose Setup is confirmed with no harness chosen: Library only.

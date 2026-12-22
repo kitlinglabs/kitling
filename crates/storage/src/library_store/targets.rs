@@ -174,8 +174,7 @@ pub(super) fn validate_installation_target(
             installation.id, target.id
         )));
     }
-    // A recorded Target's install folders follow the environment (a renamed Kitling plugin),
-    // so the record is refreshed to the folders just used.
+    // A recorded Target's install folders follow the environment, so the record is refreshed to the folders just used.
     target
         .install_roots
         .clone_from(&observed_target.install_roots);

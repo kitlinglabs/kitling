@@ -12,6 +12,7 @@ use crate::supervisor::subscriber_delivery::{
     invalidate_context_queries, invalidate_mutation_queries, invalidate_prompt_queries,
     invalidate_resource_mutation_queries, invalidate_sources, publish_context_command,
     publish_prompt_command, recount_attention_after_delivery, settle_resource_change,
+    show_lists_again,
 };
 use async_channel::Sender;
 use engine::ids::LibraryId;
@@ -376,6 +377,9 @@ impl Publisher<'_> {
             // A pass that ended with a copy still not in sync makes a status that waited on it
             // stale.
             self.with_registry(recount_attention_after_delivery);
+        }
+        if self.scheduler.taken_names().take_changed() {
+            self.with_registry(show_lists_again);
         }
         publication
     }

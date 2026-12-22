@@ -78,6 +78,7 @@ mod tests {
             effort_args: Vec::new(),
             effort_levels: Vec::new(),
             delivery_args: Vec::new(),
+            plugin: None,
             budget_args: Vec::new(),
             turn_args: Vec::new(),
             sandbox: vec!["-s".to_owned(), "workspace-write".to_owned()],

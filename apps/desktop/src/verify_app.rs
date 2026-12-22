@@ -107,6 +107,7 @@ impl VerifyApp for KitlingVerify {
                 || matches!(
                     frame.scenario.seed,
                     Seed::ClaudeCodeInstalled
+                        | Seed::SameNameInTwoHarnesses
                         | Seed::ClaudeCodeChosen
                         | Seed::ClaudeCodeFound
                         | Seed::SetupLeftOnSources
@@ -115,6 +116,7 @@ impl VerifyApp for KitlingVerify {
                 ),
             cx,
         )?;
+        seed_same_name(frame.scenario.seed == Seed::SameNameInTwoHarnesses, cx)?;
         // A confirmed Setup offered every harness it found, so no frame shows the new-harness
         // toast but the one that asks for it.
         let every_harness =
@@ -229,6 +231,7 @@ fn plan(
         Seed::DamagedLibrary
         | Seed::EvalsNotSetUp
         | Seed::ClaudeCodeInstalled
+        | Seed::SameNameInTwoHarnesses
         | Seed::ClaudeCodeChosen
         | Seed::ClaudeCodeFound
         | Seed::SetupLeftOnSources
@@ -363,6 +366,34 @@ fn seed_claude_code(installed: bool, cx: &App) -> Result<(), HookError> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
+}
+
+/// Codex beside Claude Code, and one skill name with other content in each.
+fn seed_same_name(installed: bool, cx: &App) -> Result<(), HookError> {
+    let home = confined_home("Codex", cx)?;
+    seed_harness_command(&home, "codex", installed)?;
+    for folder in [".codex", ".agents"] {
+        match std::fs::remove_dir_all(home.join(folder)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    if !installed {
+        return Ok(());
+    }
+    std::fs::create_dir_all(home.join(".codex"))?;
+    for (folder, body) in [
+        (".claude/skills", "Run the tests, then tag."),
+        (".agents/skills", "Tag, then run the tests."),
+    ] {
+        let skill = home.join(folder).join("release-check");
+        std::fs::create_dir_all(&skill)?;
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: release-check\ndescription: Check a release.\n---\n\n{body}\n"),
+        )?;
+    }
+    Ok(())
 }
 
 struct SeededProject(String);

@@ -2247,7 +2247,7 @@ fn a_member_with_a_taken_name_is_not_installed_as_it_is() -> Result<(), Box<dyn 
             authoring_invalid(
                 error,
                 "decisions",
-                "Own skill already exists: link, rename, or skip it",
+                "Own skill already exists: keep both, link, replace, or skip it",
             )
         },
     );

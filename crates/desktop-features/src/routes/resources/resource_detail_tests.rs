@@ -353,7 +353,7 @@ fn an_instruction_override_shows_one_status_line(cx: &mut gpui::TestAppContext) 
     }];
     let (view, cx) = show_detail_pane(overridden, cx);
     cx.update(|window, _| {
-        let line = desktop_ui::rendered_node(window, ("resource-instruction-override", 0_usize));
+        let line = desktop_ui::rendered_node(window, ("resource-delivery-note", 0_usize));
         assert_eq!(line.role(), Some(gpui::Role::Status));
         assert_eq!(
             line.label(),
@@ -363,7 +363,7 @@ fn an_instruction_override_shows_one_status_line(cx: &mut gpui::TestAppContext) 
 
     replace_shown_detail(&view, detail, cx);
     assert!(
-        !has_line("resource-instruction-override", cx),
+        !has_line("resource-delivery-note", cx),
         "no override shows no line"
     );
 }
@@ -1340,8 +1340,7 @@ fn run_with_shows_each_line_and_asks_to_copy_the_one_clicked(cx: &mut gpui::Test
         ("claude", HarnessId::ClaudeCode),
         ("codex", HarnessId::Codex),
     ] {
-        let mut target = test_target(&format!("target-{id}"), harness);
-        target.install_roots.name_prefix = Some("kitling".to_owned());
+        let target = test_target(&format!("target-{id}"), harness);
         detail.targets.push(target);
         detail.installation_receipts.push(test_receipt(
             id,
@@ -1362,16 +1361,11 @@ fn run_with_shows_each_line_and_asks_to_copy_the_one_clicked(cx: &mut gpui::Test
         for (index, text, who, copy) in [
             (
                 0_usize,
-                "/kitling:resource",
+                "/resource",
                 "Claude Code",
-                "Copy the Claude Code command",
+                "Copy the command for Claude Code",
             ),
-            (
-                1,
-                "kitling-resource",
-                "Other harnesses",
-                "Copy the name for other harnesses",
-            ),
+            (1, "$resource", "Codex", "Copy the command for Codex"),
         ] {
             let node = |id: &'static str| {
                 gpui_base::test_support::find(window, &[], &(id, index).into())
@@ -1383,10 +1377,7 @@ fn run_with_shows_each_line_and_asks_to_copy_the_one_clicked(cx: &mut gpui::Test
             assert_eq!(button.role(), Some(gpui::Role::Button));
             assert_eq!(button.label(), Some(copy));
         }
-        assert_eq!(
-            desktop_ui::rendered_node(window, "resource-run-with-hint").label(),
-            Some("Type $kitling-resource in Codex.")
-        );
+        assert!(!has(window, "resource-run-with-hint"));
         assert!(!has(window, "resource-not-delivered"));
     });
 

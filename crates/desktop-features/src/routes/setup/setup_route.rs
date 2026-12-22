@@ -9,6 +9,7 @@ use runtime::preferences::{SavedSetupStep, SetupPreferences};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub(crate) enum SetupStep {
     Tools,
+    Review,
     Sources,
     Agents,
     Ready,
@@ -17,7 +18,8 @@ pub(crate) enum SetupStep {
 impl SetupStep {
     const fn saved(self) -> SavedSetupStep {
         match self {
-            Self::Tools => SavedSetupStep::Tools,
+            // Nothing is saved before Review is confirmed, so what it shows is worked out again.
+            Self::Tools | Self::Review => SavedSetupStep::Tools,
             Self::Sources => SavedSetupStep::Sources,
             Self::Agents => SavedSetupStep::Agents,
             Self::Ready => SavedSetupStep::Ready,
@@ -41,11 +43,12 @@ impl SetupStep {
 
 /// Which of Setup's steps this run shows: a step that does not apply is not asked.
 ///
-/// The plugin name is kept at its default (`kitling`, still editable in Settings), Sources is
-/// shown only when at least one AI harness is detected, and Agents is shown only when a harness
-/// is chosen and the bundled command-line tool is available.
+/// Review is shown only when a harness is chosen, Sources only when at least one AI harness is
+/// detected, and Agents only when a harness is chosen and the bundled command-line tool is
+/// available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct StepPlan {
+    pub(crate) review: bool,
     pub(crate) sources: bool,
     pub(crate) agents: bool,
 }
@@ -54,6 +57,7 @@ impl StepPlan {
     pub(crate) fn steps(self) -> Vec<SetupStep> {
         [
             Some(SetupStep::Tools),
+            self.review.then_some(SetupStep::Review),
             self.sources.then_some(SetupStep::Sources),
             self.agents.then_some(SetupStep::Agents),
             Some(SetupStep::Ready),
@@ -96,9 +100,14 @@ impl StepPlan {
         }
     }
 
+    /// The step whose button saves the choices, so delivery starts: Review, once it has shown
+    /// what will change.
     pub(crate) const fn saving_step(self) -> SetupStep {
-        let _ = self;
-        SetupStep::Tools
+        if self.review {
+            SetupStep::Review
+        } else {
+            SetupStep::Tools
+        }
     }
 }
 
@@ -197,6 +206,12 @@ impl SetupRoute {
 
     pub(crate) const fn is_rerun(&self) -> bool {
         self.rerun
+    }
+
+    /// Undoing Setup turned every harness off.
+    pub(crate) fn choose_none(&mut self, cx: &mut Context<Self>) {
+        self.chosen_harnesses = Some(Vec::new());
+        cx.notify();
     }
 
     pub(crate) fn chosen_harnesses(&self) -> Option<&[HarnessId]> {
@@ -356,39 +371,44 @@ mod tests {
 
     #[test]
     fn steps_run_in_order_and_skip_what_does_not_apply() {
-        use SetupStep::{Agents, Ready, Sources, Tools};
+        use SetupStep::{Agents, Ready, Review, Sources, Tools};
         let all = StepPlan {
+            review: true,
             sources: true,
             agents: true,
         };
-        assert_eq!(all.steps(), [Tools, Sources, Agents, Ready]);
-        assert_eq!(all.next(Tools), Sources);
+        assert_eq!(all.steps(), [Tools, Review, Sources, Agents, Ready]);
+        assert_eq!(all.next(Tools), Review);
+        assert_eq!(all.next(Review), Sources);
         assert_eq!(all.next(Sources), Agents);
         assert_eq!(all.next(Agents), Ready);
         assert_eq!(all.previous(Agents), Some(Sources));
-        assert_eq!(all.previous(Sources), Some(Tools));
+        assert_eq!(all.previous(Sources), Some(Review));
         assert_eq!(all.previous(Tools), None);
-        assert_eq!((all.number(Tools), all.count()), (1, 4));
-        assert_eq!((all.number(Ready), all.count()), (4, 4));
-        assert_eq!(all.saving_step(), Tools);
+        assert_eq!((all.number(Tools), all.count()), (1, 5));
+        assert_eq!((all.number(Ready), all.count()), (5, 5));
+        assert_eq!(all.saving_step(), Review);
 
         // Harness detected, no bundled CLI: Agents is skipped.
         let no_cli = StepPlan {
+            review: true,
             sources: true,
             agents: false,
         };
-        assert_eq!(no_cli.steps(), [Tools, Sources, Ready]);
-        assert_eq!(no_cli.saving_step(), Tools);
+        assert_eq!(no_cli.steps(), [Tools, Review, Sources, Ready]);
+        assert_eq!(no_cli.saving_step(), Review);
         assert_eq!(no_cli.next(Sources), Ready);
         assert_eq!(no_cli.previous(Ready), Some(Sources));
-        assert_eq!((no_cli.number(Ready), no_cli.count()), (3, 3));
+        assert_eq!((no_cli.number(Ready), no_cli.count()), (4, 4));
 
-        // No harness on this Mac: Sources and Agents are skipped (2 steps: Tools → Ready).
+        // No harness on this Mac: Review, Sources and Agents are skipped (2 steps: Tools → Ready).
         let none = StepPlan {
+            review: false,
             sources: false,
             agents: false,
         };
         assert_eq!(none.steps(), [Tools, Ready]);
+        assert_eq!(none.saving_step(), Tools);
         assert_eq!(none.next(Tools), Ready);
         assert_eq!(none.previous(Ready), Some(Tools));
         assert_eq!((none.number(Tools), none.count()), (1, 2));
@@ -522,7 +542,11 @@ mod tests {
     #[test]
     fn a_step_that_no_longer_applies_falls_forward() {
         use SetupStep::{Agents, Ready, Sources, Tools};
-        let plan = |sources, agents| StepPlan { sources, agents };
+        let plan = |sources, agents| StepPlan {
+            review: true,
+            sources,
+            agents,
+        };
         for ((sources, agents, step), shown) in [
             ((true, true, Sources), Sources),
             ((false, true, Sources), Agents),

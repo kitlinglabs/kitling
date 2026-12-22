@@ -610,7 +610,7 @@ impl InstallFlow {
             return;
         }
         let shown = body.clone();
-        let footer = cx.new(|_| InstallQuestionsFooter::new(body.clone()));
+        let footer = cx.new(|cx| InstallQuestionsFooter::new(body.clone(), cx));
         let opened = crate::shell::sheet_dialogs::open_sheet_dialog(
             self.link.sheet_dialogs(),
             Sheet::InstallQuestions,

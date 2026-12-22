@@ -58,7 +58,10 @@ where
             .members
             .into_iter()
             .map(|member| {
-                if member.becomes != super::MemberResource::New {
+                if !matches!(
+                    member.becomes,
+                    super::MemberResource::New | super::MemberResource::NewAs(_)
+                ) {
                     return Err(ValidationError::new(
                         "An added member is a new Resource",
                         "members",
@@ -72,13 +75,14 @@ where
                     allowed,
                     declined,
                     excluded_targets,
-                    ..
+                    becomes,
                 } = member;
                 Ok((
                     folder.check(&expected_digest)?,
                     upstream_path,
                     (allowed, declined),
                     excluded_targets,
+                    becomes,
                 ))
             })
             .collect::<Result<Vec<_>, AuthoringError>>()?;
@@ -93,7 +97,7 @@ where
                     input.source_id.to_string(),
                 )
             })?;
-        let joined_already = checked.iter().any(|(_, upstream_path, _, _)| {
+        let joined_already = checked.iter().any(|(_, upstream_path, ..)| {
             stored
                 .members
                 .iter()
@@ -137,8 +141,9 @@ where
         };
         let mut resources = Vec::with_capacity(checked.len());
         let mut baselines = Vec::with_capacity(checked.len());
-        for (folder, upstream_path, (allowed, declined), excluded_targets) in checked {
-            let resource = folder.new_resource(&snapshot, &self.ids.next_id(), &timestamp)?;
+        for (folder, upstream_path, (allowed, declined), excluded_targets, becomes) in checked {
+            let slug = becomes.slug_or(&folder.name);
+            let resource = folder.new_resource(&snapshot, slug, &self.ids.next_id(), &timestamp)?;
             let resource_id = ResourceId::try_new(resource.id.to_string())?;
             rows.approvals
                 .extend(kept_approvals(&resource_id, &allowed, &folder.manifest));

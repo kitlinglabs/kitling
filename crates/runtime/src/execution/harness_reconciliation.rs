@@ -192,6 +192,7 @@ pub(crate) fn execute_harness_reconciliation(
         Ok(ReadAnswer::Cancelled) => return step(None),
         Err(error) => return reconciliation_read_failed(&request, next, &error),
     };
+    scheduler.taken_names().forget_excluded(&detail);
     // Every plan of this step, and every later step of the pass, reuses the Targets the pass's
     // first read discovered.
     let discovered: std::sync::Arc<[HarnessTarget]> = request
@@ -438,34 +439,28 @@ fn reconcile_target(
             .iter()
             .any(|own| own.as_str() == target.id.as_str())
     {
-        // The person's own folder beside Kitling's plugin serves this harness: Kitling adds no
-        // second copy and never moves theirs (only finishing Setup does, to the Trash).
+        // The person's own folder serves this harness: Kitling adds no second copy and never
+        // moves theirs.
         tracing::debug!(
             resource_id = %detail.resource.id,
             target_id = %target.id,
-            "automatic Harness delivery left a beside-plugin copy alone"
+            "automatic Harness delivery left the person's own copy to serve this harness"
         );
         scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
         return ReconcileTargetOutcome::Continue;
     }
-    if let Some(path) = plan.instruction_file_taken(detail.resource.kind) {
-        if plan.held_by_other_resource {
-            log_instruction_file_taken(path, &detail.resource.id, &target.id);
-            scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
-            return ReconcileTargetOutcome::Continue;
-        }
-        return enqueue_sync_copy(detail, target, request, scheduler);
+    if let Some(hold) = plan.hold {
+        // The person renames the item, replaces what is there, or keeps it: never automatic.
+        tracing::debug!(
+            resource_id = %detail.resource.id,
+            target_id = %target.id,
+            ?hold,
+            "automatic Harness delivery left this Target alone: its name is taken there"
+        );
+        scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+        return ReconcileTargetOutcome::Continue;
     }
     if plan.replaces_unverified_files() {
-        if plan.held_by_other_resource {
-            tracing::debug!(
-                resource_id = %detail.resource.id,
-                target_id = %target.id,
-                "automatic Harness delivery left a path held by another Resource alone"
-            );
-            scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
-            return ReconcileTargetOutcome::Continue;
-        }
         return enqueue_sync_copy(detail, target, request, scheduler);
     }
     if !plan.needs_automatic_delivery(&detail.resource)
@@ -504,6 +499,25 @@ fn reconcile_target(
 fn is_source_changed_error(
     error: &CoordinatorError<library_backend::SqliteLibraryBackendError>,
 ) -> bool {
+    matches!(
+        planning_refusal(error),
+        Some(harnesses::error::HarnessError::SourceChanged(_))
+    )
+}
+
+/// The person's own folder or file a plan was refused for: it has the item's name.
+pub(crate) fn name_taken_at(
+    error: &CoordinatorError<library_backend::SqliteLibraryBackendError>,
+) -> Option<&std::path::Path> {
+    match planning_refusal(error)? {
+        harnesses::error::HarnessError::NameTaken(path) => Some(path),
+        _ => None,
+    }
+}
+
+fn planning_refusal(
+    error: &CoordinatorError<library_backend::SqliteLibraryBackendError>,
+) -> Option<&harnesses::error::HarnessError> {
     let CoordinatorError::Backend {
         source:
             library_backend::SqliteLibraryBackendError::Target(
@@ -512,12 +526,9 @@ fn is_source_changed_error(
         ..
     } = error
     else {
-        return false;
+        return None;
     };
-    matches!(
-        adapter.downcast_ref::<harnesses::error::HarnessError>(),
-        Some(harnesses::error::HarnessError::SourceChanged(_))
-    )
+    adapter.downcast_ref()
 }
 
 fn is_permissions_unreadable_error(
@@ -552,20 +563,6 @@ fn enqueue_sync_copy(
         );
         ReconcileTargetOutcome::Stop
     }
-}
-
-pub(super) fn log_instruction_file_taken(
-    path: &str,
-    resource_id: &ResourceId,
-    target_id: &domain::identifiers::TargetId,
-) {
-    // One per Target; a pass's summary line counts it among those left alone.
-    tracing::debug!(
-        error = %harnesses::error::HarnessError::InstructionFileTaken { path: path.into() },
-        resource_id = %resource_id,
-        target_id = %target_id,
-        "automatic Harness delivery left an instruction file alone"
-    );
 }
 
 type ReconciliationStep = (ResourceId, Option<HarnessReconciliationRequest>);
@@ -682,9 +679,8 @@ fn served_through_a_reader(
 }
 
 /// Targets whose copy Kitling delivered should leave: one a reader's folder now serves, one a
-/// harness's own plugin now provides or the person's own folder serves (beside Kitling's
-/// plugin, under another name, or put back from the Trash: the harness would load the item
-/// twice), or one at a Target that no longer takes the Resource's kind (Codex's user Target
+/// harness's own plugin now provides or the person's own folder serves (under another name, or
+/// in a folder the harness only reads: it would load the item twice), or one at a Target that no longer takes the Resource's kind (Codex's user Target
 /// stopped taking Commands), which no delivery would ever update again. Only copies with a receipt qualify, so
 /// a file the person wrote there is never touched; a served or provided copy only while it is
 /// unedited, and the removal plan re-hashes it under the write lock. The plan takes only the
@@ -823,6 +819,19 @@ pub(crate) fn automatic_reconciliation_targets(
         })
         .cloned()
         .collect()
+}
+
+/// The Targets a first pass over every harness delivers `detail` to, in the order it would.
+pub(crate) fn first_delivery_targets(
+    detail: &ResourceDetail,
+    active_harnesses: &[HarnessId],
+) -> Vec<HarnessTarget> {
+    let request = HarnessReconciliationRequest::all_active();
+    engine::target_application::automatic_delivery_order(
+        &detail.resource,
+        automatic_reconciliation_targets(detail, &request, active_harnesses),
+    )
+    .targets
 }
 
 pub(crate) fn execute_automatic_harness_mutation(

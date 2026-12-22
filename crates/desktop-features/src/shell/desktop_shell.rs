@@ -932,7 +932,7 @@ impl KitlingDesktop {
         }
         let catalog = self.harness_catalog();
         let library = self.library.clone();
-        let view = cx.new(|cx| SetupView::new(library, &self.shell_state, &catalog, cx));
+        let view = cx.new(|cx| SetupView::new(library, &catalog, cx));
         self.subscriptions.push(
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 SetupEvent::Retry => {

@@ -319,6 +319,11 @@ pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, libr
     if !registration.scheduler.enqueue_refresh() {
         tracing::warn!(%library, "the status could not be read again after delivery");
     }
+    show_lists_again(state, library);
+}
+
+/// Reads the open lists again. Nothing in the Library changed, so open details stay as they are.
+pub(super) fn show_lists_again(state: &mut LibraryRegistry, library: &LibraryId) {
     invalidate_and_deliver(state, library, None, |registration| {
         invalidate_query_families(registration, [QueryFamily::ResourceCollection])
     });

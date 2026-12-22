@@ -452,7 +452,7 @@ pub fn download_pick(
     if snapshot.upstream_digest != entry.upstream_digest {
         return Err(PickError::DigestMismatch);
     }
-    Ok(snapshot)
+    Ok(snapshot.from_repository(entry.source.clone()))
 }
 
 #[cfg(test)]

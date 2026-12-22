@@ -1,5 +1,6 @@
 //! Virtualized list rows and grid cards of the Resource collection view: a checkbox revealed on
-//! hover, the name and description, and nothing else but a quiet Off badge.
+//! hover, the name, where it came from and the description (or what needs the person instead),
+//! and nothing else but a quiet Off badge.
 
 use super::{
     CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
@@ -17,11 +18,10 @@ use crate::routes::library::request_presenters::WANTS_MORE_TOOLS;
 use crate::routes::library::tag_presenters::TAG;
 use crate::routes::resources::publish::share_sheet::{SHARE, SharedSkill};
 use crate::routes::resources::resource_presenters::{
-    COPY_INVOCATION, OFF, SHOW_IN_FINDER, current_plugin_name, resource_row_local_path,
-    turn_off_label,
+    COPY_INVOCATION, OFF, SHOW_IN_FINDER, resource_row_local_path, turn_off_label,
 };
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
-use crate::routes::resources::run_with::{row_claude_command, row_delivered_name};
+use crate::routes::resources::run_with::row_claude_command;
 use crate::routes::resources::selection::SelectedResource;
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
@@ -48,18 +48,8 @@ use gpui_component::{
 };
 use std::{ops::Range, rc::Rc};
 
-/// Which names rows show muted after their titles: the names harnesses get.
-#[derive(Clone)]
-enum RowNames {
-    /// A Project's page: its own items keep their name.
-    Project,
-    /// Elsewhere, with Kitling's prefix.
-    Library { prefix: SharedString },
-}
-
 #[derive(Clone)]
 struct RowDisplay {
-    names: RowNames,
     show_usage: bool,
     /// Only where kinds mix (a Project's All tab): a single-kind page is its kind.
     show_kind: bool,
@@ -76,6 +66,9 @@ const EMPTY_BAR_OPACITY: f32 = 0.35;
 const RESOURCE_DESCRIPTION_MAX_WIDTH: f32 = 960.;
 const RESOURCE_COMPACT_DESCRIPTION_MAX_WIDTH: f32 = 420.;
 const COMPACT_NAME_MAX_WIDTH: f32 = 280.;
+const COMPACT_SOURCE_MAX_WIDTH: f32 = 160.;
+/// Where a row came from gives up its width before the name gives up any.
+const SOURCE_FLEX_SHRINK: f32 = 1000.;
 /// The row's hover group: its checkbox shows while the pointer is over it.
 const ROW_GROUP: &str = "resource-row";
 /// The description tooltip's widest line: about 55 characters of `text_sm`, a readable measure
@@ -166,13 +159,6 @@ impl ResourceCollectionView {
         let route = self.library_route.read(cx);
         let model = route.model();
         RowDisplay {
-            names: if model.workspace_selection.project_id().is_some() {
-                RowNames::Project
-            } else {
-                RowNames::Library {
-                    prefix: current_plugin_name(cx).into(),
-                }
-            },
             show_usage: resource_sort_shows_usage(model.resource_sort),
             // A Project of one kind has nothing to tell apart.
             show_kind: rows_show_kind_icon(model.kind_filter)
@@ -325,10 +311,12 @@ impl ResourceCollectionView {
         let plugin = self.plugin_line(row, cx);
         let wants_more_tools = self.wants_more_tools(row, cx);
         let dim_off = labels.off;
-        let description: SharedString = labels.edit_lead.as_ref().map_or_else(
-            || labels.description.clone(),
-            |lead| row_description(&labels.description, lead).into(),
-        );
+        let source = self.row_source(row, cx);
+        let description: SharedString = match (&labels.problem, &labels.edit_lead) {
+            (Some(problem), _) => problem.clone(),
+            (None, Some(lead)) => row_description(&labels.description, lead).into(),
+            (None, None) => labels.description.clone(),
+        };
         div()
             .id(resource_item_id("resource-card", labels))
             .test_support()
@@ -394,7 +382,7 @@ impl ResourceCollectionView {
                         )
                     })
                     .child(
-                        Self::render_row_name(row, labels, display, dim_off, wants_more_tools, cx)
+                        Self::render_row_heading(labels, source, wants_more_tools, cx)
                             .flex_1()
                             .pr_6(),
                     ),
@@ -408,7 +396,9 @@ impl ResourceCollectionView {
                     .min_w_0()
                     .text_xs()
                     .line_height(px(GRID_DESCRIPTION_LINE_HEIGHT))
-                    .text_color(if dim_off {
+                    .text_color(if labels.problem.is_some() {
+                        cx.theme().warning
+                    } else if dim_off {
                         cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
                     } else {
                         cx.theme().muted_foreground
@@ -455,7 +445,29 @@ impl ResourceCollectionView {
                 crate::features::relative_time::zone(cx),
             )
         });
-        sources.row_line(&row.id, update_check)
+        let line = sources.row_line(&row.id, update_check);
+        // A plugin's line names it already.
+        match self.row_source(row, cx).filter(|_| row.plugin.is_none()) {
+            Some(source) => Some(line.map_or_else(
+                || format!("From {source}"),
+                |line| format!("From {source}. {line}"),
+            )),
+            None => line,
+        }
+    }
+
+    /// Where `row` came from: its plugin, or the repository it follows. `None` for an item of
+    /// the person's own.
+    fn row_source(&self, row: &ResourceListEntry, cx: &App) -> Option<SharedString> {
+        if let Some(plugin) = &row.plugin {
+            return Some(plugin.clone().into());
+        }
+        let sources = self.library.read(cx).sources().read(cx);
+        let status = sources.for_resource(&row.id)?;
+        Some(
+            crate::routes::discover::sources::source_presenters::list_name(&status.source.kind)
+                .into(),
+        )
     }
 
     fn wants_more_tools(&self, row: &ResourceListEntry, cx: &App) -> bool {
@@ -540,41 +552,64 @@ impl ResourceCollectionView {
         let ProjectedRow(row, labels) = projected;
         let plugin = self.plugin_line(row, cx);
         let wants_more_tools = self.wants_more_tools(row, cx);
-        // Where it came from stays in the row's name for assistive technology; the row shows
-        // only its name and description.
+        let source = self.row_source(row, cx);
         (
             Self::row_label_with_marker(labels, plugin.as_deref(), wants_more_tools),
-            Self::render_resource_row_copy(projected, wants_more_tools, display, cx),
+            Self::render_resource_row_copy(projected, source, wants_more_tools, display, cx),
         )
     }
 
-    fn render_row_name(
-        row: &ResourceListEntry,
+    /// The name on the left and where it came from on the right.
+    fn render_row_heading(
         labels: &ResourceRowLabels,
-        display: &RowDisplay,
-        dim_off: bool,
+        source: Option<SharedString>,
         wants_more_tools: bool,
         cx: &App,
     ) -> gpui::Div {
+        h_flex()
+            .min_w_0()
+            .gap_3()
+            .child(Self::render_row_name(labels, wants_more_tools, cx))
+            .children(Self::render_row_source(labels, source, cx).map(gpui::Styled::ml_auto))
+    }
+
+    /// The plugin or repository, or the name harnesses use when the search matched only that.
+    fn render_row_source(
+        labels: &ResourceRowLabels,
+        source: Option<SharedString>,
+        cx: &App,
+    ) -> Option<gpui::Div> {
+        let full_name = labels
+            .full_name
+            .clone()
+            .filter(|_| labels.found_by_full_name);
+        let mono = full_name.is_some();
+        let text = full_name.or(source)?;
         let id = labels.accessibility_id.clone();
-        // The name a person types in a harness, muted after the title, where it differs.
-        let delivered = row_delivered_name(
-            row.kind,
-            row.slug.as_str(),
-            row.plugin.as_deref(),
-            match &display.names {
-                RowNames::Project => None,
-                RowNames::Library { prefix } => Some(prefix.as_ref()),
-            },
-            &row.loaded_paths,
-        )
-        .filter(|delivered| delivered.as_str() != labels.name.as_ref());
+        let mut part = div()
+            .debug_selector(move || format!("resource-row-source-{id}"))
+            .min_w_0()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .when(mono, |this| {
+                this.font_family(cx.theme().mono_font_family.clone())
+            })
+            .truncate()
+            .child(text);
+        part.style().flex_shrink = Some(SOURCE_FLEX_SHRINK);
+        Some(part)
+    }
+
+    fn render_row_name(labels: &ResourceRowLabels, wants_more_tools: bool, cx: &App) -> gpui::Div {
+        let id = labels.accessibility_id.clone();
+        let dim_off = labels.off;
         h_flex()
             .min_w_0()
             .items_center()
             .gap_2()
             .child(
                 div()
+                    .id(resource_item_id("resource-row-name", labels))
                     .debug_selector(move || format!("resource-row-name-{id}"))
                     .min_w_0()
                     .text_sm()
@@ -586,21 +621,13 @@ impl ResourceCollectionView {
                         }
                     })
                     .truncate()
+                    .when_some(labels.full_name.clone(), |this, full_name| {
+                        this.tooltip(move |window, cx| {
+                            Tooltip::new(full_name.clone()).build(window, cx)
+                        })
+                    })
                     .child(labels.name.clone()),
             )
-            .when_some(delivered, |this, delivered| {
-                let id = labels.accessibility_id.clone();
-                this.child(
-                    div()
-                        .debug_selector(move || format!("resource-row-delivered-name-{id}"))
-                        .min_w_0()
-                        .text_xs()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_color(cx.theme().muted_foreground)
-                        .truncate()
-                        .child(delivered),
-                )
-            })
             .when(dim_off, |this| {
                 this.child(Self::render_off_pill(resource_item_id(
                     "resource-row-off",
@@ -612,20 +639,51 @@ impl ResourceCollectionView {
             })
     }
 
+    /// The name harnesses use, where it is not the title, then more of the description.
+    fn description_tooltip(
+        labels: &ResourceRowLabels,
+    ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+        let full = labels.full_description.clone();
+        let full_name = labels.full_name.clone();
+        move |window, cx| {
+            let full = full.clone();
+            let full_name = full_name.clone();
+            Tooltip::element(move |_, cx| {
+                div()
+                    .max_w(px(DESCRIPTION_TOOLTIP_MAX_WIDTH))
+                    .children(full_name.clone().map(|name| {
+                        div()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(name)
+                    }))
+                    .child(
+                        div()
+                            .line_clamp(DESCRIPTION_TOOLTIP_MAX_LINES)
+                            .text_ellipsis()
+                            .child(full.clone()),
+                    )
+            })
+            .build(window, cx)
+        }
+    }
+
     fn render_resource_row_copy(
         ProjectedRow(row, labels): ProjectedRow<'_>,
+        source: Option<SharedString>,
         wants_more_tools: bool,
         display: &RowDisplay,
         cx: &App,
     ) -> gpui::AnyElement {
         let dim_off = labels.off;
-        let name = Self::render_row_name(row, labels, display, dim_off, wants_more_tools, cx);
         // One muted line (about 100 characters), so the eye scans names; the tooltip previews
         // more of the description. A row without one draws none, so its name centres on the row.
-        let description_text = labels.description.clone();
+        let description_text = labels
+            .problem
+            .clone()
+            .unwrap_or_else(|| labels.description.clone());
         let has_description = !description_text.is_empty();
         let description = has_description.then(|| {
-            let full = labels.full_description.clone();
+            let tooltip = Self::description_tooltip(labels);
             div()
                 .id(resource_item_id("resource-row-description", labels))
                 .max_w(px(if display.compact {
@@ -634,27 +692,23 @@ impl ResourceCollectionView {
                     RESOURCE_DESCRIPTION_MAX_WIDTH
                 }))
                 .text_xs()
-                .text_color(if dim_off {
+                .text_color(if labels.problem.is_some() {
+                    cx.theme().warning
+                } else if dim_off {
                     cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
                 } else {
                     cx.theme().muted_foreground
                 })
                 .truncate()
-                .tooltip(move |window, cx| {
-                    let full = full.clone();
-                    Tooltip::element(move |_, _| {
-                        div()
-                            .max_w(px(DESCRIPTION_TOOLTIP_MAX_WIDTH))
-                            .line_clamp(DESCRIPTION_TOOLTIP_MAX_LINES)
-                            .text_ellipsis()
-                            .child(full.clone())
-                    })
-                    .build(window, cx)
-                })
+                .tooltip(tooltip)
                 .child(description_text)
         });
         // An edit made in a harness folder leads the line in the foreground colour.
-        let description = match &labels.edit_lead {
+        let description = match labels
+            .edit_lead
+            .as_ref()
+            .filter(|_| labels.problem.is_none())
+        {
             Some(lead) => Some(
                 h_flex()
                     .min_w_0()
@@ -677,10 +731,15 @@ impl ResourceCollectionView {
                             .flex_1()
                             .min_w_0()
                             .gap_3()
-                            .child(name.flex_shrink_0().max_w(px(COMPACT_NAME_MAX_WIDTH)))
+                            .child(
+                                Self::render_row_name(labels, wants_more_tools, cx)
+                                    .flex_shrink_0()
+                                    .max_w(px(COMPACT_NAME_MAX_WIDTH)),
+                            )
+                            .child(div().flex_1().min_w_0().children(description))
                             .children(
-                                description
-                                    .map(|description| div().flex_1().min_w_0().child(description)),
+                                Self::render_row_source(labels, source, cx)
+                                    .map(|source| source.max_w(px(COMPACT_SOURCE_MAX_WIDTH))),
                             ),
                     )
                 } else {
@@ -691,7 +750,12 @@ impl ResourceCollectionView {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(name)
+                            .child(Self::render_row_heading(
+                                labels,
+                                source,
+                                wants_more_tools,
+                                cx,
+                            ))
                             .children(description),
                     )
                 }
@@ -910,7 +974,6 @@ impl ResourceCollectionView {
             row.plugin_harnesses
                 .iter()
                 .any(|harness| runtime::harness_catalog::namespaces_by_plugin(*harness)),
-            &current_plugin_name(cx),
         );
         let data_root = self.library.read(cx).data_root();
         let has_local_path =
@@ -1038,6 +1101,57 @@ mod tests {
         assert!(
             offset <= gpui::px(1.),
             "the name sits {offset:?} off the checkbox's centre (name {name:?}, box {check:?})"
+        );
+    }
+
+    #[gpui::test]
+    fn where_a_row_came_from_gives_up_its_width_before_the_name(cx: &mut gpui::TestAppContext) {
+        use super::ResourceCollectionView;
+        use crate::routes::library::library_presenters::ResourceRowLabels;
+        use gpui::{IntoElement as _, ParentElement as _, Styled as _, point, px, size};
+
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let labels = ResourceRowLabels {
+            name: "growth-marketing-strategist".into(),
+            accessibility_id: "row".into(),
+            ..ResourceRowLabels::default()
+        };
+        let mut widths = |width: f32| {
+            let labels = labels.clone();
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(width), px(60.)),
+                move |_, cx| {
+                    gpui::div()
+                        .flex()
+                        .flex_col()
+                        .w(px(width))
+                        .child(ResourceCollectionView::render_row_heading(
+                            &labels,
+                            Some("a-long-plugin-name-from-somewhere".into()),
+                            false,
+                            cx,
+                        ))
+                        .into_any_element()
+                },
+            );
+            let mut part = |selector| {
+                cx.debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{selector} is drawn"))
+            };
+            (
+                part("resource-row-name-row"),
+                part("resource-row-source-row"),
+            )
+        };
+        let (wide_name, wide_source) = widths(700.);
+        let (name, source) = widths(300.);
+        assert_eq!(wide_source.right(), px(700.), "it keeps to the right edge");
+        assert!(source.size.width < wide_source.size.width);
+        assert!(
+            (name.size.width - wide_name.size.width).abs() < px(1.),
+            "the name keeps its width: {wide_name:?}, then {name:?}"
         );
     }
 
@@ -1328,7 +1442,7 @@ mod tests {
         let clipboard = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
         assert_eq!(
             clipboard.as_deref(),
-            Some("/kitling:beta"),
+            Some("/beta"),
             "Copy invocation copies the right-clicked row's command, not the selected one's"
         );
 

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 impl SupervisorHandle {
     /// Windows re-render only when it changed.
     pub(super) fn publish_harness_availability(&self, cx: &mut App) {
-        let (availability, read_model, detection_landed, root_changes, plugin_name) = {
+        let (availability, read_model, detection_landed, root_changes) = {
             let state = self.state.borrow();
             let Some(availability) = state.harness_availability.clone() else {
                 return;
@@ -27,19 +27,16 @@ impl SupervisorHandle {
                 state.current_harness_read_model(),
                 matches!(state.harness_detection, HarnessDetectionCache::Detected(..)),
                 state.root_changes.clone(),
-                state.harness_host.plugin_name(),
             )
         };
         availability.update(cx, |availability, cx| {
             if availability.read_model != read_model
                 || availability.detection_landed != detection_landed
                 || availability.root_changes != root_changes
-                || availability.plugin_name != plugin_name
             {
                 availability.read_model = read_model;
                 availability.detection_landed = detection_landed;
                 availability.root_changes = root_changes;
-                availability.plugin_name = plugin_name;
                 cx.notify();
             }
         });
@@ -122,32 +119,6 @@ impl SupervisorHandle {
         };
         for library in libraries {
             self.read_harness_plugins_again(&library, cx);
-        }
-    }
-
-    /// Sets Kitling's prefix (`None`: the default, `kitling`), which also names its plugin.
-    ///
-    /// Takes effect without a restart: each open Library reconciles every active Harness, moving
-    /// what was delivered under the former names. A name
-    /// `engine::plugin_name::valid_plugin_name` refuses is the default. The caller persists it.
-    pub fn set_plugin_name(&self, cx: &mut App, name: Option<String>) {
-        let changed = {
-            let mut state = self.state.borrow_mut();
-            let previous = state.harness_host.plugin_name();
-            state.harness_host.rename_plugin(name);
-            if state.harness_host.plugin_name() == previous {
-                false
-            } else {
-                let active = state.harness_read_model().active();
-                state.refresh_harness_source_roots(self, cx, &active, true);
-                for registration in state.libraries.values() {
-                    let _ = registration.scheduler.enqueue_all_harness_reconciliation();
-                }
-                true
-            }
-        };
-        if changed {
-            self.publish_harness_availability(cx);
         }
     }
 

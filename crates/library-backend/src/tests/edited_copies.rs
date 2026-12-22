@@ -233,7 +233,7 @@ impl Delivered {
     }
 
     fn cursor_copy(&self) -> PathBuf {
-        self.home.path().join(".cursor/skills/kitling-code-review")
+        self.home.path().join(".cursor/skills/code-review")
     }
 
     fn cursor_target(&self) -> Result<String, Box<dyn Error>> {
@@ -354,16 +354,6 @@ impl Delivered {
     }
 }
 
-/// `text` as Kitling delivers it to `harness`: named `kitling-code-review`, except in Kitling's
-/// own plugin (Claude Code), where the plugin carries the prefix.
-fn delivered_text(harness: HarnessId, text: &str) -> String {
-    if harness == HarnessId::ClaudeCode {
-        text.to_owned()
-    } else {
-        text.replacen("name: code-review", "name: kitling-code-review", 1)
-    }
-}
-
 fn same_path(left: &Path, right: &Path) -> bool {
     left.canonicalize().ok() == right.canonicalize().ok()
 }
@@ -438,11 +428,7 @@ fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_e
 
     assert!(fixture.deliver()? > 0);
     for harness in [HarnessId::Codex, HarnessId::Cursor, HarnessId::ClaudeCode] {
-        assert_eq!(
-            fixture.copy_text(harness)?,
-            delivered_text(harness, EDITED_SKILL),
-            "{harness:?}"
-        );
+        assert_eq!(fixture.copy_text(harness)?, EDITED_SKILL, "{harness:?}");
     }
     assert_eq!(fixture.observe()?.attention_count, 0);
     Ok(())
@@ -571,10 +557,7 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
         )?;
         Ok(())
     })?;
-    let command_file = fixture
-        .home
-        .path()
-        .join(".cursor/commands/kitling-review-pr.md");
+    let command_file = fixture.home.path().join(".cursor/commands/review-pr.md");
     let library = fixture.resource()?.entrypoint_content.clone();
     let delivered = fs::read_to_string(&command_file)?;
     assert!(
@@ -585,7 +568,7 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
         !fixture
             .home
             .path()
-            .join(".codex/prompts/kitling-review-pr.md")
+            .join(".codex/prompts/review-pr.md")
             .exists(),
         "deprecated ~/.codex/prompts receives no delivered Command"
     );
@@ -633,7 +616,7 @@ fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
     assert_eq!(fixture.library_text()?, EDITED_SKILL, "head stays");
     assert_eq!(
         fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, EDITED_SKILL),
+        EDITED_SKILL,
         "Cursor overwritten with head"
     );
     assert_eq!(
@@ -671,10 +654,7 @@ fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
         *saved[0].revision_id()
     );
     fixture.deliver()?;
-    assert_eq!(
-        fixture.copy_text(HarnessId::Codex)?,
-        delivered_text(HarnessId::Codex, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::Codex)?, EDITED_SKILL);
     Ok(())
 }
 
@@ -754,10 +734,7 @@ fn an_edit_and_a_newer_version_changing_different_files_merge() -> Result<(), Bo
         [] as [engine::read_models::TakenCopy; 0]
     );
     fixture.deliver()?;
-    assert_eq!(
-        fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     assert!(fixture.copy(HarnessId::Codex)?.join("notes.md").is_file());
     Ok(())
 }
@@ -777,14 +754,8 @@ fn copies_edited_differently_are_both_saved_and_overwritten() -> Result<(), Box<
     let status = fixture.observe_after_quiet()?;
 
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "head unchanged");
-    assert_eq!(
-        fixture.copy_text(HarnessId::ClaudeCode)?,
-        delivered_text(HarnessId::ClaudeCode, LIBRARY_SKILL)
-    );
-    assert_eq!(
-        fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, LIBRARY_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, LIBRARY_SKILL);
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, LIBRARY_SKILL);
     assert_eq!(
         fixture.status(HarnessId::ClaudeCode)?,
         Some(InstallationStatus::InSync)
@@ -912,7 +883,7 @@ fn with_agent_writes_off_an_edit_is_saved_and_reverted() -> Result<(), Box<dyn E
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "head unchanged");
     assert_eq!(
         fixture.copy_text(HarnessId::ClaudeCode)?,
-        delivered_text(HarnessId::ClaudeCode, LIBRARY_SKILL),
+        LIBRARY_SKILL,
         "reverted to Kitling's version"
     );
     assert_eq!(
@@ -1129,7 +1100,7 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
         saved[0].origin(),
         Some(&RevisionOrigin::SavedFromHarness {
             harness: HarnessId::Cursor,
-            path: "~/.cursor/skills/kitling-code-review".to_owned(),
+            path: "~/.cursor/skills/code-review".to_owned(),
         })
     );
     assert!(
@@ -1145,10 +1116,7 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
         )?,
         "the copy is kept as a saved copy"
     );
-    assert_eq!(
-        fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     assert_eq!(
         fixture
             .receipt(HarnessId::Cursor)?
@@ -1210,10 +1178,7 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids,
     })?;
-    assert_eq!(
-        fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     let mut store = LibraryStore::open(fixture.library.path())?;
     assert!(store.revision_holds_file(
         &resource_id,
@@ -1253,7 +1218,7 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids: target_ids.clone(),
     });
-    assert_backend_refused(&raced, |error| target_changed(error, "kitling-code-review"));
+    assert_backend_refused(&raced, |error| target_changed(error, "code-review"));
     assert_eq!(
         fs::read_to_string(&cursor_skill)?,
         NEWER_COPY,
@@ -1277,10 +1242,7 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids,
     })?;
-    assert_eq!(
-        fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     let mut store = LibraryStore::open(fixture.library.path())?;
     assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
     assert!(store.revision_holds_file(
@@ -1350,10 +1312,7 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
         resource_id: resource_id.clone(),
         target_ids,
     })?;
-    assert_eq!(
-        fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     assert_eq!(
         fixture
             .receipt(HarnessId::Cursor)?
@@ -1454,10 +1413,7 @@ fn an_edit_to_a_tracked_copy_holding_the_head_is_adopted_and_delivered()
     );
 
     assert!(fixture.deliver()? > 0);
-    assert_eq!(
-        fixture.copy_text(HarnessId::ClaudeCode)?,
-        delivered_text(HarnessId::ClaudeCode, EDITED_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, EDITED_SKILL);
     assert_eq!(
         fs::read_to_string(fixture.home_copy(AGENTS_COPY).join("SKILL.md"))?,
         EDITED_SKILL
@@ -1619,10 +1575,7 @@ fn a_tracked_and_a_delivered_copy_edited_differently_are_both_saved_and_overwrit
             .map(|receipt| receipt.status),
         Some(InstallationStatus::InSync)
     );
-    assert_eq!(
-        fixture.copy_text(HarnessId::ClaudeCode)?,
-        delivered_text(HarnessId::ClaudeCode, LIBRARY_SKILL)
-    );
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, LIBRARY_SKILL);
     assert_eq!(
         fs::read_to_string(fixture.home_copy(AGENTS_COPY).join("SKILL.md"))?,
         LIBRARY_SKILL
@@ -1659,7 +1612,7 @@ fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), B
         fixture.observe_after_quiet()?;
         assert_eq!(
             fixture.copy_text(HarnessId::Cursor)?,
-            delivered_text(HarnessId::Cursor, LIBRARY_SKILL),
+            LIBRARY_SKILL,
             "overwrite {round} succeeds"
         );
         assert!(fixture.detail()?.taken_copies.is_empty());
@@ -1686,7 +1639,7 @@ fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), B
     fixture.observe()?;
     assert_eq!(
         fixture.copy_text(HarnessId::Cursor)?,
-        delivered_text(HarnessId::Cursor, LIBRARY_SKILL),
+        LIBRARY_SKILL,
         "sync resumes after the hour window expires"
     );
     assert!(fixture.detail()?.taken_copies.is_empty());
@@ -1703,10 +1656,7 @@ fn repeated_sync_of_same_differing_bytes_does_not_duplicate_saved_copy()
     for _ in 0..2 {
         fixture.edit_copy(HarnessId::Cursor, EDITED_SKILL)?;
         fixture.observe_after_quiet()?;
-        assert_eq!(
-            fixture.copy_text(HarnessId::Cursor)?,
-            delivered_text(HarnessId::Cursor, LIBRARY_SKILL)
-        );
+        assert_eq!(fixture.copy_text(HarnessId::Cursor)?, LIBRARY_SKILL);
     }
 
     let mut store = LibraryStore::open(fixture.library.path())?;

@@ -320,11 +320,8 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
         assert!(!text.contains("Grep for"), "{folder} is not stale: {text}");
     }
     assert!(
-        home_text(
-            &fixture,
-            ".claude/skills/kitling/skills/release-tools-search/SKILL.md"
-        )?
-        .contains("Search for $ARGUMENTS."),
+        home_text(&fixture, ".claude/skills/release-tools-search/SKILL.md")?
+            .contains("Search for $ARGUMENTS."),
         "Claude Code gets it in Kitling's plugin"
     );
     assert!(
@@ -478,7 +475,7 @@ fn an_agent_edited_in_a_harness_keeps_yours_and_says_where() -> Result<(), Box<d
             .iter()
             .map(|clash| clash.options)
             .collect::<Vec<_>>(),
-        [ClashOptions::KeepYoursOnly(NotReplaceable::EditedIn(
+        [ClashOptions::CantReplace(NotReplaceable::EditedIn(
             HarnessId::OpenCode
         ))]
     );

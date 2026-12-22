@@ -3,8 +3,8 @@
 //!
 //! The application never names the `harnesses` adapter's types. It holds a [`HarnessHost`] and
 //! asks it what it needs: the read model, the active Harnesses, the roots to watch, or a Library
-//! runtime opened over it. Clones share the configuration and the plugin name, so a change
-//! through one reaches every Library opened from another.
+//! runtime opened over it. Clones share the configuration, so a change through one
+//! reaches every Library opened from another.
 
 use std::path::{Path, PathBuf};
 
@@ -99,15 +99,6 @@ impl HarnessHost {
     #[must_use]
     pub fn active_harnesses(&self) -> Vec<HarnessId> {
         self.configuration.active_harnesses(&self.environment)
-    }
-
-    #[must_use]
-    pub fn plugin_name(&self) -> String {
-        self.environment.plugin_name()
-    }
-
-    pub fn rename_plugin(&self, name: Option<String>) {
-        self.environment.rename_plugin(name);
     }
 
     #[must_use]

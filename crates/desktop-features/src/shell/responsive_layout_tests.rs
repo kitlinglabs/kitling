@@ -2,9 +2,8 @@
 //! primary sidebar, the two-pane Prompts and Contexts routes, the Library toolbar, and the
 //! Settings rows that hold a field and a button.
 
-use crate::actions::{ShowContexts, ShowPrompts, ShowSettings, ToggleSidebar};
+use crate::actions::{ShowContexts, ShowPrompts, ToggleSidebar};
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::shell::navigation::SettingsPage;
 use crate::test_harness::{
     ShellFrame, TempLibrary, click, mount, open_library, redraw, settle, settle_library,
 };
@@ -212,28 +211,6 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
             && ring.right() <= bounds.right()
             && ring.bottom() <= bounds.bottom(),
         "the ring {ring:?} lies outside the item {bounds:?}, which clips it"
-    );
-}
-
-#[gpui::test]
-fn the_prefix_field_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
-    view.update_in(cx, |view, window, cx| {
-        view.show_settings(&ShowSettings, window, cx);
-        view.set_settings_page(SettingsPage::Harnesses, window, cx);
-    });
-    settle(cx);
-    resize(cx, COMPACT);
-    redraw(cx);
-    let (field, viewport) = cx.update(|window, _| {
-        (
-            rendered_node(window, "prefix-field").bounds(),
-            window.viewport_size(),
-        )
-    });
-    assert!(
-        field.right() <= viewport.width,
-        "the prefix field {field:?} runs past the {viewport:?} window"
     );
 }
 

@@ -20,12 +20,13 @@ use crate::routes::discover::sources::sources_state::{SourcesLoad, SourcesState}
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, TakenFileChoice, available_harnesses,
-    delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
-    installation_facts, off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
-    resource_detail_not_installed_anywhere, resource_local_path, taken_copy_holders,
-    taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines, taken_copy_project,
-    taken_copy_reasons, taken_copy_targets, taken_file_lines, taken_file_mutation,
+    InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, TakenFileChoice, also_loaded_lines,
+    available_harnesses, delivery_exception, display_home, follow_banner,
+    has_duplicate_leading_title, installation_facts, off_fact, override_file_lines, plugin_lines,
+    render_resource_edit_status, resource_detail_not_installed_anywhere, resource_local_path,
+    taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines,
+    taken_copy_project, taken_copy_reasons, taken_copy_replace_mutation, taken_copy_targets,
+    taken_file_lines, taken_file_mutation,
 };
 use crate::routes::resources::run_with::{RunWith, run_with};
 use crate::routes::resources::selection::Selection;
@@ -160,9 +161,10 @@ pub(crate) enum ResourceDetailEvent {
     /// A link line's Remove link or Replace link with Kitling's copy: removes only that link,
     /// by the line's position among the detail's taken copies.
     RemoveTakenCopyLink(usize),
-    /// A folder from before Kitling's Try again (it could not move) or Move to Trash (another
-    /// tool put it back): moves every such folder to the Trash.
-    MoveOldFolders,
+    /// Rename on a taken name's line: opens the editor, whose name makes the identifier.
+    RenameForTakenCopy,
+    /// Replace on a taken name's line: Kitling's version takes the person's own copy's place.
+    ReplaceTakenCopy(usize),
     /// An edited copy in an untrusted Project: Review project opens that Project's page, where
     /// it is trusted, by the line's position among the detail's taken copies.
     ReviewTakenCopyProject(usize),
@@ -240,7 +242,7 @@ struct Derived {
     excluded_targets: Arc<[String]>,
     taken_files: Arc<[SharedString]>,
     taken_copies: facts::TakenCopies,
-    override_files: Arc<[SharedString]>,
+    delivery_notes: Arc<[SharedString]>,
 }
 
 #[derive(Default)]
@@ -273,7 +275,12 @@ impl DetailDerivations {
                     .collect(),
                 targets: taken_copy_targets(detail).into(),
             },
-            override_files: shared(override_file_lines(detail)),
+            delivery_notes: shared(
+                override_file_lines(detail)
+                    .into_iter()
+                    .chain(also_loaded_lines(detail))
+                    .collect::<Vec<_>>(),
+            ),
         };
         self.0 = Some((Arc::clone(detail), derived.clone()));
         derived
@@ -692,7 +699,7 @@ impl ResourceDetailView {
             plugin_lines: lines,
             taken_files: derived.taken_files,
             taken_copies: derived.taken_copies,
-            override_files: derived.override_files,
+            delivery_notes: derived.delivery_notes,
             view: cx.weak_entity(),
             // Beside the list, the sidebar's footer says no harness gets anything; alone in a
             // compact window, the details still say it.
@@ -1403,12 +1410,21 @@ impl super::ResourceRoute {
                     });
                 }
             }
-            ResourceDetailEvent::MoveOldFolders => {
-                if let Some(library) = self.library.read(cx).library_id(cx) {
-                    cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
-                        .handle()
-                        .move_old_folders(&library, cx)
-                        .detach_and_log_err(cx);
+            ResourceDetailEvent::RenameForTakenCopy => {
+                // The name makes the identifier harnesses call it by, so renaming is editing.
+                if let Some(inspector) = self.inspector_view.clone() {
+                    inspector.update(cx, |inspector, cx| inspector.start_editing(window, cx));
+                }
+            }
+            ResourceDetailEvent::ReplaceTakenCopy(index) => {
+                if let Some(mutation) = self
+                    .selected_detail()
+                    .and_then(|detail| taken_copy_replace_mutation(detail, index))
+                {
+                    let install = self.library.read(cx).services().install;
+                    install.update(cx, |flow, cx| {
+                        flow.submit_target_choice(mutation, window, cx);
+                    });
                 }
             }
             ResourceDetailEvent::ShowTakenCopy(index) => {

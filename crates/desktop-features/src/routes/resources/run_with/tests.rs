@@ -19,12 +19,12 @@ fn detail(kind: ResourceKind, slug: &str, plugin: Option<&str>) -> ResourceDetai
     detail
 }
 
-/// Kitling delivered the Resource to `harness` at user scope, with the prefix `kitling` on.
+/// Kitling delivered the Resource to `harness` at user scope.
 fn deliver(detail: &mut ResourceDetail, harness: HarnessId) {
     let id = harness.wire_value().to_owned();
-    let mut target = test_target(&format!("target-{id}"), harness);
-    target.install_roots.name_prefix = Some("kitling".to_owned());
-    detail.targets.push(target);
+    detail
+        .targets
+        .push(test_target(&format!("target-{id}"), harness));
     detail.installation_receipts.push(test_receipt(
         &id,
         harness,
@@ -61,8 +61,8 @@ fn run(detail: &ResourceDetail) -> RunWith {
 }
 
 #[test]
-fn an_own_skill_shows_claude_codes_command_then_the_name_every_other_harness_types() {
-    let mut detail = detail(ResourceKind::Skill, "zoom-out", None);
+fn a_skill_shows_exactly_what_each_harness_takes() {
+    let mut detail = detail(ResourceKind::Skill, "deploy", None);
     for harness in [
         HarnessId::Omp,
         HarnessId::ClaudeCode,
@@ -80,39 +80,36 @@ fn an_own_skill_shows_claude_codes_command_then_the_name_every_other_harness_typ
         lines(&run_with),
         [
             (
-                "/kitling:zoom-out",
-                "Claude Code",
-                "Copy the Claude Code command"
+                "/deploy",
+                "Claude Code and Cursor",
+                "Copy the command for Claude Code and Cursor"
             ),
+            ("$deploy", "Codex", "Copy the command for Codex"),
+            ("@deploy", "OpenCode", "Copy the command for OpenCode"),
             (
-                "kitling-zoom-out",
-                "Other harnesses",
-                "Copy the name for other harnesses"
+                "/skill:deploy",
+                "Pi and omp",
+                "Copy the command for Pi and omp"
             ),
         ]
     );
     assert_eq!(
         run_with.hint.as_deref(),
-        Some(
-            "Type $kitling-zoom-out in Codex, /kitling-zoom-out in Cursor, @kitling-zoom-out in \
-             OpenCode, /skill:kitling-zoom-out in Pi and omp. Amp loads it automatically."
-        )
+        Some("Amp loads it automatically.")
     );
 }
 
 #[test]
-fn the_hint_names_only_the_harnesses_the_skill_is_delivered_to() {
-    let mut detail = detail(ResourceKind::Skill, "zoom-out", None);
-    deliver(&mut detail, HarnessId::ClaudeCode);
-    deliver(&mut detail, HarnessId::Codex);
+fn a_skill_no_harness_runs_by_hand_shows_its_name() {
+    let mut detail = detail(ResourceKind::Skill, "deploy", None);
+    deliver(&mut detail, HarnessId::Amp);
+    let run_with = run(&detail);
     assert_eq!(
-        run(&detail).hint.as_deref(),
-        Some("Type $kitling-zoom-out in Codex.")
+        lines(&run_with),
+        [("deploy", "Amp", "Copy the command for Amp")]
     );
-    let mut automatic = self::detail(ResourceKind::Skill, "zoom-out", None);
-    deliver(&mut automatic, HarnessId::Amp);
     assert_eq!(
-        run(&automatic).hint.as_deref(),
+        run_with.hint.as_deref(),
         Some("Amp loads it automatically.")
     );
 }
@@ -120,16 +117,16 @@ fn the_hint_names_only_the_harnesses_the_skill_is_delivered_to() {
 /// Pi reads `~/.agents/skills`, so while Codex delivers there Pi's Target holds no copy of its
 /// own: Pi still runs the Skill, by the name Codex's copy has.
 #[test]
-fn a_harness_reading_another_harnesss_skills_folder_is_named_in_the_hint() {
-    let mut detail = detail(ResourceKind::Skill, "zoom-out", None);
-    deliver(&mut detail, HarnessId::ClaudeCode);
+fn a_harness_reading_another_harnesss_skills_folder_has_its_line() {
+    let mut detail = detail(ResourceKind::Skill, "deploy", None);
     deliver(&mut detail, HarnessId::Codex);
-    let mut pi = test_target("target-pi", HarnessId::Pi);
-    pi.install_roots.name_prefix = Some("kitling".to_owned());
-    detail.targets.push(pi);
+    detail.targets.push(test_target("target-pi", HarnessId::Pi));
     assert_eq!(
-        run(&detail).hint.as_deref(),
-        Some("Type $kitling-zoom-out in Codex, /skill:kitling-zoom-out in Pi.")
+        lines(&run(&detail)),
+        [
+            ("$deploy", "Codex", "Copy the command for Codex"),
+            ("/skill:deploy", "Pi", "Copy the command for Pi"),
+        ]
     );
 }
 
@@ -138,75 +135,39 @@ fn a_skill_claude_code_gets_from_its_own_plugin_is_run_from_that_plugin() {
     let mut detail = detail(ResourceKind::Skill, "agents-sdk", Some("cloudflare"));
     from_plugin(&mut detail, HarnessId::ClaudeCode, "cloudflare");
     deliver(&mut detail, HarnessId::Codex);
-    let run_with = run(&detail);
-    assert_eq!(
-        lines(&run_with),
-        [
-            (
-                "/cloudflare:agents-sdk",
-                "Claude Code, from plugin cloudflare",
-                "Copy the Claude Code command"
-            ),
-            (
-                "cloudflare-agents-sdk",
-                "Other harnesses",
-                "Copy the name for other harnesses"
-            ),
-        ]
-    );
-    assert_eq!(
-        run_with.hint.as_deref(),
-        Some("Type $cloudflare-agents-sdk in Codex.")
-    );
-}
-
-#[test]
-fn a_plugin_item_kitling_delivers_to_claude_code_keeps_its_plugins_name_in_kitlings_plugin() {
-    let mut detail = detail(ResourceKind::Skill, "wrangler", Some("cloudflare"));
-    deliver(&mut detail, HarnessId::ClaudeCode);
-    deliver(&mut detail, HarnessId::Cursor);
     assert_eq!(
         lines(&run(&detail)),
         [
             (
-                "/kitling:cloudflare-wrangler",
-                "Claude Code",
-                "Copy the Claude Code command"
+                "/cloudflare:agents-sdk",
+                "Claude Code, from plugin cloudflare",
+                "Copy the command for Claude Code"
             ),
             (
-                "cloudflare-wrangler",
-                "Other harnesses",
-                "Copy the name for other harnesses"
+                "$cloudflare-agents-sdk",
+                "Codex",
+                "Copy the command for Codex"
             ),
         ]
     );
 }
 
 #[test]
-fn a_skill_not_in_claude_code_has_no_claude_code_line_and_one_only_there_has_no_second() {
-    let mut elsewhere = detail(ResourceKind::Skill, "review", None);
-    deliver(&mut elsewhere, HarnessId::Codex);
+fn a_plugin_item_kitling_delivers_carries_its_plugins_name() {
+    let mut detail = detail(ResourceKind::Skill, "review", Some("moonpay"));
+    deliver(&mut detail, HarnessId::ClaudeCode);
+    deliver(&mut detail, HarnessId::Codex);
     assert_eq!(
-        lines(&run(&elsewhere)),
-        [(
-            "kitling-review",
-            "Other harnesses",
-            "Copy the name for other harnesses"
-        )]
+        lines(&run(&detail)),
+        [
+            (
+                "/moonpay-review",
+                "Claude Code",
+                "Copy the command for Claude Code"
+            ),
+            ("$moonpay-review", "Codex", "Copy the command for Codex"),
+        ]
     );
-
-    let mut only_claude = detail(ResourceKind::Skill, "review", None);
-    deliver(&mut only_claude, HarnessId::ClaudeCode);
-    let run_with = run(&only_claude);
-    assert_eq!(
-        lines(&run_with),
-        [(
-            "/kitling:review",
-            "Claude Code",
-            "Copy the Claude Code command"
-        )]
-    );
-    assert_eq!(run_with.hint, None, "no other harness to explain");
 }
 
 #[test]
@@ -233,18 +194,11 @@ fn an_agent_is_named_without_a_slash_and_says_how_it_is_used() {
     assert_eq!(run_with.label, AGENT_NAME);
     assert_eq!(
         lines(&run_with),
-        [
-            (
-                "kitling:docs-writer",
-                "Claude Code",
-                "Copy the Claude Code agent name"
-            ),
-            (
-                "kitling-docs-writer",
-                "Codex and Cursor",
-                "Copy the agent name for Codex and Cursor"
-            ),
-        ]
+        [(
+            "docs-writer",
+            "Claude Code, Codex and Cursor",
+            "Copy the agent name for Claude Code, Codex and Cursor"
+        ),]
     );
     assert_eq!(run_with.hint.as_deref(), Some(AGENT_HINT));
 }
@@ -264,18 +218,11 @@ fn a_command_is_typed_with_a_slash_everywhere() {
     assert_eq!(run_with.label, RUN_WITH);
     assert_eq!(
         lines(&run_with),
-        [
-            (
-                "/kitling:summarize-diff",
-                "Claude Code",
-                "Copy the Claude Code command"
-            ),
-            (
-                "/kitling-summarize-diff",
-                "Cursor, Pi and omp",
-                "Copy the command for Cursor, Pi and omp"
-            ),
-        ]
+        [(
+            "/summarize-diff",
+            "Claude Code, Cursor and 2 others",
+            "Copy the command for Claude Code, Cursor and 2 others"
+        ),]
     );
     assert_eq!(run_with.hint, None);
 }
@@ -295,7 +242,6 @@ fn a_projects_copies_keep_their_plain_name_and_say_which_project() {
     for target in &mut detail.targets {
         target.scope = Scope::Project;
         target.project_id = Some("project-1".into());
-        target.install_roots.name_prefix = None;
     }
     assert_eq!(
         lines(&run(&detail)),
@@ -303,13 +249,9 @@ fn a_projects_copies_keep_their_plain_name_and_say_which_project() {
             (
                 "/deploy",
                 "Claude Code, in ember",
-                "Copy the Claude Code command"
+                "Copy the command for Claude Code"
             ),
-            (
-                "deploy",
-                "Other harnesses, in ember",
-                "Copy the name for other harnesses"
-            ),
+            ("$deploy", "Codex, in ember", "Copy the command for Codex"),
         ]
     );
 }
@@ -337,7 +279,7 @@ fn the_persons_own_copy_runs_under_its_folders_name() {
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         lines(&run(&detail)),
-        [("/review", "Claude Code", "Copy the Claude Code command")]
+        [("/review", "Claude Code", "Copy the command for Claude Code")]
     );
 }
 
@@ -351,104 +293,53 @@ fn an_instruction_has_no_run_with_row() {
 #[test]
 fn a_list_row_shows_the_name_harnesses_get() {
     use ResourceKind::{Agent, Command, Instruction, Skill};
-    let prefix = Some("kitling");
-    assert_eq!(
-        row_delivered_name(Skill, "review", None, prefix, &[]).as_deref(),
-        Some("kitling-review")
-    );
-    assert_eq!(
-        row_delivered_name(Skill, "review", None, Some("af"), &[]).as_deref(),
-        Some("af-review")
-    );
-    assert_eq!(
-        row_delivered_name(Skill, "agents-sdk", Some("cloudflare"), prefix, &[]).as_deref(),
-        Some("cloudflare-agents-sdk"),
-        "a plugin item keeps its plugin's name"
-    );
-    assert_eq!(
-        row_delivered_name(Command, "deploy", None, prefix, &[]).as_deref(),
-        Some("/kitling-deploy")
-    );
-    assert_eq!(
-        row_delivered_name(Agent, "docs-writer", None, prefix, &[]).as_deref(),
-        Some("kitling-docs-writer")
-    );
-    assert_eq!(
-        row_delivered_name(Skill, "deploy", None, None, &[]).as_deref(),
-        Some("deploy"),
-        "a Project's own item"
-    );
-    assert_eq!(
-        row_delivered_name(Instruction, "claude", None, prefix, &[]),
-        None
-    );
+    for (kind, slug, plugin, name) in [
+        (Skill, "review", None, Some("review")),
+        (Skill, "review", Some("moonpay"), Some("moonpay-review")),
+        (Command, "deploy", None, Some("/deploy")),
+        (Agent, "docs-writer", None, Some("docs-writer")),
+        (Instruction, "claude", None, None),
+    ] {
+        assert_eq!(
+            row_delivered_name(kind, slug, plugin, &[]).as_deref(),
+            name,
+            "{kind:?} {slug} {plugin:?}"
+        );
+    }
 }
 
 #[test]
 fn a_list_row_names_the_persons_folder_when_harnesses_load_only_that() {
-    use HarnessId::{ClaudeCode, Codex, Cursor, Pi};
-    let loaded = |names: &[(HarnessId, &str)]| {
-        names
+    let row = |names: &[&str]| {
+        let loaded = names
             .iter()
-            .map(|(harness, name)| (*harness, format!("/home/.agents/skills/{name}")))
-            .collect::<Vec<_>>()
+            .map(|name| (HarnessId::Codex, format!("/home/.agents/skills/{name}")))
+            .collect::<Vec<_>>();
+        row_delivered_name(ResourceKind::Skill, "agents-sdk", None, &loaded)
     };
-    let row = |names: &[(HarnessId, &str)]| {
-        row_delivered_name(
-            ResourceKind::Skill,
-            "agents-sdk",
-            None,
-            Some("kitling"),
-            &loaded(names),
-        )
-    };
+    assert_eq!(row(&["my-agents"]).as_deref(), Some("my-agents"));
     assert_eq!(
-        row(&[
-            (ClaudeCode, "agents-sdk"),
-            (Codex, "agents-sdk"),
-            (Pi, "agents-sdk")
-        ])
-        .as_deref(),
+        row(&["my-agents", "agents-sdk"]).as_deref(),
         Some("agents-sdk"),
-        "their folder put back serves every harness but Claude Code's namespace"
-    );
-    assert_eq!(
-        row(&[(Codex, "agents-sdk"), (Cursor, "kitling-agents-sdk")]).as_deref(),
-        Some("kitling-agents-sdk"),
-        "while any other harness holds Kitling's copy, its name"
-    );
-    assert_eq!(
-        row(&[(ClaudeCode, "agents-sdk")]).as_deref(),
-        Some("kitling-agents-sdk"),
-        "delivered nowhere else yet: the name Kitling delivers it under"
+        "while any harness has it by its own name, that name"
     );
 }
 
 #[test]
 fn a_list_rows_copy_invocation_copies_claude_codes_command() {
     use ResourceKind::{Agent, Command, Instruction, Skill};
-    assert_eq!(
-        row_claude_command(Skill, "review", None, false, "af").as_deref(),
-        Some("/af:review")
-    );
-    assert_eq!(
-        row_claude_command(Skill, "agents-sdk", Some("cloudflare"), true, "kitling").as_deref(),
-        Some("/cloudflare:agents-sdk")
-    );
-    assert_eq!(
-        row_claude_command(Skill, "wrangler", Some("cloudflare"), false, "kitling").as_deref(),
-        Some("/kitling:cloudflare-wrangler")
-    );
-    assert_eq!(
-        row_claude_command(Command, "deploy", None, false, "kitling").as_deref(),
-        Some("/kitling:deploy")
-    );
-    assert_eq!(
-        row_claude_command(Agent, "docs-writer", None, false, "kitling").as_deref(),
-        Some("kitling:docs-writer")
-    );
-    assert_eq!(
-        row_claude_command(Instruction, "claude", None, false, "kitling"),
-        None
-    );
+    for (kind, plugin, claude_has_plugin, command) in [
+        (Skill, None, false, Some("/review")),
+        (Skill, Some("moonpay"), true, Some("/moonpay:review")),
+        (Skill, Some("moonpay"), false, Some("/moonpay-review")),
+        (Command, None, false, Some("/review")),
+        (Agent, None, false, Some("review")),
+        (Instruction, None, false, None),
+    ] {
+        assert_eq!(
+            row_claude_command(kind, "review", plugin, claude_has_plugin).as_deref(),
+            command,
+            "{kind:?} {plugin:?} {claude_has_plugin}"
+        );
+    }
 }

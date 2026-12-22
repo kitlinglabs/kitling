@@ -505,6 +505,9 @@ impl SqliteLibraryBackend {
         if detail.permissions_unreadable {
             return None;
         }
+        if let Some((path, reason)) = self.name_clash(detail, target) {
+            return Some((path, reason));
+        }
         match self.plain_install_plan(
             &detail.resource.id,
             detail.resource.kind,
@@ -539,6 +542,31 @@ impl SqliteLibraryBackend {
                 TakenCopyReason::CouldntUpdate(crate::harness_links::plain_update_reason(&error)),
             )),
         }
+    }
+
+    /// What already has the name `detail`'s Resource would be delivered under at `target`: another
+    /// Resource first, since a copy of its is never the person's to replace.
+    fn name_clash(
+        &self,
+        detail: &ResourceDetail,
+        target: &HarnessTarget,
+    ) -> Option<(String, TakenCopyReason)> {
+        if let Some((path, other)) = self.other_kind_holder(&detail.resource, target) {
+            return Some((path, TakenCopyReason::NameInUse(other)));
+        }
+        let taken =
+            self.persons_copy_in_the_way(&detail.resource, target, &detail.installation_receipts)?;
+        if let Some((path, other)) =
+            self.other_holder_for_paths(&detail.resource.id, &target.id, &[&taken])
+        {
+            return Some((path, TakenCopyReason::NameInUse(other)));
+        }
+        Some((
+            taken.display().to_string(),
+            TakenCopyReason::NameTaken {
+                path: self.harness_environment.spelled_from_home(&taken),
+            },
+        ))
     }
 
     fn waiting_edits(&self, detail: &ResourceDetail) -> crate::edit_review::EditReview {
@@ -631,6 +659,14 @@ impl SqliteLibraryBackend {
         };
         if detail.permissions_unreadable {
             return None;
+        }
+        match self.name_clash(detail, target) {
+            // The person asked for it (Replace, or Setup's choice): their content is saved first.
+            Some((path, TakenCopyReason::NameTaken { .. })) => {
+                return Some((path, SyncableReason::Syncable));
+            }
+            Some((path, reason)) => return Some((path, SyncableReason::Residual(reason))),
+            None => {}
         }
         match self.plain_install_plan(
             &detail.resource.id,
@@ -765,12 +801,14 @@ impl SqliteLibraryBackend {
         resource: &'a Resource,
         target: &HarnessTarget,
     ) -> Option<&'a NativeSourceRef> {
-        let spec = harnesses::spec::spec(target.harness);
         resource.sources.iter().find(|source| {
             source.harness == target.harness
                 && source.scope == Scope::User
                 && source.status != SourceStatus::Missing
-                && !spec.is_in_plugin(&self.harness_environment, Path::new(&source.logical_path))
+                && !harnesses::kitling_plugin::is_in_kitling_folder(
+                    &self.harness_environment,
+                    Path::new(&source.logical_path),
+                )
         })
     }
 
@@ -851,11 +889,8 @@ impl SqliteLibraryBackend {
                             "a link is there, and Kitling doesn't write through links",
                         ));
                     }
-                    TakenCopyReason::CouldntMove { .. } => {
-                        return Err(SqliteLibraryBackendError::conflict(
-                            "the folder from before Kitling is still there",
-                        ));
-                    }
+                    // Asked for: the person chose Replace.
+                    TakenCopyReason::NameTaken { .. } => {}
                 }
             }
             for target in matching_syncable_targets(detail, copy) {
@@ -949,14 +984,6 @@ impl SqliteLibraryBackend {
         let sources = matching_sources(&detail.resource, Path::new(&copy.path));
         let targets = matching_syncable_targets(detail, copy);
         let edited = matching_edited_receipt(detail, &targets, Path::new(&copy.path));
-        if self
-            .beside_plugin_source(&detail.resource, &sources)
-            .is_some()
-        {
-            return Err(SqliteLibraryBackendError::conflict(
-                "their own copy beside Kitling's plugin stays where it is",
-            ));
-        }
         if !sources.is_empty() {
             return self.take_over_tracked_copy(
                 library,
@@ -1041,6 +1068,20 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
+        if Self::is_former_copy(&resource, receipt, target) {
+            if let Some((_, other)) = self.other_holder_for_receipt(resource_id, receipt) {
+                return Err(name_taken(&other));
+            }
+            let raw = read_readable_copy(Path::new(&receipt.artifact_root), &resource)?;
+            let saved = raw.files.clone();
+            let files = self
+                .copy_edit_from_raw(&resource, receipt, target, &raw.files, raw.single_file)
+                .unwrap_or_else(|| raw.into_copy_files(&resource));
+            let origin = delivered_copy_origin(receipt, target, &resource);
+            self.save_copy_version(resource_id, &head, &origin, target.harness, files)?;
+            self.settle_former_copy(receipt, &saved, operation)?;
+            return self.move_former_copy(library, resource_id, target, operation);
+        }
         let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
@@ -1107,12 +1148,6 @@ impl SqliteLibraryBackend {
             return Ok(None);
         };
         let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
-        // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the person's
-        // own folder serves that harness, so sync leaves it as it is. Only finishing Setup moves
-        // it, to the Trash (`old_folders`).
-        if self.beside_plugin_source(&resource, sources).is_some() {
-            return Ok(None);
-        }
         let Some(&first) = targets.first() else {
             return Ok(None);
         };
@@ -1200,21 +1235,6 @@ impl SqliteLibraryBackend {
         Ok(last)
     }
 
-    fn beside_plugin_source<'a>(
-        &self,
-        resource: &Resource,
-        sources: &'a [NativeSourceRef],
-    ) -> Option<&'a NativeSourceRef> {
-        sources.iter().find(|source| {
-            let spec = harnesses::spec::spec(source.harness);
-            spec.installs_into_plugin(Scope::User, resource.kind)
-                && !spec.is_in_plugin(&self.harness_environment, Path::new(&source.logical_path))
-                && !self.harness_environment.is_harness_managed_source(source)
-                && !std::fs::symlink_metadata(&source.logical_path)
-                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        })
-    }
-
     fn record_sources_taken_over(
         &self,
         resource_id: &ResourceId,
@@ -1246,8 +1266,44 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let origin = delivered_copy_origin(receipt, target, resource);
+        let former = Self::is_former_copy(resource, receipt, target);
+        // Read again, so exactly the bytes taken in are the ones the move may remove.
+        let raw = former
+            .then(|| read_readable_copy(Path::new(&receipt.artifact_root), resource))
+            .transpose()?;
+        if let Some(raw) = &raw
+            && self
+                .merged_edit_from_raw(resource, receipt, target, &raw.files, raw.single_file)
+                .is_none_or(|taken| taken.kept_digest != files.kept_digest)
+        {
+            return Err(SqliteLibraryBackendError::conflict(
+                "the copy changed before it could be taken in",
+            ));
+        }
         self.use_copy_as_head(resource, files, (&origin, CopyOrigin::EditedInHarness))?;
+        if let Some(raw) = raw {
+            self.settle_former_copy(receipt, &raw.files, operation)?;
+            return self.move_former_copy(library, &resource.id, target, operation);
+        }
         self.install_current(library, &resource.id, target, operation)
+    }
+
+    /// Delivers `resource_id` under the name it has now, which takes its settled former copy away
+    /// once the new one is there. A path something else holds is left to the next pass, which
+    /// says so.
+    fn move_former_copy(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target: &HarnessTarget,
+        operation: &OperationContext,
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
+        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
+        if plan.replaces_unverified_files() {
+            return Ok(None);
+        }
+        self.apply_planned_install(library, &resource, plan, operation)
     }
 
     fn save_copy_version(
@@ -1709,7 +1765,7 @@ fn target_copy_origin(
 }
 
 /// The copy a plan refused to write over because it changed since Kitling adopted it.
-fn changed_copy(error: &SqliteLibraryBackendError) -> Option<&Path> {
+pub(super) fn changed_copy(error: &SqliteLibraryBackendError) -> Option<&Path> {
     let SqliteLibraryBackendError::Target(TargetApplicationError::HarnessAdapter(source)) = error
     else {
         return None;

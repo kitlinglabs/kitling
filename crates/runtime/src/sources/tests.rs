@@ -151,12 +151,9 @@ impl Fixture {
     }
 
     /// `path` below the Cursor copy Kitling delivers, under its prefixed name
-    /// (`code-review/SKILL.md` is `kitling-code-review/SKILL.md`).
+    /// (`code-review/SKILL.md`).
     fn delivered(&self, path: &str) -> PathBuf {
-        self.temp
-            .path()
-            .join("home/.cursor/skills")
-            .join(format!("kitling-{path}"))
+        self.temp.path().join("home/.cursor/skills").join(path)
     }
 }
 
@@ -4174,7 +4171,7 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
     let cursor_skill = fixture
         .temp
         .path()
-        .join("home/.cursor/skills/kitling-release-notes/SKILL.md");
+        .join("home/.cursor/skills/release-notes/SKILL.md");
     assert!(
         !cursor_skill.exists(),
         "Cursor gets the skill from Claude Code's plugin, not a second copy"

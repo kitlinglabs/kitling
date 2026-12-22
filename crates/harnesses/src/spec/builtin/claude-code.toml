@@ -3,8 +3,7 @@ id = "claude-code"
 name = "Claude Code"
 install_url = "https://code.claude.com/docs/en/quickstart"
 kinds = ["skill", "agent", "command", "instruction"]
-# What a person types to run a delivered Skill: Kitling's plugin namespaces it.
-skill_command = "/{plugin}:{slug}"
+skill_command = "/{slug}"
 
 [roots.config]
 env = "CLAUDE_CONFIG_DIR"
@@ -17,15 +16,10 @@ managed = ["skills/synced"]
 discover = [{ root = "config", require_dir = true }]
 watch = [{ root = "config" }]
 default_layout = "native"
-# Kitling's skills-directory plugin, which Claude Code loads from disk as `kitling@skills-dir`
-# with no install step.
-plugin = { path = "skills/kitling", name = "kitling", manifest = ".claude-plugin/plugin.json" }
 
-# Skills, Agents and Commands go into Kitling's plugin; CLAUDE.md stays at the root.
 [[user.targets]]
 identity = "user"
 root = "config"
-install = { skill = "plugin", agent = "plugin", command = "plugin" }
 
 [project]
 config_dirs = [".claude"]
@@ -52,9 +46,8 @@ scan_commands = true
 agent_format = "claude-agent-markdown"
 command_format = "claude-command-markdown"
 
-# Cursor also reads ~/.claude, Kitling's plugin skills folder included; it reads the same
-# `disable-model-invocation` key, so its copy needs nothing extra. Amp reads ~/.claude/skills
-# too, Kitling's plugin folder included (up to five folders deep). omp reads only a Project's
+# Cursor also reads ~/.claude/skills; it reads the same `disable-model-invocation` key, so it
+# needs nothing extra there. Amp reads ~/.claude/skills too. omp reads only a Project's
 # .claude/skills.
 [skill]
 paths = { user = "skills/{slug}", project = ".claude/skills/{slug}" }
@@ -102,9 +95,7 @@ key = "user-invocable"
 allow = "true"
 deny = "false"
 
-# Claude Code reads skills and CLAUDE.md through symlinks, so it can alias Codex's delivered copy:
-# a Project folder linked to Codex's, and CLAUDE.md. User Skills are regular files in Kitling's
-# plugin instead (`linked_delivery_eligible_at`).
+# Claude Code reads skills and CLAUDE.md through symlinks, so it can alias Codex's delivered copy.
 [delivery]
 follows_file_symlinks = true
 follows_dir_symlinks = true
@@ -163,6 +154,9 @@ effort_levels = ["low", "medium", "high", "xhigh", "max"]
 # supportedEffortLevels) and the process exits when stdin closes, without a turn or any tokens.
 model_catalog = { kind = "claude-initialize", args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"], stdin = "{\"type\":\"control_request\",\"request_id\":\"catalog\",\"request\":{\"subtype\":\"initialize\"}}" }
 delivery_args = ["--plugin-dir", "{plugin}"]
+# Trials only: `--setting-sources project` ignores ~/.claude/skills, so the Revision under test is
+# loaded as a plugin. The person's own items are never delivered into one.
+plugin = { path = "skills/kitling", name = "kitling", manifest = ".claude-plugin/plugin.json" }
 budget_args = ["--max-budget-usd", "{budget_usd}"]
 # Trigger trials only: the skill loads, or not, within the first turns; a trial past the cap
 # ends graded (`error_max_turns`), not as a failure of the harness. Codex has no such flag.

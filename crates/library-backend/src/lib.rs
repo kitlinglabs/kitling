@@ -51,37 +51,48 @@ mod edit_review;
 mod edited_copies;
 mod file_approvals;
 mod folder_install;
+mod former_copies;
 mod harness_links;
 mod index;
 mod installation;
 mod last_bundle;
 pub mod library_file;
 mod mutations;
+mod name_clash;
 mod numbered_copies;
-mod old_folders;
 pub(crate) mod operation_kinds;
+mod own_copies;
 mod own_delivery;
 pub mod own_writes;
 mod plugin_adoption;
 pub mod plugin_cache;
 mod plugin_duplicates;
-mod plugin_move;
 mod project_removal;
 mod recovery;
 mod recovery_inspection;
 mod recovery_repair;
 mod repository;
 mod resource_queries;
+mod setup_choices;
+mod setup_undo;
 mod source_reconciliation;
 mod sources;
 pub(crate) mod sync_guard;
 mod taken_instruction;
+pub mod taken_names;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
 mod trash;
 mod turn_off;
 mod upstream;
 mod usage;
+
+/// `path`, a folder or file of an item, as one path however its folder is reached; a link there is
+/// not followed.
+#[must_use]
+pub fn artifact_path(path: &str) -> String {
+    source_reconciliation::logical_artifact_path(path)
+}
 
 /// Resolves a native artifact to its physical path when possible so symlink aliases cannot
 /// produce duplicate deletion artifacts. Missing paths retain a canonicalized parent when one is
@@ -174,10 +185,13 @@ pub struct SqliteLibraryBackend {
     plugins: plugin_cache::PluginCache,
     own_harness_writes: own_writes::OwnHarnessWrites,
     awaited_delivery: awaited_delivery::SharedAwaitedDelivery,
+    taken_names: taken_names::TakenNames,
     trash: trash::Trash,
     edit_flow: edit_flow::EditFlow,
     sync_guard: sync_guard::SyncGuard,
     last_bundle: last_bundle::LastBundleCache,
+    /// Set only for a throwaway copy of the Library ([`Self::for_preview`]).
+    preview: bool,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
     token_footprints_initialized: bool,
     #[cfg(test)]
@@ -347,10 +361,12 @@ impl SqliteLibraryBackend {
             plugins: plugin_cache::PluginCache::default(),
             own_harness_writes: own_writes::OwnHarnessWrites::default(),
             awaited_delivery: awaited_delivery::SharedAwaitedDelivery::default(),
+            taken_names: taken_names::TakenNames::default(),
             trash,
             edit_flow: edit_flow::EditFlow::default(),
             sync_guard: sync_guard::SyncGuard::default(),
             last_bundle: last_bundle::LastBundleCache::default(),
+            preview: false,
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,
             #[cfg(test)]
@@ -358,6 +374,14 @@ impl SqliteLibraryBackend {
             #[cfg(test)]
             copy_sync_hook: CopySyncHook::default(),
         }
+    }
+
+    /// Works out what Setup would do, on a copy of the Library: every write to a harness folder is
+    /// refused.
+    #[must_use]
+    pub const fn for_preview(mut self) -> Self {
+        self.preview = true;
+        self
     }
 
     #[must_use]
@@ -378,6 +402,12 @@ impl SqliteLibraryBackend {
         awaited: awaited_delivery::SharedAwaitedDelivery,
     ) -> Self {
         self.awaited_delivery = awaited;
+        self
+    }
+
+    #[must_use]
+    pub fn with_taken_names(mut self, taken: taken_names::TakenNames) -> Self {
+        self.taken_names = taken;
         self
     }
 
@@ -849,6 +879,11 @@ impl SqliteLibraryBackend {
             return Err(SqliteLibraryBackendError::Library(LibraryError::Invalid(
                 "native delivery is disabled for this Harness".to_owned(),
             )));
+        }
+        if self.preview && self.harness_folders_written_by(mutation).is_some() {
+            return Err(SqliteLibraryBackendError::invalid(
+                "a preview writes to no harness folder",
+            ));
         }
         // Turn off: the Resources are off first, then each copy Kitling wrote leaves.
         if matches!(mutation, LibraryMutation::TurnOff { .. }) {

@@ -19,20 +19,31 @@ use domain::{installation::InstallationStatus, resource::SourceStatus};
 /// Emphasis markers that authors put in front of text meant for the model.
 const MODEL_EMPHASIS_MARKERS: [&str; 3] = ["critical:", "important:", "note:"];
 /// Openings that tell the model when to load a Resource rather than what it does.
-const MODEL_TRIGGER_LEAD_INS: [&str; 7] = [
+const MODEL_TRIGGER_LEAD_INS: [&str; 6] = [
     "this skill should be used when the user asks to ",
     "this skill should be used when the user wants to ",
     "this skill should be used when ",
-    "use this skill when ",
     "use when ",
     "use for ",
     "use to ",
 ];
+/// Openings that name the kind of Resource, and what may follow them. "When…" is kept unless
+/// what it asks for is itself what the Resource does ("when you need to review code").
+const MODEL_KIND_LEAD_INS: [&str; 3] = ["use this skill ", "use this agent ", "use this command "];
+const MODEL_NEED_LEAD_INS: [&str; 5] = [
+    "when you need to ",
+    "when you need ",
+    "when you want to ",
+    "to ",
+    "for ",
+];
 /// Later sentences that only restate triggers or keyword lists for the model.
-const MODEL_TRIGGER_SENTENCES: [&str; 8] = [
+const MODEL_TRIGGER_SENTENCES: [&str; 10] = [
     "use when",
     "use only when",
     "use this skill",
+    "use this agent",
+    "use this command",
     "use whenever",
     "load when",
     "activate when",
@@ -51,7 +62,8 @@ pub(crate) fn resource_description_summary(description: &str) -> String {
     }
     let led_in = MODEL_TRIGGER_LEAD_INS
         .iter()
-        .find_map(|lead_in| strip_prefix_ignore_case(summary, lead_in));
+        .find_map(|lead_in| strip_prefix_ignore_case(summary, lead_in))
+        .or_else(|| after_kind_lead_in(summary));
     summary = led_in.unwrap_or(summary);
     let lowercase = summary.to_ascii_lowercase();
     let end = MODEL_TRIGGER_SENTENCES
@@ -69,6 +81,16 @@ pub(crate) fn resource_description_summary(description: &str) -> String {
     })
 }
 
+fn after_kind_lead_in(summary: &str) -> Option<&str> {
+    let rest = MODEL_KIND_LEAD_INS
+        .iter()
+        .find_map(|lead_in| strip_prefix_ignore_case(summary, lead_in))?;
+    MODEL_NEED_LEAD_INS
+        .iter()
+        .find_map(|lead_in| strip_prefix_ignore_case(rest, lead_in))
+        .or_else(|| strip_prefix_ignore_case(rest, "when").map(|_| rest))
+}
+
 fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     text.get(..prefix.len())
         .filter(|head| head.eq_ignore_ascii_case(prefix))
@@ -82,23 +104,6 @@ pub(crate) const fn resource_model_invocation_description() -> &'static str {
 /// Resource detail and row menu labels for revealing/opening files and copying invocation commands.
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 pub(crate) const COPY_INVOCATION: &str = "Copy invocation";
-
-/// Kitling's prefix, which is also its Claude Code plugin name (`kitling` unless Settings sets
-/// another), read without touching the disk from the process supervisor's observable
-/// availability state.
-pub(crate) fn current_plugin_name(cx: &App) -> String {
-    cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-        .map_or_else(
-            || engine::plugin_name::DEFAULT_PREFIX.to_owned(),
-            |supervisor| {
-                supervisor
-                    .harness_availability()
-                    .read(cx)
-                    .plugin_name()
-                    .to_owned()
-            },
-        )
-}
 
 /// The local file path on disk for `detail`: prefers a delivered harness copy (whose edits flow
 /// back into Kitling automatically), then a present native source, then the Library's canonical
@@ -685,6 +690,8 @@ pub(crate) fn taken_file_mutation(
 /// The action that leaves another Resource's copy as it is and stops sending this one there.
 pub(crate) const KEEP_THEIRS: &str = "Keep theirs";
 pub(crate) const KEEP_MINE: &str = "Keep mine";
+pub(crate) const RENAME: &str = "Rename";
+pub(crate) const REPLACE: &str = "Replace";
 pub(crate) const MOVE_TO_TRASH: &str = "Move to Trash";
 pub(crate) const REMOVE_LINK: &str = "Remove link";
 pub(crate) const REPLACE_LINK: &str = "Replace link with Kitling's copy";
@@ -774,9 +781,8 @@ pub(crate) enum TakenCopyKind {
     /// A link to a folder outside harness folders: offers Replace link with Kitling's copy and
     /// Show in Finder.
     LinkOutside,
-    /// A folder from before Kitling that Setup could not move: offers Try again and Show in
-    /// Finder.
-    CouldntMove,
+    /// The person's own copy has the name there: offers Rename, Replace and Show in Finder.
+    NameTaken,
 }
 
 /// Residual "Not synced: …" lines for copies automatic sync left alone, in the detail's order.
@@ -830,13 +836,10 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                         kind_folder(detail.resource.kind)
                     )
                 }
-                engine::read_models::TakenCopyReason::CouldntMove { path } => {
+                engine::read_models::TakenCopyReason::NameTaken { path } => {
                     let path = domain::trust::visible_text(path);
-                    let loads = if names.len() > 1 { "load" } else { "loads" };
                     format!(
-                        "Not synced: couldn't move {path} to the Trash. {} {loads} it beside \
-                         Kitling's copy.",
-                        some_harnesses(&names)
+                        "Not synced: name already used in {harnesses} by your own files at {path}."
                     )
                 }
             }
@@ -866,6 +869,44 @@ pub(crate) fn taken_copy_remove_link_mutation(
         target_id: copy.target_ids.first()?.clone(),
         points_to,
     })
+}
+
+/// Replace: Kitling's version takes the place of the person's own copy at `index`, whose content
+/// is saved into Version history first. `None` unless that line is a name taken.
+pub(crate) fn taken_copy_replace_mutation(
+    detail: &engine::read_models::ResourceDetail,
+    index: usize,
+) -> Option<engine::mutations::LibraryMutation> {
+    let copy = detail.taken_copies.get(index)?;
+    matches!(
+        copy.reason,
+        engine::read_models::TakenCopyReason::NameTaken { .. }
+    )
+    .then(|| engine::mutations::LibraryMutation::SyncCopies {
+        resource_id: detail.resource.id.clone(),
+        target_ids: copy.target_ids.clone(),
+    })
+}
+
+/// "Cursor also loads this from Claude Code": where the person turned the Resource off and the
+/// harness has it all the same.
+pub(crate) fn also_loaded_lines(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
+    detail
+        .also_loaded
+        .iter()
+        .filter_map(|also| {
+            let harness = detail
+                .targets
+                .iter()
+                .find(|target| target.id.as_str() == also.target_id)?
+                .harness;
+            Some(format!(
+                "{} also loads this from {}",
+                runtime::harness_catalog::display_name(harness),
+                runtime::harness_catalog::display_name(also.from)
+            ))
+        })
+        .collect()
 }
 
 /// "You edited Kitling's copy in Claude Code, and plugin cloudflare now gives Claude Code this
@@ -910,7 +951,7 @@ pub(crate) fn taken_copy_kinds(detail: &engine::read_models::ResourceDetail) -> 
             }
             engine::read_models::TakenCopyReason::BrokenLink { .. } => TakenCopyKind::BrokenLink,
             engine::read_models::TakenCopyReason::LinkOutside { .. } => TakenCopyKind::LinkOutside,
-            engine::read_models::TakenCopyReason::CouldntMove { .. } => TakenCopyKind::CouldntMove,
+            engine::read_models::TakenCopyReason::NameTaken { .. } => TakenCopyKind::NameTaken,
         })
         .collect()
 }

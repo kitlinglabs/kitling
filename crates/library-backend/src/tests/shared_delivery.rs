@@ -306,7 +306,7 @@ fn shared_delivery_never_overwrites_a_native_edit() -> Result<(), Box<dyn Error>
         .err()
         .ok_or("delivery over the native edit was planned")?;
     assert!(
-        error.to_string().contains("source changed"),
+        error.to_string().contains("holds other content"),
         "delivery was refused for another reason: {error}"
     );
     assert_eq!(
@@ -417,7 +417,7 @@ fn codex_folder_delivery_converges_beside_deepseek() -> Result<(), Box<dyn Error
         .collect::<Option<Vec<_>>>()
         .ok_or("missing target")?;
     install_each(&coordinator, &resource, &targets)?;
-    let shared = home.path().join(".agents/skills/kitling-careful-review");
+    let shared = home.path().join(".agents/skills/careful-review");
     assert!(
         fs::read_to_string(shared.join("SKILL.md"))?.contains("disable-model-invocation: true")
     );

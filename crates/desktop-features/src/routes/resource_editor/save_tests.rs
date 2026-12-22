@@ -153,11 +153,7 @@ fn the_create_dialog_says_the_derived_command_under_the_name(cx: &mut gpui::Test
         let shown = |cx: &mut VisualTestContext| {
             editor.read_with(cx, |editor, cx| {
                 let state = editor.state().read(cx);
-                invocation_line(
-                    editor.creation().plugin_name(),
-                    state.kind(),
-                    &state.current_draft(cx).name,
-                )
+                invocation_line(state.kind(), &state.current_draft(cx).name)
             })
         };
         set_name(
@@ -168,7 +164,7 @@ fn the_create_dialog_says_the_derived_command_under_the_name(cx: &mut gpui::Test
         assert_eq!(
             shown(cx).as_deref(),
             Some(
-                "Claude Code calls it /kitling:review-pull-requests-for-security-regressions-and-summarize-the"
+                "Claude Code calls it /review-pull-requests-for-security-regressions-and-summarize-the"
             )
         );
 

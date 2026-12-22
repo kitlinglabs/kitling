@@ -39,6 +39,7 @@ pub mod project_suggestions;
 pub mod reconciliation_request;
 pub mod revision_changes;
 pub mod scheduling;
+pub mod setup_preview;
 pub mod sources;
 #[cfg(test)]
 mod test_support;

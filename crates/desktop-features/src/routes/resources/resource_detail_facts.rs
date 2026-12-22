@@ -21,9 +21,10 @@ use crate::routes::resources::resource_presenters::{
     COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact, KEEP_MINE,
     KEEP_THEIRS, MOVE_TO_TRASH, OFF, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact,
     PluginLine, PluginLineState, PluginUninstallState, REMOVE_COPY, REMOVE_LINK, REMOVING_COPY,
-    REPLACE_LINK, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind, TakenFileChoice,
-    UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text,
-    built_in_locations, built_in_text, delivery_exception_copy, plugin_uninstall_failed,
+    RENAME, REPLACE, REPLACE_LINK, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind,
+    TakenFileChoice, UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations,
+    attention_text, built_in_locations, built_in_text, delivery_exception_copy,
+    plugin_uninstall_failed,
 };
 use crate::routes::resources::run_with::{AGENT_NAME, NOT_DELIVERED, RunWith, RunWithLine};
 use crate::routes::resources::version_picker::{
@@ -110,7 +111,7 @@ pub(super) struct FactsStrip {
     /// "Claude Code has its own copy": the user's own copies automatic delivery leaves alone.
     pub(super) taken_copies: TakenCopies,
     /// "Codex is using AGENTS.override.md instead": Targets whose Harness reads an override.
-    pub(super) override_files: Arc<[SharedString]>,
+    pub(super) delivery_notes: Arc<[SharedString]>,
     /// A Harness did not get the current version as it is.
     pub(super) exception: Option<DeliveryException>,
     /// Opens the version history on an outside change.
@@ -143,7 +144,7 @@ impl RenderOnce for FactsStrip {
             plugin_lines,
             taken_files,
             taken_copies,
-            override_files,
+            delivery_notes,
             exception,
             view,
             library_says_no_harness,
@@ -166,7 +167,7 @@ impl RenderOnce for FactsStrip {
         let has_delivery_exception = !excluded_targets.is_empty()
             || !taken_files.is_empty()
             || !taken_copies.lines.is_empty()
-            || !override_files.is_empty()
+            || !delivery_notes.is_empty()
             || exception.is_some();
         let installed_nowhere = harnesses.is_empty()
             && facts.is_empty()
@@ -275,10 +276,10 @@ impl RenderOnce for FactsStrip {
                         .map(|(index, line)| taken_copy_line(index, line, &view, cx)),
                 )
                 .children(
-                    override_files
+                    delivery_notes
                         .iter()
                         .enumerate()
-                        .map(|(index, text)| override_file_line(index, text.clone())),
+                        .map(|(index, text)| delivery_note(index, text.clone())),
                 )
                 .when_some(exception, |this, exception| {
                     this.child(exception_line(&exception, view, cx))
@@ -1484,7 +1485,7 @@ pub(super) struct TakenCopyLine {
 /// - `EditedBesidePlugin`: `Keep mine` and `Move to Trash`;
 /// - `BrokenLink`: `Remove link`;
 /// - `LinkOutside`: `Replace link with Kitling's copy` and `Show in Finder`;
-/// - `CouldntMove`: `Try again` and `Show in Finder`;
+/// - `NameTaken`: `Rename`, `Replace` and `Keep mine`;
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
@@ -1611,26 +1612,36 @@ fn taken_copy_actions(
                 ResourceDetailEvent::ShowTakenCopy(index),
             ),
         )),
-        TakenCopyKind::CouldntMove => Some(button_pair(
-            action_button(
-                "resource-taken-copy-move-old-folder",
-                TRY_AGAIN,
-                ResourceDetailEvent::MoveOldFolders,
-            ),
-            action_button(
-                "resource-taken-copy-show",
-                SHOW_COPY_IN_FINDER,
-                ResourceDetailEvent::ShowTakenCopy(index),
-            ),
-        )),
+        TakenCopyKind::NameTaken => Some(
+            h_flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(action_button(
+                    "resource-taken-copy-rename",
+                    RENAME,
+                    ResourceDetailEvent::RenameForTakenCopy,
+                ))
+                .child(action_button(
+                    "resource-taken-copy-replace",
+                    REPLACE,
+                    ResourceDetailEvent::ReplaceTakenCopy(index),
+                ))
+                .child(action_button(
+                    "resource-taken-copy-keep-mine",
+                    KEEP_MINE,
+                    ResourceDetailEvent::KeepTakenCopy(index),
+                ))
+                .into_any_element(),
+        ),
     }
 }
 
-/// "Codex is using AGENTS.override.md instead": the Harness reads its override file, not the
-/// instruction file this Instruction is delivered to. No actions: Kitling never touches it.
-fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
+/// "Codex is using AGENTS.override.md instead", or "Cursor also loads this from Claude Code":
+/// what a harness does whatever Kitling delivers to it. No actions.
+fn delivery_note(index: usize, text: SharedString) -> impl IntoElement {
     div()
-        .id(("resource-instruction-override", index))
+        .id(("resource-delivery-note", index))
         .test_support()
         .role(Role::Status)
         .aria_label(text.clone())

@@ -8,6 +8,7 @@ use crate::features::harness_install::install_link;
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
 use crate::features::settings_layout::SettingsGroup;
+use crate::features::setup_undo::SetupUndoView;
 use crate::routes::discover::install::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::paged_query_collection::LOAD_FAILED_DESCRIPTION;
@@ -100,6 +101,7 @@ pub(crate) struct HarnessesView {
     sheet: Option<(Entity<AddHarnessSheet>, Subscription)>,
     sheet_dialog: Option<crate::shell::native_sheet::NativeSheetHandle>,
     others_open: bool,
+    undo: Entity<SetupUndoView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,6 +131,8 @@ impl HarnessesView {
             this.plugin_details = Self::plugin_details(&plugins, cx);
             cx.notify();
         }));
+        let undo = cx.new(|cx| SetupUndoView::new(library.clone(), cx));
+        subscriptions.push(cx.observe(&undo, |_, _, cx| cx.notify()));
         let mut view = Self {
             status: Self::status_load(library, cx),
             instruction_files: Self::read_instruction_files(library, cx),
@@ -146,6 +150,7 @@ impl HarnessesView {
             sheet: None,
             sheet_dialog: None,
             others_open: false,
+            undo,
             _subscriptions: subscriptions,
         };
         view.load_custom(cx);
@@ -1228,6 +1233,12 @@ impl HarnessesView {
             .children(on_this_mac)
             .children(not_installed)
             .child(self.render_your_own(availability, &broken_links, cx))
+            .when(self.undo.read(cx).shows(), |this| {
+                this.child(
+                    SettingsGroup::titled("settings-section-setup", "Setup")
+                        .child(self.undo.clone()),
+                )
+            })
             .children(
                 catalog
                     .rejected

@@ -526,6 +526,13 @@ impl SqliteLibraryBackend {
                 },
             )
         })?;
+        // The interrupted install had written the new copy but not yet taken the former one away.
+        if let Some(former) = context
+            .existing_receipt
+            .filter(|former| Self::is_former_copy(&context.resource, former, &context.target))
+        {
+            harnesses::workflow::retire_moved_artifact(&context.target, &former);
+        }
         Ok(())
     }
 }

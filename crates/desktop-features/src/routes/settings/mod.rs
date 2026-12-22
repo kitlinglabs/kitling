@@ -11,7 +11,6 @@ pub(crate) mod harness_presenters;
 pub(crate) mod harnesses_view;
 pub(crate) mod help_presenters;
 pub(crate) mod kitling_skill_view;
-pub(crate) mod prefix_settings;
 pub(crate) mod report_problem_sheet;
 pub(crate) mod request_rows;
 pub(crate) mod settings_route;

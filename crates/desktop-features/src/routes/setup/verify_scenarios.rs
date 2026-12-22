@@ -3,10 +3,12 @@
 
 use crate::features::harness_install::install_link_label;
 use crate::features::library_file::EXPORT_HINT;
+use crate::features::setup_undo::UNDO_SETUP;
 use crate::routes::settings::harness_presenters::SKILLS_ONLY;
+use crate::routes::setup::setup_review_view::{EVERY_LOCATION, SAME_NAME};
 use crate::routes::setup::setup_sources::FIELD_LABEL;
 use crate::routes::setup::setup_view::{
-    CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NONE_FOUND_HEADING, SKIP_FOR_NOW,
+    CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NONE_FOUND_HEADING, SET_UP, SKIP_FOR_NOW,
 };
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use domain::harness::HarnessId;
@@ -40,11 +42,59 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         }
     }
 
-    // With Claude Code installed, Continue saves choices and advances to Sources.
+    // Continue shows what will change; nothing is saved yet.
+    let review = Scenario::new(ScenarioRoute::Setup, "review", Seed::ClaudeCodeInstalled)?
+        .act(Act::Click(
+            Query::role(RoleName::Button).with_id("setup-continue"),
+        ))
+        .act(Act::Click(Query::button(EVERY_LOCATION)))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::List)).with_id("setup-review-summary"),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::List)).with_id("setup-review-files"),
+        ))
+        .expect(Expectation::Present(Query::button(SKIP_FOR_NOW)))
+        .expect(Expectation::Absent(Query::name(CHOICES_SAVED)));
+
+    // One name with other content in two harnesses is asked about.
+    let review_choice = Scenario::new(
+        ScenarioRoute::Setup,
+        "review-choice",
+        Seed::SameNameInTwoHarnesses,
+    )?
+    .act(Act::Click(
+        Query::role(RoleName::Button).with_id("setup-continue"),
+    ))
+    .act(Act::Click(
+        Query::role(RoleName::Radio).named("Use Codex’s version"),
+    ))
+    .act(Act::Click(Query::button(EVERY_LOCATION)))
+    .expect(Expectation::Present(Query::heading(SAME_NAME)))
+    .expect(Expectation::Present(
+        Query::role(RoleName::Radio).named("Keep both"),
+    ))
+    .expect(Expectation::Present(
+        Query::role(RoleName::Native(gpui::Role::List)).with_id("setup-review-files"),
+    ));
+
+    // The fixture Library has copies in a harness, so Ready offers to undo Setup.
+    let ready = Scenario::new(ScenarioRoute::Setup, "ready", Seed::ClaudeCodeInstalled)?
+        .act(Act::Click(
+            Query::role(RoleName::Button).with_id("setup-continue"),
+        ))
+        .act(Act::Click(Query::button(SET_UP)))
+        .act(Act::Click(
+            Query::role(RoleName::Button).with_id("setup-continue"),
+        ))
+        .expect(Expectation::Present(Query::button(UNDO_SETUP)));
+
+    // Set up saves the choices and advances to Sources.
     let sources = Scenario::new(ScenarioRoute::Setup, "sources", Seed::ClaudeCodeInstalled)?
         .act(Act::Click(
             Query::role(RoleName::Button).with_id("setup-continue"),
         ))
+        .act(Act::Click(Query::button(SET_UP)))
         .expect(Expectation::Focused(
             Query::role(RoleName::Textbox).named(FIELD_LABEL),
         ))
@@ -64,5 +114,12 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     .expect(Expectation::Present(Query::name(CHOICES_SAVED)))
     .expect(Expectation::Absent(Query::button(SKIP_FOR_NOW)));
 
-    Ok(vec![first_run, sources, resume_sources])
+    Ok(vec![
+        first_run,
+        review,
+        review_choice,
+        ready,
+        sources,
+        resume_sources,
+    ])
 }

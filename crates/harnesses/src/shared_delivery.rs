@@ -10,7 +10,9 @@ use domain::{
 };
 use engine::canonical_bundle::CanonicalBundle;
 
-use crate::catalog::{TargetArtifact, TargetArtifactFile, render_shared_source_skill};
+use crate::catalog::{
+    TargetArtifact, TargetArtifactFile, keep_as_found, render_shared_source_skill,
+};
 use crate::filesystem::{
     artifact_files::{canonicalize_parent_preserving_leaf, reject_non_files, validate_shape},
     confinement::{validate_confined_absolute, validate_root},
@@ -343,6 +345,7 @@ fn resolve_shared_artifact(
     validate_shape(&artifact, rendered.directory)?;
     let current = inspect_artifact(&root, &artifact)?;
     reject_non_files(&current)?;
+    keep_as_found(&mut rendered, resource, target, bundle, &artifact, &current);
     Ok(SharedDeliveryContext {
         rendered,
         root,

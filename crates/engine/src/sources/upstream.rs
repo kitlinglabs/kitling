@@ -9,7 +9,7 @@
 
 use domain::{
     content_proposal::{ContentProposal, ProposedChange},
-    identifiers::{BundleDigest, ResourceId, UpstreamSourceId},
+    identifiers::{BundleDigest, ResourceId, ResourceSlug, UpstreamSourceId},
     lineage::Precondition,
     three_way::{FileDecision, ThreeWayPlan},
     upstream::{
@@ -38,12 +38,14 @@ pub struct ReviewedMember {
 
 /// What a new source's install does with one member.
 ///
-/// A member whose name a Library Resource of its kind already has must be linked, replace that
-/// Resource, or be skipped: nothing installs under another name.
+/// A member whose name a Library Resource of its kind already has installs under a longer name,
+/// is linked, replaces that Resource, or is skipped. The Resource that has the name keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum MemberChoice {
     #[default]
     Install,
+    /// Keep both: a taken name's member installs under this one.
+    InstallAs(ResourceSlug),
     Link(ResourceId),
     Replace(ResourceId),
     Skip,
@@ -54,15 +56,16 @@ impl MemberChoice {
     /// installs, and a taken one whose Resource holds the same content everywhere
     /// ([`InstallPreview::same_files`]) is taken over: it links when it may follow the source
     /// as it is, and is replaced otherwise (its harness copies leave, and delivery brings the
-    /// same content back), which loses nothing. Any other taken name is the person's to answer
-    /// (Keep yours or Replace); unanswered, it is skipped, never installed under another name.
+    /// same content back), which loses nothing. Any other taken name takes the longer one
+    /// ([`InstallPreview::keep_both_slug`]); when that is taken too, only the person can name it,
+    /// so the member is skipped.
     #[must_use]
     pub fn automatic(preview: &InstallPreview) -> Self {
         if !preview.name_taken {
             return Self::Install;
         }
         if !preview.same_files {
-            return Self::Skip;
+            return keep_both(preview).map_or(Self::Skip, Self::InstallAs);
         }
         match (&preview.linkable, preview.replaceable_id()) {
             (Some(resource_id), _) => Self::Link(resource_id.clone()),
@@ -70,6 +73,10 @@ impl MemberChoice {
             (None, None) => Self::Skip,
         }
     }
+}
+
+fn keep_both(preview: &InstallPreview) -> Option<ResourceSlug> {
+    ResourceSlug::try_new(preview.keep_both_slug.clone()?).ok()
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -154,6 +161,8 @@ impl ReviewedUpstream {
                     return Err(InstallReviewError::NameTaken(preview.name.clone()));
                 }
                 (MemberChoice::Install, _) => {}
+                // The Library checks that the name is free when it writes.
+                (MemberChoice::InstallAs(_), false) if preview.name_taken => {}
                 (MemberChoice::Link(resource_id), false)
                     if preview.linkable.as_ref() == Some(resource_id) => {}
                 (MemberChoice::Replace(resource_id), false)

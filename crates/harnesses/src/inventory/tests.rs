@@ -147,17 +147,17 @@ fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
         .ok_or("missing Claude source")?;
     assert!(target_is_active(claude_target));
     assert!(
-        !source_matches_primary_target(claude_source, claude_target, ResourceKind::Skill),
-        "Claude Code installs into Kitling's plugin, never the user's own `skills/<name>`"
+        source_matches_primary_target(claude_source, claude_target, ResourceKind::Skill),
+        "Claude Code takes skills in the person's own `skills` folder"
     );
     assert!(
-        !crate::inventory::source_matches_target(
+        crate::inventory::source_matches_target(
             &environment,
             claude_source,
             claude_target,
             ResourceKind::Skill
         ),
-        "only the plugin's copy stands in for Kitling's copy at the Target"
+        "their own folder is the copy at the Target"
     );
     assert_eq!(
         environment
@@ -511,19 +511,14 @@ fn inventory_keeps_custom_config_roots_and_codex_shared_skills_separate() -> Tes
     };
     let claude_target = user_target(HarnessId::ClaudeCode)?;
     assert_eq!(claude_target.root_path, claude.display().to_string());
-    let claude_plugin = claude.join("skills/kitling");
-    assert_eq!(
-        claude_target.install_root(ResourceKind::Skill),
-        claude_plugin
-    );
-    assert_eq!(
-        claude_target.install_root(ResourceKind::Agent),
-        claude_plugin
-    );
-    assert_eq!(
-        claude_target.install_root(ResourceKind::Instruction),
-        claude
-    );
+    for kind in [
+        ResourceKind::Skill,
+        ResourceKind::Agent,
+        ResourceKind::Command,
+        ResourceKind::Instruction,
+    ] {
+        assert_eq!(claude_target.install_root(kind), claude, "{kind:?}");
+    }
 
     let codex_target = user_target(HarnessId::Codex)?;
     assert_eq!(codex_target.root_path, codex.display().to_string());

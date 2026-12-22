@@ -54,99 +54,18 @@ pub(crate) enum TryIt {
     Ask(String),
 }
 
-/// `prefix` is Kitling's prefix: the skill is named as Kitling delivers it.
-pub(crate) fn try_it(
-    shared: &[HarnessId],
-    skill: &str,
-    prefix: &str,
-) -> Option<(HarnessId, TryIt)> {
+pub(crate) fn try_it(shared: &[HarnessId], skill: &str) -> Option<(HarnessId, TryIt)> {
     shared
         .iter()
         .find_map(|harness| {
-            runtime::harness_catalog::own_skill_command(*harness, skill, prefix)
+            runtime::harness_catalog::skill_command(*harness, skill)
                 .map(|command| (*harness, TryIt::Type(command)))
         })
         .or_else(|| {
-            shared.first().map(|harness| {
-                (
-                    *harness,
-                    TryIt::Ask(runtime::harness_catalog::own_skill_name(
-                        *harness, skill, prefix,
-                    )),
-                )
-            })
+            shared
+                .first()
+                .map(|harness| (*harness, TryIt::Ask(skill.to_owned())))
         })
-}
-
-/// What a Ready line's button does.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OldFoldersAction {
-    /// Reveals the moved folders in the Trash.
-    Show,
-    /// Moves again what could not move.
-    TryAgain,
-}
-
-pub(crate) const SHOW: &str = "Show";
-
-/// One Ready line: its id, its text, and its button.
-pub(crate) type OldFoldersLine = (&'static str, String, OldFoldersAction);
-
-/// The Ready screen's lines about the folders from before Kitling, each with its id and its
-/// button: moved ones with Show (Finder's Put Back is the way back), and folders and broken
-/// links that couldn't move with Try again. None when nothing moved.
-pub(crate) fn old_folders_lines(folders: &engine::read_models::OldFolders) -> Vec<OldFoldersLine> {
-    let mut lines = Vec::new();
-    match folders.trashed.len() {
-        0 => {}
-        1 => lines.push((
-            "setup-old-folders-moved",
-            "1 old folder is in the Trash.".to_owned(),
-            OldFoldersAction::Show,
-        )),
-        moved => lines.push((
-            "setup-old-folders-moved",
-            format!("{moved} old folders are in the Trash."),
-            OldFoldersAction::Show,
-        )),
-    }
-    let unmoved = [
-        counted(folders.failed, "folder", "folders"),
-        counted(folders.failed_links, "link", "links"),
-    ];
-    let unmoved = match unmoved {
-        [Some(stuck_folders), Some(stuck_links)] => {
-            Some(format!("{stuck_folders} and {stuck_links}"))
-        }
-        [Some(only), None] | [None, Some(only)] => Some(only),
-        [None, None] => None,
-    };
-    if let Some(unmoved) = unmoved {
-        lines.push((
-            "setup-old-folders-failed",
-            format!("{unmoved} couldn't move."),
-            OldFoldersAction::TryAgain,
-        ));
-    }
-    lines
-}
-
-impl OldFoldersAction {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Show => SHOW,
-            Self::TryAgain => crate::presenters::TRY_AGAIN,
-        }
-    }
-}
-
-/// `count` things, as "1 folder" or "3 folders"; none when there are none.
-fn counted(count: usize, one: &str, many: &str) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    }
 }
 
 impl TryIt {
@@ -210,104 +129,29 @@ mod tests {
         assert_eq!(ready_summary_label(0, &[]), "No resources yet");
     }
 
-    fn folders(
-        trashed: usize,
-        failed: usize,
-        failed_links: usize,
-    ) -> engine::read_models::OldFolders {
-        engine::read_models::OldFolders {
-            trashed: (0..trashed)
-                .map(|index| format!("/Users/a/.Trash/skill-{index}"))
-                .collect(),
-            failed,
-            failed_links,
-        }
-    }
-
-    fn text(folders: &engine::read_models::OldFolders) -> Vec<(String, &'static str)> {
-        old_folders_lines(folders)
-            .into_iter()
-            .map(|(_, line, action)| (line, action.label()))
-            .collect()
-    }
-
     #[test]
-    fn the_ready_screen_says_what_moved_and_offers_show_or_try_again() {
-        assert_eq!(
-            text(&folders(203, 0, 0)),
-            [("203 old folders are in the Trash.".to_owned(), "Show")]
-        );
-        assert_eq!(
-            text(&folders(1, 0, 0)),
-            [("1 old folder is in the Trash.".to_owned(), "Show")]
-        );
-        assert_eq!(
-            text(&folders(2, 3, 0)),
-            [
-                ("2 old folders are in the Trash.".to_owned(), "Show"),
-                ("3 folders couldn't move.".to_owned(), "Try again")
-            ]
-        );
-        assert_eq!(text(&folders(0, 0, 0)), [], "nothing moved: no line");
-    }
-
-    #[test]
-    fn the_ready_screen_counts_broken_links_that_could_not_go_beside_the_folders() {
-        let unmoved = |failed, failed_links| {
-            text(&folders(1, failed, failed_links))
-                .into_iter()
-                .skip(1)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            unmoved(1, 2),
-            [(
-                "1 folder and 2 links couldn't move.".to_owned(),
-                "Try again"
-            )]
-        );
-        assert_eq!(
-            unmoved(0, 1),
-            [("1 link couldn't move.".to_owned(), "Try again")]
-        );
-        assert_eq!(
-            unmoved(3, 0),
-            [("3 folders couldn't move.".to_owned(), "Try again")]
-        );
-    }
-
-    #[test]
-    fn try_it_uses_the_first_harness_that_runs_a_skill_by_its_delivered_name() {
+    fn try_it_types_what_the_first_harness_that_runs_a_skill_by_hand_takes() {
         use HarnessId::{Amp, ClaudeCode, Codex, Pi};
-        let label = |shared: &[HarnessId], prefix: &str| {
-            try_it(shared, "deploy", prefix).map(|(harness, step)| step.label(harness))
+        let label = |shared: &[HarnessId]| {
+            try_it(shared, "deploy").map(|(harness, step)| step.label(harness))
         };
-        let on = "kitling";
         assert_eq!(
-            label(&[ClaudeCode, Codex], on).as_deref(),
-            Some("Try it in Claude Code: type /kitling:deploy")
+            label(&[ClaudeCode, Codex]).as_deref(),
+            Some("Try it in Claude Code: type /deploy")
         );
         assert_eq!(
-            label(&[Codex, Pi], on).as_deref(),
-            Some("Try it in Codex: type $kitling-deploy")
+            label(&[Codex, Pi]).as_deref(),
+            Some("Try it in Codex: type $deploy")
         );
         assert_eq!(
-            label(&[Amp, Pi], on).as_deref(),
-            Some("Try it in Pi: type /skill:kitling-deploy"),
+            label(&[Amp, Pi]).as_deref(),
+            Some("Try it in Pi: type /skill:deploy"),
             "Amp runs skills only by the model's choice"
         );
         assert_eq!(
-            label(&[Amp], on).as_deref(),
-            Some("Try it in Amp: ask it to use kitling-deploy")
+            label(&[Amp]).as_deref(),
+            Some("Try it in Amp: ask it to use deploy")
         );
-        assert_eq!(label(&[], on), None);
-        assert_eq!(
-            label(&[ClaudeCode], "af").as_deref(),
-            Some("Try it in Claude Code: type /af:deploy")
-        );
-        assert_eq!(
-            label(&[Codex], "af").as_deref(),
-            Some("Try it in Codex: type $af-deploy")
-        );
+        assert_eq!(label(&[]), None);
     }
 }

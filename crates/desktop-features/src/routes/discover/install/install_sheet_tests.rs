@@ -286,7 +286,7 @@ fn shown(sheet: &mut InstallSheet, preview: InstallPreview, cx: &mut Context<Ins
 }
 
 #[gpui::test]
-fn a_taken_name_waits_for_keep_both_or_replace_yours(cx: &mut TestAppContext) {
+fn a_taken_name_keeps_both_unless_yours_is_replaced(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
     sheet.update(cx, |sheet, cx| {
         shown(sheet, taken(false), cx);
@@ -294,9 +294,11 @@ fn a_taken_name_waits_for_keep_both_or_replace_yours(cx: &mut TestAppContext) {
             sheet.name_clash(),
             Some(NameClash::Taken { replaceable: true })
         );
-        assert_eq!(sheet.unanswered(), 1, "the name is a question");
-        assert!(!sheet.can_confirm(), "nothing is preselected");
-        sheet.set_clash_answer(ClashAnswer::KeepBoth, cx);
+        assert_eq!(
+            sheet.clash_answer(),
+            Some(ClashAnswer::KeepBoth),
+            "preselected: nothing of theirs changes"
+        );
         let Some(SheetConfirm::Install { replace, .. }) = sheet.begin_confirm(cx) else {
             panic!("Keep both installs");
         };
@@ -323,8 +325,7 @@ fn replace_yours_needs_a_replaceable_skill(cx: &mut TestAppContext) {
         )));
         shown(sheet, preview, cx);
         sheet.set_clash_answer(ClashAnswer::ReplaceYours, cx);
-        assert_eq!(sheet.clash_answer(), None);
-        sheet.set_clash_answer(ClashAnswer::KeepBoth, cx);
+        assert_eq!(sheet.clash_answer(), Some(ClashAnswer::KeepBoth));
         assert!(sheet.can_confirm());
     });
 }

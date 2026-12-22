@@ -240,29 +240,25 @@ fn the_invocation_line_caps_the_command_at_64_bytes_on_a_word_end() {
     let long =
         "Review pull requests for security regressions and summarize the risky changes, thank you";
     assert_eq!(
-        invocation_line("kitling", ResourceKind::Skill, long).as_deref(),
+        invocation_line(ResourceKind::Skill, long).as_deref(),
         Some(
-            "Claude Code calls it /kitling:review-pull-requests-for-security-regressions-and-summarize-the"
+            "Claude Code calls it /review-pull-requests-for-security-regressions-and-summarize-the"
         )
     );
     assert_eq!(
-        invocation_line("acme", ResourceKind::Command, "2FA check").as_deref(),
-        Some("Claude Code calls it /acme:command-2fa-check")
+        invocation_line(ResourceKind::Command, "2FA check").as_deref(),
+        Some("Claude Code calls it /command-2fa-check")
     );
     assert_eq!(
-        invocation_line("kitling", ResourceKind::Agent, "Code Reviewer").as_deref(),
-        Some("Claude Code calls it kitling:code-reviewer")
+        invocation_line(ResourceKind::Agent, "Code Reviewer").as_deref(),
+        Some("Claude Code calls it code-reviewer")
     );
     for (kind, name) in [
         (ResourceKind::Instruction, "Project rules"),
         (ResourceKind::Skill, ""),
         (ResourceKind::Skill, "你好"),
     ] {
-        assert_eq!(
-            invocation_line("kitling", kind, name),
-            None,
-            "{kind:?} {name:?}"
-        );
+        assert_eq!(invocation_line(kind, name), None, "{kind:?} {name:?}");
     }
 }
 

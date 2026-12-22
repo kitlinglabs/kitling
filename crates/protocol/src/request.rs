@@ -1672,7 +1672,10 @@ impl FollowUp {
                 }
                 // The plan was made just now; applying it checks the Target's fingerprint again,
                 // so a file that appears in between is refused there.
-                if plan.replaces_unverified_files() || plan.instruction_file_taken(kind).is_some() {
+                if plan.hold.is_some()
+                    || plan.replaces_unverified_files()
+                    || plan.instruction_file_taken(kind).is_some()
+                {
                     return Err(ErrorBody::new(
                         ErrorCode::Conflict,
                         format!(

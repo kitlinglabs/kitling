@@ -188,14 +188,21 @@ pub trait LibraryObservationPort: LibraryBackendError {
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
-    /// Moves the folders from before Kitling whose delivered name differs to the Trash (and
-    /// those that could not move before, Try again), and records what moved, so a folder put
-    /// back from the Trash is never moved again.
-    fn move_old_folders(
+    fn read_setup_undo(
         &mut self,
-        library: &LibraryId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<crate::read_models::OldFolders>, Self::Error>;
+    ) -> Result<OperationResult<bool>, Self::Error>;
+
+    fn undo_setup(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::setup::SetupUndone>, Self::Error>;
+
+    fn record_setup_choices(
+        &mut self,
+        choices: &[crate::setup::SetupChoice],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error>;
 }
 
 /// Eval runs, trial records, spend ledgers, and eval-adjacent usage summaries.

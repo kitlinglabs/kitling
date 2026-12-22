@@ -8,10 +8,12 @@
 
 pub mod authoring;
 mod durability;
+pub mod item_copy;
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub mod library_copy;
 pub mod library_location;
 pub mod library_store;
+pub mod scratch_library;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

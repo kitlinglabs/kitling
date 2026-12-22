@@ -1411,9 +1411,18 @@ fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::Te
     settle(cx);
     assert_eq!(
         step(cx),
-        SetupStep::Sources,
-        "Sources follows Tools directly when a harness is detected"
+        SetupStep::Review,
+        "what will change is shown before anything is saved"
     );
+    assert!(!cx.update(|_, cx| {
+        desktop_app::preference_writer::load_setup(cx)
+            .0
+            .harness_configuration_confirmed
+    }));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(step(cx), SetupStep::Sources);
     // The address field has focus: plain Return submits the field rather than advancing Setup.
     cx.simulate_input("not an address");
     cx.simulate_keystrokes("enter");
@@ -1446,12 +1455,14 @@ fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::Te
     });
 
     click_rendered(&["setup-back"], cx);
+    assert_eq!(step(cx), SetupStep::Review);
+    click_rendered(&["setup-back"], cx);
     assert_eq!(step(cx), SetupStep::Tools);
 
     cx.simulate_keystrokes("cmd-enter");
     cx.run_until_parked();
     settle(cx);
-    assert_eq!(step(cx), SetupStep::Sources, "⌘Return still advances too");
+    assert_eq!(step(cx), SetupStep::Review, "⌘Return still advances too");
 }
 
 #[gpui::test]
@@ -3130,6 +3141,9 @@ fn setup_records_every_harness_it_found_as_offered(cx: &mut gpui::TestAppContext
     settle(cx);
     click_rendered(&["setup-continue"], cx);
     cx.run_until_parked();
+    settle(cx);
+    click_rendered(&["setup-continue"], cx);
+    cx.run_until_parked();
     let saved = cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0);
     assert_eq!(
         (
@@ -3272,4 +3286,74 @@ fn panes_keep_their_accessibility_nodes_on_a_frame_they_did_not_re_render(
         first,
         "nothing notified, so only the uncached shell rendered this frame"
     );
+}
+
+#[gpui::test]
+fn setup_uses_the_chosen_version_and_undo_gives_the_folders_back(cx: &mut gpui::TestAppContext) {
+    use crate::routes::setup::setup_route::SetupStep;
+    use crate::test_harness::{
+        click, drawn, install_harness_stub, open_library_at_home, settle_library,
+    };
+    const CLAUDE: &str = "---\nname: review\ndescription: Reviews.\n---\nMine for Claude.\n";
+    const CODEX: &str = "---\nname: review\ndescription: Reviews.\n---\nMine for Codex.\n";
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|e| panic!("{e}"));
+    let root = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let home = root.path().canonicalize().unwrap_or_else(|e| panic!("{e}"));
+    let claude = home.join(".claude/skills/review/SKILL.md");
+    let codex = home.join(".agents/skills/review/SKILL.md");
+    let write = |path: &std::path::Path, text: &str| {
+        let folder = path.parent().unwrap_or_else(|| panic!("a folder"));
+        std::fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    write(&claude, CLAUDE);
+    write(&codex, CODEX);
+    write(&home.join(".codex/config.toml"), "");
+    install_harness_stub(&home, "claude");
+    install_harness_stub(&home, "codex");
+    let read = |path: &std::path::Path| {
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+
+    let (view, cx) = open_library_at_home(cx, &library, &home, []);
+    view.update_in(cx, |view, window, cx| {
+        view.show_setup(&crate::actions::ShowSetup, window, cx);
+    });
+    settle_library(cx);
+    // Both are found, so both are ticked.
+    click("setup-continue", cx);
+    settle_library(cx);
+    let step = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| view.setup_route.read(cx).step())
+    };
+    assert_eq!(step(cx), SetupStep::Review);
+    assert!(drawn("setup-review-same-name", cx));
+    assert_eq!((read(&claude), read(&codex)), (CLAUDE.into(), CODEX.into()));
+
+    click("setup-review-version-0-1", cx);
+    click("setup-continue", cx);
+    settle_library(cx);
+    assert_eq!(step(cx), SetupStep::Sources);
+    for _ in 0..4 {
+        settle_library(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(10));
+    }
+    assert_eq!((read(&claude), read(&codex)), (CODEX.into(), CODEX.into()));
+
+    view.update_in(cx, |view, _, cx| {
+        view.setup_route
+            .update(cx, |route, cx| route.set_step(SetupStep::Ready, cx));
+    });
+    settle_library(cx);
+    assert!(drawn("undo-setup", cx));
+    click("undo-setup", cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(crate::features::setup_undo::UNDO_SETUP);
+    settle_library(cx);
+    assert_eq!((read(&claude), read(&codex)), (CLAUDE.into(), CODEX.into()));
+    assert!(!home.join(".codex/skills").exists());
+    assert!(drawn("setup-undone", cx) && !drawn("undo-setup", cx));
+    let saved = cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0);
+    assert_eq!(saved.enabled_harnesses_mask, 0, "Library only");
 }

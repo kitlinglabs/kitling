@@ -36,22 +36,6 @@ pub fn install_url(harness: HarnessId) -> Option<&'static str> {
     harnesses::spec::install_url(harness)
 }
 
-/// The name the user's own Skill `slug` is delivered under in `harness` at user scope.
-///
-/// `prefix` is Kitling's prefix: `kitling-review`, or `review` in Kitling's own plugin (Claude
-/// Code shows the prefix as the plugin's name).
-#[must_use]
-pub fn own_skill_name(harness: HarnessId, slug: &str, prefix: &str) -> String {
-    if harnesses::spec::spec(harness).installs_into_plugin(
-        domain::resource::Scope::User,
-        domain::resource::ResourceKind::Skill,
-    ) {
-        slug.to_owned()
-    } else {
-        engine::plugin_name::named(prefix, slug)
-    }
-}
-
 /// The name Kitling delivers `resource` under at `target`.
 #[must_use]
 pub fn delivered_name(
@@ -68,40 +52,18 @@ pub fn skill_folder_readers(harness: HarnessId, scope: domain::resource::Scope) 
     harnesses::inventory::skill_folder_readers(harness, scope)
 }
 
-/// Whether `harness` runs what plugins hold under the plugin's name (`/kitling:review`,
-/// `/cloudflare:agents-sdk`): a harness Kitling delivers into its own plugin.
+/// Whether `harness` runs what its own plugins hold under the plugin's name
+/// (`/cloudflare:agents-sdk` in Claude Code).
 #[must_use]
 pub fn namespaces_by_plugin(harness: HarnessId) -> bool {
-    installs_into_plugin(
-        harness,
-        domain::resource::Scope::User,
-        domain::resource::ResourceKind::Skill,
-    )
+    harnesses::spec::spec(harness).namespaces_by_plugin()
 }
 
-/// Whether Kitling delivers a `kind` at `scope` in `harness` into its own plugin (Claude Code
-/// at user scope), which the prefix names.
+/// What a person types in `harness` to run the Skill delivered as `name` by hand; `None` when its
+/// model alone chooses Skills.
 #[must_use]
-pub fn installs_into_plugin(
-    harness: HarnessId,
-    scope: domain::resource::Scope,
-    kind: domain::resource::ResourceKind,
-) -> bool {
-    harnesses::spec::spec(harness).installs_into_plugin(scope, kind)
-}
-
-/// What a person types in `harness` to run the user's own Skill `slug` as Kitling delivers it
-/// ([`own_skill_name`]); `None` when its model alone chooses Skills.
-#[must_use]
-pub fn own_skill_command(harness: HarnessId, slug: &str, prefix: &str) -> Option<String> {
-    skill_command(harness, &own_skill_name(harness, slug, prefix), prefix)
-}
-
-/// What a person types in `harness` to run the delivered Skill `slug` by hand, `plugin` being
-/// Kitling's plugin name; `None` when its model alone chooses Skills.
-#[must_use]
-pub fn skill_command(harness: HarnessId, slug: &str, plugin: &str) -> Option<String> {
-    harnesses::spec::skill_command(harness, slug, plugin)
+pub fn skill_command(harness: HarnessId, name: &str) -> Option<String> {
+    harnesses::spec::skill_command(harness, name)
 }
 
 /// The harnesses Settings › Agents offers to connect to `kitling mcp`, in registry order: those

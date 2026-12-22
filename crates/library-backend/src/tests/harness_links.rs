@@ -97,9 +97,7 @@ impl LinkFixture {
     }
 
     fn pi_link(&self) -> PathBuf {
-        self.home
-            .path()
-            .join(".pi/agent/skills/kitling-code-review")
+        self.home.path().join(".pi/agent/skills/code-review")
     }
 
     fn link_pi_to(&self, destination: &Path) -> Result<(), Box<dyn Error>> {
@@ -123,10 +121,7 @@ fn a_link_to_a_copy_kitling_keeps_in_sync_counts_as_delivered() -> Result<(), Bo
     let fixture = LinkFixture::new()?;
     fixture.observe()?;
     fixture.deliver(HarnessId::Codex)?;
-    let codex_copy = fixture
-        .home
-        .path()
-        .join(".agents/skills/kitling-code-review");
+    let codex_copy = fixture.home.path().join(".agents/skills/code-review");
     assert!(codex_copy.join("SKILL.md").is_file());
     fixture.link_pi_to(&codex_copy)?;
     fixture.observe()?;
@@ -163,7 +158,7 @@ fn a_broken_link_says_so_and_remove_link_takes_only_the_link() -> Result<(), Box
     let [TakenCopyReason::BrokenLink { link, points_to }] = reasons.as_slice() else {
         return Err(format!("expected one broken link, got {reasons:?}").into());
     };
-    assert_eq!(link, "~/.pi/agent/skills/kitling-code-review");
+    assert_eq!(link, "~/.pi/agent/skills/code-review");
     assert_eq!(points_to, "~/dev/skills/gone");
 
     let outside = fixture.home.path().join("dev/skills/kept");

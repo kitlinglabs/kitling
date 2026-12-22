@@ -773,7 +773,7 @@ mod asking {
                 label_of("install-questions-replace-note", cx).as_deref(),
                 Some("Replace keeps your version in the skill's history, so you can go back.")
             );
-            click(("install-questions-clash-option", 1usize), cx);
+            click(("install-questions-clash-option", 2usize), cx);
             settle_library(cx);
             click("install-questions-add", cx);
             settle_library(cx);
@@ -811,7 +811,7 @@ mod asking {
             }),
             cx,
         );
-        click(("install-questions-clash-option", 1usize), cx);
+        click(("install-questions-clash-option", 2usize), cx);
         settle_library(cx);
         click("install-questions-add", cx);
         settle_library(cx);
@@ -1069,7 +1069,7 @@ mod asking {
                 });
             });
             settle_library(cx);
-            click(("install-questions-clash-option", 1usize), cx);
+            click(("install-questions-clash-option", 2usize), cx);
             settle_library(cx);
             click("install-questions-add", cx);
             settle_library(cx);
@@ -1155,7 +1155,7 @@ mod asking {
     }
 
     #[gpui::test]
-    fn a_name_nobody_was_asked_about_is_never_answered(cx: &mut gpui::TestAppContext) {
+    fn a_name_nobody_was_asked_about_is_added_under_a_longer_one(cx: &mut gpui::TestAppContext) {
         check((|| {
             let library = TempLibrary::new()?;
             let (mine, git) = clashing(&library)?;
@@ -1182,10 +1182,13 @@ mod asking {
             });
             settle_library(cx);
             let all = resources(&library)?;
-            assert_eq!(all.len(), 1, "nothing installs under another name");
-            assert_eq!(all[0].id, mine);
+            assert_eq!(all.len(), 2);
+            let kept = all
+                .iter()
+                .find(|resource| resource.id == mine)
+                .ok_or("the person's own item stays")?;
             assert!(
-                all[0].entrypoint_content.contains("Mine"),
+                kept.entrypoint_content.contains("Mine"),
                 "theirs never replaces it"
             );
             Ok(())
@@ -1199,6 +1202,8 @@ mod asking {
             let (mine, git) = clashing(&library)?;
             let (view, cx) = open_library(cx, &library);
             install(&view, git, cx);
+            click(("install-questions-clash-option", 1usize), cx);
+            settle_library(cx);
             click("install-questions-add", cx);
             settle_library(cx);
             let all = resources(&library)?;

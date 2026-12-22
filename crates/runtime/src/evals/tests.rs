@@ -485,7 +485,7 @@ fn a_run_goes_side_by_side_records_every_trial_and_counts_once() -> TestResult {
             // Codex knows the skill by its delivered name.
             ..fake_claude(
                 &codex_folder,
-                &body.replace("kitling:haiku-writer", "kitling-haiku-writer"),
+                &body.replace("kitling:haiku-writer", "haiku-writer"),
             )?
         },
     ];

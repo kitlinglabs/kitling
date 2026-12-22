@@ -1014,6 +1014,9 @@ pub struct UpstreamSnapshot {
     pub commit: CommitId,
     pub upstream_digest: BundleDigest,
     pub files: Vec<UpstreamFile>,
+    /// The repository the files came from, where the source itself doesn't say (a Kitling
+    /// pick's entry names only the pick). Not part of the content or its digest.
+    pub repository: Option<SourceUrl>,
 }
 
 impl UpstreamSnapshot {
@@ -1022,7 +1025,14 @@ impl UpstreamSnapshot {
             commit,
             upstream_digest: files_digest(&files)?,
             files,
+            repository: None,
         })
+    }
+
+    #[must_use]
+    pub fn from_repository(mut self, repository: SourceUrl) -> Self {
+        self.repository = Some(repository);
+        self
     }
 
     pub fn computed_digest(&self) -> Result<BundleDigest, ValidationError> {

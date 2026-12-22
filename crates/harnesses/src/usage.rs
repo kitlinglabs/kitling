@@ -721,15 +721,48 @@ fn unavailable_batch(
     }
 }
 
+/// The names a transcript may load `resource` by: its own, the one an earlier Kitling delivered
+/// it under, and those of the folders it is in.
+fn skill_names(
+    resource: &engine::usage::UsageResourceBinding,
+    former_name: Option<String>,
+) -> Vec<String> {
+    let folders = resource
+        .native_sources
+        .iter()
+        .map(|source| source.logical_path.as_str())
+        .chain(
+            resource
+                .installations
+                .iter()
+                .map(|installation| installation.artifact_root.as_str()),
+        )
+        .filter_map(|path| Some(Path::new(path).file_name()?.to_str()?.to_owned()));
+    let mut names = std::iter::once(resource.slug.clone())
+        .chain(former_name)
+        .chain(folders)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 fn activity_resources(
     resources: &[engine::usage::UsageResourceBinding],
     harness: HarnessId,
     names_resources: bool,
 ) -> Vec<ActivityResource> {
     let invokes_agents_by_name = names_resources;
+    let slugs = resources
+        .iter()
+        .map(|resource| resource.slug.as_str())
+        .collect::<std::collections::HashSet<_>>();
     resources
         .iter()
         .filter_map(|resource| {
+            let former_name =
+                Some(former_name(&resource.slug)).filter(|name| !slugs.contains(name.as_str()));
             let mut native_paths = resource
                 .native_sources
                 .iter()
@@ -758,6 +791,11 @@ fn activity_resources(
                 .filter(|installation| installation.harness == harness)
             {
                 native_paths.push(PathBuf::from(&installation.artifact_root));
+                native_paths.extend(former_paths(
+                    Path::new(&installation.artifact_root),
+                    resource,
+                    former_name.as_deref(),
+                ));
                 native_paths.extend(
                     installation
                         .files
@@ -778,30 +816,12 @@ fn activity_resources(
                         .iter()
                         .any(|installation| installation.harness == harness));
             let agent_names = if invokes_by_name {
-                agent_names(resource, harness)
+                agent_names(resource, harness, former_name.clone())
             } else {
                 Vec::new()
             };
             let skill_names = if names_resources && resource.kind == ResourceKind::Skill {
-                let mut names = std::iter::once(resource.slug.clone())
-                    .chain(
-                        resource
-                            .native_sources
-                            .iter()
-                            .map(|source| PathBuf::from(&source.logical_path))
-                            .chain(
-                                resource
-                                    .installations
-                                    .iter()
-                                    .map(|installation| PathBuf::from(&installation.artifact_root)),
-                            )
-                            .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned())),
-                    )
-                    .filter(|name| !name.is_empty())
-                    .collect::<Vec<_>>();
-                names.sort_unstable();
-                names.dedup();
-                names
+                skill_names(resource, former_name)
             } else {
                 Vec::new()
             };
@@ -817,10 +837,68 @@ fn activity_resources(
         .collect()
 }
 
-/// The names `harness` may invoke the agent `resource` by: its slug, and the name it was
-/// delivered under there (`kitling-review`).
-fn agent_names(resource: &engine::usage::UsageResourceBinding, harness: HarnessId) -> Vec<String> {
+/// The name an earlier Kitling delivered an item of the person's own under outside Claude Code
+/// (`kitling-deploy`): transcripts from then still name it.
+fn former_name(slug: &str) -> String {
+    format!("kitling-{slug}")
+}
+
+/// Where an earlier Kitling delivered `resource` instead of `artifact_root`: beside it under
+/// [`former_name`], and in its plugin folder in Claude Code's skills folder.
+fn former_paths(
+    artifact_root: &Path,
+    resource: &engine::usage::UsageResourceBinding,
+    former_name: Option<&str>,
+) -> Vec<PathBuf> {
+    let is_skill = resource.kind == ResourceKind::Skill;
+    let Some(folder) = artifact_root.parent() else {
+        return Vec::new();
+    };
+    let extension = artifact_root
+        .extension()
+        .filter(|_| !is_skill)
+        .and_then(|extension| extension.to_str());
+    let named = |name: &str| {
+        extension.map_or_else(
+            || name.to_owned(),
+            |extension| format!("{name}.{extension}"),
+        )
+    };
+    let skills = match resource.kind {
+        ResourceKind::Skill | ResourceKind::Command => Some(folder.to_path_buf()),
+        ResourceKind::Agent => folder.parent().map(|config| config.join("skills")),
+        ResourceKind::Instruction => None,
+    };
+    let plugin_kind = if resource.kind == ResourceKind::Agent {
+        "agents"
+    } else {
+        "skills"
+    };
+    former_name
+        .map(|name| folder.join(named(name)))
+        .into_iter()
+        .chain(skills.map(|skills| {
+            skills
+                .join("kitling")
+                .join(plugin_kind)
+                .join(named(&resource.slug))
+        }))
+        .flat_map(|path| {
+            let entrypoint = is_skill.then(|| path.join("SKILL.md"));
+            std::iter::once(path).chain(entrypoint)
+        })
+        .collect()
+}
+
+/// The names `harness` may invoke the agent `resource` by: its slug, the name it was delivered
+/// under there, and the one an earlier Kitling delivered it under.
+fn agent_names(
+    resource: &engine::usage::UsageResourceBinding,
+    harness: HarnessId,
+    former_name: Option<String>,
+) -> Vec<String> {
     let mut names = std::iter::once(resource.slug.clone())
+        .chain(former_name)
         .chain(
             resource
                 .installations
@@ -1630,50 +1708,60 @@ mod tests {
     }
 
     #[test]
-    fn delivered_names_count_for_the_library_item() {
-        let mut review = agent_binding("review", HarnessId::Codex);
-        review.kind = ResourceKind::Skill;
-        let skill = delivered_at(
-            review,
-            HarnessId::Codex,
-            "/home/.agents/skills/kitling-review",
-        );
+    fn former_prefixed_names_count_for_the_library_item_unless_another_item_has_them() {
+        let skill = |slug: &str| {
+            let mut binding = agent_binding(slug, HarnessId::Codex);
+            binding.kind = ResourceKind::Skill;
+            delivered_at(
+                binding,
+                HarnessId::Codex,
+                &format!("/home/.agents/skills/{slug}"),
+            )
+        };
         let agent = delivered_at(
             agent_binding("reviewer", HarnessId::Codex),
             HarnessId::Codex,
-            "/home/.codex/agents/kitling-reviewer.toml",
+            "/home/.codex/agents/reviewer.toml",
         );
-        let resources = activity_resources(&[skill, agent], HarnessId::Codex, true);
-        let names = resources
-            .iter()
-            .map(|resource| {
-                (
-                    resource.resource_key.as_str(),
-                    resource.skill_names.clone(),
-                    resource.agent_names.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-
+        let resources = activity_resources(
+            &[
+                skill("deploy"),
+                skill("notes"),
+                skill("kitling-notes"),
+                agent,
+            ],
+            HarnessId::Codex,
+            true,
+        );
+        let deploy = &resources[0];
+        assert_eq!(deploy.skill_names, ["deploy", "kitling-deploy"]);
+        assert!(
+            deploy.native_paths.contains(&PathBuf::from(
+                "/home/.agents/skills/kitling-deploy/SKILL.md"
+            )),
+            "Codex reads skills by path: {:?}",
+            deploy.native_paths
+        );
         assert_eq!(
-            names,
-            [
-                (
-                    "review",
-                    vec!["kitling-review".to_owned(), "review".to_owned()],
-                    Vec::new()
-                ),
-                (
-                    "reviewer",
-                    Vec::new(),
-                    vec!["kitling-reviewer".to_owned(), "reviewer".to_owned()]
-                ),
-            ]
+            resources[1].skill_names,
+            ["notes"],
+            "kitling-notes is another item's own name"
+        );
+        assert_eq!(
+            resources[2].skill_names,
+            ["kitling-kitling-notes", "kitling-notes"]
+        );
+        assert_eq!(resources[3].agent_names, ["kitling-reviewer", "reviewer"]);
+        assert!(
+            resources[3]
+                .native_paths
+                .contains(&PathBuf::from("/home/.codex/agents/kitling-reviewer.toml"))
         );
     }
 
     #[test]
-    fn claude_code_namespaced_skills_and_agents_count_for_the_library_item() -> TestResult {
+    fn old_claude_code_transcripts_naming_kitlings_plugin_count_for_the_library_item() -> TestResult
+    {
         let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
         let session = root.join("-Users-me-project/session.jsonl");
         fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
@@ -1685,7 +1773,7 @@ mod tests {
                 "attachment": {
                     "type": "skill_listing",
                     "isInitial": true,
-                    "names": ["kitling:cloudflare-wrangler"],
+                    "names": ["kitling:deploy"],
                     "digests": ["0123456789abcdef"]
                 }
             }),
@@ -1708,24 +1796,20 @@ mod tests {
                 .map(|record| record.to_string() + "\n")
                 .collect::<String>(),
         )?;
-        let mut wrangler = agent_binding("wrangler", HarnessId::ClaudeCode);
-        wrangler.kind = ResourceKind::Skill;
-        let wrangler = delivered_at(
-            wrangler,
-            HarnessId::ClaudeCode,
-            "/home/.claude/skills/kitling/skills/cloudflare-wrangler",
-        );
+        let mut deploy = agent_binding("deploy", HarnessId::ClaudeCode);
+        deploy.kind = ResourceKind::Skill;
+        let deploy = delivered_at(deploy, HarnessId::ClaudeCode, "/home/.claude/skills/deploy");
         let reviewer = delivered_at(
             agent_binding("reviewer", HarnessId::ClaudeCode),
             HarnessId::ClaudeCode,
-            "/home/.claude/skills/kitling/agents/reviewer.md",
+            "/home/.claude/agents/reviewer.md",
         );
-        let batch = gateway.observe(&full_scan(source, vec![wrangler, reviewer], 2_000))?;
+        let batch = gateway.observe(&full_scan(source, vec![deploy, reviewer], 2_000))?;
 
         let [offer] = batch.offers.as_slice() else {
             return Err(format!("one offer expected, got {:?}", batch.offers).into());
         };
-        assert_eq!(offer.resource_id, crate::test_id::<ResourceId>("wrangler"));
+        assert_eq!(offer.resource_id, crate::test_id::<ResourceId>("deploy"));
         let [observation] = batch.observations.as_slice() else {
             return Err(format!("one use expected, got {:?}", batch.observations).into());
         };

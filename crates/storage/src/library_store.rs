@@ -58,6 +58,8 @@ mod revisions;
 mod saved_copies;
 mod schema;
 pub use schema::DATABASE_SCHEMA_VERSION;
+mod setup_record;
+pub use setup_record::SetupRecord;
 mod tags;
 mod targets;
 pub(crate) mod timestamps;
@@ -68,7 +70,7 @@ pub(crate) mod usage_evidence;
 use prompt_context::encode_content_format;
 
 const DATABASE_FILE: &str = "workspace.db";
-const REVISIONS_DIR: &str = "revisions";
+pub(crate) const REVISIONS_DIR: &str = "revisions";
 const REVISION_FILES_DIR: &str = "files";
 const AUTHORITY_OPERATION_KEY: &str = "authority_operation";
 const DEVICE_ID_KEY: &str = "device_id";
@@ -389,8 +391,6 @@ pub struct LibraryAttention {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryReadModel {
     pub resource_count: usize,
-    /// The person's own Skills, Agents and Commands: what Kitling's prefix renames.
-    pub own_item_count: usize,
     pub installed_target_count: usize,
     pub attention_count: usize,
     pub attention_names: Vec<String>,
@@ -729,50 +729,6 @@ impl LibraryStore {
         })?;
         meta_set(&self.connection, PLUGIN_DUPLICATE_CLEANUP_KEY, &value)
             .context("record the plugin duplicate cleanup")
-    }
-}
-
-/// Folders from before Kitling that finishing Setup moved to the Trash, so the Ready screen can
-/// show them there and a folder the person puts back is never moved again.
-const OLD_FOLDERS_KEY: &str = "old_folders";
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct OldFolders {
-    pub moved: Vec<MovedFolder>,
-    /// Folders that could not be moved; they stay as they are until Try again moves them.
-    pub failed: Vec<UnmovedFolder>,
-    /// Broken links that could not be removed; they stay until Try again removes them.
-    #[serde(default)]
-    pub failed_links: Vec<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct MovedFolder {
-    /// Where the folder was, and where it went in the Trash.
-    pub path: String,
-    pub trashed: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct UnmovedFolder {
-    pub resource_id: String,
-    pub path: String,
-}
-
-impl LibraryStore {
-    pub fn old_folders(&self) -> Result<OldFolders, LibraryError> {
-        let value = meta_get(&self.connection, OLD_FOLDERS_KEY).context("read the old folders")?;
-        // An unreadable record reads as nothing moved.
-        Ok(value
-            .and_then(|value| serde_json::from_str(&value).ok())
-            .unwrap_or_default())
-    }
-
-    pub fn record_old_folders(&self, folders: &OldFolders) -> Result<(), LibraryError> {
-        let value = serde_json::to_string(folders).map_err(|error| {
-            LibraryError::Invalid(format!("the old folders are not serializable: {error}"))
-        })?;
-        meta_set(&self.connection, OLD_FOLDERS_KEY, &value).context("record the old folders")
     }
 }
 

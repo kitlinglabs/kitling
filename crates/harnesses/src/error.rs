@@ -35,12 +35,22 @@ pub enum HarnessError {
     TargetUnavailable(String),
     #[error("resource kind {kind} is unsupported by harness {harness}")]
     UnsupportedResourceKind { harness: String, kind: String },
-    /// The prefix makes the name longer than harnesses accept; Kitling never cuts it.
+    /// The plugin's name makes the item's longer than harnesses accept; Kitling never cuts it.
     #[error(
-        "{name} is longer than {max} characters, so it is not delivered. Use a shorter prefix or name.",
+        "{name} is longer than {max} characters, so it is not delivered. Use a shorter name.",
         max = crate::delivered_name::MAX_DELIVERED_NAME
     )]
     DeliveredNameTooLong { name: String },
+    /// The person's own folder or file has the name this item would be delivered under.
+    #[error("{0} already has this name and holds other content")]
+    NameTaken(PathBuf),
+    /// The copy an earlier Kitling delivered under another name was edited: its edit is taken in
+    /// before the item moves.
+    #[error("{0} was edited and is not replaced yet")]
+    FormerCopyEdited(PathBuf),
+    /// An earlier Kitling's plugin folder is where this item goes now, and still holds others.
+    #[error("{0} still holds copies an earlier Kitling delivered")]
+    FormerFolderInTheWay(PathBuf),
     #[error(
         "the permissions in {0} cannot be read or left out, so it is not delivered until approved"
     )]
