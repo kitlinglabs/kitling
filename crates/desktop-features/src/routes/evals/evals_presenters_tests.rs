@@ -1740,6 +1740,24 @@ fn the_picker_suggests_the_most_used_skills_that_fail_a_quality_check() {
     let unused = picker_for(&[("quiet", (0, 0), &[QualityCheck::SaysWhen])]);
     assert_eq!(unused.suggested, []);
     assert_eq!(lines(&unused.all), [("quiet", "Not used this month")]);
+
+    let by_usage = picker_for(&[
+        ("alpha", (0, 0), &[]),
+        ("s1", (20, 20), &[]),
+        ("s2", (15, 15), &[]),
+        ("s3", (10, 10), &[]),
+        ("zebra", (2, 2), &[]),
+        ("middle", (0, 5), &[]),
+    ]);
+    assert_eq!(
+        by_usage
+            .all
+            .iter()
+            .map(|row| row.name.as_ref())
+            .collect::<Vec<_>>(),
+        ["zebra", "middle", "alpha"],
+        "All skills is ordered by recent usage descending, then alphabetically"
+    );
 }
 
 #[test]

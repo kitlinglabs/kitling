@@ -2512,10 +2512,9 @@ fn picker_of(overview: &EvalOverview, setup: &RunSetup) -> Picker {
         .map(|skill| skill.resource_id)
         .collect();
     chosen.extend(fill);
-    let (suggested, mut rest): (Vec<&PickerSkill<'_>>, Vec<&PickerSkill<'_>>) = skills
+    let (suggested, rest): (Vec<&PickerSkill<'_>>, Vec<&PickerSkill<'_>>) = skills
         .iter()
         .partition(|skill| chosen.contains(&skill.resource_id));
-    rest.sort_by_cached_key(|skill| skill.name.to_lowercase());
     Picker {
         lead,
         suggested: suggested
