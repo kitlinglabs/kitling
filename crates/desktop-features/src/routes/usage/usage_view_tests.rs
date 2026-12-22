@@ -769,6 +769,44 @@ fn only_a_new_period_says_it_is_updating(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_fixs_facts_wrap_inside_a_narrow_page(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    show_usage(&shell, cx);
+    cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(800.)));
+    settle(cx);
+    click("toggle-primary-sidebar", cx);
+    settle(cx);
+    let mut overview = overview_with_candidates();
+    let mut thin = overview.candidates[0].clone();
+    thin.resource_id = desktop_app::test_id("resource:thin");
+    if let engine::insights::usage_overview::HarnessReport::Reported { offered, .. } =
+        &mut thin.evidence.harnesses[0].report
+    {
+        offered.sessions = 1;
+    }
+    overview.candidates.push(thin);
+    overview.candidate_count = overview.candidates.len();
+    usage_view(&shell, cx).update(cx, |view, cx| view.show_overview_for_test(overview, 0, cx));
+    settle(cx);
+    cx.update(|window, _| {
+        let card = rendered_node(window, "usage-fix-open-unused");
+        assert!(
+            card.label()
+                .is_some_and(|label| label.contains("1 more had too few sessions to judge")),
+            "the card says what it leaves out: {:?}",
+            card.label()
+        );
+        let card = card.bounds();
+        assert!(
+            card.size.width < gpui::px(460.),
+            "the sidebar is open, so the facts don't fit on one line: {card:?}"
+        );
+        let facts = rendered_node(window, "usage-fix-facts-unused").bounds();
+        assert!(facts.right() <= card.right(), "{facts:?} in {card:?}");
+    });
+}
+
+#[gpui::test]
 fn the_groups_count_every_row_and_what_is_not_judged(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     show_usage(&shell, cx);

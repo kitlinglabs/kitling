@@ -126,9 +126,9 @@ fn what_still_loads_while_off_is_a_fix_of_its_own() {
 }
 
 #[test]
-fn low_evidence_rows_are_dropped_from_unused() {
+fn low_evidence_rows_are_left_out_of_unused_and_counted() {
     let mut overview = overview_with_candidates();
-    let mut thin = row("AGENTS.md", ResourceKind::Instruction, 2_400, None);
+    let mut thin = row("rarely-offered", ResourceKind::Skill, 2_400, None);
     thin.verdict =
         UsageVerdict::Candidate(engine::insights::usage_overview::DeletionCandidate::NeverUsed);
     if let Some(report) = thin.evidence.harnesses.first_mut()
@@ -152,10 +152,40 @@ fn low_evidence_rows_are_dropped_from_unused() {
         .unwrap_or_else(|| panic!("confident unused rows remain"));
     assert_eq!(unused.rows.len(), 3);
     assert!(
-        unused.rows.iter().all(|row| row.name != "AGENTS.md"),
+        unused.rows.iter().all(|row| row.name != "rarely-offered"),
         "low-evidence row must be excluded from Unused"
     );
     assert_eq!(summary.fixes[0].title, "3 resources went unused");
+    assert_eq!(
+        summary.fixes[0].note.as_deref(),
+        Some("1 more had too few sessions to judge")
+    );
+    assert_eq!(
+        unused.explainer.as_deref(),
+        Some(
+            "The model never reached for these, and you didn’t ask for them. Decide whether \
+             each still has a purpose. 1 more had too few sessions to judge."
+        )
+    );
+}
+
+#[test]
+fn a_capped_unused_list_says_above_its_filters_how_many_it_shows() {
+    let mut overview = overview_with_candidates();
+    overview.candidate_count = 240;
+    let summary = summary_of(&overview);
+    let unused = summary
+        .group(Review::Unused)
+        .unwrap_or_else(|| panic!("there are unused rows"));
+    assert_eq!(summary.fixes[0].note, None);
+    assert_eq!(
+        unused.explainer.as_deref(),
+        Some(
+            "The model never reached for these, and you didn’t ask for them. Decide whether \
+             each still has a purpose. Showing the largest 3 of 240."
+        )
+    );
+    assert_eq!(unused.capped, None, "said once, above the list");
 }
 
 #[test]

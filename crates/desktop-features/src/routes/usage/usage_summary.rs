@@ -68,7 +68,7 @@ pub(crate) struct FixCard {
     pub(crate) open: FixOpen,
     /// "122 resources went unused".
     pub(crate) title: String,
-    /// "264 lines": the fact behind a fix that opens no list to say it.
+    /// "264 lines", "60 more had too few sessions to judge": what the title leaves out.
     pub(crate) note: Option<String>,
     /// "Up to 14.7k per session"; `None` when fixing it saves nothing at session start.
     pub(crate) saves: Option<String>,
@@ -215,7 +215,8 @@ pub(crate) fn summary(
 }
 
 /// What went unused, and the copies of used ones among it. Low-evidence rows (too few sessions
-/// to be sure) are omitted so the list only asks the user to act on confident findings.
+/// to be sure) are omitted so the list only asks the user to act on confident findings; how many
+/// is said, since a shorter period leaves out more and would otherwise seem to find less unused.
 fn unused_fixes(
     unused: &LoadGroup,
     fixes: &mut Vec<FixCard>,
@@ -239,10 +240,34 @@ fn unused_fixes(
     let count = grouped(total as u64);
     let tokens = sum(&confident);
     let meta = saves(tokens, capped);
+    let left_out = (dropped > 0).then(|| {
+        format!(
+            "{} more had too few sessions to judge",
+            grouped(dropped as u64)
+        )
+    });
+    let showing = capped.then(|| {
+        format!(
+            "Showing the largest {} of {count}",
+            grouped(confident.len() as u64)
+        )
+    });
+    let explainer = unused
+        .explainer
+        .iter()
+        .cloned()
+        .chain(
+            [&left_out, &showing]
+                .into_iter()
+                .flatten()
+                .map(|sentence| format!("{sentence}.")),
+        )
+        .collect::<Vec<_>>()
+        .join(" ");
     fixes.push(FixCard {
         open: FixOpen::Review(Review::Unused),
         title: format!("{} went unused", resources(&count)),
-        note: None,
+        note: left_out,
         saves: meta.clone(),
         action: format!("Review {count}"),
         tokens,
@@ -253,13 +278,12 @@ fn unused_fixes(
             kind: unused.kind,
             heading: unused.heading,
             title: format!("{} ({count})", unused.heading),
-            count: count.clone(),
+            count,
             total_count: total,
             meta,
-            explainer: unused.explainer.clone(),
+            explainer: Some(explainer),
             reasons: unused.reasons.clone(),
-            capped: capped
-                .then(|| format!("Showing {} of {count}", grouped(confident.len() as u64))),
+            capped: None,
             rows: confident.clone(),
             open: true,
         },

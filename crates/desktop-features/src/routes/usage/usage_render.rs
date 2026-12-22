@@ -1409,8 +1409,12 @@ impl UsageView {
                     )
                     .child(
                         h_flex()
-                            .flex_none()
-                            .gap_3()
+                            .id(SharedString::from(format!("usage-fix-facts-{slug}")))
+                            .test_support()
+                            .max_w_full()
+                            .flex_wrap()
+                            .gap_x_3()
+                            .gap_y_1()
                             .items_center()
                             .children(fix.note.as_ref().map(|note| {
                                 div()

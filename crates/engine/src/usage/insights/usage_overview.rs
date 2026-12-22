@@ -38,13 +38,13 @@ const MILLIS_PER_DAY: i64 = 24 * 60 * 60 * 1_000;
 /// Bounds the *Can go* list the desktop renders and holds in memory; the full count stays in
 /// [`UsageOverview::candidate_count`]. Lowering it hides the cheapest candidates first, since the
 /// list is sorted by idle cost.
-pub const MAX_CANDIDATES: usize = 200;
+pub const MAX_CANDIDATES: usize = 500;
 
 /// Most rows in [`UsageOverview::listed`], the page's list of what can be trimmed.
 ///
 /// The list is sorted by idle cost, so lowering it hides the cheapest listings first. The full
 /// counts stay in [`UsageOverview::listed_counts`].
-pub const MAX_LISTED: usize = 200;
+pub const MAX_LISTED: usize = 500;
 
 pub const MAX_INSTRUCTIONS: usize = 20;
 
@@ -421,10 +421,10 @@ pub struct UsageOverview {
     /// whatever its verdict.
     pub instructions: Vec<UsageRow>,
     /// What can be trimmed: every Skill, Agent and Command, whatever its verdict and even when
-    /// its listing size is unknown, and every deletion candidate, by idle cost descending, at
-    /// most [`MAX_LISTED`]. A Resource with automatic invocation off, or turned off with no copy
-    /// left in any harness, loads nothing, so it is never listed; [`Self::held_back`] counts it.
-    /// One turned off whose own copy stays in a harness still loads there, and is listed.
+    /// its listing size is unknown, by idle cost descending, at most [`MAX_LISTED`]. A Resource
+    /// with automatic invocation off, or turned off with no copy left in any harness, loads
+    /// nothing, so it is never listed; [`Self::held_back`] counts it. One turned off whose own
+    /// copy stays in a harness still loads there, and is listed.
     pub listed: Vec<UsageRow>,
     pub listed_counts: ListedCounts,
 }
@@ -556,9 +556,13 @@ pub fn build_overview(
         }
     }
 
+    // An Instruction applies in full every session, so no load recorded doesn't make it unused.
     let mut candidates = rows
         .iter()
-        .filter(|row| matches!(row.verdict, UsageVerdict::Candidate(_)))
+        .filter(|row| {
+            row.kind != ResourceKind::Instruction
+                && matches!(row.verdict, UsageVerdict::Candidate(_))
+        })
         .collect::<Vec<_>>();
     let candidate_count = candidates.len();
     let candidates = most_idle(&mut candidates, MAX_CANDIDATES);
@@ -571,10 +575,7 @@ pub fn build_overview(
 
     let mut listed = rows
         .into_iter()
-        .filter(|row| {
-            matches!(row.verdict, UsageVerdict::Candidate(_))
-                || row.kind != ResourceKind::Instruction
-        })
+        .filter(|row| row.kind != ResourceKind::Instruction)
         .filter(|row| match row.verdict {
             UsageVerdict::HeldBack(HeldBack::AutomaticInvocationOff) => false,
             UsageVerdict::HeldBack(HeldBack::Off) => row.idle_tokens > 0,
@@ -2029,10 +2030,13 @@ mod tests {
             ["agents-md", "claude-md"],
             "never used, but an Instruction applies every session: it is still listed here"
         );
+        assert_eq!(ids(&overview.listed), ["agent", "skill"]);
         assert_eq!(
-            ids(&overview.listed),
-            ["agents-md", "claude-md", "agent", "skill"]
+            (ids(&overview.candidates), overview.candidate_count),
+            (vec!["agent".to_owned()], 1),
+            "an Instruction loads every session, so it never went unused"
         );
+        assert_eq!(overview.listed_counts.not_used, 1);
     }
 
     #[test]
