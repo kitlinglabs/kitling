@@ -2008,14 +2008,9 @@ pub fn read_overview(
         }
     }
     cache.keep_only(&kept);
-    let loads = if any_listed {
-        BTreeMap::new()
-    } else {
-        read_recent_loads(runtime, now_ms)?
-    };
     Ok(EvalOverview {
         trial_stats: read_trial_stats(runtime)?,
-        loads,
+        loads: read_recent_loads(runtime, now_ms)?,
         ..build_overview(&skills, &results, &loaded, &versions, context)
     })
 }

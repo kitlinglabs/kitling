@@ -861,7 +861,7 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
 }
 
 #[test]
-fn the_overview_reads_an_untested_skills_quality() -> TestResult {
+fn beside_a_tested_skill_an_untested_ones_recent_use_is_read_but_not_its_quality() -> TestResult {
     let fixture = library()?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
@@ -887,6 +887,13 @@ fn the_overview_reads_an_untested_skills_quality() -> TestResult {
     else {
         return Err("the create answered with another result".into());
     };
+    rusqlite::Connection::open(fixture.folder.path().join("library/workspace.db"))?.execute(
+        "INSERT INTO resource_activity_events
+             (event_key, resource_id, harness, source_id, observed_at_ms, confidence,
+              detection_method)
+         VALUES ('load', ?1, 'claude-code', 'source', 0, 'confirmed', 'test')",
+        [resource_id.as_str()],
+    )?;
     let overview = read_overview(&fixture.runtime, &RunContext::default(), 0)?;
     let untested = overview
         .untested
@@ -897,7 +904,14 @@ fn the_overview_reads_an_untested_skills_quality() -> TestResult {
         untested.quality.is_empty(),
         "when listed skills exist, untested skills' bundles are not read on overview load"
     );
-    assert_eq!(overview.loads, BTreeMap::new());
+    assert_eq!(
+        overview.loads,
+        BTreeMap::from([(
+            resource_id,
+            engine::eval_overview::RecentLoads { week: 1, month: 1 }
+        )]),
+        "Add eval orders untested skills by recent use"
+    );
     Ok(())
 }
 
