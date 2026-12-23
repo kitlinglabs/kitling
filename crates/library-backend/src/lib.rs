@@ -78,6 +78,7 @@ mod setup_undo;
 mod source_reconciliation;
 mod sources;
 pub(crate) mod sync_guard;
+mod taken_copy_changes;
 mod taken_instruction;
 pub mod taken_names;
 #[cfg(feature = "test-hooks")]

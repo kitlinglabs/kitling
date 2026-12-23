@@ -360,6 +360,22 @@ fn reconcile_target(
         scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
         return ReconcileTargetOutcome::Continue;
     }
+    // Before planning, whose refusal of a changed copy syncs it: the person's own folder serves
+    // this harness, so Kitling adds no second copy and never moves theirs on its own.
+    if detail.resource.kind != domain::resource::ResourceKind::Instruction
+        && detail
+            .own_copy_targets
+            .iter()
+            .any(|own| own.as_str() == target.id.as_str())
+    {
+        tracing::debug!(
+            resource_id = %detail.resource.id,
+            target_id = %target.id,
+            "automatic Harness delivery left the person's own copy to serve this harness"
+        );
+        scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+        return ReconcileTargetOutcome::Continue;
+    }
     let generation = match coordinator.current_generation() {
         Ok(generation) => generation,
         Err(error) => {
@@ -429,22 +445,6 @@ fn reconcile_target(
             resource_id = %detail.resource.id,
             target_id = %target.id,
             "automatic Harness delivery left this Target alone because the fight guard tripped"
-        );
-        scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
-        return ReconcileTargetOutcome::Continue;
-    }
-    if detail.resource.kind != domain::resource::ResourceKind::Instruction
-        && detail
-            .own_copy_targets
-            .iter()
-            .any(|own| own.as_str() == target.id.as_str())
-    {
-        // The person's own folder serves this harness: Kitling adds no second copy and never
-        // moves theirs.
-        tracing::debug!(
-            resource_id = %detail.resource.id,
-            target_id = %target.id,
-            "automatic Harness delivery left the person's own copy to serve this harness"
         );
         scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
         return ReconcileTargetOutcome::Continue;

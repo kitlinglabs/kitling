@@ -431,6 +431,33 @@ pub(crate) const CREATED_PROVIDED_BY_PLUGIN: &str =
 pub(crate) const CREATED_AWAITING_PLUGIN_CHECK: &str =
     "Created. It reaches your AI harnesses once Kitling has checked their plugins.";
 
+/// "Saved to your Library. Codex wasn't updated."; `None` when no harness was left out.
+pub(crate) fn saved_but_not_updated(harnesses: &[&str]) -> Option<String> {
+    let verb = match harnesses {
+        [] => return None,
+        [_] => "wasn’t",
+        _ => "weren’t",
+    };
+    let names = crate::routes::usage::usage_presenters::join_names(harnesses);
+    Some(format!("Saved to your Library. {names} {verb} updated."))
+}
+
+/// What saving new instructions says when a harness did not get them.
+pub(crate) fn instructions_not_updated(delivery: &CreatedResourceDelivery) -> Option<String> {
+    let CreatedResourceDelivery::Attempted(outcome) = delivery else {
+        return created_resource_delivery_warning(delivery);
+    };
+    let mut names = outcome
+        .collisions
+        .iter()
+        .chain(&outcome.failed)
+        .map(|harness| runtime::harness_catalog::display_name(*harness))
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names.dedup();
+    saved_but_not_updated(&names)
+}
+
 pub(crate) fn created_resource_delivery_warning(
     delivery: &CreatedResourceDelivery,
 ) -> Option<String> {
@@ -916,6 +943,26 @@ mod tests {
                  Delivery to Claude Code, Codex could not finish. Open and save the Resource again to retry."
             )
         );
+    }
+
+    #[test]
+    fn instructions_a_harness_did_not_get_are_not_reported_as_saved_there() {
+        let attempted = |collisions, failed| {
+            super::instructions_not_updated(&CreatedResourceDelivery::Attempted(DeliveryOutcome {
+                delivered: Vec::new(),
+                failed,
+                collisions,
+            }))
+        };
+        assert_eq!(
+            attempted(Vec::new(), vec![HarnessId::Codex]).as_deref(),
+            Some("Saved to your Library. Codex wasn’t updated.")
+        );
+        assert_eq!(
+            attempted(vec![HarnessId::Cursor], vec![HarnessId::Codex]).as_deref(),
+            Some("Saved to your Library. Codex and Cursor weren’t updated.")
+        );
+        assert_eq!(attempted(Vec::new(), Vec::new()), None);
     }
 
     #[test]

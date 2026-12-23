@@ -992,6 +992,237 @@ fn a_preview_says_what_stays_what_is_added_and_what_to_choose() -> TestResult {
     Ok(())
 }
 
+/// Claude Code's `deploy`, and Codex's other version of it in `~/.codex/skills`, a folder Codex
+/// loads and Kitling never delivers into.
+fn home_with_another_version_in_codexs_own_folder() -> TestResult<PlainHome> {
+    PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".codex/skills/deploy/SKILL.md"), CODEX_DEPLOY)
+    })
+}
+
+const CODEX_DEPLOY: &str = "---\nname: deploy\ndescription: Ships it.\n---\nAsk me first.\n";
+
+#[test]
+fn another_version_in_a_folder_kitling_does_not_deliver_into_is_named_and_can_be_replaced()
+-> TestResult {
+    let home = home_with_another_version_in_codexs_own_folder()?;
+    home.settle()?;
+    let codexs = home.home.join(".codex/skills/deploy/SKILL.md");
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [HarnessId::Codex],
+        "the list says so before the item is opened"
+    );
+    home.settle()?;
+    assert_eq!(
+        std::fs::read_to_string(&codexs)?,
+        CODEX_DEPLOY,
+        "nothing replaces it on its own"
+    );
+
+    let detail = home.detail(ResourceKind::Skill)?;
+    let [taken] = detail.taken_copies.as_slice() else {
+        return Err(format!("Codex's version is named: {:?}", detail.taken_copies).into());
+    };
+    assert_eq!(
+        taken.reason,
+        TakenCopyReason::NameTaken {
+            path: "~/.codex/skills/deploy".to_owned()
+        }
+    );
+
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::SyncCopies {
+            resource_id: detail.resource.id.clone(),
+            target_ids: taken.target_ids.clone(),
+        },
+    )?;
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [] as [HarnessId; 0],
+        "the list stops saying so at once"
+    );
+    home.settle()?;
+    assert!(
+        home.versions("deploy")?
+            .iter()
+            .any(|version| version == CODEX_DEPLOY),
+        "Codex's version is kept in Version history"
+    );
+    let loaded = [".codex/skills", ".agents/skills"]
+        .iter()
+        .filter_map(|folder| {
+            std::fs::read_to_string(home.home.join(folder).join("deploy/SKILL.md")).ok()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(loaded, [DEPLOY], "Codex loads the Library's version, once");
+    assert!(home.detail(ResourceKind::Skill)?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// The lines the harness's copy has (`+`) and lacks (`-`) against the Library's version.
+fn copy_changes(home: &PlainHome, kind: ResourceKind) -> TestResult<Vec<String>> {
+    use engine::revision_changes::{ChangedLine, ContentChanges};
+    let detail = home.detail(kind)?;
+    let [taken] = detail.taken_copies.as_slice() else {
+        return Err(format!("one copy expected: {:?}", detail.taken_copies).into());
+    };
+    let result = home
+        .harness
+        .runtime
+        .execute(LibraryCommand::ReadTakenCopyChanges {
+            generation: home.harness.coordinator().current_generation()?,
+            resource_id: detail.resource.id.clone(),
+            target_id: taken.target_ids[0].clone(),
+        });
+    let changes = match result {
+        Ok(CommandResult::RevisionChanges { changes }) => changes,
+        Ok(_) => return Err("the comparison returned another result".into()),
+        Err(failure) => return Err(failure.detail.into()),
+    };
+    Ok(changes
+        .files
+        .iter()
+        .filter_map(|file| match &file.content {
+            ContentChanges::Text(text) => Some(text),
+            ContentChanges::Same | ContentChanges::Binary => None,
+        })
+        .flat_map(|text| &text.lines)
+        .filter_map(|line| match line {
+            ChangedLine::Added(text) => Some(format!("+{text}")),
+            ChangedLine::Removed(text) => Some(format!("-{text}")),
+            ChangedLine::Unchanged(_) | ChangedLine::Skipped(_) => None,
+        })
+        .collect())
+}
+
+#[test]
+fn a_skills_other_version_is_compared_with_the_librarys() -> TestResult {
+    let home = home_with_another_version_in_codexs_own_folder()?;
+    home.settle()?;
+    assert_eq!(
+        copy_changes(&home, ResourceKind::Skill)?,
+        ["-Run the script.", "+Ask me first."]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_agents_other_version_is_compared_in_the_harnesss_own_format() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(
+            &home.join(".claude/agents/tester.md"),
+            "---\nname: tester\ndescription: Tests it.\n---\nWrite tests.\n",
+        )?;
+        write(
+            &home.join(".codex/agents/tester.toml"),
+            "name = \"tester\"\ndescription = \"Tests it.\"\ndeveloper_instructions = \"Run tests.\"\n",
+        )
+    })?;
+    home.settle()?;
+    let changes = copy_changes(&home, ResourceKind::Agent)?;
+    assert!(
+        changes.iter().any(|line| line.contains("Write tests."))
+            && changes.iter().any(|line| line.contains("Run tests.")),
+        "{changes:?}"
+    );
+    assert!(
+        !changes.iter().any(|line| line.contains("---")),
+        "Markdown frontmatter is never compared with TOML: {changes:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn setups_choice_replaces_another_version_in_a_folder_kitling_does_not_deliver_into() -> TestResult
+{
+    let mut home = home_with_another_version_in_codexs_own_folder()?;
+    home.close_harnesses();
+    home.set_up(engine::setup::SetupChoice {
+        kind: ResourceKind::Skill,
+        slug: domain::resource::slugify("deploy"),
+        chosen: engine::setup::SetupChosen::Use {
+            path: Some(
+                home.home
+                    .join(".claude/skills/deploy")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            replaces: vec![
+                home.home
+                    .join(".codex/skills/deploy")
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
+        },
+    })?;
+    assert!(!home.home.join(".codex/skills/deploy").exists());
+    assert_eq!(
+        std::fs::read_to_string(home.home.join(".agents/skills/deploy/SKILL.md"))?,
+        DEPLOY
+    );
+    assert!(
+        home.home.join(".Trash").read_dir()?.next().is_some(),
+        "Codex's folder is in the Trash"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_preview_asks_about_another_version_in_a_folder_kitling_does_not_deliver_into() -> TestResult {
+    let mut home = home_with_another_version_in_codexs_own_folder()?;
+    home.close_harnesses();
+    let preview = crate::setup_preview::preview_setup(
+        &home.library(),
+        &harnesses::inventory::HarnessEnvironment::for_home(&home.home),
+        &[HarnessId::ClaudeCode, HarnessId::Codex],
+    )?;
+    let [question] = preview.questions.as_slice() else {
+        return Err(format!("one question expected: {:?}", preview.questions).into());
+    };
+    assert_eq!(
+        question
+            .versions
+            .iter()
+            .map(|version| (version.harnesses.as_slice(), version.slug.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ([HarnessId::ClaudeCode].as_slice(), "deploy"),
+            ([HarnessId::Codex].as_slice(), "deploy-codex"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_instruction_file_names_every_harness_it_was_delivered_to() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        write(&home.join(".claude/CLAUDE.md"), "Prefer small commits.\n")
+    })?;
+    home.settle()?;
+    assert_eq!(
+        std::fs::read_to_string(home.home.join(".codex/AGENTS.md"))?,
+        "Prefer small commits.\n",
+        "Codex gets the instructions"
+    );
+    let model = storage::library_store::LibraryStore::open(home.library())?
+        .read_model(&storage::library_store::AwaitedDelivery::Nothing, None)?;
+    let [entry] = model.global_instructions.as_slice() else {
+        return Err(format!("one file expected: {:?}", model.global_instructions).into());
+    };
+    assert_eq!(entry.harnesses, [HarnessId::ClaudeCode, HarnessId::Codex]);
+    assert!(
+        entry
+            .delivered_as
+            .contains(&(HarnessId::Codex, "AGENTS.md".to_owned())),
+        "{:?}",
+        entry.delivered_as
+    );
+    Ok(())
+}
+
 #[test]
 fn a_real_setup_does_what_its_preview_said() -> TestResult {
     let (mut home, preview) = clashing_home()?;

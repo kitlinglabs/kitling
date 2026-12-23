@@ -359,17 +359,16 @@ fn a_taken_name_says_so_unless_the_row_is_off() {
     assert_eq!(
         problems,
         [
-            Some("Not in Cursor: name already used"),
-            Some("Not in Codex and Cursor: name already used"),
+            Some("Not synced to Cursor"),
+            Some("Not synced to Codex and Cursor"),
             None,
             None
         ]
     );
-    assert!(rows.get(0).is_some_and(|labels| {
-        labels
-            .accessible_label
-            .ends_with(", Not in Cursor: name already used")
-    }));
+    assert!(
+        rows.get(0)
+            .is_some_and(|labels| { labels.accessible_label.ends_with(", Not synced to Cursor") })
+    );
 }
 
 #[test]

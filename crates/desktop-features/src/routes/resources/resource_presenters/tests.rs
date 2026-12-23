@@ -1744,11 +1744,16 @@ fn a_taken_name_names_the_persons_copy_and_replace_takes_every_harness_reading_i
     }];
     assert_eq!(
         taken_copy_lines(&detail),
-        [
-            "Not synced: name already used in Codex and Cursor by your own files at ~/.agents/skills/deploy."
-        ]
+        ["Codex and Cursor have a different version"]
     );
     assert_eq!(taken_copy_kinds(&detail), [TakenCopyKind::NameTaken]);
+    assert_eq!(
+        saved_beside_another_version(&detail),
+        Some((
+            "Saved to your Library. Codex and Cursor weren’t updated.".to_owned(),
+            0
+        ))
+    );
     assert_eq!(
         taken_copy_replace_mutation(&detail, 0),
         Some(engine::mutations::LibraryMutation::SyncCopies {

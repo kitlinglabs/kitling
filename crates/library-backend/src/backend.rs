@@ -378,6 +378,21 @@ impl SqliteLibraryBackend {
                 harnesses::inventory::skill_folder_readers,
             );
             scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
+        } else {
+            // No plan is made where the person's own copy serves the harness, so this is where
+            // the lists learn that it holds another version.
+            for target in detail.targets.iter().filter(|target| {
+                detail
+                    .own_copy_targets
+                    .iter()
+                    .any(|own| own.as_str() == target.id.as_str())
+            }) {
+                self.taken_names.planned(
+                    detail.resource.id.as_str(),
+                    (target.id.as_str(), target.harness, target.scope),
+                    self.own_copy_that_differs(&detail, target).is_some(),
+                );
+            }
         }
         Ok(OperationResult::Completed(detail))
     }
@@ -668,6 +683,16 @@ impl LibraryResourcePort for SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
         Ok(OperationResult::Completed(files))
+    }
+
+    fn read_taken_copy_changes(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::revision_changes::RevisionChanges>, Self::Error> {
+        self.taken_copy_changes(library, resource_id, target_id, operation)
     }
 
     fn read_revision_changes(

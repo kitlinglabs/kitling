@@ -177,6 +177,31 @@ impl LibraryRequestHandle {
         })
     }
 
+    /// What a harness's copy that Kitling left alone says instead of the Library's version.
+    pub fn read_taken_copy_changes(
+        &self,
+        resource_id: ResourceId,
+        target_id: String,
+        cx: &App,
+    ) -> Task<Result<engine::revision_changes::RevisionChanges, SupervisorRequestError>> {
+        let Some(reads) = self.handle.direct_reads(&self.library, cx) else {
+            return SupervisorRequestError::not_open();
+        };
+        cx.background_spawn(async move {
+            match execute_direct(&reads, |generation| LibraryCommand::ReadTakenCopyChanges {
+                generation,
+                resource_id,
+                target_id,
+            })
+            .await
+            .map_err(SupervisorRequestError::Command)?
+            {
+                CommandResult::RevisionChanges { changes } => Ok(*changes),
+                _ => Err(SupervisorRequestError::Mismatched("a copy's changes")),
+            }
+        })
+    }
+
     pub fn read_eval_runs(
         &self,
         resource_id: ResourceId,

@@ -294,7 +294,7 @@ pub struct ResourceRowLabels {
     pub installed_nowhere: bool,
     pub off: bool,
     pub edit_lead: Option<SharedString>,
-    /// What needs the person ("Not in Cursor: name already used"), in place of the description.
+    /// What needs the person ("Not synced to Cursor"), in place of the description.
     pub problem: Option<SharedString>,
     /// The name harnesses use, where it is not the title.
     pub full_name: Option<SharedString>,
@@ -302,11 +302,11 @@ pub struct ResourceRowLabels {
     pub found_by_full_name: bool,
 }
 
-/// "Not in Cursor: name already used", for harnesses something else has the row's name in.
+/// "Not synced to Cursor", for harnesses something else has the row's name in.
 fn name_taken_problem(row: &ResourceListEntry) -> Option<SharedString> {
     (!row.off && !row.name_taken_in.is_empty()).then(|| {
         format!(
-            "Not in {}: name already used",
+            "Not synced to {}",
             crate::routes::discover::discover_presenters::harness_names(&row.name_taken_in)
         )
         .into()

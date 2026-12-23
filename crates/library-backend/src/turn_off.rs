@@ -206,7 +206,7 @@ impl SqliteLibraryBackend {
                 .iter()
                 .map(|(id, paths)| (id.as_str(), paths.as_slice()))
                 .collect::<Vec<_>>();
-            session.record_off_copies_trashed(&borrowed)?;
+            session.record_copies_trashed(&borrowed)?;
             let footprints = trashed.iter().cloned().collect::<HashSet<_>>();
             if !footprints.is_empty()
                 && let Err(error) = self.refresh_current_token_footprints(Some(&footprints))

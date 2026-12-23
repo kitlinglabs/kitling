@@ -389,7 +389,7 @@ impl InstructionsView {
         let open_entry = entry.clone();
         list_row_selection(
             SharedString::from(format!("instruction-entry-{}", entry.id.as_str())),
-            format!("{}, used by {readers}", entry.filename),
+            format!("{}, used by {readers}", entry.title()),
             selected,
             cx,
         )
@@ -412,7 +412,7 @@ impl InstructionsView {
                         .text_sm()
                         .font_semibold()
                         .truncate()
-                        .child(entry.filename.clone()),
+                        .child(entry.title()),
                 )
                 .child(
                     div()
@@ -516,7 +516,7 @@ impl InstructionsView {
                         "instructions-switcher-option-{}",
                         entry.id.as_str()
                     )),
-                    entry.filename.clone(),
+                    entry.title(),
                     self.selected.as_ref() == Some(&entry.id),
                     false,
                     cx,
@@ -525,7 +525,7 @@ impl InstructionsView {
                 .py_1()
                 .text_sm()
                 .on_change(move |_, event, window, cx| open(event, window, cx))
-                .child(entry.filename.clone())
+                .child(entry.title())
             }),
         )
     }
@@ -705,6 +705,7 @@ mod tests {
             id,
             filename: "AGENTS.md".into(),
             harnesses: vec![HarnessId::Codex, HarnessId::Cursor, HarnessId::Pi],
+            delivered_as: vec![(HarnessId::Codex, "AGENTS.md".to_owned())],
         };
         assert_eq!(readers_label(&entry), "Codex, Cursor and Pi");
         assert_eq!(entry_harness(&entry), Some(HarnessId::Codex));

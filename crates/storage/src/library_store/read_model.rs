@@ -176,12 +176,45 @@ impl LibraryStore {
             {
                 harnesses.push(harness);
             }
+            let delivered_as = self.delivered_file_names(&id)?;
+            for (harness, _) in &delivered_as {
+                if !harnesses.contains(harness) {
+                    harnesses.push(*harness);
+                }
+            }
             Ok(engine::read_models::GlobalInstructionEntry {
                 bundle_digest: resource.bundle_digest.to_string(),
                 id: resource.id.to_string(),
                 filename,
                 harnesses,
+                delivered_as,
             })
+        })
+        .collect()
+    }
+
+    /// The harnesses whose user folder holds a copy Kitling delivered of the Resource, and what
+    /// the file is called there.
+    fn delivered_file_names(
+        &self,
+        resource_id: &str,
+    ) -> Result<Vec<(HarnessId, String)>, LibraryError> {
+        super::query_vec(
+            &self.connection,
+            "SELECT harness, artifact_root FROM installations
+             WHERE resource_id = ?1 AND scope = 'user'
+               AND status NOT IN ('missing', 'not-installed')
+             ORDER BY harness ASC, artifact_root ASC",
+            params![resource_id],
+            "query harnesses an instruction is delivered to",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?
+        .into_iter()
+        .map(|(harness, path)| {
+            let name = Path::new(&path)
+                .file_name()
+                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+            Ok((super::stored_harness(&harness)?, name))
         })
         .collect()
     }

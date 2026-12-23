@@ -15,7 +15,7 @@ use domain::resource::{ResourceKind, Scope, slugify};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::coordinator::LibraryCoordinator;
 use engine::mutations::LibraryMutation;
-use engine::read_models::ResourceDetail;
+use engine::read_models::{ResourceDetail, TakenCopyReason};
 use engine::setup::{SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupVersion};
 use harnesses::configuration::HarnessConfiguration;
 use harnesses::inventory::HarnessEnvironment;
@@ -215,6 +215,12 @@ impl Preview {
         if detail.permissions_unreadable {
             return Ok(held);
         }
+        for path in self.differing_own_copies(detail)? {
+            if let Some(file) = files.get_mut(&path) {
+                file.outcome = SetupOutcome::Waits;
+            }
+            held.push(path);
+        }
         let targets: Arc<[_]> = detail.targets.as_slice().into();
         for target in
             crate::execution::harness_reconciliation::first_delivery_targets(detail, &self.active)
@@ -285,6 +291,39 @@ impl Preview {
             }
         }
         Ok(held)
+    }
+}
+
+impl Preview {
+    /// The person's own copies of `detail` that hold another version, in folders Kitling doesn't
+    /// deliver into.
+    fn differing_own_copies(
+        &self,
+        detail: &ResourceDetail,
+    ) -> Result<Vec<String>, SetupPreviewError> {
+        if detail.own_copy_targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let CommandResult::Resource { detail } =
+            self.execute(|generation| LibraryCommand::ReadResourceReview {
+                generation,
+                resource_id: detail.resource.id.clone(),
+            })?
+        else {
+            return Err(SetupPreviewError::new("the item was not read"));
+        };
+        Ok(detail
+            .taken_copies
+            .iter()
+            .filter(|copy| {
+                matches!(copy.reason, TakenCopyReason::NameTaken { .. })
+                    && copy
+                        .target_ids
+                        .iter()
+                        .any(|id| detail.own_copy_targets.contains(id))
+            })
+            .map(|copy| library_backend::artifact_path(&copy.path))
+            .collect())
     }
 }
 

@@ -14,6 +14,7 @@ use crate::routes::discover::sources::source_presenters::{SourceAction, SourceLi
 use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, render_tag_picker_body,
 };
+use crate::routes::library::request_presenters::REVIEW;
 use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
@@ -21,10 +22,9 @@ use crate::routes::resources::resource_presenters::{
     COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact, KEEP_MINE,
     KEEP_THEIRS, MOVE_TO_TRASH, OFF, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact,
     PluginLine, PluginLineState, PluginUninstallState, REMOVE_COPY, REMOVE_LINK, REMOVING_COPY,
-    RENAME, REPLACE, REPLACE_LINK, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind,
-    TakenFileChoice, UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations,
-    attention_text, built_in_locations, built_in_text, delivery_exception_copy,
-    plugin_uninstall_failed,
+    REPLACE_LINK, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind, TakenFileChoice,
+    UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text,
+    built_in_locations, built_in_text, delivery_exception_copy, plugin_uninstall_failed,
 };
 use crate::routes::resources::run_with::{AGENT_NAME, NOT_DELIVERED, RunWith, RunWithLine};
 use crate::routes::resources::version_picker::{
@@ -68,6 +68,13 @@ pub(super) struct DetailTagPicker {
     pub(super) input: Option<Entity<InputState>>,
 }
 
+/// A Target the Resource is not delivered to, and the label of the action that delivers it again.
+#[derive(Clone)]
+pub(super) struct ExcludedTarget {
+    pub(super) text: SharedString,
+    pub(super) include: &'static str,
+}
+
 /// The Resource's facts, then the lines for its exceptions.
 #[derive(IntoElement)]
 pub(super) struct FactsStrip {
@@ -102,7 +109,7 @@ pub(super) struct FactsStrip {
     /// harness gets it.
     pub(super) off_line: Option<OffLine>,
     /// Labels of the Targets deselected at install.
-    pub(super) excluded_targets: Arc<[String]>,
+    pub(super) excluded_targets: Arc<[ExcludedTarget]>,
     /// Targets an enabled harness plugin provides: a line each only when it has something
     /// to say beyond "From plugin …" (a copy to remove, or what became of one).
     pub(super) plugin_lines: Vec<PluginLine>,
@@ -260,7 +267,7 @@ impl RenderOnce for FactsStrip {
                     excluded_targets
                         .iter()
                         .enumerate()
-                        .map(|(index, label)| excluded_line(index, label, view.clone())),
+                        .map(|(index, target)| excluded_line(index, target.clone(), view.clone())),
                 )
                 .children(
                     taken_files
@@ -1394,15 +1401,16 @@ const PERMISSIONS: &str = "Permissions";
 const ALLOW_PERMISSIONS: &str = "Allow";
 pub(crate) const ALLOW_PERMISSIONS_LABEL: &str = "Allow its tool permissions";
 
-/// "Not sent to Cursor" with Send: a Target deselected at install, and the way back.
+/// "Not sent to Cursor" with Send, or "Codex uses its own version" with Undo: a Target deselected
+/// at install or by Keep both, and the way back.
 fn excluded_line(
     index: usize,
-    label: &str,
+    ExcludedTarget { text, include }: ExcludedTarget,
     view: WeakEntity<ResourceDetailView>,
 ) -> impl IntoElement {
-    let text = format!("Not sent to {}", domain::trust::visible_text(label));
     h_flex()
         .id(("resource-excluded-target", index))
+        .test_support()
         .role(Role::Group)
         .aria_label(text.clone())
         .items_center()
@@ -1413,7 +1421,7 @@ fn excluded_line(
                 ("resource-excluded-target-send", index),
                 ButtonRole::Neutral,
             )
-            .label("Send")
+            .label(include)
             .xsmall()
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |_, cx| {
@@ -1485,7 +1493,7 @@ pub(super) struct TakenCopyLine {
 /// - `EditedBesidePlugin`: `Keep mine` and `Move to Trash`;
 /// - `BrokenLink`: `Remove link`;
 /// - `LinkOutside`: `Replace link with Kitling's copy` and `Show in Finder`;
-/// - `NameTaken`: `Rename`, `Replace` and `Keep mine`;
+/// - `NameTaken`: `Review`;
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
@@ -1613,26 +1621,12 @@ fn taken_copy_actions(
             ),
         )),
         TakenCopyKind::NameTaken => Some(
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .child(action_button(
-                    "resource-taken-copy-rename",
-                    RENAME,
-                    ResourceDetailEvent::RenameForTakenCopy,
-                ))
-                .child(action_button(
-                    "resource-taken-copy-replace",
-                    REPLACE,
-                    ResourceDetailEvent::ReplaceTakenCopy(index),
-                ))
-                .child(action_button(
-                    "resource-taken-copy-keep-mine",
-                    KEEP_MINE,
-                    ResourceDetailEvent::KeepTakenCopy(index),
-                ))
-                .into_any_element(),
+            action_button(
+                "resource-taken-copy-review",
+                REVIEW,
+                ResourceDetailEvent::ReviewTakenCopy(index),
+            )
+            .into_any_element(),
         ),
     }
 }

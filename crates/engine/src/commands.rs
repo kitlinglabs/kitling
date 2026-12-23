@@ -266,6 +266,11 @@ library_commands! {
             resource_id: ResourceId,
             revision_id: RevisionId,
         } => InteractiveRead, RevisionChanges;
+        /// Compares the copy a taken copy line names with what Kitling would deliver there.
+        ReadTakenCopyChanges {
+            resource_id: ResourceId,
+            target_id: String,
+        } => InteractiveRead, RevisionChanges;
         ReadResourceActivity { request: ResourceActivityRequest } => InteractiveRead, ResourceActivity;
         ReadUsageOverview { request: UsageOverviewRequest } => InteractiveRead, UsageOverview;
         ReadTargetArtifactPreview {
@@ -657,6 +662,21 @@ fn execute_application<B: LibraryBackend>(
                     return Err(ExecutionError::Unexpected);
                 }
                 Ok(ExecutionResult::RevisionFiles { files })
+            },
+        ),
+        LibraryCommand::ReadTakenCopyChanges {
+            resource_id,
+            target_id,
+            ..
+        } => checked(
+            backend.read_taken_copy_changes(library, &resource_id, &target_id, operation),
+            |changes| {
+                if changes.resource_id != resource_id {
+                    return Err(ExecutionError::Unexpected);
+                }
+                Ok(ExecutionResult::RevisionChanges {
+                    changes: Box::new(changes),
+                })
             },
         ),
         LibraryCommand::ReadRevisionChanges {
@@ -1183,6 +1203,7 @@ mod tests {
         OperationKind::ReadResourceRevisions,
         OperationKind::ReadRevisionFiles,
         OperationKind::ReadRevisionChanges,
+        OperationKind::ReadTakenCopyChanges,
         OperationKind::ReadResourceActivity,
         OperationKind::ReadUsageOverview,
         OperationKind::ReadTargetArtifactPreview,

@@ -270,8 +270,12 @@ impl SqliteLibraryBackend {
                 && self
                     .harness_configuration
                     .is_active(target.harness, &self.harness_environment)
-                && harnesses::catalog::delivery_path(&detail.resource, target)
+                && (harnesses::catalog::delivery_path(&detail.resource, target)
                     .is_some_and(|delivery| artifact_path(&delivery.to_string_lossy()) == path)
+                    || detail.taken_copies.iter().any(|copy| {
+                        artifact_path(&copy.path) == path
+                            && copy.target_ids.iter().any(|id| id == target.id.as_str())
+                    }))
         };
         detail
             .targets

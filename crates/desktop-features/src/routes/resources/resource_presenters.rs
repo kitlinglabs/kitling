@@ -690,8 +690,8 @@ pub(crate) fn taken_file_mutation(
 /// The action that leaves another Resource's copy as it is and stops sending this one there.
 pub(crate) const KEEP_THEIRS: &str = "Keep theirs";
 pub(crate) const KEEP_MINE: &str = "Keep mine";
-pub(crate) const RENAME: &str = "Rename";
-pub(crate) const REPLACE: &str = "Replace";
+pub(crate) const USE_LIBRARY_VERSION: &str = "Use Library version";
+pub(crate) const KEEP_BOTH: &str = "Keep both";
 pub(crate) const MOVE_TO_TRASH: &str = "Move to Trash";
 pub(crate) const REMOVE_LINK: &str = "Remove link";
 pub(crate) const REPLACE_LINK: &str = "Replace link with Kitling's copy";
@@ -740,7 +740,7 @@ pub(crate) const fn permissions_fact(
 }
 
 /// The harnesses that read `copy`, each once, in the detail's Target order.
-fn copy_harnesses(
+pub(super) fn copy_harnesses(
     detail: &engine::read_models::ResourceDetail,
     copy: &engine::read_models::TakenCopy,
 ) -> Vec<&'static str> {
@@ -781,7 +781,7 @@ pub(crate) enum TakenCopyKind {
     /// A link to a folder outside harness folders: offers Replace link with Kitling's copy and
     /// Show in Finder.
     LinkOutside,
-    /// The person's own copy has the name there: offers Rename, Replace and Show in Finder.
+    /// The harness has another version of the person's own: offers Review.
     NameTaken,
 }
 
@@ -836,11 +836,11 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                         kind_folder(detail.resource.kind)
                     )
                 }
-                engine::read_models::TakenCopyReason::NameTaken { path } => {
-                    let path = domain::trust::visible_text(path);
-                    format!(
-                        "Not synced: name already used in {harnesses} by your own files at {path}."
-                    )
+                engine::read_models::TakenCopyReason::NameTaken { .. } if names.len() > 1 => {
+                    format!("{harnesses} have a different version")
+                }
+                engine::read_models::TakenCopyReason::NameTaken { .. } => {
+                    format!("{harnesses} has a different version")
                 }
             }
         })
@@ -932,6 +932,28 @@ pub(crate) fn edited_copy_trash_prompt(harness: &str, plugin: &str) -> (String, 
              the Trash."
         ),
     )
+}
+
+/// What saving `detail` says when harnesses keep a different version, and the line to review.
+pub(crate) fn saved_beside_another_version(
+    detail: &engine::read_models::ResourceDetail,
+) -> Option<(String, usize)> {
+    let mut first = None;
+    let mut names = Vec::new();
+    for (index, copy) in detail.taken_copies.iter().enumerate() {
+        if matches!(
+            copy.reason,
+            engine::read_models::TakenCopyReason::NameTaken { .. }
+        ) {
+            first.get_or_insert(index);
+            for name in copy_harnesses(detail, copy) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    Some((crate::presenters::saved_but_not_updated(&names)?, first?))
 }
 
 /// The residual kind of each taken copy line, in [`taken_copy_lines`]'s order.

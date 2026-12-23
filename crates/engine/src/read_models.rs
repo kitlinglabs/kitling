@@ -203,6 +203,8 @@ pub struct GlobalInstructionEntry {
     pub id: String,
     pub filename: String,
     pub harnesses: Vec<HarnessId>,
+    /// The file name of each copy Kitling delivered (`AGENTS.md` for Codex).
+    pub delivered_as: Vec<(HarnessId, String)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

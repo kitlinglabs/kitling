@@ -252,6 +252,12 @@ const GLOBAL_INSTRUCTION_SQL_RESOURCES: &str = "(
           AND source.scope = 'user'
           AND source.status != 'missing'
     )
+    OR EXISTS (
+        SELECT 1 FROM installations AS delivered
+        WHERE delivered.resource_id = resources.id
+          AND delivered.scope = 'user'
+          AND delivered.status NOT IN ('missing', 'not-installed')
+    )
 )";
 const MAX_ACTIVITY_EVENTS: usize = 16_384;
 const MAX_ACTIVITY_DAY_BUCKETS: usize = 366;

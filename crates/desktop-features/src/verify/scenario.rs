@@ -102,6 +102,9 @@ pub enum Seed {
     ClaudeCodeInstalled,
     /// Claude Code and Codex installed, each with a `release-check` skill of its own content.
     SameNameInTwoHarnesses,
+    /// Both chosen in a confirmed Setup, `release-check` from Claude Code in the Library and
+    /// another version of it in Codex's own folder, and Claude Code's instructions in both.
+    OtherVersionInCodex,
     /// Claude Code installed and chosen in a confirmed Setup, as for a person who has set up.
     ClaudeCodeChosen,
     /// An empty Library whose Setup is confirmed with no harness chosen: Library only.

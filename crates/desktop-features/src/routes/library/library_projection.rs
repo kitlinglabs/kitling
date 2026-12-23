@@ -64,6 +64,32 @@ pub struct GlobalInstructionSummary {
     pub id: domain::identifiers::ResourceId,
     pub filename: String,
     pub harnesses: Vec<HarnessId>,
+    pub delivered_as: Vec<(HarnessId, String)>,
+}
+
+impl GlobalInstructionSummary {
+    /// What `harness` calls the file.
+    pub(crate) fn filename_for(&self, harness: HarnessId) -> &str {
+        self.delivered_as
+            .iter()
+            .find(|(delivered, _)| *delivered == harness)
+            .map_or(self.filename.as_str(), |(_, name)| name.as_str())
+    }
+
+    /// Every name the file has: "CLAUDE.md and AGENTS.md".
+    pub(crate) fn title(&self) -> String {
+        let mut names = Vec::new();
+        for harness in &self.harnesses {
+            let name = self.filename_for(*harness);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
+            names.push(&self.filename);
+        }
+        crate::routes::usage::usage_presenters::join_names(&names)
+    }
 }
 
 /// Keeps user/global instructions in their dedicated harness section instead of duplicating them
@@ -91,6 +117,7 @@ fn global_instruction_summary(entry: &GlobalInstructionEntry) -> Option<GlobalIn
         id: domain::identifiers::ResourceId::try_new(entry.id.clone()).ok()?,
         filename: entry.filename.clone(),
         harnesses: entry.harnesses.clone(),
+        delivered_as: entry.delivered_as.clone(),
     })
 }
 

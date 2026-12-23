@@ -394,6 +394,15 @@ pub trait LibraryResourcePort: LibraryBackendError {
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::read_models::RevisionFiles>, Self::Error>;
 
+    /// What the copy at `target_id` holds instead of what Kitling would deliver there.
+    fn read_taken_copy_changes(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::revision_changes::RevisionChanges>, Self::Error>;
+
     fn read_revision_changes(
         &mut self,
         library: &LibraryId,

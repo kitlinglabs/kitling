@@ -176,6 +176,71 @@ fn setup_toasts() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
+/// `state` on `route` once a refresh has read the harness folders: the sandbox never scans them
+/// on its own.
+pub(crate) fn after_a_refresh(
+    route: ScenarioRoute,
+    state: &str,
+) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(route, state, Seed::OtherVersionInCodex)?
+        .act(Act::keys("cmd-shift-r"))
+        .act(Act::WaitMs(6_000)))
+}
+
+/// A harness keeping a different version is named on the item, and Review shows both.
+fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let opened = |state: &str| {
+        Ok::<_, InvalidScenarioId>(
+            after_a_refresh(ScenarioRoute::Skills, state)?.act(Act::Click(Query::name(
+                "release-check, Skill in the Library, Not synced to Codex",
+            ))),
+        )
+    };
+    let line = Query::name("Codex has a different version");
+    Ok(vec![
+        opened("other-version")?
+            .expect(Expectation::Present(line.clone()))
+            .expect(Expectation::Present(Query::button("Review"))),
+        opened("other-version-review")?
+            .act(Act::Click(Query::button("Review")))
+            .act(Act::WaitMs(1_000))
+            .expect(Expectation::Present(Query::name("− Your Library")))
+            .expect(Expectation::Present(Query::name("+ Codex")))
+            .expect(Expectation::Present(Query::button("Keep both")))
+            .expect(Expectation::Present(Query::button("Use Library version"))),
+        // Saving says which harness kept its own version, and offers the review.
+        opened("other-version-saved")?
+            .act(Act::Click(Query::button("Edit")))
+            .act(Act::Type {
+                target: Query::name("Resource description"),
+                text: "Before tagging. ".to_owned(),
+            })
+            .act(Act::keys("cmd-s"))
+            .act(Act::WaitMs(1_500))
+            .expect(Expectation::Present(Query::id(
+                "saved-review-other-version",
+            ))),
+        opened("other-version-replaced")?
+            .act(Act::Click(Query::button("Review")))
+            .act(Act::WaitMs(1_000))
+            .act(Act::Click(Query::button("Use Library version")))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Absent(line.clone()))
+            .expect(Expectation::Absent(Query::name(
+                "release-check, Skill in the Library, Not synced to Codex",
+            ))),
+        opened("other-version-kept")?
+            .act(Act::Click(Query::button("Review")))
+            .act(Act::WaitMs(1_000))
+            .act(Act::Click(Query::button("Keep both")))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Absent(line))
+            .expect(Expectation::Present(Query::name(
+                "Codex uses its own version",
+            ))),
+    ])
+}
+
 /// Creates the skill "Standup summary" from New, before Setup is confirmed.
 fn create_standup_summary(name: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Skills, name, Seed::fixture())?
@@ -317,6 +382,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Absent(Query::button("Skills"))),
     ];
     scenarios.extend(footer()?);
+    scenarios.extend(other_version()?);
     scenarios.extend(setup_toasts()?);
     Ok(scenarios)
 }

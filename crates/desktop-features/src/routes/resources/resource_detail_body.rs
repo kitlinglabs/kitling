@@ -56,7 +56,7 @@ pub(super) struct DetailSummary {
     /// Unapproved permissions cannot be read or left out, so nothing is sent until approved.
     pub(super) permissions_unreadable: bool,
     pub(super) off_line: Option<super::facts::OffLine>,
-    pub(super) excluded_targets: Arc<[String]>,
+    pub(super) excluded_targets: Arc<[super::facts::ExcludedTarget]>,
     pub(super) plugin_lines: Vec<crate::routes::resources::resource_presenters::PluginLine>,
     pub(super) taken_files: Arc<[SharedString]>,
     pub(super) taken_copies: super::facts::TakenCopies,

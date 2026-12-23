@@ -520,8 +520,8 @@ impl LibraryWriteSession {
     }
 
     /// Marks matching native sources as `Missing` and drops matching installation receipts while
-    /// keeping each Resource Off in the Library.
-    pub fn record_off_copies_trashed(
+    /// keeping each Resource in the Library.
+    pub fn record_copies_trashed(
         &mut self,
         trashed_paths: &[(&str, &[String])],
     ) -> Result<LibrarySnapshot, AuthoringError> {

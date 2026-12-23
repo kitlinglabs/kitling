@@ -25,8 +25,8 @@ use crate::routes::resources::resource_presenters::{
     has_duplicate_leading_title, installation_facts, off_fact, override_file_lines, plugin_lines,
     render_resource_edit_status, resource_detail_not_installed_anywhere, resource_local_path,
     taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines,
-    taken_copy_project, taken_copy_reasons, taken_copy_replace_mutation, taken_copy_targets,
-    taken_file_lines, taken_file_mutation,
+    taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_file_lines,
+    taken_file_mutation,
 };
 use crate::routes::resources::run_with::{RunWith, run_with};
 use crate::routes::resources::selection::Selection;
@@ -161,10 +161,9 @@ pub(crate) enum ResourceDetailEvent {
     /// A link line's Remove link or Replace link with Kitling's copy: removes only that link,
     /// by the line's position among the detail's taken copies.
     RemoveTakenCopyLink(usize),
-    /// Rename on a taken name's line: opens the editor, whose name makes the identifier.
-    RenameForTakenCopy,
-    /// Replace on a taken name's line: Kitling's version takes the person's own copy's place.
-    ReplaceTakenCopy(usize),
+    /// Review on a harness's different version: shows both and asks which to use, by the line's
+    /// position among the detail's taken copies.
+    ReviewTakenCopy(usize),
     /// An edited copy in an untrusted Project: Review project opens that Project's page, where
     /// it is trusted, by the line's position among the detail's taken copies.
     ReviewTakenCopyProject(usize),
@@ -239,7 +238,7 @@ struct Derived {
     harnesses: Arc<[domain::harness::HarnessId]>,
     run_with: Option<Arc<RunWith>>,
     facts: Arc<[InstallationFact]>,
-    excluded_targets: Arc<[String]>,
+    excluded_targets: Arc<[facts::ExcludedTarget]>,
     taken_files: Arc<[SharedString]>,
     taken_copies: facts::TakenCopies,
     delivery_notes: Arc<[SharedString]>,
@@ -260,7 +259,7 @@ impl DetailDerivations {
             harnesses: available_harnesses(detail).into(),
             run_with: run_with(detail).map(Arc::new),
             facts: installation_facts(detail, home).into(),
-            excluded_targets: excluded_target_labels(detail).into(),
+            excluded_targets: excluded_target_lines(detail).into(),
             taken_files: shared(taken_file_lines(detail)),
             taken_copies: facts::TakenCopies {
                 lines: taken_copy_lines(detail)
@@ -1410,22 +1409,8 @@ impl super::ResourceRoute {
                     });
                 }
             }
-            ResourceDetailEvent::RenameForTakenCopy => {
-                // The name makes the identifier harnesses call it by, so renaming is editing.
-                if let Some(inspector) = self.inspector_view.clone() {
-                    inspector.update(cx, |inspector, cx| inspector.start_editing(window, cx));
-                }
-            }
-            ResourceDetailEvent::ReplaceTakenCopy(index) => {
-                if let Some(mutation) = self
-                    .selected_detail()
-                    .and_then(|detail| taken_copy_replace_mutation(detail, index))
-                {
-                    let install = self.library.read(cx).services().install;
-                    install.update(cx, |flow, cx| {
-                        flow.submit_target_choice(mutation, window, cx);
-                    });
-                }
+            ResourceDetailEvent::ReviewTakenCopy(index) => {
+                self.review_taken_copy(index, window, cx);
             }
             ResourceDetailEvent::ShowTakenCopy(index) => {
                 if let Some(copy) = self
@@ -1576,6 +1561,27 @@ impl super::ResourceRoute {
         let mutations = self
             .selected_detail()
             .map_or_default(|detail| taken_copy_keep_mutations(detail, index));
+        self.submit_target_choices(mutations, window, cx);
+    }
+
+    pub(crate) fn review_taken_copy(&self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        if let Some(detail) = self.selected_detail() {
+            crate::routes::resources::taken_copy_review::open_taken_copy_review(
+                detail,
+                index,
+                &self.library,
+                window,
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn submit_target_choices(
+        &self,
+        mutations: Vec<engine::mutations::LibraryMutation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let install = self.library.read(cx).services().install;
         for mutation in mutations {
             install.update(cx, |flow, cx| {
@@ -1610,17 +1616,44 @@ fn shared_skill(
     }
 }
 
-/// The labels of the Targets deselected at install, in the detail's order.
-fn excluded_target_labels(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
+/// What each Target deselected at install or by Keep both gets instead, in the detail's order.
+fn excluded_target_lines(
+    detail: &engine::read_models::ResourceDetail,
+) -> Vec<facts::ExcludedTarget> {
     detail
         .excluded_target_ids
         .iter()
         .map(|id| {
-            detail
+            let target = detail
                 .targets
                 .iter()
-                .find(|target| target.id.as_str() == id.as_str())
-                .map_or_else(|| id.clone(), |target| target.label.clone())
+                .find(|target| target.id.as_str() == id.as_str());
+            let own_version = target.filter(|target| {
+                target.scope == domain::resource::Scope::User
+                    && (detail.own_copy_targets.contains(id)
+                        || detail.resource.sources.iter().any(|source| {
+                            source.harness == target.harness
+                                && source.scope == domain::resource::Scope::User
+                                && source.status != domain::resource::SourceStatus::Missing
+                        }))
+            });
+            own_version.map_or_else(
+                || {
+                    let label = target.map_or(id.as_str(), |target| target.label.as_str());
+                    facts::ExcludedTarget {
+                        text: format!("Not sent to {}", domain::trust::visible_text(label)).into(),
+                        include: "Send",
+                    }
+                },
+                |target| facts::ExcludedTarget {
+                    text: format!(
+                        "{} uses its own version",
+                        runtime::harness_catalog::display_name(target.harness)
+                    )
+                    .into(),
+                    include: "Undo",
+                },
+            )
         })
         .collect()
 }

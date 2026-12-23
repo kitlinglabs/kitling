@@ -477,6 +477,7 @@ impl ResourceEditorController {
                     .or_else(|| sources.first())
                     .map(|source| source.logical_path.clone())
             });
+        let file_name = Some(entry.title());
         Some(InstructionEditorContext {
             path,
             harness,
@@ -485,7 +486,7 @@ impl ResourceEditorController {
                 .into_iter()
                 .filter(|other| *other != harness)
                 .collect(),
-            file_name: Some(entry.filename),
+            file_name,
         })
     }
 

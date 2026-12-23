@@ -254,7 +254,7 @@ impl ResourceEditorController {
         )
         .into_iter()
         .find(|entry| entry.id == *resource_id)
-        .map(|entry| entry.filename)
+        .map(|entry| entry.title())
     }
 
     /// Reloads the editor open on `resource_id`, unedited, at `head`, from that version's file:

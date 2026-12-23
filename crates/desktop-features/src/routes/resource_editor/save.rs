@@ -327,6 +327,17 @@ impl ResourceEditorController {
         if save.instructions {
             LibraryRoute::mutate(&self.library_route, cx, |r| r.accept_status(read_model));
             self.close_editor(cx);
+            if let Some(warning) = delivery
+                .as_deref()
+                .and_then(crate::presenters::instructions_not_updated)
+            {
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::warning(warning),
+                    cx,
+                );
+                return;
+            }
             match (save.previous_head, new_head) {
                 (Some(previous_head), Some(new_head)) => self.notify_instruction_change(
                     false,

@@ -6,6 +6,7 @@ use super::InlineEditStatus;
 use super::ResourceRoute;
 use crate::presenters::{resource_save_failure, submission_error_message};
 use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::library::request_presenters::REVIEW;
 use crate::routes::resource_editor::controller::{
     RESOURCE_DISCARD_DETAIL, confirm_discard_changes,
 };
@@ -15,6 +16,7 @@ use crate::routes::resource_editor::drafts::{
 };
 use crate::routes::resources::resource_inspector::{ResourceInspectorField, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::duplicate_leading_title;
+use crate::routes::resources::resource_presenters::saved_beside_another_version;
 use desktop_app::resource_edit_session::drafts::{
     DraftPersistence, DraftTracker, build_resource_draft,
 };
@@ -23,6 +25,7 @@ use desktop_app::resource_edit_session::{
     SaveOutcome, SaveRequest,
 };
 use desktop_app::supervisor::LibraryRequestHandle;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use domain::resource::ResourceKind;
 use domain::{
     draft::ResourceDraft,
@@ -33,6 +36,9 @@ use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{Context, PromptButton, PromptLevel, SharedString, Task, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+
+/// One notice at a time, however often the person saves.
+struct OtherVersionNotice;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ResourceEditIdentity {
@@ -772,9 +778,39 @@ impl ResourceRoute {
                 self.update_resource_inspector(cx, |inspector, cx| {
                     inspector.show_saved_feedback(cx);
                 });
+                self.warn_of_other_versions(cx);
             }
             Some(SaveCompletionNotice::Success(_)) | None => {}
         }
+    }
+
+    /// Says which harnesses the save did not reach because they keep a different version.
+    fn warn_of_other_versions(&self, cx: &mut Context<Self>) {
+        let Some(((warning, index), window)) = self
+            .selected_detail()
+            .and_then(saved_beside_another_version)
+            .zip(self.workflow.edit.notice_window)
+        else {
+            return;
+        };
+        let route = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let notice = Notification::warning(warning)
+                    .id::<OtherVersionNotice>()
+                    .action(move |_, _, _| {
+                        let route = route.clone();
+                        app_button("saved-review-other-version", ButtonRole::Neutral)
+                            .label(REVIEW)
+                            .on_click(move |_, window, cx| {
+                                let _ = route.update(cx, |route, cx| {
+                                    route.review_taken_copy(index, window, cx);
+                                });
+                            })
+                    });
+                window.push_notification(notice, cx);
+            });
+        });
     }
 
     fn complete_left_resource_edit_save(

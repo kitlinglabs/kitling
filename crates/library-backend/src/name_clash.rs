@@ -127,6 +127,28 @@ impl SqliteLibraryBackend {
         Some(path)
     }
 
+    /// The person's own copy that `target`'s harness loads from a folder Kitling doesn't deliver
+    /// into (`~/.codex/skills`), when it holds something other than a version of the Resource.
+    /// Nothing is written over it, so the harness keeps loading it.
+    pub(super) fn own_copy_that_differs(
+        &self,
+        detail: &engine::read_models::ResourceDetail,
+        target: &HarnessTarget,
+    ) -> Option<PathBuf> {
+        if !detail
+            .own_copy_targets
+            .iter()
+            .any(|own| own.as_str() == target.id.as_str())
+        {
+            return None;
+        }
+        let source = self.copy_source(&detail.resource, target)?;
+        let path = PathBuf::from(super::source_reconciliation::logical_artifact_path(
+            &source.logical_path,
+        ));
+        (self.holds_a_version(&detail.resource, &path) == Some(false)).then_some(path)
+    }
+
     /// Whether the copy at `path` holds exactly a version of `resource` the Library has; `None`
     /// when it can't be read.
     fn holds_a_version(&self, resource: &Resource, path: &Path) -> Option<bool> {

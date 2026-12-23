@@ -849,7 +849,7 @@ fn render_file_header(index: usize, path: &SharedString) -> impl IntoElement {
         .child(path.clone())
 }
 
-fn render_all_changes(listing: &DiffListing) -> gpui::AnyElement {
+pub(crate) fn render_all_changes(listing: &DiffListing) -> gpui::AnyElement {
     let rows = Rc::clone(&listing.rows);
     v_flex()
         .id("version-history-all-changes")

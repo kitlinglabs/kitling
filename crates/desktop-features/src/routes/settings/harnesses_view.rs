@@ -1160,7 +1160,7 @@ impl HarnessesView {
             library.model().library_status_read_model.as_deref(),
         )
         .into_iter()
-        .map(|(harness, entry)| (harness, entry.filename))
+        .map(|(harness, entry)| (harness, entry.filename_for(harness).to_owned()))
         .collect()
     }
 

@@ -108,6 +108,7 @@ impl VerifyApp for KitlingVerify {
                     frame.scenario.seed,
                     Seed::ClaudeCodeInstalled
                         | Seed::SameNameInTwoHarnesses
+                        | Seed::OtherVersionInCodex
                         | Seed::ClaudeCodeChosen
                         | Seed::ClaudeCodeFound
                         | Seed::SetupLeftOnSources
@@ -116,7 +117,15 @@ impl VerifyApp for KitlingVerify {
                 ),
             cx,
         )?;
-        seed_same_name(frame.scenario.seed == Seed::SameNameInTwoHarnesses, cx)?;
+        let codex_skills = match frame.scenario.seed {
+            Seed::SameNameInTwoHarnesses => Some(".agents/skills"),
+            Seed::OtherVersionInCodex => Some(".codex/skills"),
+            _ => None,
+        };
+        seed_same_name(codex_skills, cx)?;
+        if frame.scenario.seed == Seed::OtherVersionInCodex {
+            std::fs::write(home.join(".claude/CLAUDE.md"), "Prefer small commits.\n")?;
+        }
         // A confirmed Setup offered every harness it found, so no frame shows the new-harness
         // toast but the one that asks for it.
         let every_harness =
@@ -125,6 +134,11 @@ impl VerifyApp for KitlingVerify {
             Seed::ClaudeCodeChosen | Seed::DeliveringEmptyLibrary | Seed::EvalsNotSetUp => {
                 choose_harnesses(&seeded_harness(), every_harness, cx);
             }
+            Seed::OtherVersionInCodex => choose_harnesses(
+                &harnesses_named(&["claude-code", "codex"]),
+                every_harness,
+                cx,
+            ),
             Seed::LibraryOnly => choose_harnesses(&[], every_harness, cx),
             Seed::ClaudeCodeFound => choose_harnesses(&[], 0, cx),
             Seed::SetupLeftOnSources => {
@@ -232,6 +246,7 @@ fn plan(
         | Seed::EvalsNotSetUp
         | Seed::ClaudeCodeInstalled
         | Seed::SameNameInTwoHarnesses
+        | Seed::OtherVersionInCodex
         | Seed::ClaudeCodeChosen
         | Seed::ClaudeCodeFound
         | Seed::SetupLeftOnSources
@@ -301,8 +316,12 @@ fn restore_harness_configuration(cx: &mut App) {
 
 /// The harness [`seed_claude_code`] installs, by its spec id.
 fn seeded_harness() -> Vec<domain::harness::HarnessId> {
-    domain::harness::HarnessId::parse("claude-code")
-        .into_iter()
+    harnesses_named(&["claude-code"])
+}
+
+fn harnesses_named(ids: &[&str]) -> Vec<domain::harness::HarnessId> {
+    ids.iter()
+        .filter_map(|id| domain::harness::HarnessId::parse(id).ok())
         .collect()
 }
 
@@ -368,23 +387,24 @@ fn seed_claude_code(installed: bool, cx: &App) -> Result<(), HookError> {
     }
 }
 
-/// Codex beside Claude Code, and one skill name with other content in each.
-fn seed_same_name(installed: bool, cx: &App) -> Result<(), HookError> {
+/// Codex beside Claude Code, and one skill name with other content in each, Codex's in
+/// `codex_skills`; `None` leaves Codex out.
+fn seed_same_name(codex_skills: Option<&str>, cx: &App) -> Result<(), HookError> {
     let home = confined_home("Codex", cx)?;
-    seed_harness_command(&home, "codex", installed)?;
+    seed_harness_command(&home, "codex", codex_skills.is_some())?;
     for folder in [".codex", ".agents"] {
         match std::fs::remove_dir_all(home.join(folder)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
     }
-    if !installed {
+    let Some(codex_skills) = codex_skills else {
         return Ok(());
-    }
+    };
     std::fs::create_dir_all(home.join(".codex"))?;
     for (folder, body) in [
         (".claude/skills", "Run the tests, then tag."),
-        (".agents/skills", "Tag, then run the tests."),
+        (codex_skills, "Tag, then run the tests."),
     ] {
         let skill = home.join(folder).join("release-check");
         std::fs::create_dir_all(&skill)?;

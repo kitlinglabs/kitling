@@ -554,8 +554,9 @@ impl SqliteLibraryBackend {
         if let Some((path, other)) = self.other_kind_holder(&detail.resource, target) {
             return Some((path, TakenCopyReason::NameInUse(other)));
         }
-        let taken =
-            self.persons_copy_in_the_way(&detail.resource, target, &detail.installation_receipts)?;
+        let taken = self.own_copy_that_differs(detail, target).or_else(|| {
+            self.persons_copy_in_the_way(&detail.resource, target, &detail.installation_receipts)
+        })?;
         if let Some((path, other)) =
             self.other_holder_for_paths(&detail.resource.id, &target.id, &[&taken])
         {
@@ -796,7 +797,7 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    fn copy_source<'a>(
+    pub(super) fn copy_source<'a>(
         &self,
         resource: &'a Resource,
         target: &HarnessTarget,
@@ -847,6 +848,16 @@ impl SqliteLibraryBackend {
         let mut last = None;
         for copy in copies {
             if let Some(result) = self.take_over_copy(library, &detail, copy, operation)? {
+                if matches!(result, OperationResult::Completed(_)) {
+                    // The lists are read again before anything plans or reviews these Targets.
+                    for target in matching_syncable_targets(&detail, copy) {
+                        self.taken_names.planned(
+                            detail.resource.id.as_str(),
+                            (target.id.as_str(), target.harness, target.scope),
+                            false,
+                        );
+                    }
+                }
                 last = Some(result);
             }
         }
@@ -984,6 +995,13 @@ impl SqliteLibraryBackend {
         let sources = matching_sources(&detail.resource, Path::new(&copy.path));
         let targets = matching_syncable_targets(detail, copy);
         let edited = matching_edited_receipt(detail, &targets, Path::new(&copy.path));
+        if let Some(source) = sources.first()
+            && targets
+                .iter()
+                .any(|target| self.own_copy_that_differs(detail, target).is_some())
+        {
+            return self.take_over_own_folder(library, resource_id, source, &targets, operation);
+        }
         if !sources.is_empty() {
             return self.take_over_tracked_copy(
                 library,
@@ -1133,6 +1151,58 @@ impl SqliteLibraryBackend {
             self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         }
         self.deliver_and_guard(library, &resource, plan, first, targets, operation)
+    }
+
+    /// Replace for a copy in a folder Kitling doesn't deliver into: once its content is in
+    /// Version history it goes to the Trash, so the harness never loads both, and the Library's
+    /// version is delivered where Kitling keeps it.
+    fn take_over_own_folder(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        source: &NativeSourceRef,
+        targets: &[&HarnessTarget],
+        operation: &OperationContext,
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        if !self.trash.is_available() {
+            return Err(SqliteLibraryBackendError::invalid(
+                "there is no Trash to move the copy to on this system".to_owned(),
+            ));
+        }
+        let (resource, head, _) = self.current_with_precondition(resource_id)?;
+        let folder = Path::new(&source.real_path);
+        let raw = read_readable_copy(folder, &resource)?;
+        let saved = raw.target_fingerprint(folder);
+        let files = raw.into_copy_files(&resource);
+        self.save_copy_version(resource_id, &head, source, source.harness, files)?;
+        #[cfg(test)]
+        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
+        {
+            let mut session = storage::authoring::LibraryWriteSession::acquire(&self.data_root)?;
+            if saved.is_none() || read_raw_copy(folder)?.target_fingerprint(folder) != saved {
+                return Err(SqliteLibraryBackendError::conflict(
+                    "the copy changed before it could be replaced",
+                ));
+            }
+            self.trash.move_item(folder).map_err(|error| {
+                SqliteLibraryBackendError::conflict(format!(
+                    "the copy couldn't be moved to the Trash: {error}"
+                ))
+            })?;
+            session.record_copies_trashed(&[(
+                resource_id.as_str(),
+                std::slice::from_ref(&source.real_path),
+            )])?;
+        }
+        let mut last = None;
+        for &target in targets {
+            if let Some(installed) =
+                self.install_current(library, resource_id, target, operation)?
+            {
+                last = Some(installed);
+            }
+        }
+        Ok(last)
     }
 
     #[allow(clippy::too_many_lines)]
