@@ -16,7 +16,9 @@ use engine::commands::{CommandResult, LibraryCommand};
 use engine::coordinator::LibraryCoordinator;
 use engine::mutations::LibraryMutation;
 use engine::read_models::{ResourceDetail, TakenCopyReason};
-use engine::setup::{SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupVersion};
+use engine::setup::{
+    SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupSkipped, SetupVersion,
+};
 use harnesses::configuration::HarnessConfiguration;
 use harnesses::inventory::HarnessEnvironment;
 use library_backend::SqliteLibraryBackend;
@@ -163,15 +165,63 @@ impl Preview {
             .map(|detail| detail.resource.slug.to_string())
             .collect::<BTreeSet<_>>();
         let mut questions = Vec::new();
+        let mut skipped = Vec::new();
         for detail in &details {
             let held = self.plan(detail, &mut files)?;
             questions.extend(question(detail, &held, found, &mut names));
+            skipped.extend(self.skipped(detail, &files));
         }
         questions.sort_by(|left, right| left.slug.cmp(&right.slug));
+        skipped.sort_by(|left, right| {
+            (left.harness, left.kind.wire_value(), &left.name).cmp(&(
+                right.harness,
+                right.kind.wire_value(),
+                &right.name,
+            ))
+        });
         Ok(SetupPreview {
             files: files.into_values().collect(),
             questions,
+            skipped,
         })
+    }
+
+    /// The chosen harnesses with no place for `detail`'s kind, which don't load it from another
+    /// harness's folder either. Instructions are each harness's own, so none is skipped.
+    fn skipped(
+        &self,
+        detail: &ResourceDetail,
+        files: &BTreeMap<String, SetupFile>,
+    ) -> Vec<SetupSkipped> {
+        let (kind, name) = (detail.resource.kind, &detail.resource.name);
+        if kind == ResourceKind::Instruction || detail.off {
+            return Vec::new();
+        }
+        let loaded_by = files
+            .values()
+            .filter(|file| file.kind == kind && file.name == *name)
+            .flat_map(|file| &file.harnesses)
+            .collect::<BTreeSet<_>>();
+        // Only what is in a harness's user folder is Setup's to carry over.
+        if loaded_by.is_empty() {
+            return Vec::new();
+        }
+        self.active
+            .iter()
+            .filter(|harness| {
+                !loaded_by.contains(harness)
+                    && !detail.targets.iter().any(|target| {
+                        target.harness == **harness
+                            && target.scope == Scope::User
+                            && target.supports_kind(kind)
+                    })
+            })
+            .map(|harness| SetupSkipped {
+                harness: *harness,
+                kind,
+                name: name.clone(),
+            })
+            .collect()
     }
 
     fn details(&self) -> Result<Vec<ResourceDetail>, SetupPreviewError> {

@@ -361,9 +361,10 @@ impl ResourceCollectionView {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSetup), cx)),
                 )
                 .children(kind.map(|kind| new_kind(kind, ButtonRole::Neutral))),
-            SetupEmptyState::LibraryOnly { kind } => {
-                h_flex().gap_2().child(new_kind(kind, ButtonRole::Primary))
-            }
+            SetupEmptyState::LibraryOnly { kind } => h_flex()
+                .gap_2()
+                .child(new_kind(kind, ButtonRole::Primary))
+                .children(browse_discover(Some(kind))),
         };
         EmptyState::new("resource-empty-state", state.title(), state.description())
             .action(actions)
@@ -476,10 +477,24 @@ impl ResourceCollectionView {
                 cx,
             ));
         }
+        if library_is_empty && !on_project_page {
+            actions = actions.children(browse_discover(page_kind));
+        }
         EmptyState::new("resource-empty-state", empty_title, empty_description)
             .action(actions)
             .into_any_element()
     }
+}
+
+/// Discover's button on the empty Skills page: skills are what it mostly offers.
+fn browse_discover(page: Option<ResourceKind>) -> Option<gpui_component::button::Button> {
+    (page == Some(ResourceKind::Skill)).then(|| {
+        app_button("empty-browse-discover", ButtonRole::Neutral)
+            .label(crate::presenters::BROWSE_DISCOVER)
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::ShowDiscover), cx);
+            })
+    })
 }
 
 #[cfg(test)]

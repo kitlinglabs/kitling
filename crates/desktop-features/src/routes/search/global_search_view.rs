@@ -2,14 +2,17 @@
 //! palette, whose confirmed row the route reports for the shell to open.
 
 use crate::features::resource_components::resource_kind_icon;
+use crate::features::sidebar::{EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH};
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::search::global_search_route::{
     GlobalSearchEntry, GlobalSearchRoute, GlobalSearchRouteEvent, GlobalSearchTarget,
 };
+use desktop_app::navigation::Route;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{Tone as StatusTone, announce, badge as status_badge};
 use desktop_ui::tokens::SIDEBAR_ROW_HEIGHT;
+use domain::resource::ResourceKind;
 use gpui::{App, Entity, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_base::actions::Confirm;
@@ -25,6 +28,31 @@ const SEARCH_RESULTS_MAX_HEIGHT: f32 = SEARCH_RESULT_HEIGHT * 7.;
 // bottom window inset. Each source error adds a row and gap.
 const SEARCH_DIALOG_CHROME_HEIGHT: f32 = 240.;
 const SEARCH_SOURCE_ERROR_HEIGHT: f32 = 56.;
+
+/// The mark of a result with no Resource kind: a page's is its sidebar icon.
+fn target_icon(target: &GlobalSearchTarget) -> Icon {
+    let route = match target {
+        GlobalSearchTarget::Settings(page) => return Icon::empty().path(page.icon_path()),
+        GlobalSearchTarget::Context(_) => return Icon::new(IconName::FolderOpen),
+        GlobalSearchTarget::Prompt(_) | GlobalSearchTarget::LibraryResource(_) => {
+            return Icon::new(IconName::File);
+        }
+        GlobalSearchTarget::Page(route) => route,
+    };
+    match route {
+        Route::Agents => Icon::new(resource_kind_icon(ResourceKind::Agent)),
+        Route::Commands => Icon::new(resource_kind_icon(ResourceKind::Command)),
+        Route::Instructions => Icon::new(resource_kind_icon(ResourceKind::Instruction)),
+        Route::Prompts => Icon::empty().path(PROMPTS_ICON_PATH),
+        Route::Contexts => Icon::new(IconName::FolderOpen),
+        Route::Discover => Icon::new(IconName::Globe),
+        Route::Usage => Icon::empty().path(USAGE_ICON_PATH),
+        Route::Evals => Icon::empty().path(EVALS_ICON_PATH),
+        Route::Skills | Route::Project | Route::Setup | Route::Settings => {
+            Icon::new(resource_kind_icon(ResourceKind::Skill))
+        }
+    }
+}
 
 fn results_height(viewport_height: f32, failed_sources: u8) -> f32 {
     f32::from(failed_sources)
@@ -71,8 +99,11 @@ impl GlobalSearchView {
             GlobalSearchTarget::LibraryResource(id) => format!("global-search-off-{id}").into(),
             GlobalSearchTarget::Prompt(id) => format!("global-search-off-prompt-{id}").into(),
             GlobalSearchTarget::Context(id) => format!("global-search-off-context-{id}").into(),
+            GlobalSearchTarget::Page(_) | GlobalSearchTarget::Settings(_) => {
+                "global-search-off-page".into()
+            }
         });
-        let is_context = matches!(entry.target, GlobalSearchTarget::Context(_));
+        let target = entry.target.clone();
         CommandItem::new()
             .label(name.clone())
             .child(move |_, cx| {
@@ -83,16 +114,9 @@ impl GlobalSearchView {
                     .min_w_0()
                     .gap_3()
                     .child(
-                        // The sidebar's marks: a folder for a Context, a page for a Prompt.
                         div().flex_none().when(off, |icon| icon.opacity(0.6)).child(
                             kind.map_or_else(
-                                || {
-                                    Icon::new(if is_context {
-                                        IconName::FolderOpen
-                                    } else {
-                                        IconName::File
-                                    })
-                                },
+                                || target_icon(&target),
                                 |kind| Icon::new(resource_kind_icon(kind)),
                             )
                             .size_4(),
@@ -296,7 +320,7 @@ impl gpui::RenderOnce for GlobalSearchView {
                             .label(if query.is_empty() {
                                 "Your Library"
                             } else {
-                                "Library results"
+                                "Results"
                             })
                             .items(items.iter().cloned()),
                     )

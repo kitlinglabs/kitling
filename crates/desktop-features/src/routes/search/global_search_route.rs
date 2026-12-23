@@ -13,7 +13,9 @@ use crate::routes::library::library_route::RESOURCE_PAGE_SIZE;
 use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resources::resource_presenters::resource_description_summary;
 use crate::routes::search::global_search_view::GlobalSearchView;
+use crate::shell::navigation::{SettingsPage, route_label};
 use desktop_app::library_queries::{CollectionPage, LibraryQueryKey, LibraryQueryStore};
+use desktop_app::navigation::Route;
 use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::dialog::modal_dialog;
@@ -34,11 +36,26 @@ pub(crate) const RESOURCE_SEARCH_FAILED: &str = "Couldn’t search resources";
 pub(crate) const PROMPT_SEARCH_FAILED: &str = "Couldn’t search prompts";
 pub(crate) const CONTEXT_SEARCH_FAILED: &str = "Couldn’t search contexts";
 
+/// The pages Quick open finds, in the sidebar's order.
+const PAGES: [Route; 9] = [
+    Route::Skills,
+    Route::Agents,
+    Route::Commands,
+    Route::Instructions,
+    Route::Prompts,
+    Route::Contexts,
+    Route::Discover,
+    Route::Usage,
+    Route::Evals,
+];
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GlobalSearchTarget {
     LibraryResource(domain::identifiers::ResourceId),
     Prompt(domain::identifiers::PromptId),
     Context(domain::identifiers::ContextCollectionId),
+    Page(Route),
+    Settings(SettingsPage),
 }
 
 pub struct GlobalSearchEntry {
@@ -63,6 +80,8 @@ impl GlobalSearchEntry {
             SharedString::from(match (&target, kind) {
                 (_, Some(kind)) => kind_label(kind),
                 (GlobalSearchTarget::Context(_), None) => "Context",
+                (GlobalSearchTarget::Page(_), None) => "Page",
+                (GlobalSearchTarget::Settings(_), None) => "Settings",
                 (_, None) => "Prompt",
             })
         } else {
@@ -198,6 +217,10 @@ impl<P> Source<P> {
     #[cfg(test)]
     fn fail(&mut self, message: SharedString) {
         self.status = SourceStatus::Failed(message);
+    }
+
+    const fn settled(&self) -> bool {
+        matches!(self.status, SourceStatus::Ready | SourceStatus::Failed(_))
     }
 
     fn is_loading(&self) -> bool {
@@ -551,6 +574,41 @@ impl GlobalSearchRoute {
         Rc::clone(&self.items)
     }
 
+    /// The pages and settings `query` finds: the ones it names exactly, which lead the results,
+    /// then the rest, which follow the Library's. None until every source has answered, so Enter
+    /// typed right after a query never opens a page ahead of the Library's best match.
+    fn pages(&self, query: &str) -> (Vec<GlobalSearchEntry>, Vec<GlobalSearchEntry>) {
+        if query.is_empty()
+            || !(self.resources.settled() && self.prompts.settled() && self.contexts.settled())
+        {
+            return (Vec::new(), Vec::new());
+        }
+        let mut found = PAGES
+            .iter()
+            .map(|route| (GlobalSearchTarget::Page(*route), route_label(*route), ""))
+            .chain(SettingsPage::all().map(|page| {
+                (
+                    GlobalSearchTarget::Settings(page),
+                    page.label(),
+                    page.search_words(),
+                )
+            }))
+            .filter_map(|(target, name, words)| {
+                let rank = name_match_rank(name, query);
+                let found =
+                    rank < NO_NAME_MATCH || words.split(' ').any(|word| word.starts_with(query));
+                found.then(|| (rank, GlobalSearchEntry::new(target, name, "", None, false)))
+            })
+            .collect::<Vec<_>>();
+        found.sort_by_key(|(rank, _)| *rank);
+        let named = found.partition_point(|(rank, _)| *rank == 0);
+        let mentioned = found.split_off(named);
+        let entries = |found: Vec<(u8, GlobalSearchEntry)>| {
+            found.into_iter().map(|(_, entry)| entry).collect()
+        };
+        (entries(found), entries(mentioned))
+    }
+
     fn rebuild_results(&mut self) {
         // The pages come in name order; within each source the best name matches lead, so a
         // search for `rust` shows `rust-router` before a Resource that only mentions Rust.
@@ -603,10 +661,13 @@ impl GlobalSearchRoute {
                 }),
             &query,
         );
-        self.results = resources
+        let (named, mentioned) = self.pages(&query);
+        self.results = named
             .into_iter()
+            .chain(resources)
             .chain(prompts)
             .chain(contexts)
+            .chain(mentioned)
             .collect();
         self.items = self
             .results
@@ -678,6 +739,8 @@ fn ranked(entries: impl Iterator<Item = GlobalSearchEntry>, query: &str) -> Vec<
     entries
 }
 
+const NO_NAME_MATCH: u8 = 4;
+
 fn name_match_rank(name: &str, query: &str) -> u8 {
     if query.is_empty() {
         return 0;
@@ -695,7 +758,7 @@ fn name_match_rank(name: &str, query: &str) -> u8 {
     } else if name.contains(query) {
         3
     } else {
-        4
+        NO_NAME_MATCH
     }
 }
 

@@ -13,7 +13,9 @@ use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use domain::harness::HarnessId;
-use engine::setup::{SetupChoice, SetupFile, SetupOutcome, SetupPreview, SetupQuestion};
+use engine::setup::{
+    SetupChoice, SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupSkipped,
+};
 use gpui::{
     AnyElement, App, Axis, Context, Entity, FontWeight, Role, SharedString, Task,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
@@ -28,9 +30,10 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::features::resource_components::kind_label;
+
 const LOADING: &str = "Checking what will change";
 const LOAD_FAILED: &str = "Couldn’t check what will change";
-pub(crate) const EVERY_LOCATION: &str = "See every location";
 pub(crate) const SAME_NAME: &str = "Same name, different content";
 const SAME_NAME_DETAIL: &str =
     "Choose the version every harness gets. The others are saved in Version history.";
@@ -142,7 +145,8 @@ impl SetupReviewView {
 
     pub(crate) fn show(&mut self, preview: SetupPreview, home: Option<&Path>) {
         self.answers = vec![Answer::Picked; preview.questions.len()];
-        let summary = summary(&preview.files);
+        let mut summary = summary(&preview.files);
+        summary.extend(skipped_lines(&preview.skipped));
         let mut files = preview.files;
         // What may be replaced first, then what is added, then what stays.
         files.sort_by_key(|file| match file.outcome {
@@ -447,7 +451,7 @@ impl Render for SetupReviewView {
                         .child(
                             disclosure_button(
                                 "setup-review-every-file",
-                                EVERY_LOCATION,
+                                locations_label(shown.files.len()),
                                 self.files_open,
                                 cx,
                             )
@@ -471,6 +475,49 @@ const fn outcome_label(outcome: SetupOutcome) -> &'static str {
         SetupOutcome::Added => "New",
         SetupOutcome::Waits => "Name already used",
     }
+}
+
+/// "See all 6 locations": one item can be in several places, so this is not the item count.
+fn locations_label(count: usize) -> String {
+    if count == 1 {
+        "See 1 location".to_owned()
+    } else {
+        format!("See all {count} locations")
+    }
+}
+
+/// "Codex doesn’t take commands, so tidy isn’t added there", one line for each harness.
+fn skipped_lines(skipped: &[SetupSkipped]) -> Vec<(Option<HarnessId>, SharedString)> {
+    skipped
+        .chunk_by(|left, right| left.harness == right.harness)
+        .map(|skipped| {
+            let harness = skipped[0].harness;
+            let kinds = skipped
+                .chunk_by(|left, right| left.kind == right.kind)
+                .map(|items| format!("{}s", kind_label(items[0].kind).to_lowercase()))
+                .collect::<Vec<_>>();
+            let what = match skipped {
+                [item] => format!("{} isn’t", item.name),
+                items if items.len() <= 3 => {
+                    let names = items
+                        .iter()
+                        .map(|item| item.name.as_str())
+                        .collect::<Vec<_>>();
+                    format!(
+                        "{} aren’t",
+                        crate::routes::usage::usage_presenters::join_names(&names)
+                    )
+                }
+                items => format!("{} items aren’t", items.len()),
+            };
+            let line = format!(
+                "{} doesn’t take {}, so {what} added there",
+                runtime::harness_catalog::display_name(harness),
+                kinds.join(" or "),
+            );
+            (Some(harness), line.into())
+        })
+        .collect()
 }
 
 fn items(count: usize) -> String {
@@ -510,7 +557,9 @@ fn summary(files: &[SetupFile]) -> Vec<(Option<HarnessId>, SharedString)> {
                 .filter(|file| {
                     file.outcome == SetupOutcome::Added && file.harnesses.contains(&harness)
                 })
-                .count();
+                .map(|file| (file.kind.wire_value(), file.name.as_str()))
+                .collect::<BTreeSet<_>>()
+                .len();
             (count > 0).then(|| {
                 (
                     Some(harness),
@@ -577,6 +626,41 @@ mod tests {
             path: path.to_owned(),
             outcome,
         }
+    }
+
+    #[test]
+    fn what_a_harness_does_not_take_is_said_once_for_each_harness() {
+        use domain::resource::ResourceKind::{Agent, Command};
+        let skipped = |harness, kind, name: &str| SetupSkipped {
+            harness,
+            kind,
+            name: name.to_owned(),
+        };
+        let lines = skipped_lines(&[
+            skipped(Codex, Command, "tidy"),
+            skipped(Amp, Agent, "reviewer"),
+            skipped(Amp, Command, "tidy"),
+        ])
+        .into_iter()
+        .map(|(_, line)| line.to_string())
+        .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "Codex doesn’t take commands, so tidy isn’t added there",
+                "Amp doesn’t take agents or commands, so reviewer and tidy aren’t added there",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_harness_gets_an_item_in_two_places_once() {
+        let files = [
+            file("deploy", "/h/a/deploy", Codex, SetupOutcome::Added),
+            file("deploy", "/h/b/deploy", Codex, SetupOutcome::Added),
+        ];
+        assert_eq!(summary(&files)[0].1.as_ref(), "Codex gets 1 item");
+        assert_eq!(locations_label(files.len()), "See all 2 locations");
     }
 
     fn slug(slug: &str) -> domain::identifiers::ResourceSlug {
@@ -698,6 +782,7 @@ mod tests {
             review.update(cx, |review, _| {
                 review.show(
                     SetupPreview {
+                        skipped: Vec::new(),
                         files: vec![file(
                             "review",
                             "/h/.agents/skills/review",

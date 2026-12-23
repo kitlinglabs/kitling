@@ -246,12 +246,34 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::SearchResult(target.clone()), window, cx)
+        // Opening a page settles an open editor and records the visit itself.
+        let is_page = matches!(
+            target,
+            GlobalSearchTarget::Page(_) | GlobalSearchTarget::Settings(_)
+        );
+        if !is_page
+            && self.settle_instruction_editor(
+                HeldNavigation::SearchResult(target.clone()),
+                window,
+                cx,
+            )
         {
             return;
         }
         let previous = self.navigation_location(cx);
         let resource_id = match target {
+            GlobalSearchTarget::Page(route) => {
+                self.global_search_route
+                    .update(cx, GlobalSearchRoute::dismiss);
+                self.show_route(route, window, cx);
+                return;
+            }
+            GlobalSearchTarget::Settings(page) => {
+                self.global_search_route
+                    .update(cx, GlobalSearchRoute::dismiss);
+                self.open_settings_page(page, window, cx);
+                return;
+            }
             GlobalSearchTarget::LibraryResource(id) => id,
             GlobalSearchTarget::Prompt(id) => {
                 self.global_search_route

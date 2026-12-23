@@ -13,6 +13,13 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::heading("Instructions")))
             .expect(Expectation::Present(Query::id("instructions-empty")))
             .expect(Expectation::Absent(Query::button("Save changes"))),
+        // Setup confirmed with no harness on: instructions need one, so the page offers to choose.
+        Scenario::new(ScenarioRoute::Instructions, "library-only", Seed::LibraryOnly)?
+            .expect(Expectation::Present(Query::heading("No AI harness chosen")))
+            .expect(Expectation::Present(Query::button("Choose harnesses"))),
+        Scenario::new(ScenarioRoute::Instructions, "choose-harnesses", Seed::LibraryOnly)?
+            .act(Act::Click(Query::id("instructions-choose-harnesses")))
+            .expect(Expectation::Present(Query::heading("Harnesses"))),
         // The Library's own instructions are Codex's AGENTS.md, so they are listed as that and Codex
         // is offered no New.
         crate::routes::resources::verify_scenarios::after_a_refresh(ScenarioRoute::Instructions, "two-harnesses")?

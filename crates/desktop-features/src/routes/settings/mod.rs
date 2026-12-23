@@ -7,6 +7,7 @@ pub(crate) mod agent_setup_view;
 pub(crate) mod agents_settings;
 pub(crate) mod evals_settings;
 pub(crate) mod evals_settings_view;
+pub(crate) mod guide;
 pub(crate) mod harness_presenters;
 pub(crate) mod harnesses_view;
 pub(crate) mod help_presenters;

@@ -949,6 +949,30 @@ impl PlainHome {
 }
 
 #[test]
+fn a_preview_says_which_harness_takes_no_commands() -> TestResult {
+    let chosen = [HarnessId::ClaudeCode, HarnessId::Codex];
+    let mut home = PlainHome::new(&chosen, |home| {
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".claude/commands/tidy.md"), "Tidy the code.\n")
+    })?;
+    home.close_harnesses();
+    let preview = crate::setup_preview::preview_setup(
+        &home.library(),
+        &harnesses::inventory::HarnessEnvironment::for_home(&home.home),
+        &chosen,
+    )?;
+    assert_eq!(
+        preview.skipped,
+        [engine::setup::SetupSkipped {
+            harness: HarnessId::Codex,
+            kind: ResourceKind::Command,
+            name: "tidy".to_owned(),
+        }]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_preview_says_what_stays_what_is_added_and_what_to_choose() -> TestResult {
     use engine::setup::SetupOutcome::{Added, Kept, Waits};
     let (home, preview) = clashing_home()?;

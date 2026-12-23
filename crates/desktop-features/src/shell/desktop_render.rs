@@ -834,6 +834,18 @@ impl KitlingDesktop {
             .on_action(cx.listener(Self::toggle_fps))
             .on_action(cx.listener(Self::show_about))
             .on_action(cx.listener(Self::check_for_updates))
+            .on_action(|_: &crate::actions::ShowGuide, window, cx| {
+                crate::routes::settings::guide::open(window, cx);
+            })
+            .on_action(
+                cx.listener(|this, _: &crate::actions::ChooseHarnesses, window, cx| {
+                    this.open_settings_page(
+                        crate::shell::navigation::SettingsPage::Harnesses,
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .on_action(|_: &crate::actions::ShowWhatsNew, window, cx| {
                 crate::routes::settings::whats_new::show_current(window, cx);
             })

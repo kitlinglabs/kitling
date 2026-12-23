@@ -10,7 +10,7 @@ use crate::features::sidebar::{
     sidebar_frame, sidebar_labeled_section, sidebar_menu_item, sidebar_muted_foreground,
     sidebar_section, update_pending_label,
 };
-use crate::presenters::FINISH_SETUP;
+use crate::presenters::{CHOOSE_HARNESSES, FINISH_SETUP};
 use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
@@ -113,7 +113,7 @@ impl SidebarHarnesses {
     pub(crate) fn label(&self) -> SharedString {
         match self.stage {
             SetupStage::NotSetUp => return FINISH_SETUP.into(),
-            SetupStage::LibraryOnly => return LIBRARY_ONLY.into(),
+            SetupStage::LibraryOnly => return CHOOSE_HARNESSES.into(),
             SetupStage::Delivering => {}
         }
         let count = match self.active.len() {
@@ -512,7 +512,7 @@ impl PrimarySidebarView {
     /// The harnesses your Library is delivered to, as a compact stack and count that opens
     /// Settings › Harnesses. A warning glyph joins it, and its name says why, while a harness
     /// needs attention. Before Setup is confirmed it is a Finish setup button instead, and
-    /// while no harness is chosen it says Library only.
+    /// while no harness is chosen it says Choose harnesses.
     fn render_harnesses_button(&self, background: Hsla, cx: &Context<Self>) -> AnyElement {
         let harnesses = &self.harnesses;
         let sidebar = cx.weak_entity();
@@ -613,7 +613,12 @@ impl PrimarySidebarView {
         )
         .accessibility_label(label)
         .on_click(move |_, window, cx| {
-            root_focus.dispatch_action(&ShowAbout, window, cx);
+            // The dot says an update waits, and About is where it is installed.
+            if pending.is_some() {
+                root_focus.dispatch_action(&ShowAbout, window, cx);
+            } else {
+                root_focus.dispatch_action(&crate::actions::ShowGuide, window, cx);
+            }
         });
         with_dot(button, pending.map(|_| cx.theme().primary))
     }
@@ -642,7 +647,6 @@ pub(crate) const QUICK_OPEN_LABEL: &str = "Quick open";
 const SUGGESTED_ADD: &str = "Add";
 const HARNESSES_TOOLTIP: &str = "Manage harnesses";
 const FINISH_SETUP_TOOLTIP: &str = "Choose the AI harnesses Kitling delivers your Library to.";
-const LIBRARY_ONLY: &str = "Library only";
 
 const HELP_ICON_PATH: &str = "ui/circle-help.svg";
 
@@ -907,27 +911,42 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_footer_opens_settings_and_beside_it_help_opens_about(cx: &mut gpui::TestAppContext) {
+    fn the_footer_opens_settings_and_beside_it_help_opens_the_guide(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
         settle(cx);
         let settings = settings_item(cx);
         let help = footer_button("primary-nav-help", cx);
         assert!(settings.bounds().right() <= help.bounds().left());
-        for (item, label, page) in [
-            (settings, "Settings", SettingsPage::General),
-            (help, "Help", SettingsPage::About),
-        ] {
-            assert_eq!(item.label(), Some(label));
-            cx.simulate_click(item.bounds().center(), gpui::Modifiers::default());
-            settle(cx);
-            view.update_in(cx, |view, window, cx| {
-                assert_eq!(view.route(cx), super::Route::Settings, "{label}");
-                assert_eq!(view.settings_route.read(cx).page(), page, "{label}");
-                // Settings has its own sidebar: go back for the next item.
-                view.navigate_back(&crate::actions::NavigateBack, window, cx);
-            });
-            settle(cx);
-        }
+        assert_eq!(help.label(), Some("Help"));
+        cx.simulate_click(help.bounds().center(), gpui::Modifiers::default());
+        settle(cx);
+        let window = gpui::VisualContext::window_handle(cx);
+        let sheets = cx
+            .cx
+            .update(|app| app.sheets_above(window).collect::<Vec<_>>());
+        let [guide] = sheets.as_slice() else {
+            panic!("the guide opens over the window: {} sheets", sheets.len());
+        };
+        let title = gpui::AppContext::update_window(&mut cx.cx, *guide, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let title = desktop_ui::rendered_node(window, "guide-title")
+                .label()
+                .map(str::to_owned);
+            window.remove_window();
+            title
+        });
+        assert_eq!(
+            title.ok().flatten().as_deref(),
+            Some(crate::routes::settings::guide::TITLE)
+        );
+        settle(cx);
+        assert_eq!(settings.label(), Some("Settings"));
+        cx.simulate_click(settings.bounds().center(), gpui::Modifiers::default());
+        settle(cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.route(cx), super::Route::Settings);
+            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::General);
+        });
     }
 
     #[test]
@@ -979,7 +998,7 @@ mod tests {
             ),
             (
                 SetupStage::LibraryOnly,
-                ("Library only", "Manage harnesses", false),
+                ("Choose harnesses", "Manage harnesses", false),
             ),
         ] {
             let footer = SidebarHarnesses {
@@ -1081,7 +1100,7 @@ mod tests {
         });
         settle(cx);
         let harnesses = footer_button("primary-nav-harnesses", cx);
-        assert_eq!(harnesses.label(), Some("Library only"));
+        assert_eq!(harnesses.label(), Some("Choose harnesses"));
         let settings = settings_item(cx);
         assert!(harnesses.bounds().right() <= settings.bounds().left());
         cx.simulate_click(harnesses.bounds().center(), gpui::Modifiers::default());

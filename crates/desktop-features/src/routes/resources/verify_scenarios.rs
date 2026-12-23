@@ -141,7 +141,8 @@ fn empty_library_only() -> Result<Scenario, InvalidScenarioId> {
     )?
     .expect(Expectation::Absent(Query::button(FINISH_SETUP)))
     .expect(Expectation::Present(Query::heading("No skills yet")))
-    .expect(Expectation::Present(Query::button("New skill"))))
+    .expect(Expectation::Present(Query::button("New skill")))
+    .expect(Expectation::Present(Query::button("Browse Discover"))))
 }
 
 /// The Setup toasts: a harness found after a confirmed Setup is offered the Library, and a skill
@@ -283,13 +284,17 @@ fn footer() -> Result<Vec<Scenario>, InvalidScenarioId> {
             query: Query::button(FINISH_SETUP),
             count: 1,
         }),
+        Scenario::new(ScenarioRoute::Skills, "guide", Seed::fixture())?
+            .only_at(WidthClass::Regular)
+            .act(Act::Click(Query::button("Help")))
+            .expect(Expectation::Present(Query::heading("How Kitling works"))),
         Scenario::new(
             ScenarioRoute::Skills,
             "footer-library-only",
             Seed::LibraryOnly,
         )?
         .only_at(WidthClass::Regular)
-        .expect(Expectation::Present(Query::button("Library only")))
+        .expect(Expectation::Present(Query::button("Choose harnesses")))
         .expect(Expectation::Absent(Query::id("primary-nav-finish-setup"))),
     ])
 }

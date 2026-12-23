@@ -48,7 +48,7 @@ pub(crate) const fn page_for_kind(kind: domain::resource::ResourceKind) -> Route
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SettingsPage {
+pub enum SettingsPage {
     General,
     Appearance,
     Harnesses,
@@ -65,7 +65,6 @@ impl SettingsPage {
         [Self::Harnesses, Self::Sources, Self::Agents, Self::Evals];
     pub(crate) const ACCOUNT_PAGES: [Self; 2] = [Self::Account, Self::About];
 
-    #[cfg(test)]
     pub(crate) fn all() -> impl Iterator<Item = Self> {
         [
             Self::APP_PAGES.as_slice(),
@@ -87,6 +86,18 @@ impl SettingsPage {
             Self::Evals => "Evals",
             Self::Account => "Account",
             Self::About => "About",
+        }
+    }
+
+    /// Words people look for the page by, besides its label.
+    pub(crate) const fn search_words(self) -> &'static str {
+        match self {
+            Self::General | Self::Harnesses | Self::Evals => "settings",
+            Self::Appearance => "settings theme dark light mode",
+            Self::Sources => "settings git repositories plugins updates",
+            Self::Agents => "settings mcp command line cli connect",
+            Self::Account => "settings sign in",
+            Self::About => "settings version update help",
         }
     }
 

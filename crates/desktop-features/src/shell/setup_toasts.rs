@@ -18,6 +18,7 @@ use super::desktop_shell::KitlingDesktop;
 use crate::actions::ShowSetup;
 use crate::presenters::FINISH_SETUP;
 use crate::routes::discover::discover_presenters::harness_names;
+use desktop_app::navigation::Route;
 
 pub(crate) struct NotDeliveredToast;
 
@@ -134,7 +135,12 @@ impl KitlingDesktop {
         if window.root::<gpui_component::Root>().flatten().is_none() {
             return;
         }
-        let offer = Self::harnesses_to_offer_now(cx);
+        // Setup shows the harnesses it finds itself, under where the toast would sit.
+        let offer = if self.route(cx) == Route::Setup {
+            Vec::new()
+        } else {
+            Self::harnesses_to_offer_now(cx)
+        };
         let shown = self
             .new_harness_toast
             .as_ref()

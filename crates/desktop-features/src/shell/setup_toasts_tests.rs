@@ -205,6 +205,27 @@ fn a_save_before_setup_says_it_reaches_no_harness(cx: &mut TestAppContext) {
     assert_eq!(count(&shown(cx), SAVED_TO_LIBRARY), 0, "Library only");
 }
 
+#[gpui::test]
+fn the_offer_waits_while_setup_shows(cx: &mut TestAppContext) {
+    let (shell, _, cx) = claude_code_found(cx);
+    choose(true, &[], cx);
+    assert_eq!(count(&shown(cx), TITLE), 1);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_setup(&crate::actions::ShowSetup, window, cx);
+    });
+    settle(cx);
+    // The toast slides out before it closes.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(count(&shown(cx), TITLE), 0, "Setup shows it itself");
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_skills(&crate::actions::ShowSkills, window, cx);
+    });
+    settle(cx);
+    assert_eq!(count(&shown(cx), TITLE), 1, "hiding it answered nothing");
+}
+
 /// The toast's action is reachable from the page with Tab (WCAG 2.1.1).
 #[gpui::test]
 fn tab_reaches_the_toasts_action(cx: &mut TestAppContext) {

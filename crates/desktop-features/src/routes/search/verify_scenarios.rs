@@ -27,6 +27,12 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(palette_field()))
             .expect(Expectation::Present(result("API Design")))
             .expect(Expectation::Present(result("Code Review"))),
+        // Pages and settings are found by name or by what they are for.
+        Scenario::new(ScenarioRoute::Skills, "palette-pages", Seed::fixture())?
+            .act(Act::keys("cmd-k"))
+            .act(Act::keys("h a r n e s s"))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Present(result("Harnesses"))),
         // Partial search failure names the failed section with retry while keeping other results.
         Scenario::new(
             ScenarioRoute::Skills,

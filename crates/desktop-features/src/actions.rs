@@ -66,6 +66,8 @@ gpui::actions!(
         ShowAbout,
         CheckForUpdates,
         ShowWhatsNew,
+        ShowGuide,
+        ChooseHarnesses,
         ReportProblem,
         ChooseProjectFolder,
         ReviewProjectTrust,

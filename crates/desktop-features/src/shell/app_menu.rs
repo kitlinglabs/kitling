@@ -7,7 +7,7 @@ use crate::actions::{
     AddFromGit, CancelEditor, CheckForUpdates, CheckSourcesForUpdates, CloseWindow, FocusSearch,
     ImportResource, MinimizeWindow, NewAgent, NewCommand, NewContext, NewPrompt, NewResource,
     OpenGlobalSearch, Quit, RefreshStatus, ReportProblem, SaveResource, ShowAbout, ShowAgents,
-    ShowCommands, ShowContexts, ShowDiscover, ShowEvals, ShowInstructions, ShowPrompts,
+    ShowCommands, ShowContexts, ShowDiscover, ShowEvals, ShowGuide, ShowInstructions, ShowPrompts,
     ShowSettings, ShowSetup, ShowSkills, ShowUsage, ShowWhatsNew, ZoomWindow,
 };
 use crate::actions::{HideKitling, HideOtherApps, ShowAllApps};
@@ -23,6 +23,7 @@ pub fn install_menus(cx: &mut App) {
     // them, so they are disabled without one.
     cx.on_action(|action: &ShowAbout, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &CheckForUpdates, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowGuide, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowWhatsNew, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ReportProblem, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowSettings, cx| MenuBarHost::open_window_for(action, cx))
@@ -218,6 +219,7 @@ fn app_menus(checking_sources: bool, sheet_open: bool) -> Vec<Menu> {
             name: "Help".into(),
             disabled: false,
             items: vec![
+                MenuItem::action("Kitling Guide", ShowGuide).disabled(sheet_open),
                 MenuItem::action("What’s New in Kitling", ShowWhatsNew).disabled(sheet_open),
                 MenuItem::action("Report a Problem…", ReportProblem).disabled(sheet_open),
                 MenuItem::action("Check for Updates", CheckForUpdates).disabled(sheet_open),
@@ -333,6 +335,7 @@ mod tests {
             "the update check of sources, apart from Kitling's own Check for Updates"
         );
         assert!(has_item("Kitling", "Check for Updates", &CheckForUpdates));
+        assert!(has_item("Help", "Kitling Guide", &ShowGuide));
         assert!(has_item("Help", "What’s New in Kitling", &ShowWhatsNew));
         assert!(
             has_item("Help", "Report a Problem…", &ReportProblem),

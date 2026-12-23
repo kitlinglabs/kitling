@@ -618,6 +618,23 @@ impl InstructionsView {
                 ),
             );
         }
+        // With no harness on there is none to write instructions for.
+        if self.setup_stage.read(cx).stage() == desktop_app::setup_stage::SetupStage::LibraryOnly {
+            return page.child(
+                EmptyState::new(
+                    "instructions-empty",
+                    crate::presenters::NO_HARNESS_CHOSEN,
+                    "Global instructions belong to an AI harness and load in every session.",
+                )
+                .action(
+                    app_button("instructions-choose-harnesses", ButtonRole::Primary)
+                        .label(crate::presenters::CHOOSE_HARNESSES)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::actions::ChooseHarnesses), cx);
+                        }),
+                ),
+            );
+        }
         page.child(
             EmptyState::new(
                 "instructions-empty",

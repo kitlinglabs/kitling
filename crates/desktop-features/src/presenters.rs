@@ -12,6 +12,7 @@ use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError};
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const TRY_AGAIN: &str = "Try again";
 pub(crate) const FINISH_SETUP: &str = "Finish setup";
+pub(crate) const BROWSE_DISCOVER: &str = "Browse Discover";
 pub(crate) const CHOOSE_HARNESSES: &str = "Choose harnesses";
 /// A page empty because Setup is not confirmed, whose content comes from the AI harnesses.
 pub(crate) const CHOOSE_YOUR_HARNESSES: &str = "Choose your AI harnesses";
@@ -534,7 +535,7 @@ pub(crate) struct HarnessPageEmpty {
 }
 
 pub(crate) const NEW_SKILL: &str = "New skill";
-const NO_HARNESS_CHOSEN: &str = "No AI harness chosen";
+pub(crate) const NO_HARNESS_CHOSEN: &str = "No AI harness chosen";
 const USAGE_FROM_HARNESSES: &str = "Usage comes from the AI harnesses Kitling delivers to.";
 const EVALS_RUN_IN_A_HARNESS: &str = "Evals run your skills in an AI harness you’ve chosen.";
 

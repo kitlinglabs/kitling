@@ -5,7 +5,7 @@ use crate::features::harness_install::install_link_label;
 use crate::features::library_file::EXPORT_HINT;
 use crate::features::setup_undo::UNDO_SETUP;
 use crate::routes::settings::harness_presenters::SKILLS_ONLY;
-use crate::routes::setup::setup_review_view::{EVERY_LOCATION, SAME_NAME};
+use crate::routes::setup::setup_review_view::SAME_NAME;
 use crate::routes::setup::setup_sources::FIELD_LABEL;
 use crate::routes::setup::setup_view::{
     CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NONE_FOUND_HEADING, SET_UP, SKIP_FOR_NOW,
@@ -47,7 +47,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(
             Query::role(RoleName::Button).with_id("setup-continue"),
         ))
-        .act(Act::Click(Query::button(EVERY_LOCATION)))
+        .act(Act::Click(Query::id("setup-review-every-file")))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::List)).with_id("setup-review-summary"),
         ))
@@ -69,8 +69,11 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     .act(Act::Click(
         Query::role(RoleName::Radio).named("Use Codex’s version"),
     ))
-    .act(Act::Click(Query::button(EVERY_LOCATION)))
+    .act(Act::Click(Query::id("setup-review-every-file")))
     .expect(Expectation::Present(Query::heading(SAME_NAME)))
+    .expect(Expectation::Present(Query::name(
+        "Codex doesn’t take commands, so Fix Lint and Summarize Diff aren’t added there",
+    )))
     .expect(Expectation::Present(
         Query::role(RoleName::Radio).named("Keep both"),
     ))

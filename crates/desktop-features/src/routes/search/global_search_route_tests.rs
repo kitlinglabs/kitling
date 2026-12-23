@@ -638,3 +638,67 @@ fn search_leaves_out_global_instructions_as_the_library_list_does(cx: &mut gpui:
         crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER
     );
 }
+
+#[gpui::test]
+fn pages_and_settings_are_found_and_open(cx: &mut gpui::TestAppContext) {
+    use super::GlobalSearchTarget::{Page, Settings};
+    use crate::shell::navigation::SettingsPage;
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    use desktop_app::navigation::Route;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
+    library
+        .create_skill("Usage report", "# Skill")
+        .unwrap_or_else(|error| panic!("skill: {error}"));
+    let (shell, cx) = open_library(cx, &library);
+    let search = |query: &str, cx: &mut gpui::VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| shell.open_global_search(window, cx));
+        settle_library(cx);
+        let route = shell.read_with(cx, |shell, _| shell.global_search_route.clone());
+        type_query(&route, query, cx);
+        assert!(
+            route.read_with(cx, |route, _| targets(route).is_empty()),
+            "a page waits for the Library's answer"
+        );
+        cx.executor().advance_clock(crate::debounce::INPUT_DEBOUNCE);
+        settle_library(cx);
+        route
+    };
+    let route = search("usage", cx);
+    let names = route.read_with(cx, |route, _| {
+        route
+            .results()
+            .iter()
+            .map(|entry| (entry.name.to_string(), entry.detail.to_string()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(names[0], ("Usage".to_owned(), "Page".to_owned()));
+    assert_eq!(names[1].0, "Usage report");
+
+    let route = search("usa", cx);
+    let found = route.read_with(cx, |route, _| targets(route));
+    assert_eq!(found.last(), Some(&Page(Route::Usage)), "the skill leads");
+    assert_eq!(found.len(), 2);
+
+    let route = search("theme", cx);
+    let found = route.read_with(cx, |route, _| targets(route));
+    assert_eq!(found, [Settings(SettingsPage::Appearance)]);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_global_search_target(found[0].clone(), window, cx);
+    });
+    settle_library(cx);
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.route(cx), Route::Settings);
+        assert_eq!(
+            shell.settings_route.read(cx).page(),
+            SettingsPage::Appearance
+        );
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_global_search_target(Page(Route::Usage), window, cx);
+    });
+    settle_library(cx);
+    assert_eq!(
+        shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
+        Route::Usage
+    );
+}

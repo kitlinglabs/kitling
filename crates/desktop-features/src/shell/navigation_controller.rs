@@ -78,6 +78,10 @@ impl KitlingDesktop {
             Route::Skills | Route::Agents | Route::Commands | Route::Project => {}
         }
         let current = self.route(cx);
+        if (route == Route::Setup) != (current == Route::Setup) {
+            // The new-harness toast waits while Setup shows.
+            cx.defer_in(window, Self::follow_new_harnesses);
+        }
         let resource_files_scope_changed =
             route != current && route.is_library() != current.is_library();
         if route == Route::Settings && current != Route::Settings {
@@ -830,7 +834,7 @@ impl KitlingDesktop {
         }
     }
 
-    fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
             // A Project's page is reached from its sidebar item, which names the Project.
             Route::Skills | Route::Project => self.show_skills(&ShowSkills, window, cx),

@@ -12,6 +12,16 @@ pub struct SetupPreview {
     pub files: Vec<SetupFile>,
     /// One name with different content in different places.
     pub questions: Vec<SetupQuestion>,
+    /// What a chosen harness has no place for, by harness.
+    pub skipped: Vec<SetupSkipped>,
+}
+
+/// An item `harness` won't get, because it takes none of its kind.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SetupSkipped {
+    pub harness: HarnessId,
+    pub kind: ResourceKind,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
