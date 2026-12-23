@@ -5,13 +5,14 @@
 
 use super::{
     CONTEXT_LIST_CONTEXT, ContextView, Copied, DetailFailure, FileRow, NoteRow, SAVE_CONTEXT_LEAD,
-    SAVE_CONTEXT_REQUEST, load_command,
+    SAVE_CONTEXT_REQUEST, load_subject,
 };
 use crate::features::collection_route::{
     COLLECTION_HEADER_HEIGHT, ListColumn, ListColumnIds, ListMove, PaneLayout, PaneWidths,
     StackedPane, centered_pane, centered_state, collection_row, first_read_loading,
     move_list_focus, pane_toolbar, render_list_column, route_root, split_or_stacked,
 };
+use crate::features::harness_uses::{UseSubject, use_in_button};
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::presenters::token_label;
@@ -21,7 +22,7 @@ use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
 };
-use desktop_ui::primitives::copy::{COPIED, copy_button};
+use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
@@ -73,7 +74,7 @@ impl ContextView {
         let title: SharedString = item.title.clone().into();
         let has_content = item.document_count > 0 || item.file_count > 0;
         let tokens = self.listed_token_count(item);
-        let slug = item.slug.clone();
+        let subject = load_subject(&item.slug, &item.title);
         let row_label = if has_content {
             format!("{title}, ~{}", token_label(tokens))
         } else {
@@ -110,7 +111,7 @@ impl ContextView {
                             cx,
                         ))
                     })
-                    .context_menu(Self::row_context_menu(slug, cx)),
+                    .context_menu(Self::row_context_menu(subject, cx)),
                 ),
         )
     }
@@ -123,19 +124,15 @@ impl ContextView {
     }
 
     fn row_context_menu(
-        slug: String,
+        subject: UseSubject,
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let view = cx.weak_entity();
         move |menu, _, _| {
-            let slug = slug.clone();
+            let subject = subject.clone();
             menu.item(view_item(&view, "Copy load command", move |this, _, cx| {
-                if let Some(command) = this
-                    .load_client()
-                    .and_then(|client| load_command(client, &slug))
-                {
-                    this.copy_text(command, None, cx);
-                }
+                let command = this.harness_uses.read(cx).first_use(&subject, cx);
+                this.copy_text(command.unwrap_or_else(|| subject.words.clone()), None, cx);
             }))
         }
     }
@@ -259,10 +256,24 @@ impl ContextView {
         )
     }
 
+    fn render_use_in(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let detail = self.detail.as_ref()?;
+        let view = cx.weak_entity();
+        use_in_button(
+            &self.harness_uses,
+            &load_subject(&detail.slug, &detail.title),
+            std::rc::Rc::new(move |_, cx| {
+                let _ = view.update(cx, Self::copy_context);
+            }),
+            cx,
+        )
+    }
+
     fn render_detail_toolbar(&self, cx: &Context<Self>) -> Div {
         let actions = h_flex().flex_none().gap_1();
         let actions = if self.detail.is_some() {
             actions
+                .children(self.render_use_in(cx))
                 .child(
                     copy_button(
                         "copy-context",
@@ -273,46 +284,6 @@ impl ContextView {
                     .tooltip("Copy the context as it loads into a session")
                     .on_click(cx.listener(|this, _, _, cx| this.copy_context(cx))),
                 )
-                .child({
-                    // The command itself is the label, so the page says how to use the context
-                    // without a click; the click copies it. Accessible name includes the visible
-                    // label (WCAG 2.5.3).
-                    let copied = self.shows_copied(Copied::Command);
-                    let client = self.load_client();
-                    let command_text =
-                        client
-                            .zip(self.detail.as_ref())
-                            .and_then(|(client, detail)| {
-                                load_command(client, &detail.slug)
-                                    .map(|command| format!("In {}: {command}", client.label()))
-                            });
-                    let visible_label: SharedString = if copied {
-                        COPIED.into()
-                    } else {
-                        command_text
-                            .clone()
-                            .map_or_else(|| "Copy command".into(), SharedString::from)
-                    };
-                    let accessible_label: SharedString = if copied {
-                        COPIED.into()
-                    } else {
-                        command_text.as_ref().map_or_else(
-                            || "Copy command".into(),
-                            |text| format!("{text}, copy command").into(),
-                        )
-                    };
-                    app_button("copy-context-command", ButtonRole::Neutral)
-                        .small()
-                        .when(command_text.is_some() && !copied, |this| {
-                            this.font_family(cx.theme().mono_font_family.clone())
-                        })
-                        .label(visible_label)
-                        .accessibility_label(accessible_label)
-                        .when_some(client, |this, client| {
-                            this.tooltip(format!("Copy the {} command", client.label()))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_load_command(cx)))
-                })
                 .child(self.render_context_menu(cx))
         } else {
             actions
@@ -362,17 +333,17 @@ impl ContextView {
                         .child(description),
                 )
             })
-            .child(
-                div()
-                    .id("context-info-line")
-                    // Named by its line; with nothing to say it is no status at all.
-                    .when(!info.is_empty(), |this| {
-                        this.role(Role::Status).aria_label(info.clone())
-                    })
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(info),
-            )
+            .when(!info.is_empty(), |this| {
+                this.child(
+                    div()
+                        .id("context-info-line")
+                        .role(Role::Status)
+                        .aria_label(info.clone())
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(info),
+                )
+            })
     }
 
     pub(super) fn loaded_token_count(&self, notes: &[NoteRow], files: &[FileRow]) -> u64 {

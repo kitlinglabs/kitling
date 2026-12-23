@@ -405,58 +405,6 @@ fn the_list_focus_ring_follows_keyboard_use_only(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
-fn a_saved_prompt_says_how_to_use_it(cx: &mut gpui::TestAppContext) {
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    library
-        .create_prompt("Standup", "Write my standup")
-        .unwrap_or_else(|error| panic!("prompt: {error}"));
-    let (shell, cx) = open_library(cx, &library);
-    shell.update_in(cx, |shell, window, cx| {
-        shell.show_prompts(&crate::actions::ShowPrompts, window, cx);
-    });
-    settle_library(cx);
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let text = |id: &'static str| {
-            desktop_ui::rendered_node(window, id)
-                .label()
-                .map(str::to_owned)
-        };
-        // Nothing is connected in a test, so every harness that runs MCP prompts says how.
-        assert_eq!(
-            text("prompt-command-claude-code").as_deref(),
-            Some("In Claude Code: /mcp__kitling__standup")
-        );
-        assert_eq!(
-            text("prompt-command-opencode").as_deref(),
-            Some("In OpenCode: /kitling:standup")
-        );
-        assert_eq!(
-            text("prompt-command-gemini").as_deref(),
-            Some("In Gemini CLI: /standup")
-        );
-        assert_eq!(
-            text("prompt-plain-words").as_deref(),
-            Some("In other AI harnesses: Use my Kitling prompt ‘Standup’")
-        );
-    });
-    let link = cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, "prompt-agent-access-link").bounds()
-    });
-    cx.simulate_click(link.center(), gpui::Modifiers::default());
-    settle_library(cx);
-    shell.read_with(cx, |shell, cx| {
-        assert_eq!(shell.route(cx), desktop_app::navigation::Route::Settings);
-        assert_eq!(
-            shell.settings_route.read(cx).page(),
-            crate::shell::navigation::SettingsPage::Agents
-        );
-    });
-}
-
-#[gpui::test]
 fn the_copy_button_confirms_in_place(cx: &mut gpui::TestAppContext) {
     let (_library, _, _view, cx) = open_prompts(cx);
     let label = |cx: &mut gpui::VisualTestContext| {

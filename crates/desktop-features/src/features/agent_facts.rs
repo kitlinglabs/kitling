@@ -57,45 +57,30 @@ impl AgentFacts {
             .map_or(McpConnection::Unknown, |facts| facts.connection)
     }
 
-    pub(crate) fn any_connected(&self) -> bool {
-        self.clients.values().any(|facts| {
-            matches!(
-                facts.connection,
-                McpConnection::Connected | McpConnection::SomeProjects
-            )
-        })
+    #[cfg(test)]
+    pub(crate) fn with_connections(
+        cli: CliInstall,
+        connections: &[(domain::harness::HarnessId, McpConnection)],
+    ) -> Self {
+        Self {
+            cli,
+            clients: connections
+                .iter()
+                .filter_map(|(harness, connection)| {
+                    let facts = ClientFacts {
+                        connection: *connection,
+                        settings_path: None,
+                    };
+                    Some((McpClient::for_harness(*harness)?, facts))
+                })
+                .collect(),
+        }
     }
 
     pub(crate) fn settings_path(&self, client: McpClient) -> Option<&Path> {
         self.clients
             .get(&client)
             .and_then(|facts| facts.settings_path.as_deref())
-    }
-}
-
-/// The harnesses a Kitling prompt's command is shown for: the connected ones that can run MCP
-/// prompts, or, with none of those connected (or the facts not read yet), every one that can, so
-/// the page still says how.
-pub(crate) fn prompt_clients(facts: Option<&AgentFacts>) -> Vec<McpClient> {
-    let capable = || {
-        McpClient::all()
-            .into_iter()
-            .filter(|client| client.prompt_command("").is_some())
-    };
-    let connected: Vec<_> = capable()
-        .filter(|client| {
-            facts.is_some_and(|facts| {
-                matches!(
-                    facts.connection(*client),
-                    McpConnection::Connected | McpConnection::SomeProjects
-                )
-            })
-        })
-        .collect();
-    if connected.is_empty() {
-        capable().collect()
-    } else {
-        connected
     }
 }
 

@@ -260,34 +260,10 @@ fn rows_are_built_once_per_change_of_the_open_context(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn the_load_command_names_the_context_prompt_in_each_harness() {
-    use desktop_app::agent_setup::McpClient;
-    assert_eq!(
-        load_command(
-            McpClient::for_harness(domain::harness::HarnessId::ClaudeCode)
-                .unwrap_or_else(|| panic!("an MCP client")),
-            "prompts-work"
-        )
-        .as_deref(),
-        Some("/mcp__kitling__ctx-prompts-work")
-    );
-    assert_eq!(
-        load_command(
-            McpClient::for_harness(domain::harness::HarnessId::OpenCode)
-                .unwrap_or_else(|| panic!("an MCP client")),
-            "prompts-work"
-        )
-        .as_deref(),
-        Some("/kitling:ctx-prompts-work")
-    );
-    assert_eq!(
-        load_command(
-            McpClient::for_harness(domain::harness::HarnessId::Codex)
-                .unwrap_or_else(|| panic!("an MCP client")),
-            "prompts-work"
-        ),
-        None
-    );
+fn a_context_loads_by_its_own_prompt_name_or_by_its_title() {
+    let subject = super::load_subject("prompts-work", "Prompts work");
+    assert_eq!(subject.prompt, "ctx-prompts-work");
+    assert_eq!(subject.words, "Load my Kitling context ‘Prompts work’");
 }
 
 fn open_work_context<'a>(
@@ -431,10 +407,6 @@ fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) 
             Some(format!("~{}", crate::presenters::token_label(note_tokens)))
         );
         assert_eq!(node("copy-context".into()).label(), Some("Copy context"));
-        assert_eq!(
-            node("copy-context-command".into()).label(),
-            Some("In Claude Code: /mcp__kitling__ctx-work, copy command")
-        );
     });
 }
 
@@ -1198,28 +1170,6 @@ fn a_context_chosen_in_global_search_opens_on_contexts(cx: &mut TestAppContext) 
         view.read_with(cx, |view, _| view.selected_collection_id.clone()),
         Some(work.id.to_string())
     );
-}
-
-#[gpui::test]
-fn copying_the_command_confirms_on_the_command_button(cx: &mut TestAppContext) {
-    let library = crate::test_harness::TempLibrary::new()
-        .unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (work, view, cx) = open_work_context(cx, &library, &[("brief.md", "Brief")]);
-    view.update_in(cx, |view, window, cx| {
-        view.select_collection(work.id.as_str(), window, cx);
-    });
-    crate::test_harness::settle_library(cx);
-    view.update(cx, ContextView::copy_load_command);
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let label = |id: &'static str| {
-            desktop_ui::rendered_node(window, id)
-                .label()
-                .map(str::to_owned)
-        };
-        assert_eq!(label("copy-context").as_deref(), Some("Copy context"));
-        assert_eq!(label("copy-context-command").as_deref(), Some("Copied"));
-    });
 }
 
 #[gpui::test]

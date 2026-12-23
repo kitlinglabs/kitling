@@ -16,6 +16,7 @@ use crate::busy_backoff::BusyRetry;
 use crate::features::collection_route::{
     AuthoredNoun, PaneLayout, StackedPane, authoring_completion_message,
 };
+use crate::features::harness_uses::{HarnessUses, UseSubject};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
@@ -23,7 +24,6 @@ use crate::routes::library::library_session_controller::{
 use crate::routes::paged_query_collection::{PageUpdate, PagedQueryCollection};
 use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resource_editor::controller::confirm_discard_changes;
-use desktop_app::agent_setup::McpClient;
 use desktop_app::content_authoring::{AuthoringCompletion, ContextAuthoringSession};
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::paged_collection::PageAcceptance;
@@ -46,12 +46,12 @@ pub(crate) const NOTE_OPEN_FAILED: &str = "Couldn’t open this note.";
 pub(crate) const NOTE_REFRESH_FAILED: &str = "Couldn’t refresh this note.";
 pub(crate) const CONTEXT_COPY_FAILED: &str = "Couldn’t copy this context.";
 
-/// What a person types in `client` to load the Context `slug`, served as a Kitling MCP prompt.
-pub(crate) fn load_command(client: McpClient, slug: &str) -> Option<String> {
-    client.prompt_command(&format!(
-        "{}{slug}",
-        domain::prompt_context::CONTEXT_PROMPT_PREFIX
-    ))
+/// How the Context `slug` is loaded in each harness, served as a Kitling MCP prompt.
+pub(crate) fn load_subject(slug: &str, title: &str) -> UseSubject {
+    UseSubject {
+        prompt: format!("{}{slug}", domain::prompt_context::CONTEXT_PROMPT_PREFIX),
+        words: load_words(title),
+    }
 }
 
 pub(crate) fn load_words(title: &str) -> String {
@@ -87,7 +87,6 @@ pub(super) enum DetailFailure {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Copied {
     Context,
-    Command,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,8 +144,7 @@ pub struct ContextView {
     copied: CopiedFeedback<Copied>,
     import_task: Option<Task<()>>,
     /// The harnesses whose load command the page offers, the first on the toolbar.
-    prompt_clients: Vec<McpClient>,
-    harness_read: Option<Task<()>>,
+    pub(super) harness_uses: Entity<HarnessUses>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -369,6 +367,8 @@ impl ContextView {
             let model = library_route.read(cx).model();
             (model.workspace_selection.clone(), model.projects.clone())
         };
+        let harness_uses = cx.new(HarnessUses::new);
+        let uses_subscription = cx.observe(&harness_uses, |_, _, cx| cx.notify());
         Self {
             data_root,
             query,
@@ -406,9 +406,9 @@ impl ContextView {
             pending_copy: false,
             copied: CopiedFeedback::default(),
             import_task: None,
-            prompt_clients: crate::features::agent_facts::prompt_clients(None),
-            harness_read: None,
+            harness_uses,
             _subscriptions: vec![
+                uses_subscription,
                 library_subscription,
                 route_subscription,
                 query_subscription,
@@ -506,21 +506,12 @@ impl ContextView {
         cx.notify();
     }
 
-    pub(crate) fn refresh_harness_connection(&mut self, cx: &Context<Self>) {
-        let read = crate::features::agent_facts::read_facts(cx);
-        self.harness_read = Some(cx.spawn(async move |view, cx| {
-            let facts = read.await;
-            let _ = view.update(cx, |view, cx| {
-                view.prompt_clients = crate::features::agent_facts::prompt_clients(Some(&facts));
-                cx.notify();
-            });
-        }));
+    pub(crate) fn refresh_harness_connection(&self, cx: &mut Context<Self>) {
+        self.harness_uses.update(cx, |uses, cx| uses.refresh(cx));
     }
 
-    /// The harness the toolbar's load command is for: the first connected one that runs MCP
-    /// prompts, else the first that can.
-    pub(super) fn load_client(&self) -> Option<McpClient> {
-        self.prompt_clients.first().copied()
+    pub(crate) const fn harness_uses(&self) -> &Entity<HarnessUses> {
+        &self.harness_uses
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {

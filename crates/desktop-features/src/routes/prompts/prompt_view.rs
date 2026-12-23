@@ -16,6 +16,7 @@ use crate::busy_backoff::BusyRetry;
 use crate::features::collection_route::{
     AuthoredNoun, ListMove, PaneLayout, StackedPane, authoring_completion_message, move_list_focus,
 };
+use crate::features::harness_uses::{HarnessUses, UseSubject};
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
@@ -46,6 +47,14 @@ const PROMPT_NOUN: AuthoredNoun = AuthoredNoun {
 
 pub(crate) const PROMPT_COPY_FAILED: &str = "Couldn’t copy this prompt.";
 
+/// How the prompt `slug` is used in each harness, served as a Kitling MCP prompt.
+pub(crate) fn prompt_subject(slug: &str, name: &str) -> UseSubject {
+    UseSubject {
+        prompt: slug.to_owned(),
+        words: prompt_words(name),
+    }
+}
+
 pub(crate) fn prompt_words(name: &str) -> String {
     format!("Use my Kitling prompt ‘{name}’")
 }
@@ -53,7 +62,6 @@ pub(crate) fn prompt_words(name: &str) -> String {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PromptViewEvent {
     OpenChanged,
-    OpenAgentAccess,
 }
 
 #[derive(Debug, Default)]
@@ -172,10 +180,8 @@ pub struct PromptView {
     detail_busy: BusyRetry,
     copy_busy: BusyRetry,
     copied: CopiedFeedback,
-    harness_connected: Option<bool>,
     /// The harnesses the page shows this prompt's command for.
-    prompt_clients: Vec<desktop_app::agent_setup::McpClient>,
-    harness_read: Option<Task<()>>,
+    pub(super) harness_uses: Entity<HarnessUses>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -328,7 +334,9 @@ impl PromptView {
         let panel_sizes = cx.new(|_| gpui_component::resizable::ResizableState::default());
         // The shell caches this view, so a dragged divider must re-render it.
         let panel_subscription = cx.observe(&panel_sizes, |_, _, cx| cx.notify());
-        let mut view = Self {
+        let harness_uses = cx.new(HarnessUses::new);
+        let uses_subscription = cx.observe(&harness_uses, |_, _, cx| cx.notify());
+        Self {
             data_root,
             query,
             title,
@@ -352,9 +360,7 @@ impl PromptView {
             detail_busy: BusyRetry::default(),
             copy_busy: BusyRetry::default(),
             copied: CopiedFeedback::default(),
-            harness_connected: None,
-            prompt_clients: crate::features::agent_facts::prompt_clients(None),
-            harness_read: None,
+            harness_uses,
             _subscriptions: vec![
                 library_subscription,
                 query_subscription,
@@ -362,10 +368,9 @@ impl PromptView {
                 description_subscription,
                 body_subscription,
                 panel_subscription,
+                uses_subscription,
             ],
-        };
-        view.refresh_harness_connection(cx);
-        view
+        }
     }
 
     pub(crate) fn navigation_state(&self, cx: &App) -> (String, Option<String>) {
@@ -421,20 +426,12 @@ impl PromptView {
         cx.notify();
     }
 
-    pub(crate) fn refresh_harness_connection(&mut self, cx: &Context<Self>) {
-        let read = crate::features::agent_facts::read_facts(cx);
-        self.harness_read = Some(cx.spawn(async move |view, cx| {
-            let facts = read.await;
-            let _ = view.update(cx, |view, cx| {
-                view.harness_connected = Some(facts.any_connected());
-                view.prompt_clients = crate::features::agent_facts::prompt_clients(Some(&facts));
-                cx.notify();
-            });
-        }));
+    pub(crate) fn refresh_harness_connection(&self, cx: &mut Context<Self>) {
+        self.harness_uses.update(cx, |uses, cx| uses.refresh(cx));
     }
 
-    pub(super) fn open_agent_access(cx: &mut Context<Self>) {
-        cx.emit(PromptViewEvent::OpenAgentAccess);
+    pub(crate) const fn harness_uses(&self) -> &Entity<HarnessUses> {
+        &self.harness_uses
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {

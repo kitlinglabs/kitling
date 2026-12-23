@@ -125,8 +125,11 @@ fn bench(cx: &TestAppContext) -> Bench {
         .unwrap_or_else(|error| panic!("authoring the fixture Library failed: {error}"));
     let pristine = Pristine::capture(root.path(), &home, &library)
         .unwrap_or_else(|error| panic!("snapshotting the home failed: {error}"));
-    // Help reads and writes under the test's home, as the sandbox's does under its own.
+    // Help and harness connections stay under the test's home, as the sandbox's do under its own.
     let host = desktop_app::host::Host {
+        agent_setup: std::sync::Arc::new(
+            crate::infrastructure::agent_connections::AgentConnections::sandboxed(&home),
+        ),
         help: std::sync::Arc::new(crate::infrastructure::help_files::LogFolder::under(&home)),
         ..desktop_app::host::Host::inert()
     };

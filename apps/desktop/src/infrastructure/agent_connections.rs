@@ -35,22 +35,26 @@ impl Reach {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct AgentConnections {
     reach: Reach,
+    /// The sandbox's home, the only one it reads settings in; `None` reads this process's.
+    home: Option<PathBuf>,
 }
 
 impl AgentConnections {
     pub(crate) const fn machine() -> Self {
         Self {
             reach: Reach::Machine,
+            home: None,
         }
     }
 
     #[cfg(any(test, feature = "verify"))]
-    pub(crate) const fn sandboxed() -> Self {
+    pub(crate) fn sandboxed(home: &Path) -> Self {
         Self {
             reach: Reach::Sandbox,
+            home: Some(home.to_path_buf()),
         }
     }
 }
@@ -65,11 +69,18 @@ impl AgentSetup for AgentConnections {
     }
 
     fn settings_path(&self, client: McpClient) -> Option<PathBuf> {
-        settings_path(client)
+        self.home.as_ref().map_or_else(
+            || settings_path(client),
+            |home| {
+                harnesses::inventory::HarnessEnvironment::for_home(home)
+                    .mcp_settings_path(client.harness())
+            },
+        )
     }
 
     fn connection(&self, client: McpClient) -> McpConnection {
-        connection(client)
+        self.settings_path(client)
+            .map_or(McpConnection::Unknown, |path| connection_at(client, &path))
     }
 
     fn settings_file_to_open(&self, client: McpClient) -> std::io::Result<Option<PathBuf>> {

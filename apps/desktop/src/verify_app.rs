@@ -30,7 +30,7 @@ pub(crate) fn sandbox_host(home: &Path) -> desktop_app::host::Host {
     };
     desktop_app::host::Host {
         agent_setup: Arc::new(
-            crate::infrastructure::agent_connections::AgentConnections::sandboxed(),
+            crate::infrastructure::agent_connections::AgentConnections::sandboxed(home),
         ),
         preferences,
         help: Arc::new(crate::infrastructure::help_files::LogFolder::under(home)),
@@ -387,8 +387,8 @@ fn seed_claude_code(installed: bool, cx: &App) -> Result<(), HookError> {
     }
 }
 
-/// Codex beside Claude Code, and one skill name with other content in each, Codex's in
-/// `codex_skills`; `None` leaves Codex out.
+/// Codex beside Claude Code, both connected to Kitling, and one skill name with other content in
+/// each, Codex's in `codex_skills`; `None` leaves Codex and both connections out.
 fn seed_same_name(codex_skills: Option<&str>, cx: &App) -> Result<(), HookError> {
     let home = confined_home("Codex", cx)?;
     seed_harness_command(&home, "codex", codex_skills.is_some())?;
@@ -398,10 +398,23 @@ fn seed_same_name(codex_skills: Option<&str>, cx: &App) -> Result<(), HookError>
             _ => {}
         }
     }
+    let claude_settings = home.join(".claude.json");
+    match std::fs::remove_file(&claude_settings) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
     let Some(codex_skills) = codex_skills else {
         return Ok(());
     };
+    std::fs::write(
+        claude_settings,
+        r#"{"mcpServers":{"kitling":{"command":"kitling","args":["mcp"]}}}"#,
+    )?;
     std::fs::create_dir_all(home.join(".codex"))?;
+    std::fs::write(
+        home.join(".codex/config.toml"),
+        "[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\"]\n",
+    )?;
     for (folder, body) in [
         (".claude/skills", "Run the tests, then tag."),
         (codex_skills, "Tag, then run the tests."),

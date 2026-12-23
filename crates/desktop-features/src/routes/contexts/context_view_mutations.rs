@@ -1,7 +1,7 @@
 //! Context changes requested from the Contexts route: naming, describing, deleting, files,
 //! importing a folder, copying, and submitting.
 
-use super::{ContextView, Copied, load_command, load_words};
+use super::{ContextView, Copied, load_words};
 use crate::features::collection_route::StackedPane;
 use crate::presenters::user_operation_error;
 use desktop_app::workspace_selection::WorkspaceSelection;
@@ -503,17 +503,6 @@ impl ContextView {
         self.copy_busy.reset();
         if !handle.request_context_render(id) {
             self.copy_busy_or_fail(cx);
-        }
-    }
-
-    pub(super) fn copy_load_command(&mut self, cx: &mut Context<Self>) {
-        let command = self
-            .detail
-            .as_ref()
-            .zip(self.load_client())
-            .and_then(|(detail, client)| load_command(client, &detail.slug));
-        if let Some(command) = command {
-            self.copy_text(command, Some(Copied::Command), cx);
         }
     }
 

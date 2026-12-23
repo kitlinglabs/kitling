@@ -5,6 +5,7 @@ pub mod harness_icons;
 pub mod harness_install;
 pub(crate) mod harness_page_empty;
 pub mod harness_stack;
+pub(crate) mod harness_uses;
 pub mod library_file;
 pub mod library_unavailable;
 pub(crate) mod menu;

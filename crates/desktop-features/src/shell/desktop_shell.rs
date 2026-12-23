@@ -5,6 +5,7 @@
 //! behaviour.
 
 use crate::features::collection_route::PaneLayout;
+use crate::features::harness_uses::{HarnessUses, HarnessUsesEvent};
 use crate::features::library_unavailable::LibraryUnavailableView;
 use crate::routes::contexts::context_view::{ContextView, ContextViewEvent};
 use crate::routes::discover::discover_picks::{DiscoverLinkMissed, DiscoverLocation};
@@ -745,20 +746,36 @@ impl KitlingDesktop {
             view.set_pane_layout(layout, cx);
             view
         });
-        self.subscriptions.push(
-            cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+        self.subscriptions.push(cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event, _, cx| match event {
                 PromptViewEvent::OpenChanged => this.record_shown_editors(cx),
-                PromptViewEvent::OpenAgentAccess => {
-                    this.open_settings_page(
+            },
+        ));
+        let uses = view.read(cx).harness_uses().clone();
+        self.open_settings_from_uses(&uses, window, cx);
+        self.prompt_view = Some(view.clone());
+        view
+    }
+
+    /// Setting up a harness from a prompt's or context's Use in… opens Settings › Agent access.
+    fn open_settings_from_uses(
+        &mut self,
+        uses: &Entity<HarnessUses>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.subscriptions
+            .push(
+                cx.subscribe_in(uses, window, |this, _, event, window, cx| match event {
+                    HarnessUsesEvent::OpenAgentAccess => this.open_settings_page(
                         crate::shell::navigation::SettingsPage::Agents,
                         window,
                         cx,
-                    );
-                }
-            }),
-        );
-        self.prompt_view = Some(view.clone());
-        view
+                    ),
+                }),
+            );
     }
 
     fn pane_layout(&self, window: &Window, cx: &App) -> PaneLayout {
@@ -1122,6 +1139,8 @@ impl KitlingDesktop {
             .push(cx.subscribe(&view, |this, _, event, cx| match event {
                 ContextViewEvent::OpenChanged => this.record_shown_editors(cx),
             }));
+        let uses = view.read(cx).harness_uses().clone();
+        self.open_settings_from_uses(&uses, window, cx);
         self.context_view = Some(view.clone());
         view
     }

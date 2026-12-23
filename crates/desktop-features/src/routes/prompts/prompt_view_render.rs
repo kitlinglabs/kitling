@@ -2,32 +2,31 @@
 //! laid out like a native notes app, or one of the two with a back control when the content
 //! column is too narrow for both. Creating a prompt is the window toolbar's compose action.
 
-use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_words};
+use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_subject};
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
     ListColumn, ListColumnIds, PaneLayout, PaneWidths, StackedPane, centered_pane, centered_state,
     collection_row, first_read_loading, pane_toolbar, render_list_column, route_root,
     split_or_stacked, with_back_header,
 };
+use crate::features::harness_uses::use_in_button;
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
-    ButtonRole, binding_keystroke, button as app_button, icon_button, quiet_open_button,
+    ButtonRole, binding_keystroke, button as app_button, icon_button,
 };
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
-use desktop_ui::primitives::status::text_line;
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT};
 use domain::identifiers::PromptId;
 use gpui::{
-    AnyElement, Context, Div, Focusable as _, IntoElement, Render, Role, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Div, Focusable as _, IntoElement, Render, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
-use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
@@ -36,6 +35,7 @@ use gpui_component::{
     kbd::Kbd,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
 };
+use std::rc::Rc;
 
 const PROMPT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
 const PROMPT_PANES: PaneWidths = PaneWidths {
@@ -314,6 +314,7 @@ impl PromptView {
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 )
             })
+            .children(self.render_use_in(cx))
             .child(
                 copy_button("copy-prompt", "Copy prompt", self.shows_copied(), cx)
                     // Nothing to copy until the draft has instructions.
@@ -385,7 +386,6 @@ impl PromptView {
                             .px(gpui_component::Size::Medium.input_px())
                             .text_color(cx.theme().muted_foreground),
                     )
-                    .children(self.render_usage(cx))
                     .child(
                         div()
                             .h_px()
@@ -454,59 +454,16 @@ impl PromptView {
         )
     }
 
-    fn render_usage(&self, cx: &Context<Self>) -> Option<Div> {
+    fn render_use_in(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let prompt = self.authoring.baseline()?;
-        let mono = cx.theme().mono_font_family.clone();
-        let commands = self.prompt_clients.iter().filter_map(|client| {
-            let command = client.prompt_command(prompt.slug.as_str())?;
-            let prefix = format!("In {}: ", client.label());
-            let label: SharedString = format!("{prefix}{command}").into();
-            Some(
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "prompt-command-{}",
-                        client.harness().wire_value()
-                    )))
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(label)
-                    .child(prefix)
-                    .child(div().font_family(mono.clone()).child(command)),
-            )
-        });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .pt_2()
-                .px(gpui_component::Size::Medium.input_px())
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .children(commands)
-                .child(text_line(
-                    "prompt-plain-words",
-                    format!(
-                        "In other AI harnesses: {}",
-                        prompt_words(prompt.name.as_str())
-                    ),
-                ))
-                .when(self.harness_connected == Some(false), |this| {
-                    this.child(
-                        h_flex()
-                            .gap_1()
-                            .child("No AI harness is connected to Kitling yet.")
-                            .child(
-                                quiet_open_button(
-                                    "prompt-agent-access-link",
-                                    "Connect one in Agent access",
-                                    cx,
-                                )
-                                .xsmall()
-                                .on_click(cx.listener(|_, _, _, cx| Self::open_agent_access(cx))),
-                            ),
-                    )
-                }),
+        let view = cx.weak_entity();
+        use_in_button(
+            &self.harness_uses,
+            &prompt_subject(prompt.slug.as_str(), prompt.name.as_str()),
+            Rc::new(move |_, cx| {
+                let _ = view.update(cx, Self::copy_open_prompt);
+            }),
+            cx,
         )
     }
 
