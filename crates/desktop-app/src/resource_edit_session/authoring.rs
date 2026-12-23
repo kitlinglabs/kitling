@@ -77,6 +77,17 @@ impl AuthoringSaveRequest {
     }
 }
 
+/// The model picks a Skill it may invoke by its description, so that one needs one.
+fn lacks_description(
+    kind: ResourceKind,
+    snapshot: &ResourceEditSnapshot,
+    policy: InvocationPolicy,
+) -> bool {
+    kind == ResourceKind::Skill
+        && policy.allow_model_invocation
+        && snapshot.description().trim().is_empty()
+}
+
 impl ResourceAuthoringIntent {
     fn save_request(
         &self,
@@ -97,10 +108,7 @@ impl ResourceAuthoringIntent {
                 invocation_policy, ..
             } => *invocation_policy,
         };
-        if context.kind == ResourceKind::Skill
-            && invocation_policy.allow_model_invocation
-            && snapshot.description().trim().is_empty()
-        {
+        if lacks_description(context.kind, snapshot, invocation_policy) {
             return Err(AuthoringSaveRequestError::MissingDescription);
         }
         let mutation = match self {
@@ -462,6 +470,21 @@ impl ResourceAuthoringSession {
                 identity.resource_id == request.resource_id.as_str()
                     && identity.expected_head_revision_id == request.expected_head_revision_id
             })
+    }
+
+    /// Whether a save would be refused for its description, whatever else is wrong with it.
+    #[must_use]
+    pub fn lacks_description(&self, create_invocation_policy: InvocationPolicy) -> bool {
+        let (Some(active), Some((kind, snapshot))) = (&self.active, self.current()) else {
+            return false;
+        };
+        let policy = match &active.intent {
+            ResourceAuthoringIntent::Create => create_invocation_policy,
+            ResourceAuthoringIntent::Update {
+                invocation_policy, ..
+            } => *invocation_policy,
+        };
+        lacks_description(kind, snapshot, policy)
     }
 
     pub fn begin_save(

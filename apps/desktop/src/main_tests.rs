@@ -68,6 +68,38 @@ fn startup_flags_accept_split_and_equals_paths_and_reject_missing_ones() {
 }
 
 #[test]
+fn an_unknown_argument_prints_the_usage_instead_of_opening_the_library() {
+    let answer = |values: &[&str]| {
+        let args = std::iter::once("kitling").chain(values.iter().copied());
+        refusal(&StartupArgs::parse(args.map(OsString::from)))
+    };
+    assert_eq!(answer(&["--help"]), Some((0, USAGE.to_owned())));
+    assert_eq!(answer(&["-h"]), Some((0, USAGE.to_owned())));
+    for unknown in ["--datadir", "--data-dirs=/tmp", "help"] {
+        let (code, message) = answer(&["--data-dir", "/tmp/library", unknown])
+            .unwrap_or_else(|| panic!("{unknown} is refused"));
+        assert_eq!(code, 2, "{unknown}");
+        assert!(
+            message.starts_with(&format!("kitling-desktop: unexpected argument {unknown}\n")),
+            "{message}"
+        );
+    }
+    for accepted in [
+        &[][..],
+        &["--data-dir", "/tmp/library", "--performance-output=/tmp/p"],
+        &[infrastructure::setup_preference::LAUNCHED_AT_LOGIN_ARG],
+        &["-psn_0_1234"],
+        &[
+            "-ApplePersistenceIgnoreState",
+            "YES",
+            "--data-dir=/tmp/library",
+        ],
+    ] {
+        assert_eq!(answer(accepted), None, "{accepted:?}");
+    }
+}
+
+#[test]
 fn startup_uses_saved_library_only_when_the_argument_is_absent() {
     let saved = PathBuf::from("/tmp/saved-library");
     assert_eq!(

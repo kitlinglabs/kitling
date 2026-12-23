@@ -353,3 +353,34 @@ fn an_automatic_skill_without_a_description_is_refused_on_the_description(cx: &m
         });
     });
 }
+
+#[gpui::test]
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
+fn a_skill_without_a_name_or_description_is_told_both_at_once(cx: &mut TestAppContext) {
+    let (route, mut cx) = crate::test_harness::editor_window(cx);
+    cx.update(|window, cx| {
+        route.update(cx, |route, cx| {
+            let empty = EditorDraft::empty(ResourceKind::Skill);
+            assert!(route.start_editor(ResourceAuthoringIntent::Create, &empty, window, cx));
+            let automatic = InvocationPolicy {
+                allow_model_invocation: true,
+                ..InvocationPolicy::default()
+            };
+            assert_eq!(
+                route.begin_save(&empty, automatic, None).err(),
+                Some(AuthoringSaveRequestError::InvalidName),
+                "the name is the first to fix"
+            );
+            assert_eq!(
+                (
+                    route.name_error.as_deref(),
+                    route.description_error.as_deref()
+                ),
+                (Some(NAME_TOO_SHORT), Some(DESCRIPTION_REQUIRED))
+            );
+        });
+    });
+}

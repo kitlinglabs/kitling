@@ -1136,7 +1136,8 @@ pub(crate) struct LoadRow {
     pub(crate) resource_kind: ResourceKind,
     pub(crate) kind: &'static str,
     /// Why it's in its group: "0 of 190 Claude Code sessions · never used", "Once in 58
-    /// sessions", "Not offered in a session yet".
+    /// sessions", "Not offered in a session yet". Empty when no harness reports it, which its
+    /// group's `reasons` say once.
     pub(crate) detail: String,
     /// "477" for one not picked up (what turning it off saves), "753" otherwise, "1,944 / use"
     /// while no listing size is known.
@@ -1310,7 +1311,14 @@ fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> Lo
         resource_kind: row.kind,
         kind,
         label: format!("{}, {kind}, {detail}, {spoken}", row.name),
-        detail,
+        // The group's reasons say it once for them all; the row's label still does.
+        detail: if group == GroupKind::CantTell
+            && row.verdict == UsageVerdict::HeldBack(HeldBack::Unknown)
+        {
+            String::new()
+        } else {
+            detail
+        },
         cost,
         low_evidence: group == GroupKind::NotPickedUp
             && unused_sessions(row) < LOW_EVIDENCE_SESSIONS,

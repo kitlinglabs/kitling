@@ -68,7 +68,9 @@ pub fn search_field(
 
 pub const COLLECTION_HEADER_HEIGHT: f32 = WINDOW_TOOLBAR_HEIGHT;
 
+/// A list column's top row: the page's name, then its search.
 pub fn search_header(
+    title: &'static str,
     id: impl Into<ElementId>,
     search: &Entity<InputState>,
     label: impl Into<SharedString>,
@@ -77,12 +79,28 @@ pub fn search_header(
     div()
         .flex()
         .items_center()
+        .gap_3()
         .flex_none()
         .h(px(COLLECTION_HEADER_HEIGHT))
         .px(px(PAGE_GUTTER))
         .border_b_1()
         .border_color(cx.theme().border)
-        .child(search_field(id, search, label, cx).w_full())
+        .child(
+            // The page's hidden heading names it for assistive technology.
+            div()
+                .id("collection-page-name")
+                .test_support()
+                .flex_none()
+                .text_base()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(search_field(id, search, label, cx).w_full()),
+        )
 }
 
 /// A band that drags the window as the titlebar would, in a route state with no toolbar.
@@ -486,6 +504,8 @@ pub(crate) fn list_focus_ring(focus: &FocusHandle, window: &Window) -> bool {
 }
 
 pub(crate) struct ListColumnIds {
+    /// The page's name, before its search.
+    pub(crate) title: &'static str,
     pub(crate) search: &'static str,
     pub(crate) search_label: &'static str,
     pub(crate) refresh_failed: &'static str,
@@ -528,7 +548,13 @@ pub(crate) fn render_list_column<V: 'static, P: QueriedPage>(
     let focus_index = spec.focus_index;
     let render_row = spec.render_row;
     let list_scroll = spec.scroll.clone();
-    let header = search_header(spec.ids.search, spec.query, spec.ids.search_label, cx);
+    let header = search_header(
+        spec.ids.title,
+        spec.ids.search,
+        spec.query,
+        spec.ids.search_label,
+        cx,
+    );
     let rows = uniform_list(
         spec.ids.rows,
         spec.count,

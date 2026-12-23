@@ -83,6 +83,19 @@ fn one_off() -> Result<Scenario, InvalidScenarioId> {
     )
 }
 
+/// Create skill with nothing typed: the screenshot shows what the name and the description each
+/// need, and the name has focus. (A field's error is part of its form, which queries don't see.)
+fn new_sheet_errors() -> Result<Scenario, InvalidScenarioId> {
+    Ok(
+        Scenario::new(ScenarioRoute::Skills, "new-errors", Seed::fixture())?
+            .act(Act::Click(Query::button("New")))
+            .act(Act::Click(Query::button("Create skill")))
+            .expect(Expectation::Focused(
+                Query::role(RoleName::Textbox).named("Name"),
+            )),
+    )
+}
+
 /// New opens the flat sheet with the four kinds as radios and Prompt and Context as buttons
 /// beside them (they hand over to their pages), tags and automatic loading behind one
 /// disclosure, and focuses Name.
@@ -352,6 +365,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         project()?,
         project_of_one_kind()?,
         new_sheet()?,
+        new_sheet_errors()?,
         // First page load failure shows the error and retry, never the empty state.
         Scenario::new(ScenarioRoute::Skills, "load-failed", Seed::fixture())?
             .fault(page(FaultAnswer::Fail))

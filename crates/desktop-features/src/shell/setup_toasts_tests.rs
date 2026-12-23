@@ -247,3 +247,69 @@ fn tab_reaches_the_toasts_action(cx: &mut TestAppContext) {
     }
     assert!(reached, "Tab never reached Deliver");
 }
+
+/// The label of the node at the centre of the one `label` names, found as the platform finds the
+/// element under the pointer: the last child in tree order whose bounds hold the point.
+fn found_at_the_centre_of(label: &str, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, cx| {
+        window.force_a11y_active_for_tests(true);
+        window.draw(cx).clear(cx);
+        let tree = window
+            .last_a11y_tree()
+            .unwrap_or_else(|| panic!("no accessibility tree"));
+        let node = |id| {
+            tree.nodes
+                .iter()
+                .find(|(node, _)| *node == id)
+                .map(|(_, node)| node)
+        };
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| panic!("no node named {label}"));
+        let (x, y) = (
+            f64::midpoint(bounds.x0, bounds.x1),
+            f64::midpoint(bounds.y0, bounds.y1),
+        );
+        let mut found = None;
+        // Each node before its children, the last child first: the first hit with none deeper.
+        let root = tree.tree.as_ref().map(|tree| tree.root)?;
+        let mut stack = vec![(root, false)];
+        while let Some((id, visited)) = stack.pop() {
+            let Some(at) = node(id) else { continue };
+            if visited {
+                if at
+                    .bounds()
+                    .is_some_and(|it| it.x0 <= x && x < it.x1 && it.y0 <= y && y < it.y1)
+                {
+                    found = Some(format!("{:?} {:?}", at.role(), at.label()));
+                    break;
+                }
+                continue;
+            }
+            stack.push((id, true));
+            stack.extend(at.children().iter().map(|child| (*child, false)));
+        }
+        found
+    })
+}
+
+/// A toast's button and a dialog's field are what assistive technology finds where they are
+/// drawn, not the page behind.
+#[gpui::test]
+fn overlays_are_found_above_the_page(cx: &mut TestAppContext) {
+    let (shell, _, cx) = claude_code_found(cx);
+    choose(true, &[], cx);
+    assert_eq!(
+        found_at_the_centre_of(DELIVER, cx).as_deref(),
+        Some("Button Some(\"Deliver\")")
+    );
+    shell.update_in(cx, |shell, window, cx| shell.open_global_search(window, cx));
+    settle(cx);
+    assert_eq!(
+        found_at_the_centre_of("Search Library", cx).as_deref(),
+        Some("TextInput Some(\"Search Library\")")
+    );
+}

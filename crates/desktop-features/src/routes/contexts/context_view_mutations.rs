@@ -105,6 +105,13 @@ impl Render for ContextTextDialog {
         let invalid = self.attempted && self.is_missing_required(cx);
         v_flex()
             .id("context-text-dialog")
+            .key_context(super::CONTEXT_NAME_DIALOG)
+            .on_action(|_: &crate::actions::SaveResource, window, cx| {
+                window.dispatch_action(
+                    Box::new(gpui_component::dialog::Confirm { secondary: false }),
+                    cx,
+                );
+            })
             .role(Role::Group)
             .aria_label(self.title)
             .on_action(|_: &gpui_component::input::Escape, window, cx| {

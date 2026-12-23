@@ -612,7 +612,7 @@ pub(crate) fn sort_number(entry: &DirectoryEntry, sort: PopularSort) -> CardNumb
     }
 }
 
-/// The installs of a repository's best skill, never a sum: "1.5M top skill" after the icon.
+/// The installs of a repository's best skill, never a sum: "Top skill: 1.5M installs".
 pub(crate) fn top_skill_installs(installs: u64) -> CardNumber {
     CardNumber::new(Stat::TopSkill, compact_count(installs))
 }

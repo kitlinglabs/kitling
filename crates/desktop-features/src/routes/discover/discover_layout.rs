@@ -206,9 +206,10 @@ impl DiscoverView {
 
     pub(super) fn stat(number: &CardNumber, cx: &App) -> AnyElement {
         let icon = match number.stat {
-            Stat::Installs | Stat::TopSkill => Some(Icon::empty().path(DOWNLOAD_ICON_PATH)),
+            Stat::Installs => Some(Icon::empty().path(DOWNLOAD_ICON_PATH)),
             Stat::Stars => Some(Icon::new(IconName::Star)),
-            Stat::Plain => None,
+            // Says "installs" itself.
+            Stat::TopSkill | Stat::Plain => None,
         };
         h_flex()
             .min_w_0()
@@ -218,7 +219,7 @@ impl DiscoverView {
             .text_color(cx.theme().muted_foreground)
             .children(icon.map(|icon| div().flex_none().child(icon.size_3p5())))
             .child(div().min_w_0().truncate().child(match number.stat {
-                Stat::TopSkill => format!("{} top skill", number.text),
+                Stat::TopSkill => format!("Top skill: {} installs", number.text),
                 _ => number.text.clone(),
             }))
             .into_any_element()

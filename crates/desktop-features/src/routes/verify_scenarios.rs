@@ -31,7 +31,7 @@ fn context(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
             target: Query::role(RoleName::Textbox).named("Name (required)"),
             text: "Release prep".to_owned(),
         })
-        .act(Act::Click(Query::button("Save")))
+        .act(Act::keys("cmd-s"))
         .act(Act::WaitMs(1_000)))
 }
 

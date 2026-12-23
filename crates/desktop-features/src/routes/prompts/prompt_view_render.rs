@@ -224,6 +224,7 @@ impl PromptView {
         render_list_column(
             ListColumn {
                 ids: ListColumnIds {
+                    title: "Prompts",
                     search: "prompt-search-control",
                     search_label: "Search prompts",
                     refresh_failed: "prompts-refresh-failed",

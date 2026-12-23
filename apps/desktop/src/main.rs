@@ -91,11 +91,46 @@ struct StartupArgs {
     data_dir: std::result::Result<Option<PathBuf>, StartupArgumentError>,
     performance_output: std::result::Result<Option<PathBuf>, StartupArgumentError>,
     launch: Launch,
+    /// The first argument that means nothing here.
+    unknown: Option<OsString>,
+}
+
+const USAGE: &str = "\
+Usage: kitling-desktop [--data-dir <path>] [--performance-output <file>]
+
+  --data-dir <path>             Open the Library in this folder
+  --performance-output <file>   Write performance records to this file
+  -h, --help                    Show this help";
+
+/// What to print, to stdout or stderr, and exit with instead of opening the app: opening it on a
+/// mistyped option would open the person's own Library.
+fn refusal(args: &StartupArgs) -> Option<(i32, String)> {
+    let unknown = args.unknown.as_ref()?;
+    if unknown == "--help" || unknown == "-h" {
+        return Some((0, USAGE.to_owned()));
+    }
+    Some((
+        2,
+        format!(
+            "kitling-desktop: unexpected argument {}\n\n{USAGE}",
+            unknown.to_string_lossy()
+        ),
+    ))
+}
+
+/// macOS and Xcode pass their own single-dash options: `-psn_0_1234`, or a preference and its
+/// value, such as `-ApplePersistenceIgnoreState YES`.
+fn is_from_the_system(argument: &OsString) -> bool {
+    let argument = argument.to_string_lossy();
+    ["-psn_", "-Apple", "-NS"]
+        .iter()
+        .any(|prefix| argument.starts_with(prefix))
 }
 
 impl StartupArgs {
     fn parse(args: impl IntoIterator<Item = OsString>) -> Self {
-        let mut args = args.into_iter().skip(1);
+        let mut args = args.into_iter().skip(1).peekable();
+        let mut unknown = None;
         let mut data_dir = None;
         let mut performance_output = None;
         let mut launch = Launch::ByPerson;
@@ -114,12 +149,19 @@ impl StartupArgs {
                 && let Some(parsed) = parse_flag_value(&argument, &mut args, "--performance-output")
             {
                 performance_output = Some(parsed);
+                continue;
             }
+            if is_from_the_system(&argument) {
+                args.next_if(|value| !value.to_string_lossy().starts_with('-'));
+                continue;
+            }
+            unknown.get_or_insert(argument);
         }
         Self {
             data_dir: data_dir.transpose(),
             performance_output: performance_output.transpose(),
             launch,
+            unknown,
         }
     }
 }
@@ -182,6 +224,15 @@ fn run_verify_and_exit_if_requested() {
 fn main() {
     run_verify_and_exit_if_requested();
     let startup_args = StartupArgs::parse(std::env::args_os());
+    // Before any startup side effect.
+    if let Some((code, message)) = refusal(&startup_args) {
+        if code == 0 {
+            println!("{message}");
+        } else {
+            eprintln!("{message}");
+        }
+        std::process::exit(code);
+    }
     // Shared by the first log record and the session marker, so the next launch can find the
     // lines of a session that didn't quit cleanly.
     let session_id = uuid::Uuid::new_v4().to_string();

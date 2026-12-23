@@ -123,6 +123,11 @@ impl<E: Element> Element for A11yDisabled<E> {
         self.inner.write_a11y_info(node);
         if self.disabled {
             node.set_disabled();
+        } else if node.role() == gpui::Role::Button {
+            // A button that opens a popover or menu acts on mouse down, with no
+            // click handler for GPUI to announce. GPUI answers the press with a
+            // mouse press at the button's centre either way.
+            node.add_action(accesskit::Action::Click);
         }
     }
 
@@ -269,6 +274,14 @@ mod tests {
         for (name, disabled, node) in nodes.iter() {
             assert_ne!(node.role(), gpui::Role::Unknown, "{name} wrote no node");
             assert_eq!(node.is_disabled(), *disabled, "{name}, disabled {disabled}");
+            if *name == "button" {
+                // Rendered with no click handler, as a menu's trigger is.
+                assert_eq!(
+                    node.supports_action(accesskit::Action::Click),
+                    !disabled,
+                    "button, disabled {disabled}"
+                );
+            }
             if *name == "slider" {
                 // Nor does assistive technology move a disabled slider.
                 assert_eq!(

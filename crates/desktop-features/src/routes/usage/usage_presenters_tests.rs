@@ -1117,8 +1117,8 @@ fn cant_tell_yet_says_why_once_per_reason() {
             .collect::<Vec<_>>(),
         [
             ("new-one", "Not offered in a session yet"),
-            ("gemini-one", "Usage not reported"),
-            ("gemini-two", "Usage not reported")
+            ("gemini-one", ""),
+            ("gemini-two", "")
         ]
     );
     let earning = group(&section, GroupKind::Earning);

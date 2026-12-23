@@ -161,6 +161,7 @@ impl ContextView {
         render_list_column(
             ListColumn {
                 ids: ListColumnIds {
+                    title: "Contexts",
                     search: "context-search-control",
                     search_label: "Search contexts",
                     refresh_failed: "contexts-refresh-failed",

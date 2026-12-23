@@ -1026,3 +1026,22 @@ fn a_row_copy_busy_past_every_retry_fails_in_plain_words(cx: &mut gpui::TestAppC
         assert_eq!(view.error.clone(), Some(PROMPT_COPY_FAILED.into()));
     });
 }
+
+/// The More actions button opens its menu on mouse down, with no click handler.
+#[gpui::test]
+fn assistive_technology_can_press_a_menu_button(cx: &mut gpui::TestAppContext) {
+    let (_library, _, _view, cx) = open_prompts(cx);
+    cx.update(|window, cx| {
+        window.force_a11y_active_for_tests(true);
+        window.draw(cx).clear(cx);
+        let tree = window
+            .last_a11y_tree()
+            .unwrap_or_else(|| panic!("no accessibility tree"));
+        let (_, more) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("More actions"))
+            .unwrap_or_else(|| panic!("no More actions button"));
+        assert!(more.supports_action(gpui::AccessibleAction::Click));
+    });
+}

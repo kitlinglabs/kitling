@@ -33,6 +33,8 @@ descriptions in `test_support` snapshots.
 
 `gpui-base`:
 
+- `src/a11y_disabled.rs`: an enabled button announces that it can be pressed even with no click
+  handler, as a menu's or popover's trigger is (they open on mouse down).
 - `src/radio_group.rs`: the group is observed by `test_support`, so tests and verify find it by
   id.
 - `src/test_support.rs`: snapshots leave out elements hidden from assistive technology

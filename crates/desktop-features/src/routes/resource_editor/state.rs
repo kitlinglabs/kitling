@@ -261,6 +261,11 @@ impl ResourceEditorState {
         // latter is already reported as the draft error.
         self.edit(draft)
             .map_err(|_| AuthoringSaveRequestError::Inactive)?;
+        // Every field that stops the save says so at once, not one per try.
+        let description_error = self
+            .authoring
+            .lacks_description(create_invocation_policy)
+            .then(|| DESCRIPTION_REQUIRED.into());
         let result = self
             .authoring
             .begin_save(create_invocation_policy, project_id);
@@ -272,15 +277,17 @@ impl ResourceEditorState {
             }
             Err(AuthoringSaveRequestError::InvalidName) => {
                 self.name_error = Some(NAME_TOO_SHORT.into());
+                self.description_error = description_error;
                 Err(AuthoringSaveRequestError::InvalidName)
             }
             Err(AuthoringSaveRequestError::NameWithoutAsciiLetterOrDigit) => {
                 self.name_error = Some(NAME_WITHOUT_ASCII_LETTER_OR_DIGIT.into());
+                self.description_error = description_error;
                 Err(AuthoringSaveRequestError::NameWithoutAsciiLetterOrDigit)
             }
             Err(AuthoringSaveRequestError::MissingDescription) => {
                 self.name_error = None;
-                self.description_error = Some(DESCRIPTION_REQUIRED.into());
+                self.description_error = description_error;
                 Err(AuthoringSaveRequestError::MissingDescription)
             }
             Err(error) => Err(error),

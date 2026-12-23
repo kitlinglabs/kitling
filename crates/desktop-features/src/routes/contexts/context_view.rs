@@ -33,6 +33,8 @@ use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::primitives::copy::CopiedFeedback;
 use desktop_ui::primitives::window_drag::WindowDrag;
 
+/// The key context of the name and description sheet, where ⌘S saves as Return does.
+pub(crate) const CONTEXT_NAME_DIALOG: &str = "ContextTextDialog";
 pub(crate) const CONTEXT_LIST_CONTEXT: &str = "ContextList";
 
 const CONTEXT_PAGE_SIZE: usize = 128;

@@ -132,6 +132,11 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-s", SaveResource, Some("Kitling")),
         KeyBinding::new("cmd-s", SaveResource, Some("ResourceEditor")),
         KeyBinding::new("cmd-s", SaveResource, Some("CreateResourceEditor")),
+        KeyBinding::new(
+            "cmd-s",
+            SaveResource,
+            Some(crate::routes::contexts::context_view::CONTEXT_NAME_DIALOG),
+        ),
         KeyBinding::new("escape", CancelEditor, Some("CreateResourceEditor")),
         KeyBinding::new("escape", CancelEditor, Some("CreateResourceEditor > Input")),
         KeyBinding::new("cmd-.", CancelEditor, Some("CreateResourceEditor")),
