@@ -1132,7 +1132,9 @@ fn cli_mutations_run_through_the_write_fifo_and_refresh_window_read_models(
     while mailbox.try_recv().is_some() {}
     let host = handle.command_line_host_for_test();
 
-    // The CLI host blocks its caller until this thread runs the lanes.
+    // The CLI host blocks its caller until this thread runs the lanes. Its thread wakes them, which
+    // the test scheduler reports as an error unless parking is allowed first.
+    cx.executor().allow_parking();
     let (answered, response) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let _ = answered.send_blocking(host.handle(RequestEnvelope {
@@ -1148,7 +1150,6 @@ fn cli_mutations_run_through_the_write_fifo_and_refresh_window_read_models(
             })
         }));
     });
-    cx.executor().allow_parking();
     let response = cx
         .foreground_executor()
         .block_test(response.recv())
@@ -1428,7 +1429,9 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
         .watch_agent_changes(&library)
         .unwrap_or_else(|| panic!("registered libraries report agent changes"));
 
-    // The host blocks its caller until this thread runs the lanes.
+    // The host blocks its caller until this thread runs the lanes. Its thread wakes them, which
+    // the test scheduler reports as an error unless parking is allowed first.
+    cx.executor().allow_parking();
     let (answered, response) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let _ = answered.send_blocking(host.handle_as(
@@ -1448,7 +1451,6 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
             &engine::operation::Actor::app(),
         ));
     });
-    cx.executor().allow_parking();
     let proposed = cx
         .foreground_executor()
         .block_test(response.recv())
