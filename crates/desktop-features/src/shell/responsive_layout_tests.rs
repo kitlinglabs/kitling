@@ -108,6 +108,52 @@ fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn the_selection_bar_never_overlaps_itself_at_720_px(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
+    for name in ["Alpha", "Beta", "Gamma"] {
+        library
+            .create_skill(name, "# Body\n")
+            .unwrap_or_else(|error| panic!("skill: {error}"));
+    }
+    let (view, cx) = open_library(cx, &library);
+    resize(cx, COMPACT);
+    for index in [0, 1] {
+        let check = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            crate::test_harness::nth_keyed("resource-row-check", index, window)
+        });
+        click(check, cx);
+        settle_library(cx);
+    }
+    for sidebar in ["hidden", "shown"] {
+        redraw(cx);
+        let ids = [
+            "resource-selection-summary",
+            "resource-select-all",
+            "resource-selection-tag",
+            "resource-selection-turn-off",
+            "resource-selection-delete",
+            "resource-selection-done",
+        ];
+        let bounds = cx.update(|window, _| ids.map(|id| rendered_node(window, id).bounds()));
+        for (pair, names) in bounds.windows(2).zip(ids.windows(2)) {
+            assert!(
+                pair[0].right() <= pair[1].left() || pair[0].bottom() <= pair[1].top(),
+                "sidebar {sidebar}: {names:?} overlap: {pair:?}"
+            );
+        }
+        assert!(
+            bounds.iter().all(|each| each.right() <= COMPACT.width),
+            "sidebar {sidebar}: the bar runs past the window: {bounds:?}"
+        );
+        if sidebar == "hidden" {
+            toggle_sidebar(cx);
+            assert!(!sidebar_collapsed(&view, cx));
+        }
+    }
+}
+
 /// Three Skills, one tagged, so Filter has a Tag section to offer: with no harness active and
 /// nothing tagged its menu would be empty, and an empty Filter is disabled and out of the Tab
 /// order.
@@ -361,6 +407,22 @@ fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestApp
         "{:?}",
         frame_rule_failures(cx)
     );
+
+    toggle_sidebar(cx);
+    assert!(!sidebar_collapsed(&view, cx));
+    assert!(
+        !painted("context-list", cx),
+        "still one pane beside the sidebar"
+    );
+    let actions = cx.update(|window, _| {
+        ["copy-context", "context-more-actions"]
+            .map(|id| rendered_node(window, id).bounds().right())
+    });
+    assert!(
+        actions.iter().all(|right| *right <= COMPACT.width),
+        "the actions run past the window: {actions:?}"
+    );
+    toggle_sidebar(cx);
 
     click("back-to-contexts", cx);
     settle_library(cx);

@@ -271,7 +271,7 @@ impl ContextView {
     }
 
     fn render_detail_toolbar(&self, cx: &Context<Self>) -> Div {
-        let actions = h_flex().flex_none().gap_1();
+        let actions = h_flex().min_w_0().gap_1();
         let actions = if self.detail.is_some() {
             actions
                 .children(self.render_use_in(cx))

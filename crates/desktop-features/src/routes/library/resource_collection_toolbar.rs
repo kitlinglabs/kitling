@@ -799,18 +799,22 @@ impl ResourceCollectionView {
         Toolbar::new("resource-selection-bar")
             .flex()
             .flex_row()
+            // A pane too narrow for one row puts the actions on a second.
+            .flex_wrap()
             .aria_label("Selection")
             .items_center()
-            .gap_2()
+            .gap_x_2()
+            .gap_y_1()
             .px(px(PAGE_GUTTER))
-            .h(px(WINDOW_TOOLBAR_HEIGHT))
+            .py_1()
+            .min_h(px(WINDOW_TOOLBAR_HEIGHT))
             .flex_none()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_grow(1.)
+                    .flex_shrink_0()
                     .items_center()
                     .gap_1()
                     .child(
@@ -840,33 +844,38 @@ impl ResourceCollectionView {
                         )
                     }),
             )
-            .child(self.render_tag_button(nothing_to_delete, cx))
-            .when_some(labels.turn_off, |bar, turn_off| {
-                bar.child(
-                    app_button("resource-selection-turn-off", ButtonRole::Neutral)
-                        .icon(off_icon())
-                        .label(turn_off)
-                        .disabled(turning_off)
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ResourceCollectionEvent::TurnOffSelected);
-                        })),
-                )
-            })
             .child(
-                app_button("resource-selection-delete", ButtonRole::Destructive)
-                    .label(labels.delete)
-                    .disabled(nothing_to_delete)
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(ResourceCollectionEvent::DeleteSelected);
-                    })),
-            )
-            .child(
-                app_button("resource-selection-done", ButtonRole::Neutral)
-                    .label("Done")
-                    .accessibility_label("Done selecting")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.finish_selecting(window, cx);
-                    })),
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(self.render_tag_button(nothing_to_delete, cx))
+                    .when_some(labels.turn_off, |actions, turn_off| {
+                        actions.child(
+                            app_button("resource-selection-turn-off", ButtonRole::Neutral)
+                                .icon(off_icon())
+                                .label(turn_off)
+                                .disabled(turning_off)
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(ResourceCollectionEvent::TurnOffSelected);
+                                })),
+                        )
+                    })
+                    .child(
+                        app_button("resource-selection-delete", ButtonRole::Destructive)
+                            .label(labels.delete)
+                            .disabled(nothing_to_delete)
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(ResourceCollectionEvent::DeleteSelected);
+                            })),
+                    )
+                    .child(
+                        app_button("resource-selection-done", ButtonRole::Neutral)
+                            .label("Done")
+                            .accessibility_label("Done selecting")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.finish_selecting(window, cx);
+                            })),
+                    ),
             )
             .into_any_element()
     }
