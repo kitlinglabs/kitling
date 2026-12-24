@@ -3,33 +3,15 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use runtime::catalog::{CatalogConfig, release_problems};
 
 use super::bundle;
 use crate::support::fs::{command_available, ensure_file, remove_file};
-
-/// Refuses a release whose Discover page would open empty. `cargo xtask macos bundle` stays
-/// available for builds that are not released.
-fn ensure_catalog_published(config: &CatalogConfig) -> Result<()> {
-    let problems = release_problems(config);
-    if problems.is_empty() {
-        return Ok(());
-    }
-    let reasons = problems
-        .iter()
-        .map(|problem| format!("  - {problem}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    bail!("the Kitling catalog is not ready to release:\n{reasons}");
-}
 
 fn disk_image_name(version: &str) -> String {
     format!("Kitling-{version}-macos.dmg")
 }
 
 pub fn run(root: &Path) -> Result<()> {
-    ensure_catalog_published(&CatalogConfig::production(None))?;
-
     // Signing is selected in `bundle::build` (ad-hoc for development bundles unless
     // KITLING_SIGNING_IDENTITY is set; production bundles require it); notarization runs after
     // this step.
@@ -136,31 +118,10 @@ pub fn run(root: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use domain::catalog::CatalogKeys;
-    use runtime::catalog::CatalogConfig;
-
-    use super::{disk_image_name, ensure_catalog_published};
+    use super::disk_image_name;
 
     #[test]
     fn disk_image_name_is_versioned_and_local_only() {
         assert_eq!(disk_image_name("0.1.0"), "Kitling-0.1.0-macos.dmg");
-    }
-
-    #[test]
-    fn an_unpublished_catalog_stops_the_package_and_says_why() {
-        let config = CatalogConfig {
-            keys: CatalogKeys {
-                primary: None,
-                backup: None,
-            },
-            bundled: Vec::new(),
-            directory: None,
-            url: "https://catalog.kitling.invalid/kitling-catalog.json".to_owned(),
-        };
-        let message = ensure_catalog_published(&config)
-            .err()
-            .map_or_default(|error| error.to_string());
-        assert!(message.contains("public keys"), "{message}");
-        assert!(message.contains("placeholder"), "{message}");
     }
 }

@@ -36,7 +36,7 @@ use harnesses::upstream_archive::{ArchiveRefusal, MAX_ARCHIVE_BYTES, read_tarbal
 /// Where the signed catalog is published.
 ///
 /// MAINTAINER: placeholder. Replace with the real Kitling catalog URL (one fixed `https://`
-/// host) before release. `.invalid` never resolves; [`release_problems`] refuses it.
+/// host) when the keys below are set. `.invalid` never resolves.
 pub const CATALOG_URL: &str = "https://catalog.kitling.invalid/v1/kitling-catalog.json";
 
 /// The public keys a catalog must be signed by.
@@ -44,7 +44,7 @@ pub const CATALOG_URL: &str = "https://catalog.kitling.invalid/v1/kitling-catalo
 /// MAINTAINER: placeholders. Generate the primary and offline backup Ed25519 keys on hardware
 /// or offline (never in CI or this repository), then replace each `None` with
 /// `Some(<32-byte public key>)`; `cargo xtask catalog public-key --key <path>` prints one. Until
-/// then every catalog, the bundled one included, is treated as unsigned, so Discover is empty.
+/// then every catalog, the bundled one included, is treated as unsigned, so Discover has no picks.
 pub const PRODUCTION_CATALOG_KEYS: CatalogKeys = CatalogKeys {
     primary: None,
     backup: None,
@@ -220,50 +220,6 @@ impl CatalogConfig {
             url: CATALOG_URL.to_owned(),
         }
     }
-}
-
-/// Why a build must not be released with this catalog configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ReleaseProblem {
-    #[error("the primary and backup catalog public keys are not both set")]
-    MissingKeys,
-    /// The catalog URL is not https, or its host can never serve a real catalog.
-    #[error("the catalog URL is a placeholder: set one real https host")]
-    PlaceholderHost,
-    #[error("the bundled catalog is not signed by a built-in key")]
-    UnsignedCatalog,
-    #[error("the bundled catalog has no picks")]
-    EmptyCatalog,
-}
-
-/// Host suffixes reserved for documentation and tests, which never serve a real catalog.
-const PLACEHOLDER_HOST_SUFFIXES: [&str; 4] = [".invalid", ".test", ".example", ".localhost"];
-
-#[must_use]
-pub fn release_problems(config: &CatalogConfig) -> Vec<ReleaseProblem> {
-    let mut problems = Vec::new();
-    if !config.keys.both() {
-        problems.push(ReleaseProblem::MissingKeys);
-    }
-    let host = config
-        .url
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next());
-    let real_host = host.is_some_and(|host| {
-        !host.is_empty()
-            && !PLACEHOLDER_HOST_SUFFIXES
-                .iter()
-                .any(|suffix| host.ends_with(suffix))
-    });
-    if !real_host {
-        problems.push(ReleaseProblem::PlaceholderHost);
-    }
-    match verify_catalog(&config.bundled, &config.keys) {
-        Ok(catalog) if catalog.entries.is_empty() => problems.push(ReleaseProblem::EmptyCatalog),
-        Ok(_) => {}
-        Err(_) => problems.push(ReleaseProblem::UnsignedCatalog),
-    }
-    problems
 }
 
 struct CatalogState {

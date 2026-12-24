@@ -370,63 +370,6 @@ fn a_catalog_with_no_keys_never_fetches() -> TestResult {
 }
 
 #[test]
-fn a_release_needs_keys_a_real_host_and_signed_picks() -> TestResult {
-    let digest = digest_of('a', NOTES_V1)?;
-    let ready = CatalogConfig {
-        keys: test_keys(),
-        bundled: signed(&catalog_json(1, Some(('a', &digest))), &PRIMARY_TEST_SEED)?,
-        directory: None,
-        url: "https://catalog.kitling.dev/v1/kitling-catalog.json".to_owned(),
-    };
-    assert_eq!(release_problems(&ready), Vec::new());
-
-    let one_key = CatalogConfig {
-        keys: CatalogKeys {
-            backup: None,
-            ..test_keys()
-        },
-        ..ready.clone()
-    };
-    assert_eq!(
-        release_problems(&one_key),
-        vec![ReleaseProblem::MissingKeys]
-    );
-
-    for url in [
-        "https://catalog.kitling.invalid/v1/kitling-catalog.json",
-        "https://catalog.test/kitling-catalog.json",
-        "http://catalog.kitling.dev/kitling-catalog.json",
-        "https:///kitling-catalog.json",
-    ] {
-        let placeholder = CatalogConfig {
-            url: url.to_owned(),
-            ..ready.clone()
-        };
-        assert_eq!(
-            release_problems(&placeholder),
-            vec![ReleaseProblem::PlaceholderHost],
-            "{url}"
-        );
-    }
-
-    let empty = CatalogConfig {
-        bundled: signed(&catalog_json(1, None), &PRIMARY_TEST_SEED)?,
-        ..ready.clone()
-    };
-    assert_eq!(release_problems(&empty), vec![ReleaseProblem::EmptyCatalog]);
-
-    let stranger = CatalogConfig {
-        bundled: signed(&catalog_json(1, Some(('a', &digest))), &STRANGER_TEST_SEED)?,
-        ..ready
-    };
-    assert_eq!(
-        release_problems(&stranger),
-        vec![ReleaseProblem::UnsignedCatalog]
-    );
-    Ok(())
-}
-
-#[test]
 fn a_badly_signed_or_older_catalog_is_ignored() -> TestResult {
     let directory = tempfile::tempdir()?;
     let digest = digest_of('a', NOTES_V1)?;

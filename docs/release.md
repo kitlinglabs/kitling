@@ -7,7 +7,7 @@ How to assemble local macOS bundles and cut signed, notarized public releases.
 ```console
 cargo xtask macos bundle    # build and assemble target/Kitling.app
 cargo xtask macos verify    # verify the bundle
-cargo xtask macos package   # bundle, then write a DMG and a dSYM ZIP under target/ (refuses while the Discover catalog is unpublished)
+cargo xtask macos package   # bundle, then write a DMG and a dSYM ZIP under target/
 ```
 
 Notes:

@@ -45,11 +45,6 @@ impl CatalogKeys {
         self.primary.is_some() || self.backup.is_some()
     }
 
-    #[must_use]
-    pub const fn both(&self) -> bool {
-        self.primary.is_some() && self.backup.is_some()
-    }
-
     fn configured(&self) -> impl Iterator<Item = &CatalogPublicKey> {
         self.primary.iter().chain(self.backup.iter())
     }
