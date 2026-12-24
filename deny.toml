@@ -58,5 +58,5 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # which cargo-deny treats as local crates. The other gpui-component crates
 # (`gpui-kit-assets`, `gpui-component-macros`, `gpui-fps`) still come from this git source.
 allow-git = [
-  "https://github.com/longbridge/gpui-component",
+  "https://github.com/longbridge/gpui-kit",
 ]
