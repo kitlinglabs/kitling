@@ -14,9 +14,9 @@ pub struct Config {
     pub tests: TestRules,
     pub checks: &'static [Check],
     pub disk: DiskGuard,
-    /// How many run directories `target/verify` keeps whole, the starting run's included. Each
-    /// holds its own copy of the runner, so before it starts a run strips older ones to their
-    /// `report.json` and `out/`.
+    /// How many run directories `target/verify` keeps whole, the starting run's included; before
+    /// it starts, a run strips older ones to their `report.json` and `out/`. Also how many runner
+    /// copies `target/verify/runners` keeps, the most recently used first.
     pub retained_runs: usize,
     /// How many runs keep at least their `report.json` and `out/`, the starting run's included;
     /// a run removes older ones entirely before it starts. At least
