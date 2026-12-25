@@ -466,8 +466,12 @@ cargo xtask verify --full [--no-shots] [--no-cache] [--json]
    matches nothing exits 2 listing the ids. The gates that compile none of the app (`fmt`,
    `arch`, `refusals`, `skills`) run first; the runner is then built and listed before the other
    gates, so a formatting mistake or a mistyped glob never waits for clippy or the tests.
-5. Run the runner, stream its lines, and write `target/verify/<run-id>/report.json`
-   (`{ "schema", "ok", "selection", "gate_scope", "gates": [{"name", "command", "status":
+5. Run the runner, stream its lines, and write `target/verify/<run-id>/report.json`. Registered
+   scenarios are split into shards, one route in one theme each, and as many runners as half the
+   cores work through them, each in a sandbox of its own (`<run-id>/shards/<route>-<theme>/`).
+   Shots are moved to the run's `out/`, and results are reported in the order one runner would
+   give them. A scenario must therefore never rely on a frame of another route or theme. The
+   report is (`{ "schema", "ok", "selection", "gate_scope", "gates": [{"name", "command", "status":
    "passed"|"cached", "seconds", "slowest"}], "results": [...], "summary": {...} }`). Runner exit 7
    with a complete summary still writes the report
    (`ok: false`) before xtask exits 7. A runner still going after `CONFIG.runner_timeout`
