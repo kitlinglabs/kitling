@@ -18,6 +18,7 @@ mod retention;
 pub mod runner;
 mod scope;
 mod selection;
+mod staging;
 mod stamp;
 mod support;
 mod workspace;
@@ -34,6 +35,7 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::config::Config;
+pub use crate::staging::stage_runner;
 pub use crate::support::{write_json_atomic, write_json_replacing};
 use cache::{CacheMode, GateCache};
 use checks::StepRecord;
@@ -250,10 +252,10 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
         None
     };
     // The gates and other agents rebuild `target/debug` without the `verify` feature, so
-    // the run uses its own copy of the runner, taken straight after it was built.
+    // the run uses a copy of the runner, taken straight after it was built.
     let built = target.join("debug").join(config.binary);
     let binary = if needs_runner {
-        stage_runner(&built, &sandbox_root)?
+        stage_runner(&built, &target.join("verify"), config.retained_runs)?
     } else {
         built
     };
@@ -918,22 +920,6 @@ fn create_sandbox(config: &Config, root: &Path, sandbox_root: PathBuf) -> Result
     Ok(sandbox)
 }
 
-pub fn stage_runner(built: &Path, sandbox_root: &Path) -> Result<PathBuf> {
-    let name = built.file_name().map_or_else(
-        || "runner".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let staged = sandbox_root.join(format!("{name}-verify"));
-    fs::copy(built, &staged).with_context(|| {
-        format!(
-            "could not stage the runner {} at {}",
-            built.display(),
-            staged.display()
-        )
-    })?;
-    Ok(staged)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Debug,
@@ -1023,7 +1009,7 @@ fn print_human(report: &Report, report_path: &Path) {
 mod tests {
     use super::{
         Coverage, Frames, GateLevel, Gates, StampDecision, StampMode, StampScope, Verdict,
-        prune_runs, run_id, stage_runner, stamp, stamp_decision, verdict,
+        prune_runs, run_id, stamp, stamp_decision, verdict,
     };
     use super::{StampOptions, VerifyOptions};
     use crate::runner::{ScenarioResult, Status, Summary};
@@ -1041,27 +1027,6 @@ mod tests {
     enum Command {
         Verify(VerifyOptions),
         VerifyStamp(StampOptions),
-    }
-
-    #[test]
-    fn a_staged_runner_survives_a_rebuild_of_the_target_binary() {
-        let target = tempfile::tempdir().unwrap_or_else(|error| panic!("temp target: {error}"));
-        let sandbox = tempfile::tempdir().unwrap_or_else(|error| panic!("temp sandbox: {error}"));
-        let built = target.path().join("app");
-        std::fs::write(&built, b"runner with verify")
-            .unwrap_or_else(|error| panic!("write built runner: {error}"));
-
-        let staged = stage_runner(&built, sandbox.path())
-            .unwrap_or_else(|error| panic!("stage runner: {error:#}"));
-        std::fs::write(&built, b"plain app").unwrap_or_else(|error| panic!("rebuild: {error}"));
-
-        assert!(
-            staged.starts_with(sandbox.path()),
-            "staged outside the sandbox: {staged:?}"
-        );
-        let contents =
-            std::fs::read(&staged).unwrap_or_else(|error| panic!("read staged runner: {error}"));
-        assert_eq!(contents, b"runner with verify");
     }
 
     #[test]

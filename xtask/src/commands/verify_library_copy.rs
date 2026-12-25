@@ -112,7 +112,7 @@ pub fn run(options: &VerifyOptions, copy: &Options, library: &Path) -> Result<()
         chrono::Utc::now().format("%Y%m%d-%H%M%S")
     ));
     fs::create_dir_all(&batch).with_context(|| format!("could not create {}", batch.display()))?;
-    let binary = gpui_verify_xtask::stage_runner(&built, &batch)?;
+    let binary = gpui_verify_xtask::stage_runner(&built, &verify_dir, CONFIG.retained_runs)?;
     let mut runs = Vec::new();
     for run in 1..=copy.runs {
         let sandbox = batch.join(format!("run-{run}"));

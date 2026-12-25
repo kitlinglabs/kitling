@@ -60,7 +60,7 @@ pub fn is_stripped(run_dir: &Path) -> io::Result<bool> {
 }
 
 /// Removes everything in the run directory `run_dir` except `report.json` and `out/`: the
-/// staged runner, the sandbox home, the Library copy, and frame captures. A symlink is removed
+/// sandbox home, the Library copy, and frame captures. A symlink is removed
 /// as a link, never followed.
 pub fn strip_run(run_dir: &Path) -> io::Result<()> {
     for entry in fs::read_dir(run_dir)? {

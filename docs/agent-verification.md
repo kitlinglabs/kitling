@@ -451,11 +451,12 @@ cargo xtask verify --full [--no-shots] [--no-cache] [--json]
    this run: the newest `CONFIG.retained_runs` (10) stay whole; older ones up to the newest
    `CONFIG.retained_reports` (50) are stripped to `report.json` and `out/` (the shots the report
    names), so a batch of runs keeps every report; older ones still are removed. `last-pass`,
-   `gates.json`, `gate-blocks`, and anything not named like a run id are never touched. Each
-   whole run holds its own staged runner (`<binary>-verify`): `std::fs::copy` stages it as an
-   APFS clone, which costs nothing until the next build replaces `target/debug`'s binary, after
-   which the run's copy is the only owner of those blocks (about 130 MB per whole run; a
-   stripped run is its `out/`, 1–18 MB).
+   `gates.json`, `gate-blocks`, and anything not named like a run id are never touched. A
+   stripped run is its `out/`, 1–18 MB.
+   The runner a run executes is a copy in `target/verify/runners/`, so a later build can't change
+   it. macOS scans every new executable file the first time it runs (2–3 s here) and Cargo writes
+   a new one on every build, so a run whose build has the same bytes as a stored copy executes
+   that copy. The `CONFIG.retained_runs` most recently used copies stay (up to 200 MB each).
 4. Selection: `--changed` maps the diff against `<base>` to scenario globs.
    `crates/desktop-features/src/routes/<route>/**` selects that route's scenarios; anything else under
    `crates/desktop-features/src/`, `theme.json`, or an unknown desktop path selects all
