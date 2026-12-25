@@ -46,27 +46,48 @@ pub struct NativePreflight {
     pub record_timed_out: bool,
 }
 
+/// What this machine's `xctrace` prints about itself. Reading it takes seconds.
+struct Xctrace {
+    available: bool,
+    version: Option<String>,
+    templates: Option<String>,
+    devices: Option<String>,
+}
+
+impl Xctrace {
+    fn read() -> Self {
+        Self {
+            available: command_succeeded("xcrun", &["--find", "xctrace"]),
+            version: command_output("xcrun", &["xctrace", "version"]),
+            templates: command_output("xcrun", &["xctrace", "list", "templates"]),
+            devices: command_output("xcrun", &["xctrace", "list", "devices"]),
+        }
+    }
+}
+
 pub(super) fn native_preflight(app: Option<&Path>, timeout_ms: u64) -> NativePreflight {
+    preflight_with(app, timeout_ms, &Xctrace::read())
+}
+
+fn preflight_with(app: Option<&Path>, timeout_ms: u64, xctrace: &Xctrace) -> NativePreflight {
     let app_present = app.is_some_and(|path| path.is_file() || path.is_dir());
     let app_is_bundle = app.is_some_and(|path| path.extension().is_some_and(|ext| ext == "app"));
     let app_runnable = app.is_some_and(app_launch_target_is_runnable);
     let app_signing_verified = app_present && app.is_some_and(codesign_verified);
-    let xctrace_available = command_succeeded("xcrun", &["--find", "xctrace"]);
-    let xctrace_version = command_output("xcrun", &["xctrace", "version"])
-        .and_then(|value| safe_status_line(&value))
+    let xctrace_version = xctrace
+        .version
+        .as_deref()
+        .and_then(safe_status_line)
         .unwrap_or_else(|| "unknown".to_owned());
-    let template_output = command_output("xcrun", &["xctrace", "list", "templates"]);
-    let available_instruments = template_output
+    let available_instruments = xctrace
+        .templates
         .as_deref()
         .map_or_default(safe_inventory_labels);
     // `list templates` is advisory on current Xcode releases: Time Profiler
     // can be accepted by `record --template` even when it is omitted here.
     // The recording attempt is the authoritative availability check.
-    let template_available = xctrace_available;
-    let devices_inventory_available = command_succeeded("xcrun", &["xctrace", "list", "devices"]);
-    let device_count = command_output("xcrun", &["xctrace", "list", "devices"])
-        .as_deref()
-        .map_or(0, inventory_count);
+    let template_available = xctrace.available;
+    let device_count = xctrace.devices.as_deref().map_or(0, inventory_count);
     NativePreflight {
         app_supplied: app.is_some(),
         app_present,
@@ -74,14 +95,14 @@ pub(super) fn native_preflight(app: Option<&Path>, timeout_ms: u64) -> NativePre
         app_is_bundle,
         app_signing_verified,
         app_runnable,
-        xctrace_available,
+        xctrace_available: xctrace.available,
         xctrace_version,
         requested_template: NATIVE_TEMPLATE.to_owned(),
         template_available,
         template_limitation: Some(NATIVE_TEMPLATE_LIMITATION.to_owned()),
         available_instruments,
-        instruments_inventory_available: template_output.is_some(),
-        devices_inventory_available,
+        instruments_inventory_available: xctrace.templates.is_some(),
+        devices_inventory_available: xctrace.devices.is_some(),
         device_count,
         timeout_ms,
         timeout_policy: "wait for after_content_frame while retaining xctrace time-limit and runner grace bounds".to_owned(),
@@ -261,7 +282,14 @@ mod tests {
                 .all(|label| !label.contains('/'))
         );
 
-        let preflight = native_preflight(Some(Path::new("/tmp/private/Kitling.app")), 1_000);
+        let xctrace = Xctrace {
+            available: true,
+            version: Some("xctrace version 26.0 (17A1)".to_owned()),
+            templates: Some("Allocations\n/tmp/private/prompt.txt\nTime Profiler".to_owned()),
+            devices: Some("== Devices ==\nMac (1234)".to_owned()),
+        };
+        let preflight =
+            preflight_with(Some(Path::new("/tmp/private/Kitling.app")), 1_000, &xctrace);
         let json = serde_json::to_string(&preflight)?;
         assert!(json.contains("Kitling.app"));
         assert!(!json.contains("/tmp/private"));
