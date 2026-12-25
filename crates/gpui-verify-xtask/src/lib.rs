@@ -36,6 +36,7 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::config::Config;
+pub use crate::disk::free_bytes;
 pub use crate::staging::stage_runner;
 pub use crate::support::{write_json_atomic, write_json_replacing};
 use cache::{CacheMode, GateCache};

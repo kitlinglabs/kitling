@@ -1,6 +1,7 @@
 pub mod arch;
 pub mod catalog;
 pub mod fixtures;
+pub mod hot_reload;
 pub mod macos;
 pub mod mutants;
 pub mod performance;
@@ -69,6 +70,8 @@ pub enum Command {
     },
     /// Regenerate the desktop Library fixture from its checked-in text sources.
     Fixtures,
+    /// Run the desktop app on a throwaway Library and patch edited view code into it.
+    HotReload(hot_reload::Options),
     /// Build, verify, or package the macOS app bundle.
     Macos {
         #[command(subcommand)]
@@ -102,6 +105,7 @@ pub fn run(command: Command) -> Result<()> {
         Command::Arch(options) => arch::run(&options),
         Command::Catalog { command } => catalog::run(command),
         Command::Fixtures => fixtures::run(),
+        Command::HotReload(options) => hot_reload::run(&options),
         Command::Macos { command } => macos::run(command),
         Command::Mutants(options) => mutants::run(&options),
         Command::Perf { command } => performance::run(command),

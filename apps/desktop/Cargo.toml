@@ -25,6 +25,9 @@ required-features = ["bombadil"]
 default = ["runtime-shaders"]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
 dev-fps = ["desktop-features/dev-fps"]
+# Patches edited view code into the running app (`cargo xtask hot-reload`). GPUI compiles it into
+# debug builds only.
+hot-reload = ["gpui/hot-reload"]
 # `kitling-desktop verify`: renders scenarios offscreen on the real platform and captures them
 # (docs/agent-verification.md). Needs GPUI's test support for `render_to_image` and the
 # accessibility snapshots, so it is never part of a release bundle. `storage/test-support`

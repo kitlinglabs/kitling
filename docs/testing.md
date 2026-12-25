@@ -88,8 +88,9 @@ the floor for wall time.
   `dsymutil` on every test-binary link: 60 s of a 100 s `desktop-features` test build. Without
   it, an edit to one `desktop-features` file rebuilds that test binary in about 12 s.
 - **One build of `desktop-features` for every build that runs code.** Its `verify` feature
-  includes `test-support`; its own tests and `kitling`'s turn `verify` on; and its
-  dev-dependencies switch on the `gpui_platform`, `storage`, and `tracing-subscriber` features
+  includes `test-support`; `kitling`'s tests turn `verify` on, and its own need
+  `--features verify` when run alone (`cargo nextest run -p desktop-features --features verify`);
+  and its dev-dependencies switch on the `gpui_platform`, `storage`, and `tracing-subscriber` features
   `kitling` does, so no dependency differs either. An agent's filtered test run, the verify
   runner, and the gate's tests then reuse one library and one test binary: one route edit across
   those three builds went from 43.5 s to 8.9 s of `desktop-features` compiling (measured

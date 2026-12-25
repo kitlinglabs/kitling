@@ -143,7 +143,7 @@ pub fn check_stamp(options: &StampOptions) -> Result<()> {
 /// Copies the desktop fixture Library into `data_dir`, generating it first when it is missing.
 /// A fixture generated before a schema change fails every fixture-backed scenario, so the
 /// sandbox copy is validated (never the shared fixture) and a stale fixture is rebuilt.
-fn prepare_library(root: &Path, data_dir: &Path) -> Result<()> {
+pub(super) fn prepare_library(root: &Path, data_dir: &Path) -> Result<()> {
     let fixture = root.join(fixtures::LIBRARY_FIXTURE);
     let source = root.join(fixtures::LIBRARY_FIXTURE_SOURCE);
     if !fixture.is_dir() {

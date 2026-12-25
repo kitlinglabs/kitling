@@ -53,6 +53,22 @@ Besides the Library and the harness targets you enable, the app writes:
 
 One runtime owns a Library at a time (`.kitling-runtime.lock`). While the app is open, `kitling` sends requests over the app's Unix socket so they share its write queue; otherwise it opens the Library in process. Do not modify a Library with external SQLite tools while Kitling is running.
 
+### Hot reload
+
+`cargo xtask hot-reload` runs a debug build of the app and patches your edits into it while it runs, usually a few seconds after you save. The app keeps its state: the open page, sheets, and selection stay as they are.
+
+```console
+cargo install dioxus-cli --version 0.7.12 --locked
+cargo xtask hot-reload
+```
+
+It always runs on a throwaway home folder and a copy of the fixture Library (`--empty` starts with an empty one), never your real Library or harness folders. Each launch starts at Setup. The first build takes a few minutes and about 4.5 GB in `target/hot-reload`, which you can delete at any time.
+
+- **Patched:** code that runs on each render, in `apps/desktop`, `desktop-features`, and `desktop-ui`: layout, colors, copy, conditions, and handlers created in `render`.
+- **Needs a restart:** changed struct fields or function signatures, and code that has already run, such as `new()`, subscriptions, and keybindings. If the app misbehaves after a patch, restart before looking for a bug.
+
+Hot reload is for trying things out. It doesn't replace `cargo xtask verify`.
+
 ### Development FPS monitor
 
 Enable the `dev-fps` feature (before Cargo's `--`) and toggle it with Command-Option-F or **View › FPS Monitor**:

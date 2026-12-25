@@ -7,7 +7,8 @@ description: Verify Kitling desktop app changes with sandboxed scenarios and scr
 
 The full contract is `docs/agent-verification.md`. Never launch the desktop app outside
 `cargo xtask verify`: the sandbox is what keeps the real Library, Harness folders, and Keychain
-untouched.
+untouched. For live edits a person watches, `cargo xtask hot-reload` is the one exception
+(`docs/development.md`, Hot reload); it is never verification.
 
 ## The loop
 
@@ -17,7 +18,8 @@ untouched.
      registered scenario exits 2 and lists the ids), or `--adhoc <file>` (below).
    - Tests: only the ones you touched, `cargo test -p <crate> <name filter>` (the crate you
      changed: `desktop-features`, `desktop-app`, `desktop-ui`, `kitling`, …) or
-     `cargo nextest run -p desktop-features -E 'test(/^routes::usage::/)'`. Never run the
+     `cargo nextest run -p desktop-features --features verify -E 'test(/^routes::usage::/)'`
+     (without `--features verify` it makes a second build). Never run the
      whole workspace suite while iterating.
    - Batch: finish every edit a route needs, then run its scenarios once; `cargo check -p
      <crate>` before a test build. Run long commands in the background and wait for their

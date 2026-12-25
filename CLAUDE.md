@@ -12,7 +12,8 @@ Three speeds:
 - Iterate: `cargo xtask verify --skip-gates --scenario '<route>/*'` (or `--adhoc <file>`) for
   shots, and filtered tests in the crate you changed (`desktop-features`, `desktop-app`,
   `desktop-ui`, `kitling`, …): `cargo test -p <crate> <name>` or
-  `cargo nextest run -p <crate> -E 'test(/<module path>/)'`. Never run the whole workspace
+  `cargo nextest run -p <crate> -E 'test(/<module path>/)'` (add `--features verify` for
+  `desktop-features`, so it reuses the runner's build). Never run the whole workspace
   suite while iterating.
 - Finish: one `cargo xtask verify --changed`. Its gates lint and test only what the change
   reaches (it prints the scope), and steps that already passed on the identical tree are
@@ -41,7 +42,7 @@ not change; only verify changes your own session made.
 - Contract: `docs/agent-verification.md`. Workflow: the `kitling-verify` skill.
 - Writing tests: `docs/testing.md` (assert exact outcomes, no real waits, keep crash and sandbox
   tests).
-- Never run the desktop app outside `cargo xtask verify` or `kitling-bombadil` (both run inside fail-closed sandboxes).
+- Never run the desktop app outside `cargo xtask verify` or `kitling-bombadil` (both run inside fail-closed sandboxes). The one exception is `cargo xtask hot-reload`, which runs it on a throwaway home folder and Library; never run `dx` or the app it builds directly.
 - The `verify` and `bombadil` cargo features (`gpui/test-support`, `kitling-desktop verify`, `kitling-bombadil`) are dev-only and never part of a release bundle.
 
 ## GPUI and gpui-component

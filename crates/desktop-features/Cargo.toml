@@ -54,12 +54,12 @@ png = "0.18"
 tray-icon = "0.24.2"
 
 [dev-dependencies]
-# Builds this crate's own tests with the features the runner and `kitling`'s tests use, so
-# `cargo nextest run -p desktop-features` reuses their build instead of making another. The
-# `gpui_platform`, `storage`, and `tracing-subscriber` features below match `kitling`'s for the
-# same reason: features its dependencies switch on would otherwise give `desktop-features`
-# different inputs.
-desktop-features = { workspace = true, features = ["verify"] }
+# Run this crate's tests with `--features verify`, as the runner and `kitling`'s tests build it, so
+# they reuse one build instead of making another. Never switch it on with a dev-dependency on
+# this crate itself: `dx` takes that for a dependency cycle and `cargo xtask hot-reload` stops
+# patching. The `gpui_platform`, `storage`, and `tracing-subscriber` features below match
+# `kitling`'s for the same reason: features its dependencies switch on would otherwise give
+# `desktop-features` different inputs.
 desktop-app = { workspace = true, features = ["test-support"] }
 desktop-ui = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
