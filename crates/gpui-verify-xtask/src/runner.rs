@@ -2,6 +2,7 @@
 
 use std::{
     ffi::OsString,
+    io::Write as _,
     path::{Path, PathBuf},
     process::{Command as ProcessCommand, Stdio},
     thread,
@@ -118,8 +119,28 @@ where
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    /// In the order the runner draws them.
+    pub const ALL: [Self; 2] = [Self::Light, Self::Dark];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frames {
     Every,
+    InTheme(Theme),
     LightRegular,
 }
 
@@ -158,8 +179,14 @@ impl Invocation<'_> {
         if self.shots == Shots::Skip {
             arguments.push("--no-shots".into());
         }
-        if self.frames == Frames::LightRegular {
-            arguments.extend(["--themes", "light", "--widths", "regular"].map(Into::into));
+        match self.frames {
+            Frames::Every => {}
+            Frames::InTheme(theme) => {
+                arguments.extend(["--themes", theme.as_str()].map(Into::into));
+            }
+            Frames::LightRegular => {
+                arguments.extend(["--themes", "light", "--widths", "regular"].map(Into::into));
+            }
         }
         arguments
     }
@@ -180,13 +207,20 @@ pub fn run(invocation: &Invocation<'_>) -> Result<RunnerOutput> {
         ))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("could not start {}", invocation.binary.display()))?;
-    let Some(stdout) = child.stdout.take() else {
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         kill_and_reap(&mut child);
-        anyhow::bail!("runner stdout was not piped");
+        anyhow::bail!("runner output was not piped");
     };
+    // Passed on in whole lines, so runners going at once never write into each other's.
+    let echo = thread::spawn(move || {
+        for_each_line(stderr, |raw, _| {
+            // Best effort: a closed stderr must not fail the run.
+            let _ = std::io::stderr().lock().write_all(raw);
+        })
+    });
     // Read on a thread so this one can enforce the timeout.
     let reader = thread::spawn(move || {
         let mut lines = Vec::new();
@@ -208,6 +242,9 @@ pub fn run(invocation: &Invocation<'_>) -> Result<RunnerOutput> {
         .join()
         .map_err(|_| anyhow::anyhow!("the runner stdout reader panicked"))?
         .context("could not read runner stdout")?;
+    echo.join()
+        .map_err(|_| anyhow::anyhow!("the runner stderr reader panicked"))?
+        .context("could not read runner stderr")?;
     interpret(invocation.config.schema, status.code(), &lines)
 }
 

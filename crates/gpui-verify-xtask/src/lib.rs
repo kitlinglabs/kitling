@@ -18,6 +18,7 @@ mod retention;
 pub mod runner;
 mod scope;
 mod selection;
+mod shards;
 mod staging;
 mod stamp;
 mod support;
@@ -40,7 +41,7 @@ pub use crate::support::{write_json_atomic, write_json_replacing};
 use cache::{CacheMode, GateCache};
 use checks::StepRecord;
 use plan::{GateLevel, Step};
-use runner::{ScenarioResult, Status, Summary};
+use runner::{RunnerOutput, ScenarioResult, Status, Summary};
 use scope::Scope;
 use selection::Selection;
 use stamp::StampScope;
@@ -271,7 +272,7 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
     } else {
         built
     };
-    let selection = resolve_selection(
+    let (selection, scenarios) = resolve_selection(
         config,
         &binary,
         sandbox.as_ref(),
@@ -288,12 +289,15 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
         None => Vec::new(),
     };
 
-    let shots = if options.no_shots {
-        Shots::Skip
-    } else {
-        Shots::Capture
-    };
-    let (results, summary) = run_scenarios(config, &binary, &selection, sandbox.as_ref(), shots)?;
+    let (results, summary) = run_scenarios(
+        config,
+        root,
+        &binary,
+        &selection,
+        &scenarios,
+        sandbox.as_ref(),
+        shots(options),
+    )?;
     let frames = if selection == SelectionReport::None {
         Frames::NotSelected
     } else {
@@ -325,6 +329,14 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
     record_pass(config, root, options, gates, frames, &before)
 }
 
+const fn shots(options: &VerifyOptions) -> Shots {
+    if options.no_shots {
+        Shots::Skip
+    } else {
+        Shots::Capture
+    }
+}
+
 fn record_pass(
     config: &Config,
     root: &Path,
@@ -340,12 +352,7 @@ fn record_pass(
             Coverage::Partial
         };
     let after = stamp::current(root, config.verified_paths)?;
-    let shots = if options.no_shots {
-        Shots::Skip
-    } else {
-        Shots::Capture
-    };
-    match stamp_decision(gates, coverage, frames, shots, before, &after) {
+    match stamp_decision(gates, coverage, frames, shots(options), before, &after) {
         StampDecision::Write(scope) => {
             let target = target_dir(root);
             stamp::write(
@@ -362,6 +369,7 @@ fn record_pass(
     Ok(())
 }
 
+/// What the run covers, and the ids of the registered scenarios that is (none for an ad hoc one).
 fn resolve_selection(
     config: &Config,
     binary: &Path,
@@ -369,14 +377,14 @@ fn resolve_selection(
     adhoc: Option<PathBuf>,
     derived: Selection,
     explicit: &[String],
-) -> Result<SelectionReport> {
+) -> Result<(SelectionReport, Vec<String>)> {
     Ok(match (adhoc, sandbox) {
-        (Some(file), _) => SelectionReport::Adhoc { file },
-        (None, None) => SelectionReport::None,
+        (Some(file), _) => (SelectionReport::Adhoc { file }, Vec::new()),
+        (None, None) => (SelectionReport::None, Vec::new()),
         (None, Some(sandbox)) => {
-            let registered = runner::list(config, binary, &sandbox.home, &sandbox.root)?;
-            selection::resolve(derived, explicit, &registered)
-                .map_err(|unmatched| {
+            let mut registered = runner::list(config, binary, &sandbox.home, &sandbox.root)?;
+            let selection =
+                selection::resolve(derived, explicit, &registered).map_err(|unmatched| {
                     failure(
                         EXIT_USAGE,
                         format!(
@@ -385,16 +393,24 @@ fn resolve_selection(
                             unmatched.available.join(", ")
                         ),
                     )
-                })?
-                .into()
+                })?;
+            match &selection {
+                Selection::None => registered.clear(),
+                Selection::All => {}
+                Selection::Globs(globs) => registered
+                    .retain(|id| globs.iter().any(|glob| selection::glob_matches(glob, id))),
+            }
+            (selection.into(), registered)
         }
     })
 }
 
 fn run_scenarios(
     config: &Config,
+    root: &Path,
     binary: &Path,
     selection: &SelectionReport,
+    scenarios: &[String],
     sandbox: Option<&Sandbox>,
     shots: Shots,
 ) -> Result<(Vec<ScenarioResult>, Option<Summary>)> {
@@ -402,27 +418,54 @@ fn run_scenarios(
         eprintln!("verify: no change to a verified path; skipping scenarios");
         return Ok((Vec::new(), None));
     };
-    let globs = match selection {
-        SelectionReport::Globs { globs } => globs.clone(),
-        _ => Vec::new(),
+    let run_in = |sandbox: &Sandbox, scenarios: &[String], adhoc, frames| {
+        runner::run(&runner::Invocation {
+            config,
+            binary,
+            sandbox: &sandbox.root,
+            home: &sandbox.home,
+            data_dir: &sandbox.data,
+            out: &sandbox.out,
+            scenarios,
+            adhoc,
+            shots,
+            frames,
+        })
     };
-    let adhoc = match selection {
-        SelectionReport::Adhoc { file } => Some(file.as_path()),
-        _ => None,
+    let output = if let SelectionReport::Adhoc { file } = selection {
+        run_in(sandbox, &[], Some(file.as_path()), runner::Frames::Every)?
+    } else {
+        let shards = shards::plan(scenarios);
+        shards::run(&shards, scenarios, shards::workers(), |shard| {
+            // Every runner puts `HOME` and the data back between frames, so each has its own.
+            let name = format!("{}-{}", shard.route, shard.theme.as_str());
+            let own = create_sandbox(config, root, sandbox.root.join("shards").join(name))?;
+            let frames = runner::Frames::InTheme(shard.theme);
+            let mut output = run_in(&own, &shard.scenarios, None, frames)?;
+            collect_shots(&mut output, &sandbox.out)?;
+            Ok(output)
+        })?
     };
-    let output = runner::run(&runner::Invocation {
-        config,
-        binary,
-        sandbox: &sandbox.root,
-        home: &sandbox.home,
-        data_dir: &sandbox.data,
-        out: &sandbox.out,
-        scenarios: &globs,
-        adhoc,
-        shots,
-        frames: runner::Frames::Every,
-    })?;
     Ok((output.results, Some(output.summary)))
+}
+
+/// Moves a shard's screenshots into the run's `out`, where the report names them.
+fn collect_shots(output: &mut RunnerOutput, out: &Path) -> Result<()> {
+    for shot in output
+        .results
+        .iter_mut()
+        .filter_map(|result| result.shot.as_mut())
+    {
+        let name = shot
+            .path
+            .file_name()
+            .with_context(|| format!("{} names no file", shot.path.display()))?;
+        let collected = out.join(name);
+        fs::rename(&shot.path, &collected)
+            .with_context(|| format!("could not move {}", shot.path.display()))?;
+        shot.path = collected;
+    }
+    Ok(())
 }
 
 /// The exit for a written report: an errored frame exits 7, a failure 4.
