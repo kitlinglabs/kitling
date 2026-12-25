@@ -67,7 +67,7 @@ pub fn detect_runner() -> TestRunner {
 pub fn run(
     root: &Path,
     run_dir: &Path,
-    steps: &[Step],
+    steps: &[&Step],
     cache: &mut GateCache,
     tree: &dyn Fn() -> Result<Stamp>,
 ) -> Result<Vec<StepRecord>> {
