@@ -25,8 +25,11 @@ While iterating, keep each round trip short:
 - Finish every edit a route needs, then run its scenarios once. One edit per verify run costs a
   build and a render each time.
 - `cargo check -p <crate>` before tests: it catches type errors in seconds, before a test build.
-- Run long commands in the background and wait for their completion notice. Never poll with
-  `sleep`/`until` loops.
+- Run long commands in the background. If nothing else is left to do, end your turn: the
+  completion notice starts your next one. Never wait with `sleep`, `until` or `while` loops.
+- GitHub CI is not part of finishing: the local `verify` run is the check. After a push or a new
+  pull request, give the link and stop. Never start, watch or wait for CI, also when asked whether
+  a pull request is ready: say what the local run showed.
 - Never retry `cargo xtask verify` in a loop. If it fails because the tree changed during the
   run (another session is editing), stop and report instead.
 - Mid-task, read only the regressed, missing, and new shots a run reports. Sweep every scenario
