@@ -864,17 +864,20 @@ impl ResourceRoute {
         }
     }
 
-    /// Keeps the selection only while the accepted page still lists it. A global instruction
-    /// selected on the Harnesses page is not on the Library page, so it stays.
+    /// Keeps the selection only while the accepted page still lists it. The Library page never
+    /// lists a global instruction, so one selected on the Instructions or Harnesses page stays.
     fn reconcile_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self.selected_id_cloned(cx);
-        let on_harnesses = self.active_route == Route::Settings
-            && self.settings_route.read(cx).page() == SettingsPage::Harnesses;
+        let shows_instructions = match self.active_route {
+            Route::Instructions => true,
+            Route::Settings => self.settings_route.read(cx).page() == SettingsPage::Harnesses,
+            _ => false,
+        };
         let mut revealed = None;
         let selected_resource_id = {
             let route = self.library_route.read(cx);
             let view = project_library_route_resources(route);
-            let selected_global_instruction = on_harnesses
+            let selected_global_instruction = shows_instructions
                 && selected.as_ref().is_some_and(|selected| {
                     global_instruction_summaries_from_read_model(
                         route.model().library_status_read_model.as_deref(),

@@ -530,6 +530,34 @@ fn a_saved_instruction_reopens_to_read_on_its_page(cx: &mut gpui::TestAppContext
     });
 }
 
+/// The Library page never lists instructions, so one arriving must not deselect the file.
+#[gpui::test]
+fn a_library_page_arriving_while_a_file_opens_does_not_stop_it(cx: &mut gpui::TestAppContext) {
+    use crate::routes::library::library_session_controller::LibrarySessionEvent;
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(domain::harness::HarnessId::Codex, "First rules.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        shell.resource_editor(window, cx).update(cx, |editor, cx| {
+            editor.open_harness_instruction(domain::harness::HarnessId::Codex, id, window, cx);
+        });
+        shell.library.update(cx, |_, cx| {
+            cx.emit(LibrarySessionEvent::ResourcePageAccepted);
+        });
+    });
+    crate::test_harness::settle_library(cx);
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_base::test_support::find(window, &[], &"instruction-content".into()).is_some(),
+            "the page shows the file, not Loading instructions"
+        );
+    });
+}
+
 #[gpui::test]
 fn new_while_a_file_is_opening_keeps_the_new_file(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;
