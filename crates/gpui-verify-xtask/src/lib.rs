@@ -39,7 +39,7 @@ pub use crate::staging::stage_runner;
 pub use crate::support::{write_json_atomic, write_json_replacing};
 use cache::{CacheMode, GateCache};
 use checks::StepRecord;
-use plan::GateLevel;
+use plan::{GateLevel, Step};
 use runner::{ScenarioResult, Status, Summary};
 use scope::Scope;
 use selection::Selection;
@@ -208,9 +208,9 @@ enum SelectionReport {
 
 /// `cargo xtask verify`: runs the selected scenarios in a fresh sandbox and records the verdict.
 ///
-/// It builds the runner, runs the gates (unless skipped), runs the scenarios under
-/// `target/verify/<run-id>/`, writes `report.json`, and stamps `target/verify/last-pass` when the
-/// run covered the whole change. `root` is the repository root.
+/// It runs the quick gates, builds the runner, runs the other gates (all gates unless skipped),
+/// runs the scenarios under `target/verify/<run-id>/`, writes `report.json`, and stamps
+/// `target/verify/last-pass` when the run covered the whole change. `root` is the repository root.
 pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> {
     let target = target_dir(root);
     let before = stamp::current(root, config.verified_paths)?;
@@ -233,8 +233,6 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
     };
     let (run_id, sandbox_root) = start_run_directory(config, root, &target)?;
 
-    // The runner is built and asked for its scenarios before the gates, so a `--scenario` glob
-    // that matches nothing fails in seconds rather than after a full gate run.
     let needs_runner =
         adhoc.is_some() || derived != Selection::None || !options.scenarios.is_empty();
     let workspace = if needs_runner || gates != Gates::Skipped {
@@ -244,6 +242,20 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
     } else {
         None
     };
+    let mut gate_plan = match (gates, &workspace) {
+        (Gates::Ran(level), Some(workspace)) => Some(plan_gates(
+            config, root, level, workspace, &changed, options,
+        )?),
+        _ => None,
+    };
+    // A formatting or layering mistake fails here, not after the runner's build.
+    let mut gate_records = match &mut gate_plan {
+        Some(plan) => plan.run(root, &sandbox_root, Step::is_quick)?,
+        None => Vec::new(),
+    };
+
+    // The runner is built and asked for its scenarios before the gates that compile the app, so
+    // a `--scenario` glob that matches nothing fails in seconds rather than after all of them.
     let sandbox = if needs_runner {
         let sandbox = create_sandbox(config, root, sandbox_root.clone())?;
         build_runner(config, root)?;
@@ -268,17 +280,12 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
         &options.scenarios,
     )?;
 
-    let (gate_scope, gate_records) = match (gates, &workspace) {
-        (Gates::Ran(level), Some(workspace)) => run_gates(
-            config,
-            root,
-            &sandbox_root,
-            level,
-            workspace,
-            &changed,
-            options,
-        )?,
-        _ => (Vec::new(), Vec::new()),
+    let gate_scope = match gate_plan {
+        Some(mut plan) => {
+            gate_records.extend(plan.run(root, &sandbox_root, |step| !step.is_quick())?);
+            plan.scope
+        }
+        None => Vec::new(),
     };
 
     let shots = if options.no_shots {
@@ -727,15 +734,33 @@ fn scope_lock_change(root: &Path, base: &str, packages: &[scope::Package], code:
     }
 }
 
-fn run_gates(
+struct GatePlan {
+    scope: Vec<String>,
+    steps: Vec<Step>,
+    cache: GateCache,
+}
+
+impl GatePlan {
+    /// Runs the steps `selected` picks, in order, failing fast.
+    fn run(
+        &mut self,
+        root: &Path,
+        run_dir: &Path,
+        selected: impl Fn(&Step) -> bool,
+    ) -> Result<Vec<StepRecord>> {
+        let steps: Vec<&Step> = self.steps.iter().filter(|step| selected(step)).collect();
+        checks::run(root, run_dir, &steps, &mut self.cache, &|| gate_tree(root))
+    }
+}
+
+fn plan_gates(
     config: &Config,
     root: &Path,
-    run_dir: &Path,
     level: GateLevel,
     workspace: &Workspace,
     changed: &[String],
     options: &VerifyOptions,
-) -> Result<(Vec<String>, Vec<StepRecord>)> {
+) -> Result<GatePlan> {
     let scope = match level {
         GateLevel::Full => Scope::Workspace {
             reason: "--full".to_owned(),
@@ -758,15 +783,21 @@ fn run_gates(
     }
     let runner = checks::detect_runner();
     let steps = plan::plan(level, &scope, runner, config.checks);
-    let tree = || gate_tree(root);
     let mode = if options.no_cache {
         CacheMode::Ignore
     } else {
         CacheMode::Use
     };
-    let mut cache = GateCache::load(target_dir(root).join(cache::CACHE_FILE), tree()?, mode);
-    let records = checks::run(root, run_dir, &steps, &mut cache, &tree)?;
-    Ok((described, records))
+    let cache = GateCache::load(
+        target_dir(root).join(cache::CACHE_FILE),
+        gate_tree(root)?,
+        mode,
+    );
+    Ok(GatePlan {
+        scope: described,
+        steps,
+        cache,
+    })
 }
 
 fn gate_tree(root: &Path) -> Result<stamp::Stamp> {

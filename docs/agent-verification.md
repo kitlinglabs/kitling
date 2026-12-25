@@ -463,8 +463,9 @@ cargo xtask verify --full [--no-shots] [--no-cache] [--json]
    (`CONFIG.selection`). No desktop change selects none (the gates still run). No flag, or
    `--full`, selects all. Globs resolve against `kitling-desktop verify --list`: a derived route
    prefix with no registered scenario selects all, and an explicit `--scenario` glob that
-   matches nothing exits 2 listing the ids. The runner is built and listed before the gates, so
-   a mistyped glob fails in seconds.
+   matches nothing exits 2 listing the ids. The gates that compile none of the app (`fmt`,
+   `arch`, `refusals`, `skills`) run first; the runner is then built and listed before the other
+   gates, so a formatting mistake or a mistyped glob never waits for clippy or the tests.
 5. Run the runner, stream its lines, and write `target/verify/<run-id>/report.json`
    (`{ "schema", "ok", "selection", "gate_scope", "gates": [{"name", "command", "status":
    "passed"|"cached", "seconds", "slowest"}], "results": [...], "summary": {...} }`). Runner exit 7

@@ -50,6 +50,12 @@ impl Step {
         }
     }
 
+    /// Whether the step takes about a second because it compiles none of the app.
+    #[must_use]
+    pub const fn is_quick(&self) -> bool {
+        matches!(self.kind, StepKind::Format | StepKind::Check { .. })
+    }
+
     #[must_use]
     pub fn command(&self) -> String {
         format!("cargo {}", self.args.join(" "))
