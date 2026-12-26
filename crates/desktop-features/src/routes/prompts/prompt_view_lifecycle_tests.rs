@@ -102,6 +102,44 @@ fn body_keystrokes_track_the_prompt_save_state(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_prompt_read_again_keeps_the_caret_and_undo_history(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let library = crate::routes::library::library_session_controller::LibrarySessionController::unattached(window, cx);
+        PromptView::new(&library, window, cx)
+    });
+    let accept = |content: &str, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            let mut prompt = desktop_app::content_authoring::fixtures::prompt("original");
+            prompt.content = content.to_owned();
+            view.accept_prompt(prompt, window, cx);
+            view.data_root = Some(std::path::PathBuf::from("/tmp/kitling-test"));
+            window.activate_window();
+        });
+        cx.run_until_parked();
+    };
+    accept("original", cx);
+    let body = view.read_with(cx, |view, _| view.body.clone());
+    body.update_in(cx, |body, window, cx| {
+        gpui::Focusable::focus_handle(body, cx).focus(window, cx);
+    });
+    cx.simulate_keystrokes("right right right");
+    cx.simulate_input("new ");
+    let caret = body.read_with(cx, |body, _| body.cursor());
+    assert_eq!(caret, 7);
+    let typed = body.read_with(cx, |body, _| body.value().to_string());
+
+    accept(&typed, cx);
+    assert_eq!(body.read_with(cx, |body, _| body.cursor()), caret);
+    cx.simulate_keystrokes("cmd-z");
+    assert_ne!(
+        body.read_with(cx, |body, _| body.value().to_string()),
+        typed,
+        "undo still reaches past the save"
+    );
+}
+
+#[gpui::test]
 fn editing_keeps_the_prompt_toolbar_actions_visible(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {

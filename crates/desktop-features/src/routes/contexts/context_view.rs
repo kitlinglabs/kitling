@@ -874,9 +874,17 @@ impl ContextView {
     ) {
         self.selected_collection_id = Some(document.collection_id.to_string());
         self.selected_document_id = Some(document.id.to_string());
-        self.document_body.update(cx, |state, cx| {
-            state.set_value(document.body.clone(), window, cx);
-        });
+        // A note read again with the text it has keeps the caret and undo history.
+        let unchanged = self
+            .authoring
+            .baseline()
+            .is_some_and(|open| open.id == document.id)
+            && *self.document_body.read(cx).text() == *document.body;
+        if !unchanged {
+            self.document_body.update(cx, |state, cx| {
+                state.set_value(document.body.clone(), window, cx);
+            });
+        }
         self.authoring.open(document);
         self.error = None;
     }

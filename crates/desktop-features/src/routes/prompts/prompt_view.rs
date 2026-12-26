@@ -507,7 +507,7 @@ impl PromptView {
             return;
         }
         self.authoring.new_prompt();
-        self.set_editor_text("", "", "", window, cx);
+        self.set_editor_text(("", "", ""), false, window, cx);
         self.pane = PromptPane::Editing(PromptEdit::default());
         self.error = None;
         self.title.read(cx).focus_handle(cx).focus(window, cx);
@@ -830,9 +830,8 @@ impl PromptView {
                 // Show the saved text, including a description derived from the content.
                 if let Some(prompt) = self.authoring.baseline() {
                     self.set_editor_text(
-                        &prompt.name,
-                        editable_description(prompt),
-                        &prompt.content,
+                        (&prompt.name, editable_description(prompt), &prompt.content),
+                        true,
                         window,
                         cx,
                     );
@@ -930,29 +929,36 @@ impl PromptView {
         self.authoring.is_dirty()
     }
 
+    /// Shows `name`, `description` and `content`. With `same_prompt`, a field that already holds
+    /// its text is left alone: setting it would move the caret to the start and drop its undo
+    /// history under someone still typing.
     fn set_editor_text(
         &self,
-        name: &str,
-        description: &str,
-        content: &str,
+        (name, description, content): (&str, &str, &str),
+        same_prompt: bool,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (name, description, content) =
-            (name.to_owned(), description.to_owned(), content.to_owned());
-        self.title
-            .update(cx, |state, cx| state.set_value(name, window, cx));
-        self.description
-            .update(cx, |state, cx| state.set_value(description, window, cx));
-        self.body
-            .update(cx, |state, cx| state.set_value(content, window, cx));
+        for (field, text) in [(&self.title, name), (&self.description, description)] {
+            if !same_prompt || *field.read(cx).text() != *text {
+                field.update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+            }
+        }
+        if !same_prompt || *self.body.read(cx).text() != *content {
+            self.body.update(cx, |state, cx| {
+                state.set_value(content.to_owned(), window, cx);
+            });
+        }
     }
 
     fn accept_prompt(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
+        let same_prompt = self
+            .authoring
+            .baseline()
+            .is_some_and(|open| open.id == prompt.id);
         self.set_editor_text(
-            &prompt.name,
-            editable_description(&prompt),
-            &prompt.content,
+            (&prompt.name, editable_description(&prompt), &prompt.content),
+            same_prompt,
             window,
             cx,
         );
