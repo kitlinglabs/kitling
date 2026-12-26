@@ -283,6 +283,42 @@ fn another_writers_commit_keeps_an_unsaved_local_edit(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn a_draft_kept_after_a_conflict_is_restored_into_the_conflict(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let resource_id = library.create_skill("Review", "# Review")?;
+        let head = library.head(&resource_id)?;
+        let (view, cx) = open_library(cx, &library);
+        select(&view, &resource_id, cx);
+        type_into(&view, Field::Content, "Local ", cx);
+        library.update_skill(&resource_id, "Renamed", "# Changed elsewhere", &head)?;
+        let competing = library.head(&resource_id)?;
+        deliver_canonical_change(&view, &resource_id, cx)?;
+        type_into(&view, Field::Content, "More ", cx);
+        pause(cx);
+
+        view.update(cx, |view, cx| {
+            view.resource_route.update(
+                cx,
+                crate::routes::resources::resource_route::ResourceRoute::reset_for_library_switch,
+            );
+        });
+        settle_library(cx);
+        select(&view, &resource_id, cx);
+        assert!(cx.has_pending_prompt(), "reopening offers the draft");
+        cx.simulate_prompt_answer("Review draft");
+        settle_library(cx);
+        assert_eq!(
+            edit_status(&view, cx),
+            Some(desktop_app::resource_edit_session::ResourceEditStatus::Conflict),
+            "the draft never passes for an edit of the version it conflicts with"
+        );
+        assert_eq!(library.head(&resource_id)?, competing);
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn preview_shows_the_description_above_the_body(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;

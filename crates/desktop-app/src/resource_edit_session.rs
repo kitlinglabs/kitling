@@ -274,6 +274,12 @@ impl ResourceEditSession {
         self.session_id
     }
 
+    /// The version this edit started from, which a newer one that conflicts with it never moves.
+    #[must_use]
+    pub const fn base_revision_id(&self) -> &RevisionId {
+        &self.base_revision_id
+    }
+
     #[must_use]
     pub const fn edit_generation(&self) -> u64 {
         self.edit_generation

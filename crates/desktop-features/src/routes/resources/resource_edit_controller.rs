@@ -530,7 +530,9 @@ impl ResourceRoute {
         let Some(detail) = self.selected_detail() else {
             return;
         };
-        let Some(snapshot) = self
+        // The version the edit started from: the shown detail may already be a newer one it
+        // conflicts with, and a draft that claims that one would be restored over it.
+        let Some((base_revision_id, snapshot)) = self
             .workflow
             .edit
             .session
@@ -541,7 +543,12 @@ impl ResourceRoute {
                     ResourceEditStatus::Clean | ResourceEditStatus::Saving
                 )
             })
-            .map(|session| session.current_snapshot().clone())
+            .map(|session| {
+                (
+                    session.base_revision_id().clone(),
+                    session.current_snapshot().clone(),
+                )
+            })
         else {
             return;
         };
@@ -554,7 +561,7 @@ impl ResourceRoute {
         let draft = build_resource_draft(
             draft_id,
             edit.resource_id.clone(),
-            detail.head_revision_id.clone(),
+            base_revision_id,
             base_bundle_digest,
             detail.resource.kind,
             &snapshot,
