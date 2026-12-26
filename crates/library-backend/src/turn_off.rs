@@ -126,78 +126,34 @@ impl SqliteLibraryBackend {
             ));
         }
         let mut session = storage::authoring::LibraryWriteSession::acquire(&self.data_root)?;
-        let snapshot = self.with_index_store(|store| {
-            let mut entries = Vec::with_capacity(resource_ids.len());
-            for resource_id in resource_ids {
-                let is_off = store.is_off(resource_id.as_str())?;
-                let resource = store.resource(resource_id.as_str())?;
-                let receipts = store.installations_for_resource(resource_id.as_str())?;
-                entries.push((resource_id.clone(), is_off, resource, receipts));
-            }
-            Ok(entries)
-        })?;
         let mut trashed = Vec::new();
         let mut refused = Vec::new();
         let mut trashed_paths: Vec<(String, Vec<String>)> = Vec::new();
 
-        for (resource_id, is_off, resource, receipts) in snapshot {
-            if !is_off {
-                refused.push(engine::mutations::RefusedResource {
-                    resource_id,
-                    reason: "This Resource is not turned off.".to_owned(),
-                });
-                continue;
-            }
-            let Some(resource) = resource else {
-                refused.push(engine::mutations::RefusedResource {
-                    resource_id,
-                    reason: "This Resource is no longer in the Library.".to_owned(),
-                });
-                continue;
+        for resource_id in resource_ids {
+            let (is_off, resource) = self.with_index_store(|store| {
+                Ok((
+                    store.is_off(resource_id.as_str())?,
+                    store.resource(resource_id.as_str())?,
+                ))
+            })?;
+            let result = match resource {
+                _ if !is_off => Err("This Resource is not turned off.".to_owned()),
+                None => Err("This Resource is no longer in the Library.".to_owned()),
+                Some(resource) => {
+                    let (gone, result) = self.trash_copies_of_off_locked(resource_id, &resource)?;
+                    if !gone.is_empty() {
+                        trashed_paths.push((resource_id.as_str().to_owned(), gone));
+                    }
+                    result
+                }
             };
-            let mut paths = Vec::new();
-            for source in &resource.sources {
-                if source.status != domain::resource::SourceStatus::Missing
-                    && !paths.contains(&source.real_path)
-                {
-                    paths.push(source.real_path.clone());
-                }
-            }
-            for receipt in &receipts {
-                if !paths.contains(&receipt.artifact_root) {
-                    paths.push(receipt.artifact_root.clone());
-                }
-            }
-            if paths.is_empty() {
-                refused.push(engine::mutations::RefusedResource {
-                    resource_id,
-                    reason: "No harness copy on disk to move to Trash.".to_owned(),
-                });
-                continue;
-            }
-            let mut moved = Vec::new();
-            let mut failure = None;
-            for path in paths {
-                let candidate = std::path::Path::new(&path);
-                if candidate.symlink_metadata().is_ok()
-                    && let Err(error) = self.trash.move_item(candidate)
-                {
-                    failure = Some(error.to_string());
-                    break;
-                }
-                moved.push(path);
-            }
-            if let Some(reason) = failure {
-                if !moved.is_empty() {
-                    trashed_paths.push((resource_id.as_str().to_owned(), moved));
-                }
-                refused.push(engine::mutations::RefusedResource {
-                    resource_id,
-                    reason: format!("Couldn’t move copy to Trash: {reason}"),
-                });
-            } else {
-                trashed.push(resource_id.clone());
-                trashed_paths.push((resource_id.as_str().to_owned(), moved));
+            match result {
+                Ok(()) => trashed.push(resource_id.clone()),
+                Err(reason) => refused.push(engine::mutations::RefusedResource {
+                    resource_id: resource_id.clone(),
+                    reason,
+                }),
             }
         }
 
@@ -219,6 +175,69 @@ impl SqliteLibraryBackend {
         }
 
         Ok(MutationOutcome::OffCopiesTrashed { trashed, refused })
+    }
+
+    /// Moves every copy of the Off `resource` to the Trash, reviewed as a deletion's are: a link
+    /// to files outside the folders Kitling may remove from leaves alone, and one copy that can't
+    /// be moved safely keeps them all. Returns the recorded paths whose copy is gone, also after
+    /// a move that failed part way, and why it stopped.
+    fn trash_copies_of_off_locked(
+        &self,
+        resource_id: &ResourceId,
+        resource: &domain::resource::Resource,
+    ) -> Result<(Vec<String>, Result<(), String>), SqliteLibraryBackendError> {
+        let (_, projects, targets, installations) =
+            self.load_resource_deletion_metadata(resource_id)?;
+        let sources = resource
+            .sources
+            .iter()
+            .filter(|source| source.status != SourceStatus::Missing)
+            .collect::<Vec<_>>();
+        if sources.is_empty() && installations.is_empty() {
+            let reason = "No harness copy on disk to move to Trash.".to_owned();
+            return Ok((Vec::new(), Err(reason)));
+        }
+        let Some(head) = self.with_index_store(|store| store.resource_head(resource_id))? else {
+            let reason = "This Resource is no longer in the Library.".to_owned();
+            return Ok((Vec::new(), Err(reason)));
+        };
+        let mut plan = self.resource_deletion_plan(
+            resource,
+            head.revision_id,
+            &projects,
+            &targets,
+            &installations,
+        );
+        plan.confirm_changed_copies();
+        if let Some(blocked) = plan
+            .artifacts
+            .iter()
+            .chain(&plan.linked_aliases)
+            .find(|artifact| artifact.state == DeletionArtifactState::Blocked)
+        {
+            let reason = format!(
+                "Kitling can’t move the copy at {} safely, so nothing was moved.",
+                blocked.display_path
+            );
+            return Ok((Vec::new(), Err(reason)));
+        }
+        let result = self
+            .prepare_resource_deletion_locked(&plan)
+            .and_then(|prepared| self.trash_prepared_natives(&prepared))
+            .map_err(|error| format!("Couldn’t move copy to Trash: {error}"));
+        let is_gone = |path: &str| std::fs::symlink_metadata(path).is_err();
+        let gone = sources
+            .iter()
+            .filter(|source| is_gone(&source.logical_path) || is_gone(&source.real_path))
+            .map(|source| source.real_path.clone())
+            .chain(
+                installations
+                    .iter()
+                    .filter(|receipt| is_gone(&receipt.artifact_root))
+                    .map(|receipt| receipt.artifact_root.clone()),
+            )
+            .collect();
+        Ok((gone, result))
     }
 
     fn remove_linked_aliases_of_off(

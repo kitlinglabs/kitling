@@ -891,7 +891,7 @@ impl SqliteLibraryBackend {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn prepare_resource_deletion_locked(
+    pub(super) fn prepare_resource_deletion_locked(
         &self,
         plan: &ResourceDeletionPlan,
     ) -> Result<PreparedDeletion, SqliteLibraryBackendError> {
@@ -1206,6 +1206,41 @@ impl SqliteLibraryBackend {
             harnesses::linked_delivery::remove_link_to_changed_copy(target, receipt)?;
         }
         remove_source_aliases(&prepared.source_alias_removals)?;
+        Ok(())
+    }
+
+    /// [`Self::remove_prepared_natives`], but every real copy goes to the Trash; only links are
+    /// unlinked.
+    pub(super) fn trash_prepared_natives(
+        &self,
+        prepared: &PreparedDeletion,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let trash = |target: &HarnessTarget,
+                     copy: &domain::installation::InstallationReceipt,
+                     expected: &str| {
+            harnesses::workflow::trash_changed_copy(target, copy, expected, |path| {
+                self.trash.move_item(path)
+            })
+        };
+        for (target, receipt) in prepared.linked_aliases() {
+            self.harness_target_gateway.remove(target, receipt)?;
+        }
+        for (target, receipt) in &prepared.changed_copy_links {
+            harnesses::linked_delivery::remove_link_to_changed_copy(target, receipt)?;
+        }
+        remove_source_aliases(&prepared.source_alias_removals)?;
+        for (target, copy, expected) in &prepared.trash_moves {
+            trash(target, copy, expected)?;
+        }
+        for (target, copy) in prepared
+            .receipt_removals
+            .iter()
+            .filter(|(_, receipt)| receipt.linked_alias.is_none())
+            .chain(&prepared.source_removals)
+        {
+            let expected = harnesses::workflow::changed_copy_fingerprint(target, copy)?;
+            trash(target, copy, &expected)?;
+        }
         Ok(())
     }
 
@@ -1663,7 +1698,7 @@ pub(super) fn availability_removal_history(
     }
 }
 
-struct PreparedDeletion {
+pub(super) struct PreparedDeletion {
     bundle_digest: String,
     trash_moves: Vec<(
         HarnessTarget,

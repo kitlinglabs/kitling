@@ -183,3 +183,91 @@ fn a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable() -> Result<(
     }
     Ok(())
 }
+
+fn trash_adopted_off_copy(
+    library: &Path,
+    home: &Path,
+    trash: &Path,
+) -> Result<MutationOutcome, Box<dyn Error>> {
+    let environment = installed_home_environment(home);
+    let coordinator = test_coordinator(
+        SqliteLibraryBackend::new(library, environment.clone()).with_trash_folder(trash),
+    );
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discover_native_resources(&environment, &[])?
+            .candidates
+            .into_boxed_slice(),
+    })?;
+    let id = storage::test_support::test_id::<ResourceId>(
+        load_test_snapshot(library)?.resources[0].id.clone(),
+    );
+    coordinator.mutate(LibraryMutation::TurnOff {
+        resource_ids: vec![id.clone()],
+    })?;
+    let CommandResult::Mutation { outcome, .. } =
+        coordinator.mutate(LibraryMutation::TrashOffCopies {
+            resource_ids: vec![id],
+        })?
+    else {
+        return Err("trashing answered with another result".into());
+    };
+    Ok(outcome)
+}
+
+#[test]
+fn trashing_an_off_copy_removes_a_link_and_never_the_files_behind_it() -> Result<(), Box<dyn Error>>
+{
+    let (library, home, trash) = (tempdir()?, tempdir()?, tempdir()?);
+    let own = home.path().join("dev/dotfiles/sheets");
+    let link = home.path().join(".claude/skills/sheets");
+    fs::create_dir_all(&own)?;
+    fs::create_dir_all(home.path().join(".claude/skills"))?;
+    fs::write(own.join("SKILL.md"), skill_md("sheets", "Sheets", "Sheets"))?;
+    std::os::unix::fs::symlink(&own, &link)?;
+
+    let outcome = trash_adopted_off_copy(library.path(), home.path(), trash.path())?;
+    assert!(
+        matches!(&outcome, MutationOutcome::OffCopiesTrashed { trashed, refused }
+            if trashed.len() == 1 && refused.is_empty()),
+        "{outcome:?}"
+    );
+    assert!(own.join("SKILL.md").exists(), "the person's folder stays");
+    assert!(fs::symlink_metadata(&link).is_err(), "the link is gone");
+    assert_eq!(fs::read_dir(trash.path())?.count(), 0);
+    assert!(
+        load_test_snapshot(library.path())?.resources[0]
+            .sources
+            .iter()
+            .all(|source| source.status == domain::resource::SourceStatus::Missing)
+    );
+    Ok(())
+}
+
+#[test]
+fn trashing_an_off_copy_moves_the_real_folder_and_removes_links_to_it() -> Result<(), Box<dyn Error>>
+{
+    let (library, home, trash) = (tempdir()?, tempdir()?, tempdir()?);
+    let shared = home.path().join(".agents/skills/sheets");
+    let link = home.path().join(".claude/skills/sheets");
+    fs::create_dir_all(&shared)?;
+    fs::create_dir_all(home.path().join(".claude/skills"))?;
+    fs::write(
+        shared.join("SKILL.md"),
+        skill_md("sheets", "Sheets", "Sheets"),
+    )?;
+    std::os::unix::fs::symlink("../../.agents/skills/sheets", &link)?;
+
+    let outcome = trash_adopted_off_copy(library.path(), home.path(), trash.path())?;
+    assert!(
+        matches!(&outcome, MutationOutcome::OffCopiesTrashed { trashed, refused }
+            if trashed.len() == 1 && refused.is_empty()),
+        "{outcome:?}"
+    );
+    assert!(!shared.exists());
+    assert!(
+        fs::symlink_metadata(&link).is_err(),
+        "no dangling link stays"
+    );
+    assert!(trash.path().join("sheets/SKILL.md").exists());
+    Ok(())
+}
