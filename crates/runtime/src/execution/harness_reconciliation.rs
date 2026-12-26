@@ -451,11 +451,12 @@ fn reconcile_target(
     }
     if let Some(hold) = plan.hold {
         // The person renames the item, replaces what is there, or keeps it: never automatic.
+        // An unsaved edit waits for observation, whose own pass delivers after saving it.
         tracing::debug!(
             resource_id = %detail.resource.id,
             target_id = %target.id,
             ?hold,
-            "automatic Harness delivery left this Target alone: its name is taken there"
+            "automatic Harness delivery left this Target alone: it would write over other content"
         );
         scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
         return ReconcileTargetOutcome::Continue;

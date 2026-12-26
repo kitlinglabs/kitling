@@ -1,15 +1,17 @@
 //! What keeps an item from being delivered under its name: the person's own folder or file there,
 //! or another item that answers to the name in the same harness. Kitling writes over neither on
-//! its own; the one Target waits, and the detail says why and offers a way on.
+//! its own; the one Target waits, and the detail says why and offers a way on. An edit to
+//! Kitling's own copy that is not saved yet waits the same way, until observation takes it in.
 
 use std::path::{Path, PathBuf};
 
-use domain::installation::{HarnessTarget, InstallationReceipt};
+use domain::installation::{HarnessTarget, InstallationReceipt, InstallationStatus};
 use domain::resource::{NativeSourceRef, Resource, ResourceKind, SourceStatus};
 use engine::read_models::OtherResource;
 use engine::target_application::{DeliveryHold, TargetApplicationError, TargetInstallPlan};
 use harnesses::error::HarnessError;
 
+use super::source_reconciliation::delivered_copy_status;
 use super::taken_instruction::{changed_copy, same_path};
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 
@@ -29,6 +31,16 @@ impl SqliteLibraryBackend {
         if !changes_bytes {
             return Ok(None);
         }
+        let snapshot = self.plan_snapshot(&resource.id, targets)?;
+        let target = snapshot
+            .targets
+            .iter()
+            .find(|target| target.id == plan.target.id);
+        if target.is_some_and(|target| {
+            self.has_unsaved_edit(resource, target, &snapshot.installation_receipts)
+        }) {
+            return Ok(Some(DeliveryHold::UnsavedEdit));
+        }
         if (plan.replaces_unverified_files()
             || plan.instruction_file_taken(resource.kind).is_some())
             && self.has_other_holder(&resource.id, &plan.target.id, &plan.plan.changes)
@@ -38,12 +50,7 @@ impl SqliteLibraryBackend {
         if plan.instruction_file_taken(resource.kind).is_some() {
             return Ok(Some(DeliveryHold::PersonsCopy));
         }
-        let snapshot = self.plan_snapshot(&resource.id, targets)?;
-        let Some(target) = snapshot
-            .targets
-            .iter()
-            .find(|target| target.id == plan.target.id)
-        else {
+        let Some(target) = target else {
             return Ok(None);
         };
         if self.other_kind_holder(resource, target).is_some() {
@@ -52,6 +59,27 @@ impl SqliteLibraryBackend {
         Ok(self
             .persons_copy_in_the_way(resource, target, &snapshot.installation_receipts)
             .map(|_| DeliveryHold::PersonsCopy))
+    }
+
+    /// Whether the copy delivered to `target` differs from its receipt, whatever status the
+    /// receipt has stored: an edit stays unrecorded until it settles.
+    fn has_unsaved_edit(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+        receipts: &[InstallationReceipt],
+    ) -> bool {
+        receipts
+            .iter()
+            .filter(|receipt| {
+                receipt.resource_id == resource.id
+                    && receipt.target_id == target.id
+                    && receipt.linked_alias.is_none()
+            })
+            .any(|receipt| {
+                delivered_copy_status(&self.harness_target_gateway, resource, target, receipt)
+                    == Some(InstallationStatus::Modified)
+            })
     }
 
     /// A plan refused because a tracked copy changed is refused as [`HarnessError::NameTaken`]

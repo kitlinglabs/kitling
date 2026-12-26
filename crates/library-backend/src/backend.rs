@@ -1614,8 +1614,10 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
         self.taken_names.planned(
             &resource.id,
             (&plan.target.id, plan.target.harness, plan.target.scope),
-            // An Instruction has a file, not a name.
-            plan.hold.is_some() && resource.kind != domain::resource::ResourceKind::Instruction,
+            // An Instruction has a file, not a name, and an unsaved edit is in Kitling's own copy.
+            plan.hold
+                .is_some_and(|hold| hold != engine::target_application::DeliveryHold::UnsavedEdit)
+                && resource.kind != domain::resource::ResourceKind::Instruction,
         );
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);

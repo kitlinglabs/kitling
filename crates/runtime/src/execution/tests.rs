@@ -3904,7 +3904,7 @@ fn an_unchanged_target_is_not_planned_again() -> TestResult {
 }
 
 #[test]
-fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult {
+fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again_and_left_alone() -> TestResult {
     let fixture = InSyncFixture::new(std::time::Duration::ZERO)?;
     let target_id = fixture.remembered_pass()?;
     // Same size, other bytes: only the change time tells.
@@ -3913,7 +3913,10 @@ fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again() -> TestResult 
     std::fs::write(&fixture.copy, &edited)?;
     let (scheduler, plans) = fixture.pass();
     assert!(plans > 0, "the edited copy was planned again");
-    assert!(scheduler.automatic_mutation_pending(&fixture.resource_id, &target_id));
+    assert!(
+        !scheduler.automatic_mutation_pending(&fixture.resource_id, &target_id),
+        "nothing writes over an edit that is not saved yet"
+    );
     Ok(())
 }
 

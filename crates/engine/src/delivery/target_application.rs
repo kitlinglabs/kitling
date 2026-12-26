@@ -120,7 +120,7 @@ pub struct TargetInstallPlan {
     pub sync_blocked_by_guard: bool,
 }
 
-/// What already has the name a Resource would be delivered under.
+/// What a delivery would write over.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeliveryHold {
     /// Another Resource, by its copy there or by the name alone where the harness runs Commands
@@ -128,6 +128,9 @@ pub enum DeliveryHold {
     OtherResource,
     /// A folder or file of the person's own with other content.
     PersonsCopy,
+    /// Kitling's own copy, edited since it was delivered. Source observation saves the edit
+    /// once it settles, and delivery follows.
+    UnsavedEdit,
 }
 
 impl TargetInstallPlan {

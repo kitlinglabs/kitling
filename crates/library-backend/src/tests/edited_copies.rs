@@ -359,6 +359,24 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 #[test]
+fn delivery_never_writes_over_an_edit_that_is_not_saved_yet() -> Result<(), Box<dyn Error>> {
+    for observed in [false, true] {
+        let fixture = Delivered::new()?;
+        fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+        if observed {
+            fixture.observe()?;
+        }
+        assert_eq!(fixture.deliver()?, 0, "observed: {observed}");
+        assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, EDITED_SKILL);
+
+        fixture.observe_after_quiet()?;
+        assert_eq!(fixture.library_text()?, EDITED_SKILL, "then it is taken in");
+        assert!(fixture.deliver()? > 0, "and reaches the other harnesses");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_every_harness()
 -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;

@@ -452,6 +452,25 @@ pub(crate) struct ReviewedCopy {
     pub(crate) status: InstallationStatus,
 }
 
+/// What is on disk at `receipt`'s copy, or `None` when it can't be read.
+pub(crate) fn delivered_copy_status(
+    gateway: &NativeHarnessTargetGateway,
+    resource: &domain::resource::Resource,
+    target: &domain::installation::HarnessTarget,
+    receipt: &InstallationReceipt,
+) -> Option<InstallationStatus> {
+    let observed = gateway.inspect(resource, target, Some(receipt)).ok()?;
+    // Finder's `.DS_Store`, Python's `__pycache__/` and line endings are no edit.
+    let only_noise = observed == InstallationStatus::Modified
+        && receipt.linked_alias.is_none()
+        && crate::edit_review::only_noise_changed(Path::new(&receipt.artifact_root), receipt);
+    Some(if only_noise {
+        InstallationStatus::InSync
+    } else {
+        observed
+    })
+}
+
 fn review_delivered_copies(
     snapshot: &LibrarySnapshot,
     environment: &HarnessEnvironment,
@@ -503,19 +522,7 @@ fn review_delivered_copies(
                 .resources
                 .iter()
                 .find(|resource| resource.id == receipt.resource_id)?;
-            let observed = match gateway.inspect(resource, target, Some(receipt)).ok()? {
-                // Finder's `.DS_Store`, Python's `__pycache__/` and line endings are no edit.
-                InstallationStatus::Modified
-                    if receipt.linked_alias.is_none()
-                        && crate::edit_review::only_noise_changed(
-                            Path::new(&receipt.artifact_root),
-                            receipt,
-                        ) =>
-                {
-                    InstallationStatus::InSync
-                }
-                observed => observed,
-            };
+            let observed = delivered_copy_status(&gateway, resource, target, receipt)?;
             let status = match (receipt.status, observed) {
                 (InstallationStatus::Modified, InstallationStatus::Modified) => return None,
                 (_, InstallationStatus::Modified)
