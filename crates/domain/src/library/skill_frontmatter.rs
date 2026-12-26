@@ -59,20 +59,22 @@ pub fn frontmatter_description(content: &str) -> Option<String> {
     None
 }
 
-/// Decodes a top-level frontmatter value: `value` is the text after the key's colon, and a block
-/// (`|`) or folded (`>`) scalar, or one continued on the next lines, takes its indented lines
-/// from `lines`.
+/// Decodes a top-level frontmatter value, where `value` is the text after the key's colon.
+///
+/// A block (`|`) or folded (`>`) scalar, or a plain or quoted one wrapped over several lines,
+/// takes its indented lines from `lines`.
 pub fn frontmatter_value<'a, I>(value: &str, lines: &mut std::iter::Peekable<I>) -> String
 where
     I: Iterator<Item = &'a str>,
 {
     let value = value.trim();
-    if !matches!(value, "" | ">" | ">-" | ">+" | "|" | "|-" | "|+") {
-        return decode_yaml_scalar(value);
-    }
+    let (literal, mut content_indent) = match block_header(value) {
+        Some(header) => header,
+        None if value.is_empty() => (false, None),
+        None => return decode_yaml_scalar(&folded_scalar(value, lines)),
+    };
 
     let mut block_lines = Vec::new();
-    let mut content_indent = None;
     while let Some(&line) = lines.peek() {
         if line.trim().is_empty() {
             block_lines.push(String::new());
@@ -90,7 +92,6 @@ where
         lines.next();
     }
 
-    let literal = value.starts_with('|');
     let mut result = String::new();
     for (index, line) in block_lines.iter().enumerate() {
         result.push_str(line);
@@ -104,6 +105,79 @@ where
         }
     }
     result.trim().to_owned()
+}
+
+/// Whether a block scalar's header (`>`, `|-`, `>2 # note`) starts a literal one, and the
+/// indentation it states. `None` for a value that is no such header.
+fn block_header(value: &str) -> Option<(bool, Option<usize>)> {
+    let literal = value.starts_with('|');
+    let rest = value.strip_prefix(['|', '>'])?;
+    let (indicators, comment) = rest
+        .split_once([' ', '\t'])
+        .map_or((rest, ""), |(indicators, comment)| {
+            (indicators, comment.trim_start())
+        });
+    let known = indicators
+        .bytes()
+        .all(|byte| matches!(byte, b'+' | b'-' | b'1'..=b'9'));
+    if !known || !(comment.is_empty() || comment.starts_with('#')) {
+        return None;
+    }
+    let indent = indicators
+        .bytes()
+        .find(u8::is_ascii_digit)
+        .map(|digit| usize::from(digit - b'0'));
+    Some((literal, indent))
+}
+
+/// Joins a plain or quoted scalar that starts with `value` with its indented continuation
+/// lines: a line break reads as a space, and each blank line as a line break.
+fn folded_scalar<'v, 'a, I>(value: &'v str, lines: &mut std::iter::Peekable<I>) -> Cow<'v, str>
+where
+    I: Iterator<Item = &'a str>,
+{
+    let quote = value
+        .chars()
+        .next()
+        .filter(|first| matches!(first, '"' | '\''));
+    let mut folded = Cow::Borrowed(value);
+    let mut blank_lines = 0;
+    while !quote.is_some_and(|quote| closes_quote(&folded, quote)) {
+        let Some(&line) = lines.peek() else { break };
+        let text = line.trim();
+        if text.is_empty() {
+            blank_lines += 1;
+        } else if !line.starts_with([' ', '\t']) || (quote.is_none() && text.starts_with('#')) {
+            break;
+        } else {
+            let folded = folded.to_mut();
+            if blank_lines == 0 {
+                folded.push(' ');
+            }
+            folded.extend(std::iter::repeat_n('\n', blank_lines));
+            folded.push_str(text);
+            blank_lines = 0;
+        }
+        lines.next();
+    }
+    folded
+}
+
+/// Whether the scalar `text`, which starts with `quote`, also holds the quote that ends it.
+fn closes_quote(text: &str, quote: char) -> bool {
+    let mut characters = text.chars().skip(1).peekable();
+    while let Some(character) = characters.next() {
+        if quote == '"' && character == '\\' {
+            characters.next();
+        } else if character == quote {
+            if quote == '\'' && characters.peek() == Some(&quote) {
+                characters.next();
+            } else {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[must_use]
@@ -414,6 +488,49 @@ mod tests {
         assert_eq!(declared("---\nname: a\ndescription: \"\"\n---\n"), None);
         assert_eq!(declared("---\nname: a\n---\n"), None);
         assert_eq!(declared("description: Not frontmatter\n"), None);
+    }
+
+    #[test]
+    fn a_wrapped_description_is_read_whole_and_survives_a_rewrite() {
+        for (written, read) in [
+            (
+                "Reviews diffs and\n  flags risks.",
+                "Reviews diffs and flags risks.",
+            ),
+            (
+                "\"Reviews: diffs\n  and \\\"risks\\\"\"",
+                "Reviews: diffs and \"risks\"",
+            ),
+            ("'It''s for\n  reviews'", "It's for reviews"),
+            ("One\n\n  Two", "One\nTwo"),
+            ("Reviews diffs\n  # a comment", "Reviews diffs"),
+            (">2\n  Reviews\n  diffs", "Reviews diffs"),
+            ("|2-\n  Reviews\n  diffs", "Reviews\ndiffs"),
+            ("> # folded\n  Reviews\n  diffs", "Reviews diffs"),
+            ("> 5 files", "> 5 files"),
+        ] {
+            let content = format!("---\ndescription: {written}\nname: a\n---\nBody\n");
+            assert_eq!(
+                frontmatter_description(&content).as_deref(),
+                Some(read),
+                "{written}"
+            );
+            let rewritten = with_skill_identity(&content, None, "b", read);
+            assert_eq!(
+                frontmatter_description(&rewritten).as_deref(),
+                Some(read),
+                "{rewritten}"
+            );
+            assert!(rewritten.contains("\nname: b\n"), "{rewritten}");
+        }
+    }
+
+    #[test]
+    fn a_closed_quote_takes_no_further_line() {
+        assert_eq!(
+            frontmatter_description("---\ndescription: \"Done\"\n  stray\n---\n").as_deref(),
+            Some("Done")
+        );
     }
 
     #[test]
