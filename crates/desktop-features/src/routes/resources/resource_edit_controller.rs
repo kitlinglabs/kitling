@@ -420,6 +420,25 @@ impl ResourceRoute {
             inspector.replace_edit_snapshot(&snapshot, window, cx);
         });
         self.resource_edit_state_changed(true, cx);
+        self.show_newer_version_after_discard(window, cx);
+    }
+
+    /// An edit that conflicted kept the version it started from on screen; without it, the
+    /// newer one already read takes its place.
+    fn show_newer_version_after_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.workflow.edit.session.as_ref() else {
+            return;
+        };
+        let newer = self
+            .selected_detail()
+            .filter(|detail| {
+                detail.resource.id == *session.resource_id()
+                    && detail.head_revision_id != *session.base_revision_id()
+            })
+            .cloned();
+        if let Some(detail) = newer {
+            self.replace_detail(detail, window, cx);
+        }
     }
 
     pub(crate) fn discard_resource_edit_of(
@@ -444,6 +463,7 @@ impl ResourceRoute {
         let edit = &mut self.workflow.edit;
         edit.draft_write.cancel();
         edit.drafts.set(DraftPersistence::Clean);
+        self.show_newer_version_after_discard(window, cx);
         cx.notify();
     }
 

@@ -55,6 +55,13 @@ impl<S, R> SaveAdmission<S, R> {
         }
     }
 
+    /// The person gave up the edit that conflicted.
+    pub(crate) fn abandon_conflict(&mut self) {
+        if self.is_conflicted() {
+            self.lane = Lane::Idle;
+        }
+    }
+
     pub(crate) fn commit(&mut self, saved: S) {
         self.base = saved;
         self.lane = Lane::Idle;

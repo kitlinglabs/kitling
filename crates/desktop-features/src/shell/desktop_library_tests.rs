@@ -319,6 +319,38 @@ fn a_draft_kept_after_a_conflict_is_restored_into_the_conflict(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn discarding_a_conflicted_edit_shows_the_newer_version(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let resource_id = library.create_skill("Review", "# Review")?;
+        let head = library.head(&resource_id)?;
+        let (view, cx) = open_library(cx, &library);
+        select(&view, &resource_id, cx);
+        type_into(&view, Field::Content, "Local ", cx);
+        pause(cx);
+        library.update_skill(&resource_id, "Renamed", "# Changed elsewhere", &head)?;
+        deliver_canonical_change(&view, &resource_id, cx)?;
+
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                route.discard_and_finish_editing(window, cx);
+            });
+        });
+        pause(cx);
+        assert_eq!(
+            edit_status(&view, cx),
+            Some(desktop_app::resource_edit_session::ResourceEditStatus::Clean)
+        );
+        assert_eq!(
+            inspector_text(&view, Field::Content, cx),
+            "# Changed elsewhere"
+        );
+        assert!(stored_draft(&view, &resource_id, cx)?.is_none());
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn preview_shows_the_description_above_the_body(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;

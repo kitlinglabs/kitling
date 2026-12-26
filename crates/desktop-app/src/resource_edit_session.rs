@@ -425,9 +425,12 @@ impl ResourceEditSession {
         description
     }
 
+    /// Puts the base back and ends a conflict with a newer version, which the session then
+    /// takes through [`Self::admit_authoritative_update`].
     pub fn discard_edits(&mut self) -> ResourceEditSnapshot {
         let base = self.save.base().clone();
         self.edit(base.clone());
+        self.save.abandon_conflict();
         base
     }
 
