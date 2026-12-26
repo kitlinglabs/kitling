@@ -197,14 +197,14 @@ pub fn due_check(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<DueChe
 
 /// How a skill's updates go once its before-update check is switched `on` or off.
 ///
-/// On holds them for the check; off lets a skill that `follows` a source follow it again.
-/// `None` when nothing changes.
+/// On holds them for the check; off ends that hold, whether or not an update waits yet. `None`
+/// for a skill that `follows` no source, which has no updates.
 #[must_use]
 pub const fn before_update_follows(on: CheckSwitch, follows: bool) -> Option<FollowUpdates> {
     match (on, follows) {
-        (CheckSwitch::On, _) => Some(FollowUpdates::HeldForCheck),
-        (CheckSwitch::Off, true) => Some(FollowUpdates::Following),
-        (CheckSwitch::Off, false) => None,
+        (_, false) => None,
+        (CheckSwitch::On, true) => Some(FollowUpdates::HeldForCheck),
+        (CheckSwitch::Off, true) => Some(FollowUpdates::CheckRemoved),
     }
 }
 
@@ -973,8 +973,8 @@ mod tests {
     fn the_before_update_check_holds_updates_and_releases_only_a_followed_skill() {
         let cases = [
             (CheckSwitch::On, true, Some(FollowUpdates::HeldForCheck)),
-            (CheckSwitch::On, false, Some(FollowUpdates::HeldForCheck)),
-            (CheckSwitch::Off, true, Some(FollowUpdates::Following)),
+            (CheckSwitch::On, false, None),
+            (CheckSwitch::Off, true, Some(FollowUpdates::CheckRemoved)),
             (CheckSwitch::Off, false, None),
         ];
         for (on, follows, expected) in cases {

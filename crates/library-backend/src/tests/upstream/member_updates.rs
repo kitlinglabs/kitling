@@ -665,3 +665,39 @@ fn holding_for_a_check_never_replaces_the_persons_own_pause() -> Result<(), Box<
     );
     Ok(())
 }
+
+#[test]
+fn removing_the_check_ends_its_hold_and_only_that() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let review = member_named(&fixture, &source_id, "code-review")?;
+    for (resource_id, held) in [
+        (&notes, FollowUpdates::HeldForCheck),
+        (&review, FollowUpdates::Paused),
+    ] {
+        for updates in [held, FollowUpdates::CheckRemoved] {
+            fixture
+                .coordinator
+                .mutate(LibraryMutation::SetUpstreamUpdates {
+                    resource_id: resource_id.clone(),
+                    updates,
+                })?;
+        }
+    }
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('b', &notes_at("2"), &review_at("2"))?,
+    )?;
+    assert!(
+        content(&fixture, &notes)?.ends_with("# Notes 2\n"),
+        "the skill follows its source again"
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &review)?,
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Chosen)),
+        "the person's own pause stays"
+    );
+    Ok(())
+}

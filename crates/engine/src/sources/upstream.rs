@@ -292,6 +292,8 @@ pub enum FollowUpdates {
     Following,
     Paused,
     HeldForCheck,
+    /// The before-update check is off: a hold it caused ends, and the person's own pause stays.
+    CheckRemoved,
     Regressed,
     Unfinished,
     TooClose,

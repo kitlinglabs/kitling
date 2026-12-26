@@ -1226,7 +1226,7 @@ impl EvalsView {
             CheckKind::OnSave => checks.on_save = on,
             CheckKind::BeforeUpdate => checks.before_update = on,
         }
-        let follows = card.update_waiting.is_some();
+        let follows = card.from_source;
         let Some(write) = self.write_checks(resource_id.clone(), checks, cx) else {
             return;
         };

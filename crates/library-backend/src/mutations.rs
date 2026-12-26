@@ -534,6 +534,7 @@ pub(crate) fn mutation_ledger_details(
                 engine::upstream::FollowUpdates::Following => "following",
                 engine::upstream::FollowUpdates::Paused => "paused",
                 engine::upstream::FollowUpdates::HeldForCheck => "held-for-check",
+                engine::upstream::FollowUpdates::CheckRemoved => "check-removed",
                 engine::upstream::FollowUpdates::Regressed => "regressed",
                 engine::upstream::FollowUpdates::Unfinished => "unfinished",
                 engine::upstream::FollowUpdates::TooClose => "too-close",

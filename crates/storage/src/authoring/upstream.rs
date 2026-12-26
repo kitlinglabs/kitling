@@ -1157,6 +1157,19 @@ pub fn set_upstream_updates(
     let store = session.store()?;
     let (source, mut row) =
         followed_source(store, resource_id)?.ok_or_else(|| follows_no_source(resource_id))?;
+    if updates == FollowUpdates::CheckRemoved
+        && !matches!(
+            row.follow.paused,
+            Some(
+                PauseReason::Checking
+                    | PauseReason::Regressed
+                    | PauseReason::Unfinished
+                    | PauseReason::TooClose
+            )
+        )
+    {
+        return Ok(());
+    }
     match updates {
         FollowUpdates::Paused => {
             row.follow.paused.get_or_insert(PauseReason::Chosen);
@@ -1188,7 +1201,7 @@ pub fn set_upstream_updates(
                 row.follow.paused = Some(PauseReason::TooClose);
             }
         }
-        FollowUpdates::Following => {
+        FollowUpdates::Following | FollowUpdates::CheckRemoved => {
             let resource = store
                 .resource_summary_for_upstream(resource_id.as_str())?
                 .ok_or_else(|| {
