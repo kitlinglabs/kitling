@@ -925,7 +925,10 @@ where
         let mut session = LibraryWriteSession::acquire(data_root)?;
         let (source, mut row) = followed_source(session.store()?, resource_id)?
             .ok_or_else(|| follows_no_source(resource_id))?;
-        row.follow = MemberFollow::default();
+        row.follow = MemberFollow {
+            paused: check_hold(session.store()?, resource_id)?,
+            ..MemberFollow::default()
+        };
         let mut snapshot = load_for_write(&mut session, false)?;
         let index = snapshot
             .resources
@@ -1148,6 +1151,16 @@ fn follows_no_source(resource_id: &ResourceId) -> AuthoringError {
     .into()
 }
 
+/// The pause a skill following its source starts with: one whose updates are checked before they
+/// apply holds the next one too, not only the first after the check was turned on.
+fn check_hold(
+    store: &LibraryStore,
+    resource_id: &ResourceId,
+) -> Result<Option<PauseReason>, AuthoringError> {
+    let checked = store.eval_checks(resource_id)?.before_update.is_on();
+    Ok(checked.then_some(PauseReason::Checking))
+}
+
 pub fn set_upstream_updates(
     data_root: &Path,
     resource_id: &ResourceId,
@@ -1212,7 +1225,7 @@ pub fn set_upstream_updates(
                     )
                 })?;
             row.follow = MemberFollow {
-                paused: None,
+                paused: check_hold(store, resource_id)?,
                 held_digest: None,
                 resumed_digest: Some(BundleDigest::of_manifest(&resource.files)),
             };

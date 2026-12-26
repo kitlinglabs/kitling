@@ -701,3 +701,46 @@ fn removing_the_check_ends_its_hold_and_only_that() -> Result<(), Box<dyn Error>
     );
     Ok(())
 }
+
+#[test]
+fn every_update_waits_for_the_check_not_only_the_first() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    fixture.coordinator.execute(LibraryCommand::SetEvalChecks {
+        generation: fixture.coordinator.current_generation()?,
+        resource_id: notes.clone(),
+        checks: engine::eval_records::EvalChecks {
+            before_update: engine::eval_records::CheckSwitch::On,
+            ..engine::eval_records::EvalChecks::default()
+        },
+    })?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::SetUpstreamUpdates {
+            resource_id: notes.clone(),
+            updates: FollowUpdates::HeldForCheck,
+        })?;
+    for (commit, version, applied) in [('b', "2", "# Notes\n"), ('c', "3", "# Notes 2\n")] {
+        apply_update(
+            &fixture,
+            &source_id,
+            &two_skills(commit, &notes_at(version), REVIEW)?,
+        )?;
+        assert!(
+            content(&fixture, &notes)?.ends_with(applied),
+            "update {version} waits for its check"
+        );
+        assert_eq!(
+            updates_of(&fixture, &source_id, &notes)?,
+            FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Checking))
+        );
+        fixture
+            .coordinator
+            .mutate(LibraryMutation::UseSourceVersion {
+                resource_id: notes.clone(),
+            })?;
+    }
+    assert!(content(&fixture, &notes)?.ends_with("# Notes 3\n"));
+    Ok(())
+}
