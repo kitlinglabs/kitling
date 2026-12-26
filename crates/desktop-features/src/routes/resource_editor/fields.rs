@@ -430,6 +430,11 @@ impl RenderOnce for EditorFields {
                         editor.authoring.is_conflicted(),
                     )),
             )
+            .when(editor.authoring.is_conflicted(), |this| {
+                this.child(grouped_form_divider(cx)).child(
+                    grouped_form_row("editor-conflict-row").child(super::conflict_notice(&view)),
+                )
+            })
             .child(grouped_form_divider(cx))
             .child(
                 grouped_form_row("editor-name-row")

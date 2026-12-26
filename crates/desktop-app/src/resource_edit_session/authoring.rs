@@ -522,6 +522,42 @@ impl ResourceAuthoringSession {
         })
     }
 
+    /// Ends a conflict with `detail`, the Resource as it is now, by keeping the edit: the next
+    /// save replaces that version. `false` when this editor has no conflict on that Resource.
+    pub fn keep_edit_over(&mut self, detail: &engine::read_models::ResourceDetail) -> bool {
+        let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|active| active.save.is_conflicted())
+        else {
+            return false;
+        };
+        let ResourceAuthoringIntent::Update {
+            resource_id,
+            expected_head_revision_id,
+            base_bundle_digest,
+            ..
+        } = &mut active.intent
+        else {
+            return false;
+        };
+        let resource = &detail.resource;
+        if *resource_id != resource.id {
+            return false;
+        }
+        *expected_head_revision_id = detail.head_revision_id.clone();
+        *base_bundle_digest = resource.bundle_digest.to_string();
+        let snapshot = ResourceEditSnapshot::new(
+            resource.name.clone(),
+            resource.description.clone(),
+            resource.tags.clone(),
+            domain::skill_frontmatter::editable_entrypoint(resource),
+        )
+        .with_invocation_policy(active.save.base().1.invocation_policy());
+        active.save.rebase((resource.kind, snapshot));
+        true
+    }
+
     #[must_use]
     pub fn accepts_save_completion(&self, request: &AuthoringSaveRequest) -> bool {
         self.active

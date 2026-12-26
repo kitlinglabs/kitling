@@ -128,7 +128,7 @@ impl ResourceEditorController {
             Err(AuthoringSaveRequestError::Conflict) => {
                 self.update_state(cx, |route| {
                     route.set_error(
-                        "This Resource changed while it was open. Reopen it before saving.",
+                        "This Resource changed while it was open. Keep your version, or cancel.",
                     );
                 });
                 return None;
@@ -160,6 +160,40 @@ impl ResourceEditorController {
             name,
             kind,
         })
+    }
+
+    /// Saves a conflicted edit over the version that replaced the one it started from, which
+    /// stays in Version history.
+    pub(crate) fn keep_own_version(&self, window: &Window, cx: &Context<Self>) {
+        let Some(ResourceAuthoringIntent::Update { resource_id, .. }) = self.intent(cx) else {
+            return;
+        };
+        let Some(handle) = self.library.read(cx).request_handle(cx) else {
+            return;
+        };
+        let read = handle.read_resource_detail(resource_id, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Ok(detail) => {
+                    let kept = this.state.update(cx, |state, cx| {
+                        state.clear_error();
+                        cx.notify();
+                        state.authoring.keep_edit_over(&detail)
+                    });
+                    if kept {
+                        this.save_resource(window, cx);
+                    }
+                }
+                Err(error) => this.update_state(cx, |state| {
+                    state.set_error(format!(
+                        "The version saved elsewhere couldn’t be read: {}",
+                        error.detail
+                    ));
+                }),
+            });
+        })
+        .detach();
     }
 
     fn submit_save(&self, save: AdmittedSave, window: &Window, cx: &mut Context<Self>) {

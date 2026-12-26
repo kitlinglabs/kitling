@@ -292,12 +292,30 @@ fn render_instruction_editor(
             this.child(
                 div()
                     .when(inline, |this| this.px(px(PAGE_GUTTER)).pb_3())
-                    .child(Alert::error(
-                        "instruction-conflict",
-                        "These instructions changed elsewhere. Reopen them before saving.",
-                    )),
+                    .child(conflict_notice(view)),
             )
         })
+        .into_any_element()
+}
+
+/// What a conflicted editor offers besides Cancel, which gives the edit up.
+fn conflict_notice(view: &Entity<ResourceEditorController>) -> gpui::AnyElement {
+    let view = view.clone();
+    v_flex()
+        .gap_2()
+        .child(Alert::error(
+            "editor-conflict",
+            "A newer version was saved elsewhere. Keep yours to replace it; it stays in Version history.",
+        ))
+        .child(
+            h_flex().justify_end().child(
+                app_button("editor-keep-own-version", ButtonRole::Neutral)
+                    .label("Keep my version")
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.keep_own_version(window, cx));
+                    }),
+            ),
+        )
         .into_any_element()
 }
 

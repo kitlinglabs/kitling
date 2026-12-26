@@ -62,6 +62,12 @@ impl<S, R> SaveAdmission<S, R> {
         }
     }
 
+    /// The person keeps their edit over the version it conflicted with, `saved`.
+    pub(crate) fn rebase(&mut self, saved: S) {
+        self.abandon_conflict();
+        self.base = saved;
+    }
+
     pub(crate) fn commit(&mut self, saved: S) {
         self.base = saved;
         self.lane = Lane::Idle;

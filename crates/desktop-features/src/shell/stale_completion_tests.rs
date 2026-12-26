@@ -174,6 +174,17 @@ fn a_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
         assert!(state.read_with(cx, ResourceEditorState::is_dirty));
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
         assert_eq!(library.revision_count(&resource_id)?, 2);
+
+        editor.update_in(cx, |editor, window, cx| editor.keep_own_version(window, cx));
+        settle_library(cx);
+        assert_eq!(
+            library.revision_count(&resource_id)?,
+            3,
+            "the edit is a version over theirs"
+        );
+        assert_eq!(stored_draft(&view, &resource_id, cx)?, None);
+        select(&view, &resource_id, cx);
+        assert_eq!(inspector_text(&view, Field::Content, cx), "# Edited");
         Ok(())
     })());
 }
