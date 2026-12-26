@@ -2,8 +2,8 @@
 //!
 //! On macOS `File::sync_all` also performs `F_FULLFSYNC`, which empties the drive's whole write
 //! cache and costs milliseconds. A crash-consistent transaction needs its phases in order on the
-//! drive, not each one on the platter: `F_BARRIERFSYNC` orders every write before it ahead of
-//! every write after it, so recovery always finds a whole phase, at a fraction of the cost.
+//! drive, not each one on the platter: `F_BARRIERFSYNC` orders every synced write before it ahead
+//! of every write after it, so recovery always finds a whole phase, at a fraction of the cost.
 //! Commits are ordered the same way and not flushed: an app or system crash loses nothing, and a
 //! power loss or kernel panic may undo the newest commits, each whole. Only an export, a file
 //! handed to the person, ends with the full flush.
@@ -44,7 +44,7 @@ pub(crate) fn sync_directory_tree(path: &Path) -> io::Result<()> {
     sync_directory(path)
 }
 
-/// Orders every write issued before this call ahead of every write issued after it, without
+/// Orders every write synced before this call ahead of every write issued after it, without
 /// waiting for the drive to empty its cache (`F_BARRIERFSYNC` on Apple platforms; a plain
 /// `fsync` elsewhere). A filesystem that refuses the barrier gets the full device flush.
 pub(crate) fn barrier_sync_directory(path: &Path) -> io::Result<()> {

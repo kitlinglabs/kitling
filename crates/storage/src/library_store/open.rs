@@ -341,8 +341,10 @@ const STATEMENT_CACHE_CAPACITY: usize = 256;
 /// SQLite's default is 2000.
 const PAGE_CACHE_KIB: u32 = 1024;
 
-/// Authoritative connections always run in WAL mode, where `synchronous = NORMAL` is
-/// crash-consistent; publications additionally order their files with a barrier before commit.
+/// Authoritative connections always run in WAL mode with `synchronous = FULL`: a commit syncs
+/// the write-ahead log, so the barrier a bundle transaction places after it also orders the
+/// commit ahead of the removal of its recovery files. `NORMAL` leaves the log unsynced, and a
+/// barrier only orders what was already synced.
 pub(super) fn configure_connection(
     connection: &Connection,
     role: ConnectionRole,
@@ -375,7 +377,7 @@ pub(super) fn configure_connection(
         }
         connection
             .execute_batch(&format!(
-                "PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
+                "PRAGMA synchronous = FULL; PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
             ))
             .context("configure library write-ahead log")?;
     }
@@ -496,5 +498,22 @@ impl Drop for OpenSnapshot<'_> {
         if !self.committed {
             let _ = self.connection.execute_batch("ROLLBACK;");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_syncs_the_log_before_its_recovery_files_go()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const FULL: i64 = 2;
+        let folder = tempfile::tempdir()?;
+        let connection = Connection::open(folder.path().join("library.db"))?;
+        configure_connection(&connection, ConnectionRole::Authoritative)?;
+        let synchronous: i64 = connection.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
+        assert_eq!(synchronous, FULL);
+        Ok(())
     }
 }
