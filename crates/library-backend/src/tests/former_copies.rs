@@ -30,11 +30,14 @@ impl FormerFixture {
         fs::create_dir_all(&own_folder)?;
         fs::write(own_folder.join("SKILL.md"), SKILL)?;
         let environment = installed_home_environment(home.path());
-        let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment.clone(),
-            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
-        ));
+        let coordinator = test_coordinator(
+            SqliteLibraryBackend::with_harness_configuration(
+                library.path(),
+                environment.clone(),
+                HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+            )
+            .with_trash_folder(home.path().join("Trash")),
+        );
         let scan = harnesses::discovery::discover_native_resources(&environment, &[])?;
         coordinator.mutate(LibraryMutation::AdoptNativeResources {
             candidates: scan.candidates.into_boxed_slice(),
@@ -405,5 +408,44 @@ fn synced_skills_are_never_moved_or_removed() -> Result<(), Box<dyn Error>> {
         ],
         "pdf stays tracked, read-only, for Claude Code and Cursor; xlsx is forgotten"
     );
+    Ok(())
+}
+
+#[test]
+fn replacing_the_persons_folder_saves_a_second_one_that_has_the_delivered_name()
+-> Result<(), Box<dyn Error>> {
+    let fixture = FormerFixture::adopted_at(".claude/skills/old-name", |_| Ok(()))?;
+    let own = SKILL.replace("# Review", "# My review");
+    let second = SKILL.replace("# Review", "# Another review");
+    fs::write(fixture.own_copy(), &own)?;
+    fs::create_dir_all(fixture.home.path().join(".claude/skills/pr-review"))?;
+    fs::write(fixture.plain_copy(), &second)?;
+    fixture.refresh()?;
+    let mut snapshot = load_test_snapshot(fixture.library.path())?;
+    apply_harness_inventory(&mut snapshot, &fixture.environment);
+    let target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+        .ok_or("no Claude Code target")?;
+    let resource_id =
+        storage::test_support::test_id::<ResourceId>(snapshot.resources[0].id.clone());
+    fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: vec![target.id.to_string()],
+    })?;
+
+    assert_eq!(fs::read_to_string(fixture.plain_copy())?, SKILL);
+    assert!(!fixture.own_copy().exists(), "it went to the Trash");
+    let store = LibraryStore::open(fixture.library.path())?;
+    for text in [&own, &second] {
+        assert!(
+            store.revision_holds_file(
+                &resource_id,
+                &harnesses::fingerprint::sha256(text.as_bytes())
+            )?,
+            "kept in Version history: {text}"
+        );
+    }
     Ok(())
 }

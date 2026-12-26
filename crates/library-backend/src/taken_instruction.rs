@@ -1170,6 +1170,16 @@ impl SqliteLibraryBackend {
             ));
         }
         let (resource, head, _) = self.current_with_precondition(resource_id)?;
+        // Refused before anything moves: another item's copy is where this one would go.
+        for target in targets {
+            if let Some(path) = harnesses::catalog::delivery_path(&resource, target)
+                && std::fs::symlink_metadata(&path).is_ok()
+                && let Some((_, other)) =
+                    self.other_holder_for_paths(resource_id, &target.id, &[&path])
+            {
+                return Err(name_taken(&other));
+            }
+        }
         let folder = Path::new(&source.real_path);
         let raw = read_readable_copy(folder, &resource)?;
         let saved = raw.target_fingerprint(folder);
@@ -1195,11 +1205,23 @@ impl SqliteLibraryBackend {
             )])?;
         }
         let mut last = None;
-        for &target in targets {
-            if let Some(installed) =
-                self.install_current(library, resource_id, target, operation)?
-            {
-                last = Some(installed);
+        for target in targets {
+            // A second folder of the person's may have the name there: it is saved first.
+            let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
+            let plan =
+                self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
+            let installed = if plan.replaces_unverified_files() {
+                self.take_over_unmanaged_copy(
+                    library,
+                    resource_id,
+                    std::slice::from_ref(target),
+                    operation,
+                )?
+            } else {
+                self.apply_planned_install(library, &resource, plan, operation)?
+            };
+            if installed.is_some() {
+                last = installed;
             }
         }
         Ok(last)
