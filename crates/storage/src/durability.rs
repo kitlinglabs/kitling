@@ -5,8 +5,8 @@
 //! drive, not each one on the platter: `F_BARRIERFSYNC` orders every synced write before it ahead
 //! of every write after it, so recovery always finds a whole phase, at a fraction of the cost.
 //! Commits are ordered the same way and not flushed: an app or system crash loses nothing, and a
-//! power loss or kernel panic may undo the newest commits, each whole. Only an export, a file
-//! handed to the person, ends with the full flush.
+//! power loss or kernel panic may undo the newest commits, each whole. Only a database checkpoint
+//! and an export, a file handed to the person, take the full flush.
 
 use std::fs::{self, File};
 use std::io;
@@ -77,7 +77,7 @@ pub(crate) fn full_sync_directory(path: &Path) -> io::Result<()> {
 /// test on the drive. Release builds always flush. Harnesses has the same switch
 /// (`filesystem::confinement`).
 #[cfg(debug_assertions)]
-fn relaxed_device_flush() -> bool {
+pub(crate) fn relaxed_device_flush() -> bool {
     static RELAXED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *RELAXED.get_or_init(|| {
         std::env::var_os("KITLING_TEST_RELAXED_DURABILITY").is_some_and(|value| value == "1")
@@ -85,7 +85,7 @@ fn relaxed_device_flush() -> bool {
 }
 
 #[cfg(not(debug_assertions))]
-const fn relaxed_device_flush() -> bool {
+pub(crate) const fn relaxed_device_flush() -> bool {
     false
 }
 

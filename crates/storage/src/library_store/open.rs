@@ -345,6 +345,10 @@ const PAGE_CACHE_KIB: u32 = 1024;
 /// the write-ahead log, so the barrier a bundle transaction places after it also orders the
 /// commit ahead of the removal of its recovery files. `NORMAL` leaves the log unsynced, and a
 /// barrier only orders what was already synced.
+///
+/// A checkpoint overwrites database pages the log then stops protecting, so it empties the
+/// drive's write cache between the two (`checkpoint_fullfsync`): a plain `fsync` lets the drive
+/// reorder them.
 pub(super) fn configure_connection(
     connection: &Connection,
     role: ConnectionRole,
@@ -377,7 +381,9 @@ pub(super) fn configure_connection(
         }
         connection
             .execute_batch(&format!(
-                "PRAGMA synchronous = FULL; PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
+                "PRAGMA synchronous = FULL; PRAGMA checkpoint_fullfsync = {}; \
+                 PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};",
+                !crate::durability::relaxed_device_flush()
             ))
             .context("configure library write-ahead log")?;
     }
@@ -514,6 +520,12 @@ mod tests {
         configure_connection(&connection, ConnectionRole::Authoritative)?;
         let synchronous: i64 = connection.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
         assert_eq!(synchronous, FULL);
+        let checkpoint_flushes: bool =
+            connection.query_row("PRAGMA checkpoint_fullfsync", [], |row| row.get(0))?;
+        assert_eq!(
+            checkpoint_flushes,
+            !crate::durability::relaxed_device_flush()
+        );
         Ok(())
     }
 }
