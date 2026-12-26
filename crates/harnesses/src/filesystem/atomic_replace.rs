@@ -3,8 +3,8 @@
 use super::artifact_files::{existing_mode, reject_non_files, validate_shape, write_new_file};
 use super::confinement::{
     confined_create_dir, confined_exchange, confined_hard_link, confined_rename,
-    confined_rename_unflushed, confined_unlink, ensure_parent_directories, metadata_if_present,
-    safe_relative, sync_parent, validate_existing_ancestors,
+    confined_rename_new, confined_rename_unflushed, confined_unlink, ensure_parent_directories,
+    metadata_if_present, safe_relative, sync_parent, validate_existing_ancestors,
 };
 use super::inspection::{check_depth, is_executable, list_confined_directory, path_string};
 use super::journal::{Sidecars, journal_for, sidecar_fingerprint, sidecars, write_journal};
@@ -29,11 +29,22 @@ pub(super) mod crash {
             const { std::cell::Cell::new(false) };
         pub(in crate::filesystem) static REACHED: std::cell::RefCell<Vec<&'static str>> =
             const { std::cell::RefCell::new(Vec::new()) };
+        /// What another program does to the disk right after a step.
+        pub(in crate::filesystem) static MEANWHILE: std::cell::RefCell<Option<Meanwhile>> =
+            const { std::cell::RefCell::new(None) };
     }
+
+    #[cfg(test)]
+    pub(in crate::filesystem) type Meanwhile = (&'static str, Box<dyn FnOnce()>);
 
     #[cfg(test)]
     pub(in crate::filesystem) fn point(step: &'static str) {
         REACHED.with_borrow_mut(|reached| reached.push(step));
+        if let Some((_, act)) =
+            MEANWHILE.with_borrow_mut(|meanwhile| meanwhile.take_if(|(at, _)| *at == step))
+        {
+            act();
+        }
         assert!(AT.get() != Some(step), "simulated crash after {step}");
     }
 
@@ -203,12 +214,25 @@ fn remove_verified_children(
     Ok(())
 }
 
+/// Undoes a transaction that did not commit. The stage leaves its own name only by becoming the
+/// artifact, so while it is there the artifact is the previous one, or something another program
+/// put there meanwhile, and is never removed.
 pub(super) fn rollback(root: &Path, sidecars: &Sidecars, had_current: bool) -> Result<()> {
-    if metadata_if_present(&sidecars.artifact)?.is_some() {
+    let swapped = metadata_if_present(&sidecars.stage)?.is_none();
+    let occupied = metadata_if_present(&sidecars.artifact)?.is_some();
+    if swapped && occupied {
         remove_created_tree(root, &sidecars.artifact)?;
     }
     if had_current {
-        confined_rename(root, &sidecars.backup, &sidecars.artifact)?;
+        if swapped || !occupied {
+            confined_rename_new(root, &sidecars.backup, &sidecars.artifact)?;
+        } else if metadata_if_present(&sidecars.backup)?.is_some_and(|backup| backup.is_file()) {
+            // A second link to the previous file, which kept its name.
+            confined_unlink(root, &sidecars.backup, false)?;
+        } else {
+            // Both folders stay, and the journal with them, for the person to review.
+            return Err(HarnessError::TargetChanged(sidecars.artifact.clone()));
+        }
     }
     remove_created_tree(root, &sidecars.stage)?;
     if metadata_if_present(&sidecars.journal)?.is_some() {
@@ -216,6 +240,46 @@ pub(super) fn rollback(root: &Path, sidecars: &Sidecars, had_current: bool) -> R
         sync_parent(root, &sidecars.journal)?;
     }
     Ok(())
+}
+
+/// Gives the stage the artifact's name, or refuses when another program wrote there since the
+/// artifact was backed up: a name that was free is taken only while it is, and a replaced file
+/// must still be the one the backup links to.
+fn swap_into_place(root: &Path, transaction: &Sidecars, replaces_file: bool) -> Result<()> {
+    let (stage, artifact) = (&transaction.stage, &transaction.artifact);
+    if !replaces_file {
+        return confined_rename_new(root, stage, artifact);
+    }
+    let changed = || HarnessError::TargetChanged(artifact.clone());
+    if !crash::exchange_disabled() && confined_exchange(root, stage, artifact)? {
+        crash::point("file-exchanged");
+        if same_file(stage, &transaction.backup)? {
+            return confined_unlink(root, stage, false);
+        }
+        confined_exchange(root, stage, artifact)?;
+        return Err(changed());
+    }
+    if !same_file(artifact, &transaction.backup)? {
+        return Err(changed());
+    }
+    confined_rename(root, stage, artifact)
+}
+
+#[cfg(unix)]
+fn same_file(left: &Path, right: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    let identity = |path| {
+        Ok::<_, HarnessError>(
+            metadata_if_present(path)?.map(|metadata| (metadata.dev(), metadata.ino())),
+        )
+    };
+    let left = identity(left)?;
+    Ok(left.is_some() && left == identity(right)?)
+}
+
+#[cfg(not(unix))]
+fn same_file(left: &Path, right: &Path) -> Result<bool> {
+    Ok(metadata_if_present(left)?.is_some() && metadata_if_present(right)?.is_some())
 }
 
 pub(super) fn verify_backup(
@@ -448,7 +512,7 @@ pub(crate) fn apply_rendered(
         rollback(root, &transaction, true)?;
         return Err(HarnessError::TargetChanged(artifact_root.to_path_buf()));
     }
-    if let Err(error) = confined_rename(root, &transaction.stage, artifact_root) {
+    if let Err(error) = swap_into_place(root, &transaction, had_current && !rendered.directory) {
         rollback(root, &transaction, had_current)?;
         return Err(error);
     }

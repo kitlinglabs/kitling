@@ -16,13 +16,14 @@ use std::path::Path;
 
 type Tree = BTreeMap<String, Vec<u8>>;
 
-const STEPS: [&str; 11] = [
+const STEPS: [&str; 12] = [
     "staged",
     "journaled",
     "exchanged",
     "exchange-backed-up",
     "backed-up",
     "backup-journaled",
+    "file-exchanged",
     "swapped",
     "committed",
     "discard-renamed",
@@ -46,7 +47,12 @@ struct Case {
     exchange: bool,
 }
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
+    Case {
+        directory: false,
+        had_current: true,
+        exchange: true,
+    },
     Case {
         directory: true,
         had_current: true,
@@ -452,4 +458,64 @@ fn crashed_at<T>(outcome: std::thread::Result<T>) -> Option<String> {
         .err()
         .and_then(|payload| payload.downcast::<String>().ok())
         .map(|message| *message)
+}
+
+/// Another program writes at the artifact's name after the transaction backed it up.
+#[test]
+fn what_another_program_writes_during_an_apply_survives() -> TestResult {
+    for case in CASES
+        .into_iter()
+        .filter(|case| !(case.directory && case.exchange))
+    {
+        let fixture = tempfile::tempdir()?;
+        let root = fixture.path().join("root");
+        let artifact = seed(case, &root)?;
+        let current = inspect_artifact(&root, &artifact)?;
+        let written = if case.directory {
+            artifact.join("mine.md")
+        } else {
+            artifact.clone()
+        };
+        let at = written.clone();
+        crash::MEANWHILE.set(Some((
+            "backup-journaled",
+            Box::new(move || {
+                if case.directory {
+                    assert!(fs::create_dir(&artifact).is_ok());
+                }
+                // An editor's atomic save: a new file takes the name.
+                let saved = at.with_extension("saving");
+                assert!(fs::write(&saved, b"mine").is_ok());
+                assert!(fs::rename(&saved, &at).is_ok());
+            }),
+        )));
+        crash::NO_EXCHANGE.set(!case.exchange);
+        let artifact = if case.directory {
+            written.parent().ok_or("no folder")?.to_path_buf()
+        } else {
+            written.clone()
+        };
+        let applied = apply_rendered(&root, &artifact, &rendered(case.directory), &current);
+        crash::NO_EXCHANGE.set(false);
+        assert!(
+            matches!(applied, Err(HarnessError::TargetChanged(_))),
+            "{case:?}: {applied:?}"
+        );
+        assert_eq!(fs::read(&written)?, b"mine", "{case:?}");
+        if case.directory && case.had_current {
+            assert!(
+                holds_tree(
+                    &root,
+                    Some(&Tree::from([
+                        ("SKILL.md".to_owned(), b"old".to_vec()),
+                        ("notes.md".to_owned(), b"old notes".to_vec()),
+                    ]))
+                )?,
+                "the previous folder waits for review"
+            );
+        } else {
+            assert_eq!(sidecars(&root)?, Vec::<String>::new(), "{case:?}");
+        }
+    }
+    Ok(())
 }

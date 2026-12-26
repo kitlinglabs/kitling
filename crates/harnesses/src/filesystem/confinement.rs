@@ -291,6 +291,45 @@ pub(super) fn confined_rename_unflushed(root: &Path, from: &Path, to: &Path) -> 
     }
 }
 
+/// [`confined_rename`] onto a name nothing has: whatever is there is refused, never replaced.
+pub(super) fn confined_rename_new(root: &Path, from: &Path, to: &Path) -> Result<()> {
+    let taken = || HarnessError::TargetChanged(to.to_path_buf());
+    #[cfg(unix)]
+    {
+        let (from_parent, from_name, other_parent, to_name) =
+            open_confined_parents(root, from, to)?;
+        let to_parent = other_parent.as_ref().unwrap_or(&from_parent);
+        match renameat_with(
+            &from_parent,
+            &from_name,
+            to_parent,
+            &to_name,
+            RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => {
+                sync_directory(to_parent, to)?;
+                if from.parent() != to.parent() {
+                    sync_directory(&from_parent, from)?;
+                }
+                return Ok(());
+            }
+            Err(rustix::io::Errno::EXIST) => return Err(taken()),
+            // A filesystem without the flag gets a check and a plain rename below.
+            Err(
+                rustix::io::Errno::INVAL
+                | rustix::io::Errno::NOTSUP
+                | rustix::io::Errno::OPNOTSUPP
+                | rustix::io::Errno::NOSYS,
+            ) => {}
+            Err(error) => return Err(descriptor_error(to, error)),
+        }
+    }
+    if metadata_if_present(to)?.is_some() {
+        return Err(taken());
+    }
+    confined_rename(root, from, to)
+}
+
 /// Atomically exchanges two confined entries. Returns `Ok(false)` when the platform or filesystem
 /// cannot swap entries, so callers can fall back to a rename-based replacement.
 pub(super) fn confined_exchange(root: &Path, left: &Path, right: &Path) -> Result<bool> {
