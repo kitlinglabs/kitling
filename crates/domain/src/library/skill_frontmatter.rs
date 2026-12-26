@@ -80,7 +80,8 @@ where
             continue;
         }
 
-        let indent = line.len() - line.trim_start().len();
+        // YAML indents with ASCII only; any other space, such as U+3000, is text.
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
         let required_indent = *content_indent.get_or_insert(indent);
         if required_indent == 0 || indent < required_indent {
             break;
@@ -413,6 +414,29 @@ mod tests {
         assert_eq!(declared("---\nname: a\ndescription: \"\"\n---\n"), None);
         assert_eq!(declared("---\nname: a\n---\n"), None);
         assert_eq!(declared("description: Not frontmatter\n"), None);
+    }
+
+    #[test]
+    fn a_non_ascii_space_is_text_never_indentation() {
+        assert_eq!(
+            frontmatter_description("---\ndescription: >\n  First\n  \u{3000}second\n---\n")
+                .as_deref(),
+            Some("First \u{3000}second")
+        );
+        assert_eq!(
+            frontmatter_description("---\ndescription: >\n  \u{3000}First\n  second\n---\n")
+                .as_deref(),
+            Some("First second")
+        );
+        for unindented in ["\u{3000}second", " \u{a0}second"] {
+            assert_eq!(
+                frontmatter_description(&format!(
+                    "---\ndescription: >\n  First\n{unindented}\n---\n"
+                ))
+                .as_deref(),
+                Some("First")
+            );
+        }
     }
 
     #[test]
