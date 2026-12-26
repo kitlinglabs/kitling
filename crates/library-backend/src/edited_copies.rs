@@ -576,6 +576,20 @@ impl SqliteLibraryBackend {
                 super::source_reconciliation::logical_artifact_path(&source.logical_path)
             }
         };
+        let source_receipt = match edit.source {
+            EditedCopy::Delivered(source) => Some(source.id.clone()),
+            EditedCopy::Tracked(_) => None,
+        };
+        let others = receipts
+            .iter()
+            .filter(|receipt| Some(&receipt.id) != source_receipt.as_ref())
+            .map(|receipt| {
+                let target = target_of(receipt)?;
+                let kept = &edit.files.kept_digest;
+                let read = self.replaceable_fingerprint(resource, receipt, target, kept)?;
+                Ok((target, read))
+            })
+            .collect::<Result<Vec<_>, SqliteLibraryBackendError>>()?;
         match edit.source {
             EditedCopy::Delivered(source) => {
                 self.adopt_delivered_copy(
@@ -618,15 +632,8 @@ impl SqliteLibraryBackend {
                     )?;
             }
         }
-        let source_receipt = match edit.source {
-            EditedCopy::Delivered(source) => Some(source.id.clone()),
-            EditedCopy::Tracked(_) => None,
-        };
-        for receipt in receipts
-            .iter()
-            .filter(|receipt| Some(&receipt.id) != source_receipt.as_ref())
-        {
-            self.install_current(library, &resource.id, target_of(receipt)?, operation)?;
+        for (target, read) in others {
+            self.install_over_read_copy(library, &resource.id, target, read.as_deref(), operation)?;
         }
         Ok(())
     }

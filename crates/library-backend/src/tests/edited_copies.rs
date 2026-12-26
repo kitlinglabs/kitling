@@ -359,6 +359,38 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 #[test]
+fn a_copy_saved_again_while_its_edit_is_taken_in_is_never_overwritten() -> Result<(), Box<dyn Error>>
+{
+    let fixture = Delivered::new()?;
+    // Frontmatter Kitling writes differently, so taking the edit in also rewrites the copy.
+    let reordered = EDITED_SKILL.replacen(
+        "name: code-review\n",
+        "disable-model-invocation: false\nname: code-review\n",
+        1,
+    );
+    assert_ne!(reordered, EDITED_SKILL);
+    fixture.edit_copy(HarnessId::ClaudeCode, &reordered)?;
+    fixture.observe()?;
+    let newer = format!("{reordered}\nSaved again.\n");
+    let path = fixture.copy(HarnessId::ClaudeCode)?.join("SKILL.md");
+    let write = (path.clone(), newer.clone());
+    fixture
+        .backend
+        .on_copy_sync(CopySyncHookPoint::AfterSave, move || {
+            let _ = fs::write(&write.0, &write.1);
+        });
+    fixture.wait(EDIT_QUIET_PERIOD.as_secs());
+    fixture.observe()?;
+    assert_ne!(
+        fixture.library_text()?,
+        LIBRARY_SKILL,
+        "the edit was taken in"
+    );
+    assert_eq!(fs::read_to_string(&path)?, newer);
+    Ok(())
+}
+
+#[test]
 fn delivery_never_writes_over_an_edit_that_is_not_saved_yet() -> Result<(), Box<dyn Error>> {
     for observed in [false, true] {
         let fixture = Delivered::new()?;

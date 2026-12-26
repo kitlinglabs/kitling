@@ -1337,25 +1337,85 @@ impl SqliteLibraryBackend {
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let origin = delivered_copy_origin(receipt, target, resource);
         let former = Self::is_former_copy(resource, receipt, target);
-        // Read again, so exactly the bytes taken in are the ones the move may remove.
-        let raw = former
-            .then(|| read_readable_copy(Path::new(&receipt.artifact_root), resource))
-            .transpose()?;
-        if let Some(raw) = &raw
-            && self
-                .merged_edit_from_raw(resource, receipt, target, &raw.files, raw.single_file)
-                .is_none_or(|taken| taken.kept_digest != files.kept_digest)
-        {
+        // Read again, so exactly the bytes taken in are the ones replaced or removed below.
+        let raw = self.read_edit_as(resource, receipt, target, &files.kept_digest)?;
+        self.use_copy_as_head(resource, files, (&origin, CopyOrigin::EditedInHarness))?;
+        #[cfg(test)]
+        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
+        if former {
+            self.settle_former_copy(receipt, &raw.files, operation)?;
+            return self.move_former_copy(library, &resource.id, target, operation);
+        }
+        let read = raw.target_fingerprint(Path::new(&receipt.artifact_root));
+        self.install_over_read_copy(library, &resource.id, target, read.as_deref(), operation)
+    }
+
+    /// The bytes at `receipt`'s copy, only while the edit in them is still the one that makes
+    /// the version `kept`.
+    fn read_edit_as(
+        &self,
+        resource: &Resource,
+        receipt: &InstallationReceipt,
+        target: &HarnessTarget,
+        kept: &str,
+    ) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
+        let raw = read_readable_copy(Path::new(&receipt.artifact_root), resource)?;
+        let current =
+            self.merged_edit_from_raw(resource, receipt, target, &raw.files, raw.single_file);
+        if current.is_none_or(|current| current.kept_digest != kept) {
             return Err(SqliteLibraryBackendError::conflict(
                 "the copy changed before it could be taken in",
             ));
         }
-        self.use_copy_as_head(resource, files, (&origin, CopyOrigin::EditedInHarness))?;
-        if let Some(raw) = raw {
-            self.settle_former_copy(receipt, &raw.files, operation)?;
-            return self.move_former_copy(library, &resource.id, target, operation);
+        Ok(raw)
+    }
+
+    /// What `receipt`'s copy may hold when the version `kept` replaces it: the delivered bytes,
+    /// or the edit that made that version. `None` when no copy is there.
+    pub(super) fn replaceable_fingerprint(
+        &self,
+        resource: &Resource,
+        receipt: &InstallationReceipt,
+        target: &HarnessTarget,
+        kept: &str,
+    ) -> Result<Option<String>, SqliteLibraryBackendError> {
+        let path = Path::new(&receipt.artifact_root);
+        // Read before the status, so an edit in between is found edited.
+        let Ok(raw) = read_raw_copy(path) else {
+            return Ok(None);
+        };
+        let status = crate::source_reconciliation::delivered_copy_status(
+            &self.harness_target_gateway,
+            resource,
+            target,
+            receipt,
+        );
+        let raw = if status == Some(InstallationStatus::Modified) {
+            self.read_edit_as(resource, receipt, target, kept)?
+        } else {
+            raw
+        };
+        Ok(raw.target_fingerprint(path))
+    }
+
+    /// [`Self::install_current`] over a copy read as `read`: one that changed since then holds
+    /// bytes the Library doesn't have, and stays.
+    pub(super) fn install_over_read_copy(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target: &HarnessTarget,
+        read: Option<&str>,
+        operation: &OperationContext,
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
+        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
+        if read.is_some_and(|read| read != plan.expected_target_fingerprint()) {
+            return Err(SqliteLibraryBackendError::conflict(
+                "the copy changed before it could be replaced",
+            ));
         }
-        self.install_current(library, &resource.id, target, operation)
+        self.apply_planned_install(library, &resource, plan, operation)
     }
 
     /// Delivers `resource_id` under the name it has now, which takes its settled former copy away
