@@ -232,6 +232,7 @@ impl SqliteLibraryBackend {
             resource_bundle_digest: resource.bundle_digest.clone(),
             head_revision_id,
             target: identity,
+            removes_undelivered: engine::target_application::removes_undelivered_files(&plan, None),
             plan,
             hold: None,
             sync_blocked_by_guard: false,

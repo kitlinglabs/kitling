@@ -391,6 +391,29 @@ fn a_copy_saved_again_while_its_edit_is_taken_in_is_never_overwritten() -> Resul
 }
 
 #[test]
+fn a_version_without_a_file_takes_it_out_of_every_delivered_copy() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    let dropped = "references/notes.md";
+    let claude = fixture.copy(HarnessId::ClaudeCode)?;
+    fs::create_dir_all(claude.join("references"))?;
+    fs::write(claude.join(dropped), "# Notes\n")?;
+    fixture.observe_after_quiet()?;
+    fixture.deliver()?;
+    let cursor = fixture.copy(HarnessId::Cursor)?;
+    assert!(cursor.join(dropped).exists());
+
+    fs::remove_file(claude.join(dropped))?;
+    fixture.observe_after_quiet()?;
+    assert!(fixture.deliver()? > 0, "it is an ordinary update");
+    assert!(!cursor.join(dropped).exists());
+    assert_eq!(
+        fixture.status(HarnessId::Cursor)?,
+        Some(InstallationStatus::InSync)
+    );
+    Ok(())
+}
+
+#[test]
 fn delivery_never_writes_over_an_edit_that_is_not_saved_yet() -> Result<(), Box<dyn Error>> {
     for observed in [false, true] {
         let fixture = Delivered::new()?;

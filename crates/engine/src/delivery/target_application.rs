@@ -113,11 +113,34 @@ pub struct TargetInstallPlan {
     pub head_revision_id: RevisionId,
     pub target: TargetIdentity,
     pub plan: InstallPlan,
+    /// Whether applying it removes a file other than one Kitling delivered and nobody changed,
+    /// which a version that drops or renames a file does ([`removes_undelivered_files`]).
+    pub removes_undelivered: bool,
     /// Why automatic delivery leaves this Target alone, when it does.
     pub hold: Option<DeliveryHold>,
     /// Whether the in-memory fight guard is blocking automatic overwrites for this
     /// `(resource_id, target_id)` because the copy kept changing.
     pub sync_blocked_by_guard: bool,
+}
+
+/// Whether `plan` removes a file that `receipt`, the Target's own, does not record exactly.
+#[must_use]
+pub fn removes_undelivered_files(
+    plan: &InstallPlan,
+    receipt: Option<&domain::installation::InstallationReceipt>,
+) -> bool {
+    plan.changes
+        .iter()
+        .filter(|change| change.kind == ChangeKind::Remove)
+        .any(|change| {
+            !receipt.is_some_and(|receipt| {
+                receipt.files.iter().any(|file| {
+                    file.absolute_path == change.path
+                        && change.before_digest.as_deref() == Some(file.digest.as_str())
+                        && file.executable == change.executable
+                })
+            })
+        })
 }
 
 /// What a delivery would write over.
@@ -160,7 +183,7 @@ impl TargetInstallPlan {
     pub fn replaces_unverified_files(&self) -> bool {
         self.plan.shared_source.is_none()
             && self.plan.changes.iter().any(|change| match change.kind {
-                ChangeKind::Remove => true,
+                ChangeKind::Remove => self.removes_undelivered,
                 ChangeKind::Restore => change.before_digest != change.after_digest,
                 ChangeKind::Create | ChangeKind::Update => false,
             })
@@ -751,6 +774,10 @@ where
                 resource_bundle_digest: context.resource.bundle_digest.clone(),
                 head_revision_id: context.head_revision_id.clone(),
                 target: TargetIdentity::for_resource(&context.target, context.resource.kind),
+                removes_undelivered: removes_undelivered_files(
+                    &plan,
+                    context.existing_receipt.as_ref(),
+                ),
                 plan,
                 hold: None,
                 sync_blocked_by_guard: false,
@@ -2070,6 +2097,7 @@ mod tests {
                 linked_alias: None,
                 changes: Vec::new(),
             },
+            removes_undelivered: true,
             hold: None,
             sync_blocked_by_guard: false,
         };
@@ -2156,6 +2184,7 @@ mod tests {
                 linked_alias: None,
                 changes: vec![change(ChangeKind::Restore)],
             },
+            removes_undelivered: true,
             hold: None,
             sync_blocked_by_guard: false,
         };
@@ -2210,6 +2239,7 @@ mod tests {
                     binary: false,
                 }],
             },
+            removes_undelivered: true,
             hold: None,
             sync_blocked_by_guard: false,
         };
