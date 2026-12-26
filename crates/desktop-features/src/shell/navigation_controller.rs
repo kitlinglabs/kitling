@@ -716,7 +716,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.navigate(cx, |this, cx| this.set_route(Route::Settings, window, cx));
+        self.enter_route(Route::Settings, window, cx, |_, _, _| {});
     }
 
     pub(crate) fn show_about(

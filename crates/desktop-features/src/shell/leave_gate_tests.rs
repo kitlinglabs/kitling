@@ -147,6 +147,27 @@ fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
 }
 
 #[gpui::test]
+fn settings_opened_from_an_instruction_passes_the_leave_gate(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        open_dirty_instruction(&view, cx);
+
+        view.update_in(cx, |view, window, cx| {
+            view.show_settings(&ShowSettings, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt(), "leaving asks about the edit");
+        assert_eq!(route(&view, cx), Route::Instructions);
+        cx.simulate_prompt_answer("Discard changes");
+        settle_library(cx);
+        assert_eq!(route(&view, cx), Route::Settings);
+        assert!(!editor_open(&view, cx), "no editor is left without a page");
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn back_held_by_the_discard_prompt_resumes_after_discard(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;
