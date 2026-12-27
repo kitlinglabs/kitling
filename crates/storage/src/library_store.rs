@@ -7,6 +7,7 @@ use domain::{
     lineage::portable_source_path,
     resource::{NativeSourceRef, Scope},
     revision::{ResourceRevision, RevisionOrigin},
+    upstream::ProposedSource,
 };
 use engine::{
     insights::{activity::ActivityWindow, resource_ordering::ResourceSort},
@@ -96,7 +97,7 @@ const MAX_ACTIVITY_FILE_SCANS: usize = 4_096;
 const MAX_CONTEXT_QUERY_BYTES: usize = 512;
 const MAX_PROMPT_QUERY_BYTES: usize = 512;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PreparedRevisionPublication {
     changes: Vec<PreparedRevisionChange>,
     upstream: Vec<upstream_sources::UpstreamRowsChange>,
@@ -104,6 +105,16 @@ pub(crate) struct PreparedRevisionPublication {
     /// `workspace_meta` rows inserted with the authority (an idempotent create's key), so they
     /// commit with it or not at all; a key already there is kept.
     meta: Vec<(String, String)>,
+    choices: ImportedChoices,
+}
+
+/// The choices an imported Library brings besides its content. They commit with it, so an
+/// interrupted import never leaves a Resource on that was off.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ImportedChoices {
+    pub(crate) off: Vec<ResourceId>,
+    /// Each followed marketplace and when it was followed.
+    pub(crate) followed_marketplaces: Vec<(ProposedSource, i64)>,
 }
 
 impl PreparedRevisionPublication {
@@ -120,14 +131,9 @@ impl PreparedRevisionPublication {
         self
     }
 
-    /// A publication that appends no revision: removing Resources changes no other one.
-    pub(crate) const fn without_revisions() -> Self {
-        Self {
-            changes: Vec::new(),
-            upstream: Vec::new(),
-            imported: None,
-            meta: Vec::new(),
-        }
+    pub(crate) fn with_choices(mut self, choices: ImportedChoices) -> Self {
+        self.choices = choices;
+        self
     }
 }
 

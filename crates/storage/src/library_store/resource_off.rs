@@ -6,7 +6,7 @@
 
 use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use domain::{identifiers::ResourceId, resource::ResourceKind};
-use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
 
 impl LibraryStore {
     /// Each Resource stands on its own: an Instruction's result is
@@ -35,12 +35,7 @@ impl LibraryStore {
                     engine::mutations::InstructionStaysOn,
                 ))),
                 Some(_) => {
-                    transaction
-                        .execute(
-                            "INSERT OR IGNORE INTO resource_off (resource_id) VALUES (?1)",
-                            params![resource_id.as_str()],
-                        )
-                        .context("record off")?;
+                    record_off(&transaction, resource_id)?;
                     Ok(())
                 }
             };
@@ -105,6 +100,19 @@ impl LibraryStore {
         })
         .collect()
     }
+}
+
+pub(super) fn record_off(
+    connection: &Connection,
+    resource_id: &ResourceId,
+) -> Result<(), LibraryError> {
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO resource_off (resource_id) VALUES (?1)",
+            params![resource_id.as_str()],
+        )
+        .context("record off")?;
+    Ok(())
 }
 
 fn not_found(resource_id: &ResourceId) -> LibraryError {

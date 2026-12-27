@@ -1,9 +1,12 @@
 //! Export Library and Import Library through a package folder.
 
+use super::super::bundle_transaction::{CRASH_AFTER, is_simulated_crash};
 use super::super::upstream::load_upstream_baseline;
 use super::upstream::{file, install_input};
 use super::*;
 use domain::revision::ResourceRevision;
+use domain::upstream::ProposedSource;
+use engine::marketplace_follow::MarketplaceFollowWrite;
 
 type ResourceHistories = Vec<(String, Vec<ResourceRevision>)>;
 
@@ -148,6 +151,49 @@ fn off_travels_with_the_library_and_makes_no_revision() -> Result<(), Box<dyn st
             if error.downcast_ref::<engine::mutations::InstructionStaysOn>().is_some()),
         "{refused:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn an_import_interrupted_after_its_commit_keeps_what_was_off_and_followed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = tempdir()?;
+    library_with_history_and_a_source(source.path())?;
+    let own_id = load_authority_snapshot(source.path())?
+        .resources
+        .into_iter()
+        .find(|resource| resource.name == "Own Skill")
+        .ok_or("the own skill")?
+        .id
+        .clone();
+    let mut store = LibraryStore::open(source.path())?;
+    for turned_off in store.turn_off(std::slice::from_ref(&own_id))? {
+        turned_off?;
+    }
+    store.record_marketplace_follow(&MarketplaceFollowWrite::Follow {
+        catalog: ProposedSource::parse("https://github.com/acme/skills", None, None)?,
+        at_ms: 7,
+        read: None,
+    })?;
+    let followed = store.followed_marketplaces()?;
+    let package_parent = tempdir()?;
+    let package = package_parent.path().join("package");
+    export_portable_package(source.path(), &package)?;
+    let target = tempdir()?;
+
+    CRASH_AFTER.with(|crash| crash.set(Some(Checkpoint::AuthorityCommitted)));
+    let interrupted = import_portable_package(target.path(), &package);
+    CRASH_AFTER.with(|crash| crash.set(None));
+
+    assert!(
+        matches!(&interrupted, Err(error) if is_simulated_crash(error)),
+        "{interrupted:?}"
+    );
+    recover_authoring(target.path())?;
+    let store = LibraryStore::open(target.path())?;
+    assert_eq!(heads(target.path())?.len(), 2);
+    assert_eq!(store.off_resources()?, [own_id]);
+    assert_eq!(store.followed_marketplaces()?, followed);
     Ok(())
 }
 

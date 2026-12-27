@@ -110,9 +110,6 @@ impl LibraryStore {
             flush_revision_publication(&self.data_root)?;
         }
         Ok(PreparedRevisionPublication {
-            changes: Vec::new(),
-            upstream: Vec::new(),
-            meta: Vec::new(),
             imported: Some(ImportedHistory {
                 revisions: revisions
                     .into_iter()
@@ -120,6 +117,7 @@ impl LibraryStore {
                     .collect(),
                 heads,
             }),
+            ..PreparedRevisionPublication::default()
         })
     }
 }

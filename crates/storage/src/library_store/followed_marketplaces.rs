@@ -4,7 +4,7 @@
 use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use domain::upstream::{CommitId, ProposedSource};
 use engine::marketplace_follow::{FollowedMarketplace, MarketplaceFollowWrite, marketplace_key};
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use std::collections::BTreeSet;
 
 const MAX_PLUGIN_NAME: usize = 128;
@@ -27,7 +27,53 @@ fn parse_names(json: &str) -> Result<BTreeSet<String>, LibraryError> {
     })
 }
 
+pub(super) fn follow(
+    connection: &Connection,
+    catalog: &ProposedSource,
+    at_ms: i64,
+    read: Option<&(CommitId, BTreeSet<String>)>,
+) -> Result<(), LibraryError> {
+    let catalog_json = serde_json::to_string(catalog)
+        .map_err(|error| LibraryError::Invalid(format!("could not encode marketplace: {error}")))?;
+    let (commit, plugins) = match read {
+        Some((commit, plugins)) => (Some(commit.as_str()), Some(names_json(plugins)?)),
+        None => (None, None),
+    };
+    connection
+        .execute(
+            "INSERT INTO followed_marketplaces
+                 (marketplace_key, catalog_json, followed_at_ms, catalog_commit,
+                  catalog_plugins_json, seen_plugins_json)
+             VALUES (?1, ?2, ?3, ?4, COALESCE(?5, '[]'), ?5)
+             ON CONFLICT(marketplace_key) DO NOTHING",
+            params![
+                marketplace_key(catalog),
+                catalog_json,
+                at_ms.max(0),
+                commit,
+                plugins
+            ],
+        )
+        .context("follow marketplace")?;
+    Ok(())
+}
+
 impl LibraryStore {
+    /// Follows every marketplace of an imported Library that holds no Resource, or none of them.
+    pub(crate) fn follow_marketplaces(
+        &mut self,
+        followed: &[(ProposedSource, i64)],
+    ) -> Result<(), LibraryError> {
+        let transaction = self
+            .connection
+            .transaction()
+            .context("begin following marketplaces")?;
+        for (catalog, at_ms) in followed {
+            follow(&transaction, catalog, *at_ms, None)?;
+        }
+        transaction.commit().context("commit followed marketplaces")
+    }
+
     pub fn followed_marketplaces(&self) -> Result<Vec<FollowedMarketplace>, LibraryError> {
         let rows = query_vec(
             &self.connection,
@@ -85,25 +131,7 @@ impl LibraryStore {
                 catalog,
                 at_ms,
                 read,
-            } => {
-                let catalog_json = serde_json::to_string(catalog).map_err(|error| {
-                    LibraryError::Invalid(format!("could not encode marketplace: {error}"))
-                })?;
-                let (commit, plugins) = match read {
-                    Some((commit, plugins)) => (Some(commit.as_str()), Some(names_json(plugins)?)),
-                    None => (None, None),
-                };
-                self.connection
-                    .execute(
-                        "INSERT INTO followed_marketplaces
-                             (marketplace_key, catalog_json, followed_at_ms, catalog_commit,
-                              catalog_plugins_json, seen_plugins_json)
-                         VALUES (?1, ?2, ?3, ?4, COALESCE(?5, '[]'), ?5)
-                         ON CONFLICT(marketplace_key) DO NOTHING",
-                        params![key, catalog_json, (*at_ms).max(0), commit, plugins],
-                    )
-                    .context("follow marketplace")?;
-            }
+            } => follow(&self.connection, catalog, *at_ms, read.as_ref())?,
             MarketplaceFollowWrite::Unfollow { .. } => {
                 self.connection
                     .execute(

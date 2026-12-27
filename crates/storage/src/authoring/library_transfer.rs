@@ -5,7 +5,7 @@
 //! failed import writes nothing.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, ImportedRevisions, UpstreamCommit, commit_authority_with_files,
+    CanonicalBundleWrite, ImportedLibrary, ImportedRevisions, UpstreamCommit,
     commit_imported_library, manifest_for, read_bundle,
 };
 use super::portable_package::{
@@ -24,11 +24,10 @@ use super::{
 use crate::library_store::upstream_sources::{
     MemberFollow, UpstreamMemberRow, UpstreamPinChange, UpstreamRowsChange,
 };
-use crate::library_store::{RevisionOrigins, file_approvals::now_ms};
+use crate::library_store::{ImportedChoices, file_approvals::now_ms};
 use domain::identifiers::{ResourceId, RevisionId};
 use domain::library::LibrarySnapshot;
 use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
-use engine::marketplace_follow::MarketplaceFollowWrite;
 use engine::upstream::PauseReason;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -340,7 +339,19 @@ pub(super) fn import(
     if !current.resources.is_empty() || !session.store()?.upstream_sources(1, 0)?.is_empty() {
         return Err(AuthoringError::LibraryNotEmpty);
     }
-    if !package.resources.is_empty() {
+    let choices = ImportedChoices {
+        off: package.off.clone(),
+        followed_marketplaces: package
+            .followed_marketplaces
+            .iter()
+            .map(|followed| (followed.catalog.clone(), followed.followed_at_ms))
+            .collect(),
+    };
+    if package.resources.is_empty() {
+        session
+            .store()?
+            .follow_marketplaces(&choices.followed_marketplaces)?;
+    } else {
         let next = LibrarySnapshot {
             resources: package.resources.clone(),
             ..current
@@ -354,47 +365,26 @@ pub(super) fn import(
                 bundle,
             })
             .collect::<Vec<_>>();
-        if rows.is_empty() && history.is_none() {
-            commit_authority_with_files(
-                &mut session,
-                &next,
-                &writes,
-                &RevisionOrigins::default(),
-                &SystemDependencies,
-            )?;
-        } else {
-            let capsules = baselines
-                .iter()
-                .map(|(capsule_id, owner, files, member)| UpstreamCapsuleWrite {
-                    capsule_id: capsule_id.clone(),
-                    owner: owner.clone(),
-                    bundle: files,
-                    manifest: &member.baseline_files,
-                })
-                .collect::<Vec<_>>();
-            commit_imported_library(
-                &mut session,
-                &next,
-                &writes,
-                &SystemDependencies,
-                UpstreamCommit {
-                    capsules: &capsules,
-                    rows,
-                },
-                history,
-            )?;
-        }
-    }
-    let store = session.store()?;
-    for turned_off in store.turn_off(&package.off)? {
-        turned_off?;
-    }
-    for followed in &package.followed_marketplaces {
-        store.record_marketplace_follow(&MarketplaceFollowWrite::Follow {
-            catalog: followed.catalog.clone(),
-            at_ms: followed.followed_at_ms,
-            read: None,
-        })?;
+        let capsules = baselines
+            .iter()
+            .map(|(capsule_id, owner, files, member)| UpstreamCapsuleWrite {
+                capsule_id: capsule_id.clone(),
+                owner: owner.clone(),
+                bundle: files,
+                manifest: &member.baseline_files,
+            })
+            .collect::<Vec<_>>();
+        commit_imported_library(
+            &mut session,
+            &next,
+            &writes,
+            &SystemDependencies,
+            UpstreamCommit {
+                capsules: &capsules,
+                rows,
+            },
+            ImportedLibrary { history, choices },
+        )?;
     }
     Ok(LibraryImport {
         resources: package.resources.len(),

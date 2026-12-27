@@ -158,9 +158,7 @@ impl LibraryStore {
                 revision: attempt,
                 existing: true,
             }],
-            upstream: Vec::new(),
-            meta: Vec::new(),
-            imported: None,
+            ..PreparedRevisionPublication::default()
         })
     }
 

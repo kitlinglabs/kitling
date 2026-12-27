@@ -13,7 +13,7 @@ use super::{
     JOURNAL_FILE, LibraryWriteSession, NATIVE_CAPSULES_DIR, RESOURCES_DIR, StagedFileKey,
     StagedFileReuse, TransactionBundle, TransactionCapsule, TransactionJournal,
 };
-use crate::library_store::RevisionOrigins;
+use crate::library_store::{ImportedChoices, RevisionOrigins};
 use domain::{
     errors::{ConflictError, ValidationError},
     library::LibrarySnapshot,
@@ -192,16 +192,22 @@ pub(super) type ImportedRevisions = (
     )>,
 );
 
+#[derive(Default)]
+pub(super) struct ImportedLibrary {
+    /// Its revisions as they are; without them each Resource starts with a new revision.
+    pub(super) history: Option<ImportedRevisions>,
+    pub(super) choices: ImportedChoices,
+}
+
 /// Commits an imported Library in one authoring transaction: its canonical bundles, its
-/// baseline capsules and source rows, and, when `imported` is given, its revisions as they are
-/// instead of a new revision per Resource.
+/// baseline capsules and source rows, its history, and its choices.
 pub(super) fn commit_imported_library<I: IdGenerator>(
     session: &mut LibraryWriteSession,
     next: &LibrarySnapshot,
     writes: &[CanonicalBundleWrite<'_>],
     ids: &I,
     upstream: UpstreamCommit<'_>,
-    imported: Option<ImportedRevisions>,
+    imported: ImportedLibrary,
 ) -> Result<(), AuthoringError> {
     commit_authority_with_changes(
         session,
@@ -212,7 +218,7 @@ pub(super) fn commit_imported_library<I: IdGenerator>(
         ids,
         Some(upstream),
         None,
-        imported,
+        Some(imported),
         Vec::new(),
         false,
     )
@@ -228,7 +234,7 @@ fn commit_authority_with_changes<I: IdGenerator>(
     ids: &I,
     upstream: Option<UpstreamCommit<'_>>,
     attempt: Option<&domain::revision::ResourceRevision>,
-    imported: Option<ImportedRevisions>,
+    imported: Option<ImportedLibrary>,
     meta: Vec<(String, String)>,
     others_unchanged: bool,
 ) -> Result<(), AuthoringError> {
@@ -504,9 +510,11 @@ fn commit_authority_with_changes<I: IdGenerator>(
                         .find(|resource| resource.id == writes[0].resource_id)
                 })
                 .flatten();
+        let ImportedLibrary { history, choices } = imported.unwrap_or_default();
+        // Removing Resources appends no revision: it changes no other one.
         let prepared = if removal_only {
-            crate::library_store::PreparedRevisionPublication::without_revisions()
-        } else if let Some((revisions, heads)) = imported {
+            crate::library_store::PreparedRevisionPublication::default()
+        } else if let Some((revisions, heads)) = history {
             store.prepare_imported_history(revisions, heads)?
         } else {
             match (incremental_resource, attempt) {
@@ -525,7 +533,8 @@ fn commit_authority_with_changes<I: IdGenerator>(
             }
         }
         .with_upstream(upstream_rows.clone())
-        .with_meta(meta);
+        .with_meta(meta)
+        .with_choices(choices);
         // Every preparer that pins revision bytes orders them with its own barrier
         // (`flush_revision_publication`), and nothing is written between it and the commit.
         crash_point(Checkpoint::RevisionsPinned)?;

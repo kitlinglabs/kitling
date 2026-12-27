@@ -132,12 +132,7 @@ impl LibraryStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("begin receipt publication")?;
-        let prepared = PreparedRevisionPublication {
-            changes: Vec::new(),
-            upstream: Vec::new(),
-            meta: Vec::new(),
-            imported: None,
-        };
+        let prepared = PreparedRevisionPublication::default();
         commit_publication(
             transaction,
             &prepared,
@@ -220,9 +215,7 @@ impl LibraryStore {
         }
         Ok(PreparedRevisionPublication {
             changes,
-            upstream: Vec::new(),
-            meta: Vec::new(),
-            imported: None,
+            ..PreparedRevisionPublication::default()
         })
     }
 
@@ -245,12 +238,7 @@ impl LibraryStore {
         let head = self.verified_resource_head(&resource_id)?;
         let parent_digest = if let Some((_, current)) = &head {
             if revision_content_matches_summary(current, &summary) {
-                return Ok(PreparedRevisionPublication {
-                    changes: Vec::new(),
-                    upstream: Vec::new(),
-                    meta: Vec::new(),
-                    imported: None,
-                });
+                return Ok(PreparedRevisionPublication::default());
             }
             Some(current.bundle_digest.clone())
         } else {
@@ -276,9 +264,7 @@ impl LibraryStore {
                 revision,
                 existing: false,
             }],
-            upstream: Vec::new(),
-            meta: Vec::new(),
-            imported: None,
+            ..PreparedRevisionPublication::default()
         })
     }
 
@@ -1343,6 +1329,12 @@ fn commit_publication(
     projects::delete_projects_except(&transaction, &snapshot.projects)?;
     for change in &prepared.upstream {
         super::upstream_sources::apply_upstream_change(&transaction, change)?;
+    }
+    for resource_id in &prepared.choices.off {
+        super::resource_off::record_off(&transaction, resource_id)?;
+    }
+    for (catalog, at_ms) in &prepared.choices.followed_marketplaces {
+        super::followed_marketplaces::follow(&transaction, catalog, *at_ms, None)?;
     }
     native_sources::refuse_shared_sources(&transaction)?;
     let (installed_target_count, attention_count) = authority_status_counts(&transaction)?;
