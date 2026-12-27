@@ -180,7 +180,8 @@ pub(crate) struct ReplaceDialog {
     target: Option<ReplaceTarget>,
     files: FilesPreview,
     files_open: bool,
-    busy: bool,
+    /// The Replace under way, which goes on when the dialog is cancelled.
+    replacing: Option<ShareRequest>,
     error: Option<String>,
     request: Option<ShareRequest>,
     last_request: u64,
@@ -196,7 +197,12 @@ impl ReplaceDialog {
     }
 
     pub(crate) const fn busy(&self) -> bool {
-        self.busy
+        self.replacing.is_some()
+    }
+
+    const fn next_request(&mut self) -> ShareRequest {
+        self.last_request += 1;
+        ShareRequest::new(self.last_request)
     }
 
     pub(crate) fn error(&self) -> Option<&str> {
@@ -207,10 +213,9 @@ impl ReplaceDialog {
         self.target = Some(target);
         self.files = FilesPreview::Loading;
         self.files_open = false;
-        self.busy = false;
+        self.replacing = None;
         self.error = None;
-        self.last_request += 1;
-        let request = ShareRequest::new(self.last_request);
+        let request = self.next_request();
         self.request = Some(request);
         cx.notify();
         request
@@ -247,26 +252,42 @@ impl ReplaceDialog {
         cx.notify();
     }
 
-    pub(crate) fn begin(&mut self, cx: &mut Context<Self>) -> Option<ReplaceTarget> {
-        if self.busy {
+    pub(crate) fn begin(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(ShareRequest, ReplaceTarget)> {
+        if self.busy() {
             return None;
         }
-        self.busy = true;
+        let target = self.target.clone()?;
+        let request = self.next_request();
+        self.replacing = Some(request);
         self.error = None;
         cx.notify();
-        self.target.clone()
+        Some((request, target))
     }
 
-    pub(crate) fn failed(&mut self, error: String, cx: &mut Context<Self>) {
-        self.busy = false;
-        self.error = Some(error);
+    /// Takes the answer to `request`, with why it failed; returns whether the dialog still
+    /// waited for it, and not for another Skill's opened since.
+    pub(crate) fn ended(
+        &mut self,
+        request: ShareRequest,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.replacing != Some(request) {
+            return false;
+        }
+        self.replacing = None;
+        self.error = error;
         cx.notify();
+        true
     }
 
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.target = None;
         self.request = None;
-        self.busy = false;
+        self.replacing = None;
         self.error = None;
         cx.notify();
     }
@@ -362,18 +383,16 @@ mod tests {
     fn what_differs_is_inside_the_skill_folder(cx: &mut TestAppContext) {
         let dialog = cx.new(|_| ReplaceDialog::default());
         dialog.update(cx, |dialog, cx| {
-            let request = dialog.open(
-                ReplaceTarget {
-                    resource_id: desktop_app::test_id("one"),
-                    skill: "ui-ux-review".into(),
-                    marketplace: "team-plugins".into(),
-                    clone: PathBuf::from("/work/team-plugins"),
-                    destination: Destination::Candidate(PathBuf::from("/work/team-plugins")),
-                    from_sheet: false,
-                    forgets: None,
-                },
-                cx,
-            );
+            let target = ReplaceTarget {
+                resource_id: desktop_app::test_id("one"),
+                skill: "ui-ux-review".into(),
+                marketplace: "team-plugins".into(),
+                clone: PathBuf::from("/work/team-plugins"),
+                destination: Destination::Candidate(PathBuf::from("/work/team-plugins")),
+                from_sheet: false,
+                forgets: None,
+            };
+            let request = dialog.open(target.clone(), cx);
             dialog.receive(
                 request,
                 Ok(vec![
@@ -387,11 +406,26 @@ mod tests {
                 dialog.files(),
                 &FilesPreview::Ready(vec![PathBuf::from("skills/ui-ux-review/NOTES.md")])
             );
-            assert!(dialog.begin(cx).is_some());
+            let begin = |dialog: &mut ReplaceDialog, cx: &mut Context<_>| {
+                dialog.begin(cx).map_or_else(
+                    || panic!("nothing is being replaced"),
+                    |(request, _)| request,
+                )
+            };
+            let first = begin(dialog, cx);
             assert!(dialog.begin(cx).is_none(), "one Replace at a time");
-            dialog.failed("Couldn't replace it.".into(), cx);
+            assert!(dialog.ended(first, Some("Couldn't replace it.".into()), cx));
             assert_eq!(dialog.error(), Some("Couldn't replace it."));
             assert!(!dialog.busy());
+
+            // Cancelled while it ran, then opened for another.
+            let cancelled = begin(dialog, cx);
+            dialog.close(cx);
+            dialog.open(target, cx);
+            let shown = begin(dialog, cx);
+            assert!(!dialog.ended(cancelled, Some("Couldn't replace it.".into()), cx));
+            assert_eq!((dialog.error(), dialog.busy()), (None, true));
+            assert!(dialog.ended(shown, None, cx));
         });
     }
 }

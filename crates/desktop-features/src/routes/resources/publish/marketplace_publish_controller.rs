@@ -659,7 +659,7 @@ impl PublishFlow {
         let Some(dialog) = self.replace_dialog.existing().cloned() else {
             return;
         };
-        let Some(target) = dialog.update(cx, ReplaceDialog::begin) else {
+        let Some((request, target)) = dialog.update(cx, ReplaceDialog::begin) else {
             return;
         };
         let task = match self.link.library_id(cx) {
@@ -676,10 +676,10 @@ impl PublishFlow {
             let result = task.await;
             let _ = this.update_in(cx, |this, _, cx| match result {
                 Ok(published) => {
-                    if let Some(dialog) = this.replace_dialog.existing() {
+                    if dialog.update(cx, |dialog, cx| dialog.ended(request, None, cx)) {
                         dialog.update(cx, ReplaceDialog::close);
+                        this.link.close_sheet(Sheet::Replace, cx);
                     }
-                    this.link.close_sheet(Sheet::Replace, cx);
                     if target.from_sheet
                         && let Some(sheet) = this.share_sheet.existing()
                     {
@@ -701,9 +701,7 @@ impl PublishFlow {
                 }
                 Err(failure) => {
                     let line = failure_line(&target.marketplace, &failure);
-                    if let Some(dialog) = this.replace_dialog.existing() {
-                        dialog.update(cx, |dialog, cx| dialog.failed(line, cx));
-                    }
+                    dialog.update(cx, |dialog, cx| dialog.ended(request, Some(line), cx));
                 }
             });
         });
