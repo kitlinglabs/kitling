@@ -137,6 +137,20 @@ struct ChosenDiscard {
     admission: LibraryOperationAdmission,
 }
 
+/// Says that a version was not restored once the page that asked shows something else.
+pub(crate) fn notify_restore_failed(
+    request: &VersionRestoreRequest,
+    message: impl Into<gpui::SharedString>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    crate::shell::native_sheet::push_host_notification(
+        window,
+        Notification::error(message).title(request.name.clone()),
+        cx,
+    );
+}
+
 impl ResourceRoute {
     pub(crate) fn open_version_history(
         &self,
@@ -479,10 +493,15 @@ impl ResourceRoute {
     ) {
         let message = message.into();
         match from {
-            RestoreFrom::History => self.version_history.update(cx, |history, cx| {
-                history.fail_restore(request, message, stale);
-                cx.notify();
-            }),
+            RestoreFrom::History => {
+                let shown = self.version_history.update(cx, |history, cx| {
+                    cx.notify();
+                    history.fail_restore(request, message.clone(), stale)
+                });
+                if !shown {
+                    notify_restore_failed(request, message, window, cx);
+                }
+            }
             // The menu has closed: the failure says itself, and the version in use stays.
             RestoreFrom::Picker => {
                 if self
@@ -490,6 +509,8 @@ impl ResourceRoute {
                     .update(cx, |picker, _| picker.end_restore(request))
                 {
                     window.push_notification(Notification::error(message), cx);
+                } else {
+                    notify_restore_failed(request, message, window, cx);
                 }
             }
         }

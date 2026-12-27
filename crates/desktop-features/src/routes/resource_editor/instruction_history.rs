@@ -9,6 +9,7 @@ use super::editor_controller::ResourceEditorController;
 use super::state::{EditorDraft, EditorSurface};
 use crate::presenters::submission_error_message;
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::resources::resource_route::version_restore::notify_restore_failed;
 use crate::routes::resources::version_history::{
     RESTORE_DRAFT_PENDING, RESTORE_FAILED, restore_error_message,
 };
@@ -144,10 +145,13 @@ impl ResourceEditorController {
                         restore_error_message(&error)
                     }
                 };
-                this.instruction_history.update(cx, |history, cx| {
-                    history.fail_restore(&request, message, stale);
+                let shown = this.instruction_history.update(cx, |history, cx| {
                     cx.notify();
+                    history.fail_restore(&request, message, stale)
                 });
+                if !shown {
+                    notify_restore_failed(&request, message, window, cx);
+                }
             });
         });
     }

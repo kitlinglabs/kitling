@@ -291,6 +291,29 @@ fn choosing_an_earlier_version_switches_to_it_and_undo_switches_back(
 }
 
 #[gpui::test]
+fn a_restore_refused_after_moving_on_is_said(cx: &mut gpui::TestAppContext) {
+    check((|| -> TestResult {
+        let (library, review, view, cx) = open_skill(2, cx)?;
+        let deploy = library.create_skill("Deploy", "# Deploy")?;
+        open_menu(cx);
+        let first = listed(&view, cx)[1].revision_id.clone();
+        cx.simulate_keystrokes("escape");
+        // Saved elsewhere, so the version in use is no longer the one the picker names.
+        let head = library.head(&review)?;
+        library.update_skill(&review, "Review", &body_of_version(3), &head)?;
+
+        let route = view.read_with(cx, |view, _| view.resource_route.clone());
+        route.update_in(cx, |route, window, cx| {
+            route.choose_version(&first, window, cx);
+            route.select(Some(deploy), cx);
+        });
+        settle_library(cx);
+        assert_eq!(crate::test_harness::notice_count(cx), 1);
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn an_edit_after_going_back_is_the_next_version(cx: &mut gpui::TestAppContext) {
     check((|| -> TestResult {
         let library = TempLibrary::new()?;
