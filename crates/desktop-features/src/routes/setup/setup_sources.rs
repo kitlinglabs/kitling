@@ -38,6 +38,9 @@ pub(crate) enum SourceOrigin {
 
 pub(crate) const ORGANIZATION_ROWS: usize = 5;
 
+/// A marketplace can hold a thousand plugins, and every row shown is drawn on each frame.
+pub(crate) const PLUGIN_ROWS: usize = 50;
+
 #[derive(Clone, Debug)]
 pub(crate) enum SourceState {
     Suggested,
@@ -49,6 +52,8 @@ pub(crate) enum SourceState {
         marketplace: Arc<Marketplace>,
         chosen: Vec<UpstreamName>,
         choosing: bool,
+        /// How many of its plugins the list shows; the rest wait behind Show more.
+        shown: usize,
     },
     Installing(Adding),
     Added {

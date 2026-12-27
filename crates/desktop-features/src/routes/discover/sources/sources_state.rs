@@ -143,6 +143,10 @@ impl SourcesState {
         &self.statuses
     }
 
+    pub(crate) fn shared_statuses(&self) -> Arc<Vec<UpstreamSourceStatus>> {
+        Arc::clone(&self.statuses)
+    }
+
     /// The plugin sources from the marketplace `key` names ([`marketplace_key`] of each
     /// plugin's catalog): what removing that marketplace removes.
     ///

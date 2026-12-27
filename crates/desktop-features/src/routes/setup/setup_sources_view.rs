@@ -6,6 +6,7 @@ use crate::features::github_connection::{
     self, CHOOSE_ORGANIZATIONS, GITHUB_ICON_PATH, GitHubAction, GitHubLine, ORGANIZATIONS_HEADING,
     Place, code_chip, github_line, perform,
 };
+use crate::routes::discover::discover_presenters::show_more_page_label;
 use crate::routes::discover::install::one_click_install::UndoReplace;
 use crate::routes::discover::sources::add_from_git::typed_source;
 use crate::routes::discover::sources::setup_sources_controller::{
@@ -13,10 +14,10 @@ use crate::routes::discover::sources::setup_sources_controller::{
 };
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::setup::setup_sources::{
-    Adding, FIELD_ERROR, FIELD_LABEL, FIELD_PLACEHOLDER, ORGANIZATION_ROWS, PRIVATE_NOTE,
-    RowAction, RowGroups, SUGGESTED_HEADING, SUGGESTED_REASON, SourceOrigin, SourceRow,
-    SourceState, add_plugins_label, bring_to_top, group_rows, is_busy, preview_count, removable,
-    remove_label, row_action, row_status, state_after, suggested_sources,
+    Adding, FIELD_ERROR, FIELD_LABEL, FIELD_PLACEHOLDER, ORGANIZATION_ROWS, PLUGIN_ROWS,
+    PRIVATE_NOTE, RowAction, RowGroups, SUGGESTED_HEADING, SUGGESTED_REASON, SourceOrigin,
+    SourceRow, SourceState, add_plugins_label, bring_to_top, group_rows, is_busy, preview_count,
+    removable, remove_label, row_action, row_status, state_after, suggested_sources,
 };
 use desktop_app::github_connection::Discovery;
 use desktop_app::github_session::{GitHubSession, GitHubState};
@@ -331,6 +332,7 @@ impl SetupSourcesView {
                     marketplace,
                     chosen: Vec::new(),
                     choosing: add,
+                    shown: PLUGIN_ROWS,
                 };
             }
             // Nobody asked for a suggestion, so it isn't shown as failed; an organization's
@@ -471,6 +473,15 @@ impl SetupSourcesView {
         }
     }
 
+    fn show_more_plugins(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(SourceState::Marketplace { shown, .. }) =
+            self.rows.get_mut(index).map(|row| &mut row.state)
+        {
+            *shown += PLUGIN_ROWS;
+            cx.notify();
+        }
+    }
+
     fn install_chosen(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get_mut(index) else {
             return;
@@ -478,6 +489,7 @@ impl SetupSourcesView {
         let SourceState::Marketplace {
             marketplace,
             chosen,
+            shown,
             ..
         } = &row.state
         else {
@@ -486,11 +498,12 @@ impl SetupSourcesView {
         if chosen.is_empty() {
             return;
         }
-        let (marketplace, chosen) = (marketplace.clone(), chosen.clone());
+        let (marketplace, chosen, shown) = (marketplace.clone(), chosen.clone(), *shown);
         let before = SourceState::Marketplace {
             marketplace: marketplace.clone(),
             chosen: chosen.clone(),
             choosing: false,
+            shown,
         };
         row.state = SourceState::Installing(Adding::Plugins(chosen.len()));
         let identity = row.identity();
@@ -601,7 +614,8 @@ impl SetupSourcesView {
                 marketplace,
                 chosen,
                 choosing: true,
-            } => Some(Self::render_picker(index, marketplace, chosen, cx)),
+                shown,
+            } => Some(Self::render_picker(index, marketplace, chosen, *shown, cx)),
             _ => None,
         };
         v_flex()
@@ -618,39 +632,46 @@ impl SetupSourcesView {
         index: usize,
         marketplace: &runtime::sources::Marketplace,
         chosen: &[UpstreamName],
+        shown: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let plugins = marketplace.catalog.plugins.iter().map(|plugin| {
-            let name = plugin.name.clone();
-            let label = if plugin.display_name.is_empty() {
-                plugin.name.to_string()
-            } else {
-                plugin.display_name.clone()
-            };
-            v_flex()
-                .gap_0p5()
-                .child(
-                    Checkbox::new(SharedString::from(format!(
-                        "setup-plugin-{index}-{}",
-                        plugin.name
-                    )))
-                    .label(visible_text(&label))
-                    .checked(chosen.contains(&plugin.name))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_plugin(index, &name, cx);
-                    })),
-                )
-                .when(!plugin.description.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .pl_6()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .line_clamp(2)
-                            .child(visible_text(&plugin.description)),
+        let more = marketplace.catalog.plugins.len().saturating_sub(shown);
+        let plugins = marketplace
+            .catalog
+            .plugins
+            .iter()
+            .take(shown)
+            .map(|plugin| {
+                let name = plugin.name.clone();
+                let label = if plugin.display_name.is_empty() {
+                    plugin.name.to_string()
+                } else {
+                    plugin.display_name.clone()
+                };
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        Checkbox::new(SharedString::from(format!(
+                            "setup-plugin-{index}-{}",
+                            plugin.name
+                        )))
+                        .label(visible_text(&label))
+                        .checked(chosen.contains(&plugin.name))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_plugin(index, &name, cx);
+                        })),
                     )
-                })
-        });
+                    .when(!plugin.description.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .pl_6()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .line_clamp(2)
+                                .child(visible_text(&plugin.description)),
+                        )
+                    })
+            });
         v_flex()
             .id(("setup-source-plugins", index))
             .px_4()
@@ -664,6 +685,17 @@ impl SetupSourcesView {
                     .gap_2()
                     .children(plugins),
             )
+            .when(more > 0, |this| {
+                this.child(
+                    h_flex().child(
+                        app_button(("setup-source-more-plugins", index), ButtonRole::Neutral)
+                            .label(show_more_page_label(more, PLUGIN_ROWS))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_more_plugins(index, cx);
+                            })),
+                    ),
+                )
+            })
             .child(
                 h_flex().justify_end().child(
                     app_button(("setup-source-add-plugins", index), ButtonRole::Primary)

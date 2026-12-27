@@ -173,7 +173,7 @@ impl DiscoverView {
                         Self::chevron(cx)
                     }
                 } else {
-                    self.repository_control(result, entry, id, false, ButtonRole::Neutral, cx)
+                    self.repository_control(result, entry, follow, id, None, cx)
                 }
             }
         }
@@ -189,15 +189,6 @@ impl DiscoverView {
 
     fn shows_plugins_with_follow(result: &DiscoverResult, follow: Follows) -> bool {
         result.is_marketplace() || follow == Follows::Marketplace
-    }
-
-    fn shows_plugins(
-        &self,
-        result: &DiscoverResult,
-        repository: &DirectoryEntry,
-        cx: &Context<Self>,
-    ) -> bool {
-        Self::shows_plugins_with_follow(result, self.repository_follow(repository, cx))
     }
 
     fn result_parts(
@@ -483,20 +474,21 @@ impl DiscoverView {
         )
     }
 
+    /// `detail` is how much the button leads on the entry's own page; `None` in a list.
     fn repository_control(
         &self,
         result: &DiscoverResult,
         repository: &DirectoryEntry,
+        follow: Follows,
         id: &str,
-        detail: bool,
-        role: ButtonRole,
+        detail: Option<ButtonRole>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        if self.repository_follow(repository, cx) == Follows::Added {
+        if follow == Follows::Added {
             let catalog = self.picks.read(cx).catalog();
             return self.in_library(
                 id,
-                if detail {
+                if detail.is_some() {
                     ButtonRole::Primary
                 } else {
                     ButtonRole::Neutral
@@ -509,12 +501,12 @@ impl DiscoverView {
             );
         }
         let named = skill_in_library(self.sources.read(cx), repository).cloned();
-        if named.is_some() && !detail {
+        if named.is_some() && detail.is_none() {
             return Self::in_your_library(id);
         }
         let fetching = self.installing(&result.key, cx);
         let install = repository_install(result, repository);
-        let (label, name) = if self.shows_plugins(result, repository, cx) {
+        let (label, name) = if Self::shows_plugins_with_follow(result, follow) {
             (
                 SHOW_PLUGINS.to_owned(),
                 show_plugins_label(&popular_title(repository)),
@@ -525,7 +517,8 @@ impl DiscoverView {
                 install_result_label(&popular_title(repository)),
             )
         };
-        let install_leads = detail && named.is_none();
+        let leads = detail.filter(|_| named.is_none());
+        let install_leads = leads.is_some();
         if install_leads {
             self.install_drawn.set(true);
         }
@@ -541,11 +534,7 @@ impl DiscoverView {
             .child(
                 app_button(
                     SharedString::from(format!("{id}-install")),
-                    if install_leads {
-                        role
-                    } else {
-                        ButtonRole::Neutral
-                    },
+                    leads.unwrap_or(ButtonRole::Neutral),
                 )
                 .label(if fetching {
                     GETTING_FILES.to_owned()
@@ -638,11 +627,19 @@ impl DiscoverView {
         &self,
         result: &DiscoverResult,
         repository: &DirectoryEntry,
+        follow: Follows,
         cx: &Context<Self>,
     ) -> DetailParts {
         let role = repository_detail_install_role(self.picks.read(cx).instructions(&result.key));
         (
-            self.repository_control(result, repository, "discover-detail", true, role, cx),
+            self.repository_control(
+                result,
+                repository,
+                follow,
+                "discover-detail",
+                Some(role),
+                cx,
+            ),
             Some(SourceAddress {
                 text: visible_text(&repository.source.url.identity()),
                 page: Some(source_page(&repository.source)),
@@ -838,12 +835,13 @@ impl DiscoverView {
                 )
             }
             ResultKind::Repository(repository) => {
-                added = self.repository_follow(repository, cx) == Follows::Added;
+                let follow = self.repository_follow(repository, cx);
+                added = follow == Follows::Added;
                 named = skill_in_library(self.sources.read(cx), repository).is_some();
                 by = Some(visible_text(&repository.owner));
                 facts = detail_facts(repository);
                 status.extend(self.install_failure(&repository_install(result, repository), cx));
-                let (control, address) = self.repository_parts(result, repository, cx);
+                let (control, address) = self.repository_parts(result, repository, follow, cx);
                 (control, address, Trust::Unreviewed(READ_BEFORE_INSTALL))
             }
             ResultKind::Bundle(_) => return Vec::new(),

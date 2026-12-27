@@ -412,7 +412,7 @@ impl DiscoverView {
         let marketplaces = picks.marketplaces();
         let directory = picks.directory().to_vec();
         let filter = picks.filter();
-        let sources = self.sources.read(cx).statuses().to_vec();
+        let sources = self.sources.read(cx).shared_statuses();
         let ranked = cx.background_spawn(async move {
             let mut results = local_results(
                 &query,

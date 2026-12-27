@@ -100,3 +100,43 @@ fn suggestions_that_could_not_be_read_are_tried_again_on_the_next_visit(cx: &mut
         )
     );
 }
+
+#[gpui::test]
+fn a_large_marketplace_lists_a_page_of_plugins_at_a_time(cx: &mut TestAppContext) {
+    use crate::routes::discover::discover_picks::tests::marketplace;
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let library = LibrarySessionController::unattached(window, cx);
+        SetupSourcesView::new(library, cx)
+    });
+    let marketplace = marketplace(PLUGIN_ROWS + 2);
+    view.update(cx, |view, cx| {
+        let mut row = SourceRow::new(marketplace.source.clone(), SourceOrigin::Typed);
+        row.state = SourceState::Marketplace {
+            marketplace,
+            chosen: Vec::new(),
+            choosing: true,
+            shown: PLUGIN_ROWS,
+        };
+        view.rows.push(row);
+        cx.notify();
+    });
+    let last = |cx: &mut gpui::VisualTestContext| {
+        let last = PLUGIN_ROWS + 1;
+        crate::test_harness::drawn(
+            SharedString::from(format!("setup-plugin-0-tool-{last}")),
+            cx,
+        )
+    };
+    assert!(!last(cx));
+    assert_eq!(
+        label_of(("setup-source-more-plugins", 0usize), cx),
+        Some(show_more_page_label(2, PLUGIN_ROWS))
+    );
+    view.update(cx, |view, cx| view.show_more_plugins(0, cx));
+    assert!(last(cx));
+    assert!(!crate::test_harness::drawn(
+        ("setup-source-more-plugins", 0usize),
+        cx
+    ));
+}
