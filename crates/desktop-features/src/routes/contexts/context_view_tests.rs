@@ -996,6 +996,41 @@ fn back_from_an_edited_note_keeps_the_draft(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_change_to_another_context_keeps_the_open_notes_edits(cx: &mut TestAppContext) {
+    use crate::test_harness::{TempLibrary, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
+    let other = library
+        .save_context(ContextSave {
+            title: Some("Other".into()),
+            ..ContextSave::default()
+        })
+        .unwrap_or_else(|error| panic!("save the other context: {error}"));
+    let (_shell, view, cx) = open_edited_note(cx, &library);
+    let open = view.read_with(cx, |view, _| view.selected_collection_id.clone());
+    view.update_in(cx, |view, window, cx| {
+        assert!(view.submit_mutation(
+            ContextMutation::Save {
+                save: ContextSave {
+                    context: Some(other.id.to_string()),
+                    notes: vec![proposed_note("more.md", "More")],
+                    ..ContextSave::default()
+                },
+                expected_updated_at: None,
+            },
+            window,
+            cx,
+        ));
+    });
+    settle_library(cx);
+    view.read_with(cx, |view, cx| {
+        assert!(!view.mutating);
+        assert_eq!(view.selected_collection_id, open);
+        assert!(view.has_unsaved_changes());
+        assert_eq!(view.document_body.read(cx).value().as_str(), "Edited");
+    });
+}
+
+#[gpui::test]
 fn back_during_a_note_save_keeps_the_save(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));

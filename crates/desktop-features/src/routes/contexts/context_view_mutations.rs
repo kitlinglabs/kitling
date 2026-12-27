@@ -341,6 +341,14 @@ impl ContextView {
             _ => None,
         };
         let creates_document = matches!(mutation, ContextMutation::CreateDocumentFromName { .. });
+        let creates_collection = matches!(
+            &mutation,
+            ContextMutation::CreateCollection { .. }
+                | ContextMutation::Save {
+                    save: ContextSave { context: None, .. },
+                    ..
+                }
+        );
         let Some(receiver) = handle.mutate_context(mutation) else {
             self.error = Some("The Context mutation queue is full. Try again in a moment.".into());
             cx.notify();
@@ -363,6 +371,13 @@ impl ContextView {
                     Ok(ContextMutationOutcome::Collection(collection)) => {
                         let id = collection.id.to_string();
                         if this.selected_collection_id.as_deref() != Some(id.as_str()) {
+                            // The file panel can be answered after another Context was opened,
+                            // whose note may have unsaved edits.
+                            if !creates_collection {
+                                this.refresh(cx);
+                                cx.notify();
+                                return;
+                            }
                             this.close_collection();
                             this.selected_collection_id = Some(id);
                             // A new or imported Context opens where the person can see it.
