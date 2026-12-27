@@ -143,11 +143,8 @@ impl HelpFiles for LogFolder {
             tracing::info!("verify sandbox: not showing a file in Finder");
             return;
         }
-        if let Err(error) = std::process::Command::new("open")
-            .arg("-R")
-            .arg(path)
-            .spawn()
-        {
+        let mut reveal = std::process::Command::new("open");
+        if let Err(error) = super::system_browser::launch(reveal.arg("-R").arg(path)) {
             tracing::warn!(%error, "Finder couldn't show the saved logs");
         }
     }
