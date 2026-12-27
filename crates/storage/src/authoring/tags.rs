@@ -2,10 +2,9 @@
 //! Tags are not content: no version records them and a change makes none, and they are not part
 //! of what a harness reads, so no canonical bundle is written and no copy goes out of date.
 
-use super::bundle_transaction::commit_metadata;
+use super::bundle_transaction::commit_resource_metadata;
 use super::write_session::load_for_write;
 use super::{AuthoringError, Clock, IdGenerator, LibraryWriteSession, ResourceAuthoring};
-use crate::library_store::RevisionOrigins;
 use domain::{
     errors::{NotFoundError, ValidationError},
     identifiers::{ResourceId, TagSet, tag_name},
@@ -62,7 +61,7 @@ where
             super::apply_resource_transition(&mut snapshot, index, transition)?;
         }
         if !changed.is_empty() {
-            commit_metadata(&mut session, &snapshot, &RevisionOrigins::default())?;
+            commit_resource_metadata(&mut session, &snapshot, &changed)?;
         }
         Ok(changed)
     }

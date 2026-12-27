@@ -1,10 +1,9 @@
 //! Recording installation receipts and removals under the library write lock.
 
 use super::Clock as _;
-use super::bundle_transaction::commit_metadata;
+use super::bundle_transaction::commit_resource_metadata;
 use super::write_session::{hydrate_for_write, load_for_write};
 use super::{AuthoringError, InstallationPrecondition, LibraryWriteSession, SystemDependencies};
-use crate::library_store::RevisionOrigins;
 use domain::{
     errors::{ConflictError, NotFoundError},
     installation::{ChangeKind, InstallationReceipt},
@@ -99,7 +98,7 @@ pub(super) fn record_installation_locked(
     snapshot
         .history
         .truncate(crate::library_store::MAX_HISTORY_ROWS);
-    commit_metadata(session, &snapshot, &RevisionOrigins::default())?;
+    commit_resource_metadata(session, &snapshot, &[])?;
     Ok(snapshot)
 }
 
@@ -153,6 +152,6 @@ pub(super) fn record_installation_removal_locked(
     snapshot
         .history
         .truncate(crate::library_store::MAX_HISTORY_ROWS);
-    commit_metadata(session, &snapshot, &RevisionOrigins::default())?;
+    commit_resource_metadata(session, &snapshot, &[])?;
     Ok(snapshot)
 }

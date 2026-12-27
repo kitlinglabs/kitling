@@ -630,6 +630,24 @@ const fn is_simulated_crash(_error: &AuthoringError) -> bool {
     false
 }
 
+/// Commits `next` where, besides Projects, Targets, receipts and history, only the metadata of
+/// the Resources in `changed` differs from what is stored. No other Resource is read.
+pub(super) fn commit_resource_metadata(
+    session: &mut LibraryWriteSession,
+    next: &LibrarySnapshot,
+    changed: &[domain::identifiers::ResourceId],
+) -> Result<(), AuthoringError> {
+    let store = session.store()?;
+    let operation_id = Uuid::new_v4().to_string();
+    if changed.is_empty() {
+        store.publish_authoritative_receipts(next, &operation_id)
+    } else {
+        store.publish_authoritative_resources(next, changed, &operation_id)
+    }
+    .map_err(AuthoringError::from)
+}
+
+/// Commits `next` where any Resource's metadata may differ: every Resource is verified.
 pub(super) fn commit_metadata(
     session: &mut LibraryWriteSession,
     next: &LibrarySnapshot,

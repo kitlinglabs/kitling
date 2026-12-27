@@ -1,7 +1,7 @@
 //! The library write lock, operation admission, and the write session that holds them.
 
 use super::bundle_transaction::{
-    CanonicalBundleRemoval, commit_authority_with_removals, commit_metadata, manifest_for,
+    CanonicalBundleRemoval, commit_authority_with_removals, commit_resource_metadata, manifest_for,
 };
 use super::fs_support::{io_error, reject_symlink};
 use super::installation::{record_installation_locked, record_installation_removal_locked};
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     LibraryError,
-    library_store::{LibraryStore, RevisionOrigins, retention::StorageMaintenance},
+    library_store::{LibraryStore, retention::StorageMaintenance},
 };
 use domain::{
     errors::{ConflictError, NotFoundError, ValidationError},
@@ -454,7 +454,8 @@ impl LibraryWriteSession {
         changed |= snapshot.installation_receipts.len() != receipt_count;
 
         if changed {
-            commit_metadata(self, &snapshot, &RevisionOrigins::default())?;
+            let changed = [snapshot.resources[resource_index].id.clone()];
+            commit_resource_metadata(self, &snapshot, &changed)?;
         }
         Ok(())
     }
@@ -507,9 +508,9 @@ impl LibraryWriteSession {
             return Ok(());
         }
         resource.replace_sources(sources)?;
+        let changed = [resource.id.clone()];
         snapshot.resources[index] = resource;
-        commit_metadata(self, &snapshot, &RevisionOrigins::default())?;
-        Ok(())
+        commit_resource_metadata(self, &snapshot, &changed)
     }
 
     pub(crate) fn record_installation_removal(
@@ -526,7 +527,8 @@ impl LibraryWriteSession {
         trashed_paths: &[(&str, &[String])],
     ) -> Result<LibrarySnapshot, AuthoringError> {
         let mut snapshot = load_for_write(self, false)?;
-        let mut changed = false;
+        let mut receipts_changed = false;
+        let mut changed = Vec::new();
         for &(resource_id, paths) in trashed_paths {
             if let Some(index) = snapshot
                 .resources
@@ -540,11 +542,11 @@ impl LibraryWriteSession {
                         && source.status != SourceStatus::Missing
                     {
                         source.status = SourceStatus::Missing;
-                        changed = true;
                     }
                 }
                 if sources != resource.sources {
                     resource.replace_sources(sources)?;
+                    changed.push(resource.id.clone());
                     snapshot.resources[index] = resource;
                 }
             }
@@ -553,12 +555,10 @@ impl LibraryWriteSession {
                 !(receipt.resource_id == resource_id
                     && paths.iter().any(|path| path == &receipt.artifact_root))
             });
-            if snapshot.installation_receipts.len() != before {
-                changed = true;
-            }
+            receipts_changed |= snapshot.installation_receipts.len() != before;
         }
-        if changed {
-            commit_metadata(self, &snapshot, &RevisionOrigins::default())?;
+        if receipts_changed || !changed.is_empty() {
+            commit_resource_metadata(self, &snapshot, &changed)?;
         }
         Ok(snapshot)
     }
@@ -642,6 +642,7 @@ impl LibraryWriteSession {
             source.project_id.as_deref() == Some(project_id)
         };
         let mut removed = Vec::new();
+        let mut unlinked = Vec::new();
         let mut kept = Vec::with_capacity(snapshot.resources.len());
         for resource in std::mem::take(&mut snapshot.resources) {
             let copied_elsewhere = snapshot
@@ -654,6 +655,7 @@ impl LibraryWriteSession {
             {
                 removed.push(resource);
             } else if resource.sources.iter().any(from_project) {
+                unlinked.push(resource.id.clone());
                 let mut fields = resource.into_fields();
                 fields.sources.retain(|source| !from_project(source));
                 kept.push(Resource::try_from_fields(fields).map_err(AuthoringError::Validation)?);
@@ -676,7 +678,7 @@ impl LibraryWriteSession {
             .collect::<Vec<_>>();
         // With no canonical bundle to remove, the publication has no files to journal.
         if removals.is_empty() {
-            commit_metadata(self, &snapshot, &RevisionOrigins::default())?;
+            commit_resource_metadata(self, &snapshot, &unlinked)?;
         } else {
             // Kept Resources lose the removed Project's sources: a full publication.
             commit_authority_with_removals(self, &snapshot, &removals, &SystemDependencies, false)?;

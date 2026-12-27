@@ -1,6 +1,6 @@
 //! Creating, updating, importing, and assigning canonical resources.
 
-use super::bundle_transaction::{commit, commit_metadata, commit_with_meta, read_bundle};
+use super::bundle_transaction::{commit, commit_resource_metadata, commit_with_meta, read_bundle};
 use super::fs_support::{io_error, read_limited_authoring};
 use super::validation::{validate_content, validate_generated};
 use super::write_session::{current_resource_head, hydrate_for_write, load_for_write};
@@ -444,7 +444,7 @@ where
             path: path_string.to_owned(),
             resource_ids: Vec::new(),
         });
-        commit_metadata(&mut session, &snapshot, &RevisionOrigins::default())?;
+        commit_resource_metadata(&mut session, &snapshot, &[])?;
         Ok(snapshot)
     }
 

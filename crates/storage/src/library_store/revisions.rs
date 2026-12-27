@@ -49,31 +49,68 @@ impl LibraryStore {
         )
     }
 
-    /// Publishes `snapshot` where only the Resource `resource_id` may differ from what is stored,
-    /// besides its Projects, Targets, receipts and history; no other Resource is read or verified.
+    /// Publishes `snapshot` where only the Resources in `resource_ids` may differ from what is
+    /// stored, besides its Projects, Targets, receipts and history; no other Resource is read or
+    /// verified.
     ///
     /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`].
-    pub fn publish_authoritative_resource(
+    pub fn publish_authoritative_resources(
         &mut self,
         snapshot: &LibrarySnapshot,
-        resource_id: &str,
+        resource_ids: &[ResourceId],
         operation_id: &str,
     ) -> Result<(), LibraryError> {
-        let resource = snapshot
+        if operation_id.trim().is_empty() {
+            return Err(LibraryError::Invalid(
+                "authoritative publication operation id must not be empty".into(),
+            ));
+        }
+        let named = resource_ids.iter().collect::<HashSet<_>>();
+        let resources = snapshot
             .resources
             .iter()
-            .find(|resource| resource.id == resource_id)
-            .ok_or_else(|| {
-                LibraryError::Invalid(format!(
-                    "Resource {resource_id} is absent from its snapshot"
-                ))
-            })?;
-        let prepared = self.prepare_resource_revision(
+            .filter(|resource| named.contains(&resource.id))
+            .collect::<Vec<_>>();
+        if resources.len() != named.len() {
+            return Err(LibraryError::Invalid(
+                "a changed Resource is absent from its snapshot".into(),
+            ));
+        }
+        for resource in &resources {
+            resource
+                .validate()
+                .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        }
+        let prepared = self.prepare_revisions(
             &snapshot.projects,
-            resource,
+            resources.iter().copied(),
             &RevisionOrigins::default(),
         )?;
-        self.publish_resource_revision_prepared(snapshot, resource, operation_id, &prepared)
+        let verified = self.verify_publication(resources.iter().copied(), &prepared)?;
+        let metadata = metadata_summary_from_snapshot(snapshot);
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context("begin incremental Resource publication")?;
+        file_verification::record(&transaction, &verified);
+        for (resource, summary) in snapshot
+            .resources
+            .iter()
+            .zip(&metadata.resources)
+            .filter(|(resource, _)| named.contains(&resource.id))
+        {
+            upsert_resource_metadata(&transaction, summary, resource)?;
+        }
+        let discarded = commit_publication(
+            transaction,
+            &prepared,
+            snapshot,
+            &metadata,
+            operation_id,
+            PublicationKind::Resource,
+        )?;
+        super::attempts::remove_attempt_files(&self.data_root, &discarded);
+        Ok(())
     }
 
     /// Publishes `snapshot`'s Projects, Targets, receipts and history; every Resource in it must
@@ -128,17 +165,27 @@ impl LibraryStore {
         origins: &RevisionOrigins,
     ) -> Result<PreparedRevisionPublication, LibraryError> {
         validate_revision_snapshot(snapshot)?;
+        self.prepare_revisions(&snapshot.projects, &snapshot.resources, origins)
+    }
+
+    /// Pins a new revision for each of `resources` whose content differs from its head.
+    fn prepare_revisions<'a>(
+        &self,
+        projects: &[Project],
+        resources: impl IntoIterator<Item = &'a Resource>,
+        origins: &RevisionOrigins,
+    ) -> Result<PreparedRevisionPublication, LibraryError> {
         let device_id = self.device_id()?;
-        let paths = self.portable_paths(&snapshot.projects)?;
+        let paths = self.portable_paths(projects)?;
         let mut changes = Vec::new();
-        for resource in &snapshot.resources {
+        for resource in resources {
             let summary = &revision_summary_from_resource(resource, &paths);
             let resource_id = ResourceId::try_new(summary.resource_id.clone())
                 .map_err(|error| LibraryError::Validation(Box::new(error)))?;
             let head = self.resource_head_revision(&resource_id)?;
             let parent_digest = if let Some((_, current)) = &head {
                 // An unchanged Resource keeps its head: its pinned bytes are not read again here
-                // (its canonical files still are, by `publish_authoritative_snapshot_prepared`).
+                // (its canonical files still are, by `verify_publication`).
                 if revision_content_matches_summary(current, summary) {
                     continue;
                 }
@@ -247,56 +294,17 @@ impl LibraryStore {
             ));
         }
         validate_revision_snapshot(snapshot)?;
-        let changed = prepared
-            .changes
+        let verified = self.verify_publication(&snapshot.resources, prepared)?;
+        let persisted_resources = snapshot
+            .resources
             .iter()
-            .map(|change| change.revision.resource_id.as_str())
-            .collect::<HashSet<_>>();
-        let mut persisted_resources = Vec::with_capacity(snapshot.resources.len());
-        let mut verified = Vec::new();
-        let mut resources_root = None;
-        for resource in &snapshot.resources {
-            // Changed Resources are re-read in full; an unchanged Resource rehashes only files
-            // whose stat tuple differs from their last verified bytes.
-            if changed.contains(resource.id.as_str()) {
-                load_resource_files(&self.data_root, resource)?;
-            } else {
-                let resources_root = match resources_root {
-                    Some(ref root) => root,
-                    None => resources_root.insert(crate::resolved_resources_root(&self.data_root)?),
-                };
-                let mut verify = || {
-                    verify_resource_files_cached(
-                        resources_root,
-                        resource,
-                        &self.connection,
-                        &mut verified,
-                    )
-                };
-                // A file missing from another Resource must not refuse this change.
-                if let Err(error) = verify() {
-                    if !self.fill_from_pinned_head(resource)? {
-                        return Err(error);
-                    }
-                    verify()?;
-                }
-            }
-            let mut persisted = resource.clone();
-            persisted.clear_entrypoint_content();
-            persisted_resources.push(persisted);
-        }
-
+            .map(|resource| {
+                let mut persisted = resource.clone();
+                persisted.clear_entrypoint_content();
+                persisted
+            })
+            .collect::<Vec<_>>();
         let metadata = metadata_summary_from_snapshot(snapshot);
-
-        for change in &prepared.changes {
-            if !change.revision.content_available {
-                return Err(LibraryError::Invalid(format!(
-                    "prepared revision {} does not claim durable bytes",
-                    change.revision.revision_id()
-                )));
-            }
-            verify_pinned_revision(&self.data_root, &change.revision)?;
-        }
         let record_roots = file_verification::RecordRoots::of(&self.data_root);
 
         let transaction = self
@@ -333,6 +341,59 @@ impl LibraryStore {
         remove_revision_files(&self.data_root, &removed_ids);
         super::attempts::remove_attempt_files(&self.data_root, &discarded);
         Ok(())
+    }
+
+    /// Verifies the canonical files of `resources` and the pinned files of `prepared` before
+    /// they are published. Returns the files read and verified for the first time.
+    fn verify_publication<'a>(
+        &self,
+        resources: impl IntoIterator<Item = &'a Resource>,
+        prepared: &PreparedRevisionPublication,
+    ) -> Result<Vec<file_verification::VerifiedFile>, LibraryError> {
+        let changed = prepared
+            .changes
+            .iter()
+            .map(|change| change.revision.resource_id.as_str())
+            .collect::<HashSet<_>>();
+        let mut verified = Vec::new();
+        let mut resources_root = None;
+        for resource in resources {
+            // Changed Resources are re-read in full; an unchanged Resource rehashes only files
+            // whose stat tuple differs from their last verified bytes.
+            if changed.contains(resource.id.as_str()) {
+                load_resource_files(&self.data_root, resource)?;
+            } else {
+                let resources_root = match resources_root {
+                    Some(ref root) => root,
+                    None => resources_root.insert(crate::resolved_resources_root(&self.data_root)?),
+                };
+                let mut verify = || {
+                    verify_resource_files_cached(
+                        resources_root,
+                        resource,
+                        &self.connection,
+                        &mut verified,
+                    )
+                };
+                // A file missing from another Resource must not refuse this change.
+                if let Err(error) = verify() {
+                    if !self.fill_from_pinned_head(resource)? {
+                        return Err(error);
+                    }
+                    verify()?;
+                }
+            }
+        }
+        for change in &prepared.changes {
+            if !change.revision.content_available {
+                return Err(LibraryError::Invalid(format!(
+                    "prepared revision {} does not claim durable bytes",
+                    change.revision.revision_id()
+                )));
+            }
+            verify_pinned_revision(&self.data_root, &change.revision)?;
+        }
+        Ok(verified)
     }
 
     /// Publishes the removal of the `removed` Resources with `snapshot`'s Projects, Targets,

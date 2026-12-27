@@ -364,6 +364,53 @@ fn metadata_commit_publishes_authority_only() -> Result<(), Box<dyn std::error::
 }
 
 #[test]
+fn a_one_resource_change_reads_no_other_resource() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let project = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "resource-2", "tx-2", "project-1"]);
+    let tagged = service.create_resource(root.path(), skill_input("Tagged", "# Tagged\n"))?;
+    service.create_resource(root.path(), skill_input("Other", "# Other\n"))?;
+    let _ = crate::test_support::take_verified_bundles();
+
+    service.change_tags(
+        root.path(),
+        &engine::mutations::TagChange::Add {
+            tag: "review".into(),
+            resource_ids: vec![tagged.id.clone()],
+        },
+    )?;
+    assert_eq!(
+        crate::test_support::take_verified_bundles(),
+        [tagged.id.to_string()]
+    );
+
+    service.add_project(
+        root.path(),
+        AddProjectInput {
+            name: "Project".into(),
+            path: project.path().display().to_string(),
+        },
+    )?;
+    assert_eq!(
+        crate::test_support::take_verified_bundles(),
+        [] as [String; 0]
+    );
+
+    let snapshot = load_authority_snapshot(root.path())?;
+    let tags = |name: &str| {
+        snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.name == name)
+            .map(|resource| resource.tags.clone())
+    };
+    assert_eq!(tags("Tagged"), Some(vec!["review".to_owned()]));
+    assert_eq!(tags("Other"), Some(Vec::new()));
+    assert_eq!(snapshot.projects.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn a_missing_file_comes_back_from_the_current_version_before_another_change()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

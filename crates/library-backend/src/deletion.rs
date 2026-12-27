@@ -877,9 +877,9 @@ impl SqliteLibraryBackend {
             );
             // Only this Resource's metadata changed: the rest of the Library is published as
             // stored, without verifying every other Resource's files again.
-            store.publish_authoritative_resource(
+            store.publish_authoritative_resources(
                 &snapshot,
-                plan.resource_id.as_str(),
+                std::slice::from_ref(&plan.resource_id),
                 &format!("availability-removal-{}", operation.ledger_id()),
             )
         });

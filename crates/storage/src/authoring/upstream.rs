@@ -5,7 +5,7 @@
 //! code of its own.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream, commit_metadata,
+    CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream, commit_resource_metadata,
     manifest_for, read_bundle, write_bundle_stage_with_reuse,
 };
 use super::folder_import::ImportedFolder;
@@ -1289,7 +1289,7 @@ pub fn assign_upstream_source_to_project(
         }
     }
     if !assigned.is_empty() {
-        commit_metadata(&mut session, &snapshot, &RevisionOrigins::default())?;
+        commit_resource_metadata(&mut session, &snapshot, &[])?;
     }
     Ok(assigned)
 }
