@@ -476,6 +476,40 @@ fn retention_keeps_saved_copies_and_their_files_past_seven_days() -> TestResult 
 }
 
 #[test]
+fn maintenance_sweeps_revision_files_whose_publication_never_committed() -> TestResult {
+    let root = tempdir()?;
+    let service = ResourceAuthoring::default();
+    let resource = service.create_resource(root.path(), skill_input("Review", "# Review\n"))?;
+    service.update_resource_at_current_head(
+        root.path(),
+        UpdateResourceInput::of(&resource, "# Second\n"),
+    )?;
+    let revisions = root.path().join(REVISIONS_DIR).join(&resource.id);
+    let folders = || -> Result<Vec<_>, std::io::Error> {
+        let mut names = fs::read_dir(&revisions)?
+            .map(|entry| Ok(entry?.file_name()))
+            .collect::<Result<Vec<_>, std::io::Error>>()?;
+        names.sort();
+        Ok(names)
+    };
+    let committed = folders()?;
+    assert_eq!(committed.len(), 2, "one folder per version");
+    let leftover = revisions.join(format!("sha256-{}", "0".repeat(64)));
+    fs::create_dir_all(leftover.join("files"))?;
+    fs::write(leftover.join("files/SKILL.md"), "# Never committed\n")?;
+
+    let mut session = LibraryWriteSession::acquire(root.path())?;
+    assert!(matches!(
+        session.maintain_storage(NOW)?,
+        StorageMaintenance::Ran(_)
+    ));
+    drop(session);
+
+    assert_eq!(folders()?, committed);
+    Ok(())
+}
+
+#[test]
 fn maintenance_sweeps_stages_a_crash_left_without_a_journal() -> TestResult {
     let root = tempdir()?;
     let kept = create_test_resource(root.path(), skill_input("Kept", "# Kept"))?;

@@ -835,8 +835,10 @@ fn remove_revision_files(data_root: &Path, resource_ids: &[String]) -> usize {
 }
 
 /// Removes every Resource folder under the revisions directory whose Resource has no row, and
-/// every stage folder (`.<revision>.<uuid>.tmp`) a crash left inside a kept one; returns how many
-/// Resource folders went. The caller holds the write session, so no publication is mid-way now.
+/// inside a kept one what a crash or a failed removal left: stage folders
+/// (`.<revision>.<uuid>.tmp`) and revision folders whose revision has no row. A revision with a
+/// row is never touched. Returns how many Resource folders went. The caller holds the write
+/// session, so no publication is mid-way now.
 pub(super) fn sweep_orphan_revision_files(
     data_root: &Path,
     connection: &Connection,
@@ -866,7 +868,7 @@ pub(super) fn sweep_orphan_revision_files(
             .and_then(|mut statement| statement.query_row(params![name], |row| row.get(0)))
             .context("look up revision folder Resource")?;
         if has_row {
-            remove_stage_folders(&entry.path());
+            remove_leftover_folders(&entry.path(), connection)?;
         } else {
             orphans.push(name);
         }
@@ -875,7 +877,10 @@ pub(super) fn sweep_orphan_revision_files(
 }
 
 /// Best effort: a folder that cannot be listed or removed is left for the next sweep.
-fn remove_stage_folders(resource_root: &Path) {
+fn remove_leftover_folders(
+    resource_root: &Path,
+    connection: &Connection,
+) -> Result<(), LibraryError> {
     let entries = match fs::read_dir(resource_root) {
         Ok(entries) => entries,
         Err(error) => {
@@ -883,10 +888,10 @@ fn remove_stage_folders(resource_root: &Path) {
                 tracing::warn!(
                     path = %resource_root.display(),
                     %error,
-                    "revision folder was not listed for stage folders"
+                    "revision folder was not listed for leftovers"
                 );
             }
-            return;
+            return Ok(());
         }
     };
     let mut removed = false;
@@ -899,7 +904,7 @@ fn remove_stage_folders(resource_root: &Path) {
             && Path::new(name)
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("tmp"));
-        if !stage {
+        if !stage && !is_rowless_revision(name, connection)? {
             continue;
         }
         let path = entry.path();
@@ -910,13 +915,29 @@ fn remove_stage_folders(resource_root: &Path) {
             Err(error) => tracing::warn!(
                 path = %path.display(),
                 %error,
-                "revision stage folder was not removed"
+                "leftover revision folder was not removed"
             ),
         }
     }
     if removed && let Err(error) = sync_revision_directory(resource_root) {
-        tracing::warn!(%error, "revision folder was not synced after removing stage folders");
+        tracing::warn!(%error, "revision folder was not synced after removing leftovers");
     }
+    Ok(())
+}
+
+/// Whether `name` is a revision's folder ([`revision_directory_name`]) no row names: its
+/// publication never committed, or its files outlived a discarded attempt.
+fn is_rowless_revision(name: &str, connection: &Connection) -> Result<bool, LibraryError> {
+    let revision_id = name.replacen('-', ":", 1);
+    if !is_prefixed_sha256(&revision_id) {
+        return Ok(false);
+    }
+    connection
+        .prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM resource_revisions WHERE revision_id = ?1)",
+        )
+        .and_then(|mut statement| statement.query_row(params![revision_id], |row| row.get(0)))
+        .context("look up a revision folder's revision")
 }
 
 /// Orders the pinned revision bytes ahead of the publication that names them.
