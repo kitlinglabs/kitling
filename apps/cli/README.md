@@ -97,7 +97,7 @@ Failures set `ok: false` and `error: {"code", "message"}`; the message also goes
 | exit | code |
 |------|------|
 | 0 | success |
-| 1 | `internal` |
+| 1 | `internal`; `kitling eval`: no try could finish, such as in a signed-out harness, or a harness refused its model |
 | 2 | `usage`, `ambiguous` |
 | 3 | `not_found` |
 | 4 | `conflict` (stale `--if-match`) |
@@ -105,6 +105,11 @@ Failures set `ok: false` and `error: {"code", "message"}`; the message also goes
 | 6 | `recovery_required` |
 | 7 | `approval_required`, `approval_denied`, `setup_required` (Set up evals in the app first) |
 | 8 | `app_unavailable` |
+| 9 | `kitling eval --baseline`: Triggers or Task got worse |
+| 130 | stopped by Ctrl-C; `kitling eval`: also by SIGTERM |
+
+`kitling eval --json` also says how the run ended as `runStatus` (`done`, `failed` or
+`cancelled`). `--write-results` writes only after a run that is `done`.
 
 ## Agent write policy
 

@@ -10,6 +10,7 @@ use std::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+mod eval_run;
 mod mcp_eval;
 mod support;
 

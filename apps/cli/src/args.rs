@@ -111,7 +111,10 @@ pub enum Verb {
     /// Run a skill folder's eval cases (`evals/`) in real harnesses and print its score.
     ///
     /// Each trial runs headless in a temporary home with only this skill delivered, using your
-    /// own harness login. Exits 9 when Triggers or Task got worse than the baseline by its test.
+    /// own harness login. Exits 0 when the run finished, 9 when Triggers or Task got worse than
+    /// the baseline by its test, 1 when no try could finish (such as in a signed-out harness)
+    /// or a harness refused its model, 2 when it couldn't start, and 130 when it was stopped
+    /// (Ctrl-C).
     Eval(EvalArgs),
 }
 
@@ -164,7 +167,8 @@ pub struct EvalArgs {
     pub uplift: bool,
     #[command(flatten)]
     pub limits: TrialLimits,
-    /// Write the counts-only results to `evals/results/<revision>.json` in the folder.
+    /// Write the counts-only results of a finished run to `evals/results/<revision>.json` in the
+    /// folder.
     #[arg(long)]
     pub write_results: bool,
     /// Draft tests from the skill's description into `evals/` (for you to edit), and run

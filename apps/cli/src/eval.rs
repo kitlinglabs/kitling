@@ -4,6 +4,8 @@
 //! statistics and score. Progress goes to stderr, the answer to stdout. With `--baseline` it
 //! compares two versions and exits [`REGRESSION_EXIT_CODE`] when Triggers or Task got worse by
 //! its test (each measure decided over its cases, paired), so a team's CI can decide what to do.
+//! A run that failed or was stopped never exits 0: it exits [`FAILED_EXIT_CODE`] or
+//! [`CANCELLED_EXIT_CODE`], and writes no results.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
+use domain::eval_run::EvalRunStatus;
 use domain::eval_suite::{EvalSuite, ModelPins};
 use domain::harness::HarnessId;
 use engine::eval_checks::{CheckResult, check_result};
@@ -32,7 +35,11 @@ use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::args::EvalArgs;
 use crate::eval_words;
 
+/// No try could finish, such as in a signed-out harness, or a harness refused its model.
+pub const FAILED_EXIT_CODE: i32 = 1;
 pub const REGRESSION_EXIT_CODE: i32 = 9;
+/// Stopped by Ctrl-C or SIGTERM.
+pub const CANCELLED_EXIT_CODE: i32 = 130;
 
 pub fn lookup(name: &str) -> Option<OsString> {
     std::env::var_os(name)
@@ -120,7 +127,9 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     eprintln!("\r\x1b[2K");
     let report = &outcome.report;
     let summary = plan.summary(report);
-    if arguments.write_results {
+    print_ending(outcome.status, report);
+    // Results of an earlier whole run aren't replaced by part of one.
+    if arguments.write_results && outcome.status == EvalRunStatus::Done {
         match runtime::evals::write_results(arguments.folder(), &plan, report) {
             Ok(written) => {
                 for path in written {
@@ -132,7 +141,10 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     }
     let subject = plan.subject().unwrap_or(&current.arm);
     if json {
-        crate::output::stdout(&format!("{}\n", json_report(&summary, report, subject)));
+        crate::output::stdout(&format!(
+            "{}\n",
+            json_report(outcome.status, &summary, report, subject)
+        ));
     } else {
         crate::output::stdout(&text_report(
             &summary,
@@ -142,10 +154,28 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
             baseline.is_some(),
         ));
     }
-    if check_result(&summary) == CheckResult::Regressed {
-        REGRESSION_EXIT_CODE
-    } else {
-        0
+    match outcome.status {
+        EvalRunStatus::Done if check_result(&summary) == CheckResult::Regressed => {
+            REGRESSION_EXIT_CODE
+        }
+        EvalRunStatus::Done => 0,
+        EvalRunStatus::Cancelled => CANCELLED_EXIT_CODE,
+        _ => FAILED_EXIT_CODE,
+    }
+}
+
+fn print_ending(status: EvalRunStatus, report: &EvalRunReport) {
+    match status {
+        EvalRunStatus::Done => {}
+        EvalRunStatus::Cancelled => eprintln!("kitling: the run was stopped before it finished"),
+        _ => match report.model_refusal() {
+            Some(refusal) => eprintln!(
+                "kitling: the run failed: {} refused the model {}",
+                display_name(refusal.harness),
+                refusal.model
+            ),
+            None => eprintln!("kitling: the run failed: no try could finish"),
+        },
     }
 }
 
@@ -528,7 +558,12 @@ fn case_json(case: &CaseSummary) -> serde_json::Value {
     })
 }
 
-fn json_report(summary: &EvalSummary, report: &EvalRunReport, current: &ArmInput) -> String {
+fn json_report(
+    status: EvalRunStatus,
+    summary: &EvalSummary,
+    report: &EvalRunReport,
+    current: &ArmInput,
+) -> String {
     let cases: Vec<serde_json::Value> = summary.cases.iter().map(case_json).collect();
     let failures: Vec<serde_json::Value> = current_failures(report, &current.arm())
         .iter()
@@ -554,6 +589,7 @@ fn json_report(summary: &EvalSummary, report: &EvalRunReport, current: &ArmInput
         })
     };
     serde_json::json!({
+        "runStatus": status.wire_value(),
         "score": summary.score(),
         "scoreFrom": summary.scored.map(|scored| match scored.from {
             ScoreFrom::Both => "triggers-and-task",
@@ -599,6 +635,10 @@ fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
         &interrupt_flag(),
     ) {
         Ok((drafted, _spent)) => drafted,
+        Err(eval_runner::helper::HelperError::Cancelled) => {
+            eprintln!("kitling: drafting was stopped before it finished");
+            return CANCELLED_EXIT_CODE;
+        }
         Err(error) => return fail(error),
     };
     let count = |kind: fn(&domain::eval_suite_reader::DraftKind) -> bool| {
