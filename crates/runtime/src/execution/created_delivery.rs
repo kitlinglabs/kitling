@@ -30,9 +30,7 @@ pub fn deliver_created_resource(
     read_model: &mut LibraryStatusReadModel,
     runtime: &LaneRuntime,
 ) -> CreatedResourceDelivery {
-    let active_harnesses = runtime
-        .harness_configuration
-        .active_harnesses(&runtime.harness_environment);
+    let delivery_harnesses = runtime.delivery_harnesses(true);
     let detail = match reconciliation_resource_detail(coordinator, resource_id.clone(), None) {
         Ok(ReadAnswer::Current(Some(detail))) => detail,
         Ok(ReadAnswer::Current(None) | ReadAnswer::Stale | ReadAnswer::Cancelled) => {
@@ -46,11 +44,19 @@ pub fn deliver_created_resource(
     let request = HarnessReconciliationRequest::resource(resource_id.clone());
     let order = engine::target_application::automatic_delivery_order(
         &detail.resource,
-        automatic_reconciliation_targets(&detail, &request, &active_harnesses),
+        automatic_reconciliation_targets(&detail, &request, &delivery_harnesses),
     );
     let mut targets = order.targets;
-    if targets.is_empty() && !active_harnesses.is_empty() {
-        return undelivered(&detail, &request, &active_harnesses);
+    if targets.is_empty() {
+        let active_harnesses = runtime
+            .harness_configuration
+            .active_harnesses(&runtime.harness_environment);
+        if !automatic_reconciliation_targets(&detail, &request, &active_harnesses).is_empty() {
+            return CreatedResourceDelivery::FolderChanged;
+        }
+        if !active_harnesses.is_empty() {
+            return undelivered(&detail, &request, &active_harnesses);
+        }
     }
     let mut outcome = DeliveryOutcome::default();
     if let Some(pair) = order.linked_pair {
@@ -77,7 +83,7 @@ pub fn deliver_created_resource(
             coordinator,
             resource_id,
             &target,
-            &active_harnesses,
+            &delivery_harnesses,
             read_model,
             &mut outcome,
         );

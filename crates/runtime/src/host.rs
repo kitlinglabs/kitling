@@ -277,6 +277,7 @@ fn delivery_dto(delivery: Option<&CreatedResourceDelivery>) -> DeliveryDto {
         Some(CreatedResourceDelivery::NoCompatibleHarness) => DeliveryDto::NoCompatibleHarness,
         Some(CreatedResourceDelivery::ProvidedByPlugin) => DeliveryDto::ProvidedByPlugin,
         Some(CreatedResourceDelivery::AwaitingPluginCheck) => DeliveryDto::AwaitingPluginCheck,
+        Some(CreatedResourceDelivery::FolderChanged) => DeliveryDto::FolderChanged,
         Some(CreatedResourceDelivery::Attempted(outcome)) => DeliveryDto::Attempted {
             delivered: outcome.delivered.clone(),
             failed: outcome.failed.clone(),

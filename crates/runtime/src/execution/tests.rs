@@ -189,6 +189,70 @@ fn paused_create_defers_delivery_until_automatic_work_resumes() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_create_leaves_a_harness_on_hold_alone_until_it_is_released() -> TestResult {
+    use domain::harness::HarnessId;
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    std::fs::create_dir_all(home.join(".codex"))?;
+    let configuration = linked_configuration();
+    let harness = CreateHarness::new(&home, &library, &configuration);
+    let create = |name: &str| -> TestResult<CreatedResourceDelivery> {
+        let ExecutionOutcome::Write(WriteOutcome::Mutation {
+            update:
+                LibraryMutationUpdate::Completed {
+                    delivery: Some(delivery),
+                    ..
+                },
+            ..
+        }) = harness.create(domain::inputs::CreateResourceInput {
+            name: name.into(),
+            ..skill_input(domain::resource::InvocationPolicy::default())
+        })
+        else {
+            return Err(format!("{name} reported no delivery").into());
+        };
+        Ok(*delivery)
+    };
+    let claude = |slug: &str| home.join(".claude/skills").join(slug).join("SKILL.md");
+    let codex = |slug: &str| home.join(".agents/skills").join(slug).join("SKILL.md");
+
+    configuration.hold_delivery(HarnessId::Codex);
+    let CreatedResourceDelivery::Attempted(outcome) = create("Codex Held")? else {
+        return Err("Claude Code is not on hold".into());
+    };
+    assert_eq!(outcome.delivered, [HarnessId::ClaudeCode]);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    assert!(claude("codex-held").is_file());
+
+    configuration.hold_delivery(HarnessId::ClaudeCode);
+    assert_eq!(create("Both Held")?, CreatedResourceDelivery::FolderChanged);
+    assert!(!claude("both-held").exists());
+
+    let held = [codex("codex-held"), codex("both-held")];
+    for copy in &held {
+        assert!(!copy.exists(), "{}", copy.display());
+    }
+    let snapshot =
+        storage::library_store::LibraryStore::open(&library)?.authoritative_snapshot()?;
+    assert_eq!(snapshot.installation_receipts.len(), 1);
+
+    configuration.release_delivery(HarnessId::Codex);
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation(HarnessId::Codex)
+    );
+    harness.runtime.run_until_idle();
+    for copy in &held {
+        assert!(copy.is_file(), "{}", copy.display());
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_group_failure_still_delivers_the_remaining_harnesses() -> TestResult {

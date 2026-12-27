@@ -762,6 +762,7 @@ pub enum DeliveryDto {
     NoCompatibleHarness,
     ProvidedByPlugin,
     AwaitingPluginCheck,
+    FolderChanged,
     Attempted {
         delivered: Vec<HarnessId>,
         failed: Vec<HarnessId>,

@@ -7,9 +7,9 @@ use protocol::{
     response::{ErrorBody, ErrorCode, Response},
 };
 use runtime::{
+    harness_host::HarnessHost,
     host::{Host, LaneDriver},
     ipc::{ClientError, IpcClient, default_socket_path},
-    library::LibraryRuntime,
     owner::{AlreadyOwned, OpenLibraryError, OwnedLibrary, RuntimeOwner},
     preferences::load_harness_configuration,
 };
@@ -83,12 +83,12 @@ impl Transport {
         // A saved but unreadable Harness preference must not widen automatic delivery.
         let harness_configuration = load_harness_configuration()
             .map_err(|failure| ErrorBody::new(ErrorCode::Internal, failure.to_string()))?;
-        let runtime = LibraryRuntime::open(
-            location,
-            harness_configuration,
-            runtime::preferences::process_harness_environment(),
-        )
-        .map_err(|failure| ErrorBody::new(ErrorCode::Internal, failure.to_string()))?;
+        let harness_host = HarnessHost::process(harness_configuration);
+        // Only the app can ask which folder to use, so a changed one gets nothing from here.
+        let _held = harness_host.hold_changed_target_roots(&location.root);
+        let runtime = harness_host
+            .open_library(location)
+            .map_err(|failure| ErrorBody::new(ErrorCode::Internal, failure.to_string()))?;
         let git = runtime::git::sources::GitSources::new(
             explicit_library.then(|| runtime::git::cache_directory(library)),
         );

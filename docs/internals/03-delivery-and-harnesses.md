@@ -13,6 +13,8 @@ Each harness has four distinct states ([configuration.rs](../../crates/harnesses
 3. **Enabled:** The person's confirmed choice. Until Setup is confirmed, no harness of any kind is enabled, so Kitling adopts nothing from and writes nothing to harness folders; detection only pre-ticks Setup's choices (skills-only built-ins excepted). After confirmation, built-ins follow the saved choice and custom harnesses their detection. A built-in detected later is never enabled silently: it is offered once, and the offer is remembered whether accepted or not.
 4. **Active:** Supported, detected, and enabled. Only active harnesses receive deep discovery, filesystem watching, plugin reads, usage scans, and automatic delivery. Losing detection pauses delivery without erasing the user's preference.
 
+**Changed folder:** when a harness's folder resolves differently from the one Kitling last delivered into (a changed `CODEX_HOME`, say), that harness is on hold: automatic delivery, including the delivery of a new Resource, writes nothing there until the person chooses a folder in the app. The CLI running with the app closed applies the same hold.
+
 Setup confirmed with no harness chosen is **Library only**: resources stay in the Library and nothing is delivered until a harness is turned on.
 
 Shared machinery assembles Target artifacts but never hardcodes harness paths or formats. Compatibility is always explicit (`exact`, `mapped`, `lossy`, `unsupported`). Executable scripts, hooks, MCP server configs, permissions, model/tool settings, and secrets are never treated as portable across harnesses.

@@ -480,6 +480,10 @@ pub(crate) fn created_resource_delivery_warning(
             "Resource saved to Library. Enable a compatible Harness in Settings > Harnesses to make it available."
                 .to_owned(),
         ),
+        CreatedResourceDelivery::FolderChanged => Some(
+            "Resource saved to Library. Nothing is delivered to a harness whose folder changed until you choose which folder to use."
+                .to_owned(),
+        ),
         CreatedResourceDelivery::ProvidedByPlugin
         | CreatedResourceDelivery::AwaitingPluginCheck => None,
         CreatedResourceDelivery::Attempted(outcome) => {
@@ -981,6 +985,10 @@ mod tests {
         assert!(
             created_resource_delivery_warning(&CreatedResourceDelivery::NoCompatibleHarness)
                 .is_some_and(|copy| copy.contains("Settings > Harnesses"))
+        );
+        assert!(
+            created_resource_delivery_warning(&CreatedResourceDelivery::FolderChanged)
+                .is_some_and(|copy| copy.contains("folder changed"))
         );
         assert_eq!(
             created_resource_delivery_warning(&CreatedResourceDelivery::ProvidedByPlugin),

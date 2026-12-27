@@ -144,6 +144,10 @@ fn delivery(value: &Value) -> String {
         }
         Some("deferred") => "deferred until automatic delivery resumes".to_owned(),
         Some("no_compatible_harness") => "no active Harness supports this Resource".to_owned(),
+        Some("folder_changed") => {
+            "held: the harness's folder changed; open Kitling to choose which folder to use"
+                .to_owned()
+        }
         Some("provided_by_plugin") => {
             "not copied; every Harness that supports it loads it from a plugin".to_owned()
         }

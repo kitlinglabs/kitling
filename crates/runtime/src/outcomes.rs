@@ -96,6 +96,8 @@ pub enum CreatedResourceDelivery {
     NoCompatibleHarness,
     ProvidedByPlugin,
     AwaitingPluginCheck,
+    /// Every harness it could go to is held until the person chooses its folder.
+    FolderChanged,
     Attempted(DeliveryOutcome),
 }
 

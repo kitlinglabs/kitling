@@ -1882,6 +1882,37 @@ fn an_mcp_session_keeps_its_runtime_between_calls() -> TestResult {
 }
 
 #[test]
+fn with_the_app_closed_a_changed_harness_folder_gets_nothing() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.choose_claude_code()?;
+    let moved = fixture.home.root().join("moved");
+    for home in [&fixture.home.home(), &moved] {
+        std::fs::create_dir_all(home.join(".claude"))?;
+        install_claude_stub(home)?;
+    }
+    let body = fixture.file("skill.md", "# Notes\n")?.display().to_string();
+    let create =
+        |name: &str, home: &std::path::Path| -> Result<Value, Box<dyn std::error::Error>> {
+            let created = fixture
+                .command(&["--json", "skill", "create", "--name", name, "--file", &body])
+                .env("KITLING_HARNESS_HOME", home)
+                .stdin(Stdio::null())
+                .output()?;
+            assert_eq!(created.status.code(), Some(0), "{created:?}");
+            Ok(envelope(&created)?["data"]["delivery"].clone())
+        };
+
+    let first = create("First", &fixture.home.home())?;
+    assert_eq!(first["delivered"], json!(["claude-code"]), "{first}");
+    // Each command is its own session: the second must not take the folder as chosen.
+    for name in ["Second", "Third"] {
+        assert_eq!(create(name, &moved)?, json!({ "status": "folder_changed" }));
+    }
+    assert!(!moved.join(".claude/skills").exists());
+    Ok(())
+}
+
+#[test]
 fn install_discovers_the_harness_target_and_lists_ambiguous_candidates() -> TestResult {
     let fixture = Fixture::new()?;
     std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
