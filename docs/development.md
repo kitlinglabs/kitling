@@ -13,7 +13,7 @@ How to build, run, validate, and debug Kitling locally.
 
 - `apps/desktop`: the GPUI app (`kitling` package, Cargo bin `kitling-desktop`, bundled as `Kitling.app/Contents/MacOS/Kitling`)
 - `apps/cli`: the `kitling` CLI and MCP server (`kitling-cli` package, bundled as `Kitling.app/Contents/Helpers/kitling`)
-- `crates/`: `domain`, `engine`, `storage`, `library-backend`, `harnesses`, `eval-runner`, `runtime`, `protocol`, `desktop-ui`, `desktop-app`, `desktop-features`, `gpui-verify`, `gpui-verify-xtask`
+- `crates/`: `domain`, `engine`, `storage`, `library-backend`, `harnesses`, `eval-runner`, `runtime`, `protocol`, `desktop-ui`, `desktop-app`, `desktop-features`, `gpui-verify`, `gpui-verify-xtask`, `bombadil-gpui`
 - `xtask/`: macOS bundle/package, architecture/refusal/skill checks, fixtures, perf, and visual verification (`cargo xtask`)
 - `scripts/`: directory refresh, docs link check, and verification helpers
 - `patches/`: vendored, patched GPUI ([README](../patches/gpui-pre/README.md)) and `gpui-component` ([README](../patches/gpui-component/README.md))

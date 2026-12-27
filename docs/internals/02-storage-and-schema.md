@@ -30,7 +30,7 @@ Rules enforced by tests and compile-time checks:
 1. Never modify [schema.sql](../../crates/storage/src/library_store/schema.sql) in place without bumping `DATABASE_SCHEMA_VERSION` and adding a matching step to `MIGRATIONS` in [migrations.rs](../../crates/storage/src/library_store/migrations.rs).
 2. Each migration step runs in a single `IMMEDIATE` transaction with foreign keys disabled and finishes with `PRAGMA foreign_key_check` before committing.
 3. Never edit already-shipped migration steps, frozen schema snapshots (`v31.sql`), or fixture Libraries under [crates/storage/tests/fixtures/libraries/](../../crates/storage/tests/fixtures/libraries/).
-4. Opening a Library written by a newer Kitling version fails closed (`newer version`) and prompts the user to update; partial or corrupt Libraries fail closed.
+4. Opening a Library written by a newer Kitling version fails closed (`newer version`) and prompts the user to update; partial or corrupt Libraries fail closed. Two exceptions: an empty database in a folder with no stored files (a first launch cut short) is set up as a new Library, and usage history is checked by the daily maintenance, which reports a damaged row, rather than at open.
 
 ## Content identity, revisions, and preconditions
 

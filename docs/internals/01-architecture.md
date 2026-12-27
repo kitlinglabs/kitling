@@ -48,6 +48,9 @@ Core ownership invariants:
 | `apps/desktop` | Composition roots (`main.rs`, `verify_app.rs`) and concrete adapters (FSEvents, Keychain, HTTP account client, files) | Domain or rendering policy |
 | `apps/cli` | `kitling` CLI and `kitling mcp` stdio server | Library logic (builds protocol requests only) |
 | `xtask` | macOS bundling/packaging, catalog signing, fixtures, arch/refusal/skill checks, perf, and visual verification | Runtime behavior |
+| `crates/gpui-verify` | Development only: runs verify scenarios offscreen and captures screenshots, for any GPUI app ([README](../../crates/gpui-verify/README.md)) | Anything of Kitling's, or a place in a release build |
+| `crates/gpui-verify-xtask` | Development only: the `cargo xtask verify` orchestrator (selection, sandbox, gates, report), configured by `xtask` | Anything of Kitling's |
+| `crates/bombadil-gpui` | Development only: drives a GPUI app for `kitling-bombadil` sessions and property-based fuzzing | Anything of Kitling's, or a place in a release build |
 
 ```mermaid
 flowchart TD
@@ -123,7 +126,7 @@ Only optional account sign-in (`kitling.app`) is built today. Personal sync and 
 ### Adding a built-in harness
 
 1. Add a TOML spec under [crates/harnesses/src/spec/builtin](../../crates/harnesses/src/spec/builtin) and register it in `BUILTIN_SOURCES` ([crates/harnesses/src/spec/mod.rs](../../crates/harnesses/src/spec/mod.rs)). For skills-only apps, set `skills_only = true`, `kinds = ["skill"]`, and `install_url`.
-2. Add a `HarnessId` variant in [crates/domain/src/delivery/harness.rs](../../crates/domain/src/delivery/harness.rs) (`BUILT_IN` and `is_skills_only` if applicable). Exhaustive `match`es will guide adding its icon ([harness_icons.rs](../../crates/desktop-features/src/features/harness_icons.rs)) and optional MCP client support ([agent_setup.rs](../../crates/desktop-app/src/agent_setup.rs)).
+2. Add a `HarnessId` variant in [crates/domain/src/delivery/harness.rs](../../crates/domain/src/delivery/harness.rs) (`BUILT_IN` and `is_skills_only` if applicable). Exhaustive `match`es will guide adding its icon ([harness_icons.rs](../../crates/desktop-features/src/features/harness_icons.rs)). To let Kitling connect it as an MCP client, add an `[mcp_client]` table to the spec ([mcp_client.rs](../../crates/harnesses/src/spec/mcp_client.rs)); no Rust change is needed.
 3. If the harness requires custom file compilation beyond declarative TOML rules, add a `FormatCodec` in [crates/harnesses/src/spec/codec.rs](../../crates/harnesses/src/spec/codec.rs).
 
 Users can also define custom skills-only harnesses in **Settings › Harnesses › Add a harness** or by placing `~/Library/Application Support/Kitling/harnesses/<name>.toml` (`id = "custom:<name>"`).
