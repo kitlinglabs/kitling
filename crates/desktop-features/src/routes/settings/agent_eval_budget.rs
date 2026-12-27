@@ -6,7 +6,8 @@
 //! changes elsewhere.
 //!
 //! Under the rows, what every agent's runs spent today, read from the open Library's spend
-//! ledger again whenever its status changes (a run's spend is recorded when it ends).
+//! ledger again whenever its status changes (a run's spend is recorded when it ends) and on a
+//! new day.
 
 use super::agents_settings::{
     BUDGET_PER_DAY_DESCRIPTION, BUDGET_PER_DAY_LABEL, BUDGET_PER_RUN_DESCRIPTION,
@@ -96,6 +97,8 @@ pub(crate) struct AgentEvalBudgetView {
     refused: [Option<(String, String)>; 2],
     library: Option<Entity<LibrarySessionController>>,
     spent_today: Option<u64>,
+    /// The day `spent_today` was last read for.
+    spend_day: chrono::NaiveDate,
     spend_read: Option<gpui::Task<()>>,
     subscriptions: Vec<Subscription>,
 }
@@ -140,11 +143,22 @@ impl AgentEvalBudgetView {
             refused: [None, None],
             library,
             spent_today: None,
+            spend_day: crate::features::relative_time::today(cx),
             spend_read: None,
             subscriptions,
         };
         view.read_spent_today(cx);
         view
+    }
+
+    /// Settings stays open for days: yesterday's spend is not today's.
+    fn follow_the_day(&mut self, cx: &Context<Self>) {
+        let today = crate::features::relative_time::today(cx);
+        if self.spend_day != today {
+            self.spend_day = today;
+            self.spent_today = None;
+            self.read_spent_today(cx);
+        }
     }
 
     fn read_spent_today(&mut self, cx: &Context<Self>) {
@@ -370,6 +384,7 @@ impl AgentEvalBudgetView {
 impl Render for AgentEvalBudgetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fields(window, cx);
+        self.follow_the_day(cx);
         // Beside the Settings sidebar a narrow window's panel cannot hold the description and
         // both fields in one row.
         let layout = match WindowWidth::of(window.viewport_size().width) {
@@ -469,6 +484,27 @@ mod view_tests {
             });
         });
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn yesterdays_spend_is_not_shown_as_todays(cx: &mut gpui::TestAppContext) {
+        use crate::features::relative_time::{PinnedClock, VERIFY_NOW_MS};
+        const HOUR_MS: i64 = 60 * 60_000;
+        cx.update(gpui_component::init);
+        cx.set_global(PinnedClock(VERIFY_NOW_MS));
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let route = cx.new(|cx| SettingsRoute::new(AccountRuntime::shared(cx), cx));
+            AgentEvalBudgetView::new(route, None, cx)
+        });
+        view.update(cx, |view, _| view.spent_today = Some(1_500));
+        for (hours, shown) in [(0, true), (1, true), (24, false)] {
+            cx.set_global(PinnedClock(VERIFY_NOW_MS + hours * HOUR_MS));
+            assert_eq!(
+                crate::test_harness::drawn("agent-eval-spent-today", cx),
+                shown,
+                "{hours} hours later"
+            );
+        }
     }
 
     #[gpui::test]
