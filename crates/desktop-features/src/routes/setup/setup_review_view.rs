@@ -183,8 +183,9 @@ impl SetupReviewView {
         matches!(&self.state, State::Ready(shown) if !shown.questions.is_empty())
     }
 
-    pub(crate) const fn is_loading(&self) -> bool {
-        matches!(self.state, State::Loading)
+    /// Whether it shows what will change, so that can be agreed to.
+    pub(crate) const fn is_ready(&self) -> bool {
+        matches!(self.state, State::Ready(_))
     }
 
     pub(crate) fn choices(&self) -> Vec<SetupChoice> {

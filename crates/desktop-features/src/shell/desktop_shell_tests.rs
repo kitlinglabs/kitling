@@ -1436,9 +1436,10 @@ fn the_tools_step_focuses_the_first_harness(cx: &mut gpui::TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::TestAppContext) {
-    use crate::routes::setup::setup_route::SetupStep;
+/// Setup on its first step, awaiting the choices, with Claude Code found on this Mac.
+fn setup_with_claude_code(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<KitlingDesktop>, &mut gpui::VisualTestContext) {
     use desktop_app::supervisor::ApplicationSupervisor;
     let handle = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
@@ -1474,12 +1475,50 @@ fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::Te
         focus.focus(window, cx);
     });
     settle(cx);
+    cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
+    (shell, cx)
+}
+
+fn harnesses_confirmed(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        desktop_app::preference_writer::load_setup(cx)
+            .0
+            .harness_configuration_confirmed
+    })
+}
+
+/// Stands in for the preview an open Library would answer with.
+fn show_setup_review(shell: &Entity<KitlingDesktop>, cx: &mut gpui::VisualTestContext) {
+    shell.update(cx, |view, cx| {
+        shown_setup(view).update(cx, |setup, cx| setup.show_review_for_test(cx));
+    });
+    settle(cx);
+}
+
+#[gpui::test]
+fn setup_saves_nothing_while_what_will_change_cannot_be_checked(cx: &mut gpui::TestAppContext) {
+    use crate::routes::setup::setup_route::SetupStep;
+    // No Library is open, so the check fails.
+    let (shell, cx) = setup_with_claude_code(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(drawn("setup-review-failed", cx));
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    let step = shell.read_with(cx, |view, cx| view.setup_route.read(cx).step());
+    assert_eq!(step, SetupStep::Review);
+    assert!(!harnesses_confirmed(cx));
+}
+
+#[gpui::test]
+fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::TestAppContext) {
+    use crate::routes::setup::setup_route::SetupStep;
+    let (shell, cx) = setup_with_claude_code(cx);
     let step = |cx: &mut gpui::VisualTestContext| {
         shell.read_with(cx, |view, cx| view.setup_route.read(cx).step())
     };
     assert_eq!(step(cx), SetupStep::Tools);
 
-    cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     settle(cx);
@@ -1488,11 +1527,8 @@ fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::Te
         SetupStep::Review,
         "what will change is shown before anything is saved"
     );
-    assert!(!cx.update(|_, cx| {
-        desktop_app::preference_writer::load_setup(cx)
-            .0
-            .harness_configuration_confirmed
-    }));
+    assert!(!harnesses_confirmed(cx));
+    show_setup_review(&shell, cx);
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     settle(cx);
@@ -3276,6 +3312,7 @@ fn setup_records_every_harness_it_found_as_offered(cx: &mut gpui::TestAppContext
     click_rendered(&["setup-continue"], cx);
     cx.run_until_parked();
     settle(cx);
+    show_setup_review(&shell, cx);
     click_rendered(&["setup-continue"], cx);
     cx.run_until_parked();
     let saved = cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0);

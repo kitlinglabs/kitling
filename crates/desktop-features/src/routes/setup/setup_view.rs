@@ -273,6 +273,14 @@ impl SetupView {
     }
 
     #[cfg(test)]
+    pub(crate) fn show_review_for_test(&self, cx: &mut Context<Self>) {
+        self.review.update(cx, |review, cx| {
+            review.show(engine::setup::SetupPreview::default(), None);
+            cx.notify();
+        });
+    }
+
+    #[cfg(test)]
     pub(crate) fn source_field_error(&self, cx: &App) -> bool {
         self.sources.read(cx).field_error()
     }
@@ -294,7 +302,7 @@ impl SetupView {
         let plan = self.plan(cx);
         let step = self.step(cx);
         match step {
-            SetupStep::Review if self.review.read(cx).is_loading() => {}
+            SetupStep::Review if !self.review.read(cx).is_ready() => {}
             step if step == plan.saving_step() => self.save_choices(window, cx),
             step @ (SetupStep::Tools
             | SetupStep::Review
@@ -744,7 +752,7 @@ impl SetupView {
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
         let os = cx.platform_info().os;
         let (label, enabled) = footer_primary(step, primary, finds_none);
-        let enabled = enabled && !(step == SetupStep::Review && self.review.read(cx).is_loading());
+        let enabled = enabled && (step != SetupStep::Review || self.review.read(cx).is_ready());
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
         let exit = footer_exit(step, awaiting, self.route.read(cx).is_rerun());
