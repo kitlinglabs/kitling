@@ -46,7 +46,7 @@ Rotation size, file count, record cap, and queue depth are constants in [logging
 
 ## Reproducing an issue
 
-    RUST_LOG=kitling=debug,runtime=debug,engine=debug,storage=debug,harnesses=debug
+    RUST_LOG=warn,kitling=debug,desktop_app=debug,desktop_features=debug,library_backend=debug,runtime=debug,engine=debug,storage=debug,harnesses=debug
 
 Use a disposable Library, isolated Harness homes (`KITLING_HARNESS_HOME`), and a fresh `KITLING_LOG_DIR`. `--data-dir` alone does not isolate Harness discovery or delivery.
 

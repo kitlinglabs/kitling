@@ -17,7 +17,9 @@ use tracing_subscriber::{
     registry::LookupSpan,
 };
 
-const DEFAULT_FILTER: &str = "kitling=info,engine=info,runtime=info,storage=info,harnesses=info";
+/// Targets are module paths, so a crate not named here is kept from its warnings up.
+const DEFAULT_FILTER: &str =
+    "warn,kitling=info,engine=info,runtime=info,storage=info,harnesses=info";
 const FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const FILE_COUNT: usize = 4;
 const RECORD_BYTES: usize = 64 * 1024;
