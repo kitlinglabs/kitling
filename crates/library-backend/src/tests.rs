@@ -430,43 +430,6 @@ fn setup_cursor_preview_fixture(
     Ok((library, home, resource, target, environment, backend))
 }
 
-fn resolve_recovery_with_mutation(
-    root: &std::path::Path,
-    operation_id: &str,
-) -> Result<(), Box<dyn Error>> {
-    let resolver = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.to_path_buf(),
-            installed_home_environment(root.join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
-    let CommandResult::Mutation {
-        read_model,
-        outcome:
-            MutationOutcome::RecoveryResolved {
-                operation_id: resolved_operation_id,
-                resolution: RecoveryResolution::Failed,
-            },
-        ..
-    } = resolver.mutate(LibraryMutation::ResolveRecovery {
-        operation_id: operation_id.to_owned(),
-        resolution: RecoveryResolution::Failed,
-        reason: "verified the target was not safely committed".into(),
-    })?
-    else {
-        return Err("recovery resolution mutation did not complete".into());
-    };
-    assert_eq!(read_model.attention_count, 0);
-    assert_eq!(
-        read_model.recovery_operations,
-        [] as [engine::recovery::RecoveryOperationSummary; 0]
-    );
-    assert_eq!(resolved_operation_id, operation_id);
-    Ok(())
-}
-
 fn current_precondition(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource_id: &ResourceId,

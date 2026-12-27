@@ -200,7 +200,7 @@ const fn mutation_meta(mutation: &LibraryMutation) -> (&'static str, MutationLed
             "trash_off_copies",
             Recorded {
                 kind: ok::TURN_OFF,
-                evidence: ok::TURN_OFF,
+                evidence: ok::TRASH_OFF_COPIES,
             },
         ),
         LibraryMutation::ImportFolder { .. } => (

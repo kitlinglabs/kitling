@@ -170,6 +170,43 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
 }
 
 #[gpui::test]
+fn an_interrupted_change_notification_opens_where_it_is_reviewed(cx: &mut TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    cx.update(|_, cx| super::install(cx));
+    settle_library(cx);
+    let status = |interrupted: usize| {
+        let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
+        status.attention_count = interrupted;
+        status.recovery_operations = (0..interrupted)
+            .map(|index| engine::recovery::RecoveryOperationSummary {
+                operation_id: format!("operation-{index}"),
+                kind: "remove-project".into(),
+                error: None,
+                updated_at: "2026-12-27T08:00:00Z".into(),
+            })
+            .collect();
+        LibraryStatusUpdate::Updated(std::sync::Arc::new(status))
+    };
+    let mut snapshot = None;
+    assert_eq!(status_notification(&mut snapshot, &status(0)), None);
+    let notification = status_notification(&mut snapshot, &status(1))
+        .unwrap_or_else(|| panic!("an interrupted change raises a notification"));
+    let open = notification.actions[0].id.to_string();
+    cx.update(|_, cx| super::show(notification, cx));
+    settle_library(cx);
+
+    click(open, cx);
+
+    let shown = view.read_with(cx, KitlingDesktop::navigation_location);
+    assert_eq!(shown.route, Route::Settings);
+    assert_eq!(
+        shown.settings_page,
+        crate::shell::navigation::SettingsPage::General
+    );
+}
+
+#[gpui::test]
 fn a_status_notification_waits_while_setup_shows(cx: &mut TestAppContext) {
     let (_library, view, cx) = shell_on_settings(cx);
     view.update_in(cx, |view, window, cx| {

@@ -40,6 +40,8 @@ pub enum RecoveryRecommendation {
 pub struct RecoveryInspection {
     pub operation_id: String,
     pub kind: String,
+    /// The Resource the operation changes, when it names one the Library still holds.
+    pub resource_name: Option<String>,
     /// Durable ledger state at inspection time.
     pub ledger_state: String,
     pub target: RecoveryTargetObservation,

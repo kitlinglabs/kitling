@@ -112,6 +112,34 @@ impl SqliteLibraryBackend {
         })
     }
 
+    /// [`Self::inspect_operation`] of an operation by its id, naming its Resource for the person
+    /// who reviews it.
+    pub(super) fn inspect_for_review(
+        &self,
+        operation_id: &str,
+    ) -> Result<RecoveryInspection, SqliteLibraryBackendError> {
+        let record = self
+            .with_index_store(|store| store.operation(operation_id))?
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::invalid(format!(
+                    "recovery operation {operation_id} was not found"
+                ))
+            })?;
+        let mut inspection = self.inspect_operation(&record)?;
+        let details = recovery::operation_details(&record)?;
+        let plan = details.get("plan");
+        let resource_id = details
+            .get("resourceId")
+            .or_else(|| plan.and_then(|plan| plan.get("resourceId")))
+            .and_then(serde_json::Value::as_str);
+        if let Some(resource_id) = resource_id {
+            inspection.resource_name = self
+                .with_index_store(|store| store.resource_metadata(resource_id))?
+                .map(|resource| resource.name.clone());
+        }
+        Ok(inspection)
+    }
+
     pub(super) fn inspect_operation(
         &self,
         record: &storage::library_store::OperationRecord,
@@ -141,6 +169,7 @@ impl SqliteLibraryBackend {
         Ok(RecoveryInspection {
             operation_id: record.operation_id.clone(),
             kind: record.kind.clone(),
+            resource_name: None,
             ledger_state: record.state.wire_name().to_owned(),
             target,
             receipt,

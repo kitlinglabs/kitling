@@ -63,7 +63,11 @@ pub(super) enum Observed {
 /// | any other kind           | —                                                              | —                                      |
 ///
 /// Everything else is `Unclear` → Review. A Complete recommendation also bars Failed and
-/// Cancelled: a durable change is never recorded as failed.
+/// Cancelled: a change proven durable is never recorded as failed.
+///
+/// A refresh applies Complete and Failed itself, and closes an `Unclear` operation of another
+/// kind that changes only the Library: its one transaction is there whole or not at all, and the
+/// ledger does not say which. What is left waits for the person.
 pub(super) const fn recommend(observed: Observed) -> RecoveryRecommendation {
     match observed {
         Observed::Done => RecoveryRecommendation::Complete,
@@ -273,6 +277,15 @@ fn removal_bundle_digest(
         .ok_or_else(|| invalid_recovery_details("removal evidence does not pin a bundle digest"))
 }
 
+pub(super) fn changes_only_the_library(record: &storage::library_store::OperationRecord) -> bool {
+    let details = serde_json::from_str::<serde_json::Value>(&record.details_json).ok();
+    let evidence = details
+        .as_ref()
+        .and_then(|details| details.get("mutation"))
+        .and_then(serde_json::Value::as_str);
+    super::operation_kinds::changes_only_the_library(&record.kind, evidence)
+}
+
 pub(super) fn is_removal(kind: &str) -> bool {
     matches!(
         kind,
@@ -310,6 +323,7 @@ pub(super) fn removal_inspection(
     let mut inspection = engine::recovery::RecoveryInspection {
         operation_id: record.operation_id.clone(),
         kind: record.kind.clone(),
+        resource_name: None,
         ledger_state: record.state.wire_name().to_owned(),
         target: engine::recovery::RecoveryTargetObservation::Blocked,
         receipt: engine::recovery::RecoveryReceiptObservation::NotApplicable,

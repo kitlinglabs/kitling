@@ -23,6 +23,7 @@ use crate::routes::settings::agent_setup_view::AgentSetupView;
 use crate::routes::settings::agents_settings;
 use crate::routes::settings::harnesses_view::{HarnessesEvent, HarnessesView};
 use crate::routes::settings::help_presenters as help;
+use crate::routes::settings::interrupted_changes::InterruptedChangesView;
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::setup::setup_route::SetupRoute;
 use crate::shell::app_window::sidebar_surface_policy::SidebarSurfaceMode;
@@ -365,6 +366,7 @@ pub(crate) struct SettingsView {
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
     library_file: Entity<LibraryFileView>,
+    interrupted_changes: Entity<InterruptedChangesView>,
     agent_setup: Entity<AgentSetupView>,
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
     kitling_skill: Entity<super::kitling_skill_view::KitlingSkillView>,
@@ -478,6 +480,7 @@ impl SettingsView {
         });
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Settings, cx));
+        let interrupted_changes = cx.new(|cx| InterruptedChangesView::new(library.clone(), cx));
         let parent = cx.weak_entity();
         let sidebar =
             cx.new(|cx| SettingsSidebarView::new(settings_route.clone(), parent, surface_mode, cx));
@@ -487,6 +490,8 @@ impl SettingsView {
         let subscriptions = vec![
             // Settings › Evals offers harnesses only once Setup delivers to one.
             cx.observe(&setup_stage, |_, _, cx| cx.notify()),
+            // General shows the list only while a change waits.
+            cx.observe(&interrupted_changes, |_, _, cx| cx.notify()),
             // The route forwards the updater's notifications, so observing it covers update
             // status.
             cx.observe(&settings_route, |view, route, cx| {
@@ -540,6 +545,7 @@ impl SettingsView {
             harnesses,
             sources,
             library_file,
+            interrupted_changes,
             agent_setup,
             agent_eval_budget,
             kitling_skill,
@@ -956,6 +962,9 @@ impl SettingsView {
     fn render_general_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_6()
+            .when(!self.interrupted_changes.read(cx).is_empty(), |this| {
+                this.child(self.interrupted_changes.clone())
+            })
             .child(self.render_library_settings(cx))
             .children(self.render_editor_settings(cx))
             .when(cfg!(target_os = "macos"), |this| {

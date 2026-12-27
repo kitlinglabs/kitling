@@ -641,6 +641,9 @@ pub(crate) fn status_notification(
 
 const OPEN_ACTION: &str = "kitling.notification.open";
 
+/// The notification about interrupted changes alone, which opens where they are reviewed.
+const INTERRUPTED_TAG: &str = "kitling-interrupted";
+
 /// Handles a click on a Kitling notification, or on its action button, whether it came from
 /// Notification Center or from the in-window toast shown when macOS won't deliver it: brings
 /// the window forward (opening one from the menu bar) and shows what the notification is about.
@@ -660,6 +663,8 @@ pub(crate) fn route_notification_response(response: &SystemNotificationResponse,
             Some(source_id) => Box::new(crate::actions::ShowUpdatedSource(source_id)),
             None => Box::new(ShowSkills),
         }
+    } else if response.tag == INTERRUPTED_TAG {
+        Box::new(crate::actions::ShowInterruptedChanges)
     } else if response.tag == "kitling-attention"
         || response.tag == "kitling-host-error"
         || response.tag == LIBRARY_UNAVAILABLE_TAG
@@ -777,7 +782,12 @@ fn sparse_notification_payload(
     let (tag, title, body): (&str, String, String) = match notification {
         SparseNotification::AttentionRaised(snapshot) => {
             let (title, body) = attention_copy(snapshot, named);
-            ("kitling-attention", title, body)
+            let tag = if snapshot.item_count() == 0 {
+                INTERRUPTED_TAG
+            } else {
+                "kitling-attention"
+            };
+            (tag, title, body)
         }
         SparseNotification::HostErrorRaised => (
             "kitling-host-error",
@@ -819,11 +829,14 @@ fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (St
         ),
         (0, recoveries) => (
             recoveries_phrase(recoveries),
-            "Kitling stopped partway through a change. Open Kitling to review it.".to_owned(),
+            "Kitling stopped partway through a change. Review it in Settings → General.".to_owned(),
         ),
         (items, recoveries) => (
             items_title(items),
-            format!("And {}.", recoveries_phrase(recoveries)),
+            format!(
+                "And {} in Settings → General.",
+                recoveries_phrase(recoveries)
+            ),
         ),
     }
 }
@@ -1088,14 +1101,15 @@ mod tests {
             copy(1, 1),
             (
                 "1 interrupted change needs review".to_owned(),
-                "Kitling stopped partway through a change. Open Kitling to review it.".to_owned()
+                "Kitling stopped partway through a change. Review it in Settings → General."
+                    .to_owned()
             )
         );
         assert_eq!(
             copy(4, 2),
             (
                 "2 Library items need a fix".to_owned(),
-                "And 2 interrupted changes need review.".to_owned()
+                "And 2 interrupted changes need review in Settings → General.".to_owned()
             )
         );
     }

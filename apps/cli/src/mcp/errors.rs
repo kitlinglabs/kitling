@@ -157,9 +157,9 @@ pub fn message(
         ErrorCode::Busy => "Kitling is busy with other work on this Library. Try again in a \
             moment."
             .to_owned(),
-        ErrorCode::RecoveryRequired => "An earlier change to this Library was interrupted and \
-            waits for the user to review it in Kitling. Ask the user to open Kitling; changes \
-            work again after that."
+        ErrorCode::RecoveryRequired => "Kitling stopped partway through a change to this Library, \
+            so part of it may be in place. Read the current state before you try again. If the \
+            change waits for review, it is in Kitling → Settings → General; tell the user."
             .to_owned(),
         ErrorCode::AppUnavailable => format!(
             "Kitling can't reach this Library right now ({detail}). Ask the user to open the \

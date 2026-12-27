@@ -142,9 +142,9 @@ impl SqliteLibraryBackend {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum RecoveryRepair {
-    None,
-    ProvenLinkedInstalls,
+pub(super) enum InterruptedOperations {
+    Leave,
+    Settle,
 }
 
 impl SqliteLibraryBackend {
@@ -152,7 +152,7 @@ impl SqliteLibraryBackend {
         &mut self,
         library: &LibraryId,
         operation: &OperationContext,
-        repair: RecoveryRepair,
+        interrupted: InterruptedOperations,
     ) -> Result<OperationResult<LibraryStatusReadModel>, SqliteLibraryBackendError> {
         let _span = tracing::info_span!(
             "library.refresh",
@@ -167,9 +167,9 @@ impl SqliteLibraryBackend {
 
         self.ensure_catalog_runtime_evidence();
         let mut indexed_model = self.indexed_read_model()?;
-        if repair == RecoveryRepair::ProvenLinkedInstalls
-            && indexed_model.attention_count > 0
-            && self.repair_proven_linked_installs()
+        if interrupted == InterruptedOperations::Settle
+            && !indexed_model.recovery_operations.is_empty()
+            && self.settle_interrupted_operations()
         {
             indexed_model = self.indexed_read_model()?;
         }

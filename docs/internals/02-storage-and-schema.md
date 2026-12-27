@@ -45,7 +45,7 @@ Rules enforced by tests and compile-time checks:
 Every window and the CLI open `~/Library/Application Support/Kitling/Library` unless `--data-dir` or `--library` overrides it.
 
 - **Cloud-synced folder refusal:** Any path mirrored by a file-sync service (iCloud Drive, `~/Library/CloudStorage`, `~/Dropbox`) is refused before writing, because file sync uploads SQLite databases and their WAL files separately and corrupts them.
-- **Index-first open:** Acquire `RuntimeOwner` → open/validate SQLite and Library UUID (refusing copied duplicates of an already-registered Library) → promote interrupted ledger operations to `recovery-required` once → finish only unambiguous authoring/delivery transactions → publish a lightweight status projection while bundles load lazily.
+- **Index-first open:** Acquire `RuntimeOwner` → open/validate SQLite and Library UUID (refusing copied duplicates of an already-registered Library) → promote interrupted ledger operations to `recovery-required` once → finish only unambiguous authoring/delivery transactions, and close the ledger operations with nothing left to decide → publish a lightweight status projection while bundles load lazily.
 - **Failure UI:** An unopenable Library replaces the window with a cause-specific recovery screen; **Start a new Library** moves the old folder aside rather than deleting it.
 
 ## Portable packages

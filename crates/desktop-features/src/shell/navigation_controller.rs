@@ -15,9 +15,9 @@ use crate::{
     actions::NavigateForward, actions::NewPrompt, actions::ReportProblem, actions::ReturnToLibrary,
     actions::RevealDiscover, actions::ShowAbout, actions::ShowAgents, actions::ShowCommands,
     actions::ShowContexts, actions::ShowDiscover, actions::ShowEvals, actions::ShowInstructions,
-    actions::ShowPrompts, actions::ShowSettings, actions::ShowSetup, actions::ShowSkills,
-    actions::ShowUpdatedSource, actions::ShowUsage, actions::ShowVersionHistory,
-    actions::SkipSetup,
+    actions::ShowInterruptedChanges, actions::ShowPrompts, actions::ShowSettings,
+    actions::ShowSetup, actions::ShowSkills, actions::ShowUpdatedSource, actions::ShowUsage,
+    actions::ShowVersionHistory, actions::SkipSetup,
 };
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupSession, SetupState};
@@ -717,6 +717,16 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         self.enter_route(Route::Settings, window, cx, |_, _, _| {});
+    }
+
+    /// Settings › General lists the changes Kitling stopped partway through.
+    pub(crate) fn show_interrupted_changes(
+        &mut self,
+        _: &ShowInterruptedChanges,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_page(SettingsPage::General, window, cx);
     }
 
     pub(crate) fn show_about(

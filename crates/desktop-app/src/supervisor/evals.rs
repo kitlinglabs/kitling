@@ -202,6 +202,29 @@ impl LibraryRequestHandle {
         })
     }
 
+    /// What the Library finds of a change Kitling stopped partway through.
+    pub fn inspect_recovery(
+        &self,
+        operation_id: String,
+        cx: &App,
+    ) -> Task<Result<engine::recovery::RecoveryInspection, SupervisorRequestError>> {
+        let Some(reads) = self.handle.direct_reads(&self.library, cx) else {
+            return SupervisorRequestError::not_open();
+        };
+        cx.background_spawn(async move {
+            match execute_direct(&reads, |generation| LibraryCommand::InspectRecovery {
+                generation,
+                operation_id,
+            })
+            .await
+            .map_err(SupervisorRequestError::Command)?
+            {
+                CommandResult::RecoveryInspection { inspection, .. } => Ok(inspection),
+                _ => Err(SupervisorRequestError::Mismatched("an inspection")),
+            }
+        })
+    }
+
     pub fn read_eval_runs(
         &self,
         resource_id: ResourceId,

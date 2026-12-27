@@ -79,7 +79,7 @@ fn refresh_uses_indexed_metadata_without_hydrating_canonical_bundles() -> Result
 }
 
 #[test]
-fn injected_commit_phase_failures_preserve_recovery_attention_without_success()
+fn an_injected_commit_phase_failure_is_reported_and_closed_by_the_next_refresh()
 -> Result<(), Box<dyn Error>> {
     for (failure_point, expected_state) in [
         (FailurePoint::Applying, OperationLedgerState::Failed),
@@ -144,9 +144,16 @@ fn injected_commit_phase_failures_preserve_recovery_attention_without_success()
             else {
                 return Err("recovery refresh did not complete".into());
             };
-            assert_eq!(read_model.attention_count, 1);
-            assert_eq!(read_model.recovery_operations.len(), 1);
-            resolve_recovery_with_mutation(root.path(), operations[0].operation_id.as_str())?;
+            // Creating a Resource changes only the Library, so there is nothing to review.
+            assert_eq!(read_model.attention_count, 0);
+            assert!(read_model.recovery_operations.is_empty());
+            assert_eq!(
+                LibraryStore::open(root.path())?
+                    .operation(operations[0].operation_id.as_str())?
+                    .ok_or("the row stays in the ledger")?
+                    .state,
+                OperationLedgerState::Failed
+            );
         }
     }
     Ok(())
@@ -290,6 +297,76 @@ fn interrupted_row(
                  1793491200000, 1793491200000)",
         rusqlite::params![operation_id, kind, details],
     )?;
+    Ok(())
+}
+
+#[test]
+fn a_refresh_closes_interrupted_library_changes_and_leaves_harness_changes_for_review()
+-> Result<(), Box<dyn Error>> {
+    let root = tempdir()?;
+    let resource = ResourceAuthoring::default()
+        .create_resource(root.path(), skill_input("Release notes", "# Notes\n"))?;
+    let link = json!({ "mutation": "remove-link", "resourceId": resource.id }).to_string();
+    for (operation_id, kind, details) in [
+        ("tag", "tag-resources", r#"{"mutation":"rename-tag"}"#),
+        ("prompt", "update-prompt", r#"{"mutation":"update-prompt"}"#),
+        ("off", "turn-off", r#"{"mutation":"turn-off"}"#),
+        ("unreadable", "create-resource", "not JSON"),
+        ("trash", "turn-off", r#"{"mutation":"trash-off-copies"}"#),
+        (
+            "project",
+            "remove-project",
+            r#"{"mutation":"remove-project"}"#,
+        ),
+        ("link", "include-target", link.as_str()),
+        ("newer", "made-by-a-newer-kitling", "{}"),
+    ] {
+        interrupted_row(root.path(), operation_id, kind, details)?;
+    }
+    let coordinator = test_coordinator(recovery_backend(root.path()));
+
+    let CommandResult::Completed { read_model, .. } =
+        coordinator.execute(LibraryCommand::Refresh {
+            generation: coordinator.request_refresh()?,
+        })?
+    else {
+        return Err("refresh did not complete".into());
+    };
+
+    let mut waiting = read_model
+        .recovery_operations
+        .iter()
+        .map(|operation| operation.operation_id.as_str())
+        .collect::<Vec<_>>();
+    waiting.sort_unstable();
+    assert_eq!(waiting, ["link", "newer", "project", "trash"]);
+    assert_eq!(read_model.attention_count, 4);
+
+    let CommandResult::RecoveryInspection { inspection, .. } =
+        coordinator.execute(LibraryCommand::InspectRecovery {
+            generation: coordinator.current_generation()?,
+            operation_id: "link".into(),
+        })?
+    else {
+        return Err("inspection did not complete".into());
+    };
+    assert_eq!(inspection.resource_name.as_deref(), Some("Release notes"));
+    assert_eq!(inspection.recommendation, RecoveryRecommendation::Review);
+    for operation_id in waiting {
+        coordinator.mutate(LibraryMutation::ResolveRecovery {
+            operation_id: operation_id.to_owned(),
+            resolution: RecoveryResolution::Failed,
+            reason: "reviewed".into(),
+        })?;
+    }
+    let CommandResult::Completed { read_model, .. } =
+        coordinator.execute(LibraryCommand::Refresh {
+            generation: coordinator.request_refresh()?,
+        })?
+    else {
+        return Err("refresh did not complete".into());
+    };
+    assert_eq!(read_model.attention_count, 0);
     Ok(())
 }
 

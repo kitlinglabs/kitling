@@ -21,7 +21,6 @@ macro_rules! operation_kinds {
             $ev_vis const $ev_name: &str = $ev_wire;
         )*
 
-        #[cfg(test)]
         pub(crate) const WRITTEN: &[&str] = &[$($kind_name),*];
 
         const OTHER_EVIDENCE: &[(&str, &str)] = &[
@@ -86,6 +85,8 @@ operation_kinds! {
         pub(crate) EXCLUDE_TARGET = "exclude-target" => INCLUDE_TARGET,
         /// Remove link and Replace link with Kitling's copy: a delivery choice for one Target.
         pub(crate) REMOVE_LINK = "remove-link" => INCLUDE_TARGET,
+        /// Moves copies in harness folders to the Trash, unlike the Library-only [`TURN_OFF`].
+        pub(crate) TRASH_OFF_COPIES = "trash-off-copies" => TURN_OFF,
         pub(crate) KEEP_RESOURCE = "keep-resource" => INCLUDE_TARGET,
         pub(crate) UNKEEP_RESOURCE = "unkeep-resource" => INCLUDE_TARGET,
         /// The evidence `mutation` Don't allow (files declined) records under [`APPROVE_FILES`]:
@@ -101,6 +102,27 @@ operation_kinds! {
         pub(crate) RENAME_TAG = "rename-tag" => TAG_RESOURCES,
         pub(crate) REMOVE_TAG = "remove-tag" => TAG_RESOURCES,
     }
+}
+
+/// The kinds, and the evidence tags of a kind, whose change also writes harness folders.
+const HARNESS_WRITING: &[&str] = &[
+    INSTALL,
+    INSTALL_LINKED_GROUP,
+    REMOVE_AVAILABILITY,
+    DELETE_RESOURCE,
+    REMOVE_PROJECT,
+    REMOVE_LINK,
+    TRASH_OFF_COPIES,
+];
+
+/// Whether an interrupted operation can have left nothing half done in a harness: it changes
+/// only the Library, whose own transactions are there whole or not at all. A resolution counts,
+/// since the operation it resolves still waits on its own. A kind this build does not know does
+/// not.
+pub(crate) fn changes_only_the_library(kind: &str, evidence: Option<&str>) -> bool {
+    WRITTEN.contains(&kind)
+        && !HARNESS_WRITING.contains(&kind)
+        && evidence.is_none_or(|evidence| !HARNESS_WRITING.contains(&evidence))
 }
 
 pub(crate) fn evidence_agrees(kind: &str, evidence: &str) -> bool {

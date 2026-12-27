@@ -24,6 +24,7 @@ gpui::actions!(
         CloseTry,
         CloseDiscoverDetail,
         ShowSettings,
+        ShowInterruptedChanges,
         StartNewLibrary,
         ShowSetup,
         SkipSetup,

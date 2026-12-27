@@ -1,4 +1,5 @@
-//! Explicit recovery resolution and repair of linked groups, install journals, and receipts.
+//! Settling interrupted operations: closing the ones whose outcome is known, and explicit
+//! resolution of the rest, with repair of linked groups, install journals, and receipts.
 
 use super::recovery_inspection::PairReceipts;
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, recovery};
@@ -21,49 +22,46 @@ use storage::{
 };
 
 impl SqliteLibraryBackend {
-    pub(super) fn repair_proven_linked_installs(&self) -> bool {
+    /// Closes the interrupted operations a person has nothing to decide about: those whose
+    /// inspection proves they finished or changed nothing, and those that change only the
+    /// Library. The rest stay for review. Returns whether any was closed.
+    pub(super) fn settle_interrupted_operations(&self) -> bool {
         let Ok(records) = self.with_index_store(|store| {
             store.operations(Some(OperationLedgerState::RecoveryRequired))
         }) else {
             return false;
         };
-        let mut repaired = false;
-        for record in records
-            .into_iter()
-            .filter(|record| {
-                record.kind == super::operation_kinds::INSTALL
-                    || record.kind == super::operation_kinds::INSTALL_LINKED_GROUP
-            })
-            .take(32)
-        {
-            let Ok(details) = recovery::operation_details(&record) else {
-                continue;
-            };
-            if record.kind == super::operation_kinds::INSTALL
-                && details
-                    .get("plan")
-                    .and_then(|plan| plan.get("linkedAlias"))
-                    .is_none()
-            {
-                continue;
-            }
-            if self.inspect_operation(&record).is_ok_and(|inspection| {
-                inspection.recommendation == RecoveryRecommendation::Complete
-            }) {
-                match self.resolve_recovery(
-                    &record.operation_id,
+        let mut settled = false;
+        for record in records.into_iter().take(32) {
+            let recommendation = self
+                .inspect_operation(&record)
+                .map_or(RecoveryRecommendation::Review, |inspection| {
+                    inspection.recommendation
+                });
+            let (resolution, reason) = match recommendation {
+                RecoveryRecommendation::Complete => (
                     RecoveryResolution::Complete,
-                    "verified Kitling-owned link and owner",
-                ) {
-                    Ok(_) => repaired = true,
-                    Err(error) => {
-                        tracing::warn!(operation_id = %record.operation_id, error = %error,
-                        "automatic linked install recovery did not complete");
-                    }
+                    "interrupted; its whole change was found in place",
+                ),
+                RecoveryRecommendation::Failed => (
+                    RecoveryResolution::Failed,
+                    "interrupted before it changed anything",
+                ),
+                RecoveryRecommendation::Review if recovery::changes_only_the_library(&record) => (
+                    RecoveryResolution::Failed,
+                    "interrupted; it changes only the Library, which holds all or none of it",
+                ),
+                RecoveryRecommendation::Review => continue,
+            };
+            match self.resolve_recovery(&record.operation_id, resolution, reason) {
+                Ok(_) => settled = true,
+                Err(error) => {
+                    tracing::warn!(operation_id = %record.operation_id, error = %error,
+                        "an interrupted operation was not closed; it waits for review");
                 }
             }
         }
-        repaired
+        settled
     }
 
     #[allow(clippy::too_many_lines)]

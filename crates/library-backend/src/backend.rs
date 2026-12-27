@@ -1,6 +1,6 @@
 //! The engine [`LibraryBackend`] Adapter: every capability the Library coordinator dispatches.
 
-use super::repository::{RecoveryRepair, resolved_resource};
+use super::repository::{InterruptedOperations, resolved_resource};
 use super::usage::activity_coverage_status;
 use super::{
     SqliteLibraryBackend, SqliteLibraryBackendError, resource_queries, source_reconciliation,
@@ -814,7 +814,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         self.retire_former_copies(library, operation);
         self.remove_copies_another_plugin_gives(library, operation);
         self.remove_stale_placeholders();
-        self.compact_read_model(library, operation, RecoveryRepair::ProvenLinkedInstalls)
+        self.compact_read_model(library, operation, InterruptedOperations::Settle)
     }
 
     fn read_status(
@@ -822,7 +822,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
-        self.compact_read_model(library, operation, RecoveryRepair::None)
+        self.compact_read_model(library, operation, InterruptedOperations::Leave)
     }
 
     fn read_numbered_copies(
@@ -1296,14 +1296,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         operation_id: &str,
         operation: &OperationContext,
     ) -> Result<OperationResult<RecoveryInspection>, Self::Error> {
-        let record = self
-            .with_index_store(|store| store.operation(operation_id))?
-            .ok_or_else(|| {
-                SqliteLibraryBackendError::invalid(format!(
-                    "recovery operation {operation_id} was not found"
-                ))
-            })?;
-        let inspection = self.inspect_operation(&record)?;
+        let inspection = self.inspect_for_review(operation_id)?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }

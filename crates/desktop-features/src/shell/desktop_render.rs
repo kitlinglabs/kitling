@@ -743,6 +743,7 @@ impl KitlingDesktop {
                 },
             ))
             .on_action(cx.listener(Self::show_settings))
+            .on_action(cx.listener(Self::show_interrupted_changes))
             .on_action(cx.listener(Self::start_new_library))
             .on_action(cx.listener(|this, _: &ChooseProjectFolder, window, cx| {
                 this.choose_project_folder(window, cx);
