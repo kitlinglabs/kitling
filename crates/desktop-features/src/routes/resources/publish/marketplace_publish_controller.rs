@@ -181,52 +181,35 @@ impl PublishFlow {
         cx.reveal_path(&path);
     }
 
-    pub(crate) fn share_export_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(skill) = self
-            .share_sheet
-            .existing()
-            .and_then(|sheet| sheet.read(cx).skill().cloned())
-        else {
+    pub(crate) fn share_export_copy(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.share_sheet.existing().cloned() else {
             return;
         };
+        let Some(skill) = sheet.read(cx).skill().cloned() else {
+            return;
+        };
+        let request = sheet.update(cx, |sheet, _| sheet.begin_export());
         let chosen = choose_save_path(&export_file_name(&skill.slug), cx);
         let library = self.link.library_id(cx);
-        cx.spawn_in(window, async move |this, cx| {
+        // Closing the sheet, or sharing another Skill, does not stop the copy.
+        cx.spawn(async move |_, cx| {
             let Some(path) = chosen.await else {
                 return;
             };
             let path = with_export_extension(path);
-            let Ok(Some(task)) = this.update(cx, |this, cx| {
-                if let Some(sheet) = this.share_sheet.existing() {
-                    sheet.update(cx, ShareSheet::exporting);
-                }
-                let library = library?;
-                Some(
-                    cx.global::<ApplicationSupervisor>()
-                        .handle()
-                        .export_skill_copy(&library, skill.resource_id.clone(), path.clone(), cx),
-                )
-            }) else {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(sheet) = this.share_sheet.existing() {
-                        sheet.update(cx, |sheet, cx| {
-                            sheet.export_ended(Err(not_open().to_string()), cx);
-                        });
-                    }
-                });
-                return;
-            };
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(sheet) = this.share_sheet.existing() {
-                    sheet.update(cx, |sheet, cx| {
-                        sheet.export_ended(
-                            result.map(|()| path).map_err(|failure| failure.to_string()),
-                            cx,
-                        );
-                    });
-                }
+            sheet.update(cx, |sheet, cx| sheet.exporting(request, cx));
+            let task = cx.update(|cx| match library {
+                Some(library) => cx
+                    .global::<ApplicationSupervisor>()
+                    .handle()
+                    .export_skill_copy(&library, skill.resource_id, path.clone(), cx),
+                None => Task::ready(Err(not_open())),
             });
+            let result = task
+                .await
+                .map(|()| path)
+                .map_err(|failure| failure.to_string());
+            sheet.update(cx, |sheet, cx| sheet.export_ended(request, result, cx));
         })
         .detach();
     }
@@ -358,7 +341,7 @@ impl PublishFlow {
         let Some(skill) = sheet.read(cx).skill().cloned() else {
             return;
         };
-        let Some(row) = sheet.update(cx, ShareSheet::begin_publish) else {
+        let Some((request, row)) = sheet.update(cx, ShareSheet::begin_publish) else {
             return;
         };
         let supervisor = cx.global::<ApplicationSupervisor>().handle();
@@ -383,7 +366,7 @@ impl PublishFlow {
                     .map(|published| (skill_folder(published), !published.written.is_empty()));
                 if let Some(sheet) = this.share_sheet.existing() {
                     sheet.update(cx, |sheet, cx| {
-                        sheet.publish_ended(&row.name, ended, cx);
+                        sheet.publish_ended(request, &row.name, ended, cx);
                     });
                 }
                 match result {
@@ -701,8 +684,12 @@ impl PublishFlow {
                         && let Some(sheet) = this.share_sheet.existing()
                     {
                         sheet.update(cx, |sheet, cx| {
-                            if sheet.begin_publish(cx).is_some() {
+                            let same_skill = sheet
+                                .skill()
+                                .is_some_and(|skill| skill.resource_id == target.resource_id);
+                            if same_skill && let Some((request, _)) = sheet.begin_publish(cx) {
                                 sheet.publish_ended(
+                                    request,
                                     &target.marketplace,
                                     Ok((skill_folder(&published), true)),
                                     cx,

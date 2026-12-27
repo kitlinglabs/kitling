@@ -259,6 +259,8 @@ pub(crate) struct ShareSheet {
     step: ShareStep,
     candidates_request: Option<ShareRequest>,
     preview_request: Option<ShareRequest>,
+    /// The export or publish the sheet waits for. Both can outlive the sheet they began in.
+    write_request: Option<ShareRequest>,
     last_request: u64,
 }
 
@@ -304,6 +306,7 @@ impl ShareSheet {
         self.step = ShareStep::Choose;
         self.candidates_request = None;
         self.preview_request = None;
+        self.write_request = None;
         cx.notify();
     }
 
@@ -321,6 +324,7 @@ impl ShareSheet {
         let request = self.next_request();
         self.candidates_request = Some(request);
         self.preview_request = None;
+        self.write_request = None;
         self.step = ShareStep::Marketplace(MarketplaceStep::default());
         cx.notify();
         request
@@ -454,7 +458,10 @@ impl ShareSheet {
         }
     }
 
-    pub(crate) fn begin_publish(&mut self, cx: &mut Context<Self>) -> Option<MarketplaceRow> {
+    pub(crate) fn begin_publish(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(ShareRequest, MarketplaceRow)> {
         let step = self.marketplace_mut()?;
         if step.busy {
             return None;
@@ -462,16 +469,23 @@ impl ShareSheet {
         let row = step.selected_row()?.clone();
         step.busy = true;
         step.error = None;
+        let request = self.next_request();
+        self.write_request = Some(request);
         cx.notify();
-        Some(row)
+        Some((request, row))
     }
 
     pub(crate) fn publish_ended(
         &mut self,
+        request: ShareRequest,
         name: &str,
         result: Result<(PathBuf, bool), &PublishFailure>,
         cx: &mut Context<Self>,
     ) {
+        if self.write_request != Some(request) {
+            return;
+        }
+        self.write_request = None;
         let Some(step) = self.marketplace_mut() else {
             return;
         };
@@ -492,15 +506,31 @@ impl ShareSheet {
         cx.notify();
     }
 
-    pub(crate) fn exporting(&mut self, cx: &mut Context<Self>) {
+    /// The save panel is asking where the copy goes.
+    pub(crate) const fn begin_export(&mut self) -> ShareRequest {
+        let request = self.next_request();
+        self.write_request = Some(request);
+        request
+    }
+
+    pub(crate) fn exporting(&mut self, request: ShareRequest, cx: &mut Context<Self>) {
+        if self.write_request != Some(request) {
+            return;
+        }
         self.step = ShareStep::Exporting;
         cx.notify();
     }
 
-    pub(crate) fn export_ended(&mut self, result: Result<PathBuf, String>, cx: &mut Context<Self>) {
-        if self.step != ShareStep::Exporting {
+    pub(crate) fn export_ended(
+        &mut self,
+        request: ShareRequest,
+        result: Result<PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.write_request != Some(request) {
             return;
         }
+        self.write_request = None;
         self.step = match result {
             Ok(path) => ShareStep::Exported(path),
             Err(error) => {
@@ -515,6 +545,7 @@ impl ShareSheet {
         self.skill = None;
         self.candidates_request = None;
         self.preview_request = None;
+        self.write_request = None;
         cx.notify();
     }
 }

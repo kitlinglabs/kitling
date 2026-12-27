@@ -20,6 +20,13 @@ fn candidate(name: &str, status: CandidateStatus) -> Candidate {
     }
 }
 
+fn begin_publish(sheet: &mut ShareSheet, cx: &mut Context<ShareSheet>) -> ShareRequest {
+    let (request, _) = sheet
+        .begin_publish(cx)
+        .unwrap_or_else(|| panic!("a marketplace is selected and nothing is published"));
+    request
+}
+
 #[test]
 fn the_sheet_says_what_happens_in_plain_words() {
     assert_eq!(share_title("ui-ux-review"), "Share ui-ux-review");
@@ -175,9 +182,10 @@ fn a_publish_ends_on_done_or_says_why_in_the_sheet(cx: &mut TestAppContext) {
             )]),
             cx,
         );
-        assert!(sheet.begin_publish(cx).is_some());
+        let publish = begin_publish(sheet, cx);
         assert!(sheet.begin_publish(cx).is_none(), "one publish at a time");
         sheet.publish_ended(
+            publish,
             "team-plugins",
             Err(&PublishFailure::Library("disk full".into())),
             cx,
@@ -188,8 +196,9 @@ fn a_publish_ends_on_done_or_says_why_in_the_sheet(cx: &mut TestAppContext) {
             step.error.as_deref(),
             Some("Couldn't add to team-plugins: disk full.")
         );
-        assert!(sheet.begin_publish(cx).is_some());
+        let publish = begin_publish(sheet, cx);
         sheet.publish_ended(
+            publish,
             "team-plugins",
             Err(&PublishFailure::ChangedThere(PathBuf::from("/x"))),
             cx,
@@ -198,9 +207,9 @@ fn a_publish_ends_on_done_or_says_why_in_the_sheet(cx: &mut TestAppContext) {
             sheet.marketplace().and_then(|step| step.error.clone()),
             None
         );
-        assert!(sheet.begin_publish(cx).is_some());
+        let publish = begin_publish(sheet, cx);
         let folder = PathBuf::from("/work/team-plugins/skills/ui-ux-review");
-        sheet.publish_ended("team-plugins", Ok((folder.clone(), true)), cx);
+        sheet.publish_ended(publish, "team-plugins", Ok((folder.clone(), true)), cx);
         assert_eq!(
             sheet.step(),
             &ShareStep::Added {
@@ -209,5 +218,63 @@ fn a_publish_ends_on_done_or_says_why_in_the_sheet(cx: &mut TestAppContext) {
                 wrote_files: true
             }
         );
+    });
+}
+
+/// The Marketplace step of `sheet`, for `skill`, with one marketplace selected.
+fn choose_team_plugins(sheet: &mut ShareSheet, skill: SharedSkill, cx: &mut Context<ShareSheet>) {
+    let request = sheet.open_marketplace(skill, cx);
+    sheet.receive_candidates(
+        request,
+        Ok(vec![candidate(
+            "team-plugins",
+            CandidateStatus::Marketplace,
+        )]),
+        cx,
+    );
+}
+
+fn other_skill() -> SharedSkill {
+    SharedSkill {
+        resource_id: desktop_app::test_id("deploy"),
+        name: "deploy".into(),
+        slug: "deploy".into(),
+    }
+}
+
+#[gpui::test]
+fn a_publish_is_never_reported_on_the_next_skill_shared(cx: &mut TestAppContext) {
+    let sheet = cx.new(|_| ShareSheet::default());
+    sheet.update(cx, |sheet, cx| {
+        choose_team_plugins(sheet, skill(), cx);
+        let publish = begin_publish(sheet, cx);
+        sheet.close(cx);
+        choose_team_plugins(sheet, other_skill(), cx);
+        let shown = sheet.step().clone();
+
+        sheet.publish_ended(
+            publish,
+            "team-plugins",
+            Ok((PathBuf::from("/work/team-plugins"), true)),
+            cx,
+        );
+        assert_eq!(sheet.step(), &shown);
+    });
+}
+
+#[gpui::test]
+fn an_exported_copy_is_never_reported_on_the_next_skill_shared(cx: &mut TestAppContext) {
+    let sheet = cx.new(|_| ShareSheet::default());
+    sheet.update(cx, |sheet, cx| {
+        sheet.open(skill(), cx);
+        let export = sheet.begin_export();
+        sheet.close(cx);
+        sheet.exporting(export, cx);
+        assert_eq!(sheet.step(), &ShareStep::Closed);
+
+        sheet.open(other_skill(), cx);
+        sheet.exporting(export, cx);
+        sheet.export_ended(export, Ok(PathBuf::from("/x/ui-ux-review.zip")), cx);
+        assert_eq!(sheet.step(), &ShareStep::Choose);
     });
 }
