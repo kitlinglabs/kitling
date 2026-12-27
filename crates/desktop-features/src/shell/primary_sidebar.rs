@@ -42,8 +42,9 @@ use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use gpui::{
-    Action, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    Action, AnyElement, App, Context, Easing, Entity, EventEmitter, FocusHandle, Hsla, IntoElement,
+    Render, SharedString, Subscription, Svg, Task, TimedTransformation, Transformation, Window,
+    div, prelude::*, px, svg,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, IconNamed as _, Placement, Sizable as _, h_flex,
@@ -52,6 +53,7 @@ use gpui_component::{
 use gpui_updater::Updater;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PrimarySidebarEvent {
@@ -172,6 +174,8 @@ pub(crate) struct PrimarySidebarView {
     harnesses: SidebarHarnesses,
     setup_stage: Entity<SetupStageModel>,
     eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
+    /// Keeps the time left of a going run current; held only while a run goes.
+    run_time_tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -237,6 +241,7 @@ impl PrimarySidebarView {
                 LibrarySessionEvent::Attached(handle) => this.follow_eval_runs(handle, cx),
                 LibrarySessionEvent::Detached => {
                     this.eval_runs = None;
+                    this.run_time_tick = None;
                     cx.notify();
                 }
                 _ => {}
@@ -263,6 +268,7 @@ impl PrimarySidebarView {
             harnesses,
             setup_stage,
             eval_runs: None,
+            run_time_tick: None,
             _subscriptions: subscriptions,
         };
         this.read_library_facts(library_route.read(cx));
@@ -273,15 +279,47 @@ impl PrimarySidebarView {
     }
 
     fn follow_eval_runs(&mut self, handle: &LibraryRequestHandle, cx: &mut Context<Self>) {
-        let runs = EvalRuns::for_library(handle, cx);
+        self.show_eval_runs(EvalRuns::for_library(handle, cx), cx);
+    }
+
+    pub(crate) fn show_eval_runs(&mut self, runs: Entity<EvalRuns>, cx: &mut Context<Self>) {
         let observed = cx.observe(&runs, |this, _, cx| {
-            // On Route::Evals the run progress shows on the page strip, not the sidebar.
-            if this.shell_state.read(cx).route() != Route::Evals {
-                cx.notify();
-            }
+            this.follow_run_time(cx);
+            this.notify_run_progress(cx);
         });
         self.eval_runs = Some((runs, observed));
+        self.follow_run_time(cx);
         cx.notify();
+    }
+
+    /// On `Route::Evals` the run progress shows on the page strip, not the sidebar.
+    fn notify_run_progress(&self, cx: &mut Context<Self>) {
+        if self.shell_state.read(cx).route() != Route::Evals {
+            cx.notify();
+        }
+    }
+
+    fn follow_run_time(&mut self, cx: &Context<Self>) {
+        let going = self
+            .eval_runs
+            .as_ref()
+            .is_some_and(|(runs, _)| runs.read(cx).current().is_some());
+        if going == self.run_time_tick.is_some() {
+            return;
+        }
+        self.run_time_tick = going.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(RUN_TIME_TICK).await;
+                    if this
+                        .update(cx, |this, cx| this.notify_run_progress(cx))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            })
+        });
     }
 
     fn read_library_facts(&mut self, route: &LibraryRoute) -> bool {
@@ -660,6 +698,23 @@ fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
         .into_any_element()
 }
 
+/// The time left reads in whole minutes, so it is at most this much behind.
+pub(crate) const RUN_TIME_TICK: Duration = Duration::from_secs(10);
+
+/// Turns like the component library's spinner, but in the scene already drawn: a run can go on
+/// for many minutes, and that spinner draws the sidebar and the shell again for every frame.
+fn running_glyph(cx: &App) -> Svg {
+    svg()
+        .path(IconName::Loader.path())
+        .size_3()
+        .flex_shrink_0()
+        .text_color(sidebar_muted_foreground(cx))
+        .with_timed_transformation(
+            TimedTransformation::rotation(Duration::from_millis(800), Transformation::default())
+                .with_easing(Easing::EaseInOut),
+        )
+}
+
 impl PrimarySidebarView {
     fn render_evals_item(
         &self,
@@ -708,9 +763,7 @@ impl PrimarySidebarView {
                         .xsmall()
                         .into_any_element()
                 } else {
-                    gpui_component::spinner::Spinner::new()
-                        .xsmall()
-                        .into_any_element()
+                    running_glyph(cx).into_any_element()
                 })
                 .children(time.clone())
         })

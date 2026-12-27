@@ -62,6 +62,48 @@ fn the_sidebar_says_a_run_is_going_its_time_left_or_why_it_waits(cx: &mut gpui::
     );
 }
 
+#[gpui::test]
+fn a_going_run_turns_in_the_sidebar_without_drawing_it_again(cx: &mut gpui::TestAppContext) {
+    use crate::routes::evals::evals_presenters::tests::{card, summary};
+    use crate::shell::primary_sidebar::RUN_TIME_TICK;
+    let runs = shown(
+        &card(summary(Some(86), None, Vec::new()), false),
+        live_run(false),
+        domain::eval_run::EvalTrigger::Manual,
+        cx,
+    );
+    let (shell, cx) = crate::test_harness::shell_window(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let sidebar = shell.read_with(cx, |shell, _| shell.primary_sidebar.clone());
+    sidebar.update(cx, |sidebar, cx| sidebar.show_eval_runs(runs, cx));
+    crate::test_harness::settle(cx);
+
+    let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _observed = cx.update({
+        let draws = draws.clone();
+        |_, cx| cx.observe(&sidebar, move |_, _| draws.set(draws.get() + 1))
+    });
+    let draws_in = |frames: usize, cx: &mut gpui::VisualTestContext| {
+        draws.set(0);
+        for _ in 0..frames {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+        draws.get()
+    };
+    // The rows' own transitions end first.
+    draws_in(60, cx);
+    assert_eq!(draws_in(60, cx), 0);
+
+    cx.executor().advance_clock(RUN_TIME_TICK);
+    cx.run_until_parked();
+    assert_eq!(draws.get(), 1, "the time left is brought up to date");
+}
+
 fn limit() -> RunPause {
     RunPause::UsageLimit {
         harness: HarnessId::ClaudeCode,

@@ -244,9 +244,8 @@ pub(crate) fn sidebar_toggle(
 }
 
 /// The mutation progress bar above the shell, while a mutation runs or a change to Resources is
-/// being written (its result already shows). The app frame hosts it beside the shell rather
-/// than inside it: GPUI re-renders every ancestor of a notifying view, so the bar's animation
-/// frames would otherwise re-render the whole shell.
+/// being written (its result already shows). The app frame hosts it over the shell's top edge.
+/// Each frame of its animation renders the frame and the shell again, but reuses every pane.
 pub(crate) struct MutationProgressView {
     mutation_state: Entity<MutationState>,
     library_route: Entity<crate::routes::library::library_route::LibraryRoute>,

@@ -207,8 +207,8 @@ impl Render for AppFrame {
                     // them changed. The shell's render only places its panes, which are the
                     // cached views; its root fills the frame.
                     .child(self.content.clone())
-                    // Beside the shell rather than inside it, and drawn over its top edge, so the
-                    // bar's animation frames re-render only the bar.
+                    // Drawn over the shell's top edge. The shell is not cached, so a frame of the
+                    // bar's animation renders the shell again too, but none of its panes.
                     .child(self.mutation_progress.clone()),
             )
             .children(fps_overlay)
