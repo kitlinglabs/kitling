@@ -189,7 +189,17 @@ fn project_mutation_publishes_bounded_catalogue_entry_and_refresh_tracks_availab
         fs::canonicalize(&project_path)?.display().to_string()
     );
     assert_eq!(summary.folder, ProjectFolder::Present);
-    assert_eq!(read_model.projects, vec![*summary]);
+    assert_eq!(
+        summary.changes_to_commit, None,
+        "adding it asks git nothing"
+    );
+    assert_eq!(
+        read_model.projects,
+        vec![engine::read_models::ProjectSummary {
+            changes_to_commit: Some(Vec::new()),
+            ..*summary
+        }]
+    );
 
     let refreshed_folder = || -> Result<ProjectFolder, Box<dyn Error>> {
         let refresh = coordinator.execute(LibraryCommand::Refresh {
