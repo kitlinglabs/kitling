@@ -364,6 +364,26 @@ fn a_check_switched_on_before_setup_waits_for_it(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn an_overview_read_before_a_check_is_saved_never_reverts_it(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+        view.select(resource("alpha"), cx);
+        view.set_check(CheckKind::OnSave, CheckSwitch::On, cx);
+        view.receive(view.generation, 0, Ok(three_skills()), cx);
+        view.set_check(CheckKind::BeforeUpdate, CheckSwitch::On, cx);
+        let checks = view.selected_card().map(|card| &card.checks);
+        assert_eq!(
+            checks.map(|checks| (checks.on_save, checks.before_update)),
+            Some((CheckSwitch::On, CheckSwitch::On))
+        );
+    });
+}
+
+#[gpui::test]
 fn cancelling_add_eval_from_the_library_goes_back(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
     set_up(cx);

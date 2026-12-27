@@ -402,7 +402,9 @@ impl EvalsView {
         result: Result<EvalOverview, SupervisorRequestError>,
         cx: &mut Context<Self>,
     ) {
-        if generation != self.generation {
+        // Read before a check still being saved, it would put the old choice back, and the next
+        // toggle would save it. The last save reads again.
+        if generation != self.generation || self.checks_writing > 0 {
             return;
         }
         match result {
@@ -1249,7 +1251,8 @@ impl EvalsView {
                         },
                         cx,
                     );
-                } else if view.checks_writing == 0 {
+                }
+                if view.checks_writing == 0 {
                     view.refresh(cx);
                 }
             });
