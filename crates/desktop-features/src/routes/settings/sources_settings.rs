@@ -26,8 +26,11 @@ use crate::routes::library::library_projection::kind_index;
 use crate::routes::library::library_route::SourceFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resources::resource_route::ResourceRoute;
+use crate::routes::settings::settings_view::settings_error;
 use desktop_app::github_session::{GitHubSession, GitHubState};
-use desktop_app::preference_writer::{set_update_automatically, update_automatically};
+use desktop_app::preference_writer::{
+    PreferenceError, PreferenceWriter, current_update_automatically, set_update_automatically,
+};
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, quiet_open_button,
 };
@@ -320,6 +323,8 @@ pub(crate) struct SourcesSettingsView {
     github: Entity<GitHubSession>,
     kept_open: Vec<domain::identifiers::UpstreamSourceId>,
     watching: bool,
+    /// Update automatically, and why it isn't stored.
+    automatic: (bool, Option<PreferenceError>),
     subscriptions: Vec<Subscription>,
 }
 
@@ -351,6 +356,13 @@ impl SourcesSettingsView {
             cx.observe(&github, |_, _, cx| cx.notify()),
             // A Delete in flight leaves its members' sources from the click.
             cx.observe(&pending_state, |_, _, cx| cx.notify()),
+            cx.observe_global::<PreferenceWriter>(|this, cx| {
+                let saved = current_update_automatically(cx);
+                if this.automatic != saved {
+                    this.automatic = saved;
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             library,
@@ -361,6 +373,7 @@ impl SourcesSettingsView {
             github,
             kept_open: Vec::new(),
             watching: false,
+            automatic: current_update_automatically(cx),
             subscriptions: observe,
         }
     }
@@ -847,13 +860,16 @@ impl Render for SourcesSettingsView {
             .description(UPDATE_AUTOMATICALLY_DETAIL)
             .field(
                 Switch::new("update-automatically-switch")
-                    .checked(update_automatically(cx))
+                    .checked(self.automatic.0)
                     .accessibility_label(UPDATE_AUTOMATICALLY)
-                    .on_click(cx.listener(|_, enabled: &bool, _, cx| {
-                        set_update_automatically(*enabled, cx);
-                        cx.notify();
-                    })),
+                    .on_click(|enabled: &bool, _, cx| set_update_automatically(*enabled, cx)),
             );
+        let switch_error = self.automatic.1.as_ref().map(|error| {
+            settings_error(
+                "update-automatically-error",
+                crate::presenters::preference_error_message(error).into(),
+            )
+        });
         let rows = self.rows(cx);
         let load = self.sources.read(cx).load();
         let list = match load {
@@ -891,7 +907,11 @@ impl Render for SourcesSettingsView {
             .id("sources-settings")
             .gap_6()
             // The page heading already says "Sources", so this group has no title of its own.
-            .child(settings_group("settings-section-daily-checks").child(switch))
+            .child(
+                settings_group("settings-section-daily-checks")
+                    .child(switch)
+                    .children(switch_error),
+            )
             .when_some(github, |this, github| {
                 this.child(settings_group("settings-section-github").child(github))
             })
@@ -1082,6 +1102,23 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(repeated.is_empty(), "repeats the page title: {repeated:?}");
         });
+    }
+
+    #[gpui::test]
+    fn an_unsaved_update_automatically_says_why(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use desktop_app::preference_writer::set_update_automatically_with;
+        cx.update(gpui_component::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let library = LibrarySessionController::unattached(window, cx);
+            SourcesSettingsView::new(library, WeakEntity::new_invalid(), cx)
+        });
+        let error = "update-automatically-error-notice";
+        for (stored, shown) in [(Err("The disk is full.".to_owned()), true), (Ok(()), false)] {
+            cx.update(|_, cx| set_update_automatically_with(false, cx, move |_| stored));
+            cx.run_until_parked();
+            assert_eq!(crate::test_harness::drawn(error, cx), shown);
+        }
     }
 
     #[gpui::test]

@@ -424,19 +424,31 @@ pub fn theme(cx: &App) -> Option<(ThemePreference, Option<PreferenceError>)> {
 /// This is the desired value. Off, sources are still checked and an update waits for Update on
 /// the skill's source line.
 pub fn update_automatically(cx: &App) -> bool {
+    current_update_automatically(cx).0
+}
+
+pub fn current_update_automatically(cx: &App) -> (bool, Option<PreferenceError>) {
     cx.try_global::<PreferenceWriter>().map_or_else(
-        || StoredPreferences::unset().daily_update_checks,
-        |writer| writer.daily_update_checks.current().0,
+        || (StoredPreferences::unset().daily_update_checks, None),
+        |writer| writer.daily_update_checks.current(),
     )
 }
 
 pub fn set_update_automatically(enabled: bool, cx: &mut App) {
     let store = Host::get(cx).preferences;
+    set_update_automatically_with(enabled, cx, move |enabled| {
+        store.save_daily_update_checks(enabled)
+    });
+}
+
+pub fn set_update_automatically_with(
+    enabled: bool,
+    cx: &mut App,
+    persist: impl FnOnce(bool) -> Result<(), String> + Send + 'static,
+) {
     drop(
         save(cx, PreferenceKind::DailyUpdateChecks(enabled), move || {
-            store
-                .save_daily_update_checks(enabled)
-                .map_err(PreferenceError::Save)
+            persist(enabled).map_err(PreferenceError::Save)
         })
         .1,
     );

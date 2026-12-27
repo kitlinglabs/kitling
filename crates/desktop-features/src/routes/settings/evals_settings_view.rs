@@ -30,8 +30,10 @@ use super::evals_settings::{
 };
 use crate::features::menu::checked_items;
 use crate::features::settings_layout::{settings_panel, settings_row};
+use crate::presenters::eval_setup_error;
 use crate::routes::evals::eval_setup::SetupMode;
 use crate::routes::evals::eval_setup_view::{EvalSetupEvent, EvalSetupView};
+use crate::routes::settings::settings_view::settings_error;
 
 pub(crate) struct EvalsSettingsView {
     setup: Entity<EvalSetupView>,
@@ -39,7 +41,9 @@ pub(crate) struct EvalsSettingsView {
     budget: Option<NonZeroU64>,
     budget_field: Option<(Entity<InputState>, Subscription)>,
     budget_problem: Option<(&'static str, String)>,
+    error: Option<SharedString>,
     _setup_changed: Subscription,
+    _setup_saved: Subscription,
 }
 
 impl EvalsSettingsView {
@@ -52,13 +56,22 @@ impl EvalsSettingsView {
             EvalSetupEvent::Changed => view.save(cx),
             EvalSetupEvent::Saved => {}
         });
+        let saved = cx.observe_global::<preference_writer::PreferenceWriter>(|view, cx| {
+            let error = eval_setup_error(cx);
+            if view.error != error {
+                view.error = error;
+                cx.notify();
+            }
+        });
         let mut view = Self {
             setup,
             trials_at_once: TrialsAtOnce::ONE,
             budget: None,
             budget_field: None,
             budget_problem: None,
+            error: eval_setup_error(cx),
             _setup_changed: changed,
+            _setup_saved: saved,
         };
         view.read_saved(cx);
         view
@@ -242,12 +255,20 @@ impl EvalsSettingsView {
 impl Render for EvalsSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.budget_field(window, cx);
-        v_flex().gap_6().child(self.setup.clone()).child(
-            settings_panel(copy::RUNS)
-                .child(self.render_trials(cx))
-                .child(Separator::horizontal())
-                .child(self.render_budget(cx)),
-        )
+        v_flex()
+            .gap_6()
+            .child(self.setup.clone())
+            .child(
+                settings_panel(copy::RUNS)
+                    .child(self.render_trials(cx))
+                    .child(Separator::horizontal())
+                    .child(self.render_budget(cx)),
+            )
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| settings_error("settings-evals-error", error)),
+            )
     }
 }
 

@@ -223,3 +223,19 @@ fn a_page_shown_again_starts_from_the_saved_setup(cx: &mut gpui::TestAppContext)
         "the unsaved Codex tick is gone"
     );
 }
+
+#[gpui::test]
+fn a_setup_that_could_not_be_stored_says_why_until_one_is(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = open(cx);
+    for (stored, shown) in [(Err("The disk is full.".to_owned()), true), (Ok(()), false)] {
+        cx.update(|_, cx| {
+            let setup = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
+            preference_writer::set_eval_setup_with(setup, cx, move |_| stored).detach();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            crate::test_harness::drawn("settings-evals-error-notice", cx),
+            shown
+        );
+    }
+}

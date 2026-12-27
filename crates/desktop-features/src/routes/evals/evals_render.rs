@@ -16,6 +16,7 @@ use crate::actions::{
 use crate::features::collection_route::search_field;
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::paged_query_collection::REFRESH_FAILED;
+use crate::routes::settings::settings_view::settings_error;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, icon_button, toolbar_button,
@@ -316,22 +317,31 @@ impl EvalsView {
             )
     }
 
-    fn render_refresh_banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.read_failed || self.page.is_none() {
-            return None;
-        }
-        Some(
-            div()
-                .px(px(tokens::PAGE_GUTTER))
-                .py_2()
-                .child(refresh_failed(
-                    "evals-refresh-failed",
-                    REFRESH_FAILED,
-                    "evals-refresh-retry",
-                    cx.listener(|this, _, _, cx| this.refresh(cx)),
-                ))
-                .into_any_element(),
-        )
+    fn render_banners(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let refresh = (self.read_failed && self.page.is_some()).then(|| {
+            refresh_failed(
+                "evals-refresh-failed",
+                REFRESH_FAILED,
+                "evals-refresh-retry",
+                cx.listener(|this, _, _, cx| this.refresh(cx)),
+            )
+            .into_any_element()
+        });
+        let setup = self
+            .setup_error
+            .clone()
+            .map(|error| settings_error("evals-setup-error", error).into_any_element());
+        [refresh, setup]
+            .into_iter()
+            .flatten()
+            .map(|banner| {
+                div()
+                    .px(px(tokens::PAGE_GUTTER))
+                    .py_2()
+                    .child(banner)
+                    .into_any_element()
+            })
+            .collect()
     }
 
     fn with_title_toolbar(&self, body: AnyElement, cx: &Context<Self>) -> AnyElement {
@@ -339,7 +349,7 @@ impl EvalsView {
             .size_full()
             .min_h_0()
             .child(self.render_title_toolbar(cx))
-            .children(self.render_refresh_banner(cx))
+            .children(self.render_banners(cx))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
@@ -437,7 +447,7 @@ impl EvalsView {
             .size_full()
             .min_h_0()
             .child(self.render_overview_toolbar(page, cx))
-            .children(self.render_refresh_banner(cx))
+            .children(self.render_banners(cx))
             .child(
                 div()
                     .id("evals-overview-body")
@@ -2675,7 +2685,7 @@ impl EvalsView {
             .h_full()
             .when(!covered, |this| {
                 this.child(self.render_toolbar(inspector, compact, cx))
-                    .children(self.render_refresh_banner(cx))
+                    .children(self.render_banners(cx))
             })
             .when(!covered, |this| {
                 let content = if two_column_detail && !side.is_empty() {
@@ -2874,7 +2884,7 @@ impl EvalsView {
                 .size_full()
                 .min_h_0()
                 .child(self.render_title_toolbar(cx))
-                .children(self.render_refresh_banner(cx))
+                .children(self.render_banners(cx))
                 .child(crate::features::harness_page_empty::harness_page_empty(
                     "evals-empty-state",
                     empty,

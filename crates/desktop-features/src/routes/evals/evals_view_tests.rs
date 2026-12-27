@@ -1305,3 +1305,24 @@ fn another_skill_starts_on_its_own_cases_tab(cx: &mut gpui::TestAppContext) {
         assert_eq!(view.open.tests, None);
     });
 }
+
+#[gpui::test]
+fn a_setup_that_could_not_be_stored_says_so_on_the_page(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    let view = show_evals(&shell, cx);
+    set_up(cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    settle(cx);
+    assert!(!drawn("evals-setup-error-notice", cx));
+    cx.update(|_, cx| {
+        let setup = preference_writer::current_eval_setup(cx)
+            .0
+            .unwrap_or_else(|| panic!("evals are set up"));
+        preference_writer::set_eval_setup_with(setup, cx, |_| Err("The disk is full.".to_owned()))
+            .detach();
+    });
+    settle(cx);
+    assert!(drawn("evals-setup-error-notice", cx));
+}

@@ -207,6 +207,12 @@ pub(crate) fn still_gets_skills_line(
     })
 }
 
+/// Why the eval setup shown isn't stored, until a later save is.
+pub(crate) fn eval_setup_error(cx: &gpui::App) -> Option<gpui::SharedString> {
+    let (_, error) = desktop_app::preference_writer::current_eval_setup(cx);
+    error.map(|error| preference_error_message(&error).into())
+}
+
 pub(crate) fn preference_error_message(error: &PreferenceError) -> String {
     match error {
         PreferenceError::Load(detail) | PreferenceError::Save(detail) => detail.clone(),

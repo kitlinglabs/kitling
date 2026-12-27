@@ -125,6 +125,7 @@ pub(crate) struct EvalsView {
     busy: BusyRetry,
     checks_writing: usize,
     selected: Option<ResourceId>,
+    pub(super) setup_error: Option<SharedString>,
     pub(super) notice: Option<RunNotice>,
     pub(super) focus: FocusHandle,
     pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
@@ -226,6 +227,7 @@ impl EvalsView {
             busy: BusyRetry::default(),
             checks_writing: 0,
             selected: None,
+            setup_error: crate::presenters::eval_setup_error(cx),
             notice: None,
             focus: cx.focus_handle(),
             window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
@@ -260,6 +262,7 @@ impl EvalsView {
             ask_focus: cx.focus_handle(),
             refused: None,
             _subscriptions: vec![
+                cx.observe_global::<preference_writer::PreferenceWriter>(Self::setup_stored),
                 session,
                 cx.observe(&attempts, |_, _, cx| cx.notify()),
                 stage_changed,
@@ -882,6 +885,15 @@ impl EvalsView {
             EvalSetupEvent::Changed => {}
         });
         self.setup = Some((setup, saved));
+    }
+
+    /// The setup's write ended after the page took it in.
+    fn setup_stored(&mut self, cx: &mut Context<Self>) {
+        let error = crate::presenters::eval_setup_error(cx);
+        if self.setup_error != error {
+            self.setup_error = error;
+            cx.notify();
+        }
     }
 
     fn setup_saved(&mut self, cx: &mut Context<Self>) {
