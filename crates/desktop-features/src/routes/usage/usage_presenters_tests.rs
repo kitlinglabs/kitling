@@ -52,7 +52,7 @@ pub(crate) fn row(name: &str, kind: ResourceKind, idle: u64, per_use: Option<u64
     }
 }
 
-const fn reported(harness: HarnessId, loads: u64, sessions: u64) -> HarnessUsageReport {
+pub(crate) const fn reported(harness: HarnessId, loads: u64, sessions: u64) -> HarnessUsageReport {
     HarnessUsageReport {
         harness,
         report: HarnessReport::Reported {

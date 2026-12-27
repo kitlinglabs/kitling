@@ -485,6 +485,56 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_row_that_leaves_the_list_leaves_the_selection(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    show_usage(&shell, cx);
+    let view = usage_view(&shell, cx);
+    let selected = |cx: &mut VisualTestContext| {
+        settle(cx);
+        view.read_with(cx, |view, _| {
+            view.selected.iter().cloned().collect::<Vec<_>>()
+        })
+    };
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(overview_with_candidates(), 0, cx);
+    });
+    settle(cx);
+    review(&view, Review::Unused, cx);
+    let ids = candidate_ids(&view, cx);
+    view.update(cx, |view, cx| view.select_rows(ids[..2].to_vec(), true, cx));
+    // Too few sessions to judge the first: still not used, but left out of the review.
+    let mut unsure = overview_with_candidates();
+    unsure.candidates[0].evidence.harnesses =
+        vec![crate::routes::usage::usage_presenters::tests::reported(
+            HarnessId::ClaudeCode,
+            0,
+            1,
+        )];
+    view.update(cx, |view, cx| view.show_overview_for_test(unsure, 0, cx));
+    assert_eq!(selected(cx), ids[1..2]);
+
+    // While history is read the lists have checkboxes; the summary that follows has none.
+    view.update(cx, |view, cx| {
+        view.open_review(None, cx);
+        view.library
+            .update(cx, |library, cx| library.set_usage_history_read(false, cx));
+    });
+    settle(cx);
+    let used = view.read_with(cx, |view, _| {
+        view.read_state()
+            .shown()
+            .map_or_default(|(overview, _)| vec![overview.listed[0].resource_id.clone()])
+    });
+    view.update(cx, |view, cx| view.select_rows(used.clone(), true, cx));
+    assert_eq!(selected(cx), used);
+    view.update(cx, |view, cx| {
+        view.library
+            .update(cx, |library, cx| library.set_usage_history_read(true, cx));
+    });
+    assert_eq!(selected(cx), [""; 0]);
+}
+
+#[gpui::test]
 fn an_unused_rows_menu_offers_its_other_answers(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
     show_usage(&shell, cx);

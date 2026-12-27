@@ -437,16 +437,6 @@ impl UsageView {
             }
             ReadOutcome::Applied => {
                 self.page = None;
-                // A row no longer listed (deleted, or no longer loading) leaves the selection.
-                if let Some((overview, _)) = self.read.shown() {
-                    let shown = overview
-                        .candidates
-                        .iter()
-                        .chain(&overview.listed)
-                        .map(|row| &row.resource_id)
-                        .collect::<BTreeSet<_>>();
-                    self.selected.retain(|id| shown.contains(id));
-                }
                 cx.notify();
             }
         }
@@ -482,7 +472,28 @@ impl UsageView {
         let overview = project_usage(overview, self.read.shown_at, &pending);
         let page = Rc::new(usage_page(&overview, &history, now_ms));
         self.page = Some((history, pending, Rc::clone(&page)));
+        self.deselect_unlisted(&page);
         Some(page)
+    }
+
+    /// A row the new page doesn't list with a checkbox leaves the selection, so the selection's
+    /// actions never reach a row out of sight.
+    fn deselect_unlisted(&mut self, page: &UsagePage) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let groups = match (&page.summary, self.review) {
+            (Some(summary), Some(review)) => summary.group(review).map(std::slice::from_ref),
+            (Some(_), None) => None,
+            (None, _) => page.loads.as_ref().map(|loads| loads.groups.as_slice()),
+        };
+        let listed = groups
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|group| &group.rows)
+            .map(|row| &row.resource_id)
+            .collect::<BTreeSet<_>>();
+        self.selected.retain(|id| listed.contains(id));
     }
 
     /// The shown overview's rows among `ids`; a Resource it lists twice comes twice.
