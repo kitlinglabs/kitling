@@ -10,7 +10,7 @@ use domain::upstream::{
     DEFINITION_FIELDS, GitReference, MAX_DEFINITION_BYTES, PluginDefinition, ProposedSource,
     UpstreamName, UpstreamPath, github_url,
 };
-use engine::marketplace::{CatalogPlugin, MarketplaceCatalog, PluginSource, catalog_flags};
+use engine::marketplace::{CatalogPlugin, MarketplaceCatalog, PluginSource, catalog_flags, join};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -221,19 +221,6 @@ fn definition(entry: &Value) -> Option<String> {
         fields.insert(field.to_owned(), kept);
     }
     (!fields.is_empty()).then(|| Value::Object(fields).to_string())
-}
-
-fn join(
-    root: Option<&UpstreamPath>,
-    path: Option<UpstreamPath>,
-) -> Result<Option<UpstreamPath>, String> {
-    match (root, path) {
-        (None, path) => Ok(path),
-        (Some(root), None) => Ok(Some(root.clone())),
-        (Some(root), Some(path)) => UpstreamPath::parse(&format!("{root}/{path}"))
-            .map(Some)
-            .map_err(|error| remote_text(&error.message)),
-    }
 }
 
 fn local_source(

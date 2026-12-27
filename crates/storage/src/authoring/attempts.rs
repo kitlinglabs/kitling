@@ -15,7 +15,6 @@ use domain::{
     resource::Resource,
     revision::{ResourceRevision, RevisionOrigin},
 };
-use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
 use std::path::Path;
 
 struct At(String);
@@ -67,7 +66,7 @@ where
         refuse_eval_changes(&before, &plan.bundle)?;
         let created_at_ms = timestamp_ms(&plan.resource.updated_at, "attempt updatedAt")?;
         let agent = actor.strip_prefix("agent:").unwrap_or(actor).to_owned();
-        let bundle = canonical(plan.bundle)?;
+        let bundle = super::saved_copies::canonical(plan.bundle, "attempt bundle")?;
         Ok(session.store()?.commit_unpublished_revision(
             &snapshot.projects,
             &plan.resource,
@@ -184,19 +183,4 @@ fn refuse_eval_changes(
         .into());
     }
     Ok(())
-}
-
-fn canonical(bundle: Vec<BundleContent>) -> Result<CanonicalBundle, AuthoringError> {
-    CanonicalBundle::from_verified_files(
-        bundle
-            .into_iter()
-            .map(|file| CanonicalBundleFile {
-                relative_path: file.relative_path,
-                content: file.content,
-                executable: file.executable,
-                media_type: file.media_type,
-            })
-            .collect(),
-    )
-    .map_err(|error| AuthoringError::RecoveryRequired(format!("attempt bundle: {error}")))
 }

@@ -89,7 +89,7 @@ where
             updated_at,
         )?;
         let (copy_resource, _) = transition.into_parts();
-        let canonical = canonical(bundle)?;
+        let canonical = canonical(bundle, "saved copy bundle")?;
         let revision = session.store()?.commit_saved_copy_revision(
             &snapshot.projects,
             &copy_resource,
@@ -102,7 +102,11 @@ where
     }
 }
 
-fn canonical(bundle: Vec<BundleContent>) -> Result<CanonicalBundle, AuthoringError> {
+/// The stored files of `bundle`; `what` names it in the error.
+pub(super) fn canonical(
+    bundle: Vec<BundleContent>,
+    what: &str,
+) -> Result<CanonicalBundle, AuthoringError> {
     CanonicalBundle::from_verified_files(
         bundle
             .into_iter()
@@ -114,5 +118,5 @@ fn canonical(bundle: Vec<BundleContent>) -> Result<CanonicalBundle, AuthoringErr
             })
             .collect(),
     )
-    .map_err(|error| AuthoringError::RecoveryRequired(format!("saved copy bundle: {error}")))
+    .map_err(|error| AuthoringError::RecoveryRequired(format!("{what}: {error}")))
 }

@@ -76,7 +76,7 @@ pub(super) struct ExcludedTarget {
 }
 
 /// The Resource's facts, then the lines for its exceptions.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub(super) struct FactsStrip {
     /// The Resource's kind (`Skill`, `Agent`, `Command`, `Instruction`).
     pub(super) kind: ResourceKind,

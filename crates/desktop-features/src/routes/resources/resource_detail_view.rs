@@ -668,12 +668,10 @@ impl ResourceDetailView {
         // A kind's own page names the kind; only a mixed list (a Project's All tab) needs Type.
         let show_type = self.library_route.read(cx).model().kind_filter
             == crate::routes::library::library_projection::KindFilter::All;
-        let summary = DetailSummary {
+        let facts = facts::FactsStrip {
             kind: resource.kind,
             show_type,
             harnesses: derived.harnesses,
-            follow_banner,
-            check_banner,
             run_with: derived.run_with,
             versions: route.versions_fact(),
             version_picker: route.version_picker_fact(),
@@ -682,11 +680,6 @@ impl ResourceDetailView {
             publications: self.publication_rows(&resource.id, cx),
             facts: derived.facts,
             source_line,
-            request_banner: crate::routes::library::request_presenters::request_banner(
-                self.requests.read(cx),
-                &resource.id,
-                &resource.name,
-            ),
             permissions: crate::routes::resources::resource_presenters::permissions_fact(&detail),
             permissions_unreadable: detail.permissions_unreadable,
             off_line: off_fact(&detail).map(|reason| facts::OffLine {
@@ -708,6 +701,17 @@ impl ResourceDetailView {
                     .is_some_and(|supervisor| {
                         supervisor.harness_availability().read(cx).none_active()
                     }),
+            inspector: self.inspector.clone(),
+        };
+        let summary = DetailSummary {
+            request_banner: crate::routes::library::request_presenters::request_banner(
+                self.requests.read(cx),
+                &resource.id,
+                &resource.name,
+            ),
+            follow_banner,
+            check_banner,
+            facts,
             description: ResourceDescriptionSnapshot::capture(
                 &self.inspector,
                 resource.kind,

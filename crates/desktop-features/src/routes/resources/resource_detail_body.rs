@@ -6,20 +6,17 @@ use super::description::{ResourceDescriptionSnapshot, render_resource_descriptio
 use super::facts::{
     FactsStrip, render_follow_banner, render_request_banner, render_update_check_banner,
 };
-use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
+use super::{ResourceDetailEvent, emit_on_click};
 use crate::routes::resources::resource_inspector::{ResourceContentKind, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
-    DeliveryException, FollowBanner, InstallationFact, PermissionsFact,
-    RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
+    FollowBanner, RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
     RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown, resource_text_style,
 };
-use crate::routes::resources::version_picker::VersionPickerFact;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
-use domain::{harness::HarnessId, identifiers::ResourceId, resource::ResourceKind};
+use domain::identifiers::ResourceId;
 use gpui::{
-    AnyElement, App, Div, Entity, ListState, Role, SharedString, WeakEntity, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, Div, Entity, ListState, Role, SharedString, Window, div, prelude::*, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -29,13 +26,9 @@ use gpui_component::{
     text::{TextViewState, TextViewStyle},
     v_flex,
 };
-use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct DetailSummary {
-    pub(super) kind: ResourceKind,
-    pub(super) show_type: bool,
-    pub(super) harnesses: Arc<[HarnessId]>,
     /// What waits for the user's yes on this Resource. Shown before, and instead of, the
     /// follow banner: one banner at a time.
     pub(super) request_banner: Option<crate::routes::library::request_presenters::RequestBanner>,
@@ -43,68 +36,22 @@ pub(super) struct DetailSummary {
     /// The skill's update waits on its eval check: what the check does or found, shown instead
     /// of the follow banner.
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
-    pub(super) run_with: Option<std::sync::Arc<crate::routes::resources::run_with::RunWith>>,
-    pub(super) versions: Option<String>,
-    /// With two or more versions, the Versions fact is a picker instead.
-    pub(super) version_picker: Option<VersionPickerFact>,
-    pub(super) tags: Arc<[String]>,
-    pub(super) tag_picker: super::facts::DetailTagPicker,
-    pub(super) publications: Vec<super::facts::PublicationRow>,
-    pub(super) facts: Arc<[InstallationFact]>,
-    pub(super) source_line: Option<crate::routes::discover::sources::source_presenters::SourceLine>,
-    pub(super) permissions: Option<PermissionsFact>,
-    /// Unapproved permissions cannot be read or left out, so nothing is sent until approved.
-    pub(super) permissions_unreadable: bool,
-    pub(super) off_line: Option<super::facts::OffLine>,
-    pub(super) excluded_targets: Arc<[super::facts::ExcludedTarget]>,
-    pub(super) plugin_lines: Vec<crate::routes::resources::resource_presenters::PluginLine>,
-    pub(super) taken_files: Arc<[SharedString]>,
-    pub(super) taken_copies: super::facts::TakenCopies,
-    pub(super) delivery_notes: Arc<[SharedString]>,
-    pub(super) exception: Option<DeliveryException>,
-    pub(super) view: WeakEntity<ResourceDetailView>,
-    pub(super) library_says_no_harness: bool,
+    pub(super) facts: FactsStrip,
     pub(super) description: ResourceDescriptionSnapshot,
 }
 
 impl DetailSummary {
-    fn render(self, inspector: Entity<ResourceInspectorView>, cx: &App) -> Vec<AnyElement> {
+    fn render(self, cx: &App) -> Vec<AnyElement> {
+        let view = &self.facts.view;
         let banner = match (self.request_banner, self.check_banner, self.follow_banner) {
-            (Some(request), _, _) => Some(render_request_banner(request, &self.view, cx)),
-            (None, Some(check), _) => Some(render_update_check_banner(check, &self.view)),
-            (None, None, follow) => {
-                follow.map(|banner| render_follow_banner(banner, &self.view, cx))
-            }
+            (Some(request), _, _) => Some(render_request_banner(request, view, cx)),
+            (None, Some(check), _) => Some(render_update_check_banner(check, view)),
+            (None, None, follow) => follow.map(|banner| render_follow_banner(banner, view, cx)),
         };
         banner
             .into_iter()
             .chain([
-                FactsStrip {
-                    kind: self.kind,
-                    show_type: self.show_type,
-                    harnesses: self.harnesses,
-                    run_with: self.run_with,
-                    versions: self.versions,
-                    version_picker: self.version_picker,
-                    tags: self.tags,
-                    tag_picker: self.tag_picker,
-                    publications: self.publications,
-                    facts: self.facts,
-                    source_line: self.source_line,
-                    permissions: self.permissions,
-                    permissions_unreadable: self.permissions_unreadable,
-                    off_line: self.off_line,
-                    excluded_targets: self.excluded_targets,
-                    plugin_lines: self.plugin_lines,
-                    taken_files: self.taken_files,
-                    taken_copies: self.taken_copies,
-                    delivery_notes: self.delivery_notes,
-                    exception: self.exception,
-                    view: self.view,
-                    library_says_no_harness: self.library_says_no_harness,
-                    inspector,
-                }
-                .into_any_element(),
+                self.facts.into_any_element(),
                 // The band's inner hairline: the facts above, when agents use it below.
                 div()
                     .h(px(1.))
@@ -196,7 +143,7 @@ impl RenderOnce for SourceBody {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .children(self.summary.render(self.inspector.clone(), cx)),
+                        .children(self.summary.render(cx)),
                 ),
             )
             .child(Overview {
@@ -300,7 +247,6 @@ impl RenderOnce for PreviewBody {
             summary: self.summary,
             compact: self.compact,
             duplicate_title: self.duplicate_title,
-            inspector: self.inspector,
             content_text,
             text_style: resource_text_style(cx),
         }
@@ -338,7 +284,6 @@ struct PreviewItems {
     summary: DetailSummary,
     compact: bool,
     duplicate_title: bool,
-    inspector: Entity<ResourceInspectorView>,
     content_text: Entity<TextViewState>,
     text_style: TextViewStyle,
 }
@@ -358,7 +303,7 @@ impl PreviewItems {
         let summary = v_flex()
             .w_full()
             .gap_3()
-            .children(self.summary.clone().render(self.inspector.clone(), cx));
+            .children(self.summary.clone().render(cx));
         frontmatter_band(&self.resource_name, cx)
             .child(reader_column(self.compact).child(summary))
             .into_any_element()
@@ -381,7 +326,7 @@ impl PreviewItems {
                         .label("Remove one")
                         .xsmall()
                         .on_click(emit_on_click(
-                            self.summary.view.clone(),
+                            self.summary.facts.view.clone(),
                             ResourceDetailEvent::RemoveDuplicateTitle,
                         )),
                 )

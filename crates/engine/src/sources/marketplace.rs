@@ -170,7 +170,8 @@ pub fn plugin_location(
     }
 }
 
-fn join(
+/// `path` under `root`, both relative to a repository's root (`None`).
+pub fn join(
     root: Option<&UpstreamPath>,
     path: Option<UpstreamPath>,
 ) -> Result<Option<UpstreamPath>, String> {
