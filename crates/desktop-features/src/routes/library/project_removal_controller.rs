@@ -2,7 +2,6 @@
 
 use super::LibrarySessionController;
 use crate::routes::library::library_route::LibraryRoute;
-use desktop_app::workspace_selection::WorkspaceSelection;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
@@ -78,7 +77,8 @@ impl LibrarySessionController {
                         ..
                     }) => {
                         LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.set_workspace_selection(WorkspaceSelection::GlobalVault);
+                            // Another Project can be shown by now; only the removed one is left.
+                            route.accept_project_catalog(&read_model.projects);
                             route.accept_status(read_model);
                         });
                     }
@@ -95,5 +95,71 @@ impl LibrarySessionController {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    use desktop_app::workspace_selection::WorkspaceSelection;
+
+    #[gpui::test]
+    fn removing_a_project_leaves_the_one_opened_meanwhile(cx: &mut gpui::TestAppContext) {
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        library
+            .create_skill("Review", "# Review")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        for name in ["first-app", "second-app"] {
+            let folder = root.path().join(name);
+            std::fs::create_dir(&folder).unwrap_or_else(|error| panic!("{error}"));
+            view.update_in(cx, |view, window, cx| {
+                view.library.update(cx, |library, cx| {
+                    library.add_project_from_path(&folder, window, cx);
+                });
+            });
+            settle_library(cx);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(5));
+            settle_library(cx);
+        }
+        let id_of = |name: &str, cx: &gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let projects = &view.library_route.read(cx).model().projects;
+                projects
+                    .iter()
+                    .find(|project| project.name == name)
+                    .map_or_else(
+                        || panic!("{name} was not added: {projects:?}"),
+                        |project| project.id.clone(),
+                    )
+            })
+        };
+        let (removed, opened) = (id_of("first-app", cx), id_of("second-app", cx));
+        let selected = |cx: &gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let route = view.library_route.read(cx);
+                route.model().workspace_selection.clone()
+            })
+        };
+        let remove = |id: &str, then: Option<&str>, cx: &mut gpui::VisualTestContext| {
+            view.update_in(cx, |view, window, cx| {
+                view.show_project(id.to_owned(), window, cx);
+                view.library.update(cx, |library, cx| {
+                    library.remove_project(id.to_owned(), window, cx);
+                });
+                if let Some(then) = then {
+                    view.show_project(then.to_owned(), window, cx);
+                }
+            });
+            settle_library(cx);
+        };
+
+        remove(&removed, Some(&opened), cx);
+        assert_eq!(selected(cx), WorkspaceSelection::Project(opened.clone()));
+
+        remove(&opened, None, cx);
+        assert_eq!(selected(cx), WorkspaceSelection::GlobalVault);
     }
 }
