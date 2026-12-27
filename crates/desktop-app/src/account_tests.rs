@@ -146,7 +146,7 @@ fn failed_sign_out_preserves_identity_and_can_be_retried() {
     let request = session
         .begin_sign_out()
         .unwrap_or_else(|| panic!("signed-in account can sign out"));
-    let error = SignOutError::new(CredentialStoreError::Locked, None, None);
+    let error = SignOutError::new(CredentialStoreError::Locked, None);
 
     assert!(session.finish_sign_out(request, Err(error.clone())));
     assert_eq!(

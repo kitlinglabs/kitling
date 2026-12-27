@@ -427,7 +427,7 @@ impl AccountRuntime {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(clear_error = %error.clear_error(), credential_load_error = ?error.credential_load_error(), hosted_error = ?error.remote_error(), "local account sign-out did not commit");
+                    tracing::warn!(clear_error = %error.clear_error(), credential_load_error = ?error.credential_load_error(), "local account sign-out did not commit");
                 }
             }
             let _ = runtime.update(cx, |runtime, cx| {

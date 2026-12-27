@@ -43,7 +43,6 @@ impl SignOutReport {
 pub struct SignOutError {
     clear: CredentialStoreError,
     credential_load: Option<CredentialStoreError>,
-    remote: Option<AccountClientError>,
 }
 
 impl SignOutError {
@@ -51,12 +50,10 @@ impl SignOutError {
     pub const fn new(
         clear_error: CredentialStoreError,
         credential_load_error: Option<CredentialStoreError>,
-        remote_error: Option<AccountClientError>,
     ) -> Self {
         Self {
             clear: clear_error,
             credential_load: credential_load_error,
-            remote: remote_error,
         }
     }
 
@@ -68,11 +65,6 @@ impl SignOutError {
     #[must_use]
     pub const fn credential_load_error(&self) -> Option<&CredentialStoreError> {
         self.credential_load.as_ref()
-    }
-
-    #[must_use]
-    pub const fn remote_error(&self) -> Option<&AccountClientError> {
-        self.remote.as_ref()
     }
 }
 
@@ -242,33 +234,28 @@ where
     }
 }
 
-/// Revocation is best effort; local deletion is the commit point, so a hosted failure is returned
-/// in the successful report and must not put the session back into a signed-in state.
+/// Deletes the local credential, the commit point, before asking the service to revoke it.
+///
+/// Quitting while the service is slow to answer then never leaves the person signed in.
+/// Revocation is best effort, so its failure is returned in the successful report and must not
+/// put the session back into a signed-in state.
 pub fn sign_out<C, S>(client: &C, credential_store: &S) -> Result<SignOutReport, SignOutError>
 where
     C: AccountClient + ?Sized,
     S: CredentialStore + ?Sized,
 {
-    let _rotation = CREDENTIAL_ROTATION
+    let rotation = CREDENTIAL_ROTATION
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let (credential, credential_load_error) = match load_credential(credential_store) {
         Ok(credential) => (credential, None),
         Err(error) => (None, Some(error)),
     };
-    let remote_error = credential
-        .as_ref()
-        .and_then(|credential| revoke_remotely(client, credential).err());
-    let clear_error = credential_store.clear().err();
-
-    if let Some(clear_error) = clear_error {
-        return Err(SignOutError::new(
-            clear_error,
-            credential_load_error,
-            remote_error,
-        ));
+    if let Err(clear_error) = credential_store.clear() {
+        return Err(SignOutError::new(clear_error, credential_load_error));
     }
-
+    drop(rotation);
+    let remote_error = credential.and_then(|credential| revoke_remotely(client, &credential).err());
     Ok(SignOutReport {
         credential_load_error,
         remote_error,
@@ -505,6 +492,18 @@ mod tests {
         inner: FakeClient,
         store: Arc<FakeCredentials>,
         stored_at_userinfo: std::sync::Mutex<Vec<Option<Credential>>>,
+        stored_at_revoke: std::sync::Mutex<Vec<Option<Credential>>>,
+    }
+
+    impl StoreWatchingClient {
+        fn new(inner: FakeClient, store: &Arc<FakeCredentials>) -> Self {
+            Self {
+                inner,
+                store: Arc::clone(store),
+                stored_at_userinfo: std::sync::Mutex::default(),
+                stored_at_revoke: std::sync::Mutex::default(),
+            }
+        }
     }
 
     impl AccountClient for StoreWatchingClient {
@@ -532,6 +531,10 @@ mod tests {
             token: &SecretString,
             kind: OAuthTokenKind,
         ) -> Result<(), AccountClientError> {
+            self.stored_at_revoke
+                .lock()
+                .expect("stored lock")
+                .push(self.store.credential());
             self.inner.revoke(token, kind)
         }
     }
@@ -544,14 +547,13 @@ mod tests {
             "refresh-1",
             unix_now() + 10,
         ))));
-        let client = StoreWatchingClient {
-            inner: FakeClient {
+        let client = StoreWatchingClient::new(
+            FakeClient {
                 refresh: Ok(rotated.clone()),
                 ..FakeClient::default()
             },
-            store: Arc::clone(&store),
-            stored_at_userinfo: std::sync::Mutex::new(Vec::new()),
-        };
+            &store,
+        );
 
         let Ok(RestoredSession::Account(restored)) = restore_session(&client, store.as_ref())
         else {
@@ -700,7 +702,23 @@ mod tests {
     }
 
     #[test]
-    fn oauth_sign_out_revokes_both_tokens_then_clears() {
+    fn signing_out_forgets_the_credential_before_asking_the_service() {
+        let store = Arc::new(store_with(&Credential::OAuth(fresh_oauth(
+            "access-1",
+            "refresh-1",
+        ))));
+        let client = StoreWatchingClient::new(FakeClient::default(), &store);
+
+        sign_out(&client, store.as_ref()).expect("sign-out should commit");
+
+        assert_eq!(
+            *client.stored_at_revoke.lock().expect("stored lock"),
+            [None, None]
+        );
+    }
+
+    #[test]
+    fn oauth_sign_out_clears_and_revokes_both_tokens() {
         let client = FakeClient::default();
         let store = store_with(&Credential::OAuth(fresh_oauth("access-1", "refresh-1")));
 
