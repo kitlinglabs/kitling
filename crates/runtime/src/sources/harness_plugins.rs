@@ -8,6 +8,9 @@
 //! with Harness checks on: it is the one part of adoption that reaches the network. Like the
 //! adoption run, it waits for the person to confirm Setup.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use domain::identifiers::UpstreamSourceId;
 use domain::resource::ResourceKind;
 use domain::trust::remote_text;
@@ -20,16 +23,16 @@ use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::one_click::{InstallChoices, one_click_members};
 use engine::plugin_provision::{AwaitingPlugin, HarnessPluginsReport};
 use engine::upstream::{
-    InstallOrigin, ReviewedMember, ReviewedUpstream, UpdateCheckWrite, UpstreamAnswer,
-    UpstreamQuery,
+    InstallOrigin, ReviewedMember, ReviewedUpstream, UPDATE_CHECK_INTERVAL_MS, UpdateCheckWrite,
+    UpstreamAnswer, UpstreamQuery,
 };
 use harnesses::capabilities::added_permissions;
 use harnesses::marketplace::plugin::plugin_member_files;
 use harnesses::trust_flags::file_capabilities;
 
 use super::{
-    Catalogs, GitPreview, SourceError, preview_plugin, read_upstream, record_update_check,
-    source_status,
+    Catalogs, GitPreview, SourceError, SourceErrorKind, preview_plugin, read_upstream,
+    record_update_check, source_status,
 };
 use crate::errors::CommandFailure;
 use crate::git::sources::{Caller, GitSources};
@@ -53,6 +56,29 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
     }
 }
 
+/// When each plugin that could not be brought in was last tried, by repository and name.
+///
+/// Kept in memory: a relaunch tries each again.
+#[derive(Debug, Default)]
+pub struct FailedPlugins(Mutex<HashMap<(String, String), i64>>);
+
+impl FailedPlugins {
+    fn lock(&self) -> MutexGuard<'_, HashMap<(String, String), i64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn waits(&self, plugin: &AwaitingPlugin, now_ms: i64) -> bool {
+        self.lock()
+            .get(&(plugin.repository.clone(), plugin.plugin.clone()))
+            .is_some_and(|at| now_ms.saturating_sub(*at) < UPDATE_CHECK_INTERVAL_MS)
+    }
+
+    fn record(&self, plugin: &AwaitingPlugin, now_ms: i64) {
+        self.lock()
+            .insert((plugin.repository.clone(), plugin.plugin.clone()), now_ms);
+    }
+}
+
 /// Brings in each plugin that only an update check can (see the module docs), returning how
 /// many it brought in.
 ///
@@ -62,13 +88,15 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
 /// what the harness installed, so only the permissions an installed copy already has are
 /// allowed; the rest are declined.
 /// Nothing happens until Setup is confirmed, nor unless bringing in plugins and Harness checks
-/// are both on. A plugin that fails is logged and tried again on the next pass; a cancelled pass
-/// stops between plugins.
+/// are both on. A plugin that fails is logged and tried again a day later, as its files are
+/// downloaded anew each time; one that could not be reached is tried again on the next pass. A
+/// cancelled pass stops between plugins.
 pub fn adopt_awaiting_plugins(
     runtime: &LibraryRuntime,
     git: &GitSources,
     now_ms: i64,
     caller: Caller<'_>,
+    failed: &FailedPlugins,
     submit: impl Fn(LibraryMutation) -> Result<MutationOutcome, CommandFailure>,
 ) -> Result<usize, CommandFailure> {
     let settings = adoption_settings(runtime.harness_environment().home_dir());
@@ -85,6 +113,9 @@ pub fn adopt_awaiting_plugins(
         if caller.cancel.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
+        if failed.waits(awaiting, now_ms) {
+            continue;
+        }
         match adopt(
             runtime,
             git,
@@ -96,10 +127,18 @@ pub fn adopt_awaiting_plugins(
         ) {
             Ok(true) => adopted += 1,
             Ok(false) => {}
-            Err(error) => tracing::info!(
-                %error,
-                "a harness plugin could not be brought in from its marketplace; the next pass tries again"
-            ),
+            Err(error) => {
+                if !matches!(
+                    error.kind(),
+                    SourceErrorKind::Offline | SourceErrorKind::MissingGit
+                ) {
+                    failed.record(awaiting, now_ms);
+                }
+                tracing::info!(
+                    %error,
+                    "a harness plugin could not be brought in from its marketplace"
+                );
+            }
         }
     }
     if adopted > 0 {

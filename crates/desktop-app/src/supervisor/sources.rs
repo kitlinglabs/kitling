@@ -18,6 +18,7 @@ use engine::{
 use gpui::{App, AppContext as _, Global, Task};
 use runtime::git::sources::{Caller, GitSources};
 use runtime::library::LibraryRuntime;
+use runtime::sources::harness_plugins::FailedPlugins;
 use runtime::sources::{GitPreview, Marketplace, SourceError, UpdateAccess};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -214,6 +215,7 @@ fn daily_pass(
     access: &SourceAccess,
     root: &Path,
     plan: PassPlan,
+    failed_plugins: &FailedPlugins,
     cancel: &AtomicBool,
 ) -> PassFindings {
     let PassPlan {
@@ -267,6 +269,7 @@ fn daily_pass(
                 git,
                 now,
                 caller,
+                failed_plugins,
                 |mutation| submit_as_app(runtime, mutation),
             ) {
                 tracing::warn!(error = %failure.detail, "could not bring in harness plugins from their marketplaces");
@@ -300,6 +303,7 @@ pub(super) fn spawn_update_checks(
         let cancel = Arc::new(AtomicBool::new(false));
         let mut delay = FIRST_CHECK_DELAY;
         let mut catalog = CatalogRefresh::default();
+        let failed_plugins = Arc::new(FailedPlugins::default());
         loop {
             let timer = cx.background_executor().timer(delay);
             if runtime::scheduling::delay_unless_shutdown(&shutdown, timer).await
@@ -330,13 +334,21 @@ pub(super) fn spawn_update_checks(
             let pass_runtime = Arc::clone(&runtime);
             let root = data_root.clone();
             let pass_cancel = Arc::clone(&cancel);
+            let pass_failed = Arc::clone(&failed_plugins);
             let plan = PassPlan {
                 checks,
                 automatic,
                 refresh_catalog,
             };
             let pass = cx.background_spawn(async move {
-                daily_pass(&pass_runtime, &access, &root, plan, &pass_cancel)
+                daily_pass(
+                    &pass_runtime,
+                    &access,
+                    &root,
+                    plan,
+                    &pass_failed,
+                    &pass_cancel,
+                )
             });
             let stopped = shutdown.recv();
             futures::pin_mut!(stopped);

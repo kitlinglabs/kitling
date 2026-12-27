@@ -4103,12 +4103,21 @@ fn claude_installed_without_commit(fixture: &Fixture, notes: &str) -> TestResult
 }
 
 fn adopt_awaiting(fixture: &Fixture) -> TestResult<usize> {
+    adopt_awaiting_at(fixture, &harness_plugins::FailedPlugins::default(), 10)
+}
+
+fn adopt_awaiting_at(
+    fixture: &Fixture,
+    failed: &harness_plugins::FailedPlugins,
+    now_ms: i64,
+) -> TestResult<usize> {
     let cancel = no_cancel();
     let adopted = harness_plugins::adopt_awaiting_plugins(
         fixture.runtime(),
         &fixture.sources,
-        10,
+        now_ms,
         Caller::app(&cancel),
+        failed,
         |mutation| mutate_as(fixture, mutation, Actor::app()),
     )?;
     fixture.runtime().run_until_idle();
@@ -4247,6 +4256,31 @@ fn a_check_declines_permissions_when_the_installed_plugin_cannot_be_read() -> Te
         NOTES_WITH_TOOLS,
         true,
     )
+}
+
+#[test]
+fn a_plugin_that_cannot_be_brought_in_is_fetched_again_only_a_day_later() -> TestResult {
+    let Some(fixture) =
+        Fixture::new("a_plugin_that_cannot_be_brought_in_is_fetched_again_only_a_day_later")?
+    else {
+        return Ok(());
+    };
+    // The plugin's one skill has no frontmatter to install it by.
+    write_market(&fixture, "1.0.0", "---\nname: [\n---\n")?;
+    fixture.commit("market")?;
+    claude_installed_without_commit(&fixture, NOTES)?;
+    let failed = harness_plugins::FailedPlugins::default();
+    let hour = 60 * 60 * 1000;
+    let fetches_at = |now_ms| -> TestResult<usize> {
+        let before = fixture.sources.fetched_folders().len();
+        assert_eq!(adopt_awaiting_at(&fixture, &failed, now_ms)?, 0);
+        Ok(fixture.sources.fetched_folders().len() - before)
+    };
+
+    assert!(fetches_at(0)? > 0);
+    assert_eq!(fetches_at(hour)?, 0, "nothing is downloaded an hour later");
+    assert!(fetches_at(24 * hour)? > 0, "it is tried again after a day");
+    Ok(())
 }
 
 #[test]
