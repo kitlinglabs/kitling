@@ -975,7 +975,7 @@ fn the_engine_s_numbers_read_as_words() {
     );
     assert_eq!(
         quality_fix(QualityCheck::HasExample),
-        "No worked example. Add a short example or code block.",
+        "No worked example. Add a short worked example or code block.",
         "a failed check states the problem, then its fix"
     );
     assert_eq!(

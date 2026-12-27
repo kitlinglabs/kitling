@@ -18,7 +18,7 @@ pub fn status(status: SummaryStatus, baseline: &str) -> String {
     match status {
         SummaryStatus::CouldNotFinish => "Couldn't finish".to_owned(),
         SummaryStatus::NotRunYet => "Not run yet".to_owned(),
-        SummaryStatus::OlderTests => format!("Older tests on {baseline}, run again"),
+        SummaryStatus::OlderTests => format!("Older eval on {baseline}, run again"),
         SummaryStatus::FirstRun => "First run".to_owned(),
         SummaryStatus::Same => format!("Same as {baseline}"),
         SummaryStatus::Up { points } => format!("Up {points} from {baseline}"),
@@ -173,7 +173,7 @@ mod tests {
             (SummaryStatus::NotRunYet, "Not run yet"),
             (
                 SummaryStatus::OlderTests,
-                "Older tests on the baseline, run again",
+                "Older eval on the baseline, run again",
             ),
             (SummaryStatus::FirstRun, "First run"),
             (SummaryStatus::Same, "Same as the baseline"),

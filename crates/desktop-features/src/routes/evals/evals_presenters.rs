@@ -197,7 +197,7 @@ pub(super) const fn check_fix_hint(check: QualityCheck) -> &'static str {
         QualityCheck::ShortEnough => "Move detail into reference files and link them.",
         QualityCheck::DetailInReferences => "Split long sections into linked reference files.",
         QualityCheck::LinksResolve => "Fix or remove links to files the skill doesn't have.",
-        QualityCheck::HasExample => "Add a short example or code block.",
+        QualityCheck::HasExample => "Add a short worked example or code block.",
         QualityCheck::LowIdleCost => "Shorten the name and description; they load every session.",
     }
 }
