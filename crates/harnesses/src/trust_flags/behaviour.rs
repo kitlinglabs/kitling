@@ -469,49 +469,48 @@ const SENDERS: [&str; 9] = [
 
 fn uploads_data(line: &str, lower: &str) -> Option<String> {
     SENDER_MARKERS.first(lower)?;
-    let tokens = line.split_whitespace().map(clean).collect::<Vec<_>>();
-    tokens.iter().enumerate().find_map(|(at, token)| {
+    // From the last word back, so what follows a command is known when it is reached, however
+    // many commands a line holds.
+    let mut found = None;
+    let mut next = "";
+    let mut operands = 0_usize;
+    let (mut first_operand, mut last_operand) = ("", "");
+    let (mut curl_file, mut wget_file, mut input_file) = (false, false, false);
+    let mut listens = false;
+    for token in line.split_whitespace().rev().map(clean) {
         let command = token.to_ascii_lowercase();
         let command = command.rsplit('/').next().unwrap_or_default();
-        if !SENDERS.contains(&command) {
-            return None;
+        let sends = SENDERS.contains(&command)
+            && match command {
+                "curl" => curl_file,
+                "wget" => wget_file,
+                "nc" | "ncat" | "netcat" => !listens && operands >= 2 && !local_host(first_operand),
+                "scp" | "rsync" => operands >= 2 && remote(last_operand),
+                _ => input_file,
+            };
+        if sends {
+            found = Some(command.to_owned());
         }
-        let args = tokens[at + 1..]
-            .iter()
-            .take_while(|token| !ends_command(token))
-            .copied()
-            .collect::<Vec<_>>();
-        let sends = match command {
-            "curl" => curl_sends_file(&args),
-            "wget" => args
-                .iter()
-                .any(|arg| arg.starts_with("--post-file") || arg.starts_with("--body-file")),
-            "nc" | "ncat" | "netcat" => {
-                let listens = args.iter().any(|arg| {
-                    arg.starts_with('-')
-                        && !arg.starts_with("--")
-                        && (arg.contains('l') || arg.contains('z'))
-                });
-                let operands = args
-                    .iter()
-                    .filter(|arg| !arg.starts_with('-'))
-                    .collect::<Vec<_>>();
-                !listens && operands.len() >= 2 && !local_host(operands[0])
+        if ends_command(token) {
+            (next, operands) = ("", 0);
+            (curl_file, wget_file, input_file, listens) = (false, false, false, false);
+            continue;
+        }
+        curl_file |= curl_sends_file(token, next);
+        wget_file |= token.starts_with("--post-file") || token.starts_with("--body-file");
+        input_file |= token.eq_ignore_ascii_case("-infile");
+        if token.starts_with('-') {
+            listens |= !token.starts_with("--") && (token.contains('l') || token.contains('z'));
+        } else {
+            if operands == 0 {
+                last_operand = token;
             }
-            "scp" | "rsync" => {
-                let operands = args
-                    .iter()
-                    .filter(|arg| !arg.starts_with('-'))
-                    .collect::<Vec<_>>();
-                operands.len() >= 2
-                    && operands
-                        .last()
-                        .is_some_and(|destination| remote(destination))
-            }
-            _ => args.iter().any(|arg| arg.eq_ignore_ascii_case("-infile")),
-        };
-        sends.then(|| command.to_owned())
-    })
+            first_operand = token;
+            operands += 1;
+        }
+        next = token;
+    }
+    found
 }
 
 const ARCHIVE_EXTENSIONS: [&str; 7] = [".zip", ".tgz", ".tar", ".tar.gz", ".gz", ".7z", ".xz"];
@@ -527,34 +526,31 @@ fn notable_upload(file: &str) -> bool {
             .any(|extension| lower.ends_with(extension))
 }
 
-fn curl_sends_file(args: &[&str]) -> bool {
-    args.iter().enumerate().any(|(at, arg)| {
-        let next = args.get(at + 1).copied().unwrap_or_default();
-        let data = [
-            "-d",
-            "--data",
-            "--data-binary",
-            "--data-urlencode",
-            "--json",
-        ];
-        let data_file = data.iter().find_map(|flag| {
-            if *arg == *flag {
-                next.strip_prefix('@')
-            } else {
-                let rest = arg.strip_prefix(flag)?;
-                rest.strip_prefix('@').or_else(|| rest.strip_prefix("=@"))
-            }
-        });
-        let form_file = matches!(*arg, "-F" | "--form")
-            .then(|| next.split_once("=@").or_else(|| next.split_once("=<")))
-            .flatten()
-            .map(|(_, file)| file.split(';').next().unwrap_or_default());
-        let upload_file = matches!(*arg, "-T" | "--upload-file").then_some(next);
-        data_file
-            .or(form_file)
-            .or(upload_file)
-            .is_some_and(notable_upload)
-    })
+fn curl_sends_file(arg: &str, next: &str) -> bool {
+    let data = [
+        "-d",
+        "--data",
+        "--data-binary",
+        "--data-urlencode",
+        "--json",
+    ];
+    let data_file = data.iter().find_map(|flag| {
+        if arg == *flag {
+            next.strip_prefix('@')
+        } else {
+            let rest = arg.strip_prefix(flag)?;
+            rest.strip_prefix('@').or_else(|| rest.strip_prefix("=@"))
+        }
+    });
+    let form_file = matches!(arg, "-F" | "--form")
+        .then(|| next.split_once("=@").or_else(|| next.split_once("=<")))
+        .flatten()
+        .map(|(_, file)| file.split(';').next().unwrap_or_default());
+    let upload_file = matches!(arg, "-T" | "--upload-file").then_some(next);
+    data_file
+        .or(form_file)
+        .or(upload_file)
+        .is_some_and(notable_upload)
 }
 
 fn local_host(host: &str) -> bool {
@@ -609,29 +605,17 @@ fn edits_agent_settings(line: &str, lower: &str, paths: &AgentPaths) -> Option<S
             return Some(target.to_owned());
         }
     }
-    for (at, command) in lowered.iter().enumerate() {
-        let args = tokens[at + 1..]
-            .iter()
-            .take_while(|token| !ends_command(token) && !token.starts_with('<'))
-            .copied()
-            .collect::<Vec<_>>();
-        let operands = args
-            .iter()
-            .copied()
-            .filter(|arg| !arg.starts_with('-') && !arg.is_empty())
-            .collect::<Vec<_>>();
+    // From the last word back, so what follows a command is known when it is reached.
+    let mut edited = None;
+    let mut operands = 0_usize;
+    let mut last_operand = None;
+    let mut protected_operand = None;
+    let mut in_place = false;
+    for (at, (&token, command)) in tokens.iter().zip(&lowered).enumerate().rev() {
         let target = match command.as_str() {
-            "tee" => operands.iter().copied().find(protected),
-            "sed"
-                if args
-                    .iter()
-                    .any(|arg| arg.starts_with("-i") || *arg == "--in-place") =>
-            {
-                operands.iter().copied().find(protected)
-            }
-            name if COPIERS.contains(&name) && operands.len() >= 2 => {
-                operands.last().copied().filter(protected)
-            }
+            "tee" => protected_operand,
+            "sed" if in_place => protected_operand,
+            name if COPIERS.contains(&name) && operands >= 2 => last_operand.filter(protected),
             "launchctl" => matches!(
                 lowered.get(at + 1).map(String::as_str),
                 Some("load" | "bootstrap" | "enable" | "submit")
@@ -639,9 +623,21 @@ fn edits_agent_settings(line: &str, lower: &str, paths: &AgentPaths) -> Option<S
             .then_some("launchctl"),
             _ => None,
         };
-        if let Some(target) = target {
-            return Some(target.to_owned());
+        edited = target.or(edited);
+        if ends_command(token) || token.starts_with('<') {
+            (operands, last_operand, protected_operand, in_place) = (0, None, None, false);
+        } else if token.starts_with('-') {
+            in_place |= token.starts_with("-i") || token == "--in-place";
+        } else if !token.is_empty() {
+            operands += 1;
+            last_operand = last_operand.or(Some(token));
+            if protected(&token) {
+                protected_operand = Some(token);
+            }
         }
+    }
+    if let Some(target) = edited {
+        return Some(target.to_owned());
     }
     // Prose: "Add the following to `~/.claude/settings.json`".
     let asks = super::words(lower)

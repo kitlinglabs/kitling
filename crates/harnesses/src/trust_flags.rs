@@ -331,12 +331,22 @@ fn shell_injection(line: &str) -> bool {
 }
 
 fn words(text: &str) -> Vec<String> {
-    text.split(|character: char| {
+    word_spans(text).map(|(_, word)| word.to_owned()).collect()
+}
+
+/// Each word of `text` and where it starts.
+fn word_spans(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let separates = |character: char| {
         !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
-    })
-    .filter(|word| !word.is_empty())
-    .map(str::to_owned)
-    .collect()
+    };
+    let mut end = 0;
+    text.split_inclusive(separates)
+        .map(move |piece| {
+            let start = end;
+            end += piece.len();
+            (start, piece.trim_end_matches(separates))
+        })
+        .filter(|(_, word)| !word.is_empty())
 }
 
 const SHELLS: [&str; 12] = [
@@ -371,49 +381,73 @@ const PACKAGE_MANAGERS: [&str; 10] = [
 const PACKAGE_VERBS: [&str; 4] = ["install", "add", "dlx", "x"];
 const REMOTE_SOURCES: [&str; 5] = ["http://", "https://", "git+", "github:", "gitlab:"];
 
+// A line can be a whole minified script, so each check below reads it a fixed number of times.
+
 fn runs_its_input(segment: &str) -> bool {
-    let words = words(segment);
-    let Some(first) = words.first() else {
+    let mut words = word_spans(segment).map(|(_, word)| word);
+    let Some(first) = words.next() else {
         return false;
     };
-    SHELLS.contains(&first.as_str())
-        && !(INTERPRETERS.contains(&first.as_str())
+    SHELLS.contains(&first)
+        && !(INTERPRETERS.contains(&first)
             && words
-                .get(1)
-                .is_some_and(|word| PROGRAM_ARGUMENTS.contains(&word.as_str())))
+                .next()
+                .is_some_and(|word| PROGRAM_ARGUMENTS.contains(&word)))
 }
 
-fn produces_code(text: &str) -> bool {
-    let words = words(text);
-    words.iter().any(|word| FETCHERS.contains(&word.as_str()))
-        || words
-            .windows(2)
-            .any(|pair| pair[0] == "base64" && (pair[1] == "-d" || pair[1] == "--decode"))
+/// Where `text` fetches or decodes something, as the start and end of the words that do.
+fn code_sources(text: &str) -> impl Iterator<Item = (usize, usize)> {
+    let mut words = word_spans(text).peekable();
+    std::iter::from_fn(move || {
+        while let Some((start, word)) = words.next() {
+            if FETCHERS.contains(&word) {
+                return Some((start, start + word.len()));
+            }
+            if let Some(&(next, flag)) = words.peek()
+                && word == "base64"
+                && matches!(flag, "-d" | "--decode")
+            {
+                return Some((start, next + flag.len()));
+            }
+        }
+        None
+    })
 }
 
 fn piped_to_shell(lower: &str) -> bool {
-    let segments = lower.split('|').collect::<Vec<_>>();
-    segments.iter().enumerate().any(|(index, segment)| {
-        index > 0
-            && runs_its_input(segment)
-            && segments[..index].iter().any(|before| produces_code(before))
+    let mut code = false;
+    lower.split('|').any(|segment| {
+        let runs = code && runs_its_input(segment);
+        code = code || code_sources(segment).next().is_some();
+        runs
     })
 }
 
 fn substituted_into_shell(lower: &str) -> bool {
+    let sources = code_sources(lower).collect::<Vec<_>>();
+    if sources.is_empty() {
+        return false;
+    }
+    let shell = word_spans(lower)
+        .find(|(_, word)| SHELLS.contains(word) || matches!(*word, "source" | "eval"))
+        .map(|(start, _)| start);
     ["<(", "$("].iter().any(|opening| {
+        let mut close = 0;
         lower.match_indices(opening).any(|(start, _)| {
-            let before = &lower[..start];
-            let loads = words(before)
-                .iter()
-                .any(|word| SHELLS.contains(&word.as_str()) || word == "source" || word == "eval")
-                || before
-                    .trim_end()
-                    .strip_suffix('.')
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with(char::is_whitespace));
-            let inside = &lower[start + opening.len()..];
-            let inside = inside.split(')').next().unwrap_or(inside);
-            loads && produces_code(inside)
+            let inside = start + opening.len();
+            if close < inside {
+                close = lower[inside..]
+                    .find(')')
+                    .map_or(lower.len(), |length| inside + length);
+            }
+            let first = sources.partition_point(|(source, _)| *source < inside);
+            let produces = sources.get(first).is_some_and(|(_, end)| *end <= close);
+            produces
+                && (shell.is_some_and(|shell| shell < start)
+                    || lower[..start]
+                        .trim_end()
+                        .strip_suffix('.')
+                        .is_some_and(|rest| rest.is_empty() || rest.ends_with(char::is_whitespace)))
         })
     })
 }
