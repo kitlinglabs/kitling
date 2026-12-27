@@ -296,6 +296,8 @@ struct InspectorWorkflow {
     inspector: ResourceInspectorSession,
     edit: ResourceInspectorEditRoute,
     head_origin: Option<HeadOrigin>,
+    /// The current version whose `head_origin` couldn't be read, after every retry.
+    head_origin_unread: Option<domain::identifiers::RevisionId>,
 }
 
 impl InspectorWorkflow {
@@ -304,6 +306,7 @@ impl InspectorWorkflow {
             inspector: ResourceInspectorSession::new(route),
             edit: ResourceInspectorEditRoute::default(),
             head_origin: None,
+            head_origin_unread: None,
         }
     }
 
@@ -357,6 +360,7 @@ impl InspectorWorkflow {
         self.inspector.clear_detail();
         self.edit.leave();
         self.head_origin = None;
+        self.head_origin_unread = None;
     }
 
     fn move_to_next(&mut self) {
@@ -437,6 +441,7 @@ pub(crate) struct ResourceRoute {
     awaiting_listing: Option<ResourceId>,
     pending_row_open: Option<(ResourceId, PendingRowOpen)>,
     detail_busy_retry: BusyRetry,
+    head_origin_retry: BusyRetry,
     loading_delay: Debounced,
     subscriptions: Vec<Subscription>,
 }
@@ -528,6 +533,7 @@ impl ResourceRoute {
             awaiting_listing: None,
             pending_row_open: None,
             detail_busy_retry: BusyRetry::default(),
+            head_origin_retry: BusyRetry::default(),
             loading_delay: Debounced::default(),
             subscriptions,
         }
@@ -1335,7 +1341,31 @@ impl ResourceRoute {
         }
     }
 
-    fn request_head_origin(&self, cx: &Context<Self>) {
+    fn request_head_origin(&mut self, cx: &mut Context<Self>) {
+        self.head_origin_retry.reset();
+        self.read_head_origin(cx);
+    }
+
+    /// Asked again after each pause a busy Library gets; then the Versions fact only opens the
+    /// history, without a count.
+    fn head_origin_failed(
+        &mut self,
+        head: &domain::identifiers::RevisionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .selected_detail()
+            .is_none_or(|detail| detail.head_revision_id != *head)
+        {
+            return;
+        }
+        if !self.head_origin_retry.schedule(cx, Self::read_head_origin) {
+            self.workflow.head_origin_unread = Some(head.clone());
+            cx.notify();
+        }
+    }
+
+    fn read_head_origin(&mut self, cx: &mut Context<Self>) {
         let Some(detail) = self.selected_detail() else {
             return;
         };
@@ -1354,10 +1384,12 @@ impl ResourceRoute {
                 super::version_history::VERSION_HISTORY_LIMIT,
             )
         }) else {
+            self.head_origin_failed(&head, cx);
             return;
         };
         cx.spawn(async move |route, cx| {
             let Ok(revisions) = receiver.recv().await else {
+                let _ = route.update(cx, |route, cx| route.head_origin_failed(&head, cx));
                 return;
             };
             let versions = revisions.len();
@@ -1401,7 +1433,13 @@ impl ResourceRoute {
     }
 
     pub(crate) fn versions_fact(&self) -> Option<String> {
-        let head = self.workflow.shown_head_origin()?;
+        let Some(head) = self.workflow.shown_head_origin() else {
+            let unread = self.workflow.head_origin_unread.as_ref()?;
+            return self
+                .selected_detail()
+                .is_some_and(|detail| detail.head_revision_id == *unread)
+                .then(|| detail_view::VERSION_HISTORY_LABEL.to_owned());
+        };
         let saved_copies = self
             .selected_detail()
             .map_or(0, |detail| detail.recent_saved_copies.len());

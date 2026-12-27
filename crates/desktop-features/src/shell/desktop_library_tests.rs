@@ -2719,6 +2719,35 @@ fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn a_failed_version_count_is_read_again_then_leaves_the_history_open(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_harness::{advance_past_every_retry, drawn, fault_in, label_of};
+    use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+    check((|| {
+        let library = TempLibrary::new()?;
+        let review = library.create_skill("Review", "# Review")?;
+        let deploy = library.create_skill("Deploy", "# Deploy")?;
+        let (view, cx) = open_library(cx, &library);
+        let fault = || ReadFault::new(OperationKind::ReadResourceRevisions, FaultAnswer::Busy);
+        let label =
+            |cx: &mut VisualTestContext| label_of("resource-versions-fact", cx).unwrap_or_default();
+
+        fault_in(&[fault().times(1)], cx);
+        select(&view, &review, cx);
+        assert!(!drawn("resource-versions-fact", cx), "still being read");
+        advance_past_every_retry(cx);
+        assert!(label(cx).starts_with("1 version"), "{}", label(cx));
+
+        fault_in(&[fault()], cx);
+        select(&view, &deploy, cx);
+        advance_past_every_retry(cx);
+        assert!(label(cx).starts_with("Version history"), "{}", label(cx));
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn the_outgoing_detail_cannot_be_edited(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;

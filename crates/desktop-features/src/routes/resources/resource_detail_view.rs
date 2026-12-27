@@ -926,7 +926,7 @@ impl ResourceDetailView {
 }
 
 /// Labels the versions under the header, like the details' "When agents use this".
-const VERSION_HISTORY_LABEL: &str = "Version history";
+pub(super) const VERSION_HISTORY_LABEL: &str = "Version history";
 
 /// The key context of the details while Edit is on, where Escape cancels the edit.
 pub(crate) const RESOURCE_EDITING_CONTEXT: &str = "ResourceEditing";
