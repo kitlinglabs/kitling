@@ -52,7 +52,8 @@ fn write_suite(folder: &Path) -> std::io::Result<()> {
         {"id": "finds-agent", "split": "tuning", "prompt": "PASS-ANSWER: which agent?", "grader": {"answer": "e2e-runner"}},
         {"id": "wrong-agent", "split": "held-out", "prompt": "FAIL-ANSWER: which agent?", "grader": {"answer": "e2e-runner"}},
         {"id": "dedupe", "split": "tuning", "prompt": "PASS-STATE: dedupe it", "grader": {"state": state}},
-        {"id": "dedupe-untouched", "split": "held-out", "prompt": "FAIL-STATE: dedupe it", "grader": {"state": state}}
+        {"id": "dedupe-untouched", "split": "held-out", "prompt": "FAIL-STATE: dedupe it", "grader": {"state": state}},
+        {"id": "stops-mid-turn", "split": "tuning", "prompt": "STOPS: which agent?", "grader": {"answer": "e2e-runner"}}
     ]});
     std::fs::write(folder.join("library.json"), library.to_string())?;
     std::fs::write(folder.join("cases.json"), cases.to_string())
@@ -101,10 +102,15 @@ case "$prompt" in
   FAIL-STATE*)
     {state}
     ;;
+  STOPS*)
+    {right_then_stops}
+    exit 3
+    ;;
 esac
 "#,
         record = record.display(),
         pass_answer = printing(&[INIT, LIST_CALL, LIST_RESULT, &say("e2e-runner"), RESULT]),
+        right_then_stops = printing(&[INIT, &say("e2e-runner")]),
         fail_answer = printing(&[INIT, &say("qa-bot"), RESULT]),
         state = printing(&[
             INIT,
@@ -197,6 +203,7 @@ fn an_mcp_eval_grades_answers_and_library_state_and_counts_the_servers_calls() -
         ("wrong-agent", 0),
         ("dedupe", 1),
         ("dedupe-untouched", 0),
+        ("stops-mid-turn", 0),
     ] {
         assert_eq!(
             case(report, id)["counts"],
@@ -240,6 +247,10 @@ fn an_mcp_eval_grades_answers_and_library_state_and_counts_the_servers_calls() -
         "{stderr}"
     );
     assert!(stderr.contains("dedupe-untouched: failed:"), "{stderr}");
+    assert!(
+        stderr.contains("stops-mid-turn: failed: stopped with exit code 3"),
+        "{stderr}"
+    );
     Ok(())
 }
 
@@ -293,7 +304,7 @@ fn each_trials_server_serves_its_own_sandbox_and_nothing_outlives_the_run() -> T
     }
     homes.sort();
     homes.dedup();
-    assert_eq!(homes.len(), 4, "a fresh sandbox per trial: {homes:?}");
+    assert_eq!(homes.len(), 5, "a fresh sandbox per trial: {homes:?}");
 
     assert_eq!(
         std::fs::read_dir(&run.temporary)?.count(),

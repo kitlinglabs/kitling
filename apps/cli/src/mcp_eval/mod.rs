@@ -261,11 +261,13 @@ fn run_one(
         },
         cancel,
     );
-    let graded = match (&run.infrastructure, &case.grader) {
-        (Some(reason), _) => Err(TrialOutcome::Infrastructure {
+    let graded = match (&run.infrastructure, &run.unfinished, &case.grader) {
+        (Some(reason), _, _) => Err(TrialOutcome::Infrastructure {
             reason: reason.clone(),
         }),
-        (None, McpGrader::Answer(expected)) => {
+        // Never graded: a right answer before a hang is still a hang.
+        (None, Some(reason), _) => Err(failed(reason.clone())),
+        (None, None, McpGrader::Answer(expected)) => {
             if grade::answer_matches(expected, &run.answer) {
                 Ok(())
             } else {
@@ -275,7 +277,7 @@ fn run_one(
                 )))
             }
         }
-        (None, McpGrader::State(checks)) => sandbox
+        (None, None, McpGrader::State(checks)) => sandbox
             .open()
             .map_err(|error| TrialOutcome::Infrastructure {
                 reason: InfrastructureReason::Setup {
