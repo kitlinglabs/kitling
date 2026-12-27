@@ -371,9 +371,28 @@ pub struct EvalIncoming {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct AgentEvalSpend {
+pub struct EvalSpend {
     pub tokens: u64,
+    /// What harnesses said it cost; `None` when none did.
     pub usd_micros: Option<u64>,
+}
+
+pub const MICROS_PER_CENT: u64 = 10_000;
+
+/// Millionths of a dollar in dollars and whole cents, rounded down: "2.50".
+#[must_use]
+pub fn usd_text(micros: u64) -> String {
+    let cents = micros / MICROS_PER_CENT;
+    format!("{}.{:02}", cents / 100, cents % 100)
+}
+
+impl std::ops::AddAssign for EvalSpend {
+    fn add_assign(&mut self, other: Self) {
+        self.tokens = self.tokens.saturating_add(other.tokens);
+        if let Some(cost) = other.usd_micros {
+            self.usd_micros = Some(self.usd_micros.unwrap_or(0).saturating_add(cost));
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -381,6 +400,6 @@ pub struct AgentEvalSpendEntry {
     pub day: String,
     pub actor: String,
     pub run_id: EvalRunId,
-    pub spent: AgentEvalSpend,
+    pub spent: EvalSpend,
     pub recorded_at_ms: i64,
 }

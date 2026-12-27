@@ -444,6 +444,7 @@ fn a_running_run_counts_its_trials_once_and_says_what_is_left(cx: &mut TestAppCo
         kind: TrialKind::ShouldLoad,
         outcome: TrialOutcome::Pass,
         tokens: Some(2_000),
+        usd_micros: None,
         duration_ms: 30_000,
         steps: Vec::new(),
     };

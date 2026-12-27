@@ -5,7 +5,7 @@
 //! day's budget.
 
 use super::SqliteResultExt as _;
-use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry};
+use engine::eval_records::{AgentEvalSpendEntry, EvalSpend};
 use rusqlite::params;
 
 use super::{LibraryError, LibraryStore};
@@ -64,7 +64,7 @@ impl LibraryStore {
             .context("record agent eval spend")
     }
 
-    pub fn agent_eval_spend(&self, day: &str) -> Result<AgentEvalSpend, LibraryError> {
+    pub fn agent_eval_spend(&self, day: &str) -> Result<EvalSpend, LibraryError> {
         self.connection
             .query_row(
                 "SELECT COALESCE(SUM(tokens), 0), SUM(usd_micros)
@@ -72,7 +72,7 @@ impl LibraryStore {
                 params![day],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
             )
-            .map(|(tokens, usd)| AgentEvalSpend {
+            .map(|(tokens, usd)| EvalSpend {
                 tokens: read(tokens),
                 usd_micros: usd.map(read),
             })

@@ -17,6 +17,8 @@ use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use harnesses::trial::Env;
 use serde_json::Value;
 
+use engine::eval_records::EvalSpend;
+
 use super::helper::{EvalHelper, HelperError};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(180);
@@ -30,9 +32,9 @@ pub fn draft_tests(
     source: &DraftSource,
     env: Env<'_>,
     cancel: &AtomicBool,
-) -> Result<Vec<DraftCase>, HelperError> {
+) -> Result<(Vec<DraftCase>, EvalSpend), HelperError> {
     let answer = helper.ask(SCHEMA, &question(source), DRAFT_TIMEOUT, env, cancel)?;
-    Ok(tidy_drafts(source, drafted(&answer)))
+    Ok((tidy_drafts(source, drafted(&answer.value)), answer.spent))
 }
 
 #[must_use]

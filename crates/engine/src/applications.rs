@@ -296,7 +296,7 @@ pub trait LibraryEvalPort: LibraryBackendError {
         &mut self,
         day: &str,
         operation: &OperationContext,
-    ) -> Result<OperationResult<crate::eval_records::AgentEvalSpend>, Self::Error>;
+    ) -> Result<OperationResult<crate::eval_records::EvalSpend>, Self::Error>;
 
     fn record_agent_eval_spend(
         &mut self,

@@ -60,7 +60,7 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
         &runtime,
         &agent,
         &run_id("run-1")?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 40_000,
             usd_micros: None,
         },
@@ -70,7 +70,7 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
         &runtime,
         &agent,
         &run_id("run-1")?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 90_000,
             usd_micros: Some(1_250_000),
         },
@@ -80,7 +80,7 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
         &runtime,
         &other,
         &run_id("run-2")?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 10_000,
             usd_micros: None,
         },
@@ -124,7 +124,7 @@ fn runs_recording_at_once_each_keep_their_last_total_and_all_count() -> TestResu
                 scope.spawn(|| {
                     together.wait();
                     (1..=10).try_for_each(|total| {
-                        let spent = AgentEvalSpend {
+                        let spent = EvalSpend {
                             tokens: total * 1_000,
                             usd_micros: Some(total),
                         };
@@ -143,7 +143,7 @@ fn runs_recording_at_once_each_keep_their_last_total_and_all_count() -> TestResu
     }
     assert_eq!(
         spent_today(&runtime, &now)?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 40_000,
             usd_micros: Some(40),
         }
@@ -162,7 +162,7 @@ fn spend_is_recorded_only_for_agents() -> TestResult {
         &runtime,
         &Actor::cli("terminal")?,
         &run_id("run-1")?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 1,
             usd_micros: None,
         },
@@ -172,7 +172,7 @@ fn spend_is_recorded_only_for_agents() -> TestResult {
         matches!(recorded, Err(EvalError::Library(_))),
         "{recorded:?}"
     );
-    assert_eq!(spent_today(&runtime, &now)?, AgentEvalSpend::default());
+    assert_eq!(spent_today(&runtime, &now)?, EvalSpend::default());
     Ok(())
 }
 
@@ -214,7 +214,7 @@ fn a_skill_without_earlier_runs_is_estimated_at_the_fallback() -> TestResult {
 
 #[test]
 fn remaining_never_goes_below_zero() {
-    let spent = AgentEvalSpend {
+    let spent = EvalSpend {
         tokens: 300_000,
         usd_micros: Some(9_000_000),
     };
@@ -247,7 +247,7 @@ fn the_budget_check_names_the_limit_a_run_goes_over() {
         (
             "fits the run and the day",
             at(10),
-            left(250_000, Some(1)),
+            left(250_000, Some(MICROS_PER_CENT)),
             None,
         ),
         (
@@ -271,7 +271,7 @@ fn the_budget_check_names_the_limit_a_run_goes_over() {
         (
             "tokens left, but today's dollars are spent",
             at(1),
-            left(250_000, Some(0)),
+            left(250_000, Some(MICROS_PER_CENT - 1)),
             Some(BudgetLimit::PerDay),
         ),
     ];
@@ -290,7 +290,7 @@ proptest::proptest! {
     fn a_larger_estimate_is_never_allowed_where_a_smaller_one_is_refused(
         per_run in 0..1_000_u64,
         left in 0..1_000_u64,
-        usd_left in proptest::option::of(0..3_u64),
+        usd_left in proptest::option::of(0..2 * MICROS_PER_CENT),
         smaller in 0..1_500_u64,
         more in 0..1_500_u64,
     ) {
@@ -306,7 +306,7 @@ proptest::proptest! {
         proptest::prop_assert!(allowed(smaller) || !allowed(smaller + more));
         proptest::prop_assert_eq!(
             allowed(smaller),
-            smaller <= per_run.min(left) && usd_left != Some(0)
+            smaller <= per_run.min(left) && usd_left.is_none_or(|left| left >= MICROS_PER_CENT)
         );
     }
 }

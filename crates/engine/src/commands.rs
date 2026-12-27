@@ -439,7 +439,7 @@ library_commands! {
         EvalRunEnded {};
         EvalRunsInterrupted { interrupted: usize };
         EvalResultsCleared { removed: usize };
-        AgentEvalSpend { spent: crate::eval_records::AgentEvalSpend };
+        AgentEvalSpend { spent: crate::eval_records::EvalSpend };
         AgentEvalSpendRecorded {};
         EvalTrialStats { stats: crate::eval_estimate::TrialStats };
         RecentLoads {

@@ -39,7 +39,9 @@ use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject, check_result};
-use engine::eval_records::{AgentEvalSpend, EvalRevision, EvalRunRecord, TrialAddress};
+use engine::eval_records::{
+    EvalRevision, EvalRunRecord, EvalSpend, MICROS_PER_CENT, TrialAddress, usd_text,
+};
 use engine::eval_run::{EvalCell, RunDepth};
 use engine::eval_scoring::{RevisionFacts, SecurityLevel, quality_pct};
 use engine::eval_statistics::{CaseChange, ChangeVerdict, ComparisonKey, Measure, MeasureChange};
@@ -682,11 +684,11 @@ impl Host {
             library.started_by = is_agent(actor).then(|| actor.as_str().to_owned());
         }
         let settings = (self.eval_settings)();
-        plan.request.budget_usd = settings
+        plan.request.run_budget_usd_micros = settings
             .budget
             .per_run
             .usd_cents
-            .map(|cents| agent_spend::usd_text(cents.saturating_mul(10_000)));
+            .map(|cents| cents.saturating_mul(MICROS_PER_CENT));
         let estimate = agent_spend::estimate(
             &self.runtime,
             &resolved.resource_id,
@@ -753,7 +755,7 @@ impl Host {
     }
 
     fn eval_start(&self, run: &CheckedRun, actor: &Actor) -> Handled<Value> {
-        let planned = self
+        let mut planned = self
             .plan_for(run, actor)?
             .map_err(|skipped| Self::eval_error(EvalError::NoHarness { skipped }))?;
         if planned.written_by_agents_alone && is_agent(actor) {
@@ -777,9 +779,12 @@ impl Host {
                     json!({ "waiting_for_you": [over.waiting_for_you()] }),
                 ));
             }
+            // What is left of the day caps the run too.
+            let run_budget = &mut planned.plan.request.run_budget_usd_micros;
+            *run_budget = [*run_budget, left.usd_micros].into_iter().flatten().min();
         }
         let plan = self.plan_data(&planned)?;
-        let budget_usd = planned.plan.request.budget_usd.clone();
+        let budget_usd = planned.plan.request.run_budget_usd_micros.map(usd_text);
         let environment = self.environment()?.clone();
         let handle = crate::evals::start(
             Arc::clone(&self.runtime),
@@ -796,7 +801,7 @@ impl Host {
         // The whole run counts against the day it started, however late it ends.
         let started = (self.clock)();
         let spender = actor.clone();
-        let mut spent = AgentEvalSpend::default();
+        let mut spent = EvalSpend::default();
         let followed = self
             .agent_runs
             .follow(
@@ -808,7 +813,10 @@ impl Host {
                     if !is_agent(&spender) {
                         return;
                     }
-                    spent.tokens += trial.tokens.unwrap_or(0);
+                    spent += EvalSpend {
+                        tokens: trial.tokens.unwrap_or(0),
+                        usd_micros: trial.usd_micros,
+                    };
                     if let Err(error) =
                         agent_spend::record_spend(&runtime, &spender, &run_id, spent, &started)
                     {
@@ -1746,7 +1754,7 @@ impl Host {
                 ));
             }
         }
-        let drafted = crate::evals::draft_cases(
+        let (drafted, spent) = crate::evals::draft_cases(
             environment,
             setup.drafting_harness(),
             setup.drafting_model(),
@@ -1762,9 +1770,9 @@ impl Host {
                 &self.runtime,
                 actor,
                 &draft_id,
-                AgentEvalSpend {
+                EvalSpend {
                     tokens: estimate.tokens,
-                    usd_micros: None,
+                    usd_micros: spent.usd_micros,
                 },
                 &now,
             )

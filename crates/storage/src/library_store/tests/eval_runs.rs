@@ -1214,7 +1214,7 @@ fn spend(
         day: day.to_owned(),
         actor: actor.to_owned(),
         run_id: run_id(run),
-        spent: engine::eval_records::AgentEvalSpend { tokens, usd_micros },
+        spent: engine::eval_records::EvalSpend { tokens, usd_micros },
         recorded_at_ms: 1_000,
     }
 }
@@ -1222,13 +1222,10 @@ fn spend(
 #[test]
 fn agent_eval_spend_sums_one_day_and_survives_clearing_results()
 -> Result<(), Box<dyn std::error::Error>> {
-    use engine::eval_records::AgentEvalSpend;
+    use engine::eval_records::EvalSpend;
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
-    assert_eq!(
-        store.agent_eval_spend("2026-11-23")?,
-        AgentEvalSpend::default()
-    );
+    assert_eq!(store.agent_eval_spend("2026-11-23")?, EvalSpend::default());
 
     store.record_agent_eval_spend(&spend(
         "2026-11-23",
@@ -1255,14 +1252,14 @@ fn agent_eval_spend_sums_one_day_and_survives_clearing_results()
 
     assert_eq!(
         store.agent_eval_spend("2026-11-23")?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 4_500,
             usd_micros: Some(25_000)
         }
     );
     assert_eq!(
         store.agent_eval_spend("2026-11-24")?,
-        AgentEvalSpend {
+        EvalSpend {
             tokens: 9_000,
             usd_micros: None
         }

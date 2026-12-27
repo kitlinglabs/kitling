@@ -36,9 +36,10 @@ pub(crate) const fn kitling_skill_on(state: KitlingSkillState) -> bool {
 }
 
 pub(crate) const BUDGET_PER_RUN_LABEL: &str = "Per run";
-pub(crate) const BUDGET_PER_RUN_DESCRIPTION: &str = "Runs over this wait for you to start them.";
+pub(crate) const BUDGET_PER_RUN_DESCRIPTION: &str =
+    "Runs over the token limit wait for you to start them. A run stops once it spends its dollars.";
 pub(crate) const BUDGET_PER_DAY_LABEL: &str = "Per day";
-pub(crate) const BUDGET_PER_DAY_DESCRIPTION: &str = "All agents together. Resets at midnight.";
+pub(crate) const BUDGET_PER_DAY_DESCRIPTION: &str = "All agents together. Resets at midnight. Dollars count only where the harness reports a cost, as Claude Code does.";
 
 pub(crate) const TOKENS_PER_RUN: &str = "Tokens per run";
 pub(crate) const DOLLARS_PER_RUN: &str = "Dollars per run";

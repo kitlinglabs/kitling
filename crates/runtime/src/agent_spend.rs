@@ -20,6 +20,13 @@
 //! run after the first pass and are not in the estimate; the per-run dollar cap and the ledger
 //! still count them.
 //!
+//! # Dollars
+//!
+//! Dollars are what harnesses say their work cost (Claude Code and Pi do), so nothing estimates
+//! them: a run stops once it has spent its budget per run or what was left of the day
+//! (`EvalRunRequest::run_budget_usd_micros`), and no run starts on a day with none left. A
+//! harness that says nothing is limited by tokens alone.
+//!
 //! Days are the user's local calendar days, so the budget refills at local midnight. Every
 //! function takes `now`, so tests cross a day boundary without waiting.
 
@@ -31,14 +38,12 @@ use engine::eval_estimate::{
     FALLBACK_TOKENS_PER_TRIAL, Measured, Parallelism, PlannedWork, RunEstimate,
     estimate as run_estimate,
 };
-use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry};
+use engine::eval_records::{AgentEvalSpendEntry, EvalSpend, MICROS_PER_CENT, usd_text};
 use engine::operation::Actor;
 
 use crate::evals::{EvalError, execute, read_trial_stats, unexpected};
 use crate::library::LibraryRuntime;
 use crate::preferences::{AgentEvalBudget, SpendLimit};
-
-const MICROS_PER_CENT: u64 = 10_000;
 
 #[must_use]
 pub fn spend_day<Tz: TimeZone>(now: &DateTime<Tz>) -> String {
@@ -51,9 +56,17 @@ pub struct SpendLeft {
     pub usd_micros: Option<u64>,
 }
 
+impl SpendLeft {
+    /// Whether a dollar limit has less than a cent left.
+    #[must_use]
+    pub fn out_of_dollars(self) -> bool {
+        self.usd_micros.is_some_and(|left| left < MICROS_PER_CENT)
+    }
+}
+
 /// `limit` less `spent`, never below zero. Dollars no harness reported count as nothing spent.
 #[must_use]
-pub fn remaining(limit: SpendLimit, spent: AgentEvalSpend) -> SpendLeft {
+pub fn remaining(limit: SpendLimit, spent: EvalSpend) -> SpendLeft {
     SpendLeft {
         tokens: limit.tokens.saturating_sub(spent.tokens),
         usd_micros: limit.usd_cents.map(|cents| {
@@ -67,7 +80,7 @@ pub fn remaining(limit: SpendLimit, spent: AgentEvalSpend) -> SpendLeft {
 pub fn spent_today<Tz: TimeZone>(
     runtime: &LibraryRuntime,
     now: &DateTime<Tz>,
-) -> Result<AgentEvalSpend, EvalError> {
+) -> Result<EvalSpend, EvalError> {
     let day = spend_day(now);
     match execute(runtime, |generation| LibraryCommand::ReadAgentEvalSpend {
         generation,
@@ -90,7 +103,7 @@ pub fn record_spend<Tz: TimeZone>(
     runtime: &LibraryRuntime,
     actor: &Actor,
     run_id: &EvalRunId,
-    spent: AgentEvalSpend,
+    spent: EvalSpend,
     now: &DateTime<Tz>,
 ) -> Result<(), EvalError> {
     let entry = AgentEvalSpendEntry {
@@ -190,6 +203,11 @@ impl OverBudget {
                  run fewer cases or trials, or ask the user to raise the budget in Kitling → \
                  Settings → Agents"
             ),
+            BudgetLimit::PerDay if self.remaining_today.out_of_dollars() => {
+                "agents have spent today's eval dollars; the user can raise the budget in \
+                 Kitling → Settings → Agents"
+                    .to_owned()
+            }
             BudgetLimit::PerDay => format!(
                 "this run is estimated at {estimate} tokens and {} are left of today's eval \
                  budget; the user can allow it in Kitling",
@@ -220,7 +238,7 @@ pub fn check_budget(
     let tokens = estimate.tokens;
     let limit = if tokens > budget.per_run.tokens {
         Some(BudgetLimit::PerRun)
-    } else if tokens > remaining_today.tokens || remaining_today.usd_micros == Some(0) {
+    } else if tokens > remaining_today.tokens || remaining_today.out_of_dollars() {
         Some(BudgetLimit::PerDay)
     } else {
         None
@@ -232,12 +250,6 @@ pub fn check_budget(
             remaining_today,
         })
     })
-}
-
-#[must_use]
-pub fn usd_text(micros: u64) -> String {
-    let cents = micros / MICROS_PER_CENT;
-    format!("{}.{:02}", cents / 100, cents % 100)
 }
 
 #[cfg(test)]

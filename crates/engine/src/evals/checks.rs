@@ -556,6 +556,7 @@ mod tests {
             trials,
             reused: 0,
             cancelled: false,
+            out_of_dollars: false,
         }
     }
 
@@ -822,6 +823,7 @@ mod tests {
                 trials: passes(&head).into_iter().chain(update_trials).collect(),
                 reused: 0,
                 cancelled: false,
+                out_of_dollars: false,
             };
             run_check(&report, &arms, &HARNESSES, &CaseMeasures::new(), 3)
         };
@@ -881,6 +883,7 @@ mod tests {
                 .collect(),
             reused: 0,
             cancelled: false,
+            out_of_dollars: false,
         };
         assert!(
             !matches!(

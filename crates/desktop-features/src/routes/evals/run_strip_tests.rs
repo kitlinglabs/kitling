@@ -88,6 +88,7 @@ pub(in crate::routes::evals) fn live_run(codex: bool) -> desktop_app::eval_runs:
         kind,
         outcome,
         tokens: Some(tokens),
+        usd_micros: None,
         duration_ms: 50_000,
         steps: vec![TryStep {
             exit_code: Some(0),

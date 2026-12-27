@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use domain::eval_suite::EvalCase;
+use engine::eval_records::EvalSpend;
 use engine::eval_trial::{JudgeVerdict, TrialEvent, TrialObservation};
 use harnesses::trial::Env;
 use serde_json::Value;
@@ -119,10 +120,10 @@ pub(crate) fn judge(
     observation: &TrialObservation,
     env: Env<'_>,
     cancel: &AtomicBool,
-) -> Result<(JudgeVerdict, u64), HelperError> {
+) -> Result<(JudgeVerdict, EvalSpend), HelperError> {
     let prompt = judge_prompt(case, criterion, observation);
-    let answer = helper.ask_counted(SCHEMA, &prompt, JUDGE_TIMEOUT, env, cancel)?;
-    Ok((verdict(&answer.value), answer.tokens.unwrap_or(0)))
+    let answer = helper.ask(SCHEMA, &prompt, JUDGE_TIMEOUT, env, cancel)?;
+    Ok((verdict(&answer.value), answer.spent))
 }
 
 #[must_use]

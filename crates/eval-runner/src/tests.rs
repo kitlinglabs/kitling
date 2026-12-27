@@ -504,6 +504,7 @@ fn a_run_counts_every_case_and_records_counts_only() -> TestResult {
         confirm: ConfirmChanged::No,
         timeout: Duration::from_secs(20),
         budget_usd: None,
+        run_budget_usd_micros: None,
         scratch: fixture.folder.path().join("scratch"),
         parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
@@ -556,6 +557,7 @@ fn quick_check(fixture: &Fixture, setups: Vec<HarnessSetup>, workers: u32) -> Ev
         confirm: ConfirmChanged::No,
         timeout: Duration::from_secs(20),
         budget_usd: None,
+        run_budget_usd_micros: None,
         parallelism: Parallelism {
             workers_per_harness: std::num::NonZeroU32::new(workers)
                 .unwrap_or(std::num::NonZeroU32::MIN),
@@ -655,6 +657,66 @@ fn harnesses_run_side_by_side_each_with_its_workers() -> TestResult {
     Ok(())
 }
 
+/// A run of the fixture's two cases, four trials each, on `workers` workers: every trial says
+/// it cost $0.40. Returns the cap each trial was given, in order, and the run's report.
+fn dollar_run(
+    workers: u32,
+    budget_usd_micros: u64,
+) -> TestResult<(Vec<String>, engine::eval_run::EvalRunReport)> {
+    let fixture = skill()?;
+    let caps = fixture.folder.path().join("caps");
+    let costing = RESULT.replace("\"usage\"", "\"total_cost_usd\":0.4,\"usage\"");
+    let body = format!(
+        "while [ $# -gt 0 ]; do if [ \"$1\" = --max-budget-usd ]; then echo \"$2\" >> '{}'; fi; shift; done\n{}",
+        caps.display(),
+        printing(&[INIT, &costing]),
+    );
+    let setup = fake_harness(fixture.folder.path(), &body)?;
+    let request = EvalRunRequest {
+        depth: RunDepth::Trials(std::num::NonZeroU32::new(4).ok_or("four trials")?),
+        run_budget_usd_micros: Some(budget_usd_micros),
+        ..quick_check(&fixture, vec![setup], workers)
+    };
+    let report = run_eval(
+        &request,
+        &lookup,
+        &NeverPause,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    let caps = fs::read_to_string(caps)?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    Ok((caps, report))
+}
+
+#[test]
+fn a_run_stops_once_its_trials_spent_its_dollars() -> TestResult {
+    let (caps, report) = dollar_run(1, 1_000_000)?;
+    assert_eq!(caps, ["1.00", "0.60", "0.20"], "each gets what is left");
+    assert_eq!(report.trials.len(), 3);
+    assert!(report.out_of_dollars);
+
+    let (caps, report) = dollar_run(1, 100_000_000)?;
+    assert_eq!(caps.len(), 8);
+    assert!(!report.out_of_dollars, "a budget with room changes nothing");
+    Ok(())
+}
+
+#[test]
+fn trials_side_by_side_share_a_runs_dollars() -> TestResult {
+    let (caps, report) = dollar_run(2, 1_000_000)?;
+    let first: Vec<&str> = caps.iter().take(2).map(String::as_str).collect();
+    assert!(
+        first.iter().all(|cap| *cap != "1.00"),
+        "no trial holds the whole budget while another can start: {caps:?}"
+    );
+    assert!(report.trials.len() < 8, "{caps:?}");
+    assert!(report.out_of_dollars);
+    Ok(())
+}
+
 #[test]
 fn a_standard_run_adds_a_third_trial_only_where_two_disagree() -> TestResult {
     let fixture = skill()?;
@@ -682,6 +744,7 @@ fn a_standard_run_adds_a_third_trial_only_where_two_disagree() -> TestResult {
         confirm: ConfirmChanged::No,
         timeout: Duration::from_secs(20),
         budget_usd: None,
+        run_budget_usd_micros: None,
         scratch: fixture.folder.path().join("scratch"),
         parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
@@ -737,6 +800,7 @@ fn a_model_the_harness_does_not_know_stops_the_run() -> TestResult {
         confirm: ConfirmChanged::No,
         timeout: Duration::from_secs(20),
         budget_usd: None,
+        run_budget_usd_micros: None,
         scratch: fixture.folder.path().join("scratch"),
         parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,

@@ -15,6 +15,7 @@ How Kitling stores skill evaluation suites, runs isolated headless trials across
 - **Per-trial sandbox:** Each trial runs from a fresh temporary home with only a single **arm** delivered (the target Revision, or nothing for the `no-skill` uplift baseline) through the normal harness delivery pipeline.
 - **Process isolation:** Every child runs with an allowlisted environment, the harness's own sandbox flags, logging stand-ins prepended on `PATH`, and its own process group killed immediately on timeout, cancellation, or app quit.
 - **Admission:** One eval run per Library executes at a time on the runtime's dedicated eval lane, gated by user-configured `EvalSetup` (harnesses, models, judge model, concurrency, and per-run token budget). Agent-triggered eval runs via MCP require the app to have the Library open and **"Agents can run evals"** enabled.
+- **Agent budgets:** Settings › Agents limits agents' runs per run and per day. A run whose estimated tokens go over a limit waits for the person. Dollars can't be estimated, so they are counted from the cost a harness reports with its result (Claude Code and Pi do): each Claude Code trial is capped at its share of what the run has left, the run stops once its dollars are spent, and no run starts on a day with none left. A harness that reports no cost is limited by tokens alone.
 
 ## Storage, statistics, and scoring invariants
 

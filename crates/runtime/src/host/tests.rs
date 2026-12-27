@@ -2056,7 +2056,7 @@ fn status_reports_the_agent_eval_settings_and_todays_spend() -> TestResult {
         host.runtime(),
         &Actor::agent("claude-code")?,
         &domain::eval_run::EvalRunId::try_new("run-1")?,
-        engine::eval_records::AgentEvalSpend {
+        engine::eval_records::EvalSpend {
             tokens: 30_000,
             usd_micros: Some(2_500_000),
         },

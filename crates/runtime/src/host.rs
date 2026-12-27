@@ -668,9 +668,11 @@ impl Host {
         let left = crate::agent_spend::remaining(settings.budget.per_day, spent);
         let limit = |limit: crate::preferences::SpendLimit| SpendDto {
             tokens: limit.tokens,
-            usd: limit
-                .usd_cents
-                .map(|cents| crate::agent_spend::usd_text(cents.saturating_mul(10_000))),
+            usd: limit.usd_cents.map(|cents| {
+                engine::eval_records::usd_text(
+                    cents.saturating_mul(engine::eval_records::MICROS_PER_CENT),
+                )
+            }),
         };
         Ok(AgentEvalsDto {
             enabled: settings.evals_on(),
@@ -679,11 +681,11 @@ impl Host {
             budget_per_day: limit(settings.budget.per_day),
             spent_today: SpendDto {
                 tokens: spent.tokens,
-                usd: spent.usd_micros.map(crate::agent_spend::usd_text),
+                usd: spent.usd_micros.map(engine::eval_records::usd_text),
             },
             remaining_today: SpendDto {
                 tokens: left.tokens,
-                usd: left.usd_micros.map(crate::agent_spend::usd_text),
+                usd: left.usd_micros.map(engine::eval_records::usd_text),
             },
         })
     }

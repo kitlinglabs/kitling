@@ -37,6 +37,8 @@ pub struct EvalRunReport {
     /// How many of the first `trials` were stored results the run reused instead of running.
     pub reused: usize,
     pub cancelled: bool,
+    /// The run stopped with trials left because it had spent its dollars.
+    pub out_of_dollars: bool,
 }
 
 /// A harness that refused the model a run asked it for: the run stopped at that trial

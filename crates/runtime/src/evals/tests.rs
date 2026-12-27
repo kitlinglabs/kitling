@@ -176,7 +176,7 @@ fn drafting_runs_on_the_given_model() -> TestResult {
         body: "Count syllables.".to_owned(),
         invocation: domain::eval_drafting::SkillInvocation::ModelOrUser,
     };
-    let drafted = draft_cases(
+    let (drafted, _) = draft_cases(
         &environment,
         HarnessId::ClaudeCode,
         &model("opus"),

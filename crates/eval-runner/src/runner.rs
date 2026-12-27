@@ -27,11 +27,13 @@ use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
 use domain::eval_suite::{CaseId, EvalCase, EvalEffort, EvalSuite};
 use domain::harness::HarnessId;
 use engine::eval_estimate::{Parallelism, PlannedWork};
+use engine::eval_records::{EvalSpend, MICROS_PER_CENT, usd_text};
 use engine::eval_run::{
     EvalCell, EvalRunReport, PlannedTrial, RunCells, RunDepth, RunPass, RunPause, TrialRecord,
     changed_cases, plan, tie_breaks,
 };
 use engine::eval_statistics::CONFIRM_TRIALS;
+use engine::eval_trial::reported_cost;
 use harnesses::trial::Env;
 
 use super::helper::EvalHelper;
@@ -106,7 +108,11 @@ pub struct EvalRunRequest {
     pub reused: Vec<TrialRecord>,
     pub confirm: ConfirmChanged,
     pub timeout: Duration,
+    /// The most each trial may spend, for a harness that can cap it.
     pub budget_usd: Option<String>,
+    /// The most the whole run may spend, judges included, in millionths of a dollar. It counts
+    /// what harnesses report.
+    pub run_budget_usd_micros: Option<u64>,
     pub parallelism: Parallelism,
     pub scratch: PathBuf,
     pub judge: Option<EvalHelper>,
@@ -138,7 +144,8 @@ pub enum EvalProgress<'a> {
     TrialFinished {
         record: &'a TrialRecord,
         transcript: Vec<u8>,
-        judge_tokens: u64,
+        /// What the trial spent, judges included.
+        spent: EvalSpend,
     },
     Paused(RunPause),
     Resumed,
@@ -177,6 +184,14 @@ pub fn run_eval(
         going: Mutex::new(Going::default()),
         landed: Condvar::new(),
         expected: request.expected_trial_tokens,
+        usd_budget: request.run_budget_usd_micros,
+        capped_workers: request
+            .harnesses
+            .iter()
+            .filter(|setup| caps_dollars(setup))
+            .map(|_| u64::from(request.parallelism.workers_per_harness.get()))
+            .sum(),
+        out_of_dollars: AtomicBool::new(false),
     };
     let mut run = Passes {
         request,
@@ -190,6 +205,7 @@ pub fn run_eval(
             trials: request.reused.clone(),
             reused: request.reused.len(),
             cancelled: false,
+            out_of_dollars: false,
         },
     };
     let first_pass = plan(
@@ -260,6 +276,10 @@ struct Pausing<'run> {
     going: Mutex<Going>,
     landed: Condvar,
     expected: Option<u64>,
+    usd_budget: Option<u64>,
+    /// How many trials can go at once in the harnesses that cap a trial's dollars.
+    capped_workers: u64,
+    out_of_dollars: AtomicBool,
 }
 
 #[derive(Default)]
@@ -268,9 +288,47 @@ struct Going {
     reserved: u64,
     ended: u64,
     ended_tokens: u64,
+    used_usd: u64,
+    reserved_usd: u64,
+    capped_trials: u64,
+}
+
+/// What a trial about to start may spend of the run's dollars.
+enum Dollars {
+    /// The run has no limit, or the harness can't be held to one.
+    Uncapped,
+    UpTo(u64),
+    /// The trials going hold all that is left.
+    Wait,
+    AllSpent,
 }
 
 impl Going {
+    /// An even share of what is neither spent nor held by a trial going, so trials side by side
+    /// never add up to more than `budget`.
+    fn dollars(&self, budget: Option<u64>, capped: bool, capped_workers: u64) -> Dollars {
+        let Some(budget) = budget else {
+            return Dollars::Uncapped;
+        };
+        let left = budget.saturating_sub(self.used_usd);
+        if left < MICROS_PER_CENT {
+            return Dollars::AllSpent;
+        }
+        if !capped {
+            return Dollars::Uncapped;
+        }
+        let free = left.saturating_sub(self.reserved_usd);
+        let share = free / capped_workers.saturating_sub(self.capped_trials).max(1);
+        // A harness takes its cap in whole cents.
+        if share >= MICROS_PER_CENT {
+            Dollars::UpTo(share)
+        } else if free >= MICROS_PER_CENT {
+            Dollars::UpTo(free)
+        } else {
+            Dollars::Wait
+        }
+    }
+
     fn expected(&self, prior: Option<u64>) -> u64 {
         self.ended_tokens
             .checked_div(self.ended)
@@ -283,6 +341,7 @@ const LANDED_POLL: Duration = Duration::from_millis(200);
 struct Reserved<'pausing, 'run> {
     pausing: &'pausing Pausing<'run>,
     tokens: u64,
+    usd_micros: Option<u64>,
 }
 
 impl Drop for Reserved<'_, '_> {
@@ -294,6 +353,10 @@ impl Drop for Reserved<'_, '_> {
             .unwrap_or_else(PoisonError::into_inner);
         going.trials = going.trials.saturating_sub(1);
         going.reserved = going.reserved.saturating_sub(self.tokens);
+        if let Some(cap) = self.usd_micros {
+            going.reserved_usd = going.reserved_usd.saturating_sub(cap);
+            going.capped_trials = going.capped_trials.saturating_sub(1);
+        }
         drop(going);
         self.pausing.landed.notify_all();
     }
@@ -311,6 +374,7 @@ impl<'run> Pausing<'run> {
         &'pausing self,
         sender: &mpsc::Sender<Worked<'_>>,
         cancel: &AtomicBool,
+        capped: bool,
     ) -> Option<Reserved<'pausing, 'run>> {
         loop {
             {
@@ -336,8 +400,9 @@ impl<'run> Pausing<'run> {
                     .saturating_add(expected)
                     > budget.get()
             });
+            let dollars = going.dollars(self.usd_budget, capped, self.capped_workers);
             // Nothing going: the trial starts, and the budget pauses the one after it.
-            if over && going.trials > 0 {
+            if (over && going.trials > 0) || matches!(dollars, Dollars::Wait) {
                 let (still_going, _) = self
                     .landed
                     .wait_timeout(going, LANDED_POLL)
@@ -345,12 +410,25 @@ impl<'run> Pausing<'run> {
                 drop(still_going);
                 continue;
             }
+            let usd_micros = match dollars {
+                Dollars::AllSpent => {
+                    self.out_of_dollars.store(true, Ordering::Relaxed);
+                    return None;
+                }
+                Dollars::UpTo(cap) => Some(cap),
+                Dollars::Uncapped | Dollars::Wait => None,
+            };
             going.trials += 1;
             going.reserved += expected;
+            if let Some(cap) = usd_micros {
+                going.reserved_usd += cap;
+                going.capped_trials += 1;
+            }
             drop(going);
             return Some(Reserved {
                 pausing: self,
                 tokens: expected,
+                usd_micros,
             });
         }
     }
@@ -359,24 +437,33 @@ impl<'run> Pausing<'run> {
         &self,
         sender: &mpsc::Sender<Worked<'_>>,
         cancel: &AtomicBool,
-        mut run: impl FnMut() -> (TrialRecord, Vec<u8>, u64),
-    ) -> Option<(TrialRecord, Vec<u8>, u64)> {
+        cap: Option<u64>,
+        mut run: impl FnMut() -> (TrialRecord, Vec<u8>, EvalSpend),
+    ) -> Option<(TrialRecord, Vec<u8>, EvalSpend)> {
         loop {
             let ended_before = self.ended.load(Ordering::Relaxed);
-            let (record, transcript, judge_tokens) = run();
+            let (record, transcript, judges) = run();
             let Some(pause) =
                 RunPause::of_outcome(&record.outcome, record.harness, self.waits.now_ms())
                     .filter(|pause| self.waits.pauses_on(pause))
             else {
                 let tokens = record.metrics.input_tokens.unwrap_or(0)
-                    + record.metrics.output_tokens.unwrap_or(0)
-                    + judge_tokens;
-                self.used.fetch_add(tokens, Ordering::Relaxed);
+                    + record.metrics.output_tokens.unwrap_or(0);
+                let mut spent = EvalSpend {
+                    tokens,
+                    // A trial stopped before its harness said what it cost may have spent all
+                    // it was allowed.
+                    usd_micros: reported_cost(&record.events)
+                        .or_else(|| cap.filter(|_| tokens > 0)),
+                };
+                spent += judges;
+                self.used.fetch_add(spent.tokens, Ordering::Relaxed);
                 let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
                 going.ended += 1;
-                going.ended_tokens += tokens;
+                going.ended_tokens += spent.tokens;
+                going.used_usd = going.used_usd.saturating_add(spent.usd_micros.unwrap_or(0));
                 drop(going);
-                return Some((record, transcript, judge_tokens));
+                return Some((record, transcript, spent));
             };
             let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
             // A pause that ended since this trial started already waited this limit out.
@@ -404,7 +491,7 @@ struct Passes<'run, 'progress> {
 
 enum Worked<'a> {
     Started(&'a PlannedTrial<'a>),
-    Finished(Box<TrialRecord>, Vec<u8>, u64),
+    Finished(Box<TrialRecord>, Vec<u8>, EvalSpend),
     Paused(RunPause),
     Resumed,
 }
@@ -452,7 +539,9 @@ impl Passes<'_, '_> {
                                 let Some(trial) = queue.get(*taken) else {
                                     return;
                                 };
-                                let Some(reserved) = pausing.before_trial(&sender, cancel) else {
+                                let capped = caps_dollars(&request.harnesses[trial.harness]);
+                                let Some(reserved) = pausing.before_trial(&sender, cancel, capped)
+                                else {
                                     return;
                                 };
                                 if sender.send(Worked::Started(trial)).is_err() {
@@ -462,9 +551,10 @@ impl Passes<'_, '_> {
                                 drop(taken);
                                 (trial, reserved)
                             };
-                            let Some((record, transcript, judge_tokens)) = pausing
-                                .run_until_result(&sender, cancel, || {
-                                    run_one(request, trial, env, cancel)
+                            let cap = reserved.usd_micros;
+                            let Some((record, transcript, spent)) =
+                                pausing.run_until_result(&sender, cancel, cap, || {
+                                    run_one(request, trial, cap, env, cancel)
                                 })
                             else {
                                 return;
@@ -473,7 +563,7 @@ impl Passes<'_, '_> {
                                 refused.store(true, Ordering::Relaxed);
                             }
                             if sender
-                                .send(Worked::Finished(Box::new(record), transcript, judge_tokens))
+                                .send(Worked::Finished(Box::new(record), transcript, spent))
                                 .is_err()
                             {
                                 return;
@@ -493,6 +583,7 @@ impl Passes<'_, '_> {
         if cancel.load(Ordering::Relaxed) {
             self.report.cancelled = true;
         }
+        self.report.out_of_dollars = pausing.out_of_dollars.load(Ordering::Relaxed);
     }
 
     fn receive(&mut self, worked: Worked<'_>) {
@@ -506,7 +597,7 @@ impl Passes<'_, '_> {
                     harness: self.harnesses[trial.harness],
                 });
             }
-            Worked::Finished(record, transcript, judge_tokens) => {
+            Worked::Finished(record, transcript, spent) => {
                 if matches!(
                     record.outcome,
                     TrialOutcome::Infrastructure {
@@ -518,7 +609,7 @@ impl Passes<'_, '_> {
                 (self.progress)(EvalProgress::TrialFinished {
                     record: &record,
                     transcript,
-                    judge_tokens,
+                    spent,
                 });
                 self.report.trials.push(*record);
             }
@@ -531,14 +622,16 @@ impl Passes<'_, '_> {
 fn run_one(
     request: &EvalRunRequest,
     planned: &PlannedTrial<'_>,
+    cap: Option<u64>,
     env: Env<'_>,
     cancel: &AtomicBool,
-) -> (TrialRecord, Vec<u8>, u64) {
+) -> (TrialRecord, Vec<u8>, EvalSpend) {
     let case = planned.case;
     let setup = &request.harnesses[planned.harness];
     let arm_input = &request.arms[planned.arm];
     let model = request.models.get(&setup.harness).map(String::as_str);
     let effort = request.efforts.get(&setup.harness);
+    let share = cap.map(usd_text);
     let run = run_trial(
         &TrialRequest {
             setup,
@@ -551,7 +644,7 @@ fn run_one(
             } else {
                 request.timeout
             },
-            budget_usd: request.budget_usd.as_deref(),
+            budget_usd: share.as_deref().or(request.budget_usd.as_deref()),
             scratch: &request.scratch,
             env,
             judge: request.judge.as_ref(),
@@ -582,7 +675,11 @@ fn run_one(
             .map(|judge| judge.model.clone()),
         events: run.events,
     };
-    (record, run.transcript, run.judge_tokens)
+    (record, run.transcript, run.judge_spent)
+}
+
+const fn caps_dollars(setup: &HarnessSetup) -> bool {
+    !setup.spec.budget_args.is_empty()
 }
 
 const fn is_refusal(outcome: &TrialOutcome) -> bool {
@@ -595,5 +692,5 @@ const fn is_refusal(outcome: &TrialOutcome) -> bool {
 }
 
 fn stops_here(report: &EvalRunReport) -> bool {
-    report.cancelled || report.model_refusal().is_some()
+    report.cancelled || report.out_of_dollars || report.model_refusal().is_some()
 }

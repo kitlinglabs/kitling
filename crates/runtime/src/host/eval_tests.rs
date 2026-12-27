@@ -396,6 +396,46 @@ fn a_runs_spend_counts_while_it_still_goes() -> TestResult {
 }
 
 #[test]
+fn a_run_stops_at_the_dollar_budget_and_none_starts_once_the_day_is_spent() -> TestResult {
+    let fixture = sealed_library()?;
+    let mut settings = settings(false);
+    settings.budget.per_run.usd_cents = Some(200);
+    settings.budget.per_day.usd_cents = Some(50);
+    let costing = RESULT.replace("\"usage\"", "\"total_cost_usd\":0.5,\"usage\"");
+    let host = host(&fixture, &printing(&[INIT, &costing]), settings)?;
+
+    let started = ok(send(&host, CLAUDE, Request::EvalStart(run_fields(None))))?;
+    assert_eq!(started["budget_usd"], "0.50", "what is left of the day");
+    let run_id = started["run_id"].as_str().ok_or("a run id")?;
+    let ended = ok(status(&host, CLAUDE, run_id, 50, None))?;
+    assert_eq!(ended["trials_started"], 1, "{ended}");
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert!(
+        ended.to_string().contains("spent its dollar budget"),
+        "{ended}"
+    );
+    assert_eq!(
+        crate::agent_spend::spent_today(&fixture.runtime, &noon())?.usd_micros,
+        Some(500_000)
+    );
+
+    let refused = send(&host, CLAUDE, Request::EvalStart(run_fields(None)));
+    assert_eq!(
+        code(&refused),
+        Some(ErrorCode::ApprovalRequired),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .error
+            .as_ref()
+            .is_some_and(|error| error.message.contains("today's eval dollars")),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_judges_tokens_count_against_the_day() -> TestResult {
     let fixture = library(&[("asks", "Write a haiku about rain.")])?;
     save_suite(

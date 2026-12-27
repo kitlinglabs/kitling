@@ -14,6 +14,7 @@ use domain::identifiers::RevisionId;
 use domain::resource::Resource;
 use engine::canonical_bundle::CanonicalBundle;
 use engine::eval_ending::{ChildEnding, classify, decided};
+use engine::eval_records::EvalSpend;
 use engine::eval_trial::{TrialEvent, TrialObservation, WorkspaceFile, awaits_judge, grade};
 use harnesses::spec::{HeadlessAuth, HeadlessTransport, PromptPlacement};
 use harnesses::trial::delivery::TrialDelivery;
@@ -94,7 +95,7 @@ pub(crate) struct TrialRun {
     pub transcript: Vec<u8>,
     pub events: Vec<TrialEvent>,
     pub server_tool_calls: Option<ServerToolCalls>,
-    pub judge_tokens: u64,
+    pub judge_spent: EvalSpend,
 }
 
 /// Why a trial couldn't be prepared or started: an infrastructure failure, never the skill's.
@@ -163,7 +164,7 @@ pub(crate) fn run_trial(request: &TrialRequest<'_>, cancel: &AtomicBool) -> Tria
             transcript: Vec::new(),
             events: Vec::new(),
             server_tool_calls: None,
-            judge_tokens: 0,
+            judge_spent: EvalSpend::default(),
         })
 }
 
@@ -210,7 +211,7 @@ fn run_in(
         unknown_model: &spec.model_errors,
         limit: &spec.limit_errors,
     };
-    let mut judge_tokens = 0;
+    let mut judge_spent = EvalSpend::default();
     let outcome = if let Some(outcome) = classify(
         &request.case.kind,
         ending,
@@ -224,9 +225,9 @@ fn run_in(
         // them passed. A trial that already failed is never judged and costs no judge call.
         let graded = grade(request.case, &observation);
         if awaits_judge(&graded) {
-            let (judged, tokens) = judgements(request, &observation, cancel);
+            let (judged, spent) = judgements(request, &observation, cancel);
             observation.judgements = judged;
-            judge_tokens = tokens;
+            judge_spent = spent;
             grade(request.case, &observation)
         } else {
             graded
@@ -239,7 +240,7 @@ fn run_in(
         transcript,
         events: observation.events,
         server_tool_calls,
-        judge_tokens,
+        judge_spent,
     })
 }
 
@@ -426,14 +427,14 @@ fn judgements(
     request: &TrialRequest<'_>,
     observation: &TrialObservation,
     cancel: &AtomicBool,
-) -> (Vec<engine::eval_trial::Judgement>, u64) {
+) -> (Vec<engine::eval_trial::Judgement>, EvalSpend) {
     let CaseKind::Task { graders } = &request.case.kind else {
-        return (Vec::new(), 0);
+        return (Vec::new(), EvalSpend::default());
     };
     let Some(judge) = request.judge else {
-        return (Vec::new(), 0);
+        return (Vec::new(), EvalSpend::default());
     };
-    let mut tokens = 0;
+    let mut spent = EvalSpend::default();
     let judged = graders
         .iter()
         .filter_map(|grader| match grader {
@@ -451,14 +452,14 @@ fn judgements(
             )
             .inspect_err(|error| tracing::warn!(%error, "the model judge gave no verdict"))
             .ok()?;
-            tokens += verdict.1;
+            spent += verdict.1;
             Some(engine::eval_trial::Judgement {
                 criterion: criterion.clone(),
                 verdict: verdict.0,
             })
         })
         .collect();
-    (judged, tokens)
+    (judged, spent)
 }
 
 struct Prepared {

@@ -47,6 +47,10 @@ pub enum TrialEvent {
         input_tokens: u64,
         output_tokens: u64,
     },
+    /// What the harness says the work since the last report cost.
+    Cost {
+        usd_micros: u64,
+    },
     TurnEnded,
     HarnessError {
         message: String,
@@ -156,6 +160,7 @@ impl TrialObservation {
                 TrialEvent::AssistantText { text } => text.clone(),
                 TrialEvent::Usage { .. }
                 | TrialEvent::MessageUsage { .. }
+                | TrialEvent::Cost { .. }
                 | TrialEvent::LimitReached { .. }
                 | TrialEvent::TurnEnded => continue,
                 TrialEvent::HarnessError { message } => format!("error {message}"),
@@ -212,6 +217,18 @@ impl TrialObservation {
         }
         metrics
     }
+}
+
+/// What the harness said the trial cost; `None` when it said nothing.
+#[must_use]
+pub fn reported_cost(events: &[TrialEvent]) -> Option<u64> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            TrialEvent::Cost { usd_micros } => Some(*usd_micros),
+            _ => None,
+        })
+        .reduce(u64::saturating_add)
 }
 
 pub const MAX_TRY_STEPS: usize = 60;

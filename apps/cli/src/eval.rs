@@ -598,7 +598,7 @@ fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
         &lookup,
         &interrupt_flag(),
     ) {
-        Ok(drafted) => drafted,
+        Ok((drafted, _spent)) => drafted,
         Err(error) => return fail(error),
     };
     let count = |kind: fn(&domain::eval_suite_reader::DraftKind) -> bool| {

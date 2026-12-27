@@ -225,6 +225,13 @@ impl EventSink {
         });
     }
 
+    /// `dollars` as the harness wrote it; nothing when it isn't an amount.
+    pub fn cost(&mut self, dollars: Option<&Value>) {
+        if let Some(usd_micros) = usd_micros(dollars) {
+            self.events.push(TrialEvent::Cost { usd_micros });
+        }
+    }
+
     pub fn turn_ended(&mut self) {
         self.events.push(TrialEvent::TurnEnded);
     }
@@ -248,6 +255,20 @@ pub fn str_at<'v>(value: &'v Value, key: &str) -> &'v str {
 #[must_use]
 pub fn u64_at(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// A harness's dollar amount in millionths; `None` when it isn't an amount.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a float cast saturates, and negative amounts are refused first"
+)]
+pub fn usd_micros(dollars: Option<&Value>) -> Option<u64> {
+    dollars?
+        .as_f64()
+        .filter(|dollars| *dollars >= 0.0)
+        .map(|dollars| (dollars * 1_000_000.0).round() as u64)
 }
 
 fn claude_tokens(usage: &Value) -> (u64, u64) {
@@ -383,6 +404,7 @@ impl PrintParser {
                     let (input, output) = claude_tokens(usage);
                     self.sink.usage(input, output);
                 }
+                self.sink.cost(value.get("total_cost_usd"));
                 // The turn cap (`--max-turns`, trigger trials) ends the turn; it isn't the
                 // harness failing, so the trial is graded on what it did.
                 let capped = str_at(value, "subtype") == "error_max_turns";
@@ -518,6 +540,7 @@ impl PrintParser {
                             + u64_at(usage, "cacheWrite"),
                         u64_at(usage, "output"),
                     );
+                    self.sink.cost(usage.pointer("/cost/total"));
                 }
             }
             Some("agent_end") => self.sink.turn_ended(),
@@ -664,7 +687,7 @@ mod tests {
         r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"t3","name":"Write","input":{"file_path":"/trial/ws/poem.md","content":"x"}}]}}"#,
         r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":false,"content":""}]}}"#,
         r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Cold drops tap the glass"}]}}"#,
-        r#"{"type":"result","subtype":"success","is_error":false,"result":"Cold drops","usage":{"input_tokens":2,"cache_creation_input_tokens":6476,"cache_read_input_tokens":11842,"output_tokens":35}}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"Cold drops","total_cost_usd":0.0123456,"usage":{"input_tokens":2,"cache_creation_input_tokens":6476,"cache_read_input_tokens":11842,"output_tokens":35}}"#,
     ];
 
     #[test]
@@ -693,6 +716,7 @@ mod tests {
             output_tokens: 35
         }));
         assert_eq!(events.last(), Some(&TrialEvent::TurnEnded));
+        assert_eq!(engine::eval_trial::reported_cost(&events), Some(12_346));
     }
 
     #[test]
@@ -900,7 +924,7 @@ mod tests {
                 r#"{"type":"tool_execution_end","toolName":"read","args":{"path":"/trial/home/.pi/agent/skills/haiku-writer/SKILL.md"},"isError":false}"#,
                 r#"{"type":"tool_execution_end","toolName":"write","args":{"path":"/trial/ws/poem.md","content":"x"},"isError":false}"#,
                 r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Rain on the glass"}],"stopReason":"stop"}}"#,
-                r#"{"type":"turn_end","message":{"role":"assistant","usage":{"input":10,"output":5,"cacheRead":2,"cacheWrite":0}}}"#,
+                r#"{"type":"turn_end","message":{"role":"assistant","usage":{"input":10,"output":5,"cacheRead":2,"cacheWrite":0,"cost":{"input":0.004,"output":0.0002,"total":0.0042}}}}"#,
                 r#"{"type":"agent_end","messages":[]}"#,
             ],
         );
@@ -911,6 +935,7 @@ mod tests {
         assert!(events.contains(&TrialEvent::FileWritten {
             path: "poem.md".to_owned()
         }));
+        assert_eq!(engine::eval_trial::reported_cost(&events), Some(4_200));
         assert!(events.contains(&TrialEvent::Usage {
             input_tokens: 12,
             output_tokens: 5

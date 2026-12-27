@@ -10,7 +10,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use domain::harness::HarnessId;
+use engine::eval_records::EvalSpend;
 use harnesses::spec::{HeadlessTransport, PrintFormat, display_name};
+use harnesses::trial::events::usd_micros;
 use harnesses::trial::{Env, Next};
 use serde_json::Value;
 
@@ -110,18 +112,6 @@ impl EvalHelper {
         timeout: Duration,
         env: Env<'_>,
         cancel: &AtomicBool,
-    ) -> Result<Value, HelperError> {
-        self.ask_counted(schema, prompt, timeout, env, cancel)
-            .map(|answer| answer.value)
-    }
-
-    pub fn ask_counted(
-        &self,
-        schema: &str,
-        prompt: &str,
-        timeout: Duration,
-        env: Env<'_>,
-        cancel: &AtomicBool,
     ) -> Result<Answer, HelperError> {
         let harness_name = display_name(self.harness);
         let headless = harnesses::spec::spec(self.harness).headless.as_ref();
@@ -202,7 +192,10 @@ impl EvalHelper {
                         harness: harness_name,
                     },
                 )?,
-                tokens: used_tokens_for(&output, format),
+                spent: EvalSpend {
+                    tokens: used_tokens_for(&output, format).unwrap_or(0),
+                    usd_micros: reported_cost(&output),
+                },
             }),
         }
     }
@@ -211,7 +204,29 @@ impl EvalHelper {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Answer {
     pub value: Value,
-    pub tokens: Option<u64>,
+    pub spent: EvalSpend,
+}
+
+/// What Claude Code's closing result says the answer cost; Codex says nothing.
+fn reported_cost(output: &str) -> Option<u64> {
+    usd_micros(
+        result_events(output)
+            .iter()
+            .find_map(|event| event.get("total_cost_usd")),
+    )
+}
+
+/// The `result` events of Claude Code's `--output-format json`: one, or a list with the rest.
+fn result_events(output: &str) -> Vec<Value> {
+    let events = match serde_json::from_str::<Value>(output.trim()) {
+        Ok(Value::Array(events)) => events,
+        Ok(single) => vec![single],
+        Err(_) => Vec::new(),
+    };
+    events
+        .into_iter()
+        .filter(|event| event.get("type").and_then(Value::as_str) == Some("result"))
+        .collect()
 }
 
 fn used_tokens_for(output: &str, format: Option<PrintFormat>) -> Option<u64> {
@@ -247,15 +262,8 @@ fn codex_used_tokens(output: &str) -> Option<u64> {
 }
 
 fn used_tokens(output: &str) -> Option<u64> {
-    let value = serde_json::from_str::<Value>(output.trim()).ok()?;
-    let events = match value {
-        Value::Array(events) => events,
-        single => vec![single],
-    };
-    let usage = events
-        .iter()
-        .filter(|event| event.get("type").and_then(Value::as_str) == Some("result"))
-        .find_map(|event| event.get("usage"))?;
+    let events = result_events(output);
+    let usage = events.iter().find_map(|event| event.get("usage"))?;
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     Some(
         count("input_tokens")
@@ -292,14 +300,8 @@ fn codex_structured_output(output: &str) -> Option<Value> {
 
 #[must_use]
 pub(crate) fn structured_output(output: &str) -> Option<Value> {
-    let value = serde_json::from_str::<Value>(output.trim()).ok()?;
-    let events = match value {
-        Value::Array(events) => events,
-        single => vec![single],
-    };
-    events
+    result_events(output)
         .into_iter()
-        .filter(|event| event.get("type").and_then(Value::as_str) == Some("result"))
         .find_map(|mut event| event.get_mut("structured_output").map(Value::take))
 }
 #[cfg(test)]
@@ -387,7 +389,7 @@ mod tests {
             &env,
             &AtomicBool::new(false),
         )?;
-        assert_eq!(answer, serde_json::json!({ "verdict": "pass" }));
+        assert_eq!(answer.value, serde_json::json!({ "verdict": "pass" }));
         let arguments: Vec<String> = std::fs::read_to_string(folder.path().join("args"))?
             .lines()
             .map(str::to_owned)
@@ -469,14 +471,14 @@ mod tests {
             folder.path(),
             r#"[{"type":"result","structured_output":{"verdict":"pass"},"usage":{"input_tokens":12,"cache_creation_input_tokens":100,"cache_read_input_tokens":300,"output_tokens":8}}]"#,
         )?;
-        let answer = helper.ask_counted(
+        let answer = helper.ask(
             "{}",
             "q",
             Duration::from_secs(20),
             &env,
             &AtomicBool::new(false),
         )?;
-        assert_eq!(answer.tokens, Some(420));
+        assert_eq!(answer.spent.tokens, 420);
         assert_eq!(
             used_tokens(r#"{"type":"result","structured_output":{}}"#),
             None

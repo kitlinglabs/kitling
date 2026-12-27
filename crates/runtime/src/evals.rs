@@ -56,7 +56,7 @@ use engine::eval_overview::{
     EvalOverview, LoadedHead, LoadedSkill, RunTook, SuiteError, build_overview,
 };
 use engine::eval_records::{
-    EvalArmKey, EvalRevision, EvalRunBegin, EvalRunEnd, EvalTrialRecord, EvalTrialWrite,
+    EvalArmKey, EvalRevision, EvalRunBegin, EvalRunEnd, EvalSpend, EvalTrialRecord, EvalTrialWrite,
     LatestEvalArm, LatestEvalResults, Transcript,
 };
 use engine::eval_reuse::{Reusable, RunContext};
@@ -259,6 +259,8 @@ pub enum EvalError {
     ModelRefused(ModelRefusal),
     #[error("the run couldn't start: {0}")]
     Thread(String),
+    #[error("the run spent its dollar budget; the trials it finished are kept")]
+    OutOfDollars,
     /// Claude Code, which drafts cases, can't run here.
     #[error(transparent)]
     Probe(#[from] ProbeError),
@@ -953,6 +955,7 @@ fn plan_arms(
             confirm,
             timeout: options.timeout,
             budget_usd: options.budget_usd.clone(),
+            run_budget_usd_micros: None,
             parallelism: options.parallelism,
             scratch: environment
                 .scratch_root
@@ -1038,7 +1041,7 @@ pub fn run(
     // A harness that refused its model fails every trial alike: the run failed.
     let status = if report.model_refusal().is_some() {
         EvalRunStatus::Failed
-    } else if report.cancelled || cancel.load(Ordering::Relaxed) {
+    } else if report.cancelled || report.out_of_dollars || cancel.load(Ordering::Relaxed) {
         EvalRunStatus::Cancelled
     } else if report
         .ran()
@@ -1092,6 +1095,8 @@ pub struct FinishedTrial {
     pub kind: TrialKind,
     pub outcome: TrialOutcome,
     pub tokens: Option<u64>,
+    /// What the harness said it cost, judges included.
+    pub usd_micros: Option<u64>,
     pub duration_ms: u64,
     pub steps: Vec<TryStep>,
 }
@@ -1139,7 +1144,7 @@ impl From<EvalError> for EvalRunFailure {
                 reasons: skipped.iter().map(cannot_run).collect(),
             },
             EvalError::Skill(_) => EvalRunFailureKind::Skill,
-            EvalError::Thread(_) => EvalRunFailureKind::Stopped,
+            EvalError::Thread(_) | EvalError::OutOfDollars => EvalRunFailureKind::Stopped,
             EvalError::UpToDate => EvalRunFailureKind::UpToDate,
             EvalError::ModelRefused(refusal) => EvalRunFailureKind::ModelRefused(refusal.clone()),
             EvalError::NoTests
@@ -1438,9 +1443,9 @@ impl Going<'_> {
                 EvalProgress::TrialFinished {
                     record,
                     transcript,
-                    judge_tokens,
+                    spent,
                 } => {
-                    match recorder.record(record, transcript, judge_tokens) {
+                    match recorder.record(record, transcript, spent) {
                         Ok(trial) => {
                             let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
                         }
@@ -1507,7 +1512,7 @@ struct RunRecorder<'a> {
     started_at_ms: i64,
     delivered: Vec<(Arm, DeliveredDigest)>,
     failed: Option<EvalError>,
-    judge_tokens: std::cell::Cell<u64>,
+    tokens: std::cell::Cell<u64>,
 }
 
 impl<'a> RunRecorder<'a> {
@@ -1544,7 +1549,7 @@ impl<'a> RunRecorder<'a> {
                     .map(|arm| (arm.arm(), arm.delivered_digest()))
                     .collect(),
                 failed: None,
-                judge_tokens: std::cell::Cell::new(0),
+                tokens: std::cell::Cell::new(0),
             }),
             _ => Err(unexpected("an eval write")),
         }
@@ -1554,7 +1559,7 @@ impl<'a> RunRecorder<'a> {
         &self,
         trial: &TrialRecord,
         transcript: Vec<u8>,
-        judge_tokens: u64,
+        spent: EvalSpend,
     ) -> Result<FinishedTrial, EvalError> {
         let suite = &self.plan.request.suite;
         let kind = suite
@@ -1605,17 +1610,10 @@ impl<'a> RunRecorder<'a> {
                 kind,
                 outcome: trial.outcome.clone(),
                 tokens: {
-                    self.judge_tokens
-                        .set(self.judge_tokens.get() + judge_tokens);
-                    (trial.metrics.input_tokens.is_some()
-                        || trial.metrics.output_tokens.is_some()
-                        || judge_tokens > 0)
-                        .then(|| {
-                            trial.metrics.input_tokens.unwrap_or(0)
-                                + trial.metrics.output_tokens.unwrap_or(0)
-                                + judge_tokens
-                        })
+                    self.tokens.set(self.tokens.get() + spent.tokens);
+                    (spent.tokens > 0).then_some(spent.tokens)
                 },
+                usd_micros: spent.usd_micros,
                 duration_ms: trial.metrics.duration_ms,
                 steps,
             }),
@@ -1633,10 +1631,7 @@ impl<'a> RunRecorder<'a> {
             subject: self.target.subject,
             took: RunTook {
                 duration_ms: u64::try_from(finished_at_ms - self.started_at_ms).unwrap_or(0),
-                tokens: ran.iter().fold(self.judge_tokens.get(), |sum, trial| {
-                    sum + trial.metrics.input_tokens.unwrap_or(0)
-                        + trial.metrics.output_tokens.unwrap_or(0)
-                }),
+                tokens: self.tokens.get(),
             },
         };
         let end = EvalRunEnd {
@@ -1654,6 +1649,11 @@ impl<'a> RunRecorder<'a> {
         let ended = match outcome.report.model_refusal() {
             Some(refusal) => ended.and(Err(EvalError::ModelRefused(refusal))),
             None => ended,
+        };
+        let ended = if outcome.report.out_of_dollars {
+            ended.and(Err(EvalError::OutOfDollars))
+        } else {
+            ended
         };
         self.failed.map_or(ended, Err)
     }
@@ -2054,7 +2054,8 @@ pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalErro
 /// shouldn't load it, and tasks with the files they start from, one judged sentence and file
 /// checks, tidied for review (`domain::eval_drafting::tidy_drafts`). Every case is new
 /// (`id: None`), for the person to edit before anything is saved. It blocks for up to a few
-/// minutes: call it on a thread of its own; `cancel` stops it.
+/// minutes: call it on a thread of its own; `cancel` stops it. The cases come with what the
+/// harness said they cost.
 pub fn draft_cases(
     environment: &EvalEnvironment,
     harness: HarnessId,
@@ -2062,7 +2063,7 @@ pub fn draft_cases(
     effort: Option<&EvalEffort>,
     source: &DraftSource,
     cancel: &AtomicBool,
-) -> Result<Vec<DraftCase>, EvalError> {
+) -> Result<(Vec<DraftCase>, EvalSpend), EvalError> {
     let lookup = environment.lookup();
     let helper = eval_helper(environment, harness, model.as_str(), effort, &lookup)?;
     Ok(eval_runner::draft::draft_tests(

@@ -123,6 +123,7 @@ impl EvalDrafter for HarnessDrafter {
                     &source,
                     &cancel,
                 )
+                .map(|(cases, _spent)| cases)
                 .map_err(|error| error.to_string());
                 let _ = answer.send_blocking(drafted);
             });

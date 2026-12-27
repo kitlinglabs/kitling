@@ -129,7 +129,7 @@ impl LibraryEvalPort for SqliteLibraryBackend {
         &mut self,
         day: &str,
         _operation: &OperationContext,
-    ) -> Result<OperationResult<engine::eval_records::AgentEvalSpend>, Self::Error> {
+    ) -> Result<OperationResult<engine::eval_records::EvalSpend>, Self::Error> {
         self.with_index_store(|store| store.agent_eval_spend(day))
             .map(OperationResult::Completed)
     }
