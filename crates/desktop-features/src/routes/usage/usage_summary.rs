@@ -15,6 +15,7 @@ use domain::resource::ResourceKind;
 use engine::insights::usage_overview::{
     INSTRUCTION_LINES_GUIDANCE, UsageOverview, UsageRow, UsageVerdict, earns_its_place,
 };
+use std::collections::HashMap;
 
 pub(crate) const BACK: &str = "Back to Usage";
 pub(crate) const USED_COLUMN_NAME: &str = "Name";
@@ -107,6 +108,8 @@ pub(crate) struct UsedRow {
     /// The whole row in words, with the units and trend the cells leave to the headings and the
     /// bars: "review, Skill, Used 12 times, fading, 92 tokens at start, 1,420 per use".
     pub(crate) label: String,
+    /// Where its row is among those of the page's Used group, whose actions its menu offers.
+    pub(crate) earning: Option<usize>,
     loads: u64,
     idle_tokens: u64,
 }
@@ -400,13 +403,17 @@ fn finish(
     Summary {
         fixes,
         all_clear,
-        used: used_section(overview, now_ms),
+        used: used_section(overview, loads, now_ms),
         set_aside,
         reviews,
     }
 }
 
-fn used_section(overview: &UsageOverview, now_ms: i64) -> Option<UsedSection> {
+fn used_section(
+    overview: &UsageOverview,
+    loads_section: &LoadsSection,
+    now_ms: i64,
+) -> Option<UsedSection> {
     let mut rows = overview
         .listed
         .iter()
@@ -417,15 +424,27 @@ fn used_section(overview: &UsageOverview, now_ms: i64) -> Option<UsedSection> {
     }
     // Most used first; what was kept rather than used after it.
     rows.sort_by_key(|row| std::cmp::Reverse(loads(row)));
+    let earning = loads_section
+        .groups
+        .iter()
+        .find(|group| group.kind == GroupKind::Earning)
+        .into_iter()
+        .flat_map(|group| &group.rows)
+        .enumerate()
+        .map(|(index, load)| (&load.resource_id, index))
+        .collect::<HashMap<_, _>>();
     Some(UsedSection {
         heading: format!("Used {}", period_phrase(overview.window)),
         count: grouped(rows.len() as u64),
         kinds: kind_filters(rows.iter().map(|row| row.kind)),
-        rows: rows.into_iter().map(|row| used_row(row, now_ms)).collect(),
+        rows: rows
+            .into_iter()
+            .map(|row| used_row(row, earning.get(&row.resource_id).copied(), now_ms))
+            .collect(),
     })
 }
 
-fn used_row(row: &UsageRow, now_ms: i64) -> UsedRow {
+fn used_row(row: &UsageRow, earning: Option<usize>, now_ms: i64) -> UsedRow {
     let usage = usage_text(row, now_ms);
     let busiest = row.load_buckets.iter().copied().max().unwrap_or(0);
     #[allow(
@@ -469,6 +488,7 @@ fn used_row(row: &UsageRow, now_ms: i64) -> UsedRow {
         startup: startup.unwrap_or_else(|| UNKNOWN_SIZE.to_owned()),
         per_use,
         label,
+        earning,
         loads: loads(row),
         idle_tokens: row.idle_tokens,
     }

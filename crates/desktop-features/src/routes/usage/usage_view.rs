@@ -198,6 +198,17 @@ impl UsageRead {
     }
 }
 
+/// What the selected rows add up to, and which of the selection's actions suit all of them.
+pub(super) struct SelectionFacts {
+    pub(super) idle_tokens: u64,
+    /// Keep applies only to what wasn't picked up: a selection holding anything else doesn't
+    /// offer it.
+    pub(super) can_keep: bool,
+    /// Only when I ask applies to Skills and Commands a harness they reach leaves out of the
+    /// startup list.
+    pub(super) can_turn_off_automatic_invocation: bool,
+}
+
 const OVERVIEW_FRESH_MS: i64 = 60_000;
 
 pub(crate) struct UsageView {
@@ -474,16 +485,22 @@ impl UsageView {
         Some(page)
     }
 
+    /// The shown overview's rows among `ids`; a Resource it lists twice comes twice.
+    fn listed_rows<'a>(
+        &'a self,
+        ids: &'a BTreeSet<ResourceId>,
+    ) -> impl Iterator<Item = &'a UsageRow> {
+        self.read
+            .shown()
+            .into_iter()
+            .flat_map(|(overview, _)| overview.candidates.iter().chain(&overview.listed))
+            .filter(|row| ids.contains(&row.resource_id))
+    }
+
     fn listed_among(&self, ids: &BTreeSet<ResourceId>) -> Vec<UsageRow> {
-        let Some((overview, _)) = self.read.shown() else {
-            return Vec::new();
-        };
         let mut seen = BTreeSet::new();
-        overview
-            .candidates
-            .iter()
-            .chain(&overview.listed)
-            .filter(|row| ids.contains(&row.resource_id) && seen.insert(&row.resource_id))
+        self.listed_rows(ids)
+            .filter(|row| seen.insert(&row.resource_id))
             .cloned()
             .collect()
     }
@@ -583,27 +600,32 @@ impl UsageView {
             .any(|resource_id| route.resource_mutation_pending(resource_id))
     }
 
-    pub(super) fn selected_idle_tokens(&self) -> u64 {
-        self.listed_among(&self.selected)
-            .iter()
-            .map(|row| row.idle_tokens)
-            .sum()
-    }
-
-    /// Keep applies only to what wasn't picked up: a selection holding anything else doesn't
-    /// offer it.
-    pub(super) fn selection_is_not_picked_up(&self) -> bool {
-        let rows = self.listed_among(&self.selected);
-        rows.len() == self.selected.len() && rows.iter().all(not_picked_up)
-    }
-
-    /// Only when I ask applies to Skills and Commands a harness they reach leaves out of the
-    /// startup list.
-    pub(super) fn selection_can_turn_off_automatic_invocation(
-        &self,
-        saves: impl Fn(&ResourceId) -> bool,
-    ) -> bool {
-        !self.selected.is_empty() && self.selected.iter().all(saves)
+    /// Read on every frame the selection bar shows, so each row is looked at once.
+    pub(super) fn selection_facts(&self, page: Option<&UsagePage>) -> SelectionFacts {
+        let mut found = BTreeSet::new();
+        let mut idle_tokens = 0;
+        let mut all_not_picked_up = true;
+        for row in self.listed_rows(&self.selected) {
+            if found.insert(&row.resource_id) {
+                idle_tokens += row.idle_tokens;
+                all_not_picked_up &= not_picked_up(row);
+            }
+        }
+        let saving = page
+            .and_then(|page| page.loads.as_ref())
+            .into_iter()
+            .flat_map(|loads| &loads.groups)
+            .flat_map(|group| &group.rows)
+            .filter(|row| {
+                row.saves_without_automatic_invocation && self.selected.contains(&row.resource_id)
+            })
+            .map(|row| &row.resource_id)
+            .collect::<BTreeSet<_>>();
+        SelectionFacts {
+            idle_tokens,
+            can_keep: found.len() == self.selected.len() && all_not_picked_up,
+            can_turn_off_automatic_invocation: saving.len() == self.selected.len(),
+        }
     }
 
     pub(super) fn delete(&self, ids: &BTreeSet<ResourceId>, cx: &mut Context<Self>) {

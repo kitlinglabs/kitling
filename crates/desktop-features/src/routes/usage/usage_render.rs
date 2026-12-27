@@ -602,23 +602,12 @@ impl UsageView {
         buttons
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "renders the pinned selection toolbar for both Unused and Still loading reviews"
-    )]
     fn selection_bar(&self, page: Option<&UsagePage>, cx: &Context<Self>) -> AnyElement {
         let count = self.selected.len();
-        let summary =
-            SharedString::from(copy::selection_summary(count, self.selected_idle_tokens()));
+        let facts = self.selection_facts(page);
+        let summary = SharedString::from(copy::selection_summary(count, facts.idle_tokens));
         // A change in flight shows as busy: the selection can't start another until it ends.
         let busy = self.is_busy(cx);
-        let saves_without_automatic_invocation = |id: &ResourceId| {
-            page.and_then(|page| page.loads.as_ref())
-                .into_iter()
-                .flat_map(|loads| &loads.groups)
-                .flat_map(|group| &group.rows)
-                .any(|row| &row.resource_id == id && row.saves_without_automatic_invocation)
-        };
         let view = cx.weak_entity();
         let with_selection =
             move |act: fn(&mut Self, BTreeSet<ResourceId>, &mut Window, &mut Context<Self>)| {
@@ -667,7 +656,7 @@ impl UsageView {
             .when(self.review != Some(Review::StillLoading), |bar| {
                 bar
                     // Only what wasn't picked up can be kept listed.
-                    .when(self.selection_is_not_picked_up(), |bar| {
+                    .when(facts.can_keep, |bar| {
                         bar.child(
                             app_button("usage-selection-keep", ButtonRole::Neutral)
                                 .small()
@@ -678,27 +667,22 @@ impl UsageView {
                                 })),
                         )
                     })
-                    .when(
-                        self.selection_can_turn_off_automatic_invocation(
-                            saves_without_automatic_invocation,
-                        ),
-                        |bar| {
-                            bar.child(
-                                app_button(
-                                    "usage-selection-automatic-invocation-off",
-                                    ButtonRole::Neutral,
-                                )
-                                .small()
-                                .label(copy::ONLY_WHEN_I_ASK)
-                                .disabled(busy)
-                                .on_click(with_selection(
-                                    |view, selected, window, cx| {
-                                        view.set_automatic_invocation(&selected, false, window, cx);
-                                    },
-                                )),
+                    .when(facts.can_turn_off_automatic_invocation, |bar| {
+                        bar.child(
+                            app_button(
+                                "usage-selection-automatic-invocation-off",
+                                ButtonRole::Neutral,
                             )
-                        },
-                    )
+                            .small()
+                            .label(copy::ONLY_WHEN_I_ASK)
+                            .disabled(busy)
+                            .on_click(with_selection(
+                                |view, selected, window, cx| {
+                                    view.set_automatic_invocation(&selected, false, window, cx);
+                                },
+                            )),
+                        )
+                    })
                     .child(
                         app_button("usage-selection-delete", ButtonRole::Destructive)
                             .small()
@@ -1450,14 +1434,7 @@ impl UsageView {
     ) -> AnyElement {
         let theme = cx.theme();
         let mixed = used.mixed_kinds();
-        let actions_of = |row: &UsedRow| {
-            earning.and_then(|group| {
-                group
-                    .rows
-                    .iter()
-                    .find(|load| load.resource_id == row.resource_id)
-            })
-        };
+        let actions_of = |row: &UsedRow| earning?.rows.get(row.earning?);
         v_flex()
             .id("usage-used")
             .test_support()
