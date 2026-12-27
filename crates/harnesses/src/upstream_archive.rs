@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::rc::Rc;
 
+use domain::portable_package::MAX_PACKAGE_STATE_BYTES;
 use domain::upstream::{UpstreamFile, UpstreamPath};
 use flate2::read::GzDecoder;
 use tar::EntryType;
@@ -42,7 +43,9 @@ impl ArchiveLimits {
         compressed_bytes: 1024 * 1024 * 1024,
         unpacked_bytes: 2 * 1024 * 1024 * 1024,
         bundle: BundleLimits {
-            file_bytes: BundleLimits::STANDARD.file_bytes,
+            // The state file is the largest; the package reader holds every other file to its
+            // manifest and the bundle limits.
+            file_bytes: MAX_PACKAGE_STATE_BYTES,
             total_bytes: 2 * 1024 * 1024 * 1024,
             files: 500_000,
         },
@@ -71,6 +74,19 @@ pub enum ArchiveRefusal {
     Oversized(String),
     #[error(transparent)]
     Bundle(#[from] BundleRefusal),
+}
+
+impl ArchiveRefusal {
+    /// Whether the archive is sound but holds more than its reader takes.
+    #[must_use]
+    pub const fn is_size_limit(&self) -> bool {
+        matches!(
+            self,
+            Self::TooLarge
+                | Self::Oversized(_)
+                | Self::Bundle(BundleRefusal::TooManyFiles(_) | BundleRefusal::TooLarge(_))
+        )
+    }
 }
 
 struct CappedReader<R> {
@@ -124,6 +140,20 @@ pub fn read_library_archive(reader: impl Read) -> Result<Vec<UpstreamFile>, Arch
     read_tarball_with(reader, None, ArchiveLimits::LIBRARY)
 }
 
+/// Reads a finished Library file as [`read_library_archive`] would, keeping none of it.
+pub fn check_library_archive(reader: impl Read) -> Result<(), ArchiveRefusal> {
+    check_tarball_with(reader, ArchiveLimits::LIBRARY)
+}
+
+fn check_tarball_with(reader: impl Read, limits: ArchiveLimits) -> Result<(), ArchiveRefusal> {
+    visit_tarball(reader, None, limits, |_, _, size, entry| {
+        match io::copy(entry, &mut io::sink()) {
+            Ok(read) if read == size => Ok(()),
+            _ => Err(ArchiveRefusal::Corrupt),
+        }
+    })
+}
+
 pub fn read_tarball(
     reader: impl Read,
     source: Option<&UpstreamPath>,
@@ -136,6 +166,27 @@ pub(crate) fn read_tarball_with(
     source: Option<&UpstreamPath>,
     limits: ArchiveLimits,
 ) -> Result<Vec<UpstreamFile>, ArchiveRefusal> {
+    let mut files = Vec::new();
+    visit_tarball(reader, source, limits, |path, executable, size, entry| {
+        files.push(UpstreamFile {
+            path,
+            content: read_file(entry, size)?,
+            executable,
+        });
+        Ok(())
+    })?;
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(files)
+}
+
+/// Checks every entry and hands each file under `source` to `take`: its path, whether it is
+/// executable, its size, and its bytes.
+fn visit_tarball(
+    reader: impl Read,
+    source: Option<&UpstreamPath>,
+    limits: ArchiveLimits,
+    mut take: impl FnMut(String, bool, u64, &mut dyn Read) -> Result<(), ArchiveRefusal>,
+) -> Result<(), ArchiveRefusal> {
     let hit = Rc::new(Cell::new(false));
     let compressed = CappedReader {
         inner: reader,
@@ -158,7 +209,7 @@ pub(crate) fn read_tarball_with(
     let mut root: Option<String> = None;
     let mut folders = BTreeSet::new();
     let mut found = false;
-    let mut files = Vec::new();
+    let mut any_file = false;
     for entry in entries {
         let mut entry = entry.map_err(|_| failed(&hit))?;
         let entry_type = entry.header().entry_type();
@@ -204,22 +255,24 @@ pub(crate) fn read_tarball_with(
                 let EntryKind::File { executable, size } = kind else {
                     return Err(ArchiveRefusal::Corrupt);
                 };
-                files.push(UpstreamFile {
-                    path: relative,
-                    content: read_file(&mut entry, size, &hit)?,
-                    executable,
-                });
+                any_file = true;
+                take(relative, executable, size, &mut entry).map_err(|refusal| {
+                    if hit.get() {
+                        ArchiveRefusal::TooLarge
+                    } else {
+                        refusal
+                    }
+                })?;
             }
         }
     }
     if hit.get() {
         return Err(ArchiveRefusal::TooLarge);
     }
-    if !found || (source.is_some() && files.is_empty() && folders.is_empty()) {
+    if !found || (source.is_some() && !any_file && folders.is_empty()) {
         return Err(ArchiveRefusal::PathNotFound);
     }
-    files.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(files)
+    Ok(())
 }
 
 const fn failed(hit: &Cell<bool>) -> ArchiveRefusal {
@@ -251,17 +304,13 @@ fn admit_folders(
     Ok(())
 }
 
-fn read_file(
-    entry: &mut impl Read,
-    size: u64,
-    hit: &Cell<bool>,
-) -> Result<Vec<u8>, ArchiveRefusal> {
+fn read_file(entry: &mut dyn Read, size: u64) -> Result<Vec<u8>, ArchiveRefusal> {
     let capacity = usize::try_from(size).map_err(|_| ArchiveRefusal::TooLarge)?;
     let mut content = Vec::with_capacity(capacity);
     entry
         .take(size.saturating_add(1))
         .read_to_end(&mut content)
-        .map_err(|_| failed(hit))?;
+        .map_err(|_| ArchiveRefusal::Corrupt)?;
     if content.len() != capacity {
         return Err(ArchiveRefusal::Corrupt);
     }
@@ -446,6 +495,55 @@ mod tests {
                 Err(refusal)
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_finished_library_file_is_checked_with_the_limits_its_reader_has() -> TestResult {
+        let library = ArchiveLimits::LIBRARY;
+        let bytes = tarball(&[
+            Item::File("state.json", &[b' '; 4096], 0o644),
+            Item::File("resources/one/canonical/SKILL.md", b"# One\n", 0o644),
+        ])?;
+        assert_eq!(check_library_archive(bytes.as_slice()), Ok(()));
+        for (limits, refusal) in [
+            (
+                ArchiveLimits {
+                    compressed_bytes: 16,
+                    ..library
+                },
+                ArchiveRefusal::TooLarge,
+            ),
+            (
+                ArchiveLimits {
+                    unpacked_bytes: 4096,
+                    ..library
+                },
+                ArchiveRefusal::TooLarge,
+            ),
+            (
+                ArchiveLimits {
+                    bundle: BundleLimits {
+                        files: 1,
+                        ..library.bundle
+                    },
+                    ..library
+                },
+                ArchiveRefusal::Bundle(BundleRefusal::TooManyFiles(1)),
+            ),
+        ] {
+            let checked = check_tarball_with(bytes.as_slice(), limits);
+            assert_eq!(checked, Err(refusal));
+            assert!(checked.is_err_and(|refusal| refusal.is_size_limit()));
+            assert_eq!(
+                read_tarball_with(bytes.as_slice(), None, limits).map(|_| ()),
+                check_tarball_with(bytes.as_slice(), limits)
+            );
+        }
+        assert_eq!(
+            check_library_archive(&bytes[..bytes.len() / 2]),
+            Err(ArchiveRefusal::Corrupt)
+        );
         Ok(())
     }
 

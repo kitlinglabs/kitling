@@ -17,6 +17,9 @@ const TOP_FOLDER: &str = "kitling-library";
 
 const NOT_A_LIBRARY_FILE: &str = "This file is not a Kitling Library file, or it is damaged.";
 
+const LIBRARY_TOO_LARGE: &str =
+    "This Library is too large for one Library file, so nothing was saved.";
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -62,13 +65,31 @@ pub fn export_library_file(
     let package = scratch.0.join(TOP_FOLDER);
     export_portable_package(data_root, &package)?;
     let partial = parent.join(format!(".{name}.{}.tmp", Uuid::new_v4()));
-    let written =
-        pack(&scratch.0, &package, &partial).and_then(|()| fs::rename(&partial, destination));
-    if let Err(error) = written {
+    let saved = pack(&scratch.0, &package, &partial)
+        .map_err(|error| io_failure("save the Library file", &error))
+        .and_then(|()| check_import_reads(&partial))
+        .and_then(|()| {
+            fs::rename(&partial, destination)
+                .map_err(|error| io_failure("save the Library file", &error))
+        });
+    if saved.is_err() {
         let _ = fs::remove_file(&partial);
-        return Err(io_failure("save the Library file", &error));
     }
-    Ok(())
+    saved
+}
+
+/// Refuses a file Import would refuse, while the Library it came from is still here.
+fn check_import_reads(file: &Path) -> Result<(), SqliteLibraryBackendError> {
+    let reader = File::open(file).map_err(|error| io_failure("check the Library file", &error))?;
+    harnesses::upstream_archive::check_library_archive(io::BufReader::new(reader)).map_err(
+        |refusal| {
+            if refusal.is_size_limit() {
+                SqliteLibraryBackendError::LibraryFile(LIBRARY_TOO_LARGE.into())
+            } else {
+                io_failure("save the Library file", &io::Error::other(refusal))
+            }
+        },
+    )
 }
 
 fn pack(base: &Path, package: &Path, file: &Path) -> io::Result<()> {

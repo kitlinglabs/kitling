@@ -10,7 +10,7 @@ use crate::LibraryError;
 use domain::bundle_digest::is_prefixed_sha256;
 use domain::digest::sha256_hex;
 use domain::identifiers::{BundleDigest, ResourceId, RevisionId, UpstreamSourceId};
-use domain::portable_package::{PORTABLE_PACKAGE_V5, PortablePackageV5};
+use domain::portable_package::{MAX_PACKAGE_STATE_BYTES, PORTABLE_PACKAGE_V5, PortablePackageV5};
 use domain::resource::{Resource, ResourceFile};
 use domain::revision::{ResourceRevision, RevisionOrigin};
 use domain::upstream::{ProposedSource, UpstreamPath, UpstreamPin, UpstreamSourceKind};
@@ -27,7 +27,6 @@ use uuid::Uuid;
 
 const REVISIONS_DIR: &str = "revisions";
 const BASELINES_DIR: &str = "baselines";
-const MAX_PACKAGE_STATE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) const fn empty_library_snapshot() -> LibrarySnapshot {
     LibrarySnapshot {

@@ -41,15 +41,20 @@ fn library_file(entries: &[Entry<'_>]) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(encoder.finish()?)
 }
 
-fn exported_state() -> Result<Vec<u8>, Box<dyn Error>> {
+fn exported_entries() -> Result<Vec<domain::upstream::UpstreamFile>, Box<dyn Error>> {
     let source = tempdir()?;
     storage::authoring::ResourceAuthoring::default()
         .create_resource(source.path(), skill_input("Moved", "# Moved\n"))?;
     let out = tempdir()?;
     let file = out.path().join("moved.kitling-library");
     export_library_file(source.path(), &file)?;
-    let entries = harnesses::upstream_archive::read_library_archive(fs::File::open(&file)?)?;
-    Ok(entries
+    Ok(harnesses::upstream_archive::read_library_archive(
+        fs::File::open(&file)?,
+    )?)
+}
+
+fn exported_state() -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(exported_entries()?
         .into_iter()
         .find(|entry| entry.path == "state.json")
         .ok_or("state.json")?
@@ -74,6 +79,34 @@ fn assert_refused_with_nothing_written(bytes: &[u8]) -> Result<(), Box<dyn Error
         0,
         "nothing was written"
     );
+    Ok(())
+}
+
+#[test]
+fn a_library_file_with_a_long_history_is_imported() -> Result<(), Box<dyn Error>> {
+    let mut entries = exported_entries()?;
+    let state = entries
+        .iter_mut()
+        .find(|entry| entry.path == "state.json")
+        .ok_or("state.json")?;
+    // Trailing blanks take the state past the limit on a Resource's own files, as the file
+    // lists of thousands of versions do.
+    state.content.resize(
+        usize::try_from(harnesses::bundle_entries::MAX_BUNDLE_FILE_BYTES)? + 1,
+        b' ',
+    );
+    let packed = entries
+        .iter()
+        .map(|entry| Entry::File(&entry.path, &entry.content))
+        .collect::<Vec<_>>();
+    let folder = tempdir()?;
+    let file = folder.path().join("long.kitling-library");
+    fs::write(&file, library_file(&packed)?)?;
+    let library = tempdir()?;
+
+    let imported = import_library_file(library.path(), &file)?;
+
+    assert_eq!(imported.resources, 1);
     Ok(())
 }
 

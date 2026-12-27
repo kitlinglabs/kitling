@@ -20,6 +20,10 @@ use crate::{
 
 pub const PORTABLE_PACKAGE_V5: u8 = 5;
 
+/// The largest package state file Kitling writes or reads. It lists the files of every
+/// revision, so it outgrows the limit on a Resource's own files.
+pub const MAX_PACKAGE_STATE_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PortablePackageV5 {
     resources: Vec<Resource>,
