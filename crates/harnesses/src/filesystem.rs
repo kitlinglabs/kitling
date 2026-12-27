@@ -71,6 +71,14 @@ pub struct ObservedArtifact {
     pub entries: Vec<TargetArtifactEntry>,
 }
 
+/// Whether `path` is, or is inside, something a delivery only stages under `root`. Discovery
+/// skips these too.
+#[must_use]
+pub fn is_staged_by_delivery(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .is_ok_and(|relative| relative.ancestors().any(journal::is_transaction_sidecar))
+}
+
 #[must_use]
 pub fn paths_equivalent(left: &Path, right: &Path) -> bool {
     left == right

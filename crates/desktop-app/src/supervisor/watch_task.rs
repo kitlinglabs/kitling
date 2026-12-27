@@ -143,7 +143,7 @@ pub(super) fn spawn_watch_task(
             {
                 WatchWake::Stopped => break,
                 WatchWake::Retired => {
-                    watch.hand_over(cx, runtime.get());
+                    watch.hand_over(cx, runtime.get()).await;
                     break;
                 }
                 WatchWake::Messages => runtime.get_mut().drain_messages(),
@@ -172,7 +172,11 @@ pub(super) fn spawn_watch_task(
                     runtime.put(returned);
                     invalidation = rearmed;
                 }
-                if !watch.admit_batch(cx, &messages, invalidation, Instant::now()) {
+                let now = Instant::now();
+                let sources_echo =
+                    is_own_source_echo(&executor, &watch.scheduler, invalidation.as_ref(), now)
+                        .await;
+                if !watch.admit_batch(cx, &messages, invalidation, sources_echo, now) {
                     break;
                 }
             }
@@ -335,6 +339,7 @@ impl WatchLoop {
         cx: &AsyncApp,
         messages: &[WatchMessage],
         mut invalidation: Option<WatchInvalidation>,
+        sources_echo: bool,
         now: Instant,
     ) -> bool {
         let detect_harnesses = invalidation
@@ -349,9 +354,9 @@ impl WatchLoop {
         let without_echo = drop_own_write_echo(
             &mut state.borrow_mut(),
             &self.library,
-            &self.scheduler,
             messages,
             &mut invalidation,
+            sources_echo,
             now,
         );
         let messages = without_echo.as_deref().unwrap_or(messages);
@@ -406,11 +411,23 @@ impl WatchLoop {
         }
     }
 
-    fn hand_over(&mut self, cx: &AsyncApp, runtime: &dyn LibraryWatch) {
+    #[allow(
+        clippy::future_not_send,
+        reason = "awaited by the watch task on the single-threaded GPUI foreground executor"
+    )]
+    async fn hand_over(&mut self, cx: &AsyncApp, runtime: &dyn LibraryWatch) {
         let messages = runtime.drain_messages();
         if !messages.is_empty() {
             let invalidation = coalesce_watch_messages(&messages);
-            if !self.admit_batch(cx, &messages, invalidation, Instant::now()) {
+            let now = Instant::now();
+            let sources_echo = is_own_source_echo(
+                cx.background_executor(),
+                &self.scheduler,
+                invalidation.as_ref(),
+                now,
+            )
+            .await;
+            if !self.admit_batch(cx, &messages, invalidation, sources_echo, now) {
                 return;
             }
         }
@@ -462,12 +479,32 @@ fn needs_rearm(invalidation: &WatchInvalidation) -> bool {
         || invalidation.needs_plugin_rearm()
 }
 
+/// Whether the batch's source changes are only what this process just wrote.
+async fn is_own_source_echo(
+    executor: &BackgroundExecutor,
+    scheduler: &LibraryScheduler,
+    invalidation: Option<&WatchInvalidation>,
+    now: Instant,
+) -> bool {
+    let Some(sources) = invalidation.and_then(|invalidation| invalidation.sources.as_ref()) else {
+        return false;
+    };
+    if sources.root_changed || sources.request.full_scan {
+        return false;
+    }
+    let writes = scheduler.own_harness_writes();
+    let paths = sources.request.changed_paths().to_vec();
+    executor
+        .spawn(async move { writes.covers_all(&paths, now) })
+        .await
+}
+
 fn drop_own_write_echo(
     state: &mut LibraryRegistry,
     library: &LibraryId,
-    scheduler: &LibraryScheduler,
     messages: &[WatchMessage],
     invalidation: &mut Option<WatchInvalidation>,
+    sources_echo: bool,
     now: Instant,
 ) -> Option<Vec<WatchMessage>> {
     let current = invalidation.as_mut()?;
@@ -482,13 +519,6 @@ fn drop_own_write_echo(
                         registration.changes.wrote_all_recently(resource_ids, now)
                     })
             })
-    });
-    let sources_echo = current.sources.as_ref().is_some_and(|sources| {
-        !sources.root_changed
-            && !sources.request.full_scan
-            && scheduler
-                .own_harness_writes()
-                .covers_all(sources.request.changed_paths(), now)
     });
     if !library_echo && !sources_echo {
         return None;

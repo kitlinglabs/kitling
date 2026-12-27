@@ -434,6 +434,56 @@ fn source_events_trigger_only_a_read_only_source_refresh() {
 }
 
 #[test]
+fn what_a_delivery_stages_beside_a_copy_is_no_source_change() {
+    let root = PathBuf::from("/tmp/home/.claude/skills");
+    let copy = root.join("pdf");
+    let sidecar = |suffix: &str| {
+        root.join(format!(
+            ".pdf.kitling-7f0c1b52-7a4b-4c52-9d0e-2b8f6f1f3a10.{suffix}"
+        ))
+    };
+    let event = |kind: EventKind, paths: &[&Path]| {
+        let event = paths
+            .iter()
+            .fold(Event::new(kind), |event, path| event.add_path(path.into()));
+        watch_invalidation::for_source_root(&root, &event)
+    };
+    for staged in [
+        sidecar("stage"),
+        sidecar("stage").join("SKILL.md"),
+        sidecar("backup"),
+        sidecar("journal.json"),
+        sidecar("discard").join("scripts/check.sh"),
+    ] {
+        for kind in [
+            EventKind::Create(CreateKind::Any),
+            EventKind::Modify(ModifyKind::Metadata(notify::event::MetadataKind::Any)),
+            EventKind::Remove(RemoveKind::Any),
+        ] {
+            assert_eq!(
+                event(kind, &[&staged]),
+                None,
+                "{kind:?} at {}",
+                staged.display()
+            );
+        }
+    }
+    assert_eq!(
+        event(
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+            &[&sidecar("stage"), &copy]
+        ),
+        Some(WatchInvalidation {
+            sources: Some(RootedRequest {
+                root_changed: false,
+                request: SourceRefreshRequest::paths([root.clone()], [copy.clone()]),
+            }),
+            ..WatchInvalidation::default()
+        })
+    );
+}
+
+#[test]
 fn editing_a_file_source_root_is_not_a_root_replacement() {
     let root = PathBuf::from("/tmp/project/AGENTS.md");
     let sources = |kind: EventKind, path: &Path| {

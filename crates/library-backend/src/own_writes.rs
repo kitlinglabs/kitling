@@ -56,17 +56,30 @@ impl OwnHarnessWrites {
         writes.extend(written);
     }
 
+    /// Whether every path is under a folder that is still as this process left it. Reads each
+    /// folder at most once, so call it off the foreground.
     #[must_use]
     pub fn covers_all(&self, paths: &[PathBuf], now: Instant) -> bool {
-        let mut writes = self.lock();
-        prune(&mut writes, now);
+        // Reading the folders can be slow, so it must not hold up a delivery recording its own.
+        let recorded = {
+            let mut writes = self.lock();
+            prune(&mut writes, now);
+            writes
+                .iter()
+                .filter(|write| write.fingerprint.is_some())
+                .map(|write| (write.root.clone(), write.fingerprint))
+                .collect::<Vec<_>>()
+        };
+        let mut unchanged = vec![None; recorded.len()];
         !paths.is_empty()
             && paths.iter().all(|path| {
-                writes.iter().any(|write| {
-                    path.starts_with(&write.root)
-                        && write.fingerprint.is_some()
-                        && write.fingerprint == fingerprint(&write.root)
-                })
+                recorded
+                    .iter()
+                    .zip(&mut unchanged)
+                    .any(|((root, written), unchanged)| {
+                        path.starts_with(root)
+                            && *unchanged.get_or_insert_with(|| *written == fingerprint(root))
+                    })
             })
     }
 

@@ -5,6 +5,7 @@ use engine::{
     library_runtime::SourceRefreshRequest,
     usage::{ActivityScanRequest, UsageChangedPath, UsageSourceChange, UsageSourceKey},
 };
+use harnesses::filesystem::is_staged_by_delivery;
 use notify::{Event, EventKind};
 use std::path::{Path, PathBuf};
 
@@ -60,8 +61,14 @@ pub fn for_source_root(root: &Path, event: &Event) -> Option<WatchInvalidation> 
         return None;
     }
     let at_or_above_root = event.paths.iter().any(|path| root.starts_with(path));
-    let refresh = at_or_above_root || event.paths.iter().any(|path| path.starts_with(root));
-    if !refresh {
+    // What a delivery stages beside a copy is never a source. Counting it would also hide that
+    // the rest of the batch is only that delivery's echo.
+    let mut under_root = event
+        .paths
+        .iter()
+        .filter(|path| path.starts_with(root) && !is_staged_by_delivery(root, path))
+        .peekable();
+    if !at_or_above_root && under_root.peek().is_none() {
         return None;
     }
     // A content or metadata edit of a file root itself is an ordinary change under the root.
@@ -78,15 +85,7 @@ pub fn for_source_root(root: &Path, event: &Event) -> Option<WatchInvalidation> 
             ) | EventKind::Create(_)
                 | EventKind::Remove(_)
         )
-        .then(|| {
-            event
-                .paths
-                .iter()
-                .filter(|path| path.starts_with(root))
-                .take(257)
-                .cloned()
-                .collect::<Vec<_>>()
-        })
+        .then(|| under_root.take(257).cloned().collect::<Vec<_>>())
         .unwrap_or_default();
         RootedRequest {
             root_changed: false,
