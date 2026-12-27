@@ -83,6 +83,7 @@ for argument in "$@"; do
 done
 record='{record}'
 cp "$config" "$record/config-$$.json"
+if [ -e "$record/interrupt" ]; then kill -INT $PPID; exec sleep 30; fi
 command=$(sed -E 's/.*"command":"([^"]*)".*/\1/' "$config")
 library=$(sed -E 's/.*"--library","([^"]*)".*/\1/' "$config")
 home=$(sed -E 's/.*"HOME":"([^"]*)".*/\1/' "$config")
@@ -136,6 +137,19 @@ struct Run {
 }
 
 fn run_suite() -> Result<(Run, IsolatedHome), Box<dyn std::error::Error>> {
+    run_suite_as(Interrupted::No)
+}
+
+/// Whether the fake `claude` presses Ctrl-C on `kitling` in its first trial.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Interrupted {
+    Yes,
+    No,
+}
+
+fn run_suite_as(
+    interrupted: Interrupted,
+) -> Result<(Run, IsolatedHome), Box<dyn std::error::Error>> {
     let isolated = IsolatedHome::new()?;
     let root = isolated.root().to_path_buf();
     let (suite, bin, record, temporary) = (
@@ -146,6 +160,9 @@ fn run_suite() -> Result<(Run, IsolatedHome), Box<dyn std::error::Error>> {
     );
     write_suite(&suite)?;
     write_fake_claude(&bin, &record)?;
+    if interrupted == Interrupted::Yes {
+        std::fs::write(record.join("interrupt"), "")?;
+    }
     std::fs::create_dir_all(&temporary)?;
     let report = root.join("report.json");
     let output = isolated
@@ -316,5 +333,20 @@ fn each_trials_server_serves_its_own_sandbox_and_nothing_outlives_the_run() -> T
         0,
         "nothing reached the HOME `kitling eval mcp` ran with"
     );
+    Ok(())
+}
+
+#[test]
+fn ctrl_c_ends_the_run_at_the_trial_it_stops_and_writes_no_report() -> TestResult {
+    let (run, _isolated) = run_suite_as(Interrupted::Yes)?;
+    assert_eq!(run.output.status.code(), Some(130), "{:?}", run.output);
+    assert_eq!(run.report, Value::Null);
+    assert_eq!(String::from_utf8_lossy(&run.output.stdout), "");
+    let mut started = 0;
+    for entry in std::fs::read_dir(&run.record)? {
+        started += usize::from(entry?.file_name().to_string_lossy().starts_with("config-"));
+    }
+    assert_eq!(started, 1, "no trial starts after Ctrl-C");
+    assert_eq!(std::fs::read_dir(&run.temporary)?.count(), 0);
     Ok(())
 }

@@ -189,7 +189,8 @@ impl EvalArgs {
 pub enum EvalSuite {
     /// Run the MCP eval suite: Claude Code answers each case headless with only `kitling mcp`
     /// on a freshly seeded Library in a sandbox HOME, graded by its answer or the Library it
-    /// leaves. Each trial spends from your own Claude login.
+    /// leaves. Each trial spends from your own Claude login. Stopped with Ctrl-C, it writes no
+    /// report and exits 130.
     Mcp(McpEvalArgs),
 }
 

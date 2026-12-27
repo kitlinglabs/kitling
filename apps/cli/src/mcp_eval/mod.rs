@@ -14,7 +14,7 @@ pub mod sandbox;
 pub mod suite;
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use domain::eval_result::{CaseCounts, InfrastructureReason, TrialOutcome};
@@ -26,7 +26,7 @@ use harnesses::trial::Env;
 use serde::Serialize;
 
 use crate::args::{McpEvalArgs, SplitChoice};
-use crate::eval::{fail, interrupt_flag, lookup};
+use crate::eval::{CANCELLED_EXIT_CODE, fail, interrupt_flag, lookup};
 use sandbox::Sandbox;
 use suite::{McpCase, McpGrader, McpSuite};
 
@@ -121,7 +121,11 @@ pub fn run(arguments: &McpEvalArgs, json: bool) -> i32 {
         kitling: &kitling,
         scratch: scratch.path(),
     };
-    let report = run_suite(&suite, &cases, &setup, &options, &lookup, &interrupt_flag());
+    let Some(report) = run_suite(&suite, &cases, &setup, &options, &lookup, &interrupt_flag())
+    else {
+        eprintln!("\r\x1b[2Kkitling: the run was stopped before it finished");
+        return CANCELLED_EXIT_CODE;
+    };
     let encoded = match serde_json::to_string_pretty(&report) {
         Ok(encoded) => encoded,
         Err(error) => return fail(format!("couldn't encode the report: {error}")),
@@ -160,6 +164,7 @@ fn select<'s>(suite: &'s McpSuite, arguments: &McpEvalArgs) -> Vec<&'s McpCase> 
         .collect()
 }
 
+/// Every case's trials, or `None` when `cancel` was set before they were done.
 #[must_use]
 pub fn run_suite(
     suite: &McpSuite,
@@ -168,35 +173,38 @@ pub fn run_suite(
     options: &RunOptions<'_>,
     env: Env<'_>,
     cancel: &AtomicBool,
-) -> McpEvalReport {
+) -> Option<McpEvalReport> {
     let mut reported_model = None;
-    let reports = cases
-        .iter()
-        .map(|case| {
-            let mut counts = CaseCounts::default();
-            let trials = (1..=options.trials)
-                .map(|number| {
-                    eprint!("\r\x1b[2K{}: trial {number} of {}", case.id, options.trials);
-                    let (outcome, trial, model) = run_one(suite, case, setup, options, env, cancel);
-                    reported_model = reported_model.take().or(model);
-                    counts.record(&outcome);
-                    trial
-                })
-                .collect();
-            CaseReport {
-                id: case.id.clone(),
-                split: case.split,
-                grader: match case.grader {
-                    McpGrader::Answer(_) => "answer",
-                    McpGrader::State(_) => "state",
-                },
-                counts,
-                trials,
+    let mut reports = Vec::with_capacity(cases.len());
+    for case in cases {
+        let mut counts = CaseCounts::default();
+        let mut trials = Vec::new();
+        for number in 1..=options.trials {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
             }
-        })
-        .collect();
+            eprint!("\r\x1b[2K{}: trial {number} of {}", case.id, options.trials);
+            let (outcome, trial, model) = run_one(suite, case, setup, options, env, cancel);
+            reported_model = reported_model.take().or(model);
+            counts.record(&outcome);
+            trials.push(trial);
+        }
+        reports.push(CaseReport {
+            id: case.id.clone(),
+            split: case.split,
+            grader: match case.grader {
+                McpGrader::Answer(_) => "answer",
+                McpGrader::State(_) => "state",
+            },
+            counts,
+            trials,
+        });
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     eprint!("\r\x1b[2K");
-    McpEvalReport {
+    Some(McpEvalReport {
         schema: REPORT_SCHEMA,
         harness: HarnessId::ClaudeCode.wire_value(),
         harness_version: setup.version.clone(),
@@ -212,7 +220,7 @@ pub fn run_suite(
             .map_or(0, |elapsed| elapsed.as_secs()),
         trials_per_case: options.trials,
         cases: reports,
-    }
+    })
 }
 
 fn run_one(
