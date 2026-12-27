@@ -202,6 +202,23 @@ impl SourceRow {
     pub(crate) fn identity(&self) -> String {
         self.source.url.identity().to_ascii_lowercase()
     }
+
+    fn is_untouched_offer(&self) -> bool {
+        self.origin != SourceOrigin::Typed
+            && match &self.state {
+                SourceState::Suggested
+                | SourceState::Checking { add: false }
+                | SourceState::Repository(_) => true,
+                SourceState::Marketplace {
+                    chosen, choosing, ..
+                } => chosen.is_empty() && !choosing,
+                SourceState::Checking { add: true }
+                | SourceState::Installing(_)
+                | SourceState::Added { .. }
+                | SourceState::NotAdded { .. }
+                | SourceState::Failed { .. } => false,
+            }
+    }
 }
 
 pub(crate) fn bring_to_top(rows: &mut Vec<SourceRow>, source: ProposedSource) -> bool {
@@ -245,9 +262,14 @@ pub(crate) struct RowGroups {
     pub(crate) suggested: Vec<usize>,
 }
 
-pub(crate) fn group_rows(rows: &[SourceRow]) -> RowGroups {
+/// An offer of a source Kitling already has is left out (`existing` holds lowercase identities);
+/// a row the person acted on stays, since adding it makes it one of them.
+pub(crate) fn group_rows(rows: &[SourceRow], existing: &[String]) -> RowGroups {
     let mut groups = RowGroups::default();
     for (index, row) in rows.iter().enumerate() {
+        if row.is_untouched_offer() && existing.contains(&row.identity()) {
+            continue;
+        }
         match row.origin {
             SourceOrigin::Typed => groups.own.push(index),
             SourceOrigin::Organization => groups.organization.push(index),
@@ -364,13 +386,11 @@ pub(crate) fn add_plugins_label(count: usize) -> String {
     plugins_label(count, "Add ")
 }
 
-/// Setup's suggestions, in order, apart from any Kitling already has (`skip` holds lowercase
-/// identities).
-pub(crate) fn suggested_sources(skip: &[String]) -> Vec<ProposedSource> {
+/// Setup's suggestions, in order.
+pub(crate) fn suggested_sources() -> Vec<ProposedSource> {
     SUGGESTED_SOURCES
         .iter()
         .filter_map(|address| ProposedSource::parse(address, None, None).ok())
-        .filter(|source| !skip.contains(&source.url.identity().to_ascii_lowercase()))
         .collect()
 }
 
@@ -399,22 +419,45 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_are_the_chosen_repositories_apart_from_ones_already_added() {
-        let names = |skip: &[String]| -> Vec<String> {
-            suggested_sources(skip)
-                .iter()
-                .map(|source| source.url.short_name())
-                .collect()
-        };
+    fn every_suggestion_parses_in_order() {
+        let names = suggested_sources()
+            .iter()
+            .map(|source| source.url.short_name())
+            .collect::<Vec<_>>();
         assert_eq!(
-            names(&[]),
-            ["mattpocock/skills", "obra/superpowers", "anthropics/skills"],
-            "every chosen address parses, in order"
+            names,
+            ["mattpocock/skills", "obra/superpowers", "anthropics/skills"]
         );
-        assert_eq!(
-            names(&["github.com/obra/superpowers".to_owned()]),
-            ["mattpocock/skills", "anthropics/skills"]
-        );
+    }
+
+    #[test]
+    fn an_offer_of_a_source_kitling_has_is_left_out_until_it_is_acted_on() {
+        let existing = ["github.com/acme/one".to_owned()];
+        for (origin, state, shown) in [
+            (SourceOrigin::Suggested, SourceState::Suggested, false),
+            (
+                SourceOrigin::Suggested,
+                SourceState::Checking { add: false },
+                false,
+            ),
+            (SourceOrigin::Organization, SourceState::Suggested, false),
+            (
+                SourceOrigin::Suggested,
+                SourceState::Checking { add: true },
+                true,
+            ),
+            (SourceOrigin::Suggested, added(1, Vec::new()), true),
+            (SourceOrigin::Typed, SourceState::Suggested, true),
+        ] {
+            let mut row = SourceRow::new(source("https://github.com/acme/One"), origin);
+            row.state = state.clone();
+            let groups = group_rows(&[row], &existing);
+            assert_eq!(
+                groups != RowGroups::default(),
+                shown,
+                "{origin:?}, {state:?}"
+            );
+        }
     }
 
     fn added(items: usize, replaced: Vec<Replaced>) -> SourceState {
@@ -623,7 +666,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            group_rows(&rows),
+            group_rows(&rows, &[]),
             RowGroups {
                 own: vec![],
                 organization: vec![2],
@@ -633,7 +676,7 @@ mod tests {
         bring_to_top(&mut rows, source("https://github.com/acme/mine"));
         bring_to_top(&mut rows, source("https://github.com/acme/two"));
         bring_to_top(&mut rows, source("https://github.com/team/plugins"));
-        let groups = group_rows(&rows);
+        let groups = group_rows(&rows, &[]);
         let names = |indices: &[usize]| -> Vec<String> {
             indices.iter().map(|&index| rows[index].name()).collect()
         };

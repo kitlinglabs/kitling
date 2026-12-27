@@ -73,7 +73,10 @@ pub(crate) struct SetupSourcesView {
     input: Option<Entity<InputState>>,
     rows: Vec<SourceRow>,
     refused: Option<String>,
-    suggested: bool,
+    /// The step was just shown, so `to_suggest` is read at the next render.
+    arrived: bool,
+    /// The suggestions without a row yet: all of them at first, then those that couldn't be read.
+    to_suggest: Vec<ProposedSource>,
     github: Entity<GitHubSession>,
     synced: Option<Arc<Discovery>>,
     all_organization_rows: bool,
@@ -92,7 +95,8 @@ impl SetupSourcesView {
             input: None,
             rows: Vec::new(),
             refused: None,
-            suggested: false,
+            arrived: true,
+            to_suggest: suggested_sources(),
             github: GitHubSession::shared(cx),
             synced: None,
             all_organization_rows: false,
@@ -146,16 +150,15 @@ impl SetupSourcesView {
     }
 
     fn read_shown_organization_rows(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let shown = self.shown_organization_rows();
-        for index in shown {
+        let organization = group_rows(&self.rows, &self.existing_sources(cx)).organization;
+        for index in self.shown_organization_rows(organization) {
             if matches!(self.rows[index].state, SourceState::Suggested) {
                 self.read(index, Fetch::Preview, window, cx);
             }
         }
     }
 
-    fn shown_organization_rows(&self) -> Vec<usize> {
-        let organization = group_rows(&self.rows).organization;
+    fn shown_organization_rows(&self, organization: Vec<usize>) -> Vec<usize> {
         let limit = if self.all_organization_rows {
             organization.len()
         } else {
@@ -220,16 +223,27 @@ impl SetupSourcesView {
             .collect()
     }
 
-    /// Fills the suggestions once, never one Kitling already has.
+    /// The step is shown again: suggestions that couldn't be read, offline or without git, are
+    /// tried once more.
+    pub(crate) fn arrive(&mut self, cx: &mut Context<Self>) {
+        self.arrived = true;
+        cx.notify();
+    }
+
     fn suggest(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.suggested, true) {
+        if !std::mem::take(&mut self.arrived) {
             return;
         }
+        let existing = self.existing_sources(cx);
         // Each suggestion is read at once, so its row says what it is (a repository to add,
         // or a marketplace to open) before anyone presses anything.
-        for source in suggested_sources(&self.existing_sources(cx)) {
-            self.rows
-                .push(SourceRow::new(source, SourceOrigin::Suggested));
+        for source in std::mem::take(&mut self.to_suggest) {
+            let row = SourceRow::new(source, SourceOrigin::Suggested);
+            let identity = row.identity();
+            if existing.contains(&identity) || self.index_of(&identity).is_some() {
+                continue;
+            }
+            self.rows.push(row);
             self.read(self.rows.len() - 1, Fetch::Preview, window, cx);
         }
     }
@@ -261,7 +275,7 @@ impl SetupSourcesView {
 
     /// Fetches the row at `index`. Asked to add, a repository then installs and a marketplace
     /// opens its plugins; a suggestion's preview only says what it is, and one that cannot be
-    /// read is dropped, since nobody asked for it.
+    /// read is left out until the step is shown again, since nobody asked for it.
     fn read(&mut self, index: usize, fetch: Fetch, window: &Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get_mut(index) else {
             return;
@@ -318,10 +332,10 @@ impl SetupSourcesView {
                     choosing: add,
                 };
             }
-            // A suggestion nobody asked for is dropped; an organization's repository says why
-            // it can't be read, since it is the person's own.
+            // Nobody asked for a suggestion, so it isn't shown as failed; an organization's
+            // repository says why it can't be read, since it is the person's own.
             SetupSourceRead::Failed { .. } if !add && origin == SourceOrigin::Suggested => {
-                self.rows.remove(index);
+                self.to_suggest.push(self.rows.remove(index).source);
             }
             SetupSourceRead::Failed { message, retryable } => {
                 self.rows[index].state = SourceState::Failed { message, retryable };
@@ -859,9 +873,10 @@ impl Render for SetupSourcesView {
             own,
             organization,
             suggested,
-        } = group_rows(&self.rows);
-        let shown = self.shown_organization_rows();
-        let hidden = organization.len() - shown.len();
+        } = group_rows(&self.rows, &self.existing_sources(cx));
+        let organization_count = organization.len();
+        let shown = self.shown_organization_rows(organization);
+        let hidden = organization_count - shown.len();
         let render_rows = |indices: &[usize]| {
             let mut rows: Vec<AnyElement> = Vec::new();
             for &index in indices {

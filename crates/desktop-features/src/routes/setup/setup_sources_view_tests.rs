@@ -71,3 +71,32 @@ fn a_failed_row_can_be_removed(cx: &mut TestAppContext) {
         "the failed row left the list"
     );
 }
+
+#[gpui::test]
+fn suggestions_that_could_not_be_read_are_tried_again_on_the_next_visit(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    // Without git, no suggestion can be read.
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let library = LibrarySessionController::unattached(window, cx);
+        SetupSourcesView::new(library, cx)
+    });
+    cx.run_until_parked();
+    let offered = |cx: &gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| (view.names(), view.to_suggest.len()))
+    };
+    assert_eq!(offered(cx), (vec![], 3), "none shows as failed");
+    view.update_in(cx, |view, window, cx| {
+        view.arrive(cx);
+        view.suggest(window, cx);
+    });
+    assert_eq!(
+        offered(cx),
+        (
+            suggested_sources()
+                .iter()
+                .map(|source| source.url.short_name())
+                .collect(),
+            0
+        )
+    );
+}

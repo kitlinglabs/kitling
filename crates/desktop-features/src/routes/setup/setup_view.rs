@@ -267,7 +267,8 @@ impl SetupView {
                 self.review.update(cx, |review, cx| review.load(chosen, cx));
             }
             SetupStep::Ready => self.undo.update(cx, SetupUndoView::check),
-            SetupStep::Tools | SetupStep::Sources => {}
+            SetupStep::Sources => self.sources.update(cx, SetupSourcesView::arrive),
+            SetupStep::Tools => {}
         }
     }
 
