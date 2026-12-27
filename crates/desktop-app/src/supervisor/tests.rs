@@ -281,7 +281,7 @@ fn the_harnesses_still_to_read_reach_windows_until_history_is_read() {
     assert!(receiver.try_recv().is_none(), "history is already read");
 }
 
-fn registration<'a>(
+pub(super) fn registration<'a>(
     state: &'a mut LibraryRegistry,
     library: &LibraryId,
 ) -> &'a mut LibraryRegistration {
@@ -291,7 +291,7 @@ fn registration<'a>(
         .unwrap_or_else(|| panic!("registration"))
 }
 
-fn show_detail(registration: &mut LibraryRegistration, id: Option<&str>) {
+pub(super) fn show_detail(registration: &mut LibraryRegistration, id: Option<&str>) {
     registration
         .subscribers
         .get_mut(&1)
@@ -299,7 +299,7 @@ fn show_detail(registration: &mut LibraryRegistration, id: Option<&str>) {
         .shown_resource = id.map(crate::test_id::<domain::identifiers::ResourceId>);
 }
 
-fn publish_detail(registration: &mut LibraryRegistration, id: &str) {
+pub(super) fn publish_detail(registration: &mut LibraryRegistration, id: &str) {
     let admission = registration
         .queries
         .admit_read(LibraryQueryKey::ResourceDetail(crate::test_id::<
@@ -330,7 +330,7 @@ fn detail_snapshot(
         ))
 }
 
-fn next_detail_read(state: &LibraryRegistry, library: &LibraryId) -> Option<String> {
+pub(super) fn next_detail_read(state: &LibraryRegistry, library: &LibraryId) -> Option<String> {
     match state.libraries[library]
         .scheduler
         .take_next_scheduled(runtime::scheduling::LibraryExecutionClass::InteractiveRead)

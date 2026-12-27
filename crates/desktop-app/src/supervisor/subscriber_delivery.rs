@@ -144,9 +144,11 @@ pub(super) fn deliver_query_update(
     library: &LibraryId,
     key: &LibraryQueryKey,
 ) {
+    // A change to the shown Resource settles only once its detail is read again, so that read
+    // does not wait for the Mac to cool down.
     if let LibraryQueryKey::ResourceDetail(resource_id) = key
-        && !state.energy_constrained
         && let Some(registration) = state.libraries.get(library)
+        && (!state.energy_constrained || registration.changes.is_busy(resource_id))
         && !registration.changes.is_writing(resource_id)
         && registration.shows_resource(resource_id)
         && registration.queries.phase(key) == QueryPhase::Stale

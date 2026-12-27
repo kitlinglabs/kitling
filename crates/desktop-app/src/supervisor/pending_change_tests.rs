@@ -1,20 +1,29 @@
 //! Pending changes in the supervisor.
 
 use super::registry::LibraryRegistry;
-use super::subscriber_delivery::{deliver_page, deliver_read_model, settle_resource_change};
+use super::subscriber_delivery::{
+    deliver_page, deliver_read_model, deliver_resource, settle_resource_change,
+};
 use super::subscriber_mailbox::SubscriberMailboxReceiver;
-use super::tests::{subscribed_delivery_registry, test_library};
-use crate::library_queries::LibraryQueryStore;
+use super::tests::{
+    next_detail_read, publish_detail, registration, show_detail, subscribed_delivery_registry,
+    test_library,
+};
+use crate::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use crate::pending_changes::{Expected, PendingChangeError};
-use crate::resource_test_support::{test_list_entry, test_resource_page};
+use crate::resource_test_support::{test_list_entry, test_resource_detail, test_resource_page};
 use domain::identifiers::ResourceId;
 use engine::{
-    mutations::{DeletedResource, DeletionSkip, MutationOutcome, SkippedDeletion, StoppedDeletion},
+    mutations::{
+        DeletedResource, DeletionSkip, MutationOutcome, SkippedDeletion, StoppedDeletion,
+        TurnedOffResource,
+    },
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, ResourcePage},
 };
 use runtime::outcomes::{
-    LibraryMutationError, LibraryMutationUpdate, LibraryPageUpdate, LibraryStatusUpdate,
+    LibraryMutationError, LibraryMutationUpdate, LibraryPageUpdate, LibraryResourceUpdate,
+    LibraryStatusUpdate,
 };
 use runtime::scheduling::ResourceMutationId;
 use std::sync::Arc;
@@ -190,6 +199,45 @@ fn a_change_settles_only_once_the_shown_page_is_read_again() {
             .is_some_and(|pending| !pending.is_busy(&id("a"))),
         "the settled change came apart from the page read after it"
     );
+}
+
+#[test]
+fn a_change_to_the_shown_resource_settles_while_automatic_work_is_paused() {
+    let library = test_library();
+    let (mut registry, _mailbox) = subscribed_delivery_registry();
+    registry.energy_constrained = true;
+    let shown = registration(&mut registry, &library);
+    publish_detail(shown, "a");
+    show_detail(shown, Some("a"));
+    let change = submit(&mut registry, &["a"], Expected::Off(true));
+
+    settle_resource_change(
+        &mut registry,
+        &library,
+        change,
+        &completed(MutationOutcome::TurnedOff {
+            turned_off: vec![TurnedOffResource {
+                resource_id: id("a"),
+                removed: 1,
+                left: Vec::new(),
+                plugin_loads: Vec::new(),
+            }],
+            refused: Vec::new(),
+        }),
+    );
+    assert!(is_busy(&registry, "a"));
+    assert_eq!(next_detail_read(&registry, &library).as_deref(), Some("a"));
+
+    let admission = registration(&mut registry, &library)
+        .queries
+        .admit_read(LibraryQueryKey::ResourceDetail(id("a")));
+    deliver_resource(
+        &mut registry,
+        &library,
+        &admission,
+        LibraryResourceUpdate::Updated(Box::new(test_resource_detail("a", "revision", "Read me"))),
+    );
+    assert!(!is_busy(&registry, "a"));
 }
 
 #[test]
