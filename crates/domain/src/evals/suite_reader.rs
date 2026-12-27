@@ -842,6 +842,8 @@ fn import_trigger_queries(bytes: &[u8]) -> Result<Vec<EvalCase>, SuiteReadError>
 fn import_csv(bytes: &[u8]) -> Result<Vec<EvalCase>, SuiteReadError> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| SuiteReadError::suite("a CSV isn't UTF-8"))?;
+    // Excel's "CSV UTF-8" starts with a byte order mark, which would hide the first column.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let rows = parse_csv(text).map_err(SuiteReadError::suite)?;
     let mut rows = rows.into_iter();
     let header = rows.next().unwrap_or_default();
@@ -1677,6 +1679,19 @@ mod tests {
             };
             assert!(error.message.contains("mocked MCP tools"), "{error}");
         }
+    }
+
+    #[test]
+    fn a_csv_excel_saved_reads_as_the_same_one_without_its_mark() {
+        let csv = "id,should_trigger,prompt\nhaiku,true,Write a haiku\n";
+        let digest = |csv: &str| {
+            read(&[("evals/triggers.csv", csv)])
+                .unwrap_or_else(|error| panic!("{error:?}: reads"))
+                .unwrap_or_else(|| panic!("exists"))
+                .digest()
+                .clone()
+        };
+        assert_eq!(digest(&format!("\u{feff}{csv}")), digest(csv));
     }
 
     #[test]
