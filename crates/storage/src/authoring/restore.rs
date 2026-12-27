@@ -46,12 +46,19 @@ where
                     resource_id.to_string(),
                 )
             })?;
-        let (revision, files) = restorable_revision(
+        let (revision, files) = match restorable_revision(
             session.store()?,
             resource_id,
             revision_id,
             expected_head_revision_id,
-        )?;
+        ) {
+            Err(error @ AuthoringError::Restore(RestoreRevisionError::AlreadyCurrent { .. })) => {
+                let current = snapshot.resources.swap_remove(current_index);
+                return repair_current(session.store()?, current, expected_head_revision_id)?
+                    .ok_or(error);
+            }
+            restorable => restorable?,
+        };
         // The current version is read from its pinned files, not the canonical ones, so a
         // Resource whose files were damaged can still go back.
         let head_content = pinned_entrypoint(session.store()?, expected_head_revision_id)?;
@@ -132,6 +139,20 @@ where
         }
         Ok(plan.resource)
     }
+}
+
+/// Restoring the version already in use only puts it back over the Resource's own damaged files:
+/// no version is added, and a source's updates go on. `None` when nothing was damaged.
+fn repair_current(
+    store: &LibraryStore,
+    mut resource: Resource,
+    head_revision_id: &RevisionId,
+) -> Result<Option<Resource>, AuthoringError> {
+    if !store.replace_damaged_files(&resource)? {
+        return Ok(None);
+    }
+    resource.hydrate_entrypoint_content(pinned_entrypoint(store, head_revision_id)?)?;
+    Ok(Some(resource))
 }
 
 fn pinned_entrypoint(

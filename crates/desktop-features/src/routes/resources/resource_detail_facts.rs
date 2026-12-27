@@ -875,6 +875,28 @@ fn versions_placeholder(cx: &App) -> AnyElement {
 /// About as wide as "2 versions, changed just now ›".
 const VERSIONS_PLACEHOLDER_WIDTH: f32 = 160.;
 
+const DAMAGED_TITLE: &str = "Files in your Library were changed or removed";
+const DAMAGED_BODY: &str =
+    "You’re seeing the saved copy of the current version. Restore it to replace what changed.";
+const RESTORE_FILES: &str = "Restore files";
+
+/// The banner over the facts while the Resource's own files are damaged: what is shown instead,
+/// and Restore files.
+pub(super) fn render_damaged_banner(view: &WeakEntity<ResourceDetailView>) -> AnyElement {
+    Notice::new("resource-damaged-banner", DAMAGED_TITLE)
+        .body(DAMAGED_BODY)
+        .action(
+            app_button("resource-damaged-banner-restore", ButtonRole::Primary)
+                .label(RESTORE_FILES)
+                .on_click(banner_action(
+                    view.clone(),
+                    Banner::Damaged,
+                    ResourceDetailEvent::RestoreFiles,
+                )),
+        )
+        .into_any_element()
+}
+
 /// The banner over the facts when the source's updates wait (`follow_banner`): what happened in
 /// words, then Use update (the page's primary) and Resume updates as the state offers them.
 pub(super) fn render_follow_banner(

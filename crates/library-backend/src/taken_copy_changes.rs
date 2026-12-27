@@ -5,7 +5,7 @@ use std::path::Path;
 
 use domain::identifiers::ResourceId;
 use domain::upstream::UpstreamFile;
-use engine::applications::{LibraryResourcePort as _, OperationResult};
+use engine::applications::OperationResult;
 use engine::ids::LibraryId;
 use engine::operation::OperationContext;
 use engine::revision_changes::{RevisionChanges, compare_revisions, upstream_revision_files};
@@ -17,14 +17,14 @@ impl SqliteLibraryBackend {
     /// Compares the harness's copy with what Kitling would deliver there, so a harness's own file
     /// format is never a difference.
     pub(super) fn taken_copy_changes(
-        &mut self,
+        &self,
         library: &LibraryId,
         resource_id: &ResourceId,
         target_id: &str,
         operation: &OperationContext,
     ) -> Result<OperationResult<RevisionChanges>, SqliteLibraryBackendError> {
         let OperationResult::Completed(detail) =
-            self.read_resource(library, resource_id, true, operation)?
+            self.read_reviewed_detail(library, resource_id, operation)?
         else {
             return Ok(OperationResult::Cancelled);
         };

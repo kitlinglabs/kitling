@@ -4,7 +4,9 @@ use super::*;
 use crate::edit_flow::{EDIT_QUIET_PERIOD, EditFlow};
 use domain::installation::{InstallationReceipt, InstallationStatus};
 use domain::revision::RevisionOrigin;
-use engine::read_models::{LibraryStatusReadModel, ResourceDetail, SettlingEdits, TakenCopyReason};
+use engine::read_models::{
+    LibraryStatusReadModel, ResourceDetail, SettlingEdits, ShownFiles, TakenCopyReason,
+};
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1937,5 +1939,53 @@ fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_pi
             .is_some_and(|error| error.to_string().contains("already uses this name")),
         "SyncCopies must refuse shared artifact_root"
     );
+    Ok(())
+}
+
+#[test]
+fn a_damaged_resource_still_opens_and_its_files_can_be_restored() -> Result<(), Box<dyn Error>> {
+    let delivered = Delivered::new()?;
+    let resource = delivered.resource()?;
+    let before = delivered.detail()?;
+    assert_eq!(before.shown_files, ShownFiles::Own);
+    let entrypoint = delivered
+        .library
+        .path()
+        .join("resources")
+        .join(&resource.id)
+        .join("canonical")
+        .join("SKILL.md");
+    assert_eq!(fs::read_to_string(&entrypoint)?, LIBRARY_SKILL);
+    fs::write(&entrypoint, "changed by another program")?;
+
+    let damaged = delivered.coordinator.review(&resource.id)?;
+
+    assert_eq!(damaged.shown_files, ShownFiles::SavedCopy);
+    assert_eq!(
+        damaged.resource.entrypoint_content,
+        before.resource.entrypoint_content
+    );
+    assert_eq!(damaged.head_revision_id, before.head_revision_id);
+    // Nothing is delivered from it, and looking changes nothing.
+    let Err(refusal) = current_precondition(&delivered.coordinator, &resource.id) else {
+        return Err("an ordinary read took the damaged files".into());
+    };
+    assert!(
+        refusal.to_string().contains("canonical file size mismatch"),
+        "{refusal}"
+    );
+    assert_eq!(
+        fs::read_to_string(&entrypoint)?,
+        "changed by another program"
+    );
+
+    delivered.mutate(LibraryMutation::RestoreRevision {
+        resource_id: resource.id.clone(),
+        revision_id: damaged.head_revision_id.clone(),
+        expected_head_revision_id: damaged.head_revision_id,
+    })?;
+
+    assert_eq!(fs::read_to_string(&entrypoint)?, LIBRARY_SKILL);
+    assert_eq!(delivered.detail()?.shown_files, ShownFiles::Own);
     Ok(())
 }

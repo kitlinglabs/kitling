@@ -146,6 +146,7 @@ pub fn test_resource_detail(id: &str, revision: &str, content: &str) -> Resource
         taken_copies: Vec::new(),
         linked_target_ids: Vec::new(),
         also_loaded: Vec::new(),
+        shown_files: engine::read_models::ShownFiles::Own,
         recent_saved_copies: Vec::new(),
     }
 }

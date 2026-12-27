@@ -81,6 +81,7 @@ pub(crate) fn restore_notice(
     }
 }
 
+const RESTORE_FILES_FAILED: &str = "Couldn’t restore the files. Try again.";
 const RESUME_FAILED: &str = "Couldn’t resume updates. Try again.";
 const USE_UPDATE_FAILED: &str = "Couldn’t use the update. Try again.";
 const RUN_CHECK_AGAIN_FAILED: &str = "Couldn’t run the check again. Try again.";
@@ -705,6 +706,27 @@ impl ResourceRoute {
                 updates: FollowUpdates::Following,
             },
             FollowFailure::Says(RESUME_FAILED),
+            |_, _, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// Puts the current version's saved files back over the Resource's damaged ones.
+    pub(crate) fn restore_files(
+        &self,
+        resource_id: ResourceId,
+        head: RevisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_follow_change(
+            LibraryMutation::RestoreRevision {
+                resource_id,
+                revision_id: head.clone(),
+                expected_head_revision_id: head,
+            },
+            FollowFailure::Says(RESTORE_FILES_FAILED),
             |_, _, _, _| {},
             window,
             cx,

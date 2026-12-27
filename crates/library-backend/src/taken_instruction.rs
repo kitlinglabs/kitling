@@ -808,13 +808,7 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
         let OperationResult::Completed(detail) =
-            engine::applications::LibraryResourcePort::read_resource(
-                self,
-                library,
-                resource_id,
-                true,
-                operation,
-            )?
+            self.read_reviewed_detail(library, resource_id, operation)?
         else {
             return Ok(OperationResult::Cancelled);
         };

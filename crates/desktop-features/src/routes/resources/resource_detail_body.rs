@@ -4,7 +4,8 @@
 
 use super::description::{ResourceDescriptionSnapshot, render_resource_description, section_label};
 use super::facts::{
-    FactsStrip, render_follow_banner, render_request_banner, render_update_check_banner,
+    FactsStrip, render_damaged_banner, render_follow_banner, render_request_banner,
+    render_update_check_banner,
 };
 use super::{ResourceDetailEvent, emit_on_click};
 use crate::routes::resources::resource_inspector::{ResourceContentKind, ResourceInspectorView};
@@ -29,6 +30,9 @@ use gpui_component::{
 
 #[derive(Clone)]
 pub(super) struct DetailSummary {
+    /// The Resource's files are damaged. It comes before the others: they change nothing until
+    /// the files are restored.
+    pub(super) files_damaged: bool,
     /// What waits for the user's yes on this Resource. Shown before, and instead of, the
     /// follow banner: one banner at a time.
     pub(super) request_banner: Option<crate::routes::library::request_presenters::RequestBanner>,
@@ -44,6 +48,7 @@ impl DetailSummary {
     fn render(self, cx: &App) -> Vec<AnyElement> {
         let view = &self.facts.view;
         let banner = match (self.request_banner, self.check_banner, self.follow_banner) {
+            _ if self.files_damaged => Some(render_damaged_banner(view)),
             (Some(request), _, _) => Some(render_request_banner(request, view, cx)),
             (None, Some(check), _) => Some(render_update_check_banner(check, view)),
             (None, None, follow) => follow.map(|banner| render_follow_banner(banner, view, cx)),

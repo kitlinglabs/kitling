@@ -353,6 +353,17 @@ pub struct NumberedCopy {
     pub path: String,
 }
 
+/// Which files a [`ResourceDetail`] was read from.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ShownFiles {
+    #[default]
+    Own,
+    /// The Resource's own files in the Library are gone or were changed by something else, so
+    /// this shows its current version's saved copy. Only the app's detail read does; every
+    /// other read refuses a damaged Resource.
+    SavedCopy,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceDetail {
     pub resource: Resource,
@@ -412,6 +423,7 @@ pub struct ResourceDetail {
     /// Targets the person took the Resource away from whose harness loads it all the same, since
     /// it reads another harness's folder. Decided only by the app's detail read; empty otherwise.
     pub also_loaded: Vec<AlsoLoaded>,
+    pub shown_files: ShownFiles,
     /// Harness copies saved into Version history against the Resource's current head before
     /// syncing Kitling's version over them (one entry per harness, newest first); clears
     /// automatically when the head moves.

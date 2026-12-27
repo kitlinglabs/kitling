@@ -41,7 +41,7 @@ use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, RESOURCE_PANEL_HEADER_HEIGHT};
 use domain::resource::{Resource, ResourceKind};
-use engine::read_models::ResourceDetail;
+use engine::read_models::{ResourceDetail, ShownFiles};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Role, SharedString, Subscription, WeakEntity,
     Window, div, prelude::*, px,
@@ -84,6 +84,9 @@ pub(crate) enum ResourceDetailEvent {
     /// The follow banner's See changes: the version history with what the waiting update
     /// would change.
     SeeWaitingUpdate,
+    /// The damaged banner's Restore files: the current version's saved files replace the
+    /// Resource's own.
+    RestoreFiles,
     /// The follow banner's Resume updates: the Resource takes its source's updates again.
     ResumeUpdates,
     /// The follow banner's Use update: take the source's version the Resource kept out.
@@ -289,6 +292,8 @@ impl DetailDerivations {
 /// Which of the details' banners a button acted from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Banner {
+    /// "Files in your Library were changed or removed".
+    Damaged,
     /// "Updates paused" or "Update available".
     Follow,
     /// "Claude wants … to run tools without asking".
@@ -704,6 +709,7 @@ impl ResourceDetailView {
             inspector: self.inspector.clone(),
         };
         let summary = DetailSummary {
+            files_damaged: detail.shown_files == ShownFiles::SavedCopy,
             request_banner: crate::routes::library::request_presenters::request_banner(
                 self.requests.read(cx),
                 &resource.id,
@@ -1119,6 +1125,12 @@ impl ResourceDetailView {
             return;
         }
         let still_shown = match banner {
+            Banner::Damaged => self.route.upgrade().is_some_and(|route| {
+                route
+                    .read(cx)
+                    .shown_detail()
+                    .is_some_and(|detail| detail.shown_files == ShownFiles::SavedCopy)
+            }),
             Banner::Follow => self
                 .sources
                 .read(cx)
@@ -1228,6 +1240,13 @@ impl super::ResourceRoute {
             }
             ResourceDetailEvent::SeeWaitingUpdate => {
                 cx.emit(super::ResourceRouteEvent::ShowWaitingUpdate);
+            }
+            ResourceDetailEvent::RestoreFiles => {
+                if let Some(detail) = self.selected_detail() {
+                    let resource_id = detail.resource.id.clone();
+                    let head = detail.head_revision_id.clone();
+                    self.restore_files(resource_id, head, window, cx);
+                }
             }
             ResourceDetailEvent::ResumeUpdates => {
                 if let Some(detail) = self.selected_detail() {

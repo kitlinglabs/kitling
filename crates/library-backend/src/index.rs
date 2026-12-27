@@ -186,19 +186,7 @@ impl LibraryIndex {
 }
 
 fn projection_read_can_retry(error: &LibraryError) -> bool {
-    match error {
-        LibraryError::DigestMismatch { .. } | LibraryError::SizeMismatch { .. } => true,
-        LibraryError::Read { source, .. } if source.kind() == std::io::ErrorKind::NotFound => true,
-        LibraryError::Sqlite { .. } => error.is_database_busy(),
-        LibraryError::Read { .. }
-        | LibraryError::Write { .. }
-        | LibraryError::Decode { .. }
-        | LibraryError::Invalid(_)
-        | LibraryError::NewerVersion { .. }
-        | LibraryError::Conflict(_)
-        | LibraryError::NotFound(_)
-        | LibraryError::Validation(_) => false,
-    }
+    error.is_damaged_file() || error.is_database_busy()
 }
 
 #[cfg(test)]

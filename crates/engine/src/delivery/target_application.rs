@@ -1229,6 +1229,7 @@ mod tests {
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files: crate::read_models::ShownFiles::Own,
             recent_saved_copies: Vec::new(),
         };
         assert!(automatic_target_is_eligible(&detail, &target));
@@ -1272,6 +1273,7 @@ mod tests {
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files: crate::read_models::ShownFiles::Own,
             recent_saved_copies: Vec::new(),
         };
         assert!(automatic_target_is_eligible(&detail, &target));
@@ -1365,6 +1367,7 @@ mod tests {
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files: crate::read_models::ShownFiles::Own,
             recent_saved_copies: Vec::new(),
         };
         detail.withheld_by_project = true;
@@ -1433,6 +1436,7 @@ mod tests {
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files: crate::read_models::ShownFiles::Own,
             recent_saved_copies: Vec::new(),
         }
     }
@@ -1844,6 +1848,7 @@ mod tests {
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files: crate::read_models::ShownFiles::Own,
             recent_saved_copies: Vec::new(),
         }
     }

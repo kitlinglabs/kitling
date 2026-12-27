@@ -9,7 +9,7 @@ use super::taken_instruction::read_copy_files;
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, artifact_path};
 use domain::installation::HarnessTarget;
 use domain::resource::{NativeSourceRef, Resource, Scope, SourceStatus};
-use engine::applications::{LibraryResourcePort as _, OperationResult};
+use engine::applications::OperationResult;
 use engine::ids::LibraryId;
 use engine::operation::OperationContext;
 use engine::read_models::{ResourceDetail, TakenCopyReason};
@@ -209,7 +209,7 @@ impl SqliteLibraryBackend {
     /// The first version is not delivered over the others: it is taken off the harnesses that
     /// have theirs under its name.
     fn keep_versions(
-        &mut self,
+        &self,
         library: &LibraryId,
         resource: &Resource,
         others: &[KeptVersion],
@@ -250,13 +250,13 @@ impl SqliteLibraryBackend {
     }
 
     fn reviewed(
-        &mut self,
+        &self,
         library: &LibraryId,
         resource: &Resource,
         operation: &OperationContext,
     ) -> Result<Option<ResourceDetail>, SqliteLibraryBackendError> {
         Ok(
-            match self.read_resource(library, &resource.id, true, operation)? {
+            match self.read_reviewed_detail(library, &resource.id, operation)? {
                 OperationResult::Completed(detail) => Some(detail),
                 OperationResult::Cancelled => None,
             },

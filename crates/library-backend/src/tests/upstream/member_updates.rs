@@ -123,6 +123,38 @@ fn content(fixture: &Fixture, resource_id: &ResourceId) -> Result<String, Box<dy
 }
 
 #[test]
+fn restoring_damaged_files_keeps_updates_on_and_adds_no_version() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let revisions = revision_ids(&fixture, &notes)?;
+    let entrypoint = fixture
+        .library
+        .path()
+        .join("resources")
+        .join(notes.as_str())
+        .join("canonical")
+        .join("SKILL.md");
+    fs::write(&entrypoint, "changed by another program")?;
+
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::RestoreRevision {
+            resource_id: notes.clone(),
+            revision_id: revisions[0].clone(),
+            expected_head_revision_id: revisions[0].clone(),
+        })?;
+
+    assert!(content(&fixture, &notes)?.ends_with("# Notes\n"));
+    assert_eq!(revision_ids(&fixture, &notes)?, revisions);
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    Ok(())
+}
+
+#[test]
 fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;

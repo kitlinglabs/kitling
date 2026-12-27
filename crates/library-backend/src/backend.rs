@@ -30,7 +30,9 @@ use engine::{
     mutations::LibraryMutation,
     operation::OperationContext,
     queries::{MAX_RESOLUTION_CANDIDATES, ResourcePageRequest, ResourceSelector},
-    read_models::{LibraryStatusReadModel, ResourceDetail, ResourcePage, ResourceResolution},
+    read_models::{
+        LibraryStatusReadModel, ResourceDetail, ResourcePage, ResourceResolution, ShownFiles,
+    },
     recovery::RecoveryInspection,
     target_application::TargetApplication,
     usage::{ActivityScanRequest, UsageObservationApplication, UsageSupport},
@@ -152,7 +154,16 @@ fn scope_detail_to_active_harnesses(
         .retain(|copy| !copy.target_ids.is_empty());
 }
 
+/// What a detail read does when the Resource's own files are gone or changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DamagedFiles {
+    Refuse,
+    /// Shows the current version's saved copy, and says so.
+    ShowSavedCopy,
+}
+
 struct LoadedResourceDetail {
+    shown_files: ShownFiles,
     resource: domain::resource::Resource,
     head_revision_id: domain::identifiers::RevisionId,
     head_origin: Option<domain::revision::RevisionOrigin>,
@@ -207,6 +218,23 @@ pub(super) fn upstream_plugin(
 }
 
 impl SqliteLibraryBackend {
+    /// The app's detail for a change to work from: refused while the Resource's files are damaged.
+    pub(crate) fn read_reviewed_detail(
+        &self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceDetail>, SqliteLibraryBackendError> {
+        self.read_resource_detail(
+            library,
+            resource_id,
+            true,
+            DamagedFiles::Refuse,
+            None,
+            operation,
+        )
+    }
+
     /// `known` holds the Targets when a delivery pass already discovered them.
     #[expect(
         clippy::too_many_lines,
@@ -217,6 +245,7 @@ impl SqliteLibraryBackend {
         library: &LibraryId,
         resource_id: &ResourceId,
         review_plugin_copies: bool,
+        damaged: DamagedFiles,
         known: Option<&[domain::installation::HarnessTarget]>,
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDetail>, SqliteLibraryBackendError> {
@@ -233,21 +262,7 @@ impl SqliteLibraryBackend {
         #[cfg(feature = "test-hooks")]
         super::test_hooks::run_read_hook();
         let plugins = self.plugins.snapshot();
-        let LoadedResourceDetail {
-            resource,
-            head_revision_id,
-            head_origin,
-            projects,
-            installation_receipts,
-            withheld_by_project,
-            excluded_target_ids,
-            off,
-            awaiting_approval,
-            declined_permissions,
-            permissions_unreadable,
-            upstream_plugin,
-            recent_saved_copies,
-        } = self.with_projection_index_store(|store| {
+        let load = |store: &storage::library_store::LibraryStore, damaged: DamagedFiles| {
             let Some(metadata) = store.resource_metadata(resource_id.as_str())? else {
                 return Err(LibraryError::NotFound(format!(
                     "resource {} was not found",
@@ -255,10 +270,20 @@ impl SqliteLibraryBackend {
                 )));
             };
             // Verified on every open; the plans that follow a delivery pass's detail read
-            // reuse the bundle read here.
-            let (resource, bundle, head_revision_id) =
-                self.last_bundle
-                    .load_verified(store, resource_id, metadata)?;
+            // reuse the bundle read here. A saved copy is never kept for them.
+            let ((resource, bundle, head_revision_id), shown_files) = match self
+                .last_bundle
+                .load_verified(store, resource_id, metadata)
+            {
+                Ok(loaded) => (loaded, ShownFiles::Own),
+                Err(error) if damaged == DamagedFiles::ShowSavedCopy && error.is_damaged_file() => {
+                    match store.resource_with_pinned_files(resource_id.as_str()) {
+                        Ok(Some(saved)) => (saved, ShownFiles::SavedCopy),
+                        Ok(None) | Err(_) => return Err(error),
+                    }
+                }
+                Err(error) => return Err(error),
+            };
             let head_origin = store.revision_origin(&head_revision_id)?;
             let projects = store.projects()?;
             let installation_receipts = store.installations_for_resource(resource_id.as_str())?;
@@ -272,6 +297,7 @@ impl SqliteLibraryBackend {
             let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
             let recent_saved_copies = store.recent_saved_copies(resource_id, &head_revision_id)?;
             Ok(LoadedResourceDetail {
+                shown_files,
                 resource,
                 head_revision_id,
                 head_origin,
@@ -286,7 +312,35 @@ impl SqliteLibraryBackend {
                 upstream_plugin,
                 recent_saved_copies,
             })
-        })?;
+        };
+        // A read that races a commit looks damaged for a moment, so the verified read has its
+        // retries first.
+        let loaded = match self
+            .with_projection_index_store(|store| load(store, DamagedFiles::Refuse))
+        {
+            Err(
+                SqliteLibraryBackendError::Library(error) | SqliteLibraryBackendError::Index(error),
+            ) if damaged == DamagedFiles::ShowSavedCopy && error.is_damaged_file() => {
+                self.with_projection_index_store(|store| load(store, damaged))?
+            }
+            loaded => loaded?,
+        };
+        let LoadedResourceDetail {
+            shown_files,
+            resource,
+            head_revision_id,
+            head_origin,
+            projects,
+            installation_receipts,
+            withheld_by_project,
+            excluded_target_ids,
+            off,
+            awaiting_approval,
+            declined_permissions,
+            permissions_unreadable,
+            upstream_plugin,
+            recent_saved_copies,
+        } = loaded;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
@@ -351,6 +405,7 @@ impl SqliteLibraryBackend {
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files,
             recent_saved_copies,
         };
         // Like the copy review above, only the app's detail view inspects the copies on disk and
@@ -642,7 +697,21 @@ impl LibraryResourcePort for SqliteLibraryBackend {
         review_plugin_copies: bool,
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDetail>, Self::Error> {
-        self.read_resource_detail(library, resource_id, review_plugin_copies, None, operation)
+        // The app shows a damaged Resource, so the person can repair it; nothing else works
+        // from its saved copy.
+        let damaged = if review_plugin_copies {
+            DamagedFiles::ShowSavedCopy
+        } else {
+            DamagedFiles::Refuse
+        };
+        self.read_resource_detail(
+            library,
+            resource_id,
+            review_plugin_copies,
+            damaged,
+            None,
+            operation,
+        )
     }
 
     fn read_resource_for_delivery(
@@ -652,7 +721,14 @@ impl LibraryResourcePort for SqliteLibraryBackend {
         targets: &[domain::installation::HarnessTarget],
         operation: &OperationContext,
     ) -> Result<OperationResult<ResourceDetail>, Self::Error> {
-        self.read_resource_detail(library, resource_id, false, Some(targets), operation)
+        self.read_resource_detail(
+            library,
+            resource_id,
+            false,
+            DamagedFiles::Refuse,
+            Some(targets),
+            operation,
+        )
     }
 
     fn read_revision_files(
@@ -1944,6 +2020,7 @@ fn project_trust_resource_detail<'d>(
             taken_copies: Vec::new(),
             linked_target_ids: Vec::new(),
             also_loaded: Vec::new(),
+            shown_files: ShownFiles::Own,
             recent_saved_copies: Vec::new(),
         });
     }

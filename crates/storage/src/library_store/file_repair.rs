@@ -20,6 +20,7 @@ use domain::{
     resource::{Resource, ResourceFile},
     revision::ResourceRevision,
 };
+use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
 use rusqlite::{OptionalExtension as _, params};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,92 @@ impl LibraryStore {
         let root =
             self.revision_files_root(resource.id.as_str(), revision.revision_id().as_str())?;
         Ok(!missing_files(&root, &revision.files)?.is_empty())
+    }
+
+    /// `resource_id` with its current version's files read from that version's saved copy, for
+    /// showing a Resource whose own files are damaged. `None` when the saved copy is not of
+    /// what the Resource records; an error when it is damaged too.
+    pub fn resource_with_pinned_files(
+        &self,
+        resource_id: &str,
+    ) -> Result<Option<(Resource, CanonicalBundle, RevisionId)>, LibraryError> {
+        let Some(mut resource) = self.resource_metadata(resource_id)? else {
+            return Ok(None);
+        };
+        let Some(revision) = self.head_revision_with_content(&resource)? else {
+            return Ok(None);
+        };
+        if revision.files != resource.files {
+            return Ok(None);
+        }
+        let files = self
+            .revision_file_bytes(&revision)?
+            .into_iter()
+            .map(|(file, content)| CanonicalBundleFile {
+                relative_path: file.relative_path,
+                content,
+                executable: file.executable,
+                media_type: file.media_type,
+            })
+            .collect::<Vec<_>>();
+        let Some(entrypoint) = files
+            .iter()
+            .find(|file| file.relative_path == resource.entrypoint_path)
+            .and_then(|file| String::from_utf8(file.content.clone()).ok())
+        else {
+            return Ok(None);
+        };
+        resource
+            .hydrate_entrypoint_content(entrypoint)
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        let bundle = CanonicalBundle::from_verified_files(files)
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        Ok(Some((resource, bundle, revision.revision_id().clone())))
+    }
+
+    /// Puts the current version's saved files over the canonical files of `resource` that are
+    /// missing or changed. Returns whether any was. Only for the person's own choice: what a
+    /// changed file held is gone. The caller holds the library write session.
+    pub(crate) fn replace_damaged_files(&self, resource: &Resource) -> Result<bool, LibraryError> {
+        let canonical_root = self.canonical_root(resource);
+        let damaged = resource
+            .files
+            .iter()
+            .filter(|file| {
+                verify_canonical_files(&canonical_root, resource.id.as_str(), &[expectation(file)])
+                    .is_err()
+            })
+            .collect::<Vec<_>>();
+        if damaged.is_empty() {
+            return Ok(false);
+        }
+        let Some((_, saved, _)) = self.resource_with_pinned_files(resource.id.as_str())? else {
+            return Ok(false);
+        };
+        for file in &damaged {
+            let Some(saved) = saved
+                .files()
+                .iter()
+                .find(|saved| saved.relative_path == file.relative_path)
+            else {
+                return Ok(false);
+            };
+            let destination = revision_confined_destination(&canonical_root, &file.relative_path)?;
+            write_beside(
+                &self.data_root,
+                &destination,
+                file,
+                &saved.content,
+                |stage| fs::rename(stage, &destination),
+            )?;
+        }
+        crate::load_resource_files(&self.data_root, resource)?;
+        tracing::info!(
+            resource_id = %resource.id,
+            canonical_files = damaged.len(),
+            "replaced damaged Library files with the current version's"
+        );
+        Ok(true)
     }
 
     /// Fills the missing canonical files of `resource` from its head revision's pinned files.
@@ -275,6 +362,21 @@ fn restore_file(
     bytes: &[u8],
 ) -> Result<(), LibraryError> {
     let destination = revision_confined_destination(root, &file.relative_path)?;
+    write_beside(data_root, &destination, file, bytes, |stage| {
+        let linked = fs::hard_link(stage, &destination);
+        fs::remove_file(stage)?;
+        linked
+    })
+}
+
+/// Writes `bytes` to a synced hidden sibling of `destination`, which `place` then moves there.
+fn write_beside(
+    data_root: &Path,
+    destination: &Path,
+    file: &ResourceFile,
+    bytes: &[u8],
+    place: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), LibraryError> {
     let parent = destination.parent().ok_or_else(|| {
         LibraryError::Invalid(format!(
             "restored file has no parent: {}",
@@ -284,14 +386,9 @@ fn restore_file(
     ensure_revision_directory_tree(parent, data_root)?;
     let stage = parent.join(format!(".restore.{}.tmp", Uuid::new_v4()));
     write_revision_file(&stage, bytes, file.executable)?;
-    let linked = fs::hard_link(&stage, &destination).map_err(|source| LibraryError::Write {
-        path: destination.clone(),
-        source,
-    });
-    fs::remove_file(&stage).map_err(|source| LibraryError::Write {
-        path: stage.clone(),
+    place(&stage).map_err(|source| LibraryError::Write {
+        path: destination.to_path_buf(),
         source,
     })?;
-    linked?;
     sync_revision_directory(parent)
 }
