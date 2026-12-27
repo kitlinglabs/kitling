@@ -107,15 +107,6 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                         }
                         runtime::execution::maintenance::requeue_plugin_observation(&scheduler);
                     }
-                    Publication::SourceRetryAfter { superseded, delay } => {
-                        let timer = executor.timer(delay);
-                        if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
-                            return;
-                        }
-                        runtime::execution::maintenance::requeue_source_observation(
-                            &scheduler, superseded,
-                        );
-                    }
                     Publication::PluginFallbackRetryAfter { delay } => {
                         lane.sync_projects(cx);
                         // The slow retry waits off the lane, so other maintenance keeps running.
@@ -134,20 +125,21 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                             })
                             .detach();
                     }
-                    Publication::EditsSettleAfter { superseded, delay } => {
+                    Publication::ObserveSourcesAfter { superseded, delay } => {
                         lane.sync_projects(cx);
-                        // Edits to Kitling's copies wait for their quiet period off the lane,
-                        // then the copies are observed again and taken in.
+                        // Edits to Kitling's copies wait for their quiet period, and a scan that
+                        // a newer change replaced waits its turn. Both wait off the lane, so the
+                        // delivery of that change does not wait with them.
                         let timer = executor.timer(delay);
-                        let settle_scheduler = scheduler.clone();
-                        let settle_shutdown = shutdown.clone();
+                        let observe_scheduler = scheduler.clone();
+                        let observe_shutdown = shutdown.clone();
                         executor
                             .spawn(async move {
-                                if delay_unless_shutdown(&settle_shutdown, timer).await
+                                if delay_unless_shutdown(&observe_shutdown, timer).await
                                     == Delay::Elapsed
                                 {
                                     runtime::execution::maintenance::requeue_source_observation(
-                                        &settle_scheduler,
+                                        &observe_scheduler,
                                         superseded,
                                     );
                                 }

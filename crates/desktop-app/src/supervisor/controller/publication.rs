@@ -49,11 +49,7 @@ pub(super) enum Publication {
     PluginFallbackRetryAfter {
         delay: Duration,
     },
-    SourceRetryAfter {
-        superseded: SupersededSources,
-        delay: Duration,
-    },
-    EditsSettleAfter {
+    ObserveSourcesAfter {
         superseded: SupersededSources,
         delay: Duration,
     },
@@ -291,7 +287,7 @@ impl Publisher<'_> {
                 }
                 if !plugin_failed {
                     return settling.map_or(Publication::Delivered, |(superseded, delay)| {
-                        Publication::EditsSettleAfter { superseded, delay }
+                        Publication::ObserveSourcesAfter { superseded, delay }
                     });
                 }
                 if let Some(delay) = runtime::execution::maintenance::plugin_retry(self.scheduler) {
@@ -334,7 +330,7 @@ impl Publisher<'_> {
                 Publication::Delivered
             }
             MaintenanceOutcome::SourceObservationSuperseded(superseded) => {
-                Publication::SourceRetryAfter {
+                Publication::ObserveSourcesAfter {
                     superseded,
                     delay: runtime::execution::maintenance::source_observation_retry(
                         self.scheduler,
