@@ -781,7 +781,7 @@ fn dump_rendering(output: &mut String) {
                                 let _ = writeln!(
                                     output,
                                     "  merged\n{}",
-                                    indent(&String::from_utf8_lossy(&merged))
+                                    indent(&String::from_utf8_lossy(&merged.unwrap_or_default()))
                                 );
                             }
                         }

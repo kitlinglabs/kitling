@@ -6,10 +6,13 @@
 
 use std::fmt::Write as _;
 
+use crate::capabilities::top_level_strict;
 use crate::spec::policy::shared::frontmatter_body;
 use domain::skill_frontmatter::{
-    decode_yaml_scalar, set_frontmatter_field, split_skill_frontmatter, yaml_scalar,
+    decode_yaml_scalar, set_frontmatter_field, split_skill_frontmatter, split_yaml_comment,
+    yaml_scalar,
 };
+use yaml_rust2::{Yaml, yaml::Hash};
 
 pub const PASSTHROUGH: &str = "passthrough";
 pub const MARKDOWN_FRONTMATTER: &str = "markdown-frontmatter";
@@ -33,7 +36,8 @@ pub trait FormatCodec: Send + Sync {
 
     fn metadata_values(&self, content: &str, key: &str) -> Vec<String>;
 
-    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> String;
+    /// `None` when `existing` can't be changed safely.
+    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> Option<String>;
 }
 
 #[must_use]
@@ -74,8 +78,8 @@ impl FormatCodec for Passthrough {
         Vec::new()
     }
 
-    fn merge_preserving_unknown(&self, existing: &str, _fields: &[Field<'_>]) -> String {
-        existing.to_owned()
+    fn merge_preserving_unknown(&self, existing: &str, _fields: &[Field<'_>]) -> Option<String> {
+        Some(existing.to_owned())
     }
 }
 
@@ -121,16 +125,20 @@ impl FormatCodec for MarkdownFrontmatter {
             .collect()
     }
 
-    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> String {
+    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> Option<String> {
         let (mut header, body) =
             split_skill_frontmatter(existing).unwrap_or_else(|| (Vec::new(), existing.to_owned()));
         for field in fields {
             set_frontmatter_field(&mut header, field.key, yaml_value(field).as_deref());
         }
         if header.is_empty() {
-            return existing.to_owned();
+            return Some(existing.to_owned());
         }
-        format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim())
+        Some(format!(
+            "---\n{}\n---\n\n{}\n",
+            header.join("\n"),
+            body.trim()
+        ))
     }
 }
 
@@ -190,7 +198,7 @@ impl FormatCodec for Toml {
             .collect()
     }
 
-    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> String {
+    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> Option<String> {
         let mut lines = existing.lines().map(ToOwned::to_owned).collect::<Vec<_>>();
         for field in fields {
             let position = lines.iter().position(|line| {
@@ -208,7 +216,7 @@ impl FormatCodec for Toml {
         }
         let mut merged = lines.join("\n");
         merged.push('\n');
-        merged
+        Some(merged)
     }
 }
 
@@ -252,10 +260,17 @@ impl FormatCodec for YamlSections {
         content.trim().to_owned()
     }
 
-    /// Deliberately loose: any line whose trimmed text starts with the leaf key counts, which
-    /// matches how the native harness tolerates hand-edited files.
+    /// The value a YAML parser finds. Without one it is deliberately loose: any line whose
+    /// trimmed text starts with the leaf key counts, which matches how the native harness
+    /// tolerates hand-edited files.
     fn metadata_values(&self, content: &str, key: &str) -> Vec<String> {
-        let prefix = format!("{}:", split_section_key(key).1);
+        let (section, leaf) = split_section_key(key);
+        if let Some(value) = top_level_strict(content).ok().and_then(|document| {
+            scalar_text(take_section_value(document, section.unwrap_or_default(), leaf).0?)
+        }) {
+            return vec![value];
+        }
+        let prefix = format!("{leaf}:");
         content
             .lines()
             .filter_map(|line| line.trim().strip_prefix(&prefix))
@@ -263,55 +278,134 @@ impl FormatCodec for YamlSections {
             .collect()
     }
 
-    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> String {
+    fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> Option<String> {
         let mut merged = existing.to_owned();
         for field in fields {
             let Some(value) = yaml_value(field) else {
                 continue;
             };
             let (section, leaf) = split_section_key(field.key);
-            merged = set_section_value(&merged, section.unwrap_or_default(), leaf, &value);
+            merged = set_section_value(&merged, section.unwrap_or_default(), leaf, &value)?;
         }
-        merged
+        Some(merged)
     }
 }
 
 /// Sets `section.leaf` in line-oriented YAML, preserving comments, ordering, and unknown keys.
-fn set_section_value(content: &str, section: &str, leaf: &str, value: &str) -> String {
+///
+/// `None` when the text can't be read, or can't be changed without risking its other keys: a
+/// harness ignores a whole file it can't parse, so none is ever written.
+fn set_section_value(content: &str, section: &str, leaf: &str, value: &str) -> Option<String> {
+    let (before, others) = take_section_value(top_level_strict(content).ok()?, section, leaf);
+    if before.and_then(scalar_text).as_deref() == Some(value) {
+        return Some(content.to_owned());
+    }
+    let changed = write_section_value(content, section, leaf, value);
+    let (after, kept) = take_section_value(top_level_strict(&changed).ok()?, section, leaf);
+    (after.and_then(scalar_text).as_deref() == Some(value) && kept == others).then_some(changed)
+}
+
+/// Takes `section.leaf` out of `document`, with a section left empty.
+fn take_section_value(mut document: Hash, section: &str, leaf: &str) -> (Option<Yaml>, Hash) {
+    let section = Yaml::String(section.to_owned());
+    let mut taken = None;
+    let emptied = match document.get_mut(&section) {
+        Some(Yaml::Hash(fields)) => {
+            taken = fields.remove(&Yaml::String(leaf.to_owned()));
+            fields.is_empty()
+        }
+        Some(Yaml::Null) => true,
+        _ => false,
+    };
+    if emptied {
+        document.remove(&section);
+    }
+    (taken, document)
+}
+
+fn scalar_text(value: Yaml) -> Option<String> {
+    match value {
+        Yaml::Boolean(value) => Some(value.to_string()),
+        Yaml::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// What follows the colon when `line` starts with `key`, quoted or not.
+pub(crate) fn after_yaml_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| {
+            line.strip_prefix(quote)?
+                .strip_prefix(key)?
+                .strip_prefix(quote)
+        })
+        .or_else(|| line.strip_prefix(key))?;
+    let value = rest.trim_start().strip_prefix(':')?;
+    (value.is_empty() || value.starts_with([' ', '\t'])).then_some(value)
+}
+
+/// Whether `line` opens the block mapping `section`, whose keys are on the lines below it.
+pub(crate) fn opens_yaml_section(line: &str, section: &str) -> bool {
+    after_yaml_key(line, section).is_some_and(|rest| split_yaml_comment(rest).0.trim().is_empty())
+}
+
+fn write_section_value(content: &str, section: &str, leaf: &str, value: &str) -> String {
     let mut lines = content.lines().map(ToOwned::to_owned).collect::<Vec<_>>();
-    let header = format!("{section}:");
-    let header_with_space = format!("{section}: ");
-    let field_prefix = format!("{leaf}:");
-    let section_index = lines
+    if let Some(section_index) = lines
         .iter()
-        .position(|line| *line == header || *line == header_with_space);
-    if let Some(section_index) = section_index {
+        .position(|line| opens_yaml_section(line, section))
+    {
         let section_end = lines[section_index + 1..]
             .iter()
-            .position(|line| {
-                !line.is_empty()
-                    && !line.starts_with([' ', '\t'])
-                    && !line.trim_start().starts_with('#')
-            })
+            .position(|line| !line.is_empty() && !line.starts_with([' ', '\t', '#']))
             .map_or(lines.len(), |offset| section_index + 1 + offset);
-        if let Some(field_index) = (section_index + 1..section_end)
-            .find(|index| lines[*index].trim_start().starts_with(&field_prefix))
-        {
-            let indentation = &lines[field_index]
-                [..lines[field_index].len() - lines[field_index].trim_start().len()];
-            lines[field_index] = format!("{indentation}{leaf}: {value}");
+        let fields = section_index + 1..section_end;
+        let field = fields.clone().find_map(|index| {
+            let old = after_yaml_key(lines[index].trim_start(), leaf)?;
+            Some((index, old))
+        });
+        if let Some((index, old)) = field {
+            let key = &lines[index][..lines[index].len() - old.len()];
+            let (text, comment) = split_yaml_comment(old);
+            let gap = &text[text.trim_end().len()..];
+            lines[index] = if comment.is_empty() {
+                format!("{key} {value}")
+            } else {
+                format!("{key} {value}{gap}{comment}")
+            };
         } else {
-            lines.insert(section_index + 1, format!("  {leaf}: {value}"));
+            let sibling = lines[fields]
+                .iter()
+                .map(|line| (line, line.trim_start()))
+                .find(|(_, text)| !text.is_empty() && !text.starts_with('#'));
+            let indentation = sibling.map_or("  ", |(line, text)| &line[..line.len() - text.len()]);
+            let field = format!("{indentation}{leaf}: {value}");
+            lines.insert(section_index + 1, field);
         }
+    } else if let Some((line, fields)) = lines.iter_mut().find_map(|line| {
+        let fields = after_yaml_key(line, section)?
+            .trim_start()
+            .strip_prefix('{')?;
+        let fields = fields.to_owned();
+        Some((line, fields))
+    }) {
+        let separator = if fields.trim_start().starts_with('}') {
+            ""
+        } else {
+            ", "
+        };
+        line.truncate(line.len() - fields.len());
+        let _ = write!(line, "{leaf}: {value}{separator}{fields}");
     } else {
         if lines.last().is_some_and(|line| !line.is_empty()) {
             lines.push(String::new());
         }
-        lines.push(header);
+        lines.push(format!("{section}:"));
         lines.push(format!("  {leaf}: {value}"));
     }
     let mut result = lines.join("\n");
-    if content.ends_with('\n') || !result.is_empty() {
+    if !result.is_empty() {
         result.push('\n');
     }
     result
@@ -364,12 +458,75 @@ mod tests {
             &[field("policy.allow_implicit_invocation", "false", true)],
         );
         assert_eq!(
-            merged,
-            "interface:\n  name: x\npolicy:\n  allow_implicit_invocation: false\n  # keep\n  other: 1\n"
+            merged.as_deref(),
+            Some(
+                "interface:\n  name: x\npolicy:\n  allow_implicit_invocation: false\n  # keep\n  other: 1\n"
+            )
         );
         assert_eq!(
-            YamlSections.metadata_values(&merged, "policy.allow_implicit_invocation"),
+            YamlSections.metadata_values(
+                merged.as_deref().unwrap_or_default(),
+                "policy.allow_implicit_invocation"
+            ),
             vec!["false".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_yaml_section_is_changed_in_the_shape_it_has_or_refused() {
+        let deny = [field("policy.allow_implicit_invocation", "false", true)];
+        for (existing, expected) in [
+            (
+                "policy: # who may run it\n  other: 1\n",
+                Some("policy: # who may run it\n  allow_implicit_invocation: false\n  other: 1\n"),
+            ),
+            (
+                "\"policy\":\n    other: 1\n",
+                Some("\"policy\":\n    allow_implicit_invocation: false\n    other: 1\n"),
+            ),
+            (
+                "policy:\n    allow_implicit_invocation: true  # for now\n    other: 1\n",
+                Some("policy:\n    allow_implicit_invocation: false  # for now\n    other: 1\n"),
+            ),
+            (
+                "policy:\n  \"allow_implicit_invocation\": true\n",
+                Some("policy:\n  \"allow_implicit_invocation\": false\n"),
+            ),
+            (
+                "policy:\n  allow_implicit_invocation: False # manual\n",
+                Some("policy:\n  allow_implicit_invocation: False # manual\n"),
+            ),
+            (
+                "policy: {}\ninterface:\n  name: x\n",
+                Some("policy: {allow_implicit_invocation: false}\ninterface:\n  name: x\n"),
+            ),
+            (
+                "policy: {other: 1} # c\n",
+                Some("policy: {allow_implicit_invocation: false, other: 1} # c\n"),
+            ),
+            (
+                "policy: {allow_implicit_invocation: false}\n",
+                Some("policy: {allow_implicit_invocation: false}\n"),
+            ),
+            ("policy: {allow_implicit_invocation: true}\n", None),
+            ("{interface: {name: x}}\n", None),
+            ("policy: later\n", None),
+            ("interface:\n  name: x\n bad\n", None),
+        ] {
+            assert_eq!(
+                YamlSections
+                    .merge_preserving_unknown(existing, &deny)
+                    .as_deref(),
+                expected,
+                "{existing:?}"
+            );
+        }
+        assert_eq!(
+            YamlSections.metadata_values(
+                "policy: {allow_implicit_invocation: false}\n",
+                "policy.allow_implicit_invocation"
+            ),
+            ["false"]
         );
     }
 
@@ -398,7 +555,10 @@ mod tests {
             "# comment\nname = \"old\"\nextra = 1\n",
             &[field("name", "new", false)],
         );
-        assert_eq!(merged, "# comment\nname = \"new\"\nextra = 1\n");
+        assert_eq!(
+            merged.as_deref(),
+            Some("# comment\nname = \"new\"\nextra = 1\n")
+        );
     }
 
     #[test]

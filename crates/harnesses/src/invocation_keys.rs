@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use domain::skill_frontmatter::{set_frontmatter_field, split_skill_frontmatter};
 
+use crate::spec::codec::{after_yaml_key, opens_yaml_section};
 use crate::spec::registry::HarnessRegistry;
 
 /// Whether `left` and `right` hold the same files once every Harness's invocation fields are
@@ -102,23 +103,21 @@ fn without_section_key(content: &[u8], key: &str) -> Option<Vec<u8>> {
         return Some(content.to_vec());
     };
     let (section, leaf) = key.split_once('.').unwrap_or(("", key));
-    let header = format!("{section}:");
-    let field = format!("{leaf}:");
     let mut kept = Vec::<&str>::new();
     let mut in_section = false;
     let mut section_start = None;
     for line in text.lines() {
         let top_level = !line.is_empty() && !line.starts_with([' ', '\t']);
         if top_level {
-            in_section = !section.is_empty() && line.trim_end() == header;
+            in_section = !section.is_empty() && opens_yaml_section(line, section);
             if in_section {
                 section_start = Some(kept.len());
             }
         }
         let is_key = if section.is_empty() {
-            top_level && line.starts_with(&field)
+            top_level && after_yaml_key(line, leaf).is_some()
         } else {
-            in_section && !top_level && line.trim_start().starts_with(&field)
+            in_section && !top_level && after_yaml_key(line.trim_start(), leaf).is_some()
         };
         if !is_key {
             kept.push(line);
@@ -182,6 +181,12 @@ mod tests {
             "SKILL.md",
             &[("SKILL.md", SKILL)],
             &[("SKILL.md", SKILL), ("agents/openai.yaml", policy)],
+        ));
+        let commented: &[u8] = b"policy: # manual\n    \"allow_implicit_invocation\": false\n";
+        assert!(same_apart_from_invocation_keys(
+            "SKILL.md",
+            &[("SKILL.md", SKILL)],
+            &[("SKILL.md", SKILL), ("agents/openai.yaml", commented)],
         ));
         let with_dependencies: &[u8] =
             b"policy:\n  allow_implicit_invocation: true\ndependencies:\n  tools: []\n";

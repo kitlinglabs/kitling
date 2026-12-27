@@ -205,6 +205,42 @@ fn codex_render_updates_invocation_without_discarding_native_metadata() -> TestR
     Ok(())
 }
 
+#[test]
+fn codex_run_settings_that_cannot_be_changed_stay_or_stop_the_delivery() -> TestResult {
+    let mut resource = resource("---\nname: deploy\ndescription: Deploy\n---\n\n# Deploy\n");
+    let unreadable = "interface:\n  display_name: Deploy\n bad\n";
+    let files = engine::canonical_bundle::CanonicalBundle::from_verified_files(
+        [
+            ("SKILL.md", resource.entrypoint_content.as_str()),
+            ("agents/openai.yaml", unreadable),
+        ]
+        .map(
+            |(path, content)| engine::canonical_bundle::CanonicalBundleFile {
+                relative_path: path.to_owned(),
+                content: content.as_bytes().to_vec(),
+                executable: false,
+                media_type: String::new(),
+            },
+        )
+        .to_vec(),
+    )?;
+    resource.update_invocation_policy(InvocationPolicy {
+        allow_model_invocation: true,
+        ..InvocationPolicy::default()
+    })?;
+    let rendered = render(&resource, &files, &target(HarnessId::Codex))?;
+    assert!(rendered.files.iter().any(|file| {
+        file.relative_path == "agents/openai.yaml" && file.content == unreadable.as_bytes()
+    }));
+
+    resource.update_invocation_policy(InvocationPolicy::default())?;
+    assert!(matches!(
+        render(&resource, &files, &target(HarnessId::Codex)),
+        Err(HarnessError::RunSettingsUnwritable(path)) if path == "agents/openai.yaml"
+    ));
+    Ok(())
+}
+
 fn resource_with(kind: ResourceKind, description: &str, entrypoint: &str) -> Resource {
     let mut fields = resource(entrypoint).into_fields();
     let path = match kind {
@@ -568,7 +604,7 @@ fn rendering_keeps_the_previous_frontmatter_boundary() {
         assert_eq!(skill_document(&resource(&input)), skill, "{input:?}");
         assert_eq!(
             markdown.merge_preserving_unknown(&input, &fields),
-            merge,
+            Some(merge),
             "{input:?}"
         );
     }

@@ -55,6 +55,10 @@ pub enum HarnessError {
         "the permissions in {0} cannot be read or left out, so it is not delivered until approved"
     )]
     PermissionsUnreadable(String),
+    /// Writing the file anyway could leave one the harness ignores, and with it the limit on who
+    /// may run the item.
+    #[error("the run settings in {0} can't be changed safely, so it is not delivered")]
+    RunSettingsUnwritable(String),
     #[error("the rendered bundle contains no files")]
     EmptyBundle,
     /// A folder of the bundle is shaped like a git repository; it is never delivered.

@@ -27,7 +27,7 @@ use crate::inventory::{DetectionWatchRoot, HarnessEnvironment};
 use crate::spec::codec::{self, Field, codec_or_passthrough};
 use crate::spec::{
     CreatePolicy, FieldTemplate, HarnessSpec, LayoutSpec, PRIMARY_ROOT, RootRef, ScopePaths,
-    UserInvocationField, resolve,
+    SupplementalSpec, UserInvocationField, resolve,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -690,28 +690,35 @@ impl HarnessSpec {
             .collect()
     }
 
-    #[must_use]
+    /// `None` when the file can't be changed safely and doesn't already say what `resource`
+    /// allows. One that does stays as the person wrote it.
     pub(crate) fn merge_supplemental_skill_file(
         &self,
         resource: &Resource,
         relative_path: &str,
         existing: &[u8],
         replacement: Vec<u8>,
-    ) -> Vec<u8> {
+    ) -> Option<Vec<u8>> {
         let Some(supplemental) = self.skill.as_ref().and_then(|skill| {
             skill
                 .supplemental
                 .iter()
                 .find(|supplemental| supplemental.path == relative_path)
         }) else {
-            return replacement;
+            return Some(replacement);
         };
         let Ok(content) = std::str::from_utf8(existing) else {
-            return replacement;
+            return Some(replacement);
         };
-        codec_or_passthrough(&supplemental.codec)
+        let codec = codec_or_passthrough(&supplemental.codec);
+        codec
             .merge_preserving_unknown(content, &expand_fields(&supplemental.fields, resource))
-            .into_bytes()
+            .map(String::into_bytes)
+            .or_else(|| {
+                (supplemental.model_invocation(content).unwrap_or(true)
+                    == resource.invocation_policy.allow_model_invocation)
+                    .then(|| existing.to_vec())
+            })
     }
 
     /// Whether this harness's artifacts can tell it a Resource of `kind` is not for the model.
@@ -751,13 +758,11 @@ impl HarnessSpec {
 
     #[must_use]
     pub(crate) fn default_skill_model_invocation(&self, files: &[DiscoveryFile]) -> bool {
-        let Some((supplemental, key)) = self.skill.as_ref().and_then(|skill| {
-            skill.supplemental.iter().find_map(|supplemental| {
-                supplemental
-                    .model_invocation_key
-                    .as_deref()
-                    .map(|key| (supplemental, key))
-            })
+        let Some(supplemental) = self.skill.as_ref().and_then(|skill| {
+            skill
+                .supplemental
+                .iter()
+                .find(|supplemental| supplemental.model_invocation_key.is_some())
         }) else {
             return true;
         };
@@ -765,12 +770,7 @@ impl HarnessSpec {
             .iter()
             .find(|file| file.manifest.relative_path == supplemental.path)
             .and_then(|file| std::str::from_utf8(&file.content).ok())
-            .and_then(|content| {
-                codec_or_passthrough(&supplemental.codec)
-                    .metadata_values(content, key)
-                    .into_iter()
-                    .find_map(|value| yaml_bool(&value))
-            })
+            .and_then(|content| supplemental.model_invocation(content))
             .unwrap_or(true)
     }
 
@@ -823,6 +823,16 @@ impl HarnessSpec {
             Scope::User => &command.user.note,
             Scope::Project => &command.project.note,
         })
+    }
+}
+
+impl SupplementalSpec {
+    /// Whether the file `content` lets the model run its Skill, when it says.
+    fn model_invocation(&self, content: &str) -> Option<bool> {
+        codec_or_passthrough(&self.codec)
+            .metadata_values(content, self.model_invocation_key.as_deref()?)
+            .into_iter()
+            .find_map(|value| yaml_bool(&value))
     }
 }
 

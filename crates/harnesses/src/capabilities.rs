@@ -262,7 +262,7 @@ fn plain_structure(yaml: &str) -> bool {
     }
 }
 
-fn top_level_strict(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
+pub(crate) fn top_level_strict(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
     if !within_bounds(yaml) || !plain_structure(yaml) {
         return Err(StripRefused);
     }

@@ -107,17 +107,22 @@ where
     result.trim().to_owned()
 }
 
+/// Splits an unquoted YAML value, the text after its key's colon, from the comment ending it.
+#[must_use]
+pub fn split_yaml_comment(value: &str) -> (&str, &str) {
+    let start = value
+        .match_indices('#')
+        .map(|(index, _)| index)
+        .find(|&index| index == 0 || value[..index].ends_with([' ', '\t']))
+        .unwrap_or(value.len());
+    value.split_at(start)
+}
+
 /// Reads a YAML boolean in any case, where `value` is the text after the key's colon and may
 /// end in a comment. `None` for anything else.
 #[must_use]
 pub fn yaml_bool(value: &str) -> Option<bool> {
-    let end = value
-        .char_indices()
-        .find(|&(index, character)| {
-            character == '#' && (index == 0 || value[..index].ends_with([' ', '\t']))
-        })
-        .map_or(value.len(), |(index, _)| index);
-    let value = value[..end].trim();
+    let value = split_yaml_comment(value).0.trim();
     if value.eq_ignore_ascii_case("true") {
         Some(true)
     } else if value.eq_ignore_ascii_case("false") {

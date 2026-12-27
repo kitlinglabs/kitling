@@ -469,12 +469,16 @@ fn render_skill_for_harnesses(
                 .iter()
                 .find(|file| file.relative_path == supplemental.relative_path);
             let content = if let Some(file) = canonical {
-                adapter.merge_supplemental_skill_file(
-                    resource,
-                    supplemental.relative_path,
-                    &file.content,
-                    supplemental.content,
-                )
+                adapter
+                    .merge_supplemental_skill_file(
+                        resource,
+                        supplemental.relative_path,
+                        &file.content,
+                        supplemental.content,
+                    )
+                    .ok_or_else(|| {
+                        HarnessError::RunSettingsUnwritable(supplemental.relative_path.to_owned())
+                    })?
             } else if supplemental.create_if_missing {
                 supplemental.content
             } else {
