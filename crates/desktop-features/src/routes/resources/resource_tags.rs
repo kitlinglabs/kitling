@@ -30,6 +30,12 @@ use runtime::outcomes::LibraryMutationUpdate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+/// A rename on its way, for the page of the tag it renames.
+pub(super) struct TagRename {
+    from: String,
+    to: String,
+}
+
 impl ResourceRoute {
     pub(crate) fn set_tag_filter(
         &mut self,
@@ -58,18 +64,39 @@ impl ResourceRoute {
     }
 
     pub(crate) fn leave_vanished_tag_page(&mut self, cx: &mut Context<Self>) {
-        let vanished = {
-            let route = self.library_route.read(cx);
-            match (
-                route.tag_page(),
-                route.model().library_status_read_model.as_deref(),
-            ) {
-                (Some(tag), Some(status)) => !status.tags.iter().any(|summary| summary.name == tag),
-                _ => false,
-            }
+        let route = self.library_route.read(cx);
+        let Some(status) = route.model().library_status_read_model.as_deref() else {
+            return;
         };
-        if vanished {
-            self.set_tag_filter(None, false, cx);
+        let listed = |tag: &str| status.tags.iter().any(|summary| summary.name == tag);
+        // The status that no longer lists the old name is the one after the rename.
+        let renamed = self.tag_rename.take_if(|rename| !listed(&rename.from));
+        let Some(tag) = route.tag_page().filter(|tag| !listed(tag)) else {
+            return;
+        };
+        let next = renamed
+            .filter(|rename| rename.from == tag && listed(&rename.to))
+            .map(|rename| ResourceTagFilter::Tag(rename.to));
+        let page = next.is_some();
+        self.set_tag_filter(next, page, cx);
+    }
+
+    /// Renames a tag. Its page stays under the old name until the Library lists the new one, so
+    /// a refused rename leaves the page as it was.
+    fn change_tag_name(&mut self, rename: TagRename, window: &mut Window, cx: &mut Context<Self>) {
+        let change = TagChange::Rename {
+            tag: rename.from.clone(),
+            to: rename.to.clone(),
+        };
+        if self.submit_tag_change(change, window, cx) {
+            self.tag_rename = Some(rename);
+        }
+    }
+
+    fn tag_change_refused(&mut self, change: &TagChange) {
+        if let TagChange::Rename { tag, to } = change {
+            self.tag_rename
+                .take_if(|rename| rename.from == *tag && rename.to == *to);
         }
     }
 
@@ -275,19 +302,8 @@ impl ResourceRoute {
                                 cx,
                                 |host_window, cx| {
                                     route.update(cx, |route, cx| {
-                                        route.submit_tag_change(
-                                            TagChange::Rename {
-                                                tag: from,
-                                                to: to.clone(),
-                                            },
-                                            host_window,
-                                            cx,
-                                        );
-                                        route.set_tag_filter(
-                                            Some(ResourceTagFilter::Tag(to)),
-                                            true,
-                                            cx,
-                                        );
+                                        let rename = TagRename { from, to };
+                                        route.change_tag_name(rename, host_window, cx);
                                     });
                                 },
                             );
@@ -323,10 +339,17 @@ impl ResourceRoute {
         .detach();
     }
 
-    fn submit_tag_change(&self, change: TagChange, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_tag_change(
+        &self,
+        change: TagChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let receiver = match submit_resource_mutation(
             &self.library,
-            LibraryMutation::ChangeTags { change },
+            LibraryMutation::ChangeTags {
+                change: change.clone(),
+            },
             cx,
         ) {
             Ok((_, receiver)) => receiver,
@@ -336,15 +359,16 @@ impl ResourceRoute {
                     Notification::error(submission_error_message(error)),
                     cx,
                 );
-                return;
+                return false;
             }
         };
-        crate::shell::native_sheet::detach_in_host(window, cx, async move |_, cx| {
+        crate::shell::native_sheet::detach_in_host(window, cx, async move |route, cx| {
             let reason = match receiver.recv().await {
                 Ok(LibraryMutationUpdate::Completed { .. }) => return,
                 Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
                 Err(_) => String::new(),
             };
+            let _ = route.update(cx, |route, _| route.tag_change_refused(&change));
             let _ = cx.update(|window, cx| {
                 crate::shell::native_sheet::push_host_notification(
                     window,
@@ -353,6 +377,7 @@ impl ResourceRoute {
                 );
             });
         });
+        true
     }
 }
 

@@ -97,6 +97,42 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn a_tag_page_follows_its_rename_once_the_library_has_it(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    library
+        .create_tagged("Review", ResourceKind::Skill, &["review"])
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    open_tag_page(&view, "review", cx);
+    let rename = |to: &str, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                let rename = TagRename {
+                    from: "review".to_owned(),
+                    to: to.to_owned(),
+                };
+                route.change_tag_name(rename, window, cx);
+                // Another change's status can land before the rename's.
+                route.leave_vanished_tag_page(cx);
+            });
+        });
+        assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
+        settle_library(cx);
+    };
+
+    // The Library refuses a name without a letter or digit.
+    rename("!!", cx);
+    assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
+    assert!(view.read_with(cx, |view, cx| {
+        view.resource_route.read(cx).tag_rename.is_none()
+    }));
+
+    rename("checks", cx);
+    assert_eq!(listed_tags(&view, cx), ["checks"]);
+    assert_eq!(tag_page(&view, cx).as_deref(), Some("checks"));
+}
+
+#[gpui::test]
 fn a_tag_page_turns_off_only_its_tagged_skills_agents_and_commands(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let create = |name: &str, kind: ResourceKind, tags: &[&str]| {
