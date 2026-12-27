@@ -80,6 +80,25 @@ fn search_lists_exact_and_prefix_name_matches_first() -> TestResult {
 }
 
 #[test]
+fn search_ignores_words_that_are_only_punctuation() -> TestResult {
+    let root = tempdir()?;
+    create_test_resource(
+        root.path(),
+        skill_input("Research & Development", "# Lab\n"),
+    )?;
+    create_test_resource(root.path(), skill_input("Research notes", "# Notes\n"))?;
+    let mut store = LibraryStore::open(root.path())?;
+    for query in ["Research & Development", "& Research dev", "Research - Dev"] {
+        assert_eq!(
+            page_names(&resource_page(&mut store, query, None, 0, 25)?),
+            ["Research & Development"],
+            "{query}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn global_instructions_are_excluded_from_filtered_pages() -> Result<(), Box<dyn std::error::Error>>
 {
     let root = tempdir()?;

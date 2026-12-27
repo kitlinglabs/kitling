@@ -473,12 +473,14 @@ fn u64_from_i64_sql(value: i64, column: usize) -> rusqlite::Result<u64> {
     })
 }
 
+/// Every word must match. The words are joined by FTS5's implicit AND, which skips a word that
+/// is only punctuation; an explicit `AND` with one matches nothing.
 fn fts_query(value: &str) -> Option<String> {
     let terms = value
         .split_whitespace()
         .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
         .collect::<Vec<_>>();
-    (!terms.is_empty()).then(|| terms.join(" AND "))
+    (!terms.is_empty()).then(|| terms.join(" "))
 }
 
 fn free_slug(
