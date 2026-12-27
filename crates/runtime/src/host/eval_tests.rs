@@ -436,6 +436,41 @@ fn a_run_stops_at_the_dollar_budget_and_none_starts_once_the_day_is_spent() -> T
 }
 
 #[test]
+fn a_run_a_quit_cut_short_never_reads_as_running() -> TestResult {
+    let fixture = sealed_library()?;
+    let host = host(&fixture, &printing(&[INIT, RESULT]), settings(false))?;
+    let run_id = EvalRunId::try_new("cut-short")?;
+    execute(
+        &fixture.runtime,
+        LibraryCommand::BeginEvalRun {
+            generation: generation(&fixture.runtime)?,
+            begin: Box::new(engine::eval_records::EvalRunBegin {
+                run_id: run_id.clone(),
+                resource_id: fixture.resource_id.clone(),
+                started_at_ms: 1_000,
+                trigger: EvalTrigger::Agent,
+                started_by: Some(CLAUDE.to_owned()),
+                planned: Vec::new(),
+                reused: Vec::new(),
+            }),
+        },
+    )?;
+    let state = |host: &Host| -> TestResult<Value> {
+        Ok(ok(status(host, CLAUDE, run_id.as_str(), 0, None))?["state"].clone())
+    };
+
+    assert_eq!(state(&host)?, "interrupted", "no lane runs it");
+
+    let lane = fixture.runtime.scheduler().eval_lane().clone();
+    let _admission = lane.admit(
+        run_id.clone(),
+        crate::scheduling::eval_lane::RunLabel::default(),
+    )?;
+    assert_eq!(state(&host)?, "running", "the lane runs it");
+    Ok(())
+}
+
+#[test]
 fn a_judges_tokens_count_against_the_day() -> TestResult {
     let fixture = library(&[("asks", "Write a haiku about rain.")])?;
     save_suite(

@@ -869,7 +869,11 @@ impl Host {
             })
     }
 
+    /// The stored runs, one a quit or crash cut short reading as interrupted: only the Evals
+    /// page's overview writes that down.
     fn read_runs(&self, resource_id: Option<&ResourceId>) -> Handled<Vec<EvalRunRecord>> {
+        // Read before the runs, so one that ends meanwhile never reads as cut short.
+        let live = self.runtime.scheduler().eval_lane().recording();
         match crate::evals::execute(&self.runtime, |generation| LibraryCommand::ReadEvalRuns {
             generation,
             resource_id: resource_id.cloned(),
@@ -877,7 +881,14 @@ impl Host {
         })
         .map_err(Self::eval_error)?
         {
-            CommandResult::EvalRuns { runs } => Ok(runs),
+            CommandResult::EvalRuns { mut runs } => {
+                for run in &mut runs {
+                    if run.status == EvalRunStatus::Running && !live.contains(&run.run_id) {
+                        run.status = EvalRunStatus::Interrupted;
+                    }
+                }
+                Ok(runs)
+            }
             _ => Err(HostError::unexpected("a run read")),
         }
     }
