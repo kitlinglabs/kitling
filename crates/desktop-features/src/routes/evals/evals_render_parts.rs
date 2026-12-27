@@ -550,15 +550,18 @@ pub(super) fn automatic_runs(
                         this,
                         view.clone(),
                     ))
-                    .child(check_box(
-                        "evals-check-before-update",
-                        copy::CHECK_BEFORE_UPDATE,
-                        checks.before_update,
-                        enabled,
-                        CheckKind::BeforeUpdate,
-                        this,
-                        view.clone(),
-                    ))
+                    // One left on by a source since removed can still be turned off.
+                    .when(checks.follows_source || checks.before_update, |boxes| {
+                        boxes.child(check_box(
+                            "evals-check-before-update",
+                            copy::CHECK_BEFORE_UPDATE,
+                            checks.before_update,
+                            enabled,
+                            CheckKind::BeforeUpdate,
+                            this,
+                            view.clone(),
+                        ))
+                    })
                     .when_some(checks.blocked, |this, reason| {
                         this.child(muted_line("evals-checks-blocked", reason, cx))
                     }),

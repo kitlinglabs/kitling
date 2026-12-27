@@ -455,6 +455,7 @@ fn automatic_runs_show_as_a_pill_and_a_run_groups_under_running() {
     let off = Checks {
         on_save: false,
         before_update: false,
+        follows_source: true,
         blocked: None,
     };
     assert_eq!(auto_pill(off), None);

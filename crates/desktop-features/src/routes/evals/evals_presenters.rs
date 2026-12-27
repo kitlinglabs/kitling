@@ -2116,6 +2116,8 @@ pub(super) fn try_column(view: &TryView) -> TryColumn {
 pub(super) struct Checks {
     pub(super) on_save: bool,
     pub(super) before_update: bool,
+    /// Whether it follows a source, so it has updates to check.
+    pub(super) follows_source: bool,
     /// Why they can't be changed, shown under them: while the eval they run can't be read.
     pub(super) blocked: Option<&'static str>,
 }
@@ -3034,6 +3036,7 @@ pub(super) fn inspector(
     let checks = Checks {
         on_save: card.checks.on_save.is_on(),
         before_update: card.checks.before_update.is_on(),
+        follows_source: card.from_source,
         blocked: card.suite_error.is_some().then_some(CHECKS_BLOCKED),
     };
     Inspector {
