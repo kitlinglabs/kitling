@@ -60,6 +60,8 @@ pub enum HelperError {
 }
 
 const STDERR_TAIL_CHARS: usize = 500;
+/// Far more than an answer in a schema needs; a harness that writes more isn't answering.
+const MAX_OUTPUT_BYTES: usize = 2 * process::MAX_LINE_BYTES;
 
 fn failed_message(harness: &'static str, code: Option<i32>, stderr_tail: &str) -> String {
     let ending = code.map_or_else(
@@ -156,7 +158,11 @@ impl EvalHelper {
         let finished = process::run(&mut command, Stdin::Null, timeout, cancel, |line| {
             output.push_str(line);
             output.push('\n');
-            Next::Continue
+            if output.len() > MAX_OUTPUT_BYTES {
+                Next::Stop
+            } else {
+                Next::Continue
+            }
         })
         .map_err(|source| HelperError::Spawn {
             harness: harness_name,
@@ -181,7 +187,10 @@ impl EvalHelper {
                     stderr_tail,
                 })
             }
-            Ending::Exited | Ending::StoppedEarly => Ok(Answer {
+            Ending::StoppedEarly => Err(HelperError::NoStructuredOutput {
+                harness: harness_name,
+            }),
+            Ending::Exited => Ok(Answer {
                 value: structured_output_for(&output, format).ok_or(
                     HelperError::NoStructuredOutput {
                         harness: harness_name,

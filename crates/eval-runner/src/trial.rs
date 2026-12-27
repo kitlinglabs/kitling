@@ -2,7 +2,7 @@
 //! the result graded, and everything deleted but the bounded transcript
 
 use std::fs;
-use std::io;
+use std::io::{self, BufRead as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -593,11 +593,13 @@ fn codex_rollout_model(home: &Path) -> Option<String> {
             {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else {
+            let Ok(rollout) = fs::File::open(&path) else {
                 continue;
             };
-            let model = text.lines().find_map(|line| {
-                let record: serde_json::Value = serde_json::from_str(line).ok()?;
+            // The model is near the start; the rest can be the whole session.
+            let lines = io::BufReader::new(rollout).lines();
+            let model = lines.map_while(Result::ok).find_map(|line| {
+                let record: serde_json::Value = serde_json::from_str(&line).ok()?;
                 (record.get("type")?.as_str()? == "turn_context")
                     .then(|| {
                         record

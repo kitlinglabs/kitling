@@ -1072,6 +1072,36 @@ fn a_harness_says_whether_it_is_signed_in_by_its_check() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_question_answered_without_end_is_stopped() -> TestResult {
+    let folder = TempDir::new()?;
+    let setup = fake_harness(
+        folder.path(),
+        "exec yes \"$(head -c 100000 /dev/zero | tr '\\0' y)\"",
+    )?;
+    let judge = super::helper::EvalHelper {
+        harness: HarnessId::ClaudeCode,
+        command: setup.command,
+        model: "haiku".to_owned(),
+        effort: None,
+    };
+    let answer = judge.ask(
+        "{}",
+        "?",
+        Duration::from_secs(60),
+        &lookup,
+        &AtomicBool::new(false),
+    );
+    assert!(
+        matches!(
+            answer,
+            Err(super::helper::HelperError::NoStructuredOutput { .. })
+        ),
+        "{answer:?}"
+    );
+    Ok(())
+}
+
 /// A judge, a sign-in check and the model list use the login trials use, wherever `CODEX_HOME`
 /// keeps it.
 #[test]

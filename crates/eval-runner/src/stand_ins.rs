@@ -9,7 +9,7 @@
 //! hold newlines, so lines can't separate records.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
@@ -17,6 +17,9 @@ use domain::eval_suite::StandIn;
 use engine::eval_trial::StandInCall;
 
 pub const LOG_FILE: &str = "stand-ins.log";
+
+/// The most of the log read back: thousands of calls. A call cut there is the last one read.
+const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 
 const UNIT: char = '\u{1f}';
 const RECORD: char = '\u{1e}';
@@ -62,9 +65,13 @@ pub fn lead_login_shells(home: &Path, bin: &Path) -> io::Result<()> {
 
 #[must_use]
 pub fn read_calls(log: &Path) -> Vec<StandInCall> {
-    let Ok(bytes) = fs::read(log) else {
+    let mut bytes = Vec::new();
+    if fs::File::open(log)
+        .and_then(|log| log.take(MAX_LOG_BYTES).read_to_end(&mut bytes))
+        .is_err()
+    {
         return Vec::new();
-    };
+    }
     // An argument may be any bytes; one that isn't UTF-8 mustn't lose the other calls.
     String::from_utf8_lossy(&bytes)
         .split(RECORD)

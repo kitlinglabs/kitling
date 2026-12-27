@@ -22,6 +22,9 @@ const MAX_STDERR_BYTES: usize = 16 * 1024;
 /// The longest stdout line kept; the rest of a longer line is read and dropped, so one line
 /// can't hold unbounded memory.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Lines read ahead of `on_line`. A child that writes faster then waits on its full pipe, so its
+/// output never piles up in memory.
+const MAX_LINES_AHEAD: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Ending {
@@ -164,7 +167,7 @@ fn send(writer: &mpsc::Sender<Vec<u8>>, lines: &[String]) {
 }
 
 fn read_lines(stdout: Option<ChildStdout>, cut_lines: Arc<AtomicUsize>) -> mpsc::Receiver<String> {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(MAX_LINES_AHEAD);
     if let Some(stdout) = stdout {
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
