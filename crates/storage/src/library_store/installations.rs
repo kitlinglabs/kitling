@@ -8,6 +8,7 @@ use super::{LibraryStore, SqliteResultExt as _, query_vec};
 use crate::LibraryError;
 use domain::{
     harness::HarnessId,
+    identifiers::ResourceId,
     installation::{InstallationReceipt, InstallationStatus, LinkedAlias, ReceiptFile},
     resource::Scope,
 };
@@ -106,6 +107,30 @@ pub(super) fn installation_exists(
         })
         .map(|found| found.is_some())
         .context("look up installation receipt")
+}
+
+/// Removes the receipts of other Instructions for the file `receipt` records, and returns them.
+pub(super) fn take_instruction_file(
+    transaction: &Transaction<'_>,
+    receipt: &InstallationReceipt,
+) -> Result<Vec<ResourceId>, LibraryError> {
+    query_vec(
+        transaction,
+        "DELETE FROM installations
+         WHERE target_id = ?1 AND artifact_root = ?2 AND resource_id != ?3
+           AND resource_id IN (SELECT id FROM resources WHERE kind = 'instruction')
+         RETURNING resource_id",
+        params![
+            receipt.target_id.as_str(),
+            receipt.artifact_root,
+            receipt.resource_id.as_str()
+        ],
+        "remove a replaced Instruction's receipt",
+        |row| row.get::<_, String>(0),
+    )?
+    .into_iter()
+    .map(|id| ResourceId::try_new(id).map_err(|error| LibraryError::Validation(Box::new(error))))
+    .collect()
 }
 
 /// Records the receipt of one installation: the stored receipt for the same Resource and Target,

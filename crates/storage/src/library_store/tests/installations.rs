@@ -42,14 +42,16 @@ fn record(
     target: &HarnessTarget,
     receipt: InstallationReceipt,
 ) -> Result<(), LibraryError> {
-    store.record_installation_authoritative(
-        receipt,
-        target,
-        &InstallationPrecondition {
-            expected_bundle_digest: resource.bundle_digest.to_string(),
-            expected_target_root: target.root_path.clone(),
-        },
-    )
+    store
+        .record_installation_authoritative(
+            receipt,
+            target,
+            &InstallationPrecondition {
+                expected_bundle_digest: resource.bundle_digest.to_string(),
+                expected_target_root: target.root_path.clone(),
+            },
+        )
+        .map(drop)
 }
 
 fn installation_count(store: &LibraryStore) -> rusqlite::Result<i64> {

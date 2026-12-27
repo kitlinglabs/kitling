@@ -100,8 +100,7 @@ impl SqliteLibraryBackend {
 
     /// Applied as one `Install`, so the ledger records the exact plan recovery needs. Bytes the
     /// Library does not hold are saved first, matched against the plan's fingerprint so unsaved
-    /// edits are never overwritten. The copies it replaced stop being delivered there, so two
-    /// Instructions never write the file in turn.
+    /// edits are never overwritten.
     pub(super) fn replace_instruction_file(
         &mut self,
         library: &LibraryId,
@@ -112,7 +111,7 @@ impl SqliteLibraryBackend {
         let taken = self.inspect_taken_instruction(resource_id, target_id)?;
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
-        if taken.copies.is_empty() && !taken.adopted && !taken.kept_by_self {
+        if !taken.delivered && !taken.adopted && !taken.kept_by_self {
             let raw = read_raw_copy(&taken.taken_path)?;
             let artifact_root = plan_artifact_root(&taken.plan, &taken.taken_path);
             if raw.target_fingerprint(&artifact_root).as_deref()
@@ -150,26 +149,14 @@ impl SqliteLibraryBackend {
             #[cfg(test)]
             self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         }
-        let (plan, replaced_copies) = self.finalize_replace_instruction_plan(taken)?;
-        let mut installed = self.execute_mutation(
+        let plan = self.finalize_replace_instruction_plan(taken)?;
+        self.execute_mutation(
             library,
             &LibraryMutation::Install {
                 plan: Box::new(plan),
             },
             operation,
-        )?;
-        if let OperationResult::Completed(execution) = &mut installed {
-            let target_ids = [target_id.to_owned()];
-            for other in &replaced_copies {
-                self.with_index_store(|store| {
-                    store.exclude_delivery_targets(other.as_str(), &target_ids)
-                })?;
-            }
-            if let MutationOutcome::Installed { replaced, .. } = &mut execution.outcome {
-                *replaced = replaced_copies;
-            }
-        }
-        Ok(installed)
+        )
     }
 
     #[cfg(test)]
@@ -177,9 +164,9 @@ impl SqliteLibraryBackend {
         &self,
         resource_id: &ResourceId,
         target_id: &str,
-    ) -> Result<(InstallPlan, Vec<ResourceId>), SqliteLibraryBackendError> {
+    ) -> Result<InstallPlan, SqliteLibraryBackendError> {
         let taken = self.inspect_taken_instruction(resource_id, target_id)?;
-        if taken.copies.is_empty() && !taken.adopted && !taken.kept_by_self {
+        if !taken.delivered && !taken.adopted && !taken.kept_by_self {
             return Err(SqliteLibraryBackendError::conflict(
                 "the instruction file's content is not in the Library yet, so it is not replaced",
             ));
@@ -240,19 +227,13 @@ impl SqliteLibraryBackend {
         let digest = taken.before_digest.clone().ok_or_else(|| {
             SqliteLibraryBackendError::conflict("the instruction file is no longer taken")
         })?;
-        let copies = snapshot
-            .installation_receipts
-            .iter()
-            .filter(|receipt| {
-                receipt.resource_id != *resource_id
-                    && receipt.target_id == target.id
-                    && receipt.files.iter().any(|file| {
-                        file.digest == digest
-                            && same_path(Path::new(&file.absolute_path), &taken_path)
-                    })
-            })
-            .map(|receipt| receipt.resource_id.clone())
-            .collect::<Vec<_>>();
+        let delivered = snapshot.installation_receipts.iter().any(|receipt| {
+            receipt.resource_id != *resource_id
+                && receipt.target_id == target.id
+                && receipt.files.iter().any(|file| {
+                    file.digest == digest && same_path(Path::new(&file.absolute_path), &taken_path)
+                })
+        });
         // The file was moved into a Resource whose content, now or in a recoverable revision,
         // holds exactly these bytes.
         let adopted = snapshot.resources.iter().any(|other| {
@@ -276,7 +257,7 @@ impl SqliteLibraryBackend {
             plan,
             taken_path,
             digest,
-            copies,
+            delivered,
             adopted,
             kept_by_self,
         })
@@ -285,7 +266,7 @@ impl SqliteLibraryBackend {
     fn finalize_replace_instruction_plan(
         &self,
         taken: TakenInstructionReplacement,
-    ) -> Result<(InstallPlan, Vec<ResourceId>), SqliteLibraryBackendError> {
+    ) -> Result<InstallPlan, SqliteLibraryBackendError> {
         let resource_id = &taken.resource.id;
         // Where automatic delivery would link to the Codex copy, Replace links too, giving up
         // exactly the file reviewed here.
@@ -310,10 +291,7 @@ impl SqliteLibraryBackend {
                 )
                 .ok()
             });
-        Ok((
-            linked.unwrap_or_else(|| taken.plan.into_plan()),
-            taken.copies,
-        ))
+        Ok(linked.unwrap_or_else(|| taken.plan.into_plan()))
     }
 
     /// The Target's plan as a plain write, never a link: what automatic delivery checks for a
@@ -970,7 +948,7 @@ impl SqliteLibraryBackend {
                 ));
             }
             let taken = self.inspect_taken_instruction(resource_id, target_id)?;
-            if !taken.copies.is_empty()
+            if taken.delivered
                 || other_instruction_holds_path(resource_id, &taken.snapshot, &taken.taken_path)
             {
                 return Err(SqliteLibraryBackendError::conflict(
@@ -1632,7 +1610,8 @@ struct TakenInstructionReplacement {
     plan: TargetInstallPlan,
     taken_path: PathBuf,
     digest: String,
-    copies: Vec<ResourceId>,
+    /// The file is as another Instruction's delivery left it.
+    delivered: bool,
     adopted: bool,
     kept_by_self: bool,
 }

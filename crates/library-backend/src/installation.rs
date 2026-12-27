@@ -450,20 +450,20 @@ impl SqliteLibraryBackend {
                 resource_id: resource.id.clone(),
             });
         }
-        if let Err(error) = self.with_index_store(|store| {
-            store.record_installation_authoritative(
-                installed.clone(),
-                &target,
-                &InstallationPrecondition {
-                    expected_bundle_digest: resource.bundle_digest.to_string(),
-                    expected_target_root: target.root_path.clone(),
-                },
-            )
-        }) {
-            let message = error.to_string();
-            self.require_operation_recovery(operation, &message);
-            return Err(error);
-        }
+        let replaced = self
+            .with_index_store(|store| {
+                store.record_installation_authoritative(
+                    installed.clone(),
+                    &target,
+                    &InstallationPrecondition {
+                        expected_bundle_digest: resource.bundle_digest.to_string(),
+                        expected_target_root: target.root_path.clone(),
+                    },
+                )
+            })
+            .inspect_err(|error| {
+                self.require_operation_recovery(operation, &error.to_string());
+            })?;
         self.with_index_store(|store| {
             store
                 .update_operation(
@@ -478,7 +478,7 @@ impl SqliteLibraryBackend {
         Ok(MutationOutcome::Installed {
             installation_id: installed.id.to_string(),
             resource_id: resource.id.clone(),
-            replaced: Vec::new(),
+            replaced,
         })
     }
 

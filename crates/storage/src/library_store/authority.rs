@@ -84,13 +84,13 @@ impl LibraryStore {
         })
     }
 
-    /// The caller must hold the library write lock. Re-verifies only the receipt's Resource.
+    /// [`Self::record_installations_authoritative`] for one receipt.
     pub fn record_installation_authoritative(
         &mut self,
         installation: InstallationReceipt,
         observed_target: &HarnessTarget,
         precondition: &InstallationPrecondition,
-    ) -> Result<(), LibraryError> {
+    ) -> Result<Vec<ResourceId>, LibraryError> {
         self.record_installations_authoritative(vec![(
             installation,
             observed_target.clone(),
@@ -99,11 +99,13 @@ impl LibraryStore {
     }
 
     /// The caller holds the Library write lock through native publication and this call. Only
-    /// the group's rows are written.
+    /// the group's rows are written, and those of each Instruction whose file one of them now is:
+    /// it loses its receipt and is not delivered there any more, in the same commit, so two
+    /// Instructions never write one file in turn. Returns those Instructions.
     pub fn record_installations_authoritative(
         &mut self,
         installations: Vec<(InstallationReceipt, HarnessTarget, InstallationPrecondition)>,
-    ) -> Result<(), LibraryError> {
+    ) -> Result<Vec<ResourceId>, LibraryError> {
         if installations.is_empty() {
             return Err(LibraryError::Invalid(
                 "installation group must contain a receipt".into(),
@@ -155,7 +157,16 @@ impl LibraryStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("begin authoritative receipt publication")?;
+        let mut replaced = Vec::new();
         for (installation, target, resource_name) in &writes {
+            for other in installations::take_instruction_file(&transaction, installation)? {
+                super::delivery_exclusions::insert_delivery_exclusions(
+                    &transaction,
+                    other.as_str(),
+                    &[target.id.to_string()],
+                )?;
+                replaced.push(other);
+            }
             let updated = installations::installation_exists(
                 &transaction,
                 installation.resource_id.as_str(),
@@ -183,7 +194,8 @@ impl LibraryStore {
         }
         transaction
             .commit()
-            .map_err(|source| commit_error("commit authoritative receipt publication", source))
+            .map_err(|source| commit_error("commit authoritative receipt publication", source))?;
+        Ok(replaced)
     }
 
     /// Lets the canonical-bundle journal tell a committed publication from a crash between the

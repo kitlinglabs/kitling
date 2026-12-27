@@ -399,10 +399,9 @@ fn a_replace_interrupted_after_its_backup_retries_with_one_saved_copy() -> Resul
     Ok(())
 }
 
-#[test]
-fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Result<(), Box<dyn Error>>
-{
-    let taken = taken_fixture(false)?;
+fn deliver_another_instruction(
+    taken: &Taken,
+) -> Result<domain::resource::Resource, Box<dyn Error>> {
     fs::remove_file(taken.claude_md())?;
     taken.coordinator.mutate(LibraryMutation::CreateResource {
         input: CreateResourceInput {
@@ -422,6 +421,14 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
     taken.coordinator.mutate(LibraryMutation::Install {
         plan: Box::new(other_plan),
     })?;
+    Ok(other)
+}
+
+#[test]
+fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Result<(), Box<dyn Error>>
+{
+    let taken = taken_fixture(false)?;
+    let other = deliver_another_instruction(&taken)?;
     let other_copy = fs::read_to_string(taken.claude_md())?;
     assert_eq!(taken.detail()?.taken_instruction_files.len(), 1);
 
@@ -462,6 +469,39 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
         load_resource_files(taken.library.path(), &other)?.files()[0].content,
         b"# Other\n",
         "the replaced copy is the other Instruction's own, kept in the Library"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_replaced_instruction_stays_replaced_when_kitling_stops_right_after()
+-> Result<(), Box<dyn Error>> {
+    let taken = taken_fixture(false)?;
+    let other = deliver_another_instruction(&taken)?;
+    taken.backend.inject_failure(FailurePoint::ReceiptRecorded);
+    let stopped = taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        });
+    assert_backend_refused(&stopped, |error| {
+        injected(error, FailurePoint::ReceiptRecorded)
+    });
+
+    let store = LibraryStore::open(taken.library.path())?;
+    let at_claude = |id: &ResourceId| -> Result<usize, Box<dyn Error>> {
+        Ok(store
+            .installations_for_resource(id)?
+            .iter()
+            .filter(|receipt| receipt.target_id == taken.claude.id)
+            .count())
+    };
+    assert_eq!(at_claude(&taken.conventions.id)?, 1);
+    assert_eq!(at_claude(&other.id)?, 0);
+    assert_eq!(
+        store.delivery_exclusions(&other.id)?,
+        [taken.claude.id.to_string()]
     );
     Ok(())
 }
@@ -650,8 +690,7 @@ fn interrupt_replace(
         installed_home_environment(taken.home.path()),
         HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
     );
-    let (plan, _) =
-        backend.replace_instruction_plan(&taken.conventions.id, taken.claude.id.as_str())?;
+    let plan = backend.replace_instruction_plan(&taken.conventions.id, taken.claude.id.as_str())?;
     let link = plan.linked_alias.clone().ok_or("Replace does not link")?;
     let (kind, details) =
         super::super::mutations::mutation_ledger_details(&LibraryMutation::Install {
