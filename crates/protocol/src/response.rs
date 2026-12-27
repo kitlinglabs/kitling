@@ -346,7 +346,6 @@ pub struct ResourceSummaryDto {
     pub description: String,
     pub tags: Vec<String>,
     pub harnesses: Vec<String>,
-    /// Filled by the host, which resolves each entry; empty (and left out) otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub slug: String,
     #[serde(default)]
@@ -357,7 +356,7 @@ impl From<&engine::read_models::ResourceListEntry> for ResourceSummaryDto {
     fn from(entry: &engine::read_models::ResourceListEntry) -> Self {
         Self {
             id: entry.id.as_str().to_owned(),
-            slug: String::new(),
+            slug: entry.slug.as_str().to_owned(),
             kind: entry.kind,
             name: entry.name.clone(),
             description: entry.description.clone(),

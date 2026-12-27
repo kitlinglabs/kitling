@@ -67,10 +67,9 @@ use protocol::{
         EngineContext, EngineRequest, Request, RequestEnvelope, ResolvedAction, SourceRequest,
     },
     response::{
-        DeliveryDto, DeliveryPreviewDto, ErrorBody, ErrorCode, MutationDto, PageDto, ProposalDto,
-        ProposalListDto, ResourceDto, ResourceSummaryDto, Response, StatusDto, WaitingDto,
-        command_data, context_data, context_mutation_data, prompt_data_for, prompt_mutation_data,
-        resolved, to_data,
+        DeliveryDto, DeliveryPreviewDto, ErrorBody, ErrorCode, MutationDto, ProposalDto,
+        ProposalListDto, ResourceDto, Response, StatusDto, WaitingDto, command_data, context_data,
+        context_mutation_data, prompt_data_for, prompt_mutation_data, resolved, to_data,
     },
 };
 use serde_json::Value;
@@ -1108,11 +1107,6 @@ impl Host {
                 }
                 Ok((to_data(&mutation)?, etag))
             }
-            CommandResult::Page { page, .. } => {
-                let mut listed = PageDto::<ResourceSummaryDto>::from(page);
-                self.fill_list_slugs(&mut listed.entries, actor)?;
-                Ok((to_data(&listed)?, None))
-            }
             written => {
                 self.report_agent_change(actor, reported)?;
                 Ok(command_data(written)?)
@@ -1142,22 +1136,6 @@ impl Host {
             _ => return Ok(None),
         };
         self.read_resource(resource_id, actor).map(Some)
-    }
-
-    fn fill_list_slugs(&self, entries: &mut [ResourceSummaryDto], actor: &Actor) -> Handled<()> {
-        for entry in entries {
-            let resolution = self.resolve_selector(
-                ResourceSelector {
-                    kind: entry.kind,
-                    value: entry.id.clone(),
-                },
-                actor,
-            )?;
-            if let engine::read_models::ResourceResolution::Resolved(resolved) = resolution {
-                entry.slug = resolved.slug;
-            }
-        }
-        Ok(())
     }
 
     fn report_agent_change(
