@@ -21,9 +21,7 @@ use engine::{
     },
     ids::LibraryId,
     insights::{
-        activity::{
-            ActivityDaySummary, ActivityWindow, ResourceActivityReadModel, ResourceActivityRequest,
-        },
+        activity::{ActivityDaySummary, ResourceActivityReadModel, ResourceActivityRequest},
         deletion::ResourceDeletionPlan,
         usage_overview::{
             HarnessEvidence, ResourceDelivery, UsageEvidenceSet, UsageOverviewRequest,
@@ -1778,26 +1776,16 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "loads usage evidence, instruction lengths, plugin deliveries, and observer status in one pass"
-    )]
     pub(super) fn usage_evidence_set(
         &self,
         request: &UsageOverviewRequest,
     ) -> Result<UsageEvidenceSet, SqliteLibraryBackendError> {
-        // A Skill an enabled plugin loads at user scope reaches that harness though Kitling keeps
-        // no copy: decided from the inventory as last observed, as the Library list does.
         let plugins = self.plugins.peek();
         let (stored, observer_statuses) = self.with_index_store(|store| {
             let mut stored = store.usage_evidence(request.window, request.now_ms)?;
             // Every Resource's metadata in one query; files are read only for an Instruction's
             // entrypoint.
-            let metadata = store
-                .authoritative_resource_metadata()?
-                .into_iter()
-                .map(|resource| (resource.id.clone(), resource))
-                .collect::<HashMap<_, _>>();
+            let metadata = metadata_by_id(store)?;
             // An Instruction's length is read from its entrypoint file; one that can't be read
             // stays unknown, which only leaves its line count off the page.
             for resource in stored
@@ -1821,39 +1809,7 @@ impl SqliteLibraryBackend {
                 };
             }
             if !plugins.members().is_empty() {
-                for resource in stored
-                    .resources
-                    .iter_mut()
-                    .filter(|resource| plugins.provides(resource.kind))
-                {
-                    let Some(metadata) = metadata.get(&resource.resource_id) else {
-                        continue;
-                    };
-                    let upstream = upstream_plugin(store, metadata, &plugins)?;
-                    for harness in engine::plugin_provision::user_plugin_harnesses(
-                        &plugins,
-                        metadata.kind,
-                        &metadata.bundle_digest,
-                        upstream.as_ref(),
-                    ) {
-                        // No file dates a plugin's copy: only a session that offered it does.
-                        let delivery = ResourceDelivery {
-                            harness,
-                            scope: domain::resource::Scope::User,
-                            since_ms: store.usage_first_seen_ms(
-                                &resource.resource_id,
-                                harness,
-                                domain::resource::Scope::User,
-                            )?,
-                        };
-                        Self::record_plugin_off_copy(resource, harness);
-                        if !resource.deliveries.iter().any(|known| {
-                            known.harness == delivery.harness && known.scope == delivery.scope
-                        }) {
-                            resource.deliveries.push(delivery);
-                        }
-                    }
-                }
+                attach_plugin_deliveries(store, &plugins, &metadata, &mut stored.resources)?;
             }
             Ok((stored, store.activity_observer_statuses()?))
         })?;
@@ -1896,25 +1852,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    fn record_plugin_off_copy(
-        resource: &mut engine::insights::usage_overview::ResourceEvidence,
-        harness: HarnessId,
-    ) {
-        if resource.off
-            && !resource.off_copies.iter().any(|known| {
-                known.harness == harness
-                    && known.origin == engine::insights::usage_overview::OffCopyOrigin::Plugin
-            })
-        {
-            resource
-                .off_copies
-                .push(engine::insights::usage_overview::OffCopy {
-                    harness,
-                    origin: engine::insights::usage_overview::OffCopyOrigin::Plugin,
-                    path: None,
-                });
-        }
-    }
     /// At most once a day. The periodic activity scan is the Library's idle point: this runs
     /// only when no writer holds the Library and no operation is live, and never fails the scan.
     fn maintain_storage_if_idle(&self, now_ms: i64) {
@@ -1940,11 +1877,106 @@ impl SqliteLibraryBackend {
         }
     }
 
+    /// Runs after every activity scan, so it reads no history: only what is delivered now.
     fn record_context_snapshots(&self, now_ms: i64) -> Result<(), SqliteLibraryBackendError> {
-        let request = UsageOverviewRequest::new(ActivityWindow::Lifetime, now_ms);
-        let evidence = self.usage_evidence_set(&request)?;
-        let snapshots = context_snapshots(&evidence, utc_day_start_ms(now_ms));
-        self.with_index_store(|store| store.record_context_snapshots(&snapshots))
+        let plugins = self.plugins.peek();
+        let usage_catalog = NativeUsageEvidenceGateway::for_harnesses(
+            self.harness_environment.clone(),
+            self.harness_configuration
+                .active_harnesses(&self.harness_environment),
+        )
+        .source_catalog();
+        let supported = usage_catalog
+            .harnesses
+            .iter()
+            .filter(|entry| entry.support == UsageSupport::Supported)
+            .map(|entry| entry.harness);
+        self.with_index_store(|store| {
+            let mut resources = store.idle_context_evidence()?;
+            if !plugins.members().is_empty() {
+                let metadata = metadata_by_id(store)?;
+                attach_plugin_deliveries(store, &plugins, &metadata, &mut resources)?;
+            }
+            store.record_context_snapshots(&context_snapshots(
+                supported,
+                &resources,
+                utc_day_start_ms(now_ms),
+            ))
+        })
+    }
+}
+
+fn metadata_by_id(
+    store: &LibraryStore,
+) -> Result<HashMap<ResourceId, domain::resource::Resource>, LibraryError> {
+    Ok(store
+        .authoritative_resource_metadata()?
+        .into_iter()
+        .map(|resource| (resource.id.clone(), resource))
+        .collect())
+}
+
+/// A Skill an enabled plugin loads at user scope reaches that harness though Kitling keeps no
+/// copy: decided from the inventory as last observed, as the Library list does.
+fn attach_plugin_deliveries(
+    store: &LibraryStore,
+    plugins: &engine::plugin_provision::PluginInventory,
+    metadata: &HashMap<ResourceId, domain::resource::Resource>,
+    resources: &mut [engine::insights::usage_overview::ResourceEvidence],
+) -> Result<(), LibraryError> {
+    for resource in resources
+        .iter_mut()
+        .filter(|resource| plugins.provides(resource.kind))
+    {
+        let Some(metadata) = metadata.get(&resource.resource_id) else {
+            continue;
+        };
+        let upstream = upstream_plugin(store, metadata, plugins)?;
+        for harness in engine::plugin_provision::user_plugin_harnesses(
+            plugins,
+            metadata.kind,
+            &metadata.bundle_digest,
+            upstream.as_ref(),
+        ) {
+            // No file dates a plugin's copy: only a session that offered it does.
+            let delivery = ResourceDelivery {
+                harness,
+                scope: domain::resource::Scope::User,
+                since_ms: store.usage_first_seen_ms(
+                    &resource.resource_id,
+                    harness,
+                    domain::resource::Scope::User,
+                )?,
+            };
+            record_plugin_off_copy(resource, harness);
+            if !resource
+                .deliveries
+                .iter()
+                .any(|known| known.harness == delivery.harness && known.scope == delivery.scope)
+            {
+                resource.deliveries.push(delivery);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_plugin_off_copy(
+    resource: &mut engine::insights::usage_overview::ResourceEvidence,
+    harness: HarnessId,
+) {
+    use engine::insights::usage_overview::{OffCopy, OffCopyOrigin};
+    if resource.off
+        && !resource
+            .off_copies
+            .iter()
+            .any(|known| known.harness == harness && known.origin == OffCopyOrigin::Plugin)
+    {
+        resource.off_copies.push(OffCopy {
+            harness,
+            origin: OffCopyOrigin::Plugin,
+            path: None,
+        });
     }
 }
 

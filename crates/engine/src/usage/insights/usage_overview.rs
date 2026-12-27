@@ -992,19 +992,14 @@ fn has_timed_loads(resource: &ResourceEvidence, harnesses: &[HarnessEvidence]) -
 }
 
 fn idle_contexts_by_harness(
-    evidence: &UsageEvidenceSet,
+    supported: impl Iterator<Item = HarnessId>,
+    resources: &[ResourceEvidence],
 ) -> std::collections::BTreeMap<HarnessId, IdleContext> {
-    let mut contexts = std::collections::BTreeMap::<HarnessId, IdleContext>::new();
-    for harness in evidence
-        .harnesses
-        .iter()
-        .filter(|harness| harness.support == UsageSupport::Supported)
-        .map(|harness| harness.harness)
-    {
-        contexts.entry(harness).or_default();
-    }
+    let mut contexts = supported
+        .map(|harness| (harness, IdleContext::default()))
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut seen_for_resource = BTreeSet::new();
-    for resource in &evidence.resources {
+    for resource in resources {
         seen_for_resource.clear();
         for delivery in &resource.deliveries {
             if delivery.scope != Scope::User || !seen_for_resource.insert(delivery.harness) {
@@ -1046,9 +1041,14 @@ impl IdleContext {
     }
 }
 
+/// `supported` are the harnesses that report usage: each has a row, even with nothing delivered.
 #[must_use]
-pub fn context_snapshots(evidence: &UsageEvidenceSet, day_start_ms: i64) -> Vec<ContextSnapshot> {
-    idle_contexts_by_harness(evidence)
+pub fn context_snapshots(
+    supported: impl Iterator<Item = HarnessId>,
+    resources: &[ResourceEvidence],
+    day_start_ms: i64,
+) -> Vec<ContextSnapshot> {
+    idle_contexts_by_harness(supported, resources)
         .into_iter()
         .take(MAX_HARNESS_CONTEXTS)
         .map(|(harness, idle)| ContextSnapshot {
@@ -1089,7 +1089,12 @@ fn harness_contexts(
     evidence: &UsageEvidenceSet,
     request: &UsageOverviewRequest,
 ) -> Vec<HarnessContext> {
-    idle_contexts_by_harness(evidence)
+    let supported = evidence
+        .harnesses
+        .iter()
+        .filter(|harness| harness.support == UsageSupport::Supported)
+        .map(|harness| harness.harness);
+    idle_contexts_by_harness(supported, &evidence.resources)
         .into_iter()
         .take(MAX_HARNESS_CONTEXTS)
         .map(|(harness, idle)| {
@@ -2420,7 +2425,11 @@ mod tests {
         };
         let day = utc_day_start_ms(NOW + 5_000);
         assert_eq!(day, NOW);
-        let snapshots = context_snapshots(&evidence, day);
+        let supported = reporting()
+            .into_iter()
+            .filter(|harness| harness.support == UsageSupport::Supported)
+            .map(|harness| harness.harness);
+        let snapshots = context_snapshots(supported, &evidence.resources, day);
         let overview = build_overview(&evidence, &request());
         assert_eq!(snapshots.len(), overview.harnesses.len());
         for (snapshot, context) in snapshots.iter().zip(&overview.harnesses) {

@@ -428,6 +428,8 @@ pub struct LibraryStore {
     /// The last [`Self::waiting_approvals`] answer and the database generation it was read at.
     waiting_approvals_cache:
         std::cell::RefCell<Option<((i64, i64), engine::install_preview::WaitingApprovals)>>,
+    /// The harness copies whose file already dated a Resource there.
+    dated_copies: std::cell::RefCell<std::collections::HashSet<usage_evidence::DeliveredCopy>>,
 }
 
 impl LibraryStore {
@@ -437,6 +439,7 @@ impl LibraryStore {
             connection,
             page_cache: resource_index::PageCache::default(),
             waiting_approvals_cache: std::cell::RefCell::new(None),
+            dated_copies: std::cell::RefCell::default(),
         }
     }
 }

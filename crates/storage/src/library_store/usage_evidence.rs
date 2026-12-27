@@ -35,9 +35,8 @@ pub struct StoredUsageEvidence {
 }
 
 impl LibraryStore {
-    /// Nothing is classified here. Reading records first-seen times
-    /// ([`Self::record_usage_first_seen`]) before it reads them back, so the first read after a
-    /// file appears is the one that dates it.
+    /// Nothing is classified here. Reading dates the copies that appeared since the last read
+    /// ([`Self::first_seen_with_new_copies`]).
     pub fn usage_evidence(
         &self,
         window: ActivityWindow,
@@ -60,18 +59,38 @@ impl LibraryStore {
         })
     }
 
+    /// What each Resource adds to a session before any use, with no history read: the part of
+    /// [`Self::usage_evidence`] a daily context snapshot counts. Dates new copies as it does.
+    pub fn idle_context_evidence(&self) -> Result<Vec<ResourceEvidence>, LibraryError> {
+        self.ensure_library_ready()?;
+        let mut resources = self.usage_resources()?;
+        self.attach_usage_footprints(&mut resources)?;
+        self.attach_usage_deliveries(&mut resources)?;
+        Ok(resources.into_values().collect())
+    }
+
     /// Keeps each harness's newest [`MAX_ACTIVITY_DAY_BUCKETS`] days. Machine-local history:
-    /// never exported, and removed by Clear history.
+    /// never exported, and removed by Clear history. A day's row holds its last snapshot, and
+    /// one that says the same writes nothing.
     pub fn record_context_snapshots(
         &mut self,
         snapshots: &[ContextSnapshot],
     ) -> Result<(), LibraryError> {
         self.ensure_library_ready()?;
+        let mut changed = Vec::new();
+        for snapshot in snapshots {
+            if !self.context_snapshot_is_recorded(snapshot)? {
+                changed.push(snapshot);
+            }
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .context("begin context snapshots")?;
-        for snapshot in snapshots {
+        for snapshot in changed {
             transaction
                 .execute(
                     "INSERT INTO usage_context_snapshots
@@ -109,6 +128,37 @@ impl LibraryStore {
                 .context("trim context snapshots")?;
         }
         transaction.commit().context("commit context snapshots")
+    }
+
+    fn context_snapshot_is_recorded(
+        &self,
+        snapshot: &ContextSnapshot,
+    ) -> Result<bool, LibraryError> {
+        let idle_tokens = sqlite_integer(snapshot.idle_tokens, "context snapshot idle tokens")?;
+        let listing_chars = snapshot
+            .listing_chars
+            .map(|chars| sqlite_integer(chars, "context snapshot listing chars"))
+            .transpose()?;
+        self.connection
+            .prepare_cached(
+                "SELECT EXISTS (
+                     SELECT 1 FROM usage_context_snapshots
+                     WHERE day_start_ms = ?1 AND harness = ?2
+                       AND idle_tokens = ?3 AND listing_chars IS ?4
+                 )",
+            )
+            .and_then(|mut statement| {
+                statement.query_row(
+                    params![
+                        snapshot.day_start_ms.max(0),
+                        snapshot.harness.wire_value(),
+                        idle_tokens,
+                        listing_chars,
+                    ],
+                    |row| row.get(0),
+                )
+            })
+            .context("compare context snapshot")
     }
 
     fn usage_first_sessions(&self, now_ms: i64) -> Result<Vec<(HarnessId, i64)>, LibraryError> {
@@ -501,6 +551,7 @@ impl LibraryStore {
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
     ) -> Result<(), LibraryError> {
+        let mut copies = Vec::new();
         for (resource_id, harness, scope, path, is_install) in super::query_vec(
             &self.connection,
             "SELECT source.resource_id, source.harness, source.scope, source.real_path, 0
@@ -551,54 +602,69 @@ impl LibraryStore {
                     });
                 }
             }
-            let since_ms = path.as_deref().and_then(file_birth_ms);
             // Rows arrive ordered by Resource, harness and scope, so a group is adjacent.
-            match resource
+            if !resource
                 .deliveries
-                .last_mut()
-                .filter(|delivery| delivery.harness == harness && delivery.scope == scope)
+                .last()
+                .is_some_and(|delivery| delivery.harness == harness && delivery.scope == scope)
             {
-                Some(delivery) => {
-                    delivery.since_ms = match (delivery.since_ms, since_ms) {
-                        (Some(known), Some(other)) => Some(known.min(other)),
-                        (known, other) => known.or(other),
-                    };
-                }
-                None => resource.deliveries.push(ResourceDelivery {
+                resource.deliveries.push(ResourceDelivery {
                     harness,
                     scope,
-                    since_ms,
-                }),
+                    since_ms: None,
+                });
             }
-        }
-        let births = resources
-            .values()
-            .flat_map(|resource| {
-                resource.deliveries.iter().filter_map(|delivery| {
-                    Some((
-                        resource.resource_id.as_str(),
-                        delivery.harness,
-                        delivery.scope,
-                        delivery.since_ms?,
-                    ))
-                })
-            })
-            .collect::<Vec<_>>();
-        self.record_usage_first_seen(&births)?;
-        let first_seen = self.all_usage_first_seen()?;
-        for resource in resources.values_mut() {
-            let seen = first_seen.get(resource.resource_id.as_str());
-            for delivery in &mut resource.deliveries {
-                delivery.since_ms = seen.and_then(|seen| {
-                    seen.iter()
-                        .find(|(harness, scope, _)| {
-                            *harness == delivery.harness && *scope == delivery.scope
-                        })
-                        .map(|(_, _, first_seen_ms)| *first_seen_ms)
+            if let Some(path) = path {
+                copies.push(DeliveredCopy {
+                    resource_id,
+                    harness,
+                    scope,
+                    path,
                 });
             }
         }
+        let first_seen = self.first_seen_with_new_copies(copies)?;
+        for resource in resources.values_mut() {
+            for delivery in &mut resource.deliveries {
+                delivery.since_ms = first_seen_at(
+                    &first_seen,
+                    resource.resource_id.as_str(),
+                    delivery.harness,
+                    delivery.scope,
+                );
+            }
+        }
         Ok(())
+    }
+
+    /// The first-seen times, after dating each of `copies` by its file. A file already dated by
+    /// this store is not looked at again, and nothing is written unless one moves a time earlier.
+    fn first_seen_with_new_copies(
+        &self,
+        copies: Vec<DeliveredCopy>,
+    ) -> Result<FirstSeenTimes, LibraryError> {
+        let mut first_seen = self.all_usage_first_seen()?;
+        let mut dated = self.dated_copies.borrow_mut();
+        let mut births = Vec::new();
+        for copy in copies {
+            let known = first_seen_at(&first_seen, &copy.resource_id, copy.harness, copy.scope);
+            if known.is_some() && dated.contains(&copy) {
+                continue;
+            }
+            let Some(born_ms) = file_birth_ms(&copy.path) else {
+                continue;
+            };
+            if known.is_none_or(|known| born_ms < known) {
+                births.push((copy.clone(), born_ms));
+            }
+            dated.insert(copy);
+        }
+        drop(dated);
+        if !births.is_empty() {
+            self.record_usage_first_seen(&births)?;
+            first_seen = self.all_usage_first_seen()?;
+        }
+        Ok(first_seen)
     }
 
     fn all_usage_first_seen(&self) -> Result<FirstSeenTimes, LibraryError> {
@@ -629,13 +695,32 @@ impl LibraryStore {
 
 type FirstSeenTimes = HashMap<String, Vec<(HarnessId, Scope, i64)>>;
 
+fn first_seen_at(
+    first_seen: &FirstSeenTimes,
+    resource_id: &str,
+    harness: HarnessId,
+    scope: Scope,
+) -> Option<i64> {
+    first_seen
+        .get(resource_id)?
+        .iter()
+        .find(|(seen_harness, seen_scope, _)| *seen_harness == harness && *seen_scope == scope)
+        .map(|(_, _, first_seen_ms)| *first_seen_ms)
+}
+
+/// One file or folder a harness has a Resource in.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) struct DeliveredCopy {
+    resource_id: String,
+    harness: HarnessId,
+    scope: Scope,
+    path: String,
+}
+
 impl LibraryStore {
     /// A time only ever moves earlier, so a file Kitling rewrites or moves never makes a Resource
     /// new again. Machine-local and kept by Clear history.
-    fn record_usage_first_seen(
-        &self,
-        births: &[(&str, HarnessId, Scope, i64)],
-    ) -> Result<(), LibraryError> {
+    fn record_usage_first_seen(&self, births: &[(DeliveredCopy, i64)]) -> Result<(), LibraryError> {
         let transaction =
             Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
                 .context("begin first-seen times")?;
@@ -648,30 +733,17 @@ impl LibraryStore {
                      SET first_seen_ms = MIN(first_seen_ms, excluded.first_seen_ms)",
                 )
                 .context("prepare first-seen times")?;
-            for (resource_id, harness, scope, born_ms) in births {
+            for (copy, born_ms) in births {
                 statement
                     .execute(params![
-                        resource_id,
-                        harness.wire_value(),
-                        scope.wire_value(),
+                        copy.resource_id,
+                        copy.harness.wire_value(),
+                        copy.scope.wire_value(),
                         (*born_ms).max(0),
                     ])
                     .context("record first-seen time")?;
             }
         }
-        transaction
-            .execute(
-                "INSERT INTO usage_first_seen (resource_id, harness, scope, first_seen_ms)
-                 SELECT offer.resource_id, session.harness, ?1, MIN(session.started_at_ms)
-                 FROM usage_session_offers AS offer
-                 JOIN usage_sessions AS session ON session.session_key = offer.session_key
-                 WHERE true
-                 GROUP BY offer.resource_id, session.harness
-                 ON CONFLICT (resource_id, harness, scope) DO UPDATE
-                 SET first_seen_ms = MIN(first_seen_ms, excluded.first_seen_ms)",
-                params![Scope::User.wire_value()],
-            )
-            .context("record first-seen times from offers")?;
         transaction.commit().context("commit first-seen times")
     }
 

@@ -992,6 +992,11 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
     store.record_activity_batch(&[], &sessions, &offers, None, &[])?;
     store.record_activity_batch(&[], &sessions, &offers, None, &[])?;
     assert_eq!(
+        store.usage_first_seen_ms(&skill.id, HarnessId::ClaudeCode, Scope::User)?,
+        Some(born - 60 * DAY_MS),
+        "recorded with the offer, before anything reads it"
+    );
+    assert_eq!(
         since(&store)?,
         Some(born - 60 * DAY_MS),
         "the earliest session that offered it moves first-seen earlier"
@@ -1028,6 +1033,59 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
                 row.get(0)
             })?;
     assert_eq!(offers_left, 0, "Clear history removes offers");
+    Ok(())
+}
+
+#[test]
+fn an_activity_pass_with_nothing_new_writes_nothing() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let mut skill = create_test_resource(root.path(), skill_input("Idle", "# Idle"))?;
+    let native = tempdir()?;
+    let native_skill = native.path().join("SKILL.md");
+    std::fs::write(&native_skill, "# Idle")?;
+    let mut native_sources = skill.sources.clone();
+    native_sources.push(NativeSourceRef {
+        real_path: native_skill.display().to_string(),
+        adopted_digest: skill.bundle_digest.to_string(),
+        ..source_ref(
+            "idle-claude",
+            HarnessId::ClaudeCode,
+            "~/.claude/skills/idle/SKILL.md",
+        )
+    });
+    skill.replace_sources(native_sources)?;
+    let mut snapshot = empty_library_snapshot();
+    snapshot.resources = vec![skill.clone()];
+    let mut store = LibraryStore::open(root.path())?;
+    store.publish_authoritative_snapshot(&snapshot, "test-idle-pass")?;
+    let day = |day_start_ms, idle_tokens| engine::insights::usage_overview::ContextSnapshot {
+        harness: HarnessId::ClaudeCode,
+        day_start_ms,
+        idle_tokens,
+        listing_chars: Some(160),
+    };
+    // What another connection sees change is what was written.
+    let watcher = Connection::open(LibraryStore::database_path(root.path()))?;
+    let version = || -> rusqlite::Result<i64> {
+        watcher.query_row("PRAGMA data_version", [], |row| row.get(0))
+    };
+    let mut pass = |snapshot| -> Result<bool, Box<dyn std::error::Error>> {
+        let before = version()?;
+        store.idle_context_evidence()?;
+        store.record_context_snapshots(&[snapshot])?;
+        Ok(version()? != before)
+    };
+
+    assert!(pass(day(0, 40))?, "the first pass dates the copy");
+    assert!(!pass(day(0, 40))?, "nothing changed");
+    assert!(pass(day(0, 90))?, "a day's row holds its last snapshot");
+    assert!(!pass(day(0, 90))?);
+    assert!(pass(day(86_400_000, 90))?, "each day has its own row");
+    assert!(
+        store
+            .usage_first_seen_ms(&skill.id, HarnessId::ClaudeCode, Scope::User)?
+            .is_some()
+    );
     Ok(())
 }
 

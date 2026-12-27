@@ -166,6 +166,27 @@ impl LibraryStore {
                     statement.execute(params![offer.session_key, offer.resource_id.as_str()])
                 })
                 .context("record usage session offer")?;
+            // A session that offered a Resource dates it there, for as long as its history is kept
+            // and after.
+            transaction
+                .prepare_cached(
+                    "INSERT INTO usage_first_seen (resource_id, harness, scope, first_seen_ms)
+                     SELECT offer.resource_id, session.harness, ?3, session.started_at_ms
+                     FROM usage_session_offers AS offer
+                     JOIN usage_sessions AS session ON session.session_key = offer.session_key
+                     WHERE offer.session_key = ?1 AND offer.resource_id = ?2
+                     ON CONFLICT (resource_id, harness, scope) DO UPDATE
+                     SET first_seen_ms = excluded.first_seen_ms
+                     WHERE excluded.first_seen_ms < first_seen_ms",
+                )
+                .and_then(|mut statement| {
+                    statement.execute(params![
+                        offer.session_key,
+                        offer.resource_id.as_str(),
+                        Scope::User.wire_value(),
+                    ])
+                })
+                .context("record first-seen time from an offer")?;
         }
         if let Some(cursor) = cursor {
             transaction
