@@ -482,6 +482,35 @@ impl FetchControls {
     }
 }
 
+/// How often the sources have changed so far.
+fn sources_changes(registry: &super::registry::LibraryRegistry, library: &LibraryId) -> u64 {
+    registry
+        .libraries
+        .get(library)
+        .map_or(0, |registration| registration.queries.sources_changes())
+}
+
+/// Shows the list a check read last, unless a source changed since the check `started_at`: the
+/// list may be from before that, so the sources are read again.
+fn source_check_ended(
+    registry: &mut super::registry::LibraryRegistry,
+    library: &LibraryId,
+    started_at: u64,
+    statuses: Result<Vec<UpstreamSourceStatus>, SupervisorRequestError>,
+    applied: &[AppliedUpdate],
+) -> Result<(), SupervisorRequestError> {
+    let unchanged = sources_changes(registry, library) == started_at;
+    super::proposals::updates_applied(registry, library, applied);
+    if !applied.is_empty() || !unchanged || statuses.is_err() {
+        super::proposals::sources_changed(registry, library);
+    }
+    let statuses = statuses?;
+    if unchanged {
+        super::subscriber_delivery::publish_sources(registry, library, statuses);
+    }
+    Ok(())
+}
+
 impl SupervisorHandle {
     /// `project_id: None` is user scope. With `skill` (`owner/repo@skill`), `source` is first
     /// narrowed to that skill's folder.
@@ -725,27 +754,19 @@ impl SupervisorHandle {
         });
         let state = std::rc::Rc::downgrade(&self.state);
         let library = library.clone();
+        let started_at = sources_changes(&self.state.borrow(), &library);
         cx.spawn(async move |_| {
             let (statuses, applied) = check.await?;
             let Some(registry) = state.upgrade() else {
                 return statuses.map(drop);
             };
-            let mut registry = registry.borrow_mut();
-            if !applied.is_empty() {
-                super::proposals::updates_applied(&mut registry, &library, &applied);
-                super::proposals::sources_changed(&mut registry, &library);
-            }
-            match statuses {
-                // The list as the check left it is what a read would bring now.
-                Ok(statuses) => {
-                    super::subscriber_delivery::publish_sources(&mut registry, &library, statuses);
-                    Ok(())
-                }
-                Err(error) => {
-                    super::proposals::sources_changed(&mut registry, &library);
-                    Err(error)
-                }
-            }
+            source_check_ended(
+                &mut registry.borrow_mut(),
+                &library,
+                started_at,
+                statuses,
+                &applied,
+            )
         })
     }
 
@@ -992,5 +1013,31 @@ mod tests {
         catalog.settle(true, first + CHECK_TICK);
         assert!(!catalog.begin(first + CHECK_TICK * 2));
         assert!(catalog.begin(first + CHECK_TICK + CATALOG_REFRESH_INTERVAL));
+    }
+
+    #[test]
+    fn a_source_changed_during_a_check_is_read_again_rather_than_shown_as_checked() {
+        use crate::query_state::QueryPhase;
+        use crate::supervisor::tests::{subscribed_delivery_registry, test_library};
+        let library = test_library();
+        let (mut registry, _mailbox) = subscribed_delivery_registry();
+        let ended = |registry: &mut _, started_at| {
+            source_check_ended(registry, &library, started_at, Ok(Vec::new()), &[])
+                .unwrap_or_else(|error| panic!("{error}"));
+        };
+        let phase = |registry: &super::super::registry::LibraryRegistry| {
+            registry.libraries[&library]
+                .queries
+                .phase(&LibraryQueryKey::Sources)
+        };
+
+        let started_at = sources_changes(&registry, &library);
+        ended(&mut registry, started_at);
+        assert_eq!(phase(&registry), QueryPhase::Ready);
+
+        let started_at = sources_changes(&registry, &library);
+        crate::supervisor::proposals::sources_changed(&mut registry, &library);
+        ended(&mut registry, started_at);
+        assert_eq!(phase(&registry), QueryPhase::Stale);
     }
 }

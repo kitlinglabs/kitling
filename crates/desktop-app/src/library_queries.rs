@@ -279,6 +279,7 @@ impl QueryReadAdmission {
 pub struct LibraryQueryStore {
     cache: QueryCache<LibraryQueryKey, CachedQueryValue>,
     registration: uuid::Uuid,
+    sources_changes: u64,
 }
 
 impl Default for LibraryQueryStore {
@@ -286,6 +287,7 @@ impl Default for LibraryQueryStore {
         Self {
             cache: QueryCache::default(),
             registration: uuid::Uuid::new_v4(),
+            sources_changes: 0,
         }
     }
 }
@@ -492,8 +494,17 @@ impl LibraryQueryStore {
     }
 
     pub(crate) fn invalidate_family(&mut self, family: QueryFamily) -> usize {
+        if family == QueryFamily::Sources {
+            self.sources_changes += 1;
+        }
         let keys = self.keys_for_family(family);
         keys.iter().filter(|key| self.cache.invalidate(key)).count()
+    }
+
+    /// Moves on with each change to the sources, so a list read elsewhere can tell whether it is
+    /// still what the Library has.
+    pub(crate) const fn sources_changes(&self) -> u64 {
+        self.sources_changes
     }
 
     pub(crate) fn invalidate(&mut self, key: &LibraryQueryKey) -> bool {
