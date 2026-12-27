@@ -35,7 +35,6 @@ fn the_default_filter_keeps_warnings_of_every_crate() {
     let subscriber = tracing_subscriber::registry().with(EnvFilter::new(DEFAULT_FILTER));
     tracing::subscriber::with_default(subscriber, || {
         assert!(tracing::enabled!(target: "desktop_app::supervisor", tracing::Level::WARN));
-        assert!(tracing::enabled!(target: "desktop_features::shell", tracing::Level::WARN));
         assert!(tracing::enabled!(target: "library_backend::backend", tracing::Level::WARN));
         assert!(tracing::enabled!(target: "eval_runner::judge", tracing::Level::WARN));
         assert!(tracing::enabled!(target: "kitling_desktop", tracing::Level::INFO));

@@ -78,7 +78,7 @@ count = 2
 rule = "harness-named-in-code"
 file = "crates/harnesses/src/folder_import.rs"
 target = "a built-in HarnessId"
-count = 2
+count = 1
 
 [[violation]]
 rule = "harness-named-in-code"

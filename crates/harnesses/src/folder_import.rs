@@ -18,6 +18,9 @@ use domain::{
 };
 use std::path::Path;
 
+/// The harness whose reading of a file an imported folder gets: the format skills are shared in.
+pub const IMPORTED_AS: HarnessId = HarnessId::ClaudeCode;
+
 const LICENCE_FILES: [&str; 6] = [
     "LICENSE",
     "LICENSE.md",
@@ -228,7 +231,7 @@ fn file_bundle(
     } = metadata_for(
         kind,
         format,
-        HarnessId::ClaudeCode,
+        IMPORTED_AS,
         &read,
         entrypoint.content.as_slice(),
     );
@@ -375,7 +378,7 @@ pub(crate) fn skill_bundle(
     } = metadata_for(
         kind,
         format,
-        HarnessId::ClaudeCode,
+        IMPORTED_AS,
         &files,
         entrypoint.content.as_slice(),
     );

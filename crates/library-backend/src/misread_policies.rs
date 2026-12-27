@@ -28,8 +28,7 @@ fn read_for(resource: &Resource) -> Vec<HarnessId> {
             .iter()
             .map(|source| source.harness)
             .collect(),
-        // An imported folder is read as Claude Code reads it.
-        ResourceOrigin::ImportedFromFile => vec![HarnessId::ClaudeCode],
+        ResourceOrigin::ImportedFromFile => vec![harnesses::folder_import::IMPORTED_AS],
         ResourceOrigin::Created => Vec::new(),
     }
 }
