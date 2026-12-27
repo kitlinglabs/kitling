@@ -202,14 +202,13 @@ impl ResourceEditorController {
                 Ok(parts) => parts,
                 Err(error) => {
                     let message = submission_error_message(error);
-                    self.update_state(cx, |route| {
-                        let _ = route.complete_save(
-                            save.request,
-                            AuthoringSaveOutcome::Failed {
-                                message: message.into(),
-                            },
-                        );
+                    self.state.update(cx, |route, cx| {
+                        let outcome = AuthoringSaveOutcome::Failed {
+                            message: message.into(),
+                        };
+                        let _ = route.complete_save(save.request, outcome, cx);
                         route.set_error(message);
+                        cx.notify();
                     });
                     return;
                 }
@@ -342,6 +341,7 @@ impl ResourceEditorController {
                     resource_id: resource_id.clone(),
                     head,
                 },
+                cx,
             )
         });
         let AuthoringSaveCompletion::Committed { has_newer_edits } = completion else {
@@ -520,16 +520,17 @@ impl ResourceEditorController {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.update_state(cx, |route| {
+        self.state.update(cx, |route, cx| {
             let message = match &outcome {
                 AuthoringSaveOutcome::Failed { message }
                 | AuthoringSaveOutcome::Conflict { message } => Some(message.clone()),
                 AuthoringSaveOutcome::Committed { .. } => None,
             };
-            route.complete_save(save_request, outcome);
+            route.complete_save(save_request, outcome, cx);
             if let Some(message) = message {
                 route.set_error(message);
             }
+            cx.notify();
         });
         if creates_resource && !self.has_open_sheet(cx) {
             self.open_resource_create_dialog(window, cx);

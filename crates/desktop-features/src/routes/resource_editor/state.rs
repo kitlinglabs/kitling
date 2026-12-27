@@ -273,6 +273,8 @@ impl ResourceEditorState {
             Ok(request) => {
                 self.name_error = None;
                 self.description_error = None;
+                // Written after the save cleared it, the draft would be offered back as unsaved.
+                self.pause_autosave();
                 Ok(request)
             }
             Err(AuthoringSaveRequestError::InvalidName) => {
@@ -557,6 +559,7 @@ impl ResourceEditorState {
         &mut self,
         request: AuthoringSaveRequest,
         outcome: AuthoringSaveOutcome,
+        cx: &Context<Self>,
     ) -> AuthoringSaveCompletion {
         let completion = self.authoring.complete_save(request, outcome);
         match completion {
@@ -566,9 +569,10 @@ impl ResourceEditorState {
             AuthoringSaveCompletion::Committed {
                 has_newer_edits: false,
             } => self.drafts.set(DraftPersistence::Clean),
-            AuthoringSaveCompletion::Conflict
-            | AuthoringSaveCompletion::Stale
-            | AuthoringSaveCompletion::Failed => {}
+            AuthoringSaveCompletion::Conflict | AuthoringSaveCompletion::Failed => {
+                self.resume_autosave(cx);
+            }
+            AuthoringSaveCompletion::Stale => {}
         }
         completion
     }

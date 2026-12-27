@@ -148,6 +148,40 @@ fn stored_draft(
 }
 
 #[gpui::test]
+fn no_draft_is_written_while_a_save_runs(cx: &mut gpui::TestAppContext) {
+    use desktop_app::resource_edit_session::authoring::AuthoringSaveOutcome;
+    let (_library, resource_id, view, editor, cx) = open_edited_skill(cx);
+    let draft_after_the_pause = |cx: &mut gpui::VisualTestContext| {
+        cx.executor()
+            .advance_clock(crate::routes::resource_editor::drafts::EDITOR_DRAFT_DEBOUNCE_DELAY);
+        settle_library(cx);
+        stored_draft(&view, &resource_id, cx).map(|draft| draft.content().to_owned())
+    };
+    let state = editor.read_with(cx, |editor, _| editor.state.clone());
+    let request = state.update_in(cx, |state, window, cx| {
+        let draft = crate::routes::resource_editor::state::EditorDraft {
+            content: "# Edited again".into(),
+            ..state.current_draft(cx)
+        };
+        state.set_values(&draft, window, cx);
+        state.input_changed(cx);
+        state
+            .begin_save(&draft, InvocationPolicy::default(), None)
+            .unwrap_or_else(|error| panic!("{error:?}"))
+    });
+    assert_eq!(draft_after_the_pause(cx).as_deref(), Some("# Edited"));
+    state.update(cx, |state, cx| {
+        let message = "Refused".into();
+        state.complete_save(request, AuthoringSaveOutcome::Failed { message }, cx);
+    });
+    assert_eq!(
+        draft_after_the_pause(cx).as_deref(),
+        Some("# Edited again"),
+        "a refused save leaves the edit to be kept"
+    );
+}
+
+#[gpui::test]
 fn a_discard_answered_after_a_reopen_closes_the_editor(cx: &mut gpui::TestAppContext) {
     let (_library, resource_id, view, editor, cx) = open_edited_skill(cx);
     assert!(stored_draft(&view, &resource_id, cx).is_some());
