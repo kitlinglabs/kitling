@@ -443,6 +443,7 @@ impl InstallSheetView {
             .xsmall()
             .label(place.clone())
             .dropdown_caret(true)
+            .disabled(matches!(self.sheet.read(cx).phase(), InstallPhase::Busy(_)))
             .accessibility_label(install_place_menu_label(&place))
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu.check_side(Side::Right).item(place_item(

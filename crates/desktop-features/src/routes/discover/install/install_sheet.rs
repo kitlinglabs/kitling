@@ -224,6 +224,9 @@ impl InstallSheet {
     }
 
     fn confirm_ended(&mut self, outcome: ConfirmOutcome, cx: &mut Context<Self>) {
+        if !matches!(self.phase, InstallPhase::Busy(_)) {
+            return;
+        }
         if let InstallPhase::Busy(subject) = std::mem::take(&mut self.phase) {
             self.phase = InstallPhase::Ready { subject, outcome };
         }
@@ -409,8 +412,34 @@ impl InstallSheet {
         self.chosen_place.as_ref()
     }
 
-    pub(crate) fn choose_place(&mut self, place: InstallPlace) {
+    /// Another place, and the read that shows the install there. `None` when it is the place
+    /// chosen already, or while an install into the shown place runs.
+    pub(crate) fn choose_place(
+        &mut self,
+        place: InstallPlace,
+        cx: &mut Context<Self>,
+    ) -> Option<(SheetSource, ReadToken)> {
+        if self.chosen_place.as_ref() == Some(&place) || matches!(self.phase, InstallPhase::Busy(_))
+        {
+            return None;
+        }
         self.chosen_place = Some(place);
+        self.read_again(cx)
+    }
+
+    /// Reads the shown source again. `None` while its install runs: an opened zip's files are
+    /// deleted when it is read again, and the install still reads them.
+    pub(crate) fn read_again(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(SheetSource, ReadToken)> {
+        if matches!(self.phase, InstallPhase::Busy(_)) {
+            return None;
+        }
+        let source = self.source()?;
+        let request = self.request.clone();
+        let read = self.begin_loading(source.clone(), request, cx);
+        Some((source, read))
     }
 
     /// A new sheet follows the page it opens from until the user chooses otherwise.

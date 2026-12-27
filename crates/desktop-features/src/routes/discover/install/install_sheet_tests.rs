@@ -87,6 +87,11 @@ fn declining_a_files_permissions_installs_bound_to_the_preview(cx: &mut TestAppC
         );
         sheet.close(cx);
         assert!(sheet.is_shown(), "a decision in flight cannot be closed");
+        let place = InstallPlace::Project("project-1".into());
+        assert!(sheet.choose_place(place.clone(), cx).is_none());
+        assert_eq!(sheet.chosen_place(), None, "it installs where it said");
+        assert!(sheet.read_again(cx).is_none());
+        assert!(matches!(sheet.phase(), InstallPhase::Busy(_)));
         sheet.confirm_failed(cx);
         assert!(matches!(
             sheet.phase(),
@@ -96,6 +101,12 @@ fn declining_a_files_permissions_installs_bound_to_the_preview(cx: &mut TestAppC
             }
         ));
         assert_eq!(sheet.unanswered(), 0, "answers survive a failed install");
+        assert!(sheet.choose_place(place, cx).is_some());
+        sheet.confirm_failed(cx);
+        assert!(
+            matches!(sheet.phase(), InstallPhase::Loading(_)),
+            "only the install that runs can end"
+        );
     });
 }
 

@@ -268,33 +268,28 @@ impl InstallFlow {
     }
 
     pub(crate) fn choose_install_place(
-        &mut self,
+        &self,
         place: InstallPlace,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(sheet) = self.install_sheet.existing().cloned() else {
             return;
         };
-        if sheet.read(cx).chosen_place() == Some(&place) {
-            return;
+        let read = sheet.update(cx, |sheet, cx| sheet.choose_place(place, cx));
+        if let Some((source, read)) = read {
+            self.read_sheet(&source, &read, window, cx);
         }
-        sheet.update(cx, |sheet, _| sheet.choose_place(place));
-        self.retry_install(window, cx);
     }
 
     pub(crate) fn retry_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sheet) = self.install_sheet.existing().cloned() else {
             return;
         };
-        let Some(source) = sheet.read(cx).source() else {
-            return;
-        };
-        let request = sheet.read(cx).request().cloned();
-        let read = sheet.update(cx, |sheet, cx| {
-            sheet.begin_loading(source.clone(), request, cx)
-        });
-        self.read_sheet(&source, &read, window, cx);
+        let read = sheet.update(cx, InstallSheet::read_again);
+        if let Some((source, read)) = read {
+            self.read_sheet(&source, &read, window, cx);
+        }
     }
 
     /// Where an install lands, read when the sheet reads its source: a command-line request goes
