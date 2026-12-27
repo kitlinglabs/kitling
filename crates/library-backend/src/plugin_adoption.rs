@@ -29,7 +29,9 @@ use domain::harness::HarnessId;
 use domain::identifiers::UpstreamSourceId;
 use domain::library::Project;
 use domain::resource::Scope;
-use domain::upstream::{ProposedSource, UpstreamName, UpstreamSnapshot, UpstreamSourceKind};
+use domain::upstream::{
+    CommitId, ProposedSource, UpstreamName, UpstreamSnapshot, UpstreamSourceKind,
+};
 use engine::applications::OperationResult;
 use engine::ids::LibraryId;
 use engine::marketplace::{MarketplaceCatalog, PluginSource, plugin_location};
@@ -52,8 +54,44 @@ pub(crate) const MAX_ADOPTIONS_PER_RUN: usize = 4;
 
 type Catalogs = HashMap<PathBuf, Option<MarketplaceCatalog>>;
 
-fn update_due(row: &HarnessPluginAdoption, candidate: &AdoptionCandidate) -> bool {
-    row.source_id.is_some() && row.harness_commit.as_ref() != Some(&candidate.commit)
+/// The adoption an update starts from: a user-scope row, or a project's.
+#[derive(Clone, Copy)]
+struct Adopted<'a> {
+    harness: HarnessId,
+    plugin_id: &'a str,
+    project: Option<&'a str>,
+    source_id: Option<&'a str>,
+    harness_commit: Option<&'a CommitId>,
+}
+
+impl<'a> From<&'a HarnessPluginAdoption> for Adopted<'a> {
+    fn from(row: &'a HarnessPluginAdoption) -> Self {
+        Self {
+            harness: row.harness,
+            plugin_id: &row.plugin_id,
+            project: None,
+            source_id: row.source_id.as_deref(),
+            harness_commit: row.harness_commit.as_ref(),
+        }
+    }
+}
+
+impl<'a> From<&'a ProjectPluginAdoption> for Adopted<'a> {
+    fn from(row: &'a ProjectPluginAdoption) -> Self {
+        Self {
+            harness: row.harness,
+            plugin_id: &row.plugin_id,
+            project: Some(&row.project_id),
+            source_id: row.source_id.as_deref(),
+            harness_commit: row.harness_commit.as_ref(),
+        }
+    }
+}
+
+impl Adopted<'_> {
+    fn update_due(self, candidate: &AdoptionCandidate) -> bool {
+        self.source_id.is_some() && self.harness_commit != Some(&candidate.commit)
+    }
 }
 
 fn follower<'a>(
@@ -231,7 +269,8 @@ impl SqliteLibraryBackend {
             };
             let row = rows
                 .iter()
-                .find(|row| row.harness == plugin.harness && row.plugin_id == plugin.id());
+                .find(|row| row.harness == plugin.harness && row.plugin_id == plugin.id())
+                .map(Adopted::from);
             let Some(candidate) = plugin.local() else {
                 // Only a check can bring it in; a source that follows it needs only the row.
                 if row.is_none()
@@ -241,7 +280,7 @@ impl SqliteLibraryBackend {
                 }
                 continue;
             };
-            if row.is_some_and(|row| !update || !update_due(row, &candidate)) {
+            if row.is_some_and(|row| !update || !row.update_due(&candidate)) {
                 continue;
             }
             if pass.adopted + pass.updated == MAX_ADOPTIONS_PER_RUN {
@@ -309,11 +348,14 @@ impl SqliteLibraryBackend {
                 }) else {
                     continue;
                 };
-                let row = project_rows.iter().find(|row| {
-                    row.harness == plugin.harness
-                        && row.plugin_id == plugin.id()
-                        && row.project_id == project.id
-                });
+                let row = project_rows
+                    .iter()
+                    .find(|row| {
+                        row.harness == plugin.harness
+                            && row.plugin_id == plugin.id()
+                            && row.project_id == project.id
+                    })
+                    .map(Adopted::from);
                 let Some(candidate) = plugin.local() else {
                     if row.is_none()
                         && let Some(source) = follower(&followed, repository, &plugin.plugin)
@@ -325,7 +367,7 @@ impl SqliteLibraryBackend {
                     }
                     continue;
                 };
-                if row.is_some_and(|row| !update || !project_update_due(row, &candidate)) {
+                if row.is_some_and(|row| !update || !row.update_due(&candidate)) {
                     continue;
                 }
                 if pass.adopted + pass.updated == MAX_ADOPTIONS_PER_RUN {
@@ -337,7 +379,7 @@ impl SqliteLibraryBackend {
                 }
                 let outcome = match row {
                     Some(row) => self
-                        .update_project_locally(library, operation, row, &candidate, &mut catalogs)
+                        .update_locally(library, operation, row, &candidate, &mut catalogs)
                         .map(|updated| {
                             pass.updated += usize::from(updated);
                         }),
@@ -394,49 +436,11 @@ impl SqliteLibraryBackend {
             self.record_adoption(plugin, &source.source_id)?;
             return Ok(None);
         }
-        let Ok(catalog_source) =
-            ProposedSource::parse(&format!("https://{}", candidate.repository), None, None)
+        let Some((source_id, kind, snapshot)) =
+            self.install_candidate(library, operation, None, candidate, catalogs)?
         else {
-            skip(candidate, "its marketplace is not one Kitling can follow");
             return Ok(None);
         };
-        let Some((kind, snapshot)) = read_candidate(candidate, &catalog_source, catalogs) else {
-            return Ok(None);
-        };
-        let preview = self.upstream_install_preview(&kind, &snapshot, None)?;
-        let choices = InstallChoices {
-            allow_permissions: true,
-            ..InstallChoices::default()
-        };
-        let members = match one_click_members(&preview, &choices) {
-            Ok(members) => members,
-            Err(refusal) => {
-                tracing::info!(%refusal, harness = %candidate.harness, "a harness plugin was not brought in");
-                return Ok(None);
-            }
-        };
-        let mutation = LibraryMutation::InstallFromUpstream {
-            kind: kind.clone(),
-            snapshot: Box::new(snapshot.clone()),
-            reviewed: Box::new(ReviewedUpstream {
-                kind: kind.clone(),
-                base_pin: None,
-                commit: snapshot.commit.clone(),
-                upstream_digest: snapshot.upstream_digest.clone(),
-                members,
-                request_id: None,
-                project_id: None,
-                origin: InstallOrigin::HarnessPlugin,
-            }),
-        };
-        let execution = match self.execute_mutation(library, &mutation, &operation.ledger_step())? {
-            OperationResult::Completed(execution) => execution,
-            OperationResult::Cancelled => return Ok(None),
-        };
-        let MutationOutcome::UpstreamCommitted { source_id, .. } = execution.outcome else {
-            return Ok(None);
-        };
-        let source_id = source_id.as_str().to_owned();
         self.record_adoption(plugin, &source_id)?;
         self.record_checked(&source_id, kind, &snapshot);
         Ok(Some(source_id))
@@ -462,16 +466,37 @@ impl SqliteLibraryBackend {
                 ProjectAdoptOutcome::Unchanged
             });
         }
+        let Some((source_id, kind, snapshot)) =
+            self.install_candidate(library, operation, Some(project_id), candidate, catalogs)?
+        else {
+            return Ok(ProjectAdoptOutcome::Unchanged);
+        };
+        self.record_project_adoption(plugin, project_id, &source_id)?;
+        self.record_checked(&source_id, kind, &snapshot);
+        Ok(ProjectAdoptOutcome::Installed(source_id))
+    }
+
+    /// Installs `candidate` as a new source, for every folder or for `project` alone. `None`
+    /// when it can't be followed or read (logged), or the run was cancelled.
+    fn install_candidate(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+        project: Option<&str>,
+        candidate: &AdoptionCandidate,
+        catalogs: &mut Catalogs,
+    ) -> Result<Option<(String, UpstreamSourceKind, UpstreamSnapshot)>, SqliteLibraryBackendError>
+    {
         let Ok(catalog_source) =
             ProposedSource::parse(&format!("https://{}", candidate.repository), None, None)
         else {
             skip(candidate, "its marketplace is not one Kitling can follow");
-            return Ok(ProjectAdoptOutcome::Unchanged);
+            return Ok(None);
         };
         let Some((kind, snapshot)) = read_candidate(candidate, &catalog_source, catalogs) else {
-            return Ok(ProjectAdoptOutcome::Unchanged);
+            return Ok(None);
         };
-        let preview = self.upstream_install_preview(&kind, &snapshot, Some(project_id))?;
+        let preview = self.upstream_install_preview(&kind, &snapshot, project)?;
         let choices = InstallChoices {
             allow_permissions: true,
             ..InstallChoices::default()
@@ -482,10 +507,10 @@ impl SqliteLibraryBackend {
                 tracing::info!(
                     %refusal,
                     harness = %candidate.harness,
-                    project_id,
-                    "a project plugin was not brought in"
+                    project_id = project,
+                    "a harness plugin was not brought in"
                 );
-                return Ok(ProjectAdoptOutcome::Unchanged);
+                return Ok(None);
             }
         };
         let mutation = LibraryMutation::InstallFromUpstream {
@@ -498,21 +523,18 @@ impl SqliteLibraryBackend {
                 upstream_digest: snapshot.upstream_digest.clone(),
                 members,
                 request_id: None,
-                project_id: Some(project_id.to_owned()),
+                project_id: project.map(str::to_owned),
                 origin: InstallOrigin::HarnessPlugin,
             }),
         };
         let execution = match self.execute_mutation(library, &mutation, &operation.ledger_step())? {
             OperationResult::Completed(execution) => execution,
-            OperationResult::Cancelled => return Ok(ProjectAdoptOutcome::Unchanged),
+            OperationResult::Cancelled => return Ok(None),
         };
         let MutationOutcome::UpstreamCommitted { source_id, .. } = execution.outcome else {
-            return Ok(ProjectAdoptOutcome::Unchanged);
+            return Ok(None);
         };
-        let source_id = source_id.as_str().to_owned();
-        self.record_project_adoption(plugin, project_id, &source_id)?;
-        self.record_checked(&source_id, kind, &snapshot);
-        Ok(ProjectAdoptOutcome::Installed(source_id))
+        Ok(Some((source_id.as_str().to_owned(), kind, snapshot)))
     }
 
     fn share_source_with_project(
@@ -530,84 +552,15 @@ impl SqliteLibraryBackend {
         Ok(!assigned.is_empty())
     }
 
-    fn update_project_locally(
-        &mut self,
-        library: &LibraryId,
-        operation: &OperationContext,
-        row: &ProjectPluginAdoption,
-        candidate: &AdoptionCandidate,
-        catalogs: &mut Catalogs,
-    ) -> Result<bool, SqliteLibraryBackendError> {
-        let Some(source_id) = &row.source_id else {
-            return Ok(false);
-        };
-        let Some(stored) =
-            self.with_projection_index_store(|store| store.upstream_source(source_id))?
-        else {
-            return Ok(false);
-        };
-        if row.harness_commit.as_ref() != Some(&stored.pin.commit) {
-            if stored.pin.commit == candidate.commit {
-                self.record_project_commit(row, candidate)?;
-            }
-            return Ok(false);
-        }
-        let Some((kind, snapshot)) = read_update(&stored, candidate, catalogs) else {
-            return Ok(false);
-        };
-        if snapshot.upstream_digest == stored.pin.upstream_digest {
-            return Ok(false);
-        }
-        let plan = self.plan_upstream_update(&stored.id, &kind, &snapshot)?;
-        if plan.pin != stored.pin {
-            return Ok(false);
-        }
-        let reviews = match self.local_update_reviews(&plan)? {
-            Ok(reviews) => reviews,
-            Err(refusal) => {
-                tracing::info!(
-                    %refusal,
-                    harness = %candidate.harness,
-                    project_id = %row.project_id,
-                    "a project plugin's update was not applied"
-                );
-                return Ok(false);
-            }
-        };
-        let answers = engine::source_review::update_answers(&plan);
-        let mutation = LibraryMutation::ResolveUpstream {
-            source_id: stored.id.clone(),
-            snapshot: Box::new(snapshot.clone()),
-            members: answers.resolutions,
-            reviewed: Box::new(ReviewedUpstream {
-                kind: kind.clone(),
-                base_pin: Some(plan.pin),
-                commit: snapshot.commit.clone(),
-                upstream_digest: snapshot.upstream_digest.clone(),
-                members: reviews,
-                request_id: None,
-                project_id: None,
-                origin: InstallOrigin::Reviewed,
-            }),
-        };
-        match self.execute_mutation(library, &mutation, &operation.ledger_step())? {
-            OperationResult::Completed(_) => {}
-            OperationResult::Cancelled => return Ok(false),
-        }
-        self.record_project_commit(row, candidate)?;
-        self.record_checked(source_id, kind, &snapshot);
-        Ok(true)
-    }
-
     fn update_locally(
         &mut self,
         library: &LibraryId,
         operation: &OperationContext,
-        row: &HarnessPluginAdoption,
+        row: Adopted<'_>,
         candidate: &AdoptionCandidate,
         catalogs: &mut Catalogs,
     ) -> Result<bool, SqliteLibraryBackendError> {
-        let Some(source_id) = &row.source_id else {
+        let Some(source_id) = row.source_id else {
             return Ok(false);
         };
         let Some(stored) =
@@ -615,7 +568,7 @@ impl SqliteLibraryBackend {
         else {
             return Ok(false);
         };
-        if row.harness_commit.as_ref() != Some(&stored.pin.commit) {
+        if row.harness_commit != Some(&stored.pin.commit) {
             if stored.pin.commit == candidate.commit {
                 self.record_commit(row, candidate)?;
             }
@@ -636,7 +589,12 @@ impl SqliteLibraryBackend {
         let reviews = match self.local_update_reviews(&plan)? {
             Ok(reviews) => reviews,
             Err(refusal) => {
-                tracing::info!(%refusal, harness = %candidate.harness, "a harness plugin's update was not applied");
+                tracing::info!(
+                    %refusal,
+                    harness = %candidate.harness,
+                    project_id = row.project,
+                    "a harness plugin's update was not applied"
+                );
                 return Ok(false);
             }
         };
@@ -734,11 +692,15 @@ impl SqliteLibraryBackend {
 
     fn record_commit(
         &self,
-        row: &HarnessPluginAdoption,
+        row: Adopted<'_>,
         candidate: &AdoptionCandidate,
     ) -> Result<(), SqliteLibraryBackendError> {
+        let (harness, plugin_id, commit) = (row.harness, row.plugin_id, &candidate.commit);
         self.with_index_store(|store| {
-            store.record_harness_plugin_commit(row.harness, &row.plugin_id, &candidate.commit)
+            row.project.map_or_else(
+                || store.record_harness_plugin_commit(harness, plugin_id, commit),
+                |project| store.record_project_plugin_commit(harness, plugin_id, project, commit),
+            )
         })
     }
 
@@ -759,21 +721,6 @@ impl SqliteLibraryBackend {
         };
         self.with_index_store(|store| store.record_project_plugin_adoption(&row))
             .map(|_| ())
-    }
-
-    fn record_project_commit(
-        &self,
-        row: &ProjectPluginAdoption,
-        candidate: &AdoptionCandidate,
-    ) -> Result<(), SqliteLibraryBackendError> {
-        self.with_index_store(|store| {
-            store.record_project_plugin_commit(
-                row.harness,
-                &row.plugin_id,
-                &row.project_id,
-                &candidate.commit,
-            )
-        })
     }
 
     /// The source then waits for its daily check rather than being fetched at once.
@@ -952,9 +899,6 @@ enum ProjectAdoptOutcome {
     Unchanged,
 }
 
-fn project_update_due(row: &ProjectPluginAdoption, candidate: &AdoptionCandidate) -> bool {
-    row.source_id.is_some() && row.harness_commit.as_ref() != Some(&candidate.commit)
-}
 fn skip(candidate: &AdoptionCandidate, reason: &str) {
     tracing::info!(
         reason,

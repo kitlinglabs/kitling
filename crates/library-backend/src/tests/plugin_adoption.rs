@@ -1438,3 +1438,111 @@ fn project_scoped_plugin_auto_adopts_within_its_project_only() -> Result<(), Box
     }
     Ok(())
 }
+
+#[test]
+fn a_project_plugins_update_updates_its_source_and_records_only_the_projects_row()
+-> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    ResourceAuthoring::default().create_resource(
+        fixture.library.path(),
+        skill_input("Own skill", "# Own skill\n"),
+    )?;
+    let folder = tempdir()?;
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Project { project_id, .. },
+        ..
+    } = fixture.coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "alpha".into(),
+            path: folder.path().to_string_lossy().into_owned(),
+        },
+    })?
+    else {
+        return Err("AddProject did not return a project".into());
+    };
+    fixture.coordinator.mutate(LibraryMutation::TrustProject {
+        project_id: project_id.clone(),
+        resources: Vec::new(),
+        scripts: Vec::new(),
+    })?;
+    AdoptionFixture::write(
+        &folder.path().join(".claude/settings.json"),
+        &json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+    )?;
+    let install = |commit: &str, files: Files<'_>| -> Result<(), Box<dyn Error>> {
+        fixture.install_at(commit, &[("release-tools", files, None)])?;
+        let version = &commit[..7];
+        AdoptionFixture::write(
+            &fixture.claude("plugins/installed_plugins.json"),
+            &json!({ "version": 2, "plugins": { "release-tools@acme": [{
+                "scope": "project",
+                "projectPath": folder.path(),
+                "installPath": fixture.claude(&format!("plugins/cache/acme/release-tools/{version}")),
+                "version": version,
+                "gitCommitSha": commit,
+            }] } })
+            .to_string(),
+        )
+    };
+    let recorded = || -> Result<(String, String), Box<dyn Error>> {
+        let [row] = fixture
+            .store()?
+            .project_plugin_adoptions()?
+            .try_into()
+            .map_err(|_| "one project row")?;
+        let commit = row.harness_commit.ok_or("no recorded commit")?;
+        Ok((row.project_id, commit.as_str().to_owned()))
+    };
+    let updated = PluginAdoptionPass {
+        adopted: 0,
+        updated: 1,
+        remaining: false,
+    };
+
+    install(COMMIT, RELEASE_TOOLS)?;
+    assert_eq!(fixture.adopt()?.adopted, 1);
+    let notes = member(&fixture.status()?, "skills/release-notes")?
+        .resource_id
+        .clone();
+
+    let next = release_tools_with(NOTES_2, REVIEWER);
+    install(COMMIT_2, &next)?;
+    assert_eq!(
+        fixture.adopt_with(false)?,
+        PluginAdoptionPass::default(),
+        "with Update automatically off, the update waits for Update"
+    );
+    assert_eq!(fixture.adopt()?, updated);
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_2);
+    assert!(
+        fixture
+            .resource(notes.as_str())?
+            .entrypoint_content
+            .contains("# Notes, second")
+    );
+    assert_eq!(recorded()?, (project_id.clone(), COMMIT_2.to_owned()));
+
+    install(COMMIT_3, &next)?;
+    assert_eq!(
+        fixture.adopt()?,
+        PluginAdoptionPass::default(),
+        "the same files at another commit change nothing"
+    );
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_2);
+    assert_eq!(recorded()?, (project_id.clone(), COMMIT_2.to_owned()));
+
+    install(COMMIT_4, &release_tools_with(NOTES_2, REVIEWER_2))?;
+    assert_eq!(fixture.adopt()?, updated);
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_4);
+    assert_eq!(recorded()?, (project_id.clone(), COMMIT_4.to_owned()));
+
+    assert_eq!(fixture.rows()?, [], "no user-scope row is recorded");
+    let project = fixture
+        .store()?
+        .projects()?
+        .into_iter()
+        .find(|project| project.id == project_id)
+        .ok_or("missing project")?;
+    assert!(project.includes_resource(notes.as_str()));
+    Ok(())
+}
