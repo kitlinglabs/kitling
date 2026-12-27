@@ -126,8 +126,16 @@ impl ResourceEditorController {
                 VersionHistoryEvent::AllowPermissions | VersionHistoryEvent::OpenInEvals => {}
             },
         ));
-        // Neither the sheet's title nor the Instructions page header observes the history.
-        subscriptions.push(cx.observe(&instruction_history, |_, _, cx| cx.refresh_windows()));
+        // Neither the sheet's title nor the Instructions page header observes the history. The
+        // page observes the editor's state.
+        subscriptions.push(cx.observe(&instruction_history, |this, _, cx| {
+            this.state.update(cx, |_, cx| cx.notify());
+            if let Some(sheet) = &this.active_sheet {
+                let _ = sheet
+                    .window_handle()
+                    .update(cx, |_, window, _| window.refresh());
+            }
+        }));
         subscriptions.push(
             cx.observe_in(&library_route, window, |this, _, window, cx| {
                 this.finish_harness_instruction_open(window, cx);

@@ -2940,6 +2940,39 @@ fn the_instruction_sheet_has_one_save_and_one_cancel(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn a_version_history_change_redraws_only_the_windows_that_show_it(cx: &mut gpui::TestAppContext) {
+    struct Unrelated(std::rc::Rc<std::cell::Cell<usize>>);
+    impl gpui::Render for Unrelated {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            self.0.set(self.0.get() + 1);
+            gpui::div()
+        }
+    }
+    let (_library, _, _, _shell, editor, cx) =
+        instruction_editor_over_usage(cx, &["First rules.", "Second rules."]);
+    let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(|_, cx| {
+        let draws = std::rc::Rc::clone(&draws);
+        cx.open_window(gpui::WindowOptions::default(), |_, cx| {
+            cx.new(|_| Unrelated(draws))
+        })
+        .unwrap_or_else(|error| panic!("{error}"));
+    });
+    crate::test_harness::settle_library(cx);
+    let before = draws.get();
+    assert!(before > 0, "the other window was drawn");
+
+    let history = editor.read_with(cx, |editor, _| editor.instruction_history.clone());
+    history.update(cx, |_, cx| cx.notify());
+    crate::test_harness::settle_library(cx);
+    assert_eq!(draws.get(), before);
+}
+
+#[gpui::test]
 fn the_instruction_editor_restores_a_version_in_place(cx: &mut gpui::TestAppContext) {
     let (library, instruction, skill, shell, editor, cx) =
         instruction_editor_over_usage(cx, &["First rules.", "Second rules."]);
