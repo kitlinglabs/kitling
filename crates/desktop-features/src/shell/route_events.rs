@@ -88,7 +88,6 @@ impl KitlingDesktop {
                     if let Some(resource_id) = resource_id.clone() {
                         route.select(Some(resource_id), cx);
                         route.set_inspector_visible(*open_details, cx);
-                        route.clear_detail(cx);
                         route.request_detail(window, cx);
                     } else {
                         route.close_inspector(cx);

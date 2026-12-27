@@ -2637,6 +2637,25 @@ fn switching_resources_keeps_the_outgoing_detail_until_the_next_answers(
             Some("Ship"),
             "a detail that answers replaces it"
         );
+
+        // An arrow key moves the selection the same way.
+        fault_details(desktop_app::verify_faults::FaultAnswer::Hold, Some(1), cx);
+        let collection = view.read_with(cx, crate::test_harness::collection_pane);
+        collection.update(cx, |_, cx| {
+            cx.emit(crate::routes::library::library_collection_view::ResourceCollectionEvent::Navigate {
+                resource_id: Some(deploy.clone()),
+                open_details: true,
+            });
+        });
+        settle_library(cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view
+                .resource_route
+                .read(cx)
+                .selected_id_cloned(cx)),
+            Some(deploy)
+        );
+        assert_eq!(shown_name(cx).as_deref(), Some("Ship"));
         Ok(())
     })());
 }
