@@ -135,6 +135,7 @@ fn physical_receipt_fingerprint(
 enum FailurePoint {
     Applying,
     CopiesRetired,
+    InstallCommitted,
     TargetWritten,
     AliasWritten,
     NativeArtifactRemoved,
@@ -903,23 +904,31 @@ impl SqliteLibraryBackend {
         // Replace: the replaced Resources' harness copies leave first, each journaled as its
         // own availability removal. If the install then does not go through, they go back.
         let retired = self.retire_replaced_copies(library, mutation, operation)?;
-        let result = self.execute_admitted_mutation(library, mutation, operation);
-        if !retired.is_empty() && !matches!(result, Ok(OperationResult::Completed(_))) {
+        let mut committed = false;
+        let result = self.execute_admitted_mutation(library, mutation, operation, &mut committed);
+        if !committed {
             self.put_back_retired_copies(&retired);
         }
         result
     }
 
+    /// `committed` is set once `mutation` applied, also when a later step fails.
     fn execute_admitted_mutation(
         &mut self,
         library: &LibraryId,
         mutation: &LibraryMutation,
         operation: &OperationContext,
+        committed: &mut bool,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
-        let (admission, outcome) = match self.apply_admitted_mutation(mutation, operation)? {
-            OperationResult::Completed(applied) => applied,
-            OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
-        };
+        let (admission, outcome) =
+            match self.apply_admitted_mutation(mutation, operation, committed)? {
+                OperationResult::Completed(applied) => applied,
+                OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
+            };
+        #[cfg(test)]
+        if matches!(mutation, LibraryMutation::InstallFromUpstream { .. }) {
+            self.maybe_inject_failure(FailurePoint::InstallCommitted)?;
+        }
         let mut indexed_model = self.indexed_read_model()?;
         self.ensure_catalog_runtime_evidence();
         self.complete_operation(operation)?;
@@ -970,10 +979,11 @@ impl SqliteLibraryBackend {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        let (admission, outcome) = match self.apply_admitted_mutation(mutation, operation)? {
-            OperationResult::Completed(applied) => applied,
-            OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
-        };
+        let (admission, outcome) =
+            match self.apply_admitted_mutation(mutation, operation, &mut false)? {
+                OperationResult::Completed(applied) => applied,
+                OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
+            };
         self.complete_operation(operation)?;
         drop(admission);
         Ok(OperationResult::Completed(outcome))
@@ -1014,6 +1024,7 @@ impl SqliteLibraryBackend {
         &self,
         mutation: &LibraryMutation,
         operation: &OperationContext,
+        committed: &mut bool,
     ) -> Result<OperationResult<(OperationAdmission, MutationOutcome)>, SqliteLibraryBackendError>
     {
         #[cfg(test)]
@@ -1060,6 +1071,7 @@ impl SqliteLibraryBackend {
                 return Err(error);
             }
         };
+        *committed = true;
         if let Some(mut written) = written_before {
             written.extend(
                 self.harness_folders_written_by(mutation)

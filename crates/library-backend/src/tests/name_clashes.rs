@@ -826,6 +826,69 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[test]
+fn a_replace_that_committed_before_it_failed_keeps_the_new_content() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let existing = own_skill_id(&fixture)?;
+    let copy = fixture.home.path().join(".claude/skills/own-skill");
+    fs::create_dir_all(&copy)?;
+    fs::write(copy.join("SKILL.md"), entrypoint_text(&fixture, &existing)?)?;
+    adopt_harness_copies(&fixture)?;
+    let kind = plugin_kind("plugins/release-tools", None)?;
+    let snapshot = snapshot('a', &[("skills/own/SKILL.md", THEIR_OWN, false)])?;
+    let choices = replace_every_name(&fixture, &kind, &snapshot)?;
+    let reviewed = one_click_with(&fixture, &kind, &snapshot, &choices)?;
+    let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
+    backend.inject_failure(FailurePoint::InstallCommitted);
+    let failed = test_coordinator(backend).mutate(LibraryMutation::InstallFromUpstream {
+        kind,
+        snapshot: Box::new(snapshot),
+        reviewed: Box::new(reviewed),
+    });
+    assert_backend_refused(&failed, |error| {
+        injected(error, FailurePoint::InstallCommitted)
+    });
+    assert!(entrypoint_text(&fixture, &existing)?.contains("# Theirs"));
+    assert!(!copy.exists(), "the replaced copy was written back");
+    Ok(())
+}
+
+#[test]
+fn a_retired_copy_is_never_put_back_over_something_new() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    drop(LibraryStore::open(library.path())?);
+    let backend =
+        SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
+    let folder = home.path().join(".claude/skills/own-skill");
+    fs::create_dir_all(folder.join("scripts"))?;
+    fs::write(folder.join("SKILL.md"), "retired")?;
+    fs::write(folder.join("scripts/check.sh"), "retired")?;
+    let retired = [crate::upstream::RetiredCopy::read(
+        ResourceKind::Skill,
+        &folder,
+    )?];
+
+    fs::remove_dir_all(&folder)?;
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("SKILL.md"), "written since")?;
+    backend.put_back_retired_copies(&retired);
+    assert_eq!(
+        fs::read_to_string(folder.join("SKILL.md"))?,
+        "written since"
+    );
+    assert!(!folder.join("scripts").exists(), "mixed into the new copy");
+
+    fs::remove_dir_all(&folder)?;
+    backend.put_back_retired_copies(&retired);
+    assert_eq!(fs::read_to_string(folder.join("SKILL.md"))?, "retired");
+    assert_eq!(
+        fs::read_to_string(folder.join("scripts/check.sh"))?,
+        "retired"
+    );
+    Ok(())
+}
+
 fn skill_kitling_also_delivered(
     fixture: &Fixture,
 ) -> Result<(ResourceId, PathBuf), Box<dyn Error>> {

@@ -39,7 +39,7 @@ use harnesses::trust_flags::{FlagFile, FlagSubject, review_side};
 use storage::{
     LibraryError,
     authoring::{
-        AuthoringError, ResourceAuthoring,
+        AuthoringError, LibraryWriteSession, ResourceAuthoring,
         upstream::{
             MemberResource, UpstreamInstallInput, UpstreamInstallMember, UpstreamResolveInput,
             UpstreamResolveMember, upstream_baseline_manifest,
@@ -1292,12 +1292,13 @@ fn copy_changed(
 /// should the install not go through.
 #[derive(Debug)]
 pub(super) struct RetiredCopy {
+    root: std::path::PathBuf,
     files: Vec<(std::path::PathBuf, Vec<u8>, std::fs::Permissions)>,
     receipts: Vec<domain::installation::InstallationReceipt>,
 }
 
 impl RetiredCopy {
-    fn read(kind: ResourceKind, path: &std::path::Path) -> std::io::Result<Self> {
+    pub(super) fn read(kind: ResourceKind, path: &std::path::Path) -> std::io::Result<Self> {
         let root = if kind == ResourceKind::Skill {
             skill_folder(path).unwrap_or(path)
         } else {
@@ -1306,9 +1307,33 @@ impl RetiredCopy {
         let mut files = Vec::new();
         collect_copy_files(root, &mut files)?;
         Ok(Self {
+            root: root.to_path_buf(),
             files,
             receipts: Vec::new(),
         })
+    }
+
+    /// Writes the files back with their bytes and permissions, never over or among anything put
+    /// there since.
+    fn put_back(&self) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let free = match std::fs::symlink_metadata(&self.root) {
+            Ok(metadata) => metadata.is_dir() && std::fs::read_dir(&self.root)?.next().is_none(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+        };
+        if !free {
+            return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+        }
+        for (path, content, permissions) in &self.files {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            let mut file = std::fs::File::create_new(path)?;
+            file.write_all(content)?;
+            file.set_permissions(permissions.clone())?;
+        }
+        Ok(())
     }
 }
 
@@ -1334,39 +1359,42 @@ fn collect_copy_files(
 }
 
 impl SqliteLibraryBackend {
-    /// Restores files with their bytes and permissions, and their receipts. A copy or receipt
-    /// that cannot be put back is logged.
+    /// Puts back each copy whose place is still free, with its receipts. The write session is held
+    /// throughout, so no other writer's change is undone. What cannot be put back is logged.
     pub(super) fn put_back_retired_copies(&self, copies: &[RetiredCopy]) {
-        for (path, content, permissions) in copies.iter().flat_map(|copy| &copy.files) {
-            let written = path
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(path, content))
-                .and_then(|()| std::fs::set_permissions(path, permissions.clone()));
-            if let Err(error) = written {
-                tracing::warn!(%error, "a harness copy a Replace took out could not be put back");
+        if copies.is_empty() {
+            return;
+        }
+        let session = LibraryWriteSession::acquire(&self.data_root);
+        let mut receipts = Vec::new();
+        for copy in copies {
+            match copy.put_back() {
+                Ok(()) => receipts.extend(&copy.receipts),
+                Err(error) => {
+                    tracing::warn!(%error, "a harness copy a Replace took out could not be put back");
+                }
             }
         }
-        let receipts = copies
-            .iter()
-            .flat_map(|copy| &copy.receipts)
-            .collect::<Vec<_>>();
         if receipts.is_empty() {
             return;
         }
-        let restored = self.with_authoritative_index_store_locked(|store| {
-            let mut snapshot = store.authoritative_metadata_snapshot()?;
-            for receipt in &receipts {
-                if !snapshot
-                    .installation_receipts
-                    .iter()
-                    .any(|current| current.id == receipt.id)
-                {
-                    snapshot.installation_receipts.push((*receipt).clone());
-                }
-            }
-            store.publish_authoritative_snapshot(&snapshot, "replace-put-back")
-        });
+        let restored = session
+            .map_err(SqliteLibraryBackendError::from)
+            .and_then(|_session| {
+                self.with_authoritative_index_store_locked(|store| {
+                    let mut snapshot = store.authoritative_metadata_snapshot()?;
+                    receipts.retain(|receipt| {
+                        !snapshot
+                            .installation_receipts
+                            .iter()
+                            .any(|current| current.id == receipt.id)
+                    });
+                    snapshot
+                        .installation_receipts
+                        .extend(receipts.into_iter().cloned());
+                    store.publish_authoritative_receipts(&snapshot, "replace-put-back")
+                })
+            });
         if let Err(error) = restored {
             tracing::warn!(%error, "a receipt a Replace took out could not be put back");
         }
