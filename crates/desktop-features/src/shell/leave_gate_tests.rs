@@ -316,6 +316,32 @@ fn an_open_edit_is_not_replaced_by_another_edit(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn quitting_with_an_edited_sheet_asks_in_that_sheet(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        cx.update(|cx| cx.set_prompt_builder(crate::shell::prompt::render_prompt));
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        view.update_in(cx, |view, window, cx| {
+            view.new_resource_of_kind(ResourceKind::Skill, window, cx);
+        });
+        settle_library(cx);
+        type_content(&view, "# Draft", cx);
+
+        let left = view.update_in(cx, KitlingDesktop::confirm_editor_transition);
+        cx.run_until_parked();
+        let sheet = crate::test_harness::topmost_sheet(cx).ok_or("the sheet stays open")?;
+        assert!(
+            sheet
+                .update(cx, |_, window, _| window.has_active_prompt())
+                .is_ok_and(|asks| asks)
+        );
+        assert!(!cx.update(|window, _| window.has_active_prompt()));
+        drop(left);
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn a_library_switch_closes_the_editor_overlay(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;

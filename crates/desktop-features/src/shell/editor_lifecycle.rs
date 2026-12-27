@@ -216,7 +216,7 @@ impl KitlingDesktop {
         self.resource_route
             .update(cx, |route, _| route.suspend_saves());
         let (dirty, _) = self.editor_lifecycle_state(cx);
-        let prompt = dirty.then(|| prompt_transition(window, cx));
+        let prompt = dirty.then(|| prompt_above_sheets(window, cx));
         let (lifecycle_observations, lifecycle_changed) = self.observe_editor_lifecycle(cx);
         cx.spawn_in(window, async move |view, cx| {
             let _observations = lifecycle_observations;
@@ -502,6 +502,14 @@ enum TransitionChoice {
     Save,
     Cancel,
     Discard,
+}
+
+/// Asks in the topmost sheet of `window`, which has the keyboard and covers it.
+fn prompt_above_sheets(window: &mut Window, cx: &mut App) -> Task<TransitionChoice> {
+    // The update fails only for the window already being updated, which is `window` itself.
+    cx.topmost_sheet(window.window_handle())
+        .update(cx, |_, sheet, cx| prompt_transition(sheet, cx))
+        .unwrap_or_else(|_| prompt_transition(window, cx))
 }
 
 fn prompt_transition(window: &mut Window, cx: &mut App) -> Task<TransitionChoice> {
