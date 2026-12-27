@@ -164,7 +164,9 @@ Who the server acts as is set at launch: `kitling mcp --agent <name>` runs every
 runs as `agent:<clientInfo.name>` from `initialize` (`agent:mcp` when the name is missing or
 invalid; tools refuse to run before `initialize`, and a second `initialize` is refused), and a
 2026 request as `agent:mcp`, since a name each request declares for itself could change between
-calls. `--actor` does not apply. The process keeps its route to the Library between calls and
+calls. `--actor` does not apply. `eval_status` and `eval_cases_draft` can take minutes, so other
+messages are answered meanwhile, and `notifications/cancelled` stops them, a draft's harness
+included. The process keeps its route to the Library between calls and
 releases it after 30 seconds without a message.
 
 Claude Code:

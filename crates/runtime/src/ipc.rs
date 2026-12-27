@@ -96,6 +96,13 @@ fn socket_path_for(support: &Path, temp: &Path) -> PathBuf {
     temp.join(format!("kitling-{:08x}.sock", hash >> 32))
 }
 
+/// Whether the client of a request closed its session, so nobody reads the answer. A request that
+/// waits or drafts asks now and then, and stops.
+pub type ClientGone<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// How often a request that waits asks [`ClientGone`].
+pub const CLIENT_GONE_POLL: Duration = Duration::from_millis(250);
+
 pub trait Handler: Send + Sync + 'static {
     fn accept(&self, library: Option<&Path>) -> Result<(), ErrorBody>;
 
@@ -106,6 +113,7 @@ pub trait Handler: Send + Sync + 'static {
         library: Option<&Path>,
         envelope: RequestEnvelope,
         session: &Actor,
+        gone: ClientGone<'_>,
     ) -> Response;
 
     fn interrupt(&self) {}
@@ -230,8 +238,8 @@ impl IpcServer {
         &self.socket_path
     }
 
-    /// Stops accepting, removes the socket, lets in-flight requests finish, and closes idle
-    /// sessions. After most of `drain`, sessions still handling a request are signalled: their
+    /// Stops accepting, removes the socket, lets in-flight requests finish (one that waits or
+    /// drafts stops, as when its client goes away), and closes idle sessions. After most of `drain`, sessions still handling a request are signalled: their
     /// streams are closed and the handler is interrupted. Session threads are joined within
     /// `drain`; one whose handler ignores the interrupt is left to exit on its own.
     pub fn shutdown(mut self, drain: Duration) {
@@ -539,7 +547,9 @@ fn serve(
         };
         let response = match RequestEnvelope::from_frame(frame) {
             Ok(envelope) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                handler.handle(library.as_deref(), envelope, &session)
+                handler.handle(library.as_deref(), envelope, &session, &|| {
+                    hung_up(reader.get_ref())
+                })
             }))
             .unwrap_or_else(|_| {
                 Response::failure(
@@ -569,6 +579,14 @@ fn serve(
     }
 }
 
+fn hung_up(stream: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    // macOS reports a hangup only to a poll that also asks for input.
+    let mut waiting = [PollFd::new(stream, PollFlags::IN)];
+    poll(&mut waiting, Some(&Timespec::default())).is_ok()
+        && waiting[0].revents().contains(PollFlags::HUP)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     #[error("the Kitling app is not reachable: {0}")]
@@ -583,6 +601,16 @@ pub struct IpcClient {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     welcome: Welcome,
+}
+
+/// Ends an [`IpcClient`]'s session from another thread: its request in flight fails, and the
+/// host stops waiting or drafting for it.
+pub struct Hangup(UnixStream);
+
+impl Hangup {
+    pub fn hang_up(&self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 impl IpcClient {
@@ -636,6 +664,10 @@ impl IpcClient {
     #[must_use]
     pub const fn welcome(&self) -> &Welcome {
         &self.welcome
+    }
+
+    pub fn hangup(&self) -> io::Result<Hangup> {
+        self.writer.try_clone().map(Hangup)
     }
 
     pub fn request(&mut self, envelope: &RequestEnvelope) -> Result<Response, ClientError> {

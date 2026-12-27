@@ -745,6 +745,22 @@ fn a_run_is_found_from_another_session_and_only_its_starter_stops_it() -> TestRe
     let still = ok(status(&host, CODEX, &run_id, 0, None))?;
     assert_eq!(still["state"], "running");
 
+    let began = std::time::Instant::now();
+    let left = ok(host.handle_until(
+        RequestEnvelope::new(Request::EvalStatus {
+            run_id: run_id.clone(),
+            wait_seconds: 50,
+            after: None,
+        }),
+        &engine::operation::Actor::app(),
+        &|| true,
+    ))?;
+    assert_eq!(left["state"], "running");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(20),
+        "a wait ends once its client is gone"
+    );
+
     let cancelled = ok(send(
         &host,
         CLAUDE,
@@ -1183,6 +1199,39 @@ fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
         },
     ))?;
     assert_eq!(suite["etag"], fixture.head.as_str(), "nothing was saved");
+    Ok(())
+}
+
+/// The agent cancelled, or its client quit: the harness stops, and what it may have used counts.
+#[test]
+fn a_draft_stops_once_its_client_is_gone_and_still_counts() -> TestResult {
+    let fixture = sealed_library()?;
+    let started = fixture.folder.path().join("started");
+    let host = host(
+        &fixture,
+        &format!("echo $$ > '{}'\nexec sleep 30", started.display()),
+        settings(false),
+    )?;
+    let began = std::time::Instant::now();
+    let response = host.handle_until(
+        RequestEnvelope {
+            actor: Some(CLAUDE.to_owned()),
+            ..RequestEnvelope::new(Request::EvalCasesDraft {
+                skill: "haiku-writer".to_owned(),
+            })
+        },
+        &engine::operation::Actor::app(),
+        &|| started.exists(),
+    );
+    assert_eq!(
+        response.error.map(|error| error.message).as_deref(),
+        Some("the question was cancelled")
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(
+        crate::agent_spend::spent_today(&fixture.runtime, &noon())?.tokens,
+        engine::eval_estimate::FALLBACK_TOKENS_PER_TRIAL
+    );
     Ok(())
 }
 

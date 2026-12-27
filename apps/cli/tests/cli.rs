@@ -1538,6 +1538,34 @@ fn mcp_session_launched(
     Ok((responses, String::from_utf8(output.stderr)?))
 }
 
+/// A session that sends each message once the one before it is answered; every message the
+/// server sent.
+fn mcp_conversation(
+    fixture: &Fixture,
+    messages: &[String],
+) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let mut child = fixture
+        .command(&["mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("stdout")?).lines();
+    let mut received: Vec<Value> = Vec::new();
+    for message in messages {
+        writeln!(stdin, "{message}")?;
+        let id = serde_json::from_str::<Value>(message)?["id"].clone();
+        while received.last().is_none_or(|last| last["id"] != id) {
+            let line = lines.next().ok_or("the session ended early")??;
+            received.push(serde_json::from_str(&line)?);
+        }
+    }
+    drop(stdin);
+    assert!(child.wait()?.success());
+    Ok(received)
+}
+
 fn reply(responses: &[Value], id: u64) -> Value {
     responses
         .iter()
@@ -2436,13 +2464,15 @@ fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
     Ok(())
 }
 
-/// The eval loop over MCP against an app host (a host served on the socket, with a stand-in
-/// `claude`): a run started in one MCP session is found by `eval_status` in the next, which
-/// reports its trials as progress notifications; held-out cases never reach the agent; and
-/// every eval tool's result conforms to its output schema.
-#[test]
-#[allow(clippy::too_many_lines)] // One loop, in the order an agent runs it.
-fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
+struct EvalApp {
+    server: runtime::ipc::IpcServer,
+    _owner: runtime::owner::OwnerGuard,
+}
+
+/// An app host served on the socket, whose Library has haiku-writer with two cases (moon is held
+/// out), and whose Claude Code is the shell script `claude`.
+#[allow(clippy::too_many_lines)] // One Library and one host, set up in order.
+fn eval_app(fixture: &Fixture, claude: &str) -> Result<EvalApp, Box<dyn std::error::Error>> {
     use engine::commands::{CommandResult, LibraryCommand};
     use engine::mutations::{LibraryMutation, MutationOutcome};
     use runtime::{
@@ -2456,9 +2486,8 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
         },
     };
     use std::os::unix::fs::PermissionsExt as _;
-    let fixture = Fixture::new()?;
     let location = storage::library_location::resolve_library_location(&fixture.home.library())?;
-    let _owner = RuntimeOwner::acquire(&location)?;
+    let owner = RuntimeOwner::acquire(&location)?;
     // Claude Code turned on, as in the app: evals run only in a harness that is.
     let runtime = Arc::new(LibraryRuntime::open(
         location,
@@ -2521,21 +2550,7 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
 
     // A stand-in `claude`: trials never load the skill; a drafting question gets cases.
     let script = fixture.home.root().join("fake-claude");
-    std::fs::write(
-        &script,
-        concat!(
-            "#!/bin/sh\n",
-            "case \"$*\" in *--json-schema*) printf '%s\\n' '{\"type\":\"result\",",
-            "\"structured_output\":{\"should\":[\"Write a haiku about tea.\"],",
-            "\"should_not\":[],\"tasks\":[{\"prompt\":\"Write poem.md from notes.md\",",
-            "\"passes_when\":\"poem.md holds a haiku\",",
-            "\"fixtures\":[{\"path\":\"notes.md\",\"content\":\"rain\"}],",
-            "\"checks\":[{\"kind\":\"file_exists\",\"path\":\"poem.md\"}]}]}}'; exit 0;; esac\n",
-            "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"haiku\"}'\n",
-            "printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,",
-            "\"result\":\"ok\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'\n",
-        ),
-    )?;
+    std::fs::write(&script, claude)?;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
     let setup = eval_runner::probe::HarnessSetup {
         harness: domain::harness::HarnessId::ClaudeCode,
@@ -2573,7 +2588,36 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
                 fixture.home.root().join("scratch"),
             )),
     ));
-    let server = IpcServer::start(ServerConfig::new(fixture.home.socket()), hosts)?;
+    Ok(EvalApp {
+        server: IpcServer::start(ServerConfig::new(fixture.home.socket()), hosts)?,
+        _owner: owner,
+    })
+}
+
+/// The eval loop over MCP against an app host (a host served on the socket, with a stand-in
+/// `claude`): a run started in one MCP session is found by `eval_status` in the next, which
+/// reports its trials as progress notifications; held-out cases never reach the agent; and
+/// every eval tool's result conforms to its output schema.
+#[test]
+#[allow(clippy::too_many_lines)] // One loop, in the order an agent runs it.
+fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
+    let fixture = Fixture::new()?;
+    // A stand-in `claude`: trials never load the skill; a drafting question gets cases.
+    let app = eval_app(
+        &fixture,
+        concat!(
+            "#!/bin/sh\n",
+            "case \"$*\" in *--json-schema*) printf '%s\\n' '{\"type\":\"result\",",
+            "\"structured_output\":{\"should\":[\"Write a haiku about tea.\"],",
+            "\"should_not\":[],\"tasks\":[{\"prompt\":\"Write poem.md from notes.md\",",
+            "\"passes_when\":\"poem.md holds a haiku\",",
+            "\"fixtures\":[{\"path\":\"notes.md\",\"content\":\"rain\"}],",
+            "\"checks\":[{\"kind\":\"file_exists\",\"path\":\"poem.md\"}]}]}}'; exit 0;; esac\n",
+            "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"haiku\"}'\n",
+            "printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,",
+            "\"result\":\"ok\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'\n",
+        ),
+    )?;
 
     let tools = mcp_tools(&fixture)?;
     let mut checked = std::collections::BTreeSet::new();
@@ -2621,7 +2665,7 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     let run_id = run["run_id"].as_str().ok_or("a run id")?.to_owned();
 
     // The first session has ended; a new one finds the run in the app.
-    let later = mcp_session(
+    let later = mcp_conversation(
         &fixture,
         &[
             mcp_initialize(),
@@ -2769,7 +2813,7 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
             capabilities,
         )
     };
-    let polled = mcp_session(
+    let polled = mcp_conversation(
         &fixture,
         &[
             stateless(
@@ -2812,7 +2856,94 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
         json!({ "extensions": { "io.modelcontextprotocol/tasks": {} } })
     );
     assert_eq!(reply(&polled, 4)["error"]["code"], -32602, "{polled:#?}");
-    server.shutdown(Duration::from_secs(2));
+    app.server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
+
+/// `eval_cases_draft` can take minutes: other messages are answered meanwhile, and a cancelled
+/// draft stops the harness in the app, as the client quitting does.
+#[test]
+fn a_long_mcp_call_holds_up_nothing_and_stops_when_cancelled() -> TestResult {
+    let fixture = Fixture::new()?;
+    let started = fixture.home.root().join("started");
+    let app = eval_app(
+        &fixture,
+        &format!(
+            "#!/bin/sh\necho $$ >> '{}'\nexec sleep 60\n",
+            started.display()
+        ),
+    )?;
+    let running = |nth: usize| -> Result<String, Box<dyn std::error::Error>> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
+            let pids = std::fs::read_to_string(&started).unwrap_or_default();
+            if let Some(pid) = pids.lines().nth(nth) {
+                return Ok(pid.to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err("the draft never started".into())
+    };
+    let ended = |pid: &str| -> Result<bool, std::io::Error> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
+            let alive = Command::new("/bin/kill").args(["-0", pid]).output()?;
+            if !alive.status.success() {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(false)
+    };
+    let mut session = McpSession::start(&fixture)?;
+    let draft = |id: u64| {
+        rpc(
+            id,
+            "tools/call",
+            &json!({ "name": "eval_cases_draft", "arguments": { "slug_or_id": "haiku-writer" } }),
+        )
+    };
+    let stdin = session.stdin.as_mut().ok_or("stdin")?;
+    writeln!(stdin, "{}", draft(10))?;
+    let first = running(0)?;
+    // Answered while the draft runs, or this waits its 60 seconds out.
+    session.exchange(11, &rpc(11, "ping", &json!({})))?;
+    let status = session.exchange(
+        12,
+        &rpc(
+            12,
+            "tools/call",
+            &json!({ "name": "status", "arguments": {} }),
+        ),
+    )?;
+    assert_eq!(status["result"]["isError"], false, "{status}");
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-0", &first])
+            .output()?
+            .status
+            .success(),
+        "the draft still runs"
+    );
+
+    let stdin = session.stdin.as_mut().ok_or("stdin")?;
+    writeln!(
+        stdin,
+        "{}",
+        json!({ "jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": { "requestId": 10, "reason": "changed my mind" } })
+    )?;
+    assert!(ended(&first)?, "a cancelled draft's harness stops");
+
+    let stdin = session.stdin.as_mut().ok_or("stdin")?;
+    writeln!(stdin, "{}", draft(13))?;
+    let second = running(1)?;
+    drop(session.stdin.take());
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut session.stdout, &mut rest)?;
+    assert_eq!(rest, "", "neither draft is answered");
+    assert!(ended(&second)?, "a draft stops when its client quits");
+    app.server.shutdown(Duration::from_secs(2));
     Ok(())
 }
 

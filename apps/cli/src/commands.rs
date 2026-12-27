@@ -10,6 +10,7 @@ use protocol::{
     request::{Request, RequestEnvelope},
     response::{ErrorBody, ErrorCode, Response},
 };
+use runtime::ipc::Hangup;
 use serde_json::Value;
 use std::{
     io::Read,
@@ -59,6 +60,24 @@ impl Session {
             target,
             transport: None,
         }
+    }
+
+    /// Another session with the running app, as `actor`, for a call that waits while this one
+    /// answers others, and what ends it. `None` when no app serves the Library: nothing waits in
+    /// process, and a second session couldn't open the Library.
+    pub fn waiting(&self, actor: Actor) -> Option<(Self, Hangup)> {
+        let target = Target {
+            actor,
+            require_app: true,
+            ..self.target.clone()
+        };
+        let transport = Transport::open(&target).ok()?;
+        let hangup = transport.hangup()?;
+        let session = Self {
+            target,
+            transport: Some(transport),
+        };
+        Some((session, hangup))
     }
 
     pub fn set_actor(&mut self, actor: Actor) {

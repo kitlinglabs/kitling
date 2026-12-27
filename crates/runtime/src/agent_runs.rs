@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use domain::eval_run::EvalRunId;
 use domain::harness::HarnessId;
@@ -21,6 +21,7 @@ use domain::identifiers::RevisionId;
 use engine::operation::Actor;
 
 use crate::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished, EvalRunHandle, FinishedTrial};
+use crate::ipc::{CLIENT_GONE_POLL, ClientGone};
 
 pub const MAX_KEPT_RUNS: usize = 64;
 
@@ -52,17 +53,27 @@ impl AgentRun {
         self.lock().clone()
     }
 
+    /// Waits until the run ends, starts a trial past `after`, `timeout` passes, or the client
+    /// is `gone`.
     #[must_use]
-    pub fn wait(&self, timeout: Duration, after: Option<u64>) -> RunProgress {
+    pub fn wait(&self, timeout: Duration, after: Option<u64>, gone: ClientGone<'_>) -> RunProgress {
         let still = |progress: &mut RunProgress| {
             progress.finished.is_none()
                 && after.is_none_or(|after| progress.trials_started <= after)
         };
-        let (guard, _) = self
-            .moved
-            .wait_timeout_while(self.lock(), timeout, still)
-            .unwrap_or_else(PoisonError::into_inner);
-        guard.clone()
+        let deadline = Instant::now() + timeout;
+        let mut progress = self.lock();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let (guard, waited) = self
+                .moved
+                .wait_timeout_while(progress, left.min(CLIENT_GONE_POLL), still)
+                .unwrap_or_else(PoisonError::into_inner);
+            progress = guard;
+            if !waited.timed_out() || left <= CLIENT_GONE_POLL || gone() {
+                return progress.clone();
+            }
+        }
     }
 
     fn apply(&self, event: &EvalRunEvent) {

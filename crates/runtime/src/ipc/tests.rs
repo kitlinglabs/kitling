@@ -1,4 +1,4 @@
-use super::{ClientError, Handler, IpcClient, IpcServer, ServerConfig};
+use super::{ClientError, ClientGone, Handler, IpcClient, IpcServer, ServerConfig};
 use engine::operation::Actor;
 use protocol::{
     framing::{Hello, ProtocolRange},
@@ -25,6 +25,7 @@ impl Handler for Echo {
         library: Option<&Path>,
         envelope: RequestEnvelope,
         session: &Actor,
+        _: ClientGone<'_>,
     ) -> Response {
         let actor = envelope
             .actor(session)
@@ -375,7 +376,13 @@ impl Handler for Stuck {
         Ok(())
     }
 
-    fn handle(&self, _: Option<&Path>, _: RequestEnvelope, _: &Actor) -> Response {
+    fn handle(
+        &self,
+        _: Option<&Path>,
+        _: RequestEnvelope,
+        _: &Actor,
+        _: ClientGone<'_>,
+    ) -> Response {
         let _ = self.entered.send(());
         let _ = self.released.recv_blocking();
         self.returned
@@ -508,6 +515,54 @@ fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
     Ok(())
 }
 
+/// Answers once its client has gone, saying so on the channel.
+struct WaitsForItsClient(std::sync::mpsc::Sender<&'static str>);
+
+impl Handler for WaitsForItsClient {
+    fn accept(&self, _: Option<&Path>) -> Result<(), ErrorBody> {
+        Ok(())
+    }
+
+    fn handle(
+        &self,
+        _: Option<&Path>,
+        _: RequestEnvelope,
+        _: &Actor,
+        gone: ClientGone<'_>,
+    ) -> Response {
+        let connected = !gone();
+        let _ = self.0.send(if connected { "waiting" } else { "gone" });
+        while !gone() {
+            std::thread::yield_now();
+        }
+        let _ = self.0.send("stopped");
+        Response::success(serde_json::json!({}), None)
+    }
+}
+
+#[test]
+fn hanging_up_ends_the_request_on_both_sides() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("k.sock");
+    let (sender, said) = std::sync::mpsc::channel();
+    let server = IpcServer::start(
+        ServerConfig::new(socket.clone()),
+        Arc::new(WaitsForItsClient(sender)),
+    )?;
+    let mut client = IpcClient::connect(&socket, &Hello::new(None))?;
+    let hangup = client.hangup()?;
+    let request =
+        std::thread::spawn(move || client.request(&RequestEnvelope::new(Request::LibraryStatus)));
+    let within = Duration::from_secs(10);
+    assert_eq!(said.recv_timeout(within)?, "waiting");
+    hangup.hang_up();
+    assert_eq!(said.recv_timeout(within)?, "stopped");
+    let answer = request.join().map_err(|_| "the client panicked")?;
+    assert!(matches!(answer, Err(ClientError::Frame(_))));
+    server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
+
 /// Panics while it accepts a session for `/panics` and while it answers a session for any other.
 struct Panics;
 
@@ -517,7 +572,13 @@ impl Handler for Panics {
         Ok(())
     }
 
-    fn handle(&self, _: Option<&Path>, _: RequestEnvelope, _: &Actor) -> Response {
+    fn handle(
+        &self,
+        _: Option<&Path>,
+        _: RequestEnvelope,
+        _: &Actor,
+        _: ClientGone<'_>,
+    ) -> Response {
         panic!("injected request panic");
     }
 }

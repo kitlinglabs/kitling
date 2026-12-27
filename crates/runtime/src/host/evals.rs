@@ -23,7 +23,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
@@ -54,6 +55,7 @@ use engine::operation::{Actor, ActorKind};
 use engine::queries::ResourceSelector;
 use engine::read_models::ResolvedResource;
 use eval_runner::arm::{SkillUnderEval, from_revision, revision_facts};
+use eval_runner::helper::HelperError;
 use protocol::evals::{
     CannotRunDto, CheckedRun, EvalArmDto, EvalBusyDto, EvalCaseInput, EvalCaseKind, EvalCasesDto,
     EvalDraftedCaseDto, EvalEstimateDto, EvalFileCheckDto, EvalFinishedDto, EvalFixtureDto,
@@ -70,6 +72,7 @@ use super::{Access, Handled, Host, HostError, admit};
 use crate::agent_runs::{AgentRun, RunProgress};
 use crate::agent_spend::{self, SpendEstimate};
 use crate::evals::{EvalError, EvalRunPlan, SkippedHarness};
+use crate::ipc::{CLIENT_GONE_POLL, ClientGone};
 use crate::preferences::eval_setup::EvalSetup;
 use crate::scheduling::eval_lane::{EvalLaneRefusal, RunningRun};
 
@@ -461,6 +464,7 @@ impl Host {
         &self,
         request: EvalRequest,
         actor: &Actor,
+        gone: ClientGone<'_>,
     ) -> Handled<(Value, Option<String>)> {
         let data = match request {
             EvalRequest::Plan(run) => self.eval_plan(&run, actor)?,
@@ -469,7 +473,7 @@ impl Host {
                 run_id,
                 wait_seconds,
                 after,
-            } => self.eval_status(&run_id, wait_seconds, after)?,
+            } => self.eval_status(&run_id, wait_seconds, after, gone)?,
             EvalRequest::Cancel { run_id } => self.eval_cancel(&run_id, actor)?,
             EvalRequest::Results { of, detailed } => self.eval_results(&of, detailed, actor)?,
             EvalRequest::Trial {
@@ -484,7 +488,7 @@ impl Host {
                 cases,
                 remove,
             } => self.eval_suite_save(&skill, &if_match, cases, &remove, actor)?,
-            EvalRequest::CasesDraft { skill } => self.eval_cases_draft(&skill, actor)?,
+            EvalRequest::CasesDraft { skill } => self.eval_cases_draft(&skill, actor, gone)?,
         };
         Ok((data, None))
     }
@@ -841,9 +845,10 @@ impl Host {
         run_id: &EvalRunId,
         wait_seconds: u32,
         after: Option<u64>,
+        gone: ClientGone<'_>,
     ) -> Handled<Value> {
         if let Some(run) = self.agent_runs.get(run_id) {
-            let progress = run.wait(Duration::from_secs(u64::from(wait_seconds)), after);
+            let progress = run.wait(Duration::from_secs(u64::from(wait_seconds)), after, gone);
             return status_data(&run, &progress);
         }
         let record = self.find_run(run_id)?;
@@ -1746,7 +1751,7 @@ impl Host {
         })?)
     }
 
-    fn eval_cases_draft(&self, skill: &str, actor: &Actor) -> Handled<Value> {
+    fn eval_cases_draft(&self, skill: &str, actor: &Actor, gone: ClientGone<'_>) -> Handled<Value> {
         let environment = self.environment()?;
         let setup = self.eval_setup()?;
         let resolved = self.eval_skill(skill, actor)?;
@@ -1766,16 +1771,25 @@ impl Host {
                 ));
             }
         }
-        let (drafted, spent) = crate::evals::draft_cases(
-            environment,
-            setup.drafting_harness(),
-            setup.drafting_model(),
-            setup.drafting_effort(),
-            &domain::eval_drafting::DraftSource::of(&detail.resource),
-            &AtomicBool::new(false),
-        )
-        .map_err(Self::eval_error)?;
-        if is_agent(actor) {
+        let drafted = until_gone(gone, |cancel| {
+            crate::evals::draft_cases(
+                environment,
+                setup.drafting_harness(),
+                setup.drafting_model(),
+                setup.drafting_effort(),
+                &domain::eval_drafting::DraftSource::of(&detail.resource),
+                cancel,
+            )
+        });
+        // One the agent stopped may have used its tokens too: stopping saves no budget.
+        let spent = match &drafted {
+            Ok((_, spent)) => Some(spent.usd_micros),
+            Err(EvalError::Draft(HelperError::Cancelled)) => Some(None),
+            Err(_) => None,
+        };
+        if is_agent(actor)
+            && let Some(usd_micros) = spent
+        {
             let draft_id = EvalRunId::try_new(format!("draft-{}", uuid::Uuid::new_v4().simple()))
                 .map_err(|error| HostError::internal(error.message))?;
             agent_spend::record_spend(
@@ -1784,12 +1798,13 @@ impl Host {
                 &draft_id,
                 EvalSpend {
                     tokens: estimate.tokens,
-                    usd_micros: spent.usd_micros,
+                    usd_micros,
                 },
                 &now,
             )
             .map_err(Self::eval_error)?;
         }
+        let (drafted, _) = drafted.map_err(Self::eval_error)?;
         Ok(json!({
             "skill": resolved.slug,
             "cases": drafted.iter().map(EvalDraftedCaseDto::from).collect::<Vec<_>>(),
@@ -1797,6 +1812,26 @@ impl Host {
             "next": "Nothing is saved yet: add the cases worth keeping with eval_suite_save.",
         }))
     }
+}
+
+/// Runs `work` with a flag that is set once the client is `gone`.
+fn until_gone<T>(gone: ClientGone<'_>, work: impl FnOnce(&AtomicBool) -> T) -> T {
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (working, ended) = mpsc::channel::<()>();
+        let cancel = &cancel;
+        scope.spawn(move || {
+            while ended.recv_timeout(CLIENT_GONE_POLL) == Err(RecvTimeoutError::Timeout) {
+                if gone() {
+                    cancel.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        });
+        let done = work(cancel);
+        drop(working);
+        done
+    })
 }
 
 fn suite_views(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {

@@ -13,6 +13,11 @@
 //! A session keeps one transport open between calls and releases it after [`IDLE_RELEASE`]
 //! without a message, so an idle MCP server does not hold the Library. Stdout carries only
 //! protocol messages; diagnostics go to stderr.
+//!
+//! Messages are answered in order, except a call that can take minutes ([`takes_minutes`]): it
+//! runs on its own thread and session with the app, and answers when it is done. The client's
+//! `notifications/cancelled` hangs that session up, which stops the work in the app too; so does
+//! the end of the input, which ends the process.
 
 use crate::{
     commands::Session,
@@ -28,11 +33,18 @@ use protocol::{
         PromptDto, PromptSummaryDto, RenderedContextDto, Response,
     },
 };
-use runtime::preferences::{AgentWritePolicy, load_agent_write_policy};
+use runtime::{
+    ipc::Hangup,
+    preferences::{AgentWritePolicy, load_agent_write_policy},
+};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::HashMap,
     io::{BufRead, Write},
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{self, RecvTimeoutError},
+    },
     time::Duration,
 };
 
@@ -77,7 +89,6 @@ pub fn serve(target: Target, agent: Option<Actor>) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("kitling-mcp-stdin".to_owned())
         .spawn(move || read_lines(std::io::stdin().lock(), |line| sender.send(line).is_ok()))?;
-    let stdout = std::io::stdout();
     let mut server = Server::new(target, agent).map_err(std::io::Error::other)?;
     loop {
         let bytes = match lines.recv_timeout(IDLE_RELEASE) {
@@ -94,11 +105,16 @@ pub fn serve(target: Target, agent: Option<Actor>) -> std::io::Result<()> {
             Err(reply) => Some(reply),
         };
         if let Some(reply) = reply {
-            let mut out = stdout.lock();
-            writeln!(out, "{reply}")?;
-            out.flush()?;
+            write_message(&reply)?;
         }
     }
+}
+
+/// Writes one line, whole: a call on its own thread writes too.
+fn write_message(message: &Value) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{message}")?;
+    out.flush()
 }
 
 /// Hands each line of `input` (without its line ending) to `each` until the input ends, a read
@@ -143,8 +159,13 @@ struct Server {
     acting_as: Actor,
     pinned: Option<Actor>,
     initialized: Option<Actor>,
-    notify: fn(&Value),
+    send: fn(&Value),
+    waiting: Waiting,
 }
+
+/// The calls answering on their own thread, by request id (as JSON): what stops each. A call
+/// that is no longer here was cancelled, and is not answered.
+type Waiting = Arc<Mutex<HashMap<String, Hangup>>>;
 
 #[derive(Clone, Copy)]
 struct Cache {
@@ -164,14 +185,20 @@ impl Cache {
     };
 }
 
-fn write_notification(message: &Value) {
-    let mut out = std::io::stdout().lock();
-    if writeln!(out, "{message}")
-        .and_then(|()| out.flush())
-        .is_err()
-    {
-        eprintln!("kitling mcp: could not send a notification");
+fn send(message: &Value) {
+    if write_message(message).is_err() {
+        eprintln!("kitling mcp: could not send a message");
     }
+}
+
+/// Whether a call may wait or work for minutes, so other messages mustn't queue behind it.
+fn takes_minutes(method: &str, params: &Value) -> bool {
+    method == "tools/call"
+        && match params.get("name").and_then(Value::as_str) {
+            Some("eval_cases_draft") => true,
+            Some("eval_status") => params.pointer("/arguments/wait_seconds") != Some(&json!(0)),
+            _ => false,
+        }
 }
 
 fn success(id: &Value, result: &Value) -> Value {
@@ -208,6 +235,13 @@ fn capabilities() -> Value {
         "prompts": { "listChanged": false },
         "resources": { "listChanged": false }
     })
+}
+
+/// A request that names its revision in `_meta` is a stateless (2026) one.
+fn is_stateless(params: &Value) -> bool {
+    params
+        .pointer("/_meta")
+        .is_some_and(|meta| meta.get(PROTOCOL_VERSION_KEY).is_some())
 }
 
 fn stateless_reply(mut reply: Value, cache: Option<Cache>) -> Value {
@@ -322,7 +356,8 @@ impl Server {
             acting_as,
             pinned,
             initialized: None,
-            notify: write_notification,
+            send,
+            waiting: Waiting::default(),
         })
     }
 
@@ -355,19 +390,78 @@ impl Server {
             return id.map(|id| failure(&id, INVALID_REQUEST, "missing method"));
         };
         // Notifications (no id) are never answered.
-        let id = id?;
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
-        // A request that names its revision in `_meta` is a stateless (2026) one.
-        Some(
-            if params
-                .pointer("/_meta")
-                .is_some_and(|meta| meta.get(PROTOCOL_VERSION_KEY).is_some())
+        let Some(id) = id else {
+            if method == "notifications/cancelled"
+                && let Some(call) = message.pointer("/params/requestId")
             {
-                self.stateless(&id, method, &params)
-            } else {
-                self.legacy(&id, method, &params)
-            },
-        )
+                self.cancel(call);
+            }
+            return None;
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        if takes_minutes(method, &params) && self.answer_later(&id, method, &params) {
+            return None;
+        }
+        Some(self.answer(&id, method, &params))
+    }
+
+    fn answer(&mut self, id: &Value, method: &str, params: &Value) -> Value {
+        if is_stateless(params) {
+            self.stateless(id, method, params)
+        } else {
+            self.legacy(id, method, params)
+        }
+    }
+
+    /// Answers a call on its own thread, with its own session with the app; `false` when it must
+    /// be answered here: before `initialize`, or with no app to wait for.
+    fn answer_later(&self, id: &Value, method: &str, params: &Value) -> bool {
+        let actor = if is_stateless(params) {
+            Some(self.stateless_actor())
+        } else {
+            self.initialized.clone()
+        };
+        let Some(actor) = actor else {
+            return false;
+        };
+        let Some((session, hangup)) = self.session.waiting(actor.clone()) else {
+            return false;
+        };
+        let mut server = Self {
+            session,
+            acting_as: actor,
+            pinned: self.pinned.clone(),
+            initialized: self.initialized.clone(),
+            send: self.send,
+            waiting: Arc::clone(&self.waiting),
+        };
+        let key = id.to_string();
+        self.waiting_calls().insert(key.clone(), hangup);
+        let (id, method, params) = (id.clone(), method.to_owned(), params.clone());
+        let started = std::thread::Builder::new()
+            .name("kitling-mcp-call".to_owned())
+            .spawn(move || {
+                let reply = server.answer(&id, &method, &params);
+                let cancelled = server.waiting_calls().remove(&id.to_string()).is_none();
+                if !cancelled {
+                    (server.send)(&reply);
+                }
+            });
+        if started.is_err() {
+            self.waiting_calls().remove(&key);
+        }
+        started.is_ok()
+    }
+
+    fn cancel(&self, id: &Value) {
+        let call = self.waiting_calls().remove(&id.to_string());
+        if let Some(call) = call {
+            call.hang_up();
+        }
+    }
+
+    fn waiting_calls(&self) -> MutexGuard<'_, HashMap<String, Hangup>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn legacy(&mut self, id: &Value, method: &str, params: &Value) -> Value {
@@ -768,7 +862,7 @@ impl Server {
                 if let Some(total) = total {
                     params["total"] = json!(total);
                 }
-                (self.notify)(&json!({
+                (self.send)(&json!({
                     "jsonrpc": "2.0",
                     "method": "notifications/progress",
                     "params": params,

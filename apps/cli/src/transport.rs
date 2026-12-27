@@ -9,7 +9,7 @@ use protocol::{
 use runtime::{
     harness_host::HarnessHost,
     host::{Host, LaneDriver},
-    ipc::{ClientError, IpcClient, default_socket_path},
+    ipc::{ClientError, Hangup, IpcClient, default_socket_path},
     owner::{AlreadyOwned, OpenLibraryError, OwnedLibrary, RuntimeOwner},
     preferences::load_harness_configuration,
 };
@@ -98,6 +98,14 @@ impl Transport {
                     .with_git_sources(Arc::new(git)),
             ),
         })
+    }
+
+    /// Ends the session with the app from another thread; `None` when requests run in process.
+    pub fn hangup(&self) -> Option<Hangup> {
+        match self {
+            Self::App(client) => client.hangup().ok(),
+            Self::InProcess { .. } => None,
+        }
     }
 
     pub fn send(&mut self, mut envelope: RequestEnvelope, actor: &Actor) -> Response {

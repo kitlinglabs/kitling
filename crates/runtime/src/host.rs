@@ -42,6 +42,7 @@
 //! whatever reaches it.
 
 use crate::errors::{CommandFailure, SupervisorError};
+use crate::ipc::ClientGone;
 use crate::library::LibraryRuntime;
 use crate::outcomes::{AgentChange, CreatedResourceDelivery, MutationAnswer};
 use crate::preferences::eval_setup::{EvalSetup, load_eval_setup};
@@ -701,8 +702,19 @@ impl Host {
 
     #[must_use]
     pub fn handle_as(&self, envelope: RequestEnvelope, session: &Actor) -> Response {
+        self.handle_until(envelope, session, &|| false)
+    }
+
+    /// [`Self::handle_as`] for a client that may go away: a wait or a draft then stops.
+    #[must_use]
+    pub fn handle_until(
+        &self,
+        envelope: RequestEnvelope,
+        session: &Actor,
+        gone: ClientGone<'_>,
+    ) -> Response {
         let reviewed = reviewed_resource_etag(&envelope.request).map(str::to_owned);
-        match self.try_handle(envelope, session) {
+        match self.try_handle(envelope, session, gone) {
             Ok(response) => response,
             Err(HostError::StaleResource(mut error)) => {
                 if let Some(etag) = reviewed {
@@ -716,7 +728,12 @@ impl Host {
         }
     }
 
-    fn try_handle(&self, envelope: RequestEnvelope, session: &Actor) -> Handled<Response> {
+    fn try_handle(
+        &self,
+        envelope: RequestEnvelope,
+        session: &Actor,
+        gone: ClientGone<'_>,
+    ) -> Handled<Response> {
         let actor = envelope.actor(session)?;
         authorize(&envelope.request, &actor, self.agent_policy())?;
         // Source requests agents and the command line can repeat are limited per caller class
@@ -739,7 +756,7 @@ impl Host {
                     .map_err(|refused| ErrorBody::new(ErrorCode::Busy, refused.to_string()))
             })
             .transpose()?;
-        let response = self.handle_authorized(envelope, &actor);
+        let response = self.handle_authorized(envelope, &actor, gone);
         if let Some(reservation) = reservation
             && !response.as_ref().is_ok_and(|response| response.ok)
             && !matches!(response, Err(HostError::Spent(_)))
@@ -750,7 +767,12 @@ impl Host {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn handle_authorized(&self, envelope: RequestEnvelope, actor: &Actor) -> Handled<Response> {
+    fn handle_authorized(
+        &self,
+        envelope: RequestEnvelope,
+        actor: &Actor,
+        gone: ClientGone<'_>,
+    ) -> Handled<Response> {
         let actor = actor.clone();
         let access = Access::of(&envelope.request);
         if access == Access::Trust && actor.kind() == ActorKind::Cli {
@@ -830,7 +852,7 @@ impl Host {
                 self.context_mutation(patch.into_mutation(&current), actor)?
             }
             EngineRequest::Source(request) => self.source(request, &actor)?,
-            EngineRequest::Eval(request) => self.eval(*request, &actor)?,
+            EngineRequest::Eval(request) => self.eval(*request, &actor, gone)?,
             EngineRequest::AllProposals { limit } => {
                 let drafts = self.answer(
                     LibraryCommand::ReadResourceDrafts {
@@ -1416,9 +1438,10 @@ impl crate::ipc::Handler for HostDirectory {
         library: Option<&Path>,
         envelope: RequestEnvelope,
         session: &Actor,
+        gone: ClientGone<'_>,
     ) -> Response {
         match self.find_resolved(library, library) {
-            Ok(host) => host.handle_as(envelope, session),
+            Ok(host) => host.handle_until(envelope, session, gone),
             Err(error) => Response::failure(error, None),
         }
     }
