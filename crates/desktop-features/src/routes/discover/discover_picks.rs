@@ -114,6 +114,24 @@ impl DiscoverLocation {
                     LocationScope::Lists | LocationScope::Search(_),
                     LocationScope::Lists | LocationScope::Search(_),
                 ) => self.detail.is_none() || self.scope == other.scope,
+                // Its plugins change order in place, once those that are new are known.
+                (
+                    LocationScope::Marketplace {
+                        marketplace: left,
+                        flags: left_flags,
+                        back: left_back,
+                    },
+                    LocationScope::Marketplace {
+                        marketplace: right,
+                        flags: right_flags,
+                        back: right_back,
+                    },
+                ) => {
+                    left.source == right.source
+                        && left.commit == right.commit
+                        && left_flags == right_flags
+                        && left_back == right_back
+                }
                 (left, right) => left == right,
             }
     }
@@ -1346,6 +1364,7 @@ pub(crate) mod tests {
             assert!(shown.is_some());
             assert!(picks.begin_follow_read().is_none(), "already being read");
             assert!(picks.follow().is_none(), "not known yet");
+            let opened = picks.location();
 
             picks.set_follow(
                 MarketplaceFollow {
@@ -1363,6 +1382,10 @@ pub(crate) mod tests {
                 picks.plugins()[0].name.as_str(),
                 "tool-2",
                 "new plugins come first"
+            );
+            assert!(
+                picks.location().same_page(&opened),
+                "a new order is no step to go back over"
             );
             assert!(picks.begin_follow_read().is_none(), "read once");
 
