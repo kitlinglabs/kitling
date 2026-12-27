@@ -672,12 +672,21 @@ where
             };
             scan.validate()
                 .map_err(UsageObservationApplicationError::Contract)?;
-            let batch = match self.gateway.observe(&scan) {
+            // A batch that breaks the contract fails its source as an unreadable one does, so
+            // the sources after it are still scanned.
+            let observed = match self.gateway.observe(&scan) {
+                Ok(batch) => batch
+                    .validate()
+                    .map(|()| batch)
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let batch = match observed {
                 Ok(batch) => batch,
-                Err(error) => {
+                Err(message) => {
                     run.failures.push(UsageSourceFailure {
                         source: source.key.clone(),
-                        message: bounded_error_message(&error.to_string()),
+                        message: bounded_error_message(&message),
                     });
                     let checkpoint = scan.checkpoint.clone().map_or_else(
                         || UsageCheckpoint {
@@ -716,9 +725,6 @@ where
                     continue;
                 }
             };
-            batch
-                .validate()
-                .map_err(UsageObservationApplicationError::Contract)?;
             let checkpoint_changed = scan.checkpoint.as_ref() != Some(&batch.checkpoint);
             let recorded = self
                 .repository
@@ -847,7 +853,11 @@ mod tests {
         }
     }
 
-    struct TestGateway;
+    /// Its first source fails: it can't be read, or its batch breaks the contract.
+    enum TestGateway {
+        Unreadable,
+        InvalidBatch,
+    }
 
     impl UsageEvidenceGateway for TestGateway {
         type Error = std::io::Error;
@@ -880,15 +890,24 @@ mod tests {
         }
 
         fn observe(&self, scan: &UsageSourceScan) -> Result<UsageObservationBatch, Self::Error> {
+            let mut file_states = scan.file_states.clone();
             if scan.source.key.source_id.as_str() == "bad" {
-                return Err(std::io::Error::other("fixture source failed"));
+                match self {
+                    Self::Unreadable => {
+                        return Err(std::io::Error::other("fixture source failed"));
+                    }
+                    Self::InvalidBatch => file_states.push(UsageFileScanState {
+                        inode: u64::MAX,
+                        ..file_state(HarnessId::Codex, "bad", "rollout.jsonl")
+                    }),
+                }
             }
             Ok(UsageObservationBatch {
                 source: scan.source.key.clone(),
                 observations: Vec::new(),
                 sessions: Vec::new(),
                 offers: Vec::new(),
-                file_states: scan.file_states.clone(),
+                file_states,
                 checkpoint: UsageCheckpoint {
                     source: scan.source.key.clone(),
                     observer_version: 1,
@@ -1205,42 +1224,50 @@ mod tests {
 
     #[test]
     fn source_failure_does_not_block_another_harness() {
-        let commits = Arc::<Mutex<Vec<_>>>::default();
-        let mut application = UsageObservationApplication::new(
-            TestRepository {
-                commits: Arc::clone(&commits),
-            },
-            TestGateway,
-        );
-        let run = application
-            .observe(
-                &ActivityScanRequest::full_scan(),
-                1_000,
-                &crate::test_support::test_operation(),
-            )
-            .unwrap_or_else(|error| panic!("{error}"));
-        let OperationResult::Completed(run) = run else {
-            panic!("an uncancelled observation completes");
-        };
-        assert_eq!(run.sources_attempted, 2);
-        assert_eq!(run.failures.len(), 1);
-        assert_eq!(run.failures[0].message, "fixture source failed");
-        let commits = commits
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        assert_eq!(commits.len(), 2);
-        assert_eq!(
-            commits
-                .iter()
-                .filter(|coverage| **coverage
-                    == UsageSourceCoverage::Unavailable {
-                        reason: UsageCoverageReason::SourceUnreadable
-                    })
-                .count(),
-            1,
-            "what the failed source keeps says why it has no coverage: {commits:?}"
-        );
+        for (gateway, message) in [
+            (TestGateway::Unreadable, "fixture source failed".to_owned()),
+            (
+                TestGateway::InvalidBatch,
+                UsageContractError::InvalidBatch.to_string(),
+            ),
+        ] {
+            let commits = Arc::<Mutex<Vec<_>>>::default();
+            let mut application = UsageObservationApplication::new(
+                TestRepository {
+                    commits: Arc::clone(&commits),
+                },
+                gateway,
+            );
+            let run = application
+                .observe(
+                    &ActivityScanRequest::full_scan(),
+                    1_000,
+                    &crate::test_support::test_operation(),
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
+            let OperationResult::Completed(run) = run else {
+                panic!("an uncancelled observation completes");
+            };
+            assert_eq!(run.sources_attempted, 2);
+            assert_eq!(run.failures.len(), 1);
+            assert_eq!(run.failures[0].message, message);
+            let commits = commits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            assert_eq!(commits.len(), 2);
+            assert_eq!(
+                commits
+                    .iter()
+                    .filter(|coverage| **coverage
+                        == UsageSourceCoverage::Unavailable {
+                            reason: UsageCoverageReason::SourceUnreadable
+                        })
+                    .count(),
+                1,
+                "what the failed source keeps says why it has no coverage: {commits:?}"
+            );
+        }
     }
 
     #[test]
@@ -1250,7 +1277,7 @@ mod tests {
             TestRepository {
                 commits: Arc::clone(&commits),
             },
-            TestGateway,
+            TestGateway::Unreadable,
         );
         let operation = crate::test_support::test_operation();
         operation.cancellation.cancel();
