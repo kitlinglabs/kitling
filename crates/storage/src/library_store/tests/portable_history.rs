@@ -1,7 +1,7 @@
 //! A Library file's history names no machine.
 
 use super::*;
-use crate::library_store::portable_history::{ExportedRevision, without_machine_paths};
+use crate::library_store::portable_history::without_machine_paths;
 use domain::identifiers::RevisionId;
 use domain::lineage::RevisionSource;
 use domain::revision::{ResourceRevision, RevisionOrigin};
@@ -36,16 +36,7 @@ fn an_absolute_provenance_path_is_made_portable_and_its_descendants_and_head_fol
     let edited = ResourceRevision::seal(edited)?.with_origin(Some(RevisionOrigin::Restored {
         from_revision_id: adopted.revision_id().clone(),
     }));
-    let history = vec![
-        ExportedRevision {
-            revision: adopted.clone(),
-            files: base.files.clone(),
-        },
-        ExportedRevision {
-            revision: edited.clone(),
-            files: base.files,
-        },
-    ];
+    let history = vec![adopted.clone(), edited.clone()];
     let heads = vec![(resource_id.clone(), edited.revision_id().clone())];
 
     let (portable, heads) =
@@ -65,12 +56,14 @@ fn an_absolute_provenance_path_is_made_portable_and_its_descendants_and_head_fol
         })
     );
     assert_ne!(first.revision.revision_id(), adopted.revision_id());
+    assert_eq!(&first.stored_id, adopted.revision_id());
     let first_id: &RevisionId = first.revision.revision_id();
     assert_eq!(
         second.revision.parents.as_slice(),
         std::slice::from_ref(first_id)
     );
     assert_ne!(second.revision.revision_id(), edited.revision_id());
+    assert_eq!(&second.stored_id, edited.revision_id());
     assert_eq!(
         second.revision.origin(),
         Some(&RevisionOrigin::Restored {

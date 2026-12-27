@@ -1,6 +1,7 @@
 //! A Library's history in its Library file: every published revision with its bytes, and each
-//! Resource's head. Export Library reads them; Import Library pins the bytes and inserts the rows
-//! as they are, so revision identities, parents, origins, and heads survive the move.
+//! Resource's head. Export Library reads them, one revision's bytes at a time; Import Library
+//! pins the bytes and inserts the rows as they are, so revision identities, parents, origins, and
+//! heads survive the move.
 
 use super::SqliteResultExt as _;
 use super::revisions::{flush_revision_publication, insert_revision, pin_manifest_bytes};
@@ -17,8 +18,9 @@ use std::path::Path;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ExportedRevision {
+    /// The identity it is stored under; the exported one differs when a machine path was removed.
+    pub(crate) stored_id: RevisionId,
     pub(crate) revision: ResourceRevision,
-    pub(crate) files: Vec<(ResourceFile, Vec<u8>)>,
 }
 
 pub(crate) type ExportedHistory = (Vec<ExportedRevision>, Vec<(ResourceId, RevisionId)>);
@@ -39,7 +41,14 @@ impl LibraryStore {
         without_machine_paths(history, heads, &self.portable_paths(projects)?)
     }
 
-    fn stored_history(&self) -> Result<Vec<ExportedRevision>, LibraryError> {
+    pub(crate) fn exported_files(
+        &self,
+        exported: &ExportedRevision,
+    ) -> Result<Vec<(ResourceFile, Vec<u8>)>, LibraryError> {
+        self.revision_file_bytes(&self.resource_revision(&exported.stored_id)?)
+    }
+
+    fn stored_history(&self) -> Result<Vec<ResourceRevision>, LibraryError> {
         let rows = super::query_vec(
             &self.connection,
             "SELECT revision.revision_id, revision.origin_json
@@ -65,9 +74,7 @@ impl LibraryStore {
                             "stored revision origin is unreadable: {error}"
                         ))
                     })?;
-                let revision = self.resource_revision(&revision_id)?.with_origin(origin);
-                let files = self.revision_file_bytes(&revision)?;
-                Ok(ExportedRevision { revision, files })
+                Ok(self.resource_revision(&revision_id)?.with_origin(origin))
             })
             .collect()
     }
@@ -129,14 +136,15 @@ impl LibraryStore {
 /// descendant with it (its parents changed); heads and Restored origins follow the new
 /// identities. Origins are display metadata and are rewritten in place.
 pub(crate) fn without_machine_paths(
-    history: Vec<ExportedRevision>,
+    history: Vec<ResourceRevision>,
     heads: Vec<(ResourceId, RevisionId)>,
     paths: &PortablePaths,
 ) -> Result<ExportedHistory, LibraryError> {
     let invalid = |error| LibraryError::Validation(Box::new(error));
     let mut renamed: HashMap<RevisionId, RevisionId> = HashMap::new();
     let mut portable = Vec::with_capacity(history.len());
-    for ExportedRevision { revision, files } in history {
+    for revision in history {
+        let stored_id = revision.revision_id().clone();
         let origin = revision.origin().cloned().map(|origin| match origin {
             RevisionOrigin::AdoptedFromSource { path } if Path::new(&path).is_absolute() => {
                 RevisionOrigin::AdoptedFromSource {
@@ -192,8 +200,8 @@ pub(crate) fn without_machine_paths(
             revision
         };
         portable.push(ExportedRevision {
+            stored_id,
             revision: revision.with_origin(origin),
-            files,
         });
     }
     let heads = heads

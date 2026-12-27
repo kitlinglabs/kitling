@@ -9,7 +9,7 @@ use super::bundle_transaction::{
     commit_imported_library, manifest_for, read_bundle,
 };
 use super::portable_package::{
-    PackageFiles, PortableLibrary, PortableMarketplace, PortableMember, PortableRevision,
+    PackageStage, PortableLibrary, PortableMarketplace, PortableMember, PortableRevision,
     PortableSource, load_portable_package, read_package_baseline, read_package_revision,
     write_portable_package,
 };
@@ -24,7 +24,7 @@ use super::{
 use crate::library_store::upstream_sources::{
     MemberFollow, UpstreamMemberRow, UpstreamPinChange, UpstreamRowsChange,
 };
-use crate::library_store::{ImportedChoices, file_approvals::now_ms};
+use crate::library_store::{ImportedChoices, LibraryStore, file_approvals::now_ms};
 use domain::identifiers::{ResourceId, RevisionId};
 use domain::library::LibrarySnapshot;
 use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
@@ -39,16 +39,24 @@ pub(super) fn export(
     let snapshot = load_verified_for_write(session, true)?;
     let data_root = session.data_root().to_path_buf();
     let store = session.store()?;
-    let (history, heads) = store.exported_history(&snapshot.projects)?;
-    let sources = store.upstream_sources(usize::MAX, 0)?;
-    let marketplaces = store.followed_marketplaces()?;
-    let off = store.off_resources()?;
+    write_portable_package(&data_root, destination, |stage| {
+        export_library(&data_root, store, snapshot, stage)
+    })
+}
 
+/// Writes every revision and baseline to `stage` as it is read, and returns what the package's
+/// state records.
+fn export_library(
+    data_root: &Path,
+    store: &LibraryStore,
+    snapshot: LibrarySnapshot,
+    stage: &PackageStage,
+) -> Result<PortableLibrary, AuthoringError> {
+    let (history, heads) = store.exported_history(&snapshot.projects)?;
     let mut package = PortableLibrary::from_resources(snapshot.resources);
-    let mut files = PackageFiles::default();
     for exported in history {
-        let bundle = exported
-            .files
+        let bundle = store
+            .exported_files(&exported)?
             .into_iter()
             .map(|(file, content)| BundleContent {
                 relative_path: file.relative_path,
@@ -56,12 +64,8 @@ pub(super) fn export(
                 executable: file.executable,
                 media_type: file.media_type,
             })
-            .collect();
-        files.revisions.push((
-            exported.revision.resource_id.clone(),
-            exported.revision.revision_id().clone(),
-            bundle,
-        ));
+            .collect::<Vec<_>>();
+        stage.write_revision(&exported.revision, &bundle)?;
         let origin = exported.revision.origin().cloned();
         package.revisions.push(PortableRevision {
             revision: exported.revision,
@@ -72,24 +76,24 @@ pub(super) fn export(
         .into_iter()
         .map(|(resource_id, revision_id)| (resource_id.as_str().to_owned(), revision_id))
         .collect();
-    for source in sources {
+    for source in store.upstream_sources(usize::MAX, 0)? {
         let mut members = Vec::with_capacity(source.members.len());
         for member in source.members {
             let bundle = load_upstream_baseline(
-                &data_root,
+                data_root,
                 source.id.as_str(),
                 member.resource_id.as_str(),
                 member.baseline_digest.as_str(),
             )?;
             let baseline_files = manifest_for(&bundle)?;
-            files.baselines.push((
-                upstream_baseline_capsule_id(
+            stage.write_baseline(
+                &upstream_baseline_capsule_id(
                     source.id.as_str(),
                     member.resource_id.as_str(),
                     member.baseline_digest.as_str(),
                 ),
-                bundle,
-            ));
+                &bundle,
+            )?;
             members.push(PortableMember {
                 resource_id: member.resource_id,
                 upstream_path: member.upstream_path,
@@ -110,15 +114,16 @@ pub(super) fn export(
             members,
         });
     }
-    package.followed_marketplaces = marketplaces
+    package.followed_marketplaces = store
+        .followed_marketplaces()?
         .into_iter()
         .map(|followed| PortableMarketplace {
             catalog: followed.catalog,
             followed_at_ms: followed.followed_at_ms,
         })
         .collect();
-    package.off = off;
-    write_portable_package(&data_root, destination, &package, &files)
+    package.off = store.off_resources()?;
+    Ok(package)
 }
 
 fn damaged(reason: impl Into<String>) -> AuthoringError {

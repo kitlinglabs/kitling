@@ -3,7 +3,7 @@
 use super::bundle_transaction::{read_bundle, write_bundle_stage};
 use super::fs_support::{
     ensure_absent, ensure_directory, full_sync_directory, io_error, read_optional_limited,
-    reject_symlink, remove_generated, sync_directory, write_new_file,
+    reject_symlink, remove_generated, write_new_file,
 };
 use super::{AuthoringError, BundleContent, portable_policy};
 use crate::LibraryError;
@@ -175,12 +175,6 @@ impl PortableLibrary {
     }
 }
 
-#[derive(Default)]
-pub(super) struct PackageFiles {
-    pub(super) revisions: Vec<(ResourceId, RevisionId, Vec<BundleContent>)>,
-    pub(super) baselines: Vec<(String, Vec<BundleContent>)>,
-}
-
 fn portable_state_bytes(package: &PortableLibrary) -> Result<Vec<u8>, AuthoringError> {
     let path = PathBuf::from(crate::STATE_FILE);
     let mut typed =
@@ -313,22 +307,55 @@ pub(super) fn read_package_baseline(
     read_manifest_files(&root, &member.baseline_files, Some(&member.baseline_digest))
 }
 
-fn write_files(root: &Path, files: &[BundleContent]) -> Result<(), AuthoringError> {
-    write_bundle_stage(root, files)?;
-    sync_directory(root)
+/// A package folder being written: each bundle goes to disk as it is read, so an export holds
+/// one bundle in memory, not the whole history.
+pub(super) struct PackageStage {
+    root: PathBuf,
 }
 
-/// Writes `portable` as a package folder at `destination`, which must not exist: the current
-/// bundles read from `source_root`, and the revision and baseline files in `files`.
+impl PackageStage {
+    pub(super) fn write_revision(
+        &self,
+        revision: &ResourceRevision,
+        bundle: &[BundleContent],
+    ) -> Result<(), AuthoringError> {
+        let revisions = self.root.join(REVISIONS_DIR);
+        ensure_directory(&revisions)?;
+        let resource_directory = revisions.join(revision.resource_id.as_str());
+        ensure_directory(&resource_directory)?;
+        write_bundle_stage(
+            &resource_directory.join(revision_folder(revision.revision_id())?),
+            bundle,
+        )
+    }
+
+    pub(super) fn write_baseline(
+        &self,
+        capsule_id: &str,
+        bundle: &[BundleContent],
+    ) -> Result<(), AuthoringError> {
+        super::validation::validate_capsule_id(capsule_id)?;
+        let baselines = self.root.join(BASELINES_DIR);
+        ensure_directory(&baselines)?;
+        write_bundle_stage(&baselines.join(capsule_id), bundle)
+    }
+}
+
+/// Writes a package folder at `destination`, which must not exist: the revision and baseline
+/// files `write_history` writes, then the Library it returns with the current bundles read from
+/// `source_root`.
 pub(super) fn write_portable_package(
     source_root: &Path,
     destination: &Path,
-    portable: &PortableLibrary,
-    files: &PackageFiles,
+    write_history: impl FnOnce(&PackageStage) -> Result<PortableLibrary, AuthoringError>,
 ) -> Result<(), AuthoringError> {
-    let stage = create_package_stage(destination)?;
+    let package = PackageStage {
+        root: create_package_stage(destination)?,
+    };
+    let stage = &package.root;
     let result = (|| {
-        let state_bytes = portable_state_bytes(portable)?;
+        let portable = write_history(&package)?;
+        let state_bytes = portable_state_bytes(&portable)?;
         write_new_file(
             &stage.join(crate::STATE_FILE),
             &state_bytes,
@@ -341,39 +368,17 @@ pub(super) fn write_portable_package(
             ensure_directory(&resource_directory)?;
             let bundle = read_bundle(source_root, resource)?;
             write_bundle_stage(&resource_directory.join("canonical"), &bundle)?;
-            sync_directory(&resource_directory)?;
         }
-        sync_directory(&package_resources)?;
-        if !files.revisions.is_empty() {
-            let revisions = stage.join(REVISIONS_DIR);
-            ensure_directory(&revisions)?;
-            for (resource_id, revision_id, bundle) in &files.revisions {
-                let resource_directory = revisions.join(resource_id.as_str());
-                ensure_directory(&resource_directory)?;
-                write_files(
-                    &resource_directory.join(revision_folder(revision_id)?),
-                    bundle,
-                )?;
-            }
-            sync_directory(&revisions)?;
-        }
-        if !files.baselines.is_empty() {
-            let baselines = stage.join(BASELINES_DIR);
-            ensure_directory(&baselines)?;
-            for (capsule_id, bundle) in &files.baselines {
-                super::validation::validate_capsule_id(capsule_id)?;
-                write_files(&baselines.join(capsule_id), bundle)?;
-            }
-            sync_directory(&baselines)?;
-        }
-        full_sync_directory(&stage)?;
-        fs::rename(&stage, destination)
+        crate::durability::sync_directory_tree(stage)
+            .map_err(|source| io_error("sync portable package", stage, source))?;
+        full_sync_directory(stage)?;
+        fs::rename(stage, destination)
             .map_err(|source| io_error("publish portable package", destination, source))?;
         let parent = destination.parent().unwrap_or_else(|| Path::new("."));
         full_sync_directory(parent)
     })();
     if result.is_err() {
-        remove_generated(&stage)?;
+        remove_generated(stage)?;
     }
     result
 }
