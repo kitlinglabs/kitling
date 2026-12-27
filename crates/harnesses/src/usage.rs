@@ -212,14 +212,13 @@ fn observe_transcripts(
     let baseline_invalidated = scan.history_start_ms.is_some_and(|history_start_ms| {
         last_scan_ms.is_none_or(|checkpoint_ms| history_start_ms > checkpoint_ms)
     });
-    let stored_cursor = if baseline_invalidated {
-        None
-    } else {
-        scan.checkpoint
-            .as_ref()
-            .map(|checkpoint| serde_json::from_str::<TranscriptUsageCursor>(&checkpoint.cursor))
-            .transpose()?
-    };
+    // A cycle begun since the history was cleared goes on; an older one starts over.
+    let stored_cursor = scan
+        .checkpoint
+        .as_ref()
+        .map(|checkpoint| serde_json::from_str::<TranscriptUsageCursor>(&checkpoint.cursor))
+        .transpose()?
+        .filter(|cursor| !baseline_invalidated || cursor.history_start_ms == scan.history_start_ms);
     let resources = activity_resources(&scan.resources, harness, format.names_resources());
     let bindings = bindings_digest(&resources);
     // The transcripts were last read against other Resources (or by a build that recorded no
@@ -240,6 +239,7 @@ fn observe_transcripts(
         stored_cursor.unwrap_or_default()
     };
     cursor.bindings = Some(bindings);
+    cursor.history_start_ms = scan.history_start_ms;
     // A rematch starts over like a first scan: no high-water mark clamps what it reads, and
     // none is kept until its cycle completes, so its later pages read the same history.
     let checkpoint_scan_ms = last_scan_ms.filter(|_| !rematch);
@@ -572,8 +572,8 @@ fn observe_database(
         }
     };
     let cursor = TranscriptUsageCursor {
-        continuation: None,
         bindings: Some(bindings),
+        ..TranscriptUsageCursor::default()
     };
     UsageObservationBatch {
         source: scan.source.key.clone(),
@@ -644,6 +644,9 @@ struct TranscriptUsageCursor {
     continuation: Option<ActivityContinuation>,
     #[serde(default)]
     bindings: Option<String>,
+    /// The history start this was written under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_start_ms: Option<i64>,
 }
 
 fn bindings_digest(resources: &[ActivityResource]) -> String {
@@ -1564,7 +1567,10 @@ mod tests {
                 break;
             }
         }
-        assert!(checkpoint.is_some());
+        assert!(matches!(
+            checkpoint.map(|checkpoint| checkpoint.coverage),
+            Some(UsageSourceCoverage::Complete { .. })
+        ));
         Ok(())
     }
 
