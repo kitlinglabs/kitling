@@ -1,8 +1,9 @@
 //! What agents' eval runs spend, against the user's budget.
 //!
 //! Settings → Agents keeps a budget per run and per local day ([`AgentEvalBudget`]), in tokens
-//! and, optionally, US dollars. Every agent-started run records its running totals in the
-//! Library's spend ledger ([`record_spend`]); [`remaining_today`] is the day's budget less what
+//! and, optionally, US dollars. Every agent-started run records its running totals, judges
+//! included, in the Library's spend ledger as each trial ends ([`record_spend`]), so a run a
+//! quit cuts short still counts; [`remaining_today`] is the day's budget less what
 //! every agent spent that day; and [`check_budget`] decides whether a run's [`estimate`] fits
 //! before it starts. A run that does not fit waits for the user (`approval_required` with a
 //! `waiting_for_you` entry of kind `eval_budget`, [`OverBudget::waiting_for_you`]).

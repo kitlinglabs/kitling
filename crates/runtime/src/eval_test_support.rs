@@ -112,7 +112,7 @@ pub fn library(cases: &[(&str, &str)]) -> TestResult<Fixture> {
     })
 }
 
-fn save_suite(
+pub fn save_suite(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
     files: Vec<(String, Vec<u8>)>,

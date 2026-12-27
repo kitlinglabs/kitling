@@ -793,9 +793,10 @@ impl Host {
         })?;
         let run_id = handle.run_id.clone();
         let runtime = Arc::clone(&self.runtime);
-        let clock = Arc::clone(&self.clock);
+        // The whole run counts against the day it started, however late it ends.
+        let started = (self.clock)();
         let spender = actor.clone();
-        let recorded_resource = planned.resolved.resource_id.clone();
+        let mut spent = AgentEvalSpend::default();
         let followed = self
             .agent_runs
             .follow(
@@ -803,9 +804,15 @@ impl Host {
                 planned.resolved.slug.clone(),
                 actor.clone(),
                 (planned.subject, planned.baseline),
-                move |_| {
-                    if is_agent(&spender) {
-                        record_run_spend(&runtime, &spender, &recorded_resource, &run_id, &clock);
+                move |trial| {
+                    if !is_agent(&spender) {
+                        return;
+                    }
+                    spent.tokens += trial.tokens.unwrap_or(0);
+                    if let Err(error) =
+                        agent_spend::record_spend(&runtime, &spender, &run_id, spent, &started)
+                    {
+                        tracing::warn!(%error, "could not record an agent eval run's spend");
                     }
                 },
             )
@@ -2005,45 +2012,5 @@ fn roles(
             }
         }
         [] => (None, None),
-    }
-}
-
-fn record_run_spend(
-    runtime: &crate::library::LibraryRuntime,
-    actor: &Actor,
-    resource_id: &ResourceId,
-    run_id: &EvalRunId,
-    clock: &super::Clock,
-) {
-    let tokens = match crate::evals::execute(runtime, |generation| LibraryCommand::ReadEvalRuns {
-        generation,
-        resource_id: Some(resource_id.clone()),
-        limit: RUNS_READ,
-    }) {
-        Ok(CommandResult::EvalRuns { runs }) => runs
-            .iter()
-            .find(|run| &run.run_id == run_id)
-            .map_or(0, |run| {
-                run.arms
-                    .iter()
-                    .map(|arm| {
-                        let (input, output) = arm.tokens();
-                        input + output
-                    })
-                    .sum()
-            }),
-        Ok(_) | Err(_) => 0,
-    };
-    if let Err(error) = agent_spend::record_spend(
-        runtime,
-        actor,
-        run_id,
-        AgentEvalSpend {
-            tokens,
-            usd_micros: None,
-        },
-        &clock(),
-    ) {
-        tracing::warn!(%error, "could not record an agent eval run's spend");
     }
 }

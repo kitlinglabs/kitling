@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::{Host, LaneDriver, TRANSCRIPTS_OFF};
 use crate::eval_test_support::{
     Fixture, INIT, LOAD, RESULT, eval_setup, execute, fake_claude, generation, library, pipe,
-    printing,
+    printing, save_suite,
 };
 use crate::evals::EvalEnvironment;
 use crate::preferences::{
@@ -360,6 +360,73 @@ fn a_finished_runs_spend_counts_against_the_day() -> TestResult {
     );
     let library = ok(send(&host, CLAUDE, Request::LibraryStatus))?;
     assert_eq!(library["agent_evals"]["spent_today"]["tokens"], 30);
+    Ok(())
+}
+
+#[test]
+fn a_runs_spend_counts_while_it_still_goes() -> TestResult {
+    let fixture = sealed_library()?;
+    let body = format!(
+        "if [ -e '{first}' ]; then\n{}\nsleep 30\nelse\ntouch '{first}'\n{}\nfi",
+        printing(&[INIT]),
+        printing(&[INIT, RESULT]),
+        first = fixture.folder.path().join("first-ran").display(),
+    );
+    let host = host(&fixture, &body, settings(false))?;
+    let run_id = start(&host, CLAUDE, None)?;
+
+    let going = ok(status(&host, CLAUDE, &run_id, 50, Some(1)))?;
+    assert_eq!(going["progress"], "trial 2 of 2 on Claude Code", "{going}");
+    assert_eq!(going["state"], "running");
+    assert_eq!(
+        crate::agent_spend::spent_today(&fixture.runtime, &noon())?.tokens,
+        15,
+        "a quit now must not lose the first trial's tokens"
+    );
+
+    ok(send(
+        &host,
+        CLAUDE,
+        Request::EvalCancel {
+            run_id: run_id.clone(),
+        },
+    ))?;
+    ok(status(&host, CLAUDE, &run_id, 50, None))?;
+    Ok(())
+}
+
+#[test]
+fn a_judges_tokens_count_against_the_day() -> TestResult {
+    let fixture = library(&[("asks", "Write a haiku about rain.")])?;
+    save_suite(
+        &fixture.runtime,
+        &fixture.resource_id,
+        vec![
+            (
+                "evals/asks/prompt.md".to_owned(),
+                b"Write a haiku about rain.".to_vec(),
+            ),
+            (
+                "evals/asks/graders/judge.md".to_owned(),
+                b"---\ntype: llm\ncriteria: It is a haiku.\n---\n".to_vec(),
+            ),
+        ],
+        &fixture.head,
+    )?;
+    let judged = r#"{"type":"result","usage":{"input_tokens":100,"output_tokens":20},"structured_output":{"verdict":"pass","reason":""}}"#;
+    let body = format!(
+        "case \"$*\" in\n*--json-schema*)\n{}\n;;\n*)\n{}\n;;\nesac",
+        printing(&[judged]),
+        printing(&[INIT, RESULT]),
+    );
+    let host = host(&fixture, &body, settings(false))?;
+    let run_id = start(&host, CLAUDE, None)?;
+    let ended = ok(status(&host, CLAUDE, &run_id, 50, None))?;
+    assert_eq!(ended["state"], "done", "{ended}");
+    assert_eq!(
+        crate::agent_spend::spent_today(&fixture.runtime, &noon())?.tokens,
+        15 + 120
+    );
     Ok(())
 }
 

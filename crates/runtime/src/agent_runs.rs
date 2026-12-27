@@ -20,7 +20,7 @@ use domain::harness::HarnessId;
 use domain::identifiers::RevisionId;
 use engine::operation::Actor;
 
-use crate::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished, EvalRunHandle};
+use crate::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished, EvalRunHandle, FinishedTrial};
 
 pub const MAX_KEPT_RUNS: usize = 64;
 
@@ -106,15 +106,16 @@ impl AgentRuns {
     }
 
     /// Keeps `handle`'s run as `actor`'s run of `skill` and follows its events on a thread of
-    /// its own. `on_finished` runs on that thread when the run ends, before anyone waiting
-    /// sees it finished, so what it records (the run's spend) is there by then.
+    /// its own. `on_trial` runs on that thread as each trial ends, before anyone waiting sees
+    /// the next one start or the run finish, so what it records (the run's spend) is there by
+    /// then.
     pub fn follow(
         &self,
         handle: EvalRunHandle,
         skill: String,
         actor: Actor,
         versions: (RevisionId, Option<RevisionId>),
-        on_finished: impl FnOnce(&Result<EvalRunFinished, EvalRunFailure>) + Send + 'static,
+        mut on_trial: impl FnMut(&FinishedTrial) + Send + 'static,
     ) -> std::io::Result<Arc<AgentRun>> {
         let started_at_ms = crate::now_ms();
         let run = Arc::new(AgentRun {
@@ -133,12 +134,9 @@ impl AgentRuns {
         std::thread::Builder::new()
             .name("kitling-agent-eval-run".to_owned())
             .spawn(move || {
-                let mut on_finished = Some(on_finished);
                 while let Ok(event) = handle.events.recv_blocking() {
-                    if let EvalRunEvent::Finished(finished) = &event
-                        && let Some(record) = on_finished.take()
-                    {
-                        record(finished);
+                    if let EvalRunEvent::TrialFinished(trial) = &event {
+                        on_trial(trial);
                     }
                     followed.apply(&event);
                 }
