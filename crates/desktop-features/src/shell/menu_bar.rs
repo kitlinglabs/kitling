@@ -646,6 +646,12 @@ const INTERRUPTED_TAG: &str = "kitling-interrupted";
 /// Notification Center or from the in-window toast shown when macOS won't deliver it: brings
 /// the window forward (opening one from the menu bar) and shows what the notification is about.
 pub(crate) fn route_notification_response(response: &SystemNotificationResponse, cx: &mut App) {
+    if let Some(action) = notification_action(response) {
+        MenuBarHost::show_in_window(action.as_ref(), cx);
+    }
+}
+
+fn notification_action(response: &SystemNotificationResponse) -> Option<Box<dyn gpui::Action>> {
     let action: Box<dyn gpui::Action> = if response
         .tag
         .starts_with(crate::routes::evals::evals_view::EVAL_NOTIFICATION_PREFIX)
@@ -661,6 +667,8 @@ pub(crate) fn route_notification_response(response: &SystemNotificationResponse,
             Some(source_id) => Box::new(crate::actions::ShowUpdatedSource(source_id)),
             None => Box::new(ShowSkills),
         }
+    } else if crate::shell::source_notifications::is_new_plugins_notification(&response.tag) {
+        Box::new(crate::actions::ShowDiscover)
     } else if response.tag == INTERRUPTED_TAG {
         Box::new(crate::actions::ShowInterruptedChanges)
     } else if response.tag == "kitling-attention"
@@ -670,9 +678,9 @@ pub(crate) fn route_notification_response(response: &SystemNotificationResponse,
     {
         Box::new(ShowSkills)
     } else {
-        return;
+        return None;
     };
-    MenuBarHost::show_in_window(action.as_ref(), cx);
+    Some(action)
 }
 
 /// The fox-head glyph, drawn at 2x for its 18pt menu-bar height. As a template image macOS
@@ -847,6 +855,18 @@ mod tests {
     };
 
     use super::sparse_notification_payload;
+
+    #[test]
+    fn a_new_plugins_notification_opens_discover() {
+        let response = |tag: &'static str| super::SystemNotificationResponse {
+            tag: tag.into(),
+            action_id: None,
+        };
+        let action = super::notification_action(&response("kitling-marketplace-acme"))
+            .unwrap_or_else(|| panic!("the click opens a page"));
+        assert!(action.partial_eq(&crate::actions::ShowDiscover));
+        assert!(super::notification_action(&response("another-app")).is_none());
+    }
 
     #[test]
     fn status_icon_is_a_2x_template_glyph() -> Result<(), super::MenuBarError> {

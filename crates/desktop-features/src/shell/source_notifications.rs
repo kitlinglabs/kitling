@@ -27,6 +27,12 @@ pub(crate) fn is_update_notification(tag: &str) -> bool {
     tag.starts_with(UPDATE_NOTIFICATION_PREFIX)
 }
 
+const NEW_PLUGINS_NOTIFICATION_PREFIX: &str = "kitling-marketplace-";
+
+pub(crate) fn is_new_plugins_notification(tag: &str) -> bool {
+    tag.starts_with(NEW_PLUGINS_NOTIFICATION_PREFIX)
+}
+
 const UPDATE_NOTIFICATION_PREFIX: &str = "kitling-update-";
 
 pub(crate) fn update_notification_source(tag: &str) -> Option<UpstreamSourceId> {
@@ -61,7 +67,7 @@ pub(crate) fn new_plugins_notification(
 ) -> SystemNotification {
     SystemNotification {
         tag: format!(
-            "kitling-marketplace-{}",
+            "{NEW_PLUGINS_NOTIFICATION_PREFIX}{}",
             engine::marketplace_follow::marketplace_key(&offer.catalog)
         )
         .into(),
