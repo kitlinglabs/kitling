@@ -1,6 +1,11 @@
 //! Cross-harness usage observation contracts and orchestration.
 
-use std::{collections::HashSet, error::Error, fmt, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    fmt,
+    path::PathBuf,
+};
 
 use domain::{
     harness::HarnessId,
@@ -21,6 +26,7 @@ pub const MAX_USAGE_SOURCE_ID_BYTES: usize = 128;
 pub const MAX_USAGE_CHANGED_PATHS: usize = 4_096;
 pub const MAX_USAGE_CHANGED_PATH_BYTES: usize = 4_096;
 pub const MAX_USAGE_CURSOR_BYTES: usize = 256 * 1_024;
+/// How many files one source's scans remember their place in.
 pub const MAX_USAGE_FILE_SCAN_STATES: usize = 4_096;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -513,15 +519,17 @@ fn validate_file_scan_states(
     states: &[UsageFileScanState],
     expected_source: Option<&UsageSourceKey>,
 ) -> Result<(), UsageContractError> {
-    if states.len() > MAX_USAGE_FILE_SCAN_STATES
-        || states.iter().any(|state| {
-            expected_source.is_some_and(|source| source != &state.source)
-                || state.last_scanned_at_ms < 0
-                || i64::try_from(state.offset).is_err()
-                || i64::try_from(state.device).is_err()
-                || i64::try_from(state.inode).is_err()
-        })
-    {
+    let mut per_source = HashMap::<_, usize>::new();
+    if states.iter().any(|state| {
+        let count = per_source.entry(&state.source).or_default();
+        *count += 1;
+        *count > MAX_USAGE_FILE_SCAN_STATES
+            || expected_source.is_some_and(|source| source != &state.source)
+            || state.last_scanned_at_ms < 0
+            || i64::try_from(state.offset).is_err()
+            || i64::try_from(state.device).is_err()
+            || i64::try_from(state.inode).is_err()
+    }) {
         return Err(UsageContractError::InvalidBatch);
     }
     let mut identities = HashSet::with_capacity(states.len());
@@ -1494,7 +1502,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{error}"));
             states.push(state);
         }
-        let snapshot = UsageRepositorySnapshot {
+        let mut snapshot = UsageRepositorySnapshot {
             file_states: states,
             ..UsageRepositorySnapshot::default()
         };
@@ -1502,6 +1510,12 @@ mod tests {
             snapshot.validate(),
             Err(UsageContractError::InvalidSnapshot)
         );
+
+        // The limit is each source's own.
+        if let Some(last) = snapshot.file_states.last_mut() {
+            last.source = source(HarnessId::ClaudeCode, "sessions");
+        }
+        assert_eq!(snapshot.validate(), Ok(()));
 
         let mut state = file_state(HarnessId::Codex, "sessions", "session.jsonl");
         state.last_scanned_at_ms = -1;
