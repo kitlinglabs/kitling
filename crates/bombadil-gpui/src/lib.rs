@@ -15,6 +15,7 @@ pub mod app;
 pub mod backend;
 pub mod dispatch;
 pub mod error;
+mod native_events;
 pub mod observe;
 pub mod protocol;
 pub mod screenshot;

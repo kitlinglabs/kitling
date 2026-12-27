@@ -717,6 +717,7 @@ dependencies = [
 name = "bombadil-gpui"
 version = "0.1.0"
 dependencies = [
+ "core-foundation 0.10.0",
  "gpui-base",
  "gpui-pre",
  "gpui-pre-platform",

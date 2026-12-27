@@ -486,7 +486,7 @@ fn run_daemon(args: &DaemonArgs) -> Result<()> {
     }
     let listener = UnixListener::bind(&args.socket)
         .with_context(|| format!("bind session socket {}", args.socket.display()))?;
-    let (mut stop, lost) = serve_commands(&listener, &mut session);
+    let mut stop = serve_commands(&listener, &mut session);
 
     // Unlinked before the reply, so a session started under the same name once it arrives
     // never loses its socket to this one.
@@ -496,21 +496,16 @@ fn run_daemon(args: &DaemonArgs) -> Result<()> {
     session.close();
     let removed = fs::remove_dir_all(&root)
         .with_context(|| format!("remove session sandbox {}", root.display()));
-    let reply = match (lost, unlinked.as_ref().and(removed.as_ref())) {
-        (Some(lost), _) => json!({ "ok": false, "error": format!("{lost}; the session stopped") }),
-        (None, Ok(())) => json!({ "ok": true, "stopped": true }),
-        (None, Err(error)) => json!({ "ok": false, "error": format!("stopped, but {error:#}") }),
+    let reply = match unlinked.as_ref().and(removed.as_ref()) {
+        Ok(()) => json!({ "ok": true, "stopped": true }),
+        Err(error) => json!({ "ok": false, "error": format!("stopped, but {error:#}") }),
     };
     let _ = write_json_line(&mut stop, &reply);
     unlinked.and(removed)
 }
 
-/// Returns the connection that asked to stop, or lost the session's window, still waiting for its
-/// reply.
-fn serve_commands(
-    listener: &UnixListener,
-    session: &mut Session<KitlingBombadil>,
-) -> (UnixStream, Option<String>) {
+/// Returns the connection that asked to stop, still waiting for its reply.
+fn serve_commands(listener: &UnixListener, session: &mut Session<KitlingBombadil>) -> UnixStream {
     loop {
         let Ok((mut stream, _)) = listener.accept() else {
             continue;
@@ -549,15 +544,9 @@ fn serve_commands(
                     Err(error) => json!({ "ok": false, "error": format!("{error:#}") }),
                 }
             }
-            Ok(WireCommand::Stop) => return (stream, None),
+            Ok(WireCommand::Stop) => return stream,
             Err(error) => json!({ "ok": false, "error": format!("invalid command: {error}") }),
         };
-        if session.is_lost() {
-            let lost = response["error"]
-                .as_str()
-                .unwrap_or("the session's window was lost");
-            return (stream, Some(lost.to_owned()));
-        }
         let _ = write_json_line(&mut stream, &response);
     }
 }

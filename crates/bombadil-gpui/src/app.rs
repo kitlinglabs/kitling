@@ -72,12 +72,6 @@ pub trait BombadilApp: Sized + 'static {
     /// Mounts the root view directly as the window's root entity.
     fn mount(&mut self, window: &mut Window, cx: &mut App) -> Mounted<Self::Root, Self::Error>;
 
-    /// Re-mounts the app into a newly sized offscreen window while preserving live app state
-    /// (used when resizing an offscreen platform window synchronously). Defaults to [`Self::mount`].
-    fn remount(&mut self, window: &mut Window, cx: &mut App) -> Mounted<Self::Root, Self::Error> {
-        self.mount(window, cx)
-    }
-
     /// Releases any process-wide state owned by the mounted app before the window closes.
     fn unmount(&mut self, _cx: &mut App) {}
 

@@ -24,9 +24,6 @@ pub struct Session<A: BombadilApp> {
     app: A,
     backend: LiveBackend,
     closed: bool,
-    /// A failed resize lost the root window ([`DriverError::RootLost`]): every later call fails
-    /// with [`DriverError::SessionLost`].
-    lost: bool,
 }
 
 impl<A: BombadilApp> Session<A> {
@@ -38,7 +35,6 @@ impl<A: BombadilApp> Session<A> {
             app,
             backend: live,
             closed: false,
-            lost: false,
         })
     }
 
@@ -58,23 +54,8 @@ impl<A: BombadilApp> Session<A> {
         self.backend.is_offscreen()
     }
 
-    /// Whether the session lost its root window, so it drives nothing more and its owner should
-    /// close it.
-    #[must_use]
-    pub const fn is_lost(&self) -> bool {
-        self.lost
-    }
-
-    const fn live(&self) -> Result<(), DriverError> {
-        if self.lost {
-            return Err(DriverError::SessionLost);
-        }
-        Ok(())
-    }
-
     /// The settled observation, with PNG bytes when [`ScreenshotMode::EveryState`].
     pub fn observe(&mut self) -> Result<StepOutput, DriverError> {
-        self.live()?;
         let settled = queued_tasks(&self.backend.executor()) == 0;
         self.capture_output(ActionOutcome::Applied, settled)
     }
@@ -85,11 +66,8 @@ impl<A: BombadilApp> Session<A> {
     ///
     /// # Errors
     ///
-    /// Returns [`DriverError`] if the window closed or screenshot capture failed, and
-    /// [`DriverError::RootLost`] when a resize lost the root window: the session is then lost
-    /// ([`Self::is_lost`]) and every later call returns [`DriverError::SessionLost`].
+    /// Returns [`DriverError`] if the window closed or screenshot capture failed.
     pub fn step(&mut self, action: Action<A::CustomAction>) -> Result<StepOutput, DriverError> {
-        self.live()?;
         if let Some(reason) = action.exceeded_limit() {
             let settled = queued_tasks(&self.backend.executor()) == 0;
             return self.capture_output(ActionOutcome::NotApplied(reason), settled);
@@ -201,32 +179,24 @@ impl<A: BombadilApp> Session<A> {
         }
     }
 
-    /// Resizes the root window. A failed resize whose window still stands at its previous size
-    /// is not applied; one that lost the root window loses the session.
+    /// Resizes the root window. A size the window does not take is not applied.
     fn resize(&mut self, width: f32, height: f32) -> Result<ActionOutcome, DriverError> {
         if !width.is_finite() || !height.is_finite() || width < 100.0 || height < 100.0 {
             return Ok(ActionOutcome::NotApplied(format!(
                 "invalid window size ({width}x{height})"
             )));
         }
-        match self
-            .backend
-            .resize_root(&mut self.app, size(px(width), px(height)))
-        {
+        match self.backend.resize_root(size(px(width), px(height))) {
             Ok(()) => Ok(ActionOutcome::Applied),
-            Err(error @ DriverError::RootLost { .. }) => {
-                self.lost = true;
-                Err(error)
+            Err(error @ DriverError::Resize { .. }) => {
+                Ok(ActionOutcome::NotApplied(error.to_string()))
             }
-            Err(error) => Ok(ActionOutcome::NotApplied(format!(
-                "resizing failed and the window kept its size: {error}"
-            ))),
+            Err(error) => Err(error),
         }
     }
 
     /// Includes any attached native sheets. Returns `Ok(None)` on headless backends.
     pub fn capture_rgba(&mut self) -> Result<Option<RgbaImage>, DriverError> {
-        self.live()?;
         self.backend.draw_all()?;
         self.backend.capture_offscreen()
     }
@@ -240,7 +210,6 @@ impl<A: BombadilApp> Session<A> {
 
     /// `1.0` headless, typically `2.0` Retina.
     pub fn scale_factor(&mut self) -> Result<f32, DriverError> {
-        self.live()?;
         let root = self.backend.root();
         Ok(self
             .backend
@@ -249,7 +218,6 @@ impl<A: BombadilApp> Session<A> {
 
     /// Logical `[width, height]`.
     pub fn root_viewport(&mut self) -> Result<[f32; 2], DriverError> {
-        self.live()?;
         let root = self.backend.root();
         Ok(self.backend.update_in(root, |window, _| {
             let size = window.viewport_size();

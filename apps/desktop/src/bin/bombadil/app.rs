@@ -271,14 +271,6 @@ impl BombadilApp for KitlingBombadil {
         }
     }
 
-    fn remount(&mut self, window: &mut Window, cx: &mut App) -> Mounted<Self::Root, Self::Error> {
-        if let Some(shell) = self.shell.clone() {
-            mount::set_theme(theme_preference(self.theme), window, cx);
-            return Mounted::ok(mount::wrap_shell(shell, window, cx));
-        }
-        self.mount(window, cx)
-    }
-
     fn unmount(&mut self, cx: &mut App) {
         if let Some(shell) = self.shell.take() {
             mount::release_library(&shell, cx);

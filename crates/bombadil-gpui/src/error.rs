@@ -15,19 +15,8 @@ pub enum DriverError {
     OpenWindow(String),
     #[error(transparent)]
     WindowGone(#[from] gpui_verify::driver::WindowGone),
-    /// A resize removed the root window and neither a window of the new size nor one of the
-    /// old size could replace it: the session has nothing left to drive.
-    #[error(
-        "the root window is lost: resizing failed ({resize}) and reopening it at its previous \
-         size failed ({reopen})"
-    )]
-    RootLost {
-        resize: Box<Self>,
-        reopen: Box<Self>,
-    },
-    /// The session lost its root window ([`Self::RootLost`]) and drives nothing more.
-    #[error("the session is closed: it lost its root window")]
-    SessionLost,
+    #[error("the window stayed {width}x{height}")]
+    Resize { width: f32, height: f32 },
     #[error("screenshot capture failed: {0}")]
     Screenshot(String),
     #[error("screenshot encoding failed: {0}")]

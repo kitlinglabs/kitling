@@ -302,22 +302,6 @@ pub fn app_root(
     (root, shell, catalog.and(shown))
 }
 
-/// Wraps an existing [`KitlingDesktop`] shell inside a fresh [`Root`] on `window` without
-/// re-seeding or re-opening the Library (used when moving the live shell to a resized offscreen
-/// window).
-pub fn wrap_shell(
-    shell: Entity<KitlingDesktop>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<Root> {
-    crate::shell::editor_lifecycle::register_window(&shell, window, cx);
-    let frame = cx.new(|cx| AppFrame::new(shell, cx));
-    cx.new(|cx| {
-        let background = SidebarSurfaceMode::Solid.window_background(cx.theme().background);
-        Root::new(frame, window, cx).bg(background)
-    })
-}
-
 /// Opens `url` in `shell` as the app opens a URL the system hands it.
 ///
 /// An approval link shows where its decision is made once the Library is read, a Discover link
