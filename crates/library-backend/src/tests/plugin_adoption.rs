@@ -1123,6 +1123,7 @@ fn the_report_names_the_plugins_kitling_cannot_follow() -> Result<(), Box<dyn Er
         [engine::plugin_provision::AwaitingPlugin {
             repository: "github.com/acme/tools".into(),
             plugin: "pg".into(),
+            folders: vec![cache("acme/pg/1")],
         }]
     );
 

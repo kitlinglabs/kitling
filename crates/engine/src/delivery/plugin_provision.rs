@@ -324,6 +324,9 @@ pub struct AwaitingPlugin {
     pub repository: String,
     /// The plugin's name in that marketplace: untrusted text.
     pub plugin: String,
+    /// The harnesses' installed copies of it, whose permissions the person already accepted.
+    /// Empty when no harness records one folder for it.
+    pub folders: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

@@ -349,7 +349,8 @@ pub fn member_files(snapshot: &UpstreamSnapshot, path: Option<&UpstreamPath>) ->
     plugin_member_files(&snapshot.files, path)
 }
 
-pub(crate) fn plugin_member_files(
+#[must_use]
+pub fn plugin_member_files(
     files: &[UpstreamFile],
     path: Option<&UpstreamPath>,
 ) -> Vec<UpstreamFile> {

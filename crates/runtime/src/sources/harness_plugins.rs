@@ -9,20 +9,27 @@
 //! adoption run, it waits for the person to confirm Setup.
 
 use domain::identifiers::UpstreamSourceId;
+use domain::resource::ResourceKind;
 use domain::trust::remote_text;
 use domain::upstream::{
-    PluginDefinition, ProposedSource, UpstreamName, UpstreamSnapshot, UpstreamSourceKind,
+    PluginDefinition, ProposedSource, UpstreamFile, UpstreamName, UpstreamSnapshot,
+    UpstreamSourceKind,
 };
 use engine::marketplace::NotImported;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::one_click::{InstallChoices, one_click_members};
 use engine::plugin_provision::{AwaitingPlugin, HarnessPluginsReport};
 use engine::upstream::{
-    InstallOrigin, ReviewedUpstream, UpdateCheckWrite, UpstreamAnswer, UpstreamQuery,
+    InstallOrigin, ReviewedMember, ReviewedUpstream, UpdateCheckWrite, UpstreamAnswer,
+    UpstreamQuery,
 };
+use harnesses::capabilities::added_permissions;
+use harnesses::marketplace::plugin::plugin_member_files;
+use harnesses::trust_flags::file_capabilities;
 
 use super::{
-    Catalogs, SourceError, preview_plugin, read_upstream, record_update_check, source_status,
+    Catalogs, GitPreview, SourceError, preview_plugin, read_upstream, record_update_check,
+    source_status,
 };
 use crate::errors::CommandFailure;
 use crate::git::sources::{Caller, GitSources};
@@ -50,8 +57,10 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
 /// many it brought in.
 ///
 /// Each is read from its marketplace (one catalog read per marketplace, one fetch per plugin)
-/// and installed through `submit` (the app's write path) with permissions allowed and its
-/// marketplace not followed, as the adoption run installs one, and counts as checked now.
+/// and installed through `submit` (the app's write path) with its marketplace not followed, as
+/// the adoption run installs one, and counts as checked now. The marketplace can be newer than
+/// what the harness installed, so only the permissions an installed copy already has are
+/// allowed; the rest are declined.
 /// Nothing happens until Setup is confirmed, nor unless bringing in plugins and Harness checks
 /// are both on. A plugin that fails is logged and tried again on the next pass; a cancelled pass
 /// stops between plugins.
@@ -125,8 +134,9 @@ fn adopt(
         allow_permissions: true,
         ..InstallChoices::default()
     };
-    let members = one_click_members(&preview.preview, &choices)
+    let mut members = one_click_members(&preview.preview, &choices)
         .map_err(|refusal| SourceError::Library(remote_text(&refusal.to_string())))?;
+    decline_new_permissions(&mut members, &preview, &installed_files(awaiting, &preview));
     let snapshot = (*preview.snapshot).clone();
     let MutationOutcome::UpstreamCommitted { source_id, .. } =
         submit(LibraryMutation::InstallFromUpstream {
@@ -158,6 +168,92 @@ fn adopt(
         },
     )?;
     Ok(true)
+}
+
+/// The files of each installed copy of `awaiting` that can be read.
+fn installed_files(awaiting: &AwaitingPlugin, preview: &GitPreview) -> Vec<Vec<UpstreamFile>> {
+    let definition = match &preview.kind {
+        UpstreamSourceKind::Marketplace { definition, .. } => definition.as_ref(),
+        _ => None,
+    };
+    awaiting
+        .folders
+        .iter()
+        .filter_map(|folder| {
+            harnesses::folder_import::read_installed_plugin(
+                folder,
+                definition.map(PluginDefinition::as_str),
+            )
+            .inspect_err(|error| {
+                tracing::info!(%error, "could not read an awaiting plugin's installed copy");
+            })
+            .ok()
+        })
+        .map(|copy| copy.files)
+        .collect()
+}
+
+/// Declines each file's permissions unless one of the `installed` copies has them all in the
+/// same file of the same member.
+fn decline_new_permissions(
+    members: &mut [ReviewedMember],
+    preview: &GitPreview,
+    installed: &[Vec<UpstreamFile>],
+) {
+    for member in members {
+        let path = member.upstream_path.as_ref();
+        let Some(Ok(incoming)) = preview
+            .preview
+            .members
+            .iter()
+            .find(|incoming| incoming.upstream_path.as_ref() == path)
+            .map(|incoming| &incoming.preview)
+        else {
+            continue;
+        };
+        let fetched = plugin_member_files(&preview.snapshot.files, path);
+        let copies: Vec<_> = installed
+            .iter()
+            .map(|files| plugin_member_files(files, path))
+            .collect();
+        let review = &mut member.review;
+        let (allowed, declined) =
+            std::mem::take(&mut review.allowed)
+                .into_iter()
+                .partition(|approval| {
+                    file_at(&fetched, &approval.path).is_some_and(|fetched| {
+                        copies
+                            .iter()
+                            .filter_map(|copy| file_at(copy, &approval.path))
+                            .any(|installed| adds_no_permission(incoming.kind, installed, fetched))
+                    })
+                });
+        review.allowed = allowed;
+        review.declined.extend::<Vec<_>>(declined);
+    }
+}
+
+fn file_at<'a>(files: &'a [UpstreamFile], path: &str) -> Option<&'a UpstreamFile> {
+    files.iter().find(|file| file.path == path)
+}
+
+fn adds_no_permission(
+    kind: ResourceKind,
+    installed: &UpstreamFile,
+    fetched: &UpstreamFile,
+) -> bool {
+    // An agent or command is its one file; a skill's own is SKILL.md in any case.
+    let entrypoint =
+        if kind == ResourceKind::Skill && !fetched.path.eq_ignore_ascii_case("SKILL.md") {
+            "SKILL.md"
+        } else {
+            fetched.path.as_str()
+        };
+    let capabilities =
+        |file: &UpstreamFile| file_capabilities(kind, entrypoint, &file.path, &file.content);
+    installed.content == fetched.content
+        || added_permissions(&capabilities(installed), &capabilities(fetched))
+            .is_some_and(|added| added.is_empty())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

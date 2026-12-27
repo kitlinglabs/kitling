@@ -4070,12 +4070,13 @@ fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
     Ok(())
 }
 
-fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
+/// Claude Code's installed copy of the plugin, holding `notes` as its one skill.
+fn claude_installed_without_commit(fixture: &Fixture, notes: &str) -> TestResult<PathBuf> {
     let home = fixture.temp.path().join("home");
     let cache = home.join(".claude/plugins/cache/acme-plugins/release-tools/1.0.0");
     fs::create_dir_all(cache.join("skills/notes"))?;
     crate::test_support::install_test_harness_stub(&home, ".claude")?;
-    fs::write(cache.join("skills/notes/SKILL.md"), NOTES)?;
+    fs::write(cache.join("skills/notes/SKILL.md"), notes)?;
     fs::write(
         home.join(".claude/plugins/installed_plugins.json"),
         format!(
@@ -4098,7 +4099,7 @@ fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
         .replace(true, [HarnessId::ClaudeCode, HarnessId::Cursor]);
     fixture.runtime().request_plugin_observation();
     fixture.runtime().run_until_idle();
-    Ok(())
+    Ok(cache)
 }
 
 fn adopt_awaiting(fixture: &Fixture) -> TestResult<usize> {
@@ -4123,13 +4124,14 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
     };
     write_market(&fixture, "1.0.0", NOTES_WITH_TOOLS)?;
     let commit = fixture.commit("market")?;
-    claude_installed_without_commit(&fixture)?;
+    let installed = claude_installed_without_commit(&fixture, NOTES_WITH_TOOLS)?;
     assert!(source_statuses(fixture.runtime())?.is_empty());
     assert_eq!(
         harness_plugins::harness_plugins(fixture.runtime())?.awaiting_check,
         [engine::plugin_provision::AwaitingPlugin {
             repository: "github.com/acme/skills".into(),
             plugin: "release-tools".into(),
+            folders: vec![installed],
         }]
     );
 
@@ -4159,7 +4161,7 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
         store
             .file_declines(notes_member.resource_id.as_str())?
             .is_empty(),
-        "locally installed awaiting plugin auto-approves its permissions"
+        "the installed copy already has its permissions"
     );
     assert!(
         !store
@@ -4197,6 +4199,56 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
     Ok(())
 }
 
+/// The marketplace's skill asks for `Bash(git push:*)`. Its permissions are declined when Claude
+/// Code installed `installed`, or when that copy is gone by the check.
+fn assert_new_permissions_declined(name: &str, installed: &str, copy_gone: bool) -> TestResult {
+    let Some(fixture) = Fixture::new(name)? else {
+        return Ok(());
+    };
+    write_market(&fixture, "1.0.0", NOTES_WITH_TOOLS)?;
+    fixture.commit("market")?;
+    let folder = claude_installed_without_commit(&fixture, installed)?;
+    if copy_gone {
+        fs::remove_dir_all(folder)?;
+    }
+
+    assert_eq!(adopt_awaiting(&fixture)?, 1);
+
+    let statuses = source_statuses(fixture.runtime())?;
+    let notes = statuses
+        .iter()
+        .flat_map(|status| &status.members)
+        .find(|member| member.name == "release-notes")
+        .ok_or("expected release-notes member")?;
+    let store = storage::library_store::LibraryStore::open(fixture.library())?;
+    assert!(store.file_approvals(notes.resource_id.as_str())?.is_empty());
+    let declined: Vec<_> = store
+        .file_declines(notes.resource_id.as_str())?
+        .into_iter()
+        .map(|decline| decline.path)
+        .collect();
+    assert_eq!(declined, ["SKILL.md"]);
+    Ok(())
+}
+
+#[test]
+fn a_check_declines_permissions_the_installed_plugin_does_not_have() -> TestResult {
+    assert_new_permissions_declined(
+        "a_check_declines_permissions_the_installed_plugin_does_not_have",
+        NOTES,
+        false,
+    )
+}
+
+#[test]
+fn a_check_declines_permissions_when_the_installed_plugin_cannot_be_read() -> TestResult {
+    assert_new_permissions_declined(
+        "a_check_declines_permissions_when_the_installed_plugin_cannot_be_read",
+        NOTES_WITH_TOOLS,
+        true,
+    )
+}
+
 #[test]
 fn before_setup_is_confirmed_a_check_brings_in_no_plugin() -> TestResult {
     let Some(fixture) = Fixture::new("before_setup_is_confirmed_a_check_brings_in_no_plugin")?
@@ -4205,7 +4257,7 @@ fn before_setup_is_confirmed_a_check_brings_in_no_plugin() -> TestResult {
     };
     write_market(&fixture, "1.0.0", NOTES)?;
     fixture.commit("market")?;
-    claude_installed_without_commit(&fixture)?;
+    claude_installed_without_commit(&fixture, NOTES)?;
     fixture.runtime().harness_configuration().replace(false, []);
 
     assert_eq!(adopt_awaiting(&fixture)?, 0);
@@ -4234,7 +4286,7 @@ fn with_harness_checks_off_a_plugin_without_a_commit_is_counted_not_fetched() ->
          harness_configuration_confirmed=true\nenabled_harnesses_mask=3\n\
          adopt_harness_plugins=true\ndismissed_announcement_id=0\n",
     )?;
-    claude_installed_without_commit(&fixture)?;
+    claude_installed_without_commit(&fixture, NOTES)?;
 
     assert_eq!(adopt_awaiting(&fixture)?, 0);
 

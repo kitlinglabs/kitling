@@ -817,7 +817,7 @@ impl SqliteLibraryBackend {
         let rows = self.with_projection_index_store(LibraryStore::harness_plugin_adoptions)?;
         let followed = self.with_projection_index_store(LibraryStore::followed_plugins)?;
         let mut harnesses = BTreeMap::<HarnessId, HarnessPluginSummary>::new();
-        let mut awaiting_check = Vec::new();
+        let mut awaiting_check = BTreeMap::<(String, String), Vec<PathBuf>>::new();
         for plugin in &plugins {
             let summary = harnesses.entry(plugin.harness).or_default();
             let row = rows
@@ -837,10 +837,10 @@ impl SqliteLibraryBackend {
                         // The next adoption run brings it in.
                         None
                     } else if automatic_checks {
-                        awaiting_check.push(AwaitingPlugin {
-                            repository: repository.clone(),
-                            plugin: plugin.plugin.clone(),
-                        });
+                        awaiting_check
+                            .entry((repository.clone(), plugin.plugin.clone()))
+                            .or_default()
+                            .extend(plugin.folder.clone());
                         None
                     } else {
                         Some(UnfollowableReason::NoCommit)
@@ -855,11 +855,16 @@ impl SqliteLibraryBackend {
                 });
             }
         }
-        awaiting_check.sort();
-        awaiting_check.dedup();
         Ok(HarnessPluginsReport {
             harnesses: harnesses.into_iter().collect(),
-            awaiting_check,
+            awaiting_check: awaiting_check
+                .into_iter()
+                .map(|((repository, plugin), folders)| AwaitingPlugin {
+                    repository,
+                    plugin,
+                    folders,
+                })
+                .collect(),
             unread,
         })
     }
