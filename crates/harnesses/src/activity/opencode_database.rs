@@ -21,6 +21,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use engine::insights::activity::MAX_SESSION_OBSERVATIONS_PER_SCAN;
 use rusqlite::{Connection, OpenFlags, params};
 
 use super::path_matcher::{ActivityPathMatcher, NameMatcher};
@@ -36,6 +37,8 @@ pub const OPENCODE_DATABASE_FILE: &str = "opencode.db";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OpenCodeLimits {
     pub max_rows: u32,
+    /// The engine refuses a batch with more sessions than it keeps per scan.
+    pub max_sessions: u32,
     /// How long a read waits for `OpenCode` to let go of its database.
     pub busy_timeout: std::time::Duration,
 }
@@ -44,6 +47,7 @@ impl Default for OpenCodeLimits {
     fn default() -> Self {
         Self {
             max_rows: 20_000,
+            max_sessions: u32::try_from(MAX_SESSION_OBSERVATIONS_PER_SCAN).unwrap_or(u32::MAX),
             busy_timeout: std::time::Duration::from_secs(2),
         }
     }
@@ -81,7 +85,7 @@ fn read_sessions(
          WHERE parent_id IS NULL AND time_created >= ?1
          ORDER BY time_created, id LIMIT ?2",
     )?;
-    let rows = sessions.query_map(params![since, limits.max_rows], |row| {
+    let rows = sessions.query_map(params![since, limits.max_sessions], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;
     let mut read = 0;
@@ -95,7 +99,7 @@ fn read_sessions(
             started_at_ms,
         });
     }
-    scan.bounded(read, last, limits);
+    scan.bounded(read, last, limits.max_sessions);
     Ok(())
 }
 
@@ -179,7 +183,7 @@ fn read_tool_parts<'resources>(
             );
         }
     }
-    scan.bounded(read, last, limits);
+    scan.bounded(read, last, limits.max_rows);
     Ok(())
 }
 
@@ -223,7 +227,7 @@ fn read_skill_messages(
             );
         }
     }
-    scan.bounded(read, last, limits);
+    scan.bounded(read, last, limits.max_rows);
     Ok(())
 }
 
@@ -267,8 +271,8 @@ impl Scan {
         }
     }
 
-    fn bounded(&mut self, read: u32, last_ms: Option<i64>, limits: OpenCodeLimits) {
-        if read >= limits.max_rows
+    fn bounded(&mut self, read: u32, last_ms: Option<i64>, limit: u32) {
+        if read >= limit
             && let Some(last_ms) = last_ms
         {
             self.resume_from_ms = Some(self.resume_from_ms.map_or(last_ms, |at| at.min(last_ms)));

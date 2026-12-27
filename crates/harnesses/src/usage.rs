@@ -1165,6 +1165,51 @@ mod tests {
     }
 
     #[test]
+    fn an_opencode_history_over_the_session_limit_is_read_in_pages() -> TestResult {
+        use engine::insights::activity::MAX_SESSION_OBSERVATIONS_PER_SCAN;
+        let (_home, gateway, source, root) = usage_source(HarnessId::OpenCode)?;
+        fs::create_dir_all(&root)?;
+        let database = rusqlite::Connection::open(root.join(OPENCODE_DATABASE_FILE))?;
+        database.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+                 seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER,
+                 type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);",
+        )?;
+        let total = MAX_SESSION_OBSERVATIONS_PER_SCAN + 1;
+        database.execute(
+            "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < ?1)
+             INSERT INTO session_v2 SELECT 's' || n, NULL, n, n FROM numbers",
+            [i64::try_from(total)?],
+        )?;
+
+        let mut scan = full_scan(source, Vec::new(), 9_000);
+        let first = gateway.observe(&scan)?;
+        first.validate()?;
+        assert_eq!(first.sessions.len(), MAX_SESSION_OBSERVATIONS_PER_SCAN);
+        assert!(first.resume_recommended);
+
+        scan.checkpoint = Some(first.checkpoint);
+        let rest = gateway.observe(&scan)?;
+        rest.validate()?;
+        assert!(!rest.resume_recommended);
+        assert!(matches!(
+            rest.checkpoint.coverage,
+            UsageSourceCoverage::Complete { .. }
+        ));
+        let read = first
+            .sessions
+            .iter()
+            .chain(&rest.sessions)
+            .map(|session| &session.session_key)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(read.len(), total);
+        Ok(())
+    }
+
+    #[test]
     fn a_locked_opencode_database_is_unreadable_until_it_is_released() -> TestResult {
         let (_home, _gateway, source, root) = usage_source(HarnessId::OpenCode)?;
         fs::create_dir_all(&root)?;
