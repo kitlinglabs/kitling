@@ -775,8 +775,9 @@ fn user_harnesses(resource: &ResourceEvidence) -> BTreeSet<HarnessId> {
 /// ([`OfferGrade::Recorded`]); a Skill the list never named counts none. Anything else counts
 /// the sessions since Kitling first saw it there ([`OfferGrade::Inferred`]). When storage has no
 /// first-seen count, a Resource there since before the window (or at an unknown time) counts
-/// every session and one that arrived inside it counts none. Never more than the harness's
-/// sessions.
+/// every session and one that arrived inside it counts none; one the harness has only in
+/// Projects counts none either, since its sessions elsewhere could not use it. Never more than
+/// the harness's sessions.
 #[must_use]
 pub fn offered_sessions(
     resource: &ResourceEvidence,
@@ -799,7 +800,9 @@ pub fn offered_sessions(
         .and_then(|availability| availability.exposed_sessions)
         .unwrap_or_else(|| {
             let cutoff_ms = request.window.cutoff_ms(request.now_ms);
-            if exposed_since_ms(resource, harness.harness)
+            if only_in_projects(resource, harness.harness) {
+                0
+            } else if exposed_since_ms(resource, harness.harness)
                 .is_none_or(|since| cutoff_ms.is_none_or(|cutoff| since <= cutoff))
             {
                 harness.sessions
@@ -811,6 +814,16 @@ pub fn offered_sessions(
         grade: OfferGrade::Inferred,
         sessions: sessions.min(harness.sessions),
     }
+}
+
+fn only_in_projects(resource: &ResourceEvidence, harness: HarnessId) -> bool {
+    let mut scopes = resource
+        .deliveries
+        .iter()
+        .filter(|delivery| delivery.harness == harness)
+        .map(|delivery| delivery.scope)
+        .peekable();
+    scopes.peek().is_some() && scopes.all(|scope| scope == Scope::Project)
 }
 
 fn exposed_since_ms(resource: &ResourceEvidence, harness: HarnessId) -> Option<i64> {
@@ -1466,6 +1479,34 @@ mod tests {
             verdict(&harnesses, Some(140), Some(OLD), ResourceKind::Skill),
             never_used,
             "a recorded list needs no history before the window"
+        );
+    }
+
+    #[test]
+    fn sessions_outside_a_project_never_make_its_own_resource_unused() {
+        let mut agent = resource("reviewer", "Reviewer");
+        agent.kind = ResourceKind::Agent;
+        let judged = |agent: &ResourceEvidence| {
+            let verdict = classify(agent, &reporting(), None, &request());
+            likely_unused(&row(agent, &reporting(), &[], verdict, &request()))
+        };
+        agent.deliveries = vec![delivery(HarnessId::ClaudeCode, Scope::Project)];
+        assert_eq!(
+            offered_sessions(&agent, &reporting()[0], &request()),
+            OfferedSessions {
+                grade: OfferGrade::Inferred,
+                sessions: 0,
+            }
+        );
+        assert!(!judged(&agent));
+
+        agent
+            .deliveries
+            .push(delivery(HarnessId::ClaudeCode, Scope::User));
+        assert_eq!(
+            offered_sessions(&agent, &reporting()[0], &request()).sessions,
+            10,
+            "at user scope too, every session could have used it"
         );
     }
 
