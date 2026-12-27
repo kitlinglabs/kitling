@@ -526,9 +526,10 @@ fn part_of(
     }
 }
 
+/// What `rows` add to every session together.
 fn sum(rows: &[LoadRow]) -> u64 {
     rows.iter()
-        .fold(0_u64, |total, row| total.saturating_add(row.tokens))
+        .fold(0_u64, |total, row| total.saturating_add(row.idle_tokens))
 }
 
 /// `count` is already written out.

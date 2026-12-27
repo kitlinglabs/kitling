@@ -1111,8 +1111,9 @@ pub(crate) struct LoadRow {
     /// An unused row judged on fewer than [`LOW_EVIDENCE_SESSIONS`] sessions: its `detail`
     /// says so, drawn as a warning.
     pub(crate) low_evidence: bool,
-    /// What `cost` counts, so a list made from some of a group's rows can add them up.
-    pub(crate) tokens: u64,
+    /// What it adds to every session, whatever `cost` counts, so a list made from some of a
+    /// group's rows can say what they save; 0 while its listing size isn't known.
+    pub(crate) idle_tokens: u64,
     pub(crate) label: String,
     pub(crate) evidence: String,
     pub(crate) edit: &'static str,
@@ -1288,7 +1289,7 @@ fn load_row(row: &UsageRow, group: GroupKind, unit: CostUnit, now_ms: i64) -> Lo
         cost,
         low_evidence: group == GroupKind::NotPickedUp
             && unused_sessions(row) < LOW_EVIDENCE_SESSIONS,
-        tokens,
+        idle_tokens: row.idle_tokens,
         evidence: row_evidence(row, now_ms),
         edit: if row.kind == ResourceKind::Instruction {
             EDIT

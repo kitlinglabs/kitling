@@ -29,6 +29,18 @@ fn fixes(summary: &Summary) -> Vec<(FixOpen, &str, Option<&str>, &str)> {
 }
 
 #[test]
+fn a_fix_saves_nothing_known_while_only_the_cost_of_a_use_is() {
+    let mut overview = overview_with_candidates();
+    for row in overview.candidates.iter_mut().chain(&mut overview.listed) {
+        row.idle_tokens = 0;
+        row.per_use_tokens = Some(6_200);
+    }
+    let summary = summary_of(&overview);
+    let saves: Vec<_> = summary.fixes.iter().map(|fix| fix.saves.clone()).collect();
+    assert_eq!(saves, [None, None]);
+}
+
+#[test]
 fn fixes_lead_with_the_largest_saving() {
     let summary = summary_of(&overview_with_candidates());
     assert_eq!(
