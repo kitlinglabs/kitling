@@ -106,7 +106,8 @@ Failures set `ok: false` and `error: {"code", "message"}`; the message also goes
 | 7 | `approval_required`, `approval_denied`, `setup_required` (Set up evals in the app first) |
 | 8 | `app_unavailable` |
 | 9 | `kitling eval --baseline`: Triggers or Task got worse |
-| 130 | stopped by Ctrl-C; `kitling eval`: also by SIGTERM |
+| 129, 143 | stopped by a closed terminal, by SIGTERM |
+| 130 | stopped by Ctrl-C; `kitling eval`: also by a closed terminal or SIGTERM |
 
 `kitling eval --json` also says how the run ended as `runStatus` (`done`, `failed` or
 `cancelled`). `--write-results` writes only after a run that is `done`.

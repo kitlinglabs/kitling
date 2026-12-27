@@ -12,6 +12,7 @@ mod eval_words;
 mod mcp;
 mod mcp_eval;
 mod output;
+mod signals;
 mod transport;
 
 use args::{Cli, ContextAction, PolicyAction, PromptAction, Verb};
@@ -29,25 +30,6 @@ use transport::Target;
 fn main() {
     let cli = Cli::parse();
     std::process::exit(run(cli));
-}
-
-/// Kills any `process_group(0)` children spawned by this CLI process (such as in-process git
-/// fetches) before exiting on SIGINT/SIGTERM, so orphaned children cannot keep writing after
-/// the process releases its file locks.
-fn install_child_group_signal_cleanup() {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) else {
-        return;
-    };
-    let _ = std::thread::Builder::new()
-        .name("kitling-signal-cleanup".to_owned())
-        .spawn(move || {
-            if let Some(signal) = signals.forever().next() {
-                harnesses::process::kill_active_process_groups();
-                let code = if signal == SIGTERM { 143 } else { 130 };
-                std::process::exit(code);
-            }
-        });
 }
 
 fn fail(code: ErrorCode, message: impl Into<String>, json: bool) -> i32 {
@@ -72,7 +54,7 @@ fn run(cli: Cli) -> i32 {
             None => eval::run(&arguments, json),
         };
     }
-    install_child_group_signal_cleanup();
+    signals::exit_with_children();
     let explicit_library = cli.library.is_some();
     let Some(library) = cli.library.or_else(library_on_this_mac) else {
         return fail(

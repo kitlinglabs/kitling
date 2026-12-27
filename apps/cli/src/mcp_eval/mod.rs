@@ -26,7 +26,8 @@ use harnesses::trial::Env;
 use serde::Serialize;
 
 use crate::args::{McpEvalArgs, SplitChoice};
-use crate::eval::{CANCELLED_EXIT_CODE, fail, interrupt_flag, lookup};
+use crate::eval::{CANCELLED_EXIT_CODE, fail, lookup};
+use crate::signals::interrupt_flag;
 use sandbox::Sandbox;
 use suite::{McpCase, McpGrader, McpSuite};
 

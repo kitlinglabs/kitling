@@ -11,8 +11,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
@@ -34,11 +32,12 @@ use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
 use crate::args::EvalArgs;
 use crate::eval_words;
+use crate::signals::interrupt_flag;
 
 /// No try could finish, such as in a signed-out harness, or a harness refused its model.
 pub const FAILED_EXIT_CODE: i32 = 1;
 pub const REGRESSION_EXIT_CODE: i32 = 9;
-/// Stopped by Ctrl-C or SIGTERM.
+/// Stopped by Ctrl-C, SIGTERM or a closed terminal.
 pub const CANCELLED_EXIT_CODE: i32 = 130;
 
 pub fn lookup(name: &str) -> Option<OsString> {
@@ -48,25 +47,6 @@ pub fn lookup(name: &str) -> Option<OsString> {
 pub fn fail(message: impl std::fmt::Display) -> i32 {
     eprintln!("kitling: {message}");
     2
-}
-
-/// A flag Ctrl-C (SIGINT) and SIGTERM set, passed to a run as its `cancel`: the runner then
-/// kills each trial's process group, so no agent session keeps running after `kitling` stops.
-/// A second signal while the run winds down exits at once.
-pub fn interrupt_flag() -> Arc<AtomicBool> {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    let cancel = Arc::new(AtomicBool::new(false));
-    for signal in [SIGINT, SIGTERM] {
-        // The order matters: the first signal only sets the flag; the conditional shutdown
-        // registered first exits on a signal that arrives after the flag is already set.
-        let registered =
-            signal_hook::flag::register_conditional_shutdown(signal, 130, Arc::clone(&cancel))
-                .and_then(|_| signal_hook::flag::register(signal, Arc::clone(&cancel)));
-        if let Err(error) = registered {
-            eprintln!("kitling: Ctrl-C won't stop the trials cleanly: {error}");
-        }
-    }
-    cancel
 }
 
 pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
