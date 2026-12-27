@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 /// user executables: installers' own folders, version-manager shims, pnpm's global folder (its
 /// macOS, then Linux default), the `n` folder `n-install` creates, and fnm's default Node
 /// version (its Linux/XDG, then macOS default).
-const USER_BIN_FOLDERS: [&str; 14] = [
+const USER_BIN_FOLDERS: [&str; 15] = [
     ".local/bin",
     ".claude/local",
+    ".amp/bin",
     ".bun/bin",
     ".opencode/bin",
     ".volta/bin",
@@ -95,6 +96,17 @@ pub(crate) fn candidate_paths(
     home: Option<&Path>,
     include_system: bool,
 ) -> Vec<PathBuf> {
+    candidate_folders(path, home, include_system)
+        .into_iter()
+        .map(|folder| folder.join(name))
+        .collect()
+}
+
+fn candidate_folders(
+    path: Option<&OsStr>,
+    home: Option<&Path>,
+    include_system: bool,
+) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = path.map_or_default(|path| {
         std::env::split_paths(path)
             .filter(|folder| folder.is_absolute())
@@ -108,18 +120,32 @@ pub(crate) fn candidate_paths(
         folders.push(PathBuf::from("/usr/local/bin"));
     }
     folders
+}
+
+/// The `PATH` to run `command` with: its own folder, then every folder [`find_command`]
+/// searches.
+///
+/// A script's `#!/usr/bin/env node` then finds a Node that a version manager installed, which
+/// the short `PATH` of an app started from the Dock lacks.
+#[must_use]
+pub fn child_path(command: &Path, path: Option<&OsStr>, home: Option<&Path>) -> OsString {
+    let folders = command
+        .parent()
+        .map(Path::to_path_buf)
         .into_iter()
-        .map(|folder| folder.join(name))
-        .collect()
+        .chain(candidate_folders(path, home, true))
+        // One folder with a separator in its name would make the whole list unusable.
+        .filter(|folder| std::env::join_paths([folder]).is_ok());
+    std::env::join_paths(folders).unwrap_or_default()
 }
 
 /// A harness command `name`, found where harnesses install.
 ///
 /// `PATH` comes first (absolute entries only: a relative one would resolve against whatever
 /// folder the app runs in), then the folders installers, package managers and version managers
-/// use under `home` (`~/.local/bin`, `~/.claude/local`, `~/.bun/bin`, `~/.opencode/bin`, shims,
-/// pnpm, `n`, and each Node version nvm or fnm installed, the highest first), then Homebrew's:
-/// an app started from the Dock has a short `PATH`.
+/// use under `home` (`~/.local/bin`, `~/.claude/local`, `~/.amp/bin`, `~/.bun/bin`,
+/// `~/.opencode/bin`, shims, pnpm, `n`, and each Node version nvm or fnm installed, the highest
+/// first), then Homebrew's: an app started from the Dock has a short `PATH`.
 #[must_use]
 pub fn find_command(name: &str, path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
     candidate_paths(name, path, home, true)
@@ -182,6 +208,30 @@ mod tests {
             Some(first),
             "PATH comes first"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_child_finds_the_node_a_version_manager_installed() -> std::io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let node = home.path().join(".nvm/versions/node/v22.1.0/bin");
+        executable(&node, "node")?;
+        let command = home.path().join(".npm-global/bin/claude");
+        let path = child_path(
+            &command,
+            Some(OsStr::new("/usr/bin:/bin")),
+            Some(home.path()),
+        );
+        let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(
+            folders[..3],
+            [
+                home.path().join(".npm-global/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+            ]
+        );
+        assert!(folders.contains(&node));
         Ok(())
     }
 

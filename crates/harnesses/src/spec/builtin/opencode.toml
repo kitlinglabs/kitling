@@ -121,5 +121,5 @@ apps = ["OpenCode.app"]
 # OpenCode's own command writes whichever config shape the installed version reads.
 [mcp_client]
 settings = { files = ["opencode.jsonc", "opencode.json", "config.json"], new_file = "opencode.json", format = "opencode-json" }
-connect = { program = "opencode", home_locations = [".opencode/bin/opencode", ".local/bin/opencode", ".bun/bin/opencode"], args = ["mcp", "add", "{server}", "--global", "--", "{cli}", "mcp", "--agent", "{harness}"] }
+connect = { program = "opencode", args = ["mcp", "add", "{server}", "--global", "--", "{cli}", "mcp", "--agent", "{harness}"] }
 prompt_command = "/kitling:{prompt}"

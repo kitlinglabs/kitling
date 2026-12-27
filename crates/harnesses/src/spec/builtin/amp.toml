@@ -76,4 +76,4 @@ commands = ["amp"]
 # MCP prompts.
 [mcp_client]
 settings = { files = ["settings.jsonc", "settings.json"], new_file = "settings.json", format = "amp-jsonc" }
-connect = { program = "amp", home_locations = [".amp/bin/amp", ".local/bin/amp", ".bun/bin/amp"], args = ["mcp", "add", "{server}", "--", "{cli}", "mcp", "--agent", "{harness}"] }
+connect = { program = "amp", args = ["mcp", "add", "{server}", "--", "{cli}", "mcp", "--agent", "{harness}"] }

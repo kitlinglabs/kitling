@@ -100,9 +100,6 @@ pub enum McpSettingsFormat {
 #[serde(deny_unknown_fields)]
 pub struct McpConnectCommandSpec {
     pub program: String,
-    /// Where an installer puts the program in the home folder, tried when it is not on `PATH`.
-    #[serde(default)]
-    pub home_locations: Vec<String>,
     pub args: Vec<String>,
 }
 

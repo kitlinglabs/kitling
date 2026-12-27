@@ -196,5 +196,5 @@ apps = ["Claude.app"]
 # ~/.claude, or inside CLAUDE_CONFIG_DIR when that is set.
 [mcp_client]
 settings = { files = [".claude.json"], format = "claude-json", beside_default_root = true }
-connect = { program = "claude", home_locations = [".claude/local/claude", ".local/bin/claude"], args = ["mcp", "add", "--scope", "user", "{server}", "--", "{cli}", "mcp", "--agent", "{harness}"] }
+connect = { program = "claude", args = ["mcp", "add", "--scope", "user", "{server}", "--", "{cli}", "mcp", "--agent", "{harness}"] }
 prompt_command = "/mcp__kitling__{prompt}"

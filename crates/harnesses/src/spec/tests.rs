@@ -1192,11 +1192,6 @@ connect = { program = "/bin/sh", args = ["{harness}"] }"#,
             "must be a bare executable name",
         ),
         (
-            r#"settings = { files = ["mcp.json"], format = "mcp-servers-json" }
-connect = { program = "example", home_locations = ["../bin/example"], args = ["{harness}"] }"#,
-            "..",
-        ),
-        (
             r#"settings = { files = ["mcp.json"], format = "mcp-servers-json", new_file = "../mcp.json" }"#,
             "..",
         ),

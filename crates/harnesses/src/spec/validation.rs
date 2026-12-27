@@ -414,9 +414,6 @@ impl HarnessSpec {
                     connect.program
                 )));
             }
-            for location in &connect.home_locations {
-                self.safe(location, false)?;
-            }
             for argument in &connect.args {
                 for (name, _) in argument
                     .split('{')

@@ -6,10 +6,14 @@ use desktop_app::agent_setup::{
     McpConnection,
 };
 use domain::harness::HarnessId;
+use harnesses::command_path::{child_path, find_command};
 use harnesses::spec::mcp_client::{self, McpClientSpec, McpSettingsFormat};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const MCP_ADD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reach {
@@ -507,11 +511,7 @@ fn connect(client: McpClient, access: Reach) -> Result<(), McpConnectError> {
         if connection(client) == McpConnection::Connected {
             return Ok(());
         }
-        let home_locations = spec
-            .connect
-            .as_ref()
-            .map_or(&[][..], |connect| &connect.home_locations);
-        return run_mcp_add(program, home_locations, &args);
+        return run_mcp_add(program, &args);
     }
     let path = settings_file(client)?;
     if let Some(extension) = &spec.extension
@@ -545,27 +545,19 @@ fn settings_file(client: McpClient) -> Result<PathBuf, McpConnectError> {
     settings_path(client).ok_or_else(|| McpConnectError::Io("no home folder".to_owned()))
 }
 
-fn run_mcp_add(
-    program: &str,
-    home_locations: &[String],
-    args: &[String],
-) -> Result<(), McpConnectError> {
+fn run_mcp_add(program: &str, args: &[String]) -> Result<(), McpConnectError> {
     let home = home_directory();
-    let path_variable = std::env::var_os("PATH");
-    let found = command_candidates(
-        program,
-        home_locations,
-        home.as_deref(),
-        path_variable.as_deref(),
+    let path = std::env::var_os("PATH");
+    let found = find_command(program, path.as_deref(), home.as_deref())
+        .ok_or_else(|| McpConnectError::CommandNotFound(program.to_owned()))?;
+    let output = harnesses::process::run_with_deadline(
+        Command::new(&found)
+            .args(args)
+            .env("PATH", child_path(&found, path.as_deref(), home.as_deref())),
+        MCP_ADD_TIMEOUT,
+        MAX_OUTPUT_BYTES,
     )
-    .into_iter()
-    .find(|candidate| candidate.is_file())
-    .ok_or_else(|| McpConnectError::CommandNotFound(program.to_owned()))?;
-    let output = Command::new(&found)
-        .args(args)
-        .env("PATH", child_path(&found, path_variable.as_deref()))
-        .stdin(std::process::Stdio::null())
-        .output()?;
+    .map_err(|error| McpConnectError::CommandFailed(error.to_string()))?;
     if output.status.success() {
         return Ok(());
     }
@@ -580,40 +572,6 @@ fn run_mcp_add(
         stderr.trim()
     };
     Err(McpConnectError::CommandFailed(message.to_owned()))
-}
-
-fn command_candidates(
-    program: &str,
-    home_locations: &[String],
-    home: Option<&Path>,
-    path_variable: Option<&std::ffi::OsStr>,
-) -> Vec<PathBuf> {
-    let mut candidates: Vec<PathBuf> = path_variable.map_or_default(|value| {
-        std::env::split_paths(value)
-            .filter(|directory| !directory.as_os_str().is_empty())
-            .map(|directory| directory.join(program))
-            .collect()
-    });
-    if let Some(home) = home {
-        candidates.extend(home_locations.iter().map(|location| home.join(location)));
-    }
-    candidates.push(Path::new("/opt/homebrew/bin").join(program));
-    candidates.push(Path::new("/usr/local/bin").join(program));
-    candidates
-}
-
-fn child_path(program: &Path, path_variable: Option<&std::ffi::OsStr>) -> std::ffi::OsString {
-    let mut directories: Vec<PathBuf> = program
-        .parent()
-        .map(Path::to_path_buf)
-        .into_iter()
-        .collect();
-    directories.push(PathBuf::from("/opt/homebrew/bin"));
-    directories.push(PathBuf::from("/usr/local/bin"));
-    if let Some(value) = path_variable {
-        directories.extend(std::env::split_paths(value));
-    }
-    std::env::join_paths(directories).unwrap_or_else(|_| path_variable.unwrap_or_default().into())
 }
 
 fn add_kitling_to_settings_file(
@@ -727,12 +685,6 @@ mod tests {
         client_spec(client)
             .unwrap_or_else(|| panic!("an MCP client"))
             .server_entry(client.harness().wire_value())
-    }
-
-    fn home_locations(harness: HarnessId) -> &'static [String] {
-        client_spec(of(harness))
-            .and_then(|spec| spec.connect.as_ref())
-            .map_or(&[], |connect| &connect.home_locations)
     }
 
     #[test]
@@ -1155,29 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn opencode_is_looked_for_on_the_path_then_in_its_install_folder() {
-        let path_variable = std::env::join_paths(["/first/bin"]).ok();
-        let candidates = command_candidates(
-            "opencode",
-            home_locations(HarnessId::OpenCode),
-            Some(Path::new("/home/me")),
-            path_variable.as_deref(),
-        );
-        let expected: Vec<PathBuf> = [
-            "/first/bin/opencode",
-            "/home/me/.opencode/bin/opencode",
-            "/home/me/.local/bin/opencode",
-            "/home/me/.bun/bin/opencode",
-            "/opt/homebrew/bin/opencode",
-            "/usr/local/bin/opencode",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
-        assert_eq!(candidates, expected);
-    }
-
-    #[test]
     fn pi_settings_name_the_adapter_by_source() {
         assert_eq!(
             settings_list_package(r#"{"packages":["npm:pi-mcp-adapter"]}"#, "pi-mcp-adapter"),
@@ -1414,39 +1343,6 @@ mod tests {
             McpConnection::Connected
         );
         Ok(())
-    }
-
-    #[test]
-    fn claude_is_looked_for_on_the_path_then_in_install_locations() {
-        let path_variable = std::env::join_paths(["/first/bin", "/second/bin"]).ok();
-        let claude = |home: Option<&Path>, path_variable: Option<&std::ffi::OsStr>| {
-            command_candidates(
-                "claude",
-                home_locations(HarnessId::ClaudeCode),
-                home,
-                path_variable,
-            )
-        };
-        let candidates = claude(Some(Path::new("/home/me")), path_variable.as_deref());
-        let expected: Vec<PathBuf> = [
-            "/first/bin/claude",
-            "/second/bin/claude",
-            "/home/me/.claude/local/claude",
-            "/home/me/.local/bin/claude",
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
-        assert_eq!(candidates, expected);
-        assert_eq!(
-            claude(None, None),
-            vec![
-                PathBuf::from("/opt/homebrew/bin/claude"),
-                PathBuf::from("/usr/local/bin/claude"),
-            ]
-        );
     }
 
     #[test]
