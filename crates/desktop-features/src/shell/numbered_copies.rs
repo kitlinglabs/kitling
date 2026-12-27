@@ -6,6 +6,7 @@
 use super::change_notices::HeldNotice;
 use super::desktop_shell::KitlingDesktop;
 use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::shell::native_sheet::detach_in_host;
 use crate::shell::sheet_dialogs::Sheet;
 use crate::shell::sheet_dialogs::open_sheet_dialog;
 use desktop_app::navigation::Route;
@@ -213,31 +214,29 @@ impl NumberedCopiesFooter {
             .global::<ApplicationSupervisor>()
             .handle()
             .resolve_numbered_copies(&library_id, remove, cx);
-        window
-            .spawn(cx, async move |cx| {
-                let result = task.await;
-                let _ = cx.update(|window, cx| {
-                    let _ = library.update(cx, |library, cx| {
-                        library.close_sheet(Sheet::NumberedCopies, cx);
-                    });
-                    match result {
-                        Ok(removed) if remove => window
-                            .push_notification(Notification::success(removed_message(removed)), cx),
-                        Ok(_) => {}
-                        Err(error) => {
-                            tracing::warn!(%error, "could not resolve copies made by mistake");
-                            window.push_notification(
-                                Notification::error(
-                                    "Kitling couldn't record your answer. It asks again next \
-                                     launch.",
-                                ),
-                                cx,
-                            );
-                        }
-                    }
+        // The answer is said in the window under the sheet, which closes with it.
+        detach_in_host(window, cx, async move |_, cx| {
+            let result = task.await;
+            let _ = cx.update(|window, cx| {
+                let _ = library.update(cx, |library, cx| {
+                    library.close_sheet(Sheet::NumberedCopies, cx);
                 });
-            })
-            .detach();
+                match result {
+                    Ok(removed) if remove => window
+                        .push_notification(Notification::success(removed_message(removed)), cx),
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "could not resolve copies made by mistake");
+                        window.push_notification(
+                            Notification::error(
+                                "Kitling couldn't record your answer. It asks again next launch.",
+                            ),
+                            cx,
+                        );
+                    }
+                }
+            });
+        });
     }
 }
 
@@ -279,5 +278,32 @@ mod tests {
     fn the_remove_button_counts_the_copies() {
         assert_eq!(remove_label(1), "Remove 1 extra copy");
         assert_eq!(remove_label(3), "Remove 3 extra copies");
+    }
+
+    #[gpui::test]
+    fn the_result_is_said_in_the_window_the_sheet_closes_over(cx: &mut gpui::TestAppContext) {
+        use crate::test_harness::{
+            TempLibrary, click, notice_count, open_library, settle_library, topmost_sheet,
+        };
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        let resource_id = library
+            .create_skill("Impact", "# Impact")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        view.update_in(cx, |view, window, cx| {
+            let copies = vec![NumberedCopy {
+                resource_id,
+                name: "Impact".to_owned(),
+                path: "~/.claude/skills/impact-2".to_owned(),
+            }];
+            view.offer_numbered_copies(copies, window, cx);
+        });
+        settle_library(cx);
+        let before = notice_count(cx);
+
+        click("numbered-copies-remove", cx);
+        settle_library(cx);
+        assert!(topmost_sheet(cx).is_none());
+        assert_eq!(notice_count(cx), before + 1);
     }
 }
