@@ -2258,6 +2258,50 @@ fn a_panicked_reconciliation_step_resumes_past_its_position_and_ends() -> TestRe
 }
 
 #[test]
+fn a_panic_on_a_passes_first_resource_still_delivers_the_rest() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    let harness = CreateHarness::new(
+        &home,
+        &library,
+        &HarnessConfiguration::new(true, [domain::harness::HarnessId::ClaudeCode]),
+    );
+    harness.scheduler().set_automatic_paused(true);
+    for name in ["First", "Second"] {
+        harness.create(domain::inputs::CreateResourceInput {
+            name: name.into(),
+            ..skill_input(domain::resource::InvocationPolicy::default())
+        });
+    }
+    harness.scheduler().set_automatic_paused(false);
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    let delivered = || {
+        ["first", "second"]
+            .into_iter()
+            .filter(|slug| {
+                home.join(".claude/skills")
+                    .join(slug)
+                    .join("SKILL.md")
+                    .is_file()
+            })
+            .count()
+    };
+
+    super::PANICKING_RESOURCE.with(|panics| panics.set(true));
+    harness.runtime.run_until_idle();
+
+    assert_eq!(delivered(), 1, "only the Resource that panicked waits");
+    Ok(())
+}
+
+#[test]
 fn a_reconciliation_step_discovers_targets_once() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");

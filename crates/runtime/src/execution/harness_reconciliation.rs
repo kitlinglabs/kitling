@@ -2,7 +2,9 @@
 //! read retries, and the queued install mutations it produces.
 
 use super::writes::execute_library_mutation;
-use super::{ExecutionOutcome, LaneRuntime, log_rejected_admission};
+use super::{
+    ExecutionOutcome, LaneRuntime, PanicSettlement, execute_contained, log_rejected_admission,
+};
 use crate::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use crate::reconciliation_request::{HarnessReconciliationRequest, HarnessReconciliationScope};
 use crate::scheduling::{
@@ -173,13 +175,49 @@ pub(crate) fn execute_harness_reconciliation(
     }
 
     let mut request = request.clone();
-    let (resource_id, mut next) = match reconciliation_resource(coordinator, &mut request) {
+    let reads_batch = !matches!(request.scope, HarnessReconciliationScope::Resource(_))
+        && request.pending_resource_ids.is_empty();
+    let (resource_id, next) = match reconciliation_resource(coordinator, &mut request) {
         Ok(ReadAnswer::Current(Some(step))) => step,
         Ok(ReadAnswer::Current(None) | ReadAnswer::Cancelled) => return step(None),
         // The scan wrote nothing into the request, so it reads the same batch again.
         Ok(ReadAnswer::Stale) => return reconciliation_read_stale(&request, None),
         Err(error) => return reconciliation_read_failed(&request, None, &error),
     };
+    // The job was taken without the batch just read, so its own settlement would end the pass
+    // for every Resource in it: a panic on the first skips only that one here.
+    let on_panic = reads_batch.then(|| PanicSettlement::ReconciliationStep { next: next.clone() });
+    let reconcile = || {
+        reconcile_resource(
+            coordinator,
+            &request,
+            resource_id,
+            next,
+            &active_harnesses,
+            scheduler,
+            runtime,
+        )
+    };
+    match on_panic {
+        Some(on_panic) => execute_contained(on_panic, reconcile),
+        None => reconcile(),
+    }
+}
+
+fn reconcile_resource(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    request: &HarnessReconciliationRequest,
+    resource_id: ResourceId,
+    mut next: Option<HarnessReconciliationRequest>,
+    active_harnesses: &[HarnessId],
+    scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
+) -> ExecutionOutcome {
+    #[cfg(test)]
+    assert!(
+        !super::PANICKING_RESOURCE.with(std::cell::Cell::take),
+        "injected Resource panic"
+    );
     let detail = match reconciliation_resource_detail(
         coordinator,
         resource_id,
@@ -188,9 +226,9 @@ pub(crate) fn execute_harness_reconciliation(
         Ok(ReadAnswer::Current(Some(detail))) => detail,
         Ok(ReadAnswer::Current(None)) => return step(next),
         // The batch just read stays in the request with this Resource at its front.
-        Ok(ReadAnswer::Stale) => return reconciliation_read_stale(&request, next),
+        Ok(ReadAnswer::Stale) => return reconciliation_read_stale(request, next),
         Ok(ReadAnswer::Cancelled) => return step(None),
-        Err(error) => return reconciliation_read_failed(&request, next, &error),
+        Err(error) => return reconciliation_read_failed(request, next, &error),
     };
     scheduler.taken_names().forget_excluded(&detail);
     // Every plan of this step, and every later step of the pass, reuses the Targets the pass's
@@ -205,13 +243,13 @@ pub(crate) fn execute_harness_reconciliation(
     }
     let targets = engine::target_application::automatic_delivery_order(
         &detail.resource,
-        automatic_reconciliation_targets(&detail, &request, &active_harnesses),
+        automatic_reconciliation_targets(&detail, request, active_harnesses),
     )
     .targets;
     let plan_inputs = super::in_sync_memo::PlanInputs::new(
         &detail,
         &(
-            &active_harnesses,
+            active_harnesses,
             &runtime.harness_configuration,
             &runtime.harness_environment,
         ),
@@ -234,31 +272,31 @@ pub(crate) fn execute_harness_reconciliation(
             &detail,
             &target,
             &discovered,
-            &request,
+            request,
             scheduler,
-            &active_harnesses,
+            active_harnesses,
             inputs.as_deref().map(|inputs| (&memo, inputs)),
         ) {
             ReconcileTargetOutcome::Continue => {}
             ReconcileTargetOutcome::Stop => break,
             // Targets already queued are in `processed_target_ids`, so only the rest plan again.
-            ReconcileTargetOutcome::Stale => return reconciliation_read_stale(&request, next),
+            ReconcileTargetOutcome::Stale => return reconciliation_read_stale(request, next),
             // The queued install resumes this pass once it completes.
             ReconcileTargetOutcome::Queued => return step(None),
         }
     }
-    record_edited_copies_beside_plugins(runtime, &detail, &request, &active_harnesses);
+    record_edited_copies_beside_plugins(runtime, &detail, request, active_harnesses);
     // Kitling's own copies a reader's folder now serves leave once the delivery above is queued
     // or done, so the harness never goes without the Skill in between; so do copies at a Target
     // that no longer takes the Resource's kind.
-    for target in kitling_copies_to_remove(&detail, &request, &active_harnesses) {
+    for target in kitling_copies_to_remove(&detail, request, active_harnesses) {
         if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
             continue;
         }
-        match remove_redundant_copy(coordinator, &detail, &target, &request, scheduler) {
+        match remove_redundant_copy(coordinator, &detail, &target, request, scheduler) {
             ReconcileTargetOutcome::Continue => {}
             ReconcileTargetOutcome::Stop => break,
-            ReconcileTargetOutcome::Stale => return reconciliation_read_stale(&request, next),
+            ReconcileTargetOutcome::Stale => return reconciliation_read_stale(request, next),
             ReconcileTargetOutcome::Queued => return step(None),
         }
     }

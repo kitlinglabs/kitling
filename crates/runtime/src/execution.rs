@@ -252,6 +252,9 @@ pub(crate) fn execute_contained(
 #[cfg(test)]
 thread_local! {
     pub(crate) static PANICKING_JOBS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Whether the next Resource a reconciliation step reconciles panics.
+    pub(crate) static PANICKING_RESOURCE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 pub(crate) fn execute_scheduled_library_work(
