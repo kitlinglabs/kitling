@@ -281,7 +281,7 @@ impl PromptView {
             && self.data_root.is_some()
             && !busy
             && self.title.read(cx).value().trim().is_empty()
-            && !self.body.read(cx).value().is_empty();
+            && self.body.read(cx).text().len() > 0;
         let save_shortcut = binding_keystroke(&SaveResource, "Kitling", cx);
         let os = cx.platform_info().os;
         let actions = h_flex()
@@ -319,7 +319,7 @@ impl PromptView {
             .child(
                 copy_button("copy-prompt", "Copy prompt", self.shows_copied(), cx)
                     // Nothing to copy until the draft has instructions.
-                    .disabled(self.body.read(cx).value().trim().is_empty())
+                    .disabled(self.body.read(cx).text().chars().all(char::is_whitespace))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_open_prompt(cx))),
             )
             .when(self.authoring.baseline().is_some(), |this| {
