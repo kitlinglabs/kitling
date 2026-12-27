@@ -6,7 +6,7 @@ use crate::error::{HarnessError, IoContext as _, Result};
 #[cfg(unix)]
 use crate::filesystem::confinement::open_confined_parent;
 use crate::filesystem::confinement::{validate_confined_absolute, validate_root};
-use chrono::{DateTime, Months, NaiveDate, Utc};
+use chrono::NaiveDate;
 #[cfg(unix)]
 use rustix::fs::{Mode, OFlags, openat};
 use std::fs::{self, File};
@@ -79,10 +79,9 @@ pub struct CandidatePage {
 /// Collects transcripts below `root`, the greatest relative path first, starting at `from` (a
 /// [`CandidatePage::next`]).
 ///
-/// Codex keeps rollouts in dated folders, `YYYY/MM/DD/<rollout>.jsonl`; those before `since_ms`
-/// are left out. Other paths carry no dates (Claude Code's `<project>/<session>.jsonl` and
-/// `<project>/<session>/subagents/<agent>.jsonl`), so a transcript last modified before
-/// `since_ms` is left out instead: it cannot contain a newer record.
+/// A transcript last modified before `since_ms` is left out: it cannot contain a newer record.
+/// The dates of Codex's folders (`YYYY/MM/DD/<rollout>.jsonl`) leave nothing out: a folder has
+/// the local date its sessions began, and a session resumed later is still written there.
 pub fn collect_candidates(
     format: TranscriptFormat,
     root: &Path,
@@ -95,9 +94,7 @@ pub fn collect_candidates(
         format,
         root,
         from,
-        first_day: cutoff_date(since_ms).filter(|_| format == TranscriptFormat::CodexRollout),
-        modified_since: modified_cutoff(since_ms)
-            .filter(|_| format != TranscriptFormat::CodexRollout),
+        modified_since: modified_cutoff(since_ms),
         max_files: limits.max_files,
         // Every page gets at least one entry further.
         remaining: limits.max_directory_entries.max(1),
@@ -122,7 +119,6 @@ struct CandidateWalk<'walk> {
     format: TranscriptFormat,
     root: &'walk Path,
     from: Option<&'walk str>,
-    first_day: Option<NaiveDate>,
     modified_since: Option<SystemTime>,
     max_files: usize,
     remaining: usize,
@@ -217,10 +213,8 @@ impl CandidateWalk<'_> {
             .split('/')
             .collect::<Vec<_>>();
         match (self.format, parts.as_slice()) {
-            (TranscriptFormat::CodexRollout, [_] | [_, _] | [_, _, _]) => {
-                let recent = last_day_of(&parts)
-                    .is_some_and(|day| self.first_day.is_none_or(|first| day >= first));
-                if recent { Folder::Enter } else { Folder::Skip }
+            (TranscriptFormat::CodexRollout, [_] | [_, _] | [_, _, _]) if is_dated(&parts) => {
+                Folder::Enter
             }
             (TranscriptFormat::ClaudeCodeProjects | TranscriptFormat::PiSessions, [_])
             | (
@@ -257,29 +251,20 @@ fn is_before(relative: &str, from: &str) -> bool {
     relative > from && !(from.ends_with('/') && relative.starts_with(from))
 }
 
-/// The last day a dated folder, given as its year, month and day, can hold. `None` when it is
-/// no date.
-fn last_day_of(parts: &[&str]) -> Option<NaiveDate> {
+/// Whether a folder's path is a year, a year and month, or a whole date.
+fn is_dated(parts: &[&str]) -> bool {
     let number = |index: usize, width: usize| {
-        let text = parts.get(index)?;
+        let Some(text) = parts.get(index) else {
+            return Some(1);
+        };
         (text.len() == width && text.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| text.parse::<u32>().ok())
             .flatten()
     };
-    let year = i32::try_from(number(0, 4)?).ok()?;
-    match parts.len() {
-        1 => NaiveDate::from_ymd_opt(year, 12, 31),
-        2 => NaiveDate::from_ymd_opt(year, number(1, 2)?, 1)?
-            .checked_add_months(Months::new(1))?
-            .pred_opt(),
-        _ => NaiveDate::from_ymd_opt(year, number(1, 2)?, number(2, 2)?),
-    }
-}
-
-fn cutoff_date(since_ms: Option<i64>) -> Option<NaiveDate> {
-    since_ms
-        .and_then(DateTime::<Utc>::from_timestamp_millis)
-        .map(|timestamp| timestamp.date_naive())
+    number(0, 4)
+        .and_then(|year| i32::try_from(year).ok())
+        .zip(number(1, 2).zip(number(2, 2)))
+        .is_some_and(|(year, (month, day))| NaiveDate::from_ymd_opt(year, month, day).is_some())
 }
 
 fn modified_cutoff(since_ms: Option<i64>) -> Option<SystemTime> {

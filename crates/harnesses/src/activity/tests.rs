@@ -73,6 +73,16 @@ fn write_bytes(root: &Path, relative: &str, content: &[u8]) -> Result<()> {
     fs::write(&path, content).map_err(io(&path))
 }
 
+fn set_modified(path: &Path, timestamp: &str) -> Result<()> {
+    let modified = DateTime::parse_from_rfc3339(timestamp)
+        .map_err(|_| HarnessError::InvalidRoot(PathBuf::from("timestamp")))?;
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(modified.into()))
+        .at(path)
+}
+
 fn exec_record(timestamp: &str, call_id: &str, status: &str, input: &str) -> Value {
     json!({
         "type": "response_item",
@@ -275,9 +285,13 @@ fn bounds_oversized_rollout_lines_without_blocking_following_records() -> Result
 }
 
 #[test]
-fn selects_newest_files_and_prunes_dates_before_the_file_budget() -> Result<()> {
+fn selects_newest_files_and_leaves_out_old_ones_before_the_file_budget() -> Result<()> {
     let temporary = temporary()?;
     write_rollout_at(temporary.path(), "2025/01/01/old.jsonl", &[])?;
+    set_modified(
+        &temporary.path().join("2025/01/01/old.jsonl"),
+        "2025-01-01T12:00:00Z",
+    )?;
     write_rollout_at(temporary.path(), "2026/08/21/middle.jsonl", &[])?;
     write_rollout_at(temporary.path(), "2026/08/22/new.jsonl", &[])?;
 
@@ -308,6 +322,35 @@ fn selects_newest_files_and_prunes_dates_before_the_file_budget() -> Result<()> 
         page.files
             .iter()
             .all(|path| !path.to_string_lossy().contains("2025"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_codex_session_written_since_is_selected_whatever_its_folder_date() -> Result<()> {
+    let temporary = temporary()?;
+    // The last scan ran at 18:00 on the 26th eight hours behind UTC.
+    let since = "2026-12-27T02:00:00Z";
+    for (rollout, modified) in [
+        ("2026/12/26/tonight.jsonl", "2026-12-27T04:00:00Z"),
+        ("2026/12/26/earlier.jsonl", "2026-12-26T20:00:00Z"),
+        ("2026/12/20/resumed.jsonl", "2026-12-27T03:00:00Z"),
+        ("2026/12/20/finished.jsonl", "2026-12-20T10:00:00Z"),
+    ] {
+        write_rollout_at(temporary.path(), rollout, &[])?;
+        set_modified(&temporary.path().join(rollout), modified)?;
+    }
+    let page = rollout_files(
+        CODEX,
+        temporary.path(),
+        page_of(10, 100),
+        Some(millis(since)),
+        None,
+    )?;
+    assert_eq!(
+        page.files,
+        ["2026/12/26/tonight.jsonl", "2026/12/20/resumed.jsonl"]
+            .map(|rollout| temporary.path().join(rollout))
     );
     Ok(())
 }
