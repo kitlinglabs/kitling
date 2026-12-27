@@ -316,6 +316,122 @@ fn an_open_edit_is_not_replaced_by_another_edit(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_held_settings_page_opens_settings_after_discard(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        open_dirty_instruction(&view, cx);
+        leave_and_answer(
+            &view,
+            "Discard changes",
+            |view, window, cx| view.open_settings_page(SettingsPage::About, window, cx),
+            cx,
+        );
+        assert_eq!(route(&view, cx), Route::Settings);
+        assert_eq!(settings_page(&view, cx), SettingsPage::About);
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn searching_discover_waits_for_the_discard_prompt(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        open_dirty_instruction(&view, cx);
+        let query = |view: &Entity<KitlingDesktop>, cx: &VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let picks = view.library.read(cx).discover_picks().read(cx);
+                picks.query().to_owned()
+            })
+        };
+        view.update_in(cx, |view, window, cx| {
+            view.search_discover("pdf", window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        assert_eq!(
+            query(&view, cx),
+            "",
+            "nothing is searched before the answer"
+        );
+        cx.simulate_prompt_answer("Discard changes");
+        settle_library(cx);
+        assert_eq!(route(&view, cx), Route::Discover);
+        assert_eq!(query(&view, cx), "pdf");
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn reporting_a_problem_waits_for_the_discard_prompt(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        open_dirty_instruction(&view, cx);
+        view.update_in(cx, |view, window, cx| {
+            view.report_problem(&crate::actions::ReportProblem, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        assert!(crate::test_harness::topmost_sheet(cx).is_none());
+        cx.simulate_prompt_answer("Discard changes");
+        settle_library(cx);
+        assert_eq!(route(&view, cx), Route::Settings);
+        assert_eq!(settings_page(&view, cx), SettingsPage::About);
+        assert!(crate::test_harness::topmost_sheet(cx).is_some());
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn version_history_of_another_resource_waits_for_the_discard_prompt(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let resource_id = library.create_skill("Review", "# Review")?;
+        let (view, cx) = open_library(cx, &library);
+        open_dirty_instruction(&view, cx);
+        let history = |view: &Entity<KitlingDesktop>, cx: &VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let history = view.resource_route.read(cx).version_history().read(cx);
+                history.is_open().then(|| history.resource_id().cloned())
+            })
+        };
+        view.update_in(cx, |view, window, cx| {
+            let action = crate::actions::ShowVersionHistory(resource_id.clone());
+            view.show_version_history_of(&action, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        assert_eq!(history(&view, cx), None);
+        cx.simulate_prompt_answer("Discard changes");
+        settle_library(cx);
+        assert_eq!(history(&view, cx), Some(Some(resource_id)));
+        Ok(())
+    })());
+}
+
+#[gpui::test]
+fn the_shell_does_not_take_focus_from_an_open_prompt(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        cx.update(|cx| cx.set_prompt_builder(crate::shell::prompt::render_prompt));
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        open_dirty_instruction(&view, cx);
+        leave_instruction(&view, cx);
+        crate::test_harness::settle(cx);
+        cx.update(|window, cx| {
+            assert!(window.has_active_prompt());
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        });
+        settle_library(cx);
+        assert!(!view.update_in(cx, |view, window, _| view.focus_handle.is_focused(window)));
+        Ok(())
+    })());
+}
+
+#[gpui::test]
 fn quitting_with_an_edited_sheet_asks_in_that_sheet(cx: &mut gpui::TestAppContext) {
     check((|| {
         cx.update(|cx| cx.set_prompt_builder(crate::shell::prompt::render_prompt));
@@ -437,6 +553,7 @@ fn a_held_update_check_starts_only_after_discard(cx: &mut gpui::TestAppContext) 
         assert!(!checking(&view, cx), "Keep editing started no check");
         assert_eq!(route(&view, cx), Route::Instructions);
         leave_and_answer(&view, "Discard changes", check, cx);
+        assert_eq!(route(&view, cx), Route::Settings);
         assert_eq!(settings_page(&view, cx), SettingsPage::About);
         assert!(checking(&view, cx), "the check started once About opened");
         Ok(())

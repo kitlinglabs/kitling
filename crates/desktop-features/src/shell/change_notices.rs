@@ -217,9 +217,12 @@ impl KitlingDesktop {
     }
 
     fn open_change(&mut self, notice: &ChangeNotice, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_resource(notice.resource_id.clone(), window, cx);
-        if let Some(before) = &notice.before {
-            self.show_version_history(Some(before.clone()), window, cx);
+        let resource_id = notice.resource_id.clone();
+        match &notice.before {
+            Some(before) => {
+                self.open_version_history_of(resource_id, Some(before.clone()), window, cx);
+            }
+            None => self.open_resource(resource_id, window, cx),
         }
     }
 }

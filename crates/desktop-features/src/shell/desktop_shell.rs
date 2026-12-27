@@ -27,7 +27,7 @@ use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_route::turn_off::{Announce, Switch};
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
-use crate::routes::settings::settings_route::SettingsRoute;
+use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
 use crate::routes::settings::settings_view::{SettingsEvent, SettingsView};
 use crate::routes::setup::setup_route::{SetupRoute, SetupStep};
 use crate::routes::setup::setup_view::{SetupEvent, SetupView};
@@ -535,15 +535,9 @@ impl KitlingDesktop {
             // to the route instead. A dialog or sheet restores its own focus when it closes.
             // Only a window hosted in `Root` can show either; asking another one panics.
             cx.on_focus_lost(window, |this, window, cx| {
-                let hosted = window.root::<gpui_component::Root>().flatten().is_some();
-                if hosted
-                    && (window.has_active_dialog(cx)
-                        || window.has_active_sheet(cx)
-                        || window.attached_sheet(cx).is_some())
-                {
-                    return;
+                if !modal_open(window, cx) {
+                    this.focus_initial_route(window, cx);
                 }
-                this.focus_initial_route(window, cx);
             }),
         ]
     }
@@ -820,6 +814,10 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let held = HeldNavigation::DiscoverSearch(query.to_owned());
+        if self.settle_instruction_editor(held, window, cx) {
+            return;
+        }
         self.show_discover(&crate::actions::ShowDiscover, window, cx);
         // The picks hold the query; Discover shows a query set elsewhere in its field.
         let picks = self.library.read(cx).discover_picks().clone();
@@ -1229,6 +1227,15 @@ mod requests_tests;
 #[cfg(test)]
 #[path = "change_notices_tests.rs"]
 mod change_notices_tests;
+
+/// Whether something that takes the keyboard is open over the shell.
+fn modal_open(window: &mut Window, cx: &mut App) -> bool {
+    window.has_active_prompt()
+        || window.root::<gpui_component::Root>().flatten().is_some()
+            && (window.has_active_dialog(cx)
+                || window.has_active_sheet(cx)
+                || window.attached_sheet(cx).is_some())
+}
 
 pub(crate) fn changes_to_commit_notice(
     project_name: &str,

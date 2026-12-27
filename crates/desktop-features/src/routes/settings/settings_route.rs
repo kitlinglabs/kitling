@@ -44,6 +44,12 @@ pub(crate) enum HeldNavigation {
     NewContext,
     Filter(crate::routes::library::library_projection::KindFilter),
     SearchResult(crate::routes::search::global_search_route::GlobalSearchTarget),
+    VersionHistory {
+        resource_id: domain::identifiers::ResourceId,
+        select: Option<domain::identifiers::RevisionId>,
+    },
+    DiscoverSearch(String),
+    ReportProblem,
     Imported(domain::identifiers::ResourceId),
     SkipSetup,
     ReturnToLibrary,

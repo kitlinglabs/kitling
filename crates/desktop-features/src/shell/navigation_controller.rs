@@ -669,8 +669,25 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_resource(action.0.clone(), window, cx);
-        self.show_version_history(None, window, cx);
+        self.open_version_history_of(action.0.clone(), None, window, cx);
+    }
+
+    pub(super) fn open_version_history_of(
+        &mut self,
+        resource_id: domain::identifiers::ResourceId,
+        select: Option<domain::identifiers::RevisionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = HeldNavigation::VersionHistory {
+            resource_id: resource_id.clone(),
+            select: select.clone(),
+        };
+        if self.settle_instruction_editor(held, window, cx) {
+            return;
+        }
+        self.open_resource(resource_id, window, cx);
+        self.show_version_history(select, window, cx);
     }
 
     pub(crate) fn new_prompt(
@@ -759,6 +776,9 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settle_instruction_editor(HeldNavigation::ReportProblem, window, cx) {
+            return;
+        }
         self.open_settings_page(SettingsPage::About, window, cx);
         let status = self
             .library_route
@@ -821,7 +841,7 @@ impl KitlingDesktop {
                     editor.new_harness_instruction(harness, window, cx);
                 });
             }
-            HeldNavigation::Page(page) => self.set_settings_page(page, window, cx),
+            HeldNavigation::Page(page) => self.open_settings_page(page, window, cx),
             HeldNavigation::Leave => self.leave_settings(window, cx),
             HeldNavigation::Route(route) => self.show_route(route, window, cx),
             HeldNavigation::NewPrompt => self.new_prompt(&NewPrompt, window, cx),
@@ -830,6 +850,12 @@ impl KitlingDesktop {
             HeldNavigation::SearchResult(target) => {
                 self.open_global_search_target(target, window, cx);
             }
+            HeldNavigation::VersionHistory {
+                resource_id,
+                select,
+            } => self.open_version_history_of(resource_id, select, window, cx),
+            HeldNavigation::DiscoverSearch(query) => self.search_discover(&query, window, cx),
+            HeldNavigation::ReportProblem => self.report_problem(&ReportProblem, window, cx),
             HeldNavigation::Imported(resource_id) => self.show_imported(resource_id, window, cx),
             HeldNavigation::SkipSetup => self.skip_setup(&SkipSetup, window, cx),
             HeldNavigation::ReturnToLibrary => {
