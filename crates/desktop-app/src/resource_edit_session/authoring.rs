@@ -522,6 +522,17 @@ impl ResourceAuthoringSession {
         })
     }
 
+    /// Another writer saved `resource_id` since this edit began: a save is refused from here on,
+    /// as one that found out itself is. A save in flight answers for itself.
+    pub fn replaced_elsewhere(&mut self, resource_id: &ResourceId) {
+        if let Some(active) = self.active.as_mut()
+            && matches!(&active.intent, ResourceAuthoringIntent::Update { resource_id: id, .. } if id == resource_id)
+            && !active.save.is_saving()
+        {
+            active.save.abandon_for_conflict();
+        }
+    }
+
     /// Ends a conflict with `detail`, the Resource as it is now, by keeping the edit: the next
     /// save replaces that version. `false` when this editor has no conflict on that Resource.
     pub fn keep_edit_over(&mut self, detail: &engine::read_models::ResourceDetail) -> bool {

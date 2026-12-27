@@ -257,6 +257,93 @@ impl ResourceEditorController {
         .map(|entry| entry.title())
     }
 
+    /// Keeps the open instruction on its current version when something other than this editor
+    /// saves it: read again while unedited, and otherwise a conflict to settle. The Library's
+    /// status names the change; its details never reach the editor through the selection.
+    pub(super) fn follow_outside_change(&mut self, window: &Window, cx: &Context<Self>) {
+        let state = self.state.read(cx);
+        let Some(ResourceAuthoringIntent::Update {
+            resource_id,
+            base_bundle_digest,
+            ..
+        }) = state.intent()
+        else {
+            return;
+        };
+        if state.instruction_context.is_none()
+            || state.is_saving()
+            || state.authoring.is_conflicted()
+            || self
+                .library_route
+                .read(cx)
+                .resource_mutation_pending(resource_id)
+        {
+            return;
+        }
+        let Some(current) = self.instruction_digest(resource_id, cx) else {
+            return;
+        };
+        if current == *base_bundle_digest {
+            return;
+        }
+        let session = state.authoring.session_generation();
+        let followed = Some((session, current));
+        if self.followed_version == followed {
+            return;
+        }
+        let Some(handle) = self.library.read(cx).request_handle(cx) else {
+            return;
+        };
+        let resource_id = resource_id.clone();
+        self.followed_version = followed;
+        let read = handle.read_resource_detail(resource_id.clone(), cx);
+        cx.spawn_in(window, async move |editor, cx| {
+            let read = read.await;
+            let _ = editor.update_in(cx, |this, window, cx| {
+                if this.state.read(cx).authoring.session_generation() != session {
+                    return;
+                }
+                let head = match read {
+                    Ok(detail) => detail.head_revision_id,
+                    Err(error) => {
+                        tracing::warn!(error = %error.detail, "could not read the instruction saved elsewhere");
+                        this.followed_version = None;
+                        return;
+                    }
+                };
+                // The status can also be the one that is behind.
+                let opened_at_head = matches!(
+                    this.intent(cx),
+                    Some(ResourceAuthoringIntent::Update { expected_head_revision_id, .. })
+                        if expected_head_revision_id == head
+                );
+                if opened_at_head {
+                    return;
+                }
+                if this.is_dirty(cx) {
+                    this.update_state(cx, |state| state.authoring.replaced_elsewhere(&resource_id));
+                } else {
+                    this.reload_instruction(resource_id, head, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn instruction_digest(&self, resource_id: &ResourceId, cx: &Context<Self>) -> Option<String> {
+        crate::routes::library::library_projection::global_instruction_summaries_from_read_model(
+            self.library_route
+                .read(cx)
+                .model()
+                .library_status_read_model
+                .as_deref(),
+            None,
+        )
+        .into_iter()
+        .find(|entry| entry.id == *resource_id)
+        .map(|entry| entry.bundle_digest)
+    }
+
     /// Reloads the editor open on `resource_id`, unedited, at `head`, from that version's file:
     /// the Library never lists user-wide instructions, so their detail cannot load through its
     /// selection. Nothing happens when the editor shows something else or holds edits.
@@ -314,11 +401,16 @@ impl ResourceEditorController {
             return;
         };
         let Some(ResourceAuthoringIntent::Update {
-            invocation_policy, ..
+            invocation_policy,
+            expected_head_revision_id,
+            ..
         }) = self.intent(cx)
         else {
             return;
         };
+        if expected_head_revision_id == files.revision_id {
+            return;
+        }
         let intent = ResourceAuthoringIntent::Update {
             resource_id: resource_id.clone(),
             expected_head_revision_id: files.revision_id.clone(),

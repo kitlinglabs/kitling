@@ -2818,6 +2818,9 @@ mod leave_gate_tests;
 #[path = "inline_edit_tests.rs"]
 mod inline_edit_tests;
 
+#[path = "outside_instruction_tests.rs"]
+mod outside_instruction_tests;
+
 #[gpui::test]
 fn a_refused_discard_leaves_inspector_autosave_on(cx: &mut gpui::TestAppContext) {
     use std::{cell::Cell, rc::Rc};

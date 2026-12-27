@@ -46,6 +46,8 @@ pub(crate) struct ResourceEditorController {
     pub(super) shell_state: Entity<ShellState>,
     pub(super) discard: DiscardPhase,
     pub(crate) instruction_history: Entity<VersionHistory>,
+    /// The version saved elsewhere that is being read, or was, for the editor session it is for.
+    pub(super) followed_version: Option<(u64, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,6 +131,7 @@ impl ResourceEditorController {
         subscriptions.push(
             cx.observe_in(&library_route, window, |this, _, window, cx| {
                 this.finish_harness_instruction_open(window, cx);
+                this.follow_outside_change(window, cx);
             }),
         );
         Self {
@@ -142,6 +145,7 @@ impl ResourceEditorController {
             shell_state,
             discard: DiscardPhase::default(),
             instruction_history,
+            followed_version: None,
             _subscriptions: subscriptions,
         }
     }

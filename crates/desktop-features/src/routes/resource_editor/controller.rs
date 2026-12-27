@@ -383,11 +383,12 @@ impl ResourceEditorController {
             self.instructions_route.update(cx, InstructionsRoute::close);
             return;
         }
-        if self
-            .resource_route
-            .read(cx)
-            .selected_detail()
-            .is_none_or(|detail| detail.resource.id != resource_id)
+        // Details kept from before a change show until the current ones land, which open it.
+        let resource_route = self.resource_route.read(cx);
+        if resource_route.detail_loading()
+            || resource_route
+                .selected_detail()
+                .is_none_or(|detail| detail.resource.id != resource_id)
         {
             return;
         }

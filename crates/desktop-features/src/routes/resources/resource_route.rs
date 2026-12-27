@@ -1507,6 +1507,10 @@ impl ResourceRoute {
         self.read_detail(resource_id, cx);
     }
 
+    pub(crate) const fn detail_loading(&self) -> bool {
+        self.workflow.inspector.loading()
+    }
+
     /// Asks the Library for `resource_id`'s detail, which the inspector waits for; when it
     /// cannot be asked, the wait ends in a failure.
     fn read_detail(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
