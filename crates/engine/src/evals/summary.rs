@@ -418,7 +418,7 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         not_comparable.map_or(Comparison::NoBaseline, Comparison::NotComparable)
     };
 
-    let uplift = uplift(&input.runs);
+    let uplift = uplift(&input.runs, input.initial_trials);
 
     EvalSummary {
         quality_pct: quality_pct(&input.quality),
@@ -514,23 +514,23 @@ fn baseline_score(measures: &[MeasureSummary]) -> Option<u32> {
 
 /// What the skill adds: the same task cases with and without it. Trigger cases never run in
 /// the no-skill arm.
-fn uplift(runs: &[HarnessRun]) -> Option<Uplift> {
-    let (with_tasks, without_tasks): (Vec<CaseCounts>, Vec<CaseCounts>) =
-        runs.iter()
-            .filter_map(|run| Some((run, run.without_skill.as_ref()?)))
-            .flat_map(|(run, without)| {
-                without.cases.iter().filter_map(|(case_id, counts)| {
-                    Some((*run.current.cases.get(case_id)?, *counts))
+fn uplift(runs: &[HarnessRun], initial_trials: u32) -> Option<Uplift> {
+    let tasks: Vec<PairedCase> = runs
+        .iter()
+        .filter_map(|run| Some((run, run.without_skill.as_ref()?)))
+        .flat_map(|(run, without)| {
+            without.cases.iter().filter_map(|(case_id, counts)| {
+                Some(PairedCase {
+                    baseline: *counts,
+                    head: *run.current.cases.get(case_id)?,
                 })
             })
-            .unzip();
-    match (
-        PassRate::pooled(with_tasks),
-        PassRate::pooled(without_tasks),
-    ) {
-        (Some(with), Some(without)) => Some(Uplift::of(with.pct(), without.pct())),
-        _ => None,
-    }
+        })
+        .collect();
+    let with = PassRate::pooled(tasks.iter().map(|task| task.head))?;
+    let without = PassRate::pooled(tasks.iter().map(|task| task.baseline))?;
+    let worse = decide_measure(&tasks, initial_trials) == Some(MeasureChange::Worse);
+    Uplift::of(with.pct(), without.pct(), worse)
 }
 
 fn cost_change(input: &SummaryInput, runs: &[&HarnessRun], now: u32, before: u32) -> CostChange {
@@ -664,7 +664,10 @@ mod tests {
         assert_eq!(summary.rating(), Some(Rating::Band(ScoreBand::Good)));
         assert_eq!(
             summary.uplift,
-            Some(Uplift::Ratio { hundredths: 203 }),
+            Some(Uplift::Ratio {
+                hundredths: 203,
+                worse: false
+            }),
             "uplift compares only the cases both arms ran: b, 67% against 33%"
         );
         assert_eq!(summary.comparison, Comparison::NoBaseline);
@@ -742,13 +745,36 @@ mod tests {
 
     #[test]
     fn a_skill_that_makes_results_worse_is_rated_so_whatever_its_band() {
-        let summary = summarize(&input(vec![HarnessRun {
-            key: key('a'),
-            current: arm(&[("a", 1, 3)]),
-            baseline: None,
-            without_skill: Some(arm(&[("a", 3, 3)])),
-        }]));
-        assert_eq!(summary.rating(), Some(Rating::MakesResultsWorse));
+        let cases = ["a", "b", "c", "d", "e", "f"];
+        let with_and_without = |cases: &[&str], with: u32, without: u32| {
+            let passing = |passes| {
+                arm(&cases
+                    .iter()
+                    .map(|case| (*case, passes, 3))
+                    .collect::<Vec<_>>())
+            };
+            summarize(&input(vec![HarnessRun {
+                key: key('a'),
+                current: passing(with),
+                baseline: None,
+                without_skill: Some(passing(without)),
+            }]))
+        };
+        assert_eq!(
+            with_and_without(&cases, 1, 3).rating(),
+            Some(Rating::MakesResultsWorse)
+        );
+        // One case that did worse can be chance, as between two versions.
+        let one_case = with_and_without(&cases[..1], 2, 3);
+        assert_eq!(
+            one_case.uplift,
+            Some(Uplift::Ratio {
+                hundredths: 67,
+                worse: false
+            })
+        );
+        assert_eq!(one_case.rating(), one_case.band().map(Rating::Band));
+        assert_eq!(with_and_without(&cases, 0, 0).uplift, None);
     }
 
     #[test]

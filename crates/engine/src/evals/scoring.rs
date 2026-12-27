@@ -309,28 +309,35 @@ pub fn score(triggers: Option<PassRate>, task: Option<PassRate>) -> Option<(u32,
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Uplift {
     NewAbility,
-    Ratio { hundredths: u32 },
+    Ratio {
+        hundredths: u32,
+        /// Whether the sign test supports that results are worse with the skill, as between two
+        /// versions: a lower ratio alone can be one unlucky trial.
+        worse: bool,
+    },
 }
 
 impl Uplift {
+    /// `None` when nothing passed either way: that says nothing about the skill.
     #[must_use]
-    pub const fn of(with_pct: u32, without_pct: u32) -> Self {
+    pub const fn of(with_pct: u32, without_pct: u32, worse: bool) -> Option<Self> {
         match (with_pct * 100 + without_pct / 2).checked_div(without_pct) {
-            Some(hundredths) => Self::Ratio { hundredths },
-            None => Self::NewAbility,
+            Some(hundredths) => Some(Self::Ratio { hundredths, worse }),
+            None if with_pct == 0 => None,
+            None => Some(Self::NewAbility),
         }
     }
 
     #[must_use]
     pub const fn makes_worse(self) -> bool {
-        matches!(self, Self::Ratio { hundredths } if hundredths < 100)
+        matches!(self, Self::Ratio { worse: true, .. })
     }
 
     #[must_use]
     pub const fn ratio_tenths(self) -> Option<u32> {
         match self {
             Self::NewAbility => None,
-            Self::Ratio { hundredths } => Some((hundredths + 5) / 10),
+            Self::Ratio { hundredths, .. } => Some((hundredths + 5) / 10),
         }
     }
 }
@@ -429,16 +436,16 @@ mod tests {
 
     #[test]
     fn uplift_is_a_ratio_or_a_new_ability() {
-        assert_eq!(Uplift::of(80, 0), Uplift::NewAbility);
-        assert_eq!(Uplift::of(80, 0).ratio_tenths(), None);
-        assert_eq!(Uplift::of(96, 40).ratio_tenths(), Some(24));
+        let tenths = |with, without| Uplift::of(with, without, false).map(Uplift::ratio_tenths);
+        assert_eq!(Uplift::of(80, 0, false), Some(Uplift::NewAbility));
+        assert_eq!(tenths(80, 0), Some(None));
+        assert_eq!(Uplift::of(0, 0, false), None, "nothing passed either way");
+        assert_eq!(tenths(96, 40), Some(Some(24)));
         assert_eq!(
-            Uplift::of(123, 50).ratio_tenths(),
-            Some(25),
+            tenths(123, 50),
+            Some(Some(25)),
             "2.46× rounds to 2.5×, not down to 2.4×"
         );
-        assert!(Uplift::of(30, 60).makes_worse());
-        assert!(!Uplift::of(60, 60).makes_worse());
         assert_eq!(normalized_gain_pct(80, 50), Some(60));
         assert_eq!(normalized_gain_pct(80, 100), None);
     }

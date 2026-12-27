@@ -24,4 +24,5 @@ How Kitling stores skill evaluation suites, runs isolated headless trials across
 - **Pure policy in `crates/engine`:**
   - **Quick check:** 1 trial per case of the current version; reports raw counts only and never computes a score.
   - **Standard comparison:** 2 trials per case (+ a 3rd tiebreaker on disagreement) compared against the previous version with an exact two-sided sign test over paired cases per measure (**Triggers** and **Task**). A measure is only marked *better* or *worse* when the sign test supports it; otherwise it is *same* or *too close to call*. When no case was graded in both versions nothing was compared, and a before-update check keeps its update waiting.
+  - **Uplift:** the same task cases with and without the skill, shown as a ratio, or as passing only with the skill when nothing passed without it. Nothing is shown when nothing passed either way. A skill *makes results worse* only when the same sign test supports it.
   - **Score:** `round(0.5 × Triggers + 0.5 × Task)` out of 100 (or the single present measure), computed on read and never stored. Quality advice and Security checks sit beside the score and are never averaged into it.

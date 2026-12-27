@@ -194,11 +194,14 @@ mod tests {
 
     #[test]
     fn numbers_read_as_words() {
+        let words = |with, without, worse| {
+            Uplift::of(with, without, worse).map_or_else(String::new, uplift)
+        };
         assert_eq!(rating(Rating::Band(ScoreBand::NeedsWork)), "Needs work");
         assert_eq!(rating(Rating::MakesResultsWorse), "Makes results worse");
-        assert_eq!(uplift(Uplift::of(96, 40)), "2.4× with the skill");
-        assert_eq!(uplift(Uplift::of(80, 0)), "New ability");
-        assert_eq!(uplift(Uplift::of(30, 60)), "Makes results worse");
+        assert_eq!(words(96, 40, false), "2.4× with the skill");
+        assert_eq!(words(80, 0, false), "New ability");
+        assert_eq!(words(30, 60, true), "Makes results worse");
         assert_eq!(security(SecurityLevel::High), "High risk");
         assert_eq!(wilson(2, 3).map(interval).as_deref(), Some("21–94%"));
         assert_eq!(counts(counts_of(2, 3)), "2 of 3");

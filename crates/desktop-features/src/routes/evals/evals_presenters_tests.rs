@@ -634,7 +634,10 @@ fn same_as_before() -> EvalSkillCard {
             change: Some(MeasureChange::Same),
         },
     ];
-    same.summary.uplift = Some(Uplift::Ratio { hundredths: 240 });
+    same.summary.uplift = Some(Uplift::Ratio {
+        hundredths: 240,
+        worse: false,
+    });
     same
 }
 
@@ -959,6 +962,9 @@ fn compare_grid_repository_and_notification_read_as_words() {
 
 #[test]
 fn the_engine_s_numbers_read_as_words() {
+    let words = |with, without, worse| {
+        Uplift::of(with, without, worse).map_or_else(String::new, uplift_words)
+    };
     assert_eq!(
         how_score_works(),
         [
@@ -973,7 +979,10 @@ fn the_engine_s_numbers_read_as_words() {
         "a failed check states the problem, then its fix"
     );
     assert_eq!(
-        uplift_words(Uplift::Ratio { hundredths: 100 }),
+        uplift_words(Uplift::Ratio {
+            hundredths: 100,
+            worse: false
+        }),
         "Same as without the skill"
     );
     assert_eq!(
@@ -989,18 +998,15 @@ fn the_engine_s_numbers_read_as_words() {
         "Idle cost is under 150 tokens"
     );
     assert_eq!(
-        uplift_words(Uplift::of(96, 40)),
+        words(96, 40, false),
         "Passes 2.4× as often as without the skill"
     );
     assert_eq!(
-        uplift_words(Uplift::of(67, 33)),
+        words(67, 33, false),
         "Passes 2.0× as often as without the skill"
     );
-    assert_eq!(
-        uplift_words(Uplift::of(80, 0)),
-        "Passes only with the skill"
-    );
-    assert_eq!(uplift_words(Uplift::of(30, 60)), MAKES_RESULTS_WORSE);
+    assert_eq!(words(80, 0, false), "Passes only with the skill");
+    assert_eq!(words(30, 60, true), MAKES_RESULTS_WORSE);
     assert_eq!(security_word(SecurityLevel::Low), "Low risk");
     let interval = |passes, tries| wilson(passes, tries).map(interval_words);
     assert_eq!(interval(3, 3).as_deref(), Some("44–100%"));
@@ -1040,7 +1046,7 @@ fn a_skill_that_makes_results_worse_says_so_in_place_of_its_band() {
         ),
         false,
     );
-    worse.summary.uplift = Some(Uplift::of(30, 60));
+    worse.summary.uplift = Uplift::of(30, 60, true);
     assert_eq!(
         score_tile(&worse),
         Some(("86".to_owned(), MAKES_RESULTS_WORSE))
