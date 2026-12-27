@@ -1,21 +1,29 @@
-use std::path::Path;
+use std::collections::HashMap;
 
 use crate::{installation::InstallationReceipt, resource::ResourceFile};
 
 /// Whether `manifest` holds exactly the files Kitling installed under `receipt`.
 ///
-/// The same file set with the same digests: a harness that reads another Harness's folder sees
+/// The same files at the same paths, with the same digests and executable bits: a harness that reads another Harness's folder sees
 /// those bytes as a native copy, but they are Kitling's own delivery, not the user's.
 #[must_use]
 pub fn receipt_holds_manifest(receipt: &InstallationReceipt, manifest: &[ResourceFile]) -> bool {
-    !manifest.is_empty()
-        && receipt.files.len() == manifest.len()
-        && manifest.iter().all(|file| {
-            receipt.files.iter().any(|installed| {
-                installed.digest == file.digest
-                    && Path::new(&installed.absolute_path).ends_with(&file.relative_path)
-            })
+    if manifest.is_empty() || receipt.files.len() != manifest.len() {
+        return false;
+    }
+    let installed: HashMap<&str, (&str, bool)> = receipt
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.relative_path.as_str(),
+                (file.digest.as_str(), file.executable),
+            )
         })
+        .collect();
+    manifest.iter().all(|file| {
+        installed.get(file.relative_path.as_str()) == Some(&(file.digest.as_str(), file.executable))
+    })
 }
 
 /// Compares the content identity represented by two bundle manifests.
@@ -119,6 +127,22 @@ mod tests {
         assert!(
             !receipt_holds_manifest(&receipt, &renamed),
             "a renamed file"
+        );
+        let moved = vec![
+            file("openai.yaml", "yaml", false, "text/yaml"),
+            file("SKILL.md", "entry", false, "text/markdown"),
+        ];
+        assert!(
+            !receipt_holds_manifest(&receipt, &moved),
+            "a file moved out of its folder"
+        );
+        let runnable = vec![
+            file("agents/openai.yaml", "yaml", true, "text/yaml"),
+            file("SKILL.md", "entry", false, "text/markdown"),
+        ];
+        assert!(
+            !receipt_holds_manifest(&receipt, &runnable),
+            "a file made executable"
         );
         Ok(())
     }
