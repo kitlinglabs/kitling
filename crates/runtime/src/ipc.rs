@@ -595,6 +595,12 @@ pub enum ClientError {
     Refused(ErrorBody),
     #[error("the Kitling app session failed: {0}")]
     Frame(#[from] FrameError),
+    /// The session is still good: nothing was sent.
+    #[error(
+        "this is more than the {} MB the Kitling app takes at once; send it in smaller parts",
+        max_bytes / (1024 * 1024)
+    )]
+    TooLarge { max_bytes: usize },
 }
 
 pub struct IpcClient {
@@ -671,7 +677,12 @@ impl IpcClient {
     }
 
     pub fn request(&mut self, envelope: &RequestEnvelope) -> Result<Response, ClientError> {
-        write_frame(&mut self.writer, envelope, DEFAULT_MAX_FRAME_BYTES)?;
+        write_frame(&mut self.writer, envelope, DEFAULT_MAX_FRAME_BYTES).map_err(|error| {
+            match error {
+                FrameError::TooLarge { max_bytes } => ClientError::TooLarge { max_bytes },
+                error => ClientError::Frame(error),
+            }
+        })?;
         read_frame::<_, Response>(&mut self.reader, DEFAULT_MAX_FRAME_BYTES)?
             .ok_or(ClientError::Frame(FrameError::Truncated))
     }

@@ -2860,6 +2860,29 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn an_import_too_large_for_the_app_says_so() -> TestResult {
+    let fixture = Fixture::new()?;
+    let app = eval_app(&fixture, "#!/bin/sh\n")?;
+    let notes = fixture.home.root().join("notes");
+    std::fs::create_dir_all(&notes)?;
+    for name in ["a.md", "b.md", "c.md"] {
+        std::fs::write(notes.join(name), "word ".repeat(300_000))?;
+    }
+    let refused = fixture.run(&["--json", "context", "import", &notes.display().to_string()])?;
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert_eq!(
+        envelope(&refused)?["error"],
+        json!({
+            "code": "usage",
+            "message": "this is more than the 4 MB the Kitling app takes at once; send it in \
+                        smaller parts",
+        })
+    );
+    app.server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
+
 /// `eval_cases_draft` can take minutes: other messages are answered meanwhile, and a cancelled
 /// draft stops the harness in the app, as the client quitting does.
 #[test]

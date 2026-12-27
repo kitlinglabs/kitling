@@ -112,10 +112,11 @@ impl Transport {
         envelope.actor = Some(actor.as_str().to_owned());
         match self {
             Self::App(client) => client.request(&envelope).unwrap_or_else(|failure| {
-                Response::failure(
-                    ErrorBody::new(ErrorCode::AppUnavailable, failure.to_string()),
-                    None,
-                )
+                let code = match failure {
+                    ClientError::TooLarge { .. } => ErrorCode::Usage,
+                    _ => ErrorCode::AppUnavailable,
+                };
+                Response::failure(ErrorBody::new(code, failure.to_string()), None)
             }),
             Self::InProcess { host } => host.handle_as(envelope, actor),
         }

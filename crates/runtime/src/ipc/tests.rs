@@ -515,6 +515,29 @@ fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_request_too_large_to_send_keeps_the_session() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("k.sock");
+    let server = IpcServer::start(ServerConfig::new(socket.clone()), Arc::new(Echo))?;
+    let mut client = IpcClient::connect(&socket, &Hello::new(None))?;
+    let max_bytes = protocol::framing::DEFAULT_MAX_FRAME_BYTES;
+    let refused = client.request(&RequestEnvelope::new(Request::PromptGet {
+        id: "x".repeat(max_bytes),
+    }));
+    assert!(
+        matches!(refused, Err(ClientError::TooLarge { max_bytes: limit }) if limit == max_bytes),
+        "{refused:?}"
+    );
+    assert!(
+        client
+            .request(&RequestEnvelope::new(Request::LibraryStatus))?
+            .ok
+    );
+    server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
+
 /// Answers once its client has gone, saying so on the channel.
 struct WaitsForItsClient(std::sync::mpsc::Sender<&'static str>);
 
