@@ -1243,3 +1243,23 @@ fn set_up_evals_lists_only_harnesses_turned_on(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(listed, [HarnessId::ClaudeCode]);
 }
+
+#[gpui::test]
+fn a_change_is_sent_while_another_one_is_in_flight(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        let mutations = view.library.read(cx).mutation_state().clone();
+        let _outstanding = mutations.update(cx, MutationState::begin);
+        view.submit(
+            LibraryMutation::UseSourceVersion {
+                resource_id: resource("resource:held"),
+            },
+            cx,
+        );
+        assert!(
+            view.notice.is_some(),
+            "it was submitted, and without a Library it says why nothing changed"
+        );
+    });
+}

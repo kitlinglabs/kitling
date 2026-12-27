@@ -1135,10 +1135,8 @@ impl EvalsView {
     }
 
     fn submit(&mut self, mutation: LibraryMutation, cx: &mut Context<Self>) {
+        // Another change in flight never drops this one: the check it follows is already written.
         let mutation_state = self.library.read(cx).mutation_state().clone();
-        if mutation_state.read(cx).is_busy() {
-            return;
-        }
         let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
             Ok(submitted) => submitted,
             Err(error) => {
