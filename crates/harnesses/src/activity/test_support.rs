@@ -60,6 +60,7 @@ pub(super) fn observe(
         resources,
         since_ms,
         None,
+        &[],
         ActivityLimits::default(),
     )
 }

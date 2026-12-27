@@ -285,6 +285,13 @@ fn observe_transcripts(
             } else {
                 cursor.continuation.as_ref()
             },
+            // Until one cycle has read the history against these Resources, a place in a file
+            // says nothing about what comes before it.
+            if checkpoint_scan_ms.is_some() && !baseline_invalidated {
+                &file_cursors
+            } else {
+                &[]
+            },
             ActivityLimits::default(),
         )?
     };
@@ -1986,6 +1993,53 @@ mod tests {
             unchanged.checkpoint.cursor,
             after_adoption.checkpoint.cursor
         );
+        Ok(())
+    }
+
+    #[test]
+    fn every_page_of_a_rematch_reads_its_files_from_the_start() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
+        let project = root.join("project");
+        fs::create_dir_all(&project)?;
+        let total = crate::activity::DEFAULT_ACTIVITY_MAX_FILES + 1;
+        for index in 0..total {
+            let call = serde_json::json!({
+                "type": "assistant", "uuid": format!("m-{index}"),
+                "timestamp": "2026-09-28T10:00:00Z",
+                "message": {"content": [{
+                    "type": "tool_use", "id": format!("toolu_{index}"), "name": "Agent",
+                    "input": {"subagent_type": "reviewer"}
+                }]}
+            });
+            fs::write(
+                project.join(format!("{index:03}.jsonl")),
+                format!("{call}\n"),
+            )?;
+        }
+        let mut file_states = std::collections::BTreeMap::new();
+        let mut scan = full_scan(source, Vec::new(), 4_000_000_000_000);
+        let mut read_history = |resources: Vec<UsageResourceBinding>| -> TestResult<usize> {
+            scan.resources = resources;
+            let mut loads = 0;
+            for _ in 0..5 {
+                let batch = gateway.observe(&scan)?;
+                loads += batch.observations.len();
+                for state in batch.file_states {
+                    file_states.insert(state.relative_path.as_path().to_path_buf(), state);
+                }
+                scan.file_states = file_states.values().cloned().collect();
+                scan.checkpoint = Some(batch.checkpoint);
+                scan.full_scan = false;
+                if !batch.resume_recommended {
+                    return Ok(loads);
+                }
+            }
+            Err("the history was never read completely".into())
+        };
+
+        assert_eq!(read_history(Vec::new())?, 0);
+        let reviewer = agent_binding("reviewer", HarnessId::ClaudeCode);
+        assert_eq!(read_history(vec![reviewer])?, total);
         Ok(())
     }
 }

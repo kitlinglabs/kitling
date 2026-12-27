@@ -333,12 +333,16 @@ impl ActivityContinuation {
 /// Matching is against exact registered native path strings and agent names; malformed or
 /// unsupported records are ignored. The report contains no command input, turn identifiers, or
 /// transcript content, and file cursors contain only root-relative paths and positions.
+///
+/// `cursors` are the places earlier scans read each file up to, for the same `resources`: a file
+/// is read on from there, and one that did not grow is not read at all.
 pub fn observe_activity_page(
     format: TranscriptFormat,
     sessions_root: &Path,
     resources: &[ActivityResource],
     since_ms: Option<i64>,
     continuation: Option<&ActivityContinuation>,
+    cursors: &[ActivityFileCursor],
     limits: ActivityLimits,
 ) -> Result<ActivityReport> {
     let root_identity = root_identity(sessions_root)?;
@@ -355,6 +359,7 @@ pub fn observe_activity_page(
     let mut truncated = page.truncated;
     let mut cycle_incomplete = page.cycle_incomplete;
     let mut next_continuation = page.continuation.clone();
+    let cursor_by_path = cursors_by_path(cursors);
     let path_matcher = ActivityPathMatcher::new(resources);
     let agent_matcher = NameMatcher::agents(resources);
     let skill_matcher = NameMatcher::skills(resources);
@@ -369,15 +374,21 @@ pub fn observe_activity_page(
     for (file_index, path) in page.files.iter().enumerate() {
         let file = open_rollout_file(sessions_root, path, root_identity)?;
         let metadata = file.metadata().at(path)?;
+        let relative = relative_rollout_path(sessions_root, path).unwrap_or_default();
+        let start_offset = start_offset(&cursor_by_path, &relative, &metadata);
+        let unread = metadata.len().saturating_sub(start_offset);
+        if start_offset > 0 && unread == 0 {
+            scan.keep_cursor(relative, start_offset, &metadata);
+            continue;
+        }
         let remaining = limits.max_total_bytes.saturating_sub(scan.bytes_scanned);
-        if scan.files_scanned > 0 && metadata.len() > remaining {
+        if scan.files_scanned > 0 && unread > remaining {
             truncated = true;
             next_continuation =
                 page_continuation_from(sessions_root, &page, file_index, cycle_incomplete);
             break;
         }
-        let relative = relative_rollout_path(sessions_root, path).unwrap_or_default();
-        let scanned = scan.scan_rollout_file(file, path, relative, 0, &metadata)?;
+        let scanned = scan.scan_rollout_file(file, path, relative, start_offset, &metadata)?;
         if scanned.exceeded {
             truncated = true;
             cycle_incomplete = true;
@@ -436,10 +447,7 @@ pub fn observe_activity_changes(
     let path_matcher = ActivityPathMatcher::new(resources);
     let agent_matcher = NameMatcher::agents(resources);
     let skill_matcher = NameMatcher::skills(resources);
-    let cursor_by_path = cursors
-        .iter()
-        .map(|cursor| (cursor.relative_path.as_str(), cursor))
-        .collect::<HashMap<_, _>>();
+    let cursor_by_path = cursors_by_path(cursors);
     let mut relative_paths = changed_paths
         .iter()
         .filter(|path| format.accepts_path(path))
@@ -479,24 +487,10 @@ pub fn observe_activity_changes(
             Err(error) => return Err(error),
         };
         let metadata = file.metadata().at(&path)?;
-        let (device, inode) = file_identity(&metadata);
-        let captured_eof = metadata.len();
-        let start_offset = cursor_by_path.get(relative.as_str()).map_or(0, |cursor| {
-            let same_file = cursor.device == device && cursor.inode == inode;
-            if same_file && cursor.offset <= captured_eof {
-                cursor.offset
-            } else {
-                0
-            }
-        });
-        let unread = captured_eof.saturating_sub(start_offset);
+        let start_offset = start_offset(&cursor_by_path, &relative, &metadata);
+        let unread = metadata.len().saturating_sub(start_offset);
         if unread == 0 {
-            scan.file_cursors.push(ActivityFileCursor {
-                relative_path: relative,
-                offset: start_offset,
-                device,
-                inode,
-            });
+            scan.keep_cursor(relative, start_offset, &metadata);
             continue;
         }
         if scan.files_scanned > 0
@@ -512,6 +506,29 @@ pub fn observe_activity_changes(
         }
     }
     Ok(scan.into_report(truncated, None))
+}
+
+fn cursors_by_path(cursors: &[ActivityFileCursor]) -> HashMap<&str, &ActivityFileCursor> {
+    cursors
+        .iter()
+        .map(|cursor| (cursor.relative_path.as_str(), cursor))
+        .collect()
+}
+
+/// Where a scan goes on in the file at `relative`: where its cursor stopped, or the first byte
+/// when it has none, is another file now, or shrank.
+fn start_offset(
+    cursor_by_path: &HashMap<&str, &ActivityFileCursor>,
+    relative: &str,
+    metadata: &std::fs::Metadata,
+) -> u64 {
+    let (device, inode) = file_identity(metadata);
+    cursor_by_path
+        .get(relative)
+        .filter(|cursor| {
+            cursor.device == device && cursor.inode == inode && cursor.offset <= metadata.len()
+        })
+        .map_or(0, |cursor| cursor.offset)
 }
 
 struct ActivityScan<'scan, 'resources> {
@@ -624,13 +641,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
                     resource_key: resource_key.to_owned(),
                 }));
         }
-        let (device, inode) = file_identity(metadata);
-        self.file_cursors.push(ActivityFileCursor {
-            relative_path: relative,
-            offset: resume_offset,
-            device,
-            inode,
-        });
+        self.keep_cursor(relative, resume_offset, metadata);
         self.bytes_scanned = self.bytes_scanned.saturating_add(bytes_read);
         self.files_scanned += 1;
         Ok(RolloutFileScan { outcome, exceeded })
@@ -732,6 +743,16 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
                 (appended, collector.session)
             }
         })
+    }
+
+    fn keep_cursor(&mut self, relative_path: String, offset: u64, metadata: &std::fs::Metadata) {
+        let (device, inode) = file_identity(metadata);
+        self.file_cursors.push(ActivityFileCursor {
+            relative_path,
+            offset,
+            device,
+            inode,
+        });
     }
 
     fn into_report(

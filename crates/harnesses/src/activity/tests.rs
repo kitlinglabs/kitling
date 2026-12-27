@@ -245,6 +245,7 @@ fn streams_selected_file_to_captured_eof_and_deduplicates_call_events() -> Resul
         &[ActivityResource::paths("resource-router", [skill_path])],
         None,
         None,
+        &[],
         ActivityLimits {
             max_files: 1,
             max_total_bytes: 1,
@@ -270,6 +271,7 @@ fn bounds_oversized_rollout_lines_without_blocking_following_records() -> Result
         &[],
         None,
         None,
+        &[],
         ActivityLimits {
             max_files: 1,
             max_directory_entries: 100,
@@ -380,6 +382,7 @@ fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()
         &[ActivityResource::paths("skill", [skill_path.clone()])],
         None,
         None,
+        &[],
         limits,
     )?;
     assert_eq!(report.events.len(), 1);
@@ -408,6 +411,7 @@ fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()
         &[ActivityResource::paths("skill", [skill_path])],
         None,
         None,
+        &[],
         limits,
     )?;
     assert_eq!(report.events.len(), 1);
@@ -607,7 +611,8 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
         ..ActivityLimits::default()
     };
 
-    let first = observe_activity_page(CODEX, temporary.path(), &resources, None, None, limits)?;
+    let first =
+        observe_activity_page(CODEX, temporary.path(), &resources, None, None, &[], limits)?;
     assert_eq!(first.events.len(), 128);
     let continuation = first
         .continuation
@@ -629,6 +634,7 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
         &resources,
         None,
         Some(&continuation),
+        &[],
         limits,
     )?;
     assert_eq!(second.events.len(), 2);
@@ -642,7 +648,7 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
     assert_eq!(covered.len(), 130);
 
     let next_cycle =
-        observe_activity_page(CODEX, temporary.path(), &resources, None, None, limits)?;
+        observe_activity_page(CODEX, temporary.path(), &resources, None, None, &[], limits)?;
     covered.extend(
         next_cycle
             .events
@@ -650,6 +656,52 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
             .map(|event| event.event_key.as_str()),
     );
     assert_eq!(covered.len(), 131);
+    Ok(())
+}
+
+#[test]
+fn a_page_reads_only_what_was_written_since_its_cursors() -> Result<()> {
+    let temporary = temporary()?;
+    let skill_path = temporary.path().join("skill/SKILL.md");
+    let call = |id: &str| {
+        exec_record(
+            "2026-08-22T00:00:00Z",
+            id,
+            "completed",
+            &format!("cat {}", skill_path.to_string_lossy()),
+        )
+    };
+    let rollouts = ["2026/08/22/a.jsonl", "2026/08/22/b.jsonl"];
+    for rollout in rollouts {
+        let content = format!("{}\n", call(rollout));
+        write_bytes(temporary.path(), rollout, content.as_bytes())?;
+    }
+    let resources = [ActivityResource::paths("skill", [skill_path.clone()])];
+    let scan = |cursors: &[ActivityFileCursor]| {
+        observe_activity_page(
+            CODEX,
+            temporary.path(),
+            &resources,
+            None,
+            None,
+            cursors,
+            ActivityLimits::default(),
+        )
+    };
+    let first = scan(&[])?;
+    assert_eq!((first.files_scanned, first.events.len()), (2, 2));
+
+    let unchanged = scan(&first.file_cursors)?;
+    assert_eq!((unchanged.files_scanned, unchanged.bytes_scanned), (0, 0));
+    assert_eq!(unchanged.file_cursors, first.file_cursors);
+    assert!(unchanged.cycle_complete());
+
+    let before = first.bytes_scanned;
+    let grown = format!("{}\n{}\n", call(rollouts[1]), call("new"));
+    write_bytes(temporary.path(), rollouts[1], grown.as_bytes())?;
+    let appended = scan(&first.file_cursors)?;
+    assert_eq!((appended.files_scanned, appended.events.len()), (1, 1));
+    assert_eq!(before + appended.bytes_scanned, scan(&[])?.bytes_scanned);
     Ok(())
 }
 
@@ -692,6 +744,7 @@ fn total_byte_pages_resume_at_the_first_unread_file() -> Result<()> {
             &resources,
             None,
             continuation.as_ref(),
+            &[],
             limits,
         )?;
         assert_eq!(report.events.len(), 1);
@@ -735,6 +788,7 @@ fn event_pages_resume_at_the_file_rolled_back_from_a_full_page() -> Result<()> {
             &resources,
             None,
             continuation.as_ref(),
+            &[],
             limits,
         )?;
         assert_eq!(report.events.len(), 1);

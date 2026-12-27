@@ -293,6 +293,7 @@ fn pages_through_a_session_and_its_subagent_transcripts() -> Result<()> {
             &resources,
             None,
             continuation.as_ref(),
+            &[],
             limits,
         )?;
         events += report.events.len();
