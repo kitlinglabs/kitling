@@ -56,28 +56,29 @@ impl DiscoverFlow {
                         .map(str::to_owned)
                         .collect()
                 });
+                let shown = picks.update(cx, |picks, cx| {
+                    picks.set_follow(
+                        MarketplaceFollow {
+                            key,
+                            following: entry.is_some(),
+                            new_plugins: new_plugins.clone(),
+                            saving: false,
+                        },
+                        cx,
+                    )
+                });
                 if let Some(entry) = entry
+                    && shown
                     && !new_plugins.is_empty()
                 {
                     this.record_follow(
                         MarketplaceFollowWrite::Seen {
                             catalog: entry.catalog.clone(),
-                            plugins: new_plugins.clone(),
+                            plugins: new_plugins,
                         },
                         cx,
                     );
                 }
-                picks.update(cx, |picks, cx| {
-                    picks.set_follow(
-                        MarketplaceFollow {
-                            key,
-                            following: entry.is_some(),
-                            new_plugins,
-                            saving: false,
-                        },
-                        cx,
-                    );
-                });
             });
         })
         .detach();
@@ -145,7 +146,7 @@ impl DiscoverFlow {
         let saved = supervisor
             .handle()
             .record_marketplace_follow(&library, write, cx);
-        picks.update(cx, |picks, cx| picks.follow_saving(None, cx));
+        picks.update(cx, |picks, cx| picks.follow_saving(&follow.key, None, cx));
         cx.spawn_in(window, async move |_, cx| {
             let result = saved.await;
             let _ = cx.update(|window, cx| {
@@ -154,7 +155,9 @@ impl DiscoverFlow {
                 } else {
                     follow.following
                 };
-                picks.update(cx, |picks, cx| picks.follow_saving(Some(now), cx));
+                picks.update(cx, |picks, cx| {
+                    picks.follow_saving(&follow.key, Some(now), cx);
+                });
                 if let Err(error) = result {
                     tracing::warn!(%error, "could not change following");
                     window.push_notification(Notification::warning(COULDNT_FOLLOW), cx);
@@ -171,10 +174,10 @@ impl DiscoverFlow {
         catalog: domain::upstream::ProposedSource,
         cx: &mut Context<Self>,
     ) {
+        let key = marketplace_key(&catalog);
         self.record_follow(MarketplaceFollowWrite::Unfollow { catalog }, cx);
         self.discover_picks
-            .clone()
-            .update(cx, |picks, cx| picks.follow_saving(Some(false), cx));
+            .update(cx, |picks, cx| picks.follow_saving(&key, Some(false), cx));
     }
 
     fn record_follow(&self, write: MarketplaceFollowWrite, cx: &Context<Self>) {

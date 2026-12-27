@@ -270,7 +270,12 @@ impl DiscoverPicks {
         }
     }
 
-    pub(crate) fn set_follow(&mut self, follow: MarketplaceFollow, cx: &mut Context<Self>) {
+    /// Takes the answer to a read still waited for; returns whether it was. Another marketplace
+    /// may have been opened since.
+    pub(crate) fn set_follow(&mut self, follow: MarketplaceFollow, cx: &mut Context<Self>) -> bool {
+        if !matches!(&self.follow, FollowState::Reading(read) if *read == follow.key) {
+            return false;
+        }
         if !follow.new_plugins.is_empty()
             && let Scope::Marketplace { marketplace, .. } = &mut self.scope
             && engine::marketplace_follow::marketplace_key(&marketplace.source) == follow.key
@@ -285,6 +290,7 @@ impl DiscoverPicks {
         }
         self.follow = FollowState::Known(follow);
         cx.notify();
+        true
     }
 
     /// The read of `key` failed: it can begin again when `retry` is set.
@@ -311,8 +317,16 @@ impl DiscoverPicks {
         }
     }
 
-    pub(crate) fn follow_saving(&mut self, following: Option<bool>, cx: &mut Context<Self>) {
-        if let FollowState::Known(known) = &mut self.follow {
+    /// The marketplace `key` is being followed or unfollowed; `following` once that ended.
+    pub(crate) fn follow_saving(
+        &mut self,
+        key: &str,
+        following: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if let FollowState::Known(known) = &mut self.follow
+            && known.key == key
+        {
             match following {
                 Some(following) => {
                     known.following = following;
@@ -1356,6 +1370,7 @@ pub(crate) mod tests {
 
     #[gpui::test]
     fn a_marketplace_follow_state_is_read_once_and_marks_new_plugins(cx: &mut TestAppContext) {
+        const KEY: &str = "github.com/acme/plugins";
         let picks = cx.new(|_| DiscoverPicks::default());
         picks.update(cx, |picks, cx| {
             assert!(picks.begin_follow_read().is_none(), "no marketplace shown");
@@ -1366,15 +1381,19 @@ pub(crate) mod tests {
             assert!(picks.follow().is_none(), "not known yet");
             let opened = picks.location();
 
-            picks.set_follow(
-                MarketplaceFollow {
-                    key: "github.com/acme/plugins".into(),
-                    following: true,
-                    new_plugins: std::collections::BTreeSet::from(["tool-2".to_owned()]),
-                    saving: false,
-                },
-                cx,
-            );
+            let followed = MarketplaceFollow {
+                key: KEY.into(),
+                following: true,
+                new_plugins: std::collections::BTreeSet::from(["tool-2".to_owned()]),
+                saving: false,
+            };
+            let other = MarketplaceFollow {
+                key: "github.com/acme/other".into(),
+                ..followed.clone()
+            };
+            assert!(!picks.set_follow(other, cx), "the one opened before it");
+            assert_eq!(picks.follow, FollowState::Reading(KEY.into()));
+            assert!(picks.set_follow(followed, cx));
             assert!(picks.follow().is_some_and(|follow| follow.following));
             assert!(picks.is_new_plugin("tool-2"));
             assert!(!picks.is_new_plugin("tool-1"));
@@ -1389,9 +1408,11 @@ pub(crate) mod tests {
             );
             assert!(picks.begin_follow_read().is_none(), "read once");
 
-            picks.follow_saving(None, cx);
+            picks.follow_saving("github.com/acme/other", Some(false), cx);
+            assert!(picks.follow().is_some_and(|follow| follow.following));
+            picks.follow_saving(KEY, None, cx);
             assert!(picks.follow().is_some_and(|follow| follow.saving));
-            picks.follow_saving(Some(false), cx);
+            picks.follow_saving(KEY, Some(false), cx);
             assert!(
                 picks
                     .follow()
