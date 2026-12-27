@@ -931,6 +931,36 @@ fn adoption_reconciles_only_committed_resources() {
 }
 
 #[test]
+fn an_activity_scan_a_write_overlapped_is_queued_again() {
+    use engine::errors::{AdmissionError, CoordinatorError};
+    let request = engine::usage::ActivityScanRequest::full_scan();
+    for result in [
+        Ok(CommandResult::Stale),
+        Err(CoordinatorError::Admission(
+            AdmissionError::StaleGeneration {
+                expected: engine::ids::Generation::default(),
+                actual: engine::ids::Generation::default(),
+            },
+        )),
+    ] {
+        let ExecutionOutcome::Maintenance(MaintenanceOutcome::ActivitySuperseded(retry)) =
+            crate::execution::maintenance::observed_activity(result, request.clone())
+        else {
+            panic!("the scan's request was dropped");
+        };
+        assert_eq!(retry, request);
+        let (scheduler, _interactive, _writes, _maintenance) = LibraryScheduler::new();
+        crate::execution::maintenance::requeue_activity(&scheduler, retry);
+        let Some(ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Activity(queued))) =
+            scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance)
+        else {
+            panic!("the rest of the history was left unread");
+        };
+        assert_eq!(queued, request);
+    }
+}
+
+#[test]
 fn a_stale_combined_reconcile_readmits_each_observation_it_carried() {
     let sources = SourceRefreshRequest::dirty_roots([std::path::PathBuf::from("/library/.cursor")]);
     for (refresh, plugins) in [(true, false), (false, true)] {

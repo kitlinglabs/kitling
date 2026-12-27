@@ -11,8 +11,8 @@ use engine::{
     library_runtime::{BackgroundLibraryMaintenance, ReconcileRequest, SourceRefreshRequest},
     usage::{ActivityScanRequest, UsageSourceChange},
 };
-use library_backend::SqliteLibraryBackend;
 use library_backend::plugin_cache::MAX_PLUGIN_OBSERVATION_FAILURES;
+use library_backend::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +26,9 @@ pub enum MaintenanceOutcome {
         read_model: Option<LibraryStatusUpdate>,
         pending_sources: Vec<UsageSourceChange>,
     },
+    /// A write overlapped the scan. What it read is kept, but not which sources still have
+    /// history to read, so the same request runs again and goes on from there.
+    ActivitySuperseded(ActivityScanRequest),
     SourceObservationSuperseded(SupersededSources),
     PluginObservationSuperseded,
     PluginsAdopted {
@@ -181,10 +184,19 @@ fn execute_activity(
             return unavailable();
         }
     };
-    match coordinator.execute(LibraryCommand::ObserveActivity {
+    let result = coordinator.execute(LibraryCommand::ObserveActivity {
         generation,
-        request,
-    }) {
+        request: request.clone(),
+    });
+    observed_activity(result, request)
+}
+
+pub(crate) fn observed_activity(
+    result: Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>,
+    request: ActivityScanRequest,
+) -> ExecutionOutcome {
+    let unavailable = || reconciled(Some(LibraryStatusUpdate::ActivityUnavailable), None);
+    match result {
         Ok(CommandResult::ActivityObserved {
             read_model,
             state_changed,
@@ -197,7 +209,7 @@ fn execute_activity(
         }),
         Ok(CommandResult::Stale | CommandResult::Cancelled)
         | Err(CoordinatorError::Admission(AdmissionError::StaleGeneration { .. })) => {
-            ExecutionOutcome::Superseded
+            ExecutionOutcome::Maintenance(MaintenanceOutcome::ActivitySuperseded(request))
         }
         Ok(_) => {
             tracing::warn!("activity observation returned an unexpected result");
@@ -424,12 +436,15 @@ pub fn continue_activity(scheduler: &LibraryScheduler, pending_sources: Vec<Usag
     if pending_sources.is_empty() {
         return;
     }
+    requeue_activity(
+        scheduler,
+        ActivityScanRequest::dirty_sources(pending_sources),
+    );
+}
+
+pub fn requeue_activity(scheduler: &LibraryScheduler, request: ActivityScanRequest) {
     log_rejected_admission(
-        scheduler.enqueue_automatic_observation(
-            false,
-            None,
-            Some(ActivityScanRequest::dirty_sources(pending_sources)),
-        ),
+        scheduler.enqueue_automatic_observation(false, None, Some(request)),
         "activity_continuation",
     );
 }

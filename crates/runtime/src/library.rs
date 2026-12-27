@@ -21,7 +21,7 @@ use crate::execution::{
     },
     log_rejected_admission,
     maintenance::{
-        MaintenanceOutcome, continue_activity, reconcile_after_plugin_change,
+        MaintenanceOutcome, continue_activity, reconcile_after_plugin_change, requeue_activity,
         requeue_plugin_observation, requeue_source_observation,
     },
     reads::ReadOutcome,
@@ -476,6 +476,9 @@ impl LibraryRuntime {
             MaintenanceOutcome::Activity {
                 pending_sources, ..
             } => continue_activity(&self.scheduler, pending_sources),
+            MaintenanceOutcome::ActivitySuperseded(request) => {
+                requeue_activity(&self.scheduler, request);
+            }
             MaintenanceOutcome::SourceObservationSuperseded(request) => {
                 // Backs off while writes keep superseding it.
                 std::thread::sleep(crate::execution::maintenance::source_observation_retry(

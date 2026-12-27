@@ -329,6 +329,10 @@ impl Publisher<'_> {
                 }
                 Publication::Delivered
             }
+            MaintenanceOutcome::ActivitySuperseded(request) => {
+                runtime::execution::maintenance::requeue_activity(self.scheduler, request);
+                Publication::Delivered
+            }
             MaintenanceOutcome::SourceObservationSuperseded(superseded) => {
                 Publication::SourceRetryAfter {
                     superseded,
