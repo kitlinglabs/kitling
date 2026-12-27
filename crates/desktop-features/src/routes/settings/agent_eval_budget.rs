@@ -1,8 +1,9 @@
 //! Settings → Agent access, the "Eval budget" panel, shown while "Agents can run evals" is on.
 //!
 //! Each row saves when Return is pressed in one of its fields or focus leaves it. A value that
-//! doesn't parse, or a day smaller than one run, is not saved and says why under its row; the
-//! fields then show the saved budget again only once it changes elsewhere.
+//! doesn't parse, or a day smaller than one run, is not saved and says why under its row; it is
+//! tried again when the other row saves, and the fields show the saved budget again only once it
+//! changes elsewhere.
 //!
 //! Under the rows, what every agent's runs spent today, read from the open Library's spend
 //! ledger again whenever its status changes (a run's spend is recorded when it ends).
@@ -21,7 +22,7 @@ use crate::shell::shell_state::WindowWidth;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
 use gpui::{
-    Axis, Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    App, Axis, Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
@@ -39,6 +40,13 @@ pub(crate) enum BudgetRow {
 }
 
 impl BudgetRow {
+    const fn other(self) -> Self {
+        match self {
+            Self::PerRun => Self::PerDay,
+            Self::PerDay => Self::PerRun,
+        }
+    }
+
     const fn limit(self, budget: &AgentEvalBudget) -> SpendLimit {
         match self {
             Self::PerRun => budget.per_run,
@@ -214,21 +222,28 @@ impl AgentEvalBudgetView {
 
     fn show(&mut self, budget: AgentEvalBudget, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = budget;
-        if let Some(fields) = &self.fields {
-            for (row, fields) in ROWS.iter().zip(fields) {
-                let limit = row.limit(&budget);
-                fields.tokens.update(cx, |state, cx| {
-                    state.set_value(format_tokens(limit.tokens), window, cx);
-                });
-                fields.dollars.update(cx, |state, cx| {
-                    state.set_value(format_dollars(limit.usd_cents), window, cx);
-                });
-            }
+        self.errors = [None, None];
+        self.refused = [None, None];
+        for row in ROWS {
+            self.fill(row, window, cx);
         }
         cx.notify();
     }
 
-    fn typed(&self, row: BudgetRow, cx: &Context<Self>) -> Option<(String, String)> {
+    fn fill(&self, row: BudgetRow, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(fields) = self.fields.as_ref().map(|fields| &fields[index(row)]) else {
+            return;
+        };
+        let limit = row.limit(&self.shown);
+        fields.tokens.update(cx, |state, cx| {
+            state.set_value(format_tokens(limit.tokens), window, cx);
+        });
+        fields.dollars.update(cx, |state, cx| {
+            state.set_value(format_dollars(limit.usd_cents), window, cx);
+        });
+    }
+
+    fn typed(&self, row: BudgetRow, cx: &App) -> Option<(String, String)> {
         self.fields.as_ref().map(|fields| {
             let fields = &fields[index(row)];
             (
@@ -272,7 +287,14 @@ impl AgentEvalBudgetView {
                     });
                 }
                 // Shows the value as stored: `2000000` becomes `2,000,000`.
-                self.show(budget, window, cx);
+                self.shown = budget;
+                self.fill(row, window, cx);
+                cx.notify();
+                // What was refused in the other row may fit beside this one.
+                let other = row.other();
+                if self.refused[index(other)].is_some() {
+                    self.save(other, window, cx);
+                }
             }
         }
     }
@@ -423,7 +445,7 @@ mod tests {
 #[cfg(test)]
 mod view_tests {
     use super::*;
-    use crate::routes::settings::agents_settings::TOKENS_PROBLEM;
+    use crate::routes::settings::agents_settings::{DAY_UNDER_RUN, TOKENS_PROBLEM};
     use desktop_app::account_session::AccountRuntime;
     use desktop_app::preference_writer::current_agent_evals;
 
@@ -447,6 +469,38 @@ mod view_tests {
             });
         });
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_refused_row_is_saved_once_the_other_makes_room(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let route = cx.new(|cx| SettingsRoute::new(AccountRuntime::shared(cx), cx));
+            AgentEvalBudgetView::new(route, None, cx)
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let per_run = |cx: &mut gpui::VisualTestContext| {
+            let shown = view.read_with(cx, |view, cx| {
+                let shown = view.typed(BudgetRow::PerRun, cx).map(|(tokens, _)| tokens);
+                (shown, view.errors[index(BudgetRow::PerRun)].clone())
+            });
+            let saved = cx.update(|_, cx| current_agent_evals(cx).0.budget.per_run.tokens);
+            (shown, saved)
+        };
+        let default = AgentEvalBudget::DEFAULT.per_run.tokens;
+
+        type_into(&view, BudgetRow::PerRun, "20000000", "", cx);
+        let refused = (Some("20000000".to_owned()), Some(DAY_UNDER_RUN.into()));
+        assert_eq!(per_run(cx), (refused.clone(), default));
+        type_into(&view, BudgetRow::PerDay, "15000000", "", cx);
+        assert_eq!(per_run(cx), (refused, default), "still more than a day");
+        type_into(&view, BudgetRow::PerDay, "30000000", "", cx);
+        assert_eq!(
+            per_run(cx),
+            ((Some("20,000,000".to_owned()), None), 20_000_000)
+        );
     }
 
     #[gpui::test]
