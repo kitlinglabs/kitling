@@ -16,13 +16,13 @@ use crate::{
     features::harness_stack::HarnessAvatarStack,
     features::menu::more_actions_button,
     features::resource_components::{kind_label, kind_tile},
+    presenters::join_names,
     routes::resources::resource_presenters::{self, SHOW_IN_FINDER},
     routes::resources::resource_route::detail_view::{
         body::{frontmatter_band, reader_column},
         facts::{FACT_BUTTON_PADDING, FACT_LABEL_WIDTH, fact_row},
         header::{CONTROL_GLYPH_INSET, panel_header, panel_title},
     },
-    routes::usage::usage_presenters::join_names,
 };
 use controller::resource_editor_scroll_host;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
@@ -654,10 +654,9 @@ fn render_instruction_reading(
         .into_any_element()
 }
 
-/// "111 lines, ~1.4k idle tokens": every session loads the whole file, so its size is its cost.
+/// "111 lines, ~1,400 idle tokens": every session loads the whole file, so its size is its cost.
 pub(crate) fn instruction_length_label(lines: u64, tokens: u64) -> String {
-    let tokens = crate::presenters::token_label(tokens);
-    let tokens = tokens.strip_suffix(" tokens").unwrap_or(&tokens);
+    let tokens = crate::routes::usage::usage_presenters::token_count(tokens);
     let base = format!(
         "{} {}, ~{tokens} idle tokens",
         crate::presenters::grouped_count(lines),

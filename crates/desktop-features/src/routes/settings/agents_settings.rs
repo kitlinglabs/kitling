@@ -1,6 +1,7 @@
 //! Copy for the Settings sections about agents: the agent access switches and eval budget, the
 //! `kitling` command-line tool, MCP setup for `kitling mcp` per AI tool, and the CLI socket.
 
+use crate::routes::resources::resource_presenters::home_shortened;
 use desktop_app::agent_setup::{CliInstall, McpClient, McpConnection};
 use desktop_app::supervisor::CliSocketStatus;
 use desktop_ui::primitives::status::Tone;
@@ -145,8 +146,11 @@ pub(crate) fn socket_path(cx: &gpui::App) -> Option<std::path::PathBuf> {
     runtime::ipc::default_socket_path()
 }
 
-pub(crate) fn socket_path_label(socket: Option<&Path>) -> String {
-    socket.map_or_else(|| "Unavailable".to_owned(), display_path)
+pub(crate) fn socket_path_label(socket: Option<&Path>, home: Option<&str>) -> String {
+    socket.map_or_else(
+        || "Unavailable".to_owned(),
+        |path| home_shortened(&path.to_string_lossy(), home),
+    )
 }
 
 pub(crate) fn socket_state_label(status: &CliSocketStatus) -> (String, Tone) {
@@ -167,13 +171,17 @@ pub(crate) fn mcp_snippet(client: McpClient) -> String {
     client.setup_snippet()
 }
 
-pub(crate) fn mcp_instruction(client: McpClient, settings_path: Option<&Path>) -> String {
+pub(crate) fn mcp_instruction(
+    client: McpClient,
+    settings_path: Option<&Path>,
+    home: Option<&str>,
+) -> String {
     if !client.uses_settings_file() {
         return "Run this in Terminal:".to_owned();
     }
     let path = settings_path.map_or_else(
         || client.default_settings_path().unwrap_or_default(),
-        display_path,
+        |path| home_shortened(&path.to_string_lossy(), home),
     );
     format!("Add this to {path}:")
 }
@@ -210,7 +218,8 @@ fn needs_extension(client: McpClient) -> String {
     )
 }
 
-pub(crate) fn cli_install_status(install: &CliInstall) -> (String, Tone) {
+pub(crate) fn cli_install_status(install: &CliInstall, home: Option<&str>) -> (String, Tone) {
+    let display_path = |path: &Path| home_shortened(&path.to_string_lossy(), home);
     match install {
         CliInstall::Installed(path) => (
             format!("Installed at {}", display_path(path)),
@@ -269,16 +278,6 @@ pub(crate) const fn cli_missing_note(install: &CliInstall) -> Option<&'static st
 /// Still checking counts as having it, so a build that has it never flickers.
 pub(crate) const fn shows_connection_steps(install: Option<&CliInstall>) -> bool {
     !matches!(install, Some(CliInstall::Unavailable))
-}
-
-pub(crate) fn display_path(path: &Path) -> String {
-    std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf))
-        .map_or_else(
-            || path.display().to_string(),
-            |relative| format!("~/{}", relative.display()),
-        )
 }
 
 #[cfg(test)]
@@ -436,14 +435,14 @@ mod tests {
         let other = CliInstall::OtherCopy("/usr/local/bin/kitling".into());
         let foreign = CliInstall::Foreign("/usr/local/bin/kitling".into());
         assert_eq!(
-            cli_install_status(&other),
+            cli_install_status(&other, None),
             (
                 "Links to another copy of Kitling (/usr/local/bin/kitling)".to_owned(),
                 Tone::Warning
             )
         );
         assert_eq!(
-            cli_install_status(&foreign),
+            cli_install_status(&foreign, None),
             (
                 "A different `kitling` is at /usr/local/bin/kitling".to_owned(),
                 Tone::Warning
@@ -534,23 +533,23 @@ mod tests {
     #[test]
     fn each_snippet_says_where_it_goes() {
         assert_eq!(
-            mcp_instruction(client(HarnessId::ClaudeCode), None),
+            mcp_instruction(client(HarnessId::ClaudeCode), None, None),
             "Run this in Terminal:"
         );
         assert_eq!(
-            mcp_instruction(client(HarnessId::OpenCode), None),
+            mcp_instruction(client(HarnessId::OpenCode), None, None),
             "Run this in Terminal:"
         );
         assert_eq!(
-            mcp_instruction(client(HarnessId::Codex), None),
+            mcp_instruction(client(HarnessId::Codex), None, None),
             "Add this to ~/.codex/config.toml:"
         );
         assert_eq!(
-            mcp_instruction(client(HarnessId::Cursor), None),
+            mcp_instruction(client(HarnessId::Cursor), None, None),
             "Add this to ~/.cursor/mcp.json:"
         );
         assert_eq!(
-            mcp_instruction(client(HarnessId::Pi), None),
+            mcp_instruction(client(HarnessId::Pi), None, None),
             "Add this to ~/.pi/agent/mcp.json:"
         );
         for (harness, path) in [
@@ -563,16 +562,16 @@ mod tests {
             (HarnessId::Antigravity, "~/.gemini/config/mcp_config.json"),
         ] {
             assert_eq!(
-                mcp_instruction(client(harness), None),
+                mcp_instruction(client(harness), None, None),
                 format!("Add this to {path}:")
             );
         }
         assert_eq!(
-            mcp_instruction(client(HarnessId::Gemini), None),
+            mcp_instruction(client(HarnessId::Gemini), None, None),
             "Add this to ~/.gemini/settings.json:"
         );
         assert_eq!(
-            mcp_instruction(client(HarnessId::Amp), None),
+            mcp_instruction(client(HarnessId::Amp), None, None),
             "Run this in Terminal:"
         );
         assert_eq!(
@@ -585,7 +584,8 @@ mod tests {
         assert_eq!(
             mcp_instruction(
                 client(HarnessId::Cursor),
-                Some(Path::new("/elsewhere/mcp.json"))
+                Some(Path::new("/elsewhere/mcp.json")),
+                Some("/Users/kitling")
             ),
             "Add this to /elsewhere/mcp.json:"
         );
@@ -595,10 +595,10 @@ mod tests {
     fn socket_label_shows_the_path_or_unavailable() {
         let path = PathBuf::from("/tmp/kitling/run/kitling.sock");
         assert_eq!(
-            socket_path_label(Some(&path)),
+            socket_path_label(Some(&path), Some("/Users/kitling")),
             "/tmp/kitling/run/kitling.sock"
         );
-        assert_eq!(socket_path_label(None), "Unavailable");
+        assert_eq!(socket_path_label(None, None), "Unavailable");
     }
 
     #[test]
@@ -628,12 +628,9 @@ mod tests {
 
     #[test]
     fn socket_label_shows_the_home_folder_as_a_tilde() {
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-            return;
-        };
-        let path = home.join("Library/Application Support/Kitling/run/kitling.sock");
+        let path = Path::new("/Users/kitling/Library/Application Support/Kitling/run/kitling.sock");
         assert_eq!(
-            socket_path_label(Some(&path)),
+            socket_path_label(Some(path), Some("/Users/kitling")),
             "~/Library/Application Support/Kitling/run/kitling.sock"
         );
     }

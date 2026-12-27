@@ -509,10 +509,7 @@ fn skipped_lines(skipped: &[SetupSkipped]) -> Vec<(Option<HarnessId>, SharedStri
                         .iter()
                         .map(|item| item.name.as_str())
                         .collect::<Vec<_>>();
-                    format!(
-                        "{} aren’t",
-                        crate::routes::usage::usage_presenters::join_names(&names)
-                    )
+                    format!("{} aren’t", crate::presenters::join_names(&names))
                 }
                 items => format!("{} items aren’t", items.len()),
             };

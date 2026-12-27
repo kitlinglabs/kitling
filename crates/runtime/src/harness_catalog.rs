@@ -31,6 +31,19 @@ pub fn display_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
+/// "Codex", "Codex and Cursor", "Claude Code, Codex and Cursor"; empty for none.
+#[must_use]
+pub fn join_names<S: AsRef<str>>(names: &[S]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.as_ref().to_owned(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
+    }
+}
+
 #[must_use]
 pub fn install_url(harness: HarnessId) -> Option<&'static str> {
     harnesses::spec::install_url(harness)

@@ -1,6 +1,7 @@
 //! Presentation recipes for Resources and their detail views.
 
 use crate::features::resource_components::kind_label;
+use crate::presenters::join_names;
 use crate::routes::resources::resource_route::turn_off::Switch;
 use desktop_app::resource_edit_session::ResourceEditStatus;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
@@ -175,7 +176,7 @@ pub(crate) struct InstallationFact {
 pub(crate) fn home_shortened(absolute_path: &str, home: Option<&str>) -> String {
     home.filter(|home| !home.is_empty())
         .and_then(|home| absolute_path.strip_prefix(home))
-        .filter(|rest| rest.starts_with('/'))
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
         .map_or_else(|| absolute_path.to_owned(), |rest| format!("~{rest}"))
 }
 
@@ -1065,10 +1066,10 @@ pub(super) fn some_harnesses(names: &[&str]) -> String {
 }
 
 pub(super) fn harness_list(names: &[&str]) -> String {
-    match names {
-        [] => "An AI harness".to_owned(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    if names.is_empty() {
+        "An AI harness".to_owned()
+    } else {
+        join_names(names)
     }
 }
 
@@ -1139,7 +1140,7 @@ pub(crate) fn off_fact(detail: &engine::read_models::ResourceDetail) -> Option<S
     Some(match harnesses.as_slice() {
         [] => "In your Library only".to_owned(),
         [one] => format!("{one} still has your own copy"),
-        [rest @ .., last] => format!("{} and {last} still have your own copies", rest.join(", ")),
+        names => format!("{} still have your own copies", join_names(names)),
     })
 }
 
@@ -1300,7 +1301,7 @@ pub(crate) fn uninstall_plugin_prompt(
         [] => String::new(),
         names => format!(
             " {} {} {harness}’s plugins, so it stops loading {plugin} too.",
-            crate::routes::usage::usage_presenters::join_names(names),
+            crate::presenters::join_names(names),
             if names.len() == 1 { "loads" } else { "load" }
         ),
     };

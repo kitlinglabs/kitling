@@ -135,7 +135,7 @@ impl LibraryRoute {
                 Cow::Owned(page) => Arc::new(page),
             },
         };
-        let rows = resource_row_labels(&projected, lens, now_ms);
+        let rows = resource_row_labels(&projected, lens, now_ms, self.home.clone());
         *cache = Some(ProjectedPageCache {
             base: Arc::clone(base),
             projected: Arc::clone(&projected),

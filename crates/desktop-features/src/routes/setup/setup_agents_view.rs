@@ -189,7 +189,11 @@ impl SetupAgentsView {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(agents_settings::mcp_instruction(client, settings_path)),
+                    .child(agents_settings::mcp_instruction(
+                        client,
+                        settings_path,
+                        crate::routes::resources::resource_presenters::display_home(cx).as_deref(),
+                    )),
             )
             .child(mcp_snippet_box(
                 crate::features::agent_facts::client_element_id("setup-mcp-snippet", client),

@@ -8,6 +8,7 @@ use crate::features::collection_route::{
     PaneLayout, PaneWidths, list_column, pane_toolbar, route_root, split_or_stacked,
 };
 use crate::features::retry::load_failed;
+use crate::presenters::join_names;
 use crate::routes::instructions::instructions_route::{InstructionState, InstructionsRoute};
 use crate::routes::library::library_projection::{
     GlobalInstructionSummary, global_instruction_summaries_from_read_model,
@@ -18,7 +19,6 @@ use crate::routes::resource_editor::{
     ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode,
 };
 use crate::routes::settings::settings_route::SettingsRoute;
-use crate::routes::usage::usage_presenters::join_names;
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;

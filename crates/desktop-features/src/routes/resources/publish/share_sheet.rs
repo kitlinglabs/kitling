@@ -171,14 +171,17 @@ impl MarketplaceRow {
 
     /// The row's accessible description, read after its name (the marketplace's name, as the
     /// row shows it): its folder, and why it can't be chosen.
-    pub(crate) fn description(&self) -> String {
-        let folder = self.folder();
+    pub(crate) fn description(&self, home: Option<&str>) -> String {
+        let folder = self.folder(home);
         disabled_reason(&self.status)
             .map_or_else(|| folder.clone(), |reason| format!("{folder}, {reason}"))
     }
 
-    pub(crate) fn folder(&self) -> String {
-        crate::routes::settings::agents_settings::display_path(&self.path)
+    pub(crate) fn folder(&self, home: Option<&str>) -> String {
+        crate::routes::resources::resource_presenters::home_shortened(
+            &self.path.to_string_lossy(),
+            home,
+        )
     }
 }
 

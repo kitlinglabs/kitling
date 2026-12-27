@@ -211,7 +211,7 @@ impl ToolAccess {
         if count > MAX_NAMED {
             parts.push(format!("{} more", count - MAX_NAMED));
         }
-        Some(format!("{what}: {}", and_list(&parts)))
+        Some(format!("{what}: {}", join_names(&parts)))
     }
 
     pub(crate) const fn hidden(&self) -> usize {
@@ -225,7 +225,7 @@ impl ToolAccess {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        and_list(&names)
+        join_names(&names)
     }
 
     pub(crate) fn other_line(&self) -> Option<String> {
@@ -600,7 +600,7 @@ pub(crate) fn quiet_line(count: usize, others_ask: bool) -> String {
 }
 
 pub(crate) fn quiet_names(quiet: &[&str]) -> String {
-    and_list(
+    join_names(
         &quiet
             .iter()
             .map(|name| visible_text(name))
@@ -688,7 +688,7 @@ impl BatchAnswers {
     }
 }
 
-use crate::presenters::counted;
+use crate::presenters::{counted, join_names};
 
 fn plural_of(mut kinds: impl Iterator<Item = ResourceKind>) -> &'static str {
     let Some(first) = kinds.next() else {
@@ -712,14 +712,6 @@ fn members(kinds: &[ResourceKind]) -> String {
             })
         }
         _ => format!("{} {}", kinds.len(), plural_of(kinds.iter().copied())),
-    }
-}
-
-fn and_list(parts: &[String]) -> String {
-    match parts {
-        [] => String::new(),
-        [one] => one.clone(),
-        [init @ .., last] => format!("{} and {last}", init.join(", ")),
     }
 }
 

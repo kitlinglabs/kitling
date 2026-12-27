@@ -88,7 +88,7 @@ impl GlobalInstructionSummary {
         if names.is_empty() {
             names.push(&self.filename);
         }
-        crate::routes::usage::usage_presenters::join_names(&names)
+        crate::presenters::join_names(&names)
     }
 }
 

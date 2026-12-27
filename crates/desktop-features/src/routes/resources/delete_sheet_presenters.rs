@@ -2,9 +2,9 @@
 //! sentence that names where a delete removes from, the folders behind it, why a copy stops it,
 //! and its button. Pure functions of the members and their deletion plans.
 
+use crate::presenters::join_names;
 use crate::routes::discover::install::install_questions_presenters::kind_words;
 use crate::routes::resources::resource_presenters::home_shortened;
-use crate::routes::usage::usage_presenters::join_names;
 use domain::harness::HarnessId;
 use domain::library::Project;
 use domain::resource::ResourceKind;

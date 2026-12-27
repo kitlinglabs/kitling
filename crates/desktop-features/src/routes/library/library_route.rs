@@ -124,6 +124,8 @@ pub struct LibraryRoute {
     projected_page: RefCell<Option<ProjectedPageCache>>,
     project_kinds: Option<ProjectKinds>,
     refresh_task: Option<Task<()>>,
+    /// The home folder its rows' paths are shortened against.
+    home: Option<Rc<str>>,
     query_debounce: Debounced,
     /// Projects added in the app that sync on their own once their files are adopted and clean.
     auto_trust: std::collections::BTreeMap<String, AutoTrust>,
@@ -374,6 +376,7 @@ impl LibraryRoute {
             projected_page: RefCell::new(None),
             project_kinds: None,
             refresh_task: None,
+            home: crate::routes::resources::resource_presenters::display_home(cx).map(Into::into),
             query_debounce: Debounced::default(),
             auto_trust: std::collections::BTreeMap::new(),
             _input_subscriptions: vec![search_subscription, layout_subscription],

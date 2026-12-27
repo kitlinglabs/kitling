@@ -15,8 +15,8 @@ use crate::features::collection_route::{
 use crate::features::harness_uses::{UseSubject, use_in_button};
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
-use crate::presenters::token_label;
 use crate::routes::paged_query_collection::REFRESH_FAILED;
+use crate::routes::usage::usage_presenters::tokens_label;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
@@ -75,7 +75,7 @@ impl ContextView {
         let tokens = self.listed_token_count(item);
         let subject = load_subject(&item.slug, &item.title);
         let row_label = if has_content {
-            format!("{title}, ~{}", token_label(tokens))
+            format!("{title}, ~{}", tokens_label(tokens))
         } else {
             title.to_string()
         };
@@ -311,7 +311,7 @@ impl ContextView {
         );
         // An empty Context loads only its wrapper: the size waits until there is content.
         let size = (!notes.is_empty() || !files.is_empty())
-            .then(|| format!("~{}", token_label(self.loaded_token_count(notes, files))));
+            .then(|| format!("~{}", tokens_label(self.loaded_token_count(notes, files))));
         let info = [self.project_label(), size]
             .into_iter()
             .flatten()
@@ -984,7 +984,7 @@ impl Render for ContextView {
 }
 
 fn token_count_badge(id: impl Into<gpui::ElementId>, count: u64, cx: &App) -> impl IntoElement {
-    let label: SharedString = format!("~{}", token_label(count)).into();
+    let label: SharedString = format!("~{}", tokens_label(count)).into();
     let tooltip_label = label.clone();
     div()
         .id(id)

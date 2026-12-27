@@ -39,10 +39,13 @@ pub(crate) fn library_size_label(count: usize) -> String {
 
 pub(crate) fn ready_summary_label(count: usize, shared_with: &[&str]) -> String {
     let size = library_size_label(count);
-    match shared_with {
-        [] => size,
-        [only] => format!("{size}, shared with {only}"),
-        [rest @ .., last] => format!("{size}, shared with {} and {last}", rest.join(", ")),
+    if shared_with.is_empty() {
+        size
+    } else {
+        format!(
+            "{size}, shared with {}",
+            crate::presenters::join_names(shared_with)
+        )
     }
 }
 

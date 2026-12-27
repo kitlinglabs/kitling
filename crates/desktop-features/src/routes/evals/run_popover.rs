@@ -322,8 +322,8 @@ pub(super) fn up_to_date(card: &EvalSkillCard, start: &EvalRunStart) -> String {
                 |on| format!("{} {}", display_name(*harness), on.harness_version),
             )
         })
-        .collect::<Vec<_>>()
-        .join(" and ");
+        .collect::<Vec<_>>();
+    let harnesses = crate::presenters::join_names(&harnesses);
     format!("Up to date: every case ran{version} in {harnesses}.")
 }
 
@@ -332,14 +332,6 @@ pub(super) fn up_to_date(card: &EvalSkillCard, start: &EvalRunStart) -> String {
 #[must_use]
 pub(super) fn more_where_results_disagree(count: u32) -> Option<String> {
     (count > 0).then(|| format!("up to {count} more where results disagree"))
-}
-
-fn harness_names(harnesses: &[HarnessId]) -> String {
-    harnesses
-        .iter()
-        .map(|harness| display_name(*harness))
-        .collect::<Vec<_>>()
-        .join(" and ")
 }
 
 /// "Claude Code doesn't know the model “sonet”."
@@ -681,7 +673,9 @@ fn run_details(
             details.push(
                 format!(
                     "Standard in {}. A quick check takes {}.",
-                    harness_names(&planned.start.harnesses),
+                    crate::routes::discover::discover_presenters::harness_names(
+                        &planned.start.harnesses,
+                    ),
                     about_duration(quick.estimate.duration.low, quick.estimate.duration.high)
                 )
                 .into(),

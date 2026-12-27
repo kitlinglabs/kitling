@@ -152,7 +152,7 @@ fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppCont
     let content = editor.read_with(cx, |editor, cx| editor.state().read(cx).content.clone());
     let line = "Explain changes plainly.";
     let tokens = |lines: usize| {
-        crate::presenters::token_label(domain::tokens::approximate_tokens(
+        crate::routes::usage::usage_presenters::tokens_label(domain::tokens::approximate_tokens(
             &vec![line; lines].join("\n"),
         ))
         .replace(" tokens", "")

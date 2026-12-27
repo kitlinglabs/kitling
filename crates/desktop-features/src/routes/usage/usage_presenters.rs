@@ -5,7 +5,7 @@
 
 use crate::features::relative_time::{AgoStyle, ago};
 use crate::features::resource_components::kind_label;
-use crate::presenters::grouped_count as grouped;
+use crate::presenters::{grouped_count as grouped, join_names};
 use crate::routes::resources::resource_presenters::turn_off_label;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
@@ -800,14 +800,6 @@ pub(crate) const fn coverage_suffix(coverage: ActivityCoverageStatus) -> &'stati
         ActivityCoverageStatus::Complete => "",
         ActivityCoverageStatus::Partial => ", with gaps in its history",
         ActivityCoverageStatus::Unavailable => ", history not read yet",
-    }
-}
-
-pub(crate) fn join_names(names: &[&str]) -> String {
-    match names.split_last() {
-        None => String::new(),
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -1688,7 +1680,7 @@ fn trash_copy_tooltip(name: &str, copies: &[OffCopy]) -> String {
     match harnesses.as_slice() {
         [] => format!("Trash harness copy of {name}"),
         [one] => format!("Trash {one} copy of {name}"),
-        many => format!("Trash {} copies of {name}", many.join(" and ")),
+        many => format!("Trash {} copies of {name}", join_names(many)),
     }
 }
 

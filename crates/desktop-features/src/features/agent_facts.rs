@@ -246,7 +246,8 @@ pub(crate) fn cli_status_line(
         None => status_line(id, "Checking", Tone::Neutral, IconName::LoaderCircle, cx)
             .into_any_element(),
         Some(install) => {
-            let (label, tone) = agents_settings::cli_install_status(install);
+            let home = crate::routes::resources::resource_presenters::display_home(cx);
+            let (label, tone) = agents_settings::cli_install_status(install, home.as_deref());
             let icon = match install {
                 CliInstall::Installed(_) => IconName::CircleCheck,
                 CliInstall::NotInstalled => IconName::Info,

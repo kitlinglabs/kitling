@@ -11,6 +11,7 @@ use crate::features::github_connection::{
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::features::settings_layout::settings_group;
+use crate::presenters::join_names;
 use crate::routes::discover::install::harness_plugins::HarnessPlugins;
 use crate::routes::discover::sources::add_from_git::ADD_TITLE;
 use crate::routes::discover::sources::source_presenters::{
@@ -137,16 +138,10 @@ pub(crate) fn stop_member_title(name: &str) -> String {
 pub(crate) fn remove_detail(kinds: impl IntoIterator<Item = ResourceKind>) -> String {
     let parts = kind_counts(kinds);
     let total = parts.iter().map(|(count, _)| count).sum::<usize>();
-    let things = match parts.as_slice() {
-        [] => "resources".to_owned(),
-        [(_, only)] => only.clone(),
-        [rest @ .., (_, last)] => format!(
-            "{} and {last}",
-            rest.iter()
-                .map(|(_, part)| part.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+    let things = if parts.is_empty() {
+        "resources".to_owned()
+    } else {
+        kinds_in_words(&parts)
     };
     let verb = if total == 1 { "stays" } else { "stay" };
     format!("Its {things} {verb}, without updates.")
@@ -187,15 +182,8 @@ pub(crate) fn remove_members_detail(members: &[RemovableMember]) -> String {
     let parts = kind_counts(members.iter().map(|member| member.kind));
     let things = match parts.as_slice() {
         [(1, only)] if members.len() == 1 => format!("1 {only}"),
-        [(_, only)] => only.clone(),
-        [rest @ .., (_, last)] => format!(
-            "{} and {last}",
-            rest.iter()
-                .map(|(_, part)| part.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
         [] => "nothing".to_owned(),
+        parts => kinds_in_words(parts),
     };
     let mut names = members
         .iter()
@@ -213,11 +201,7 @@ pub(crate) fn remove_members_detail(members: &[RemovableMember]) -> String {
     if more > 0 {
         names.push(format!("{more} more"));
     }
-    let listed = match names.as_slice() {
-        [] => String::new(),
-        [only] => only.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
+    let listed = join_names(&names);
     format!("It brought {things} into your Library and every harness: {listed}.")
 }
 
@@ -235,6 +219,12 @@ pub(crate) fn delete_members_label(count: usize) -> String {
     } else {
         format!("Delete {count} everywhere")
     }
+}
+
+/// "2 skills and 1 agent", from [`kind_counts`].
+fn kinds_in_words(parts: &[(usize, String)]) -> String {
+    let words: Vec<&str> = parts.iter().map(|(_, part)| part.as_str()).collect();
+    join_names(&words)
 }
 
 fn kind_counts(kinds: impl IntoIterator<Item = ResourceKind>) -> Vec<(usize, String)> {

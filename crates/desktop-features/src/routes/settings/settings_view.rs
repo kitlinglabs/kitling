@@ -1136,7 +1136,10 @@ impl SettingsView {
         settings_panel("Troubleshooting").child(settings_path_row(
             "agent-socket-row",
             "CLI socket",
-            agents_settings::socket_path_label(socket.as_deref()),
+            agents_settings::socket_path_label(
+                socket.as_deref(),
+                crate::routes::resources::resource_presenters::display_home(cx).as_deref(),
+            ),
             socket_copy,
             state,
             cx,

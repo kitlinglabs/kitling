@@ -5,7 +5,6 @@ use crate::actions::RemoveSelectedProject;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use gpui::px;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use std::path::{Path, PathBuf};
 
 pub(crate) const ADD_PROJECT_LABEL: &str = "Add project…";
 pub(crate) const REMOVE_PROJECT_MENU_LABEL: &str = "Remove project";
@@ -13,24 +12,9 @@ pub(crate) const REMOVE_PROJECT_MENU_LABEL: &str = "Remove project";
 // end visible instead of being cut by the line's ellipsis.
 const WORKSPACE_PATH_MAX_CHARS: usize = 48;
 
-pub(crate) fn workspace_path_label(path: &str) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    workspace_path_label_with_home(Path::new(path), home.as_deref())
-}
-
-pub(crate) fn workspace_path_label_with_home(path: &Path, home: Option<&Path>) -> String {
-    let path = home
-        .and_then(|home| path.strip_prefix(home).ok())
-        .map_or_else(
-            || path.display().to_string(),
-            |relative| {
-                if relative.as_os_str().is_empty() {
-                    "~".to_owned()
-                } else {
-                    format!("~/{}", relative.display())
-                }
-            },
-        );
+/// `path` under `home` (`display_home`), cut in the middle when it is long.
+pub(crate) fn workspace_path_label(path: &str, home: Option<&str>) -> String {
+    let path = crate::routes::resources::resource_presenters::home_shortened(path, home);
     compact_workspace_path(&path, WORKSPACE_PATH_MAX_CHARS)
 }
 
@@ -274,28 +258,23 @@ mod tests {
     #[test]
     fn workspace_path_uses_home_abbreviation_when_the_path_fits() {
         assert_eq!(
-            workspace_path_label_with_home(
-                Path::new("/Users/kitling/Documents/git/comfyai"),
-                Some(Path::new("/Users/kitling")),
+            workspace_path_label(
+                "/Users/kitling/Documents/git/comfyai",
+                Some("/Users/kitling"),
             ),
             "~/Documents/git/comfyai"
         );
         assert_eq!(
-            workspace_path_label_with_home(
-                Path::new("/Users/kitling"),
-                Some(Path::new("/Users/kitling")),
-            ),
+            workspace_path_label("/Users/kitling", Some("/Users/kitling")),
             "~"
         );
     }
 
     #[test]
     fn workspace_path_preserves_the_project_end_when_space_is_limited() {
-        let label = workspace_path_label_with_home(
-            Path::new(
-                "/Users/kitling/Library/Application Support/Company/Clients/VeryLongOrgName/important-project",
-            ),
-            Some(Path::new("/Users/kitling")),
+        let label = workspace_path_label(
+            "/Users/kitling/Library/Application Support/Company/Clients/VeryLongOrgName/important-project",
+            Some("/Users/kitling"),
         );
 
         assert!(label.starts_with("~/…/"));

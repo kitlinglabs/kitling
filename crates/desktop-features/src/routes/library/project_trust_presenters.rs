@@ -1,5 +1,6 @@
 //! Copy for the sheet that reviews and syncs a Project's files to the user's other harnesses.
 
+use crate::presenters::join_names;
 use crate::routes::discover::discover_presenters::harness_names;
 use crate::routes::discover::install::install_sheet_presenters::permission_sentence;
 use domain::trust::visible_text;
@@ -53,12 +54,7 @@ fn folder_list(folders: &[String]) -> Option<String> {
         .iter()
         .map(|folder| visible_text(folder))
         .collect::<Vec<_>>();
-    match clean.as_slice() {
-        [] => None,
-        [one] => Some(one.clone()),
-        [first, second] => Some(format!("{first} and {second}")),
-        [rest @ .., last] => Some(format!("{}, and {last}", rest.join(", "))),
-    }
+    (!clean.is_empty()).then(|| join_names(&clean))
 }
 
 pub(crate) fn trust_project_loading(name: &str) -> String {
@@ -276,6 +272,16 @@ mod tests {
         assert_eq!(
             trust_project_lead(&sync),
             "Found in .claude/skills. Kitling will sync to Codex and Pi in .agents/skills (kept out of git). Committed files stay untouched."
+        );
+
+        sync.target_folders = vec![
+            ".agents/skills".into(),
+            ".pi/skills".into(),
+            ".codex/agents".into(),
+        ];
+        assert_eq!(
+            trust_project_lead(&sync),
+            "Found in .claude/skills. Kitling will sync to Codex and Pi in .agents/skills, .pi/skills and .codex/agents (kept out of git). Committed files stay untouched."
         );
 
         let mut already_read = summary();

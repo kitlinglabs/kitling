@@ -633,7 +633,7 @@ impl ContextView {
             .and_then(|name| name.to_str())
             .unwrap_or("Imported context")
             .to_owned();
-        let size = crate::presenters::token_label(import.token_count);
+        let size = crate::routes::usage::usage_presenters::tokens_label(import.token_count);
         let skipped = import_skip_summary(&import);
         let large = import.token_count > LARGE_IMPORT_TOKENS;
         let (question, buttons): (String, Vec<gpui::PromptButton>) = match &project {

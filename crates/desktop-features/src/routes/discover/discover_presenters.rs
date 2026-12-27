@@ -3,6 +3,7 @@
 //! Catalog names and summaries are display text from the network: they go through the sanitiser
 //! and are never rendered as Markdown. Nothing here calls a pick safe, verified, or official.
 
+use crate::presenters::{grouped_count, join_names};
 use domain::catalog::CatalogEntry;
 use domain::harness::HarnessId;
 use domain::trust::visible_text;
@@ -327,11 +328,7 @@ pub(crate) fn harness_names(harnesses: &[HarnessId]) -> String {
         .iter()
         .map(|harness| display_name(*harness))
         .collect();
-    match names.split_last() {
-        None => String::new(),
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    }
+    join_names(&names)
 }
 
 pub(crate) fn team_offers(
@@ -521,19 +518,6 @@ fn compact_count(count: u64) -> String {
     }
 }
 
-/// A number in full for `VoiceOver` and Show details: "1,511,963".
-fn full_count(count: u64) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
-}
-
 fn skills_count(skills: u32) -> String {
     match skills {
         1 => "1 skill".to_owned(),
@@ -681,11 +665,10 @@ pub(crate) fn bundle_preview(bundle: &Bundle) -> String {
         .map(|member| visible_text(&member.name))
         .collect();
     let more = bundle.members.len().saturating_sub(NAMED);
-    match (names.split_last(), more) {
-        (None, _) => String::new(),
-        (Some((last, [])), 0) => format!("Includes {last}"),
-        (Some((last, rest)), 0) => format!("Includes {} and {last}", rest.join(", ")),
-        (Some(_), more) => format!("Includes {} and {more} more", names.join(", ")),
+    match (names.as_slice(), more) {
+        ([], _) => String::new(),
+        (names, 0) => format!("Includes {}", join_names(names)),
+        (names, more) => format!("Includes {} and {more} more", names.join(", ")),
     }
 }
 
@@ -782,9 +765,12 @@ pub(crate) fn popular_label(entry: &DirectoryEntry) -> String {
         (entry.kind == EntryKind::Skill).then(|| visible_text(&entry.identity())),
         entry
             .installs
-            .map(|installs| format!("{} installs on skills.sh", full_count(installs))),
+            .map(|installs| format!("{} installs on skills.sh", grouped_count(installs))),
         entry.skills.map(skills_count),
-        Some(format!("{} GitHub stars", full_count(entry.stars.into()))),
+        Some(format!(
+            "{} GitHub stars",
+            grouped_count(entry.stars.into())
+        )),
         update_frequency(entry).map(|line| line.to_lowercase()),
     ]
     .into_iter()
@@ -959,8 +945,6 @@ mod popular_tests {
         assert_eq!(compact_count(999_499), "999k");
         assert_eq!(compact_count(999_500), "1M");
         assert_eq!(compact_count(1_511_963), "1.5M");
-        assert_eq!(full_count(950), "950");
-        assert_eq!(full_count(1_511_963), "1,511,963");
     }
 
     #[test]

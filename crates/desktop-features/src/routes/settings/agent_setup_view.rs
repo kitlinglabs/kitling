@@ -271,6 +271,8 @@ impl AgentSetupView {
                             .child(agents_settings::mcp_instruction(
                                 client,
                                 facts.and_then(|facts| facts.settings_path(client)),
+                                crate::routes::resources::resource_presenters::display_home(cx)
+                                    .as_deref(),
                             )),
                     )
                     .child(mcp_snippet_box("mcp-snippet", "mcp-snippet-copy", client, cx))

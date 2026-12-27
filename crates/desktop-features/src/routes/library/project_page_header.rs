@@ -9,6 +9,7 @@ use crate::actions::{
 };
 use crate::features::menu::more_actions_button;
 use crate::features::page_header::PageHeader;
+use crate::presenters::join_names;
 use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
 use crate::routes::library::library_presenters::kind_count_label;
 use crate::routes::library::library_projection::KindFilter;
@@ -214,7 +215,8 @@ pub(crate) fn render_project_page_header(
     cx: &App,
 ) -> AnyElement {
     let name = SharedString::from(project.name.clone());
-    let path = SharedString::from(workspace_path_label(&project.path));
+    let home = crate::routes::resources::resource_presenters::display_home(cx);
+    let path = SharedString::from(workspace_path_label(&project.path, home.as_deref()));
     let full_path = SharedString::from(project.path.clone());
     let more = more_actions_button("project-page-more", PROJECT_MORE_ACTIONS, cx)
         .dropdown_menu(move |popup, _: &mut Window, _| project_page_menu(popup, menu));
@@ -363,11 +365,7 @@ pub(crate) fn team_plugins_banner_copy(
         )
     };
     let pronoun = if offers.len() == 1 { "its" } else { "their" };
-    let repo_list = match repos.split_last() {
-        None => String::new(),
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    };
+    let repo_list = join_names(&repos);
     let body = format!(
         "Bring {pronoun} skills, agents, and commands into {} from {repo_list}.",
         domain::trust::visible_text(project_name)

@@ -202,6 +202,7 @@ impl ShareSheetView {
         let reason = disabled_reason(&row.status);
         let controller = self.controller.clone();
         let muted = cx.theme().muted_foreground;
+        let home = crate::routes::resources::resource_presenters::display_home(cx);
         choice(
             ("share-marketplace", index),
             row.name.clone(),
@@ -209,7 +210,7 @@ impl ShareSheetView {
             !row.enabled(),
             cx,
         )
-        .aria_description(row.description())
+        .aria_description(row.description(home.as_deref()))
         .w_full()
         .px_3()
         .py_2()
@@ -237,7 +238,7 @@ impl ShareSheetView {
                         .text_xs()
                         .truncate()
                         .text_color(muted)
-                        .child(row.folder()),
+                        .child(row.folder(home.as_deref())),
                 )
                 .children(reason.map(|reason| div().text_xs().text_color(muted).child(reason))),
         )

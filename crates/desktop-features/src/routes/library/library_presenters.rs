@@ -336,15 +336,13 @@ pub(crate) fn show_more_label(total: usize, loaded: usize) -> String {
 
 /// Where a row sharing its name came from: its folder, or for one with no folder of its own (made
 /// in Kitling, or from a source), the identifier harnesses call it by, which no two share.
-fn resource_row_origin(row: &ResourceListEntry) -> String {
+fn resource_row_origin(row: &ResourceListEntry, home: Option<&str>) -> String {
     row.origin_summary.as_deref().map_or_else(
         || format!("Identifier {}", row.slug),
         |folder| {
             format!(
                 "From {}",
-                crate::routes::settings::agents_settings::display_path(std::path::Path::new(
-                    folder
-                ))
+                crate::routes::resources::resource_presenters::home_shortened(folder, home)
             )
         },
     )
@@ -360,6 +358,8 @@ pub struct ResourceRows {
     /// Names (lowercased) more than one row of the same plugin, or of none, carries; those rows
     /// also say where they came from. The plugin a row shows tells the others apart.
     shared_names: std::collections::HashSet<(String, Option<String>)>,
+    /// The home folder their paths are shortened against.
+    home: Option<Rc<str>>,
     labels: Box<[std::cell::OnceCell<ResourceRowLabels>]>,
 }
 
@@ -401,13 +401,11 @@ impl ResourceRows {
         let page = self.page.as_ref()?;
         let row = page.entries.get(index)?;
         Some(self.labels.get(index)?.get_or_init(|| {
-            row_labels(
-                row,
-                page,
-                self.lens,
-                self.now_ms,
-                self.shared_names.contains(&shared_name(row)),
-            )
+            let origin = self
+                .shared_names
+                .contains(&shared_name(row))
+                .then(|| resource_row_origin(row, self.home.as_deref()));
+            row_labels(row, page, self.lens, self.now_ms, origin.as_deref())
         }))
     }
 }
@@ -420,6 +418,7 @@ pub(crate) fn resource_row_labels(
     page: &Arc<ResourcePage>,
     lens: Option<HarnessId>,
     now_ms: i64,
+    home: Option<Rc<str>>,
 ) -> Rc<ResourceRows> {
     let mut name_counts = std::collections::HashMap::<_, usize>::new();
     for row in &page.entries {
@@ -434,6 +433,7 @@ pub(crate) fn resource_row_labels(
         lens,
         now_ms,
         shared_names,
+        home,
         labels: page
             .entries
             .iter()
@@ -447,14 +447,13 @@ fn row_labels(
     page: &ResourcePage,
     lens: Option<HarnessId>,
     now_ms: i64,
-    shares_its_name: bool,
+    origin: Option<&str>,
 ) -> ResourceRowLabels {
     // An Off row is in no harness on purpose, and says Off instead.
     let installed_nowhere = !row.off && resource_row_not_installed_anywhere(row, &page.scope);
     let mut accessible_label =
         resource_row_accessible_label(lens, row, kind_label(row.kind), now_ms);
-    let origin = shares_its_name.then(|| resource_row_origin(row));
-    if let Some(origin) = &origin {
+    if let Some(origin) = origin {
         accessible_label.push_str(", ");
         accessible_label.push_str(origin);
     }
@@ -489,7 +488,7 @@ fn row_labels(
     )
     .filter(|name| *name != row.name);
     let summary = resource_description_summary(&row.description);
-    let (description, full_description) = match &origin {
+    let (description, full_description) = match origin {
         Some(origin) => (
             row_description(&summary, origin),
             row_description(&row.description, origin),

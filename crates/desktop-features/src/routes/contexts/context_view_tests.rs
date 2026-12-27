@@ -387,7 +387,10 @@ fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) 
         ));
         assert_eq!(
             row.label().map(str::to_owned),
-            Some(format!("Work, ~{}", crate::presenters::token_label(header)))
+            Some(format!(
+                "Work, ~{}",
+                crate::routes::usage::usage_presenters::tokens_label(header)
+            ))
         );
         assert_eq!(
             node(crate::test_harness::nth_keyed(
@@ -397,14 +400,20 @@ fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) 
             ))
             .label()
             .map(str::to_owned),
-            Some(format!("~{}", crate::presenters::token_label(header)))
+            Some(format!(
+                "~{}",
+                crate::routes::usage::usage_presenters::tokens_label(header)
+            ))
         );
         let note_tokens = work.documents[0].token_count;
         assert_eq!(
             node(("context-note-tokens", 0usize).into())
                 .label()
                 .map(str::to_owned),
-            Some(format!("~{}", crate::presenters::token_label(note_tokens)))
+            Some(format!(
+                "~{}",
+                crate::routes::usage::usage_presenters::tokens_label(note_tokens)
+            ))
         );
         assert_eq!(node("copy-context".into()).label(), Some("Copy context"));
     });

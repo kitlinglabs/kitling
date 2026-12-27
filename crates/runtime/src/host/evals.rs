@@ -72,6 +72,7 @@ use super::{Access, Handled, Host, HostError, admit};
 use crate::agent_runs::{AgentRun, RunProgress};
 use crate::agent_spend::{self, SpendEstimate};
 use crate::evals::{EvalError, EvalRunPlan, SkippedHarness};
+use crate::harness_catalog::join_names;
 use crate::ipc::{CLIENT_GONE_POLL, ClientGone};
 use crate::preferences::eval_setup::EvalSetup;
 use crate::scheduling::eval_lane::{EvalLaneRefusal, RunningRun};
@@ -134,12 +135,8 @@ fn refuse_not_set_up(requested: &[HarnessId], setup: &EvalSetup) -> Result<(), H
         format!(
             "{} isn't set up for evals in Kitling; evals here run in {}. Leave harnesses out to \
              use those, or ask the user to add it in Kitling → Evals",
-            missing.join(" and "),
-            setup
-                .harnesses()
-                .map(harness_name)
-                .collect::<Vec<_>>()
-                .join(" and ")
+            join_names(&missing),
+            join_names(&setup.harnesses().map(harness_name).collect::<Vec<_>>())
         ),
     ))
 }

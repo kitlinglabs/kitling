@@ -176,7 +176,7 @@ fn row_labels_carry_the_badge_and_one_line_description() {
     );
     page.harness_counts = vec![(HarnessId::ClaudeCode, 2), (HarnessId::Codex, 2)];
 
-    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None);
     let labels = (0..rows.len())
         .filter_map(|index| rows.get(index).cloned())
         .collect::<Vec<_>>();
@@ -214,7 +214,7 @@ fn an_off_row_keeps_its_description_clean_and_announces_off() {
     let request = ResourcePageRequest::new(0, 10, "", None);
     let page = test_resource_page(&request, vec![row]);
 
-    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None);
     let labels = (0..rows.len())
         .filter_map(|index| rows.get(index).cloned())
         .collect::<Vec<_>>();
@@ -271,7 +271,7 @@ fn an_edited_row_says_where_it_was_edited() {
         ],
     );
 
-    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, NOW);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, NOW, None);
     let labels = (0..rows.len())
         .filter_map(|index| rows.get(index).cloned())
         .collect::<Vec<_>>();
@@ -309,7 +309,7 @@ fn a_row_shows_its_full_name_only_when_nothing_else_it_shows_matched() {
     };
     let labels = |query: &str, row: ResourceListEntry| {
         let page = test_resource_page(&ResourcePageRequest::new(0, 25, query, None), vec![row]);
-        super::resource_row_labels(&std::sync::Arc::new(page), None, 0)
+        super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None)
             .get(0)
             .cloned()
             .unwrap_or_else(|| panic!("one row"))
@@ -351,7 +351,7 @@ fn a_taken_name_says_so_unless_the_row_is_off() {
             row(false, Vec::new()),
         ],
     );
-    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None);
     let problems = (0..rows.len())
         .filter_map(|index| rows.get(index))
         .map(|labels| labels.problem.as_deref())
@@ -385,7 +385,7 @@ fn the_plugin_a_row_shows_tells_two_of_one_name_apart() {
         &ResourcePageRequest::new(0, 25, "", None),
         vec![row("a", "feature-dev"), row("b", "pr-review-toolkit")],
     );
-    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None);
     for index in 0..2 {
         assert_eq!(
             rows.get(index).map(|labels| labels.description.as_ref()),
@@ -421,7 +421,7 @@ fn rows_sharing_a_name_say_where_each_came_from() {
         ],
     );
 
-    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0);
+    let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None);
     let labels = (0..rows.len())
         .filter_map(|index| rows.get(index).cloned())
         .collect::<Vec<_>>();

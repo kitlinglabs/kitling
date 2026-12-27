@@ -198,8 +198,7 @@ pub(crate) fn still_gets_skills_line(
     if active_writers_into_its_folder.is_empty() {
         return None;
     }
-    let writers =
-        crate::routes::usage::usage_presenters::join_names(&active_writers_into_its_folder);
+    let writers = crate::presenters::join_names(&active_writers_into_its_folder);
     Some(if reader.enabled {
         format!("Also gets skills via {writers}")
     } else {
@@ -390,6 +389,8 @@ fn settings_scan_timestamp_at(timestamp: &str, now: DateTime<Local>) -> String {
     }
 }
 
+pub(crate) use runtime::harness_catalog::join_names;
+
 pub(crate) fn grouped_count(count: u64) -> String {
     let digits = count.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
@@ -400,19 +401,6 @@ pub(crate) fn grouped_count(count: u64) -> String {
         grouped.push(digit);
     }
     grouped
-}
-
-pub(crate) fn token_label(count: u64) -> String {
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a one-decimal display of a token count"
-    )]
-    let thousands = count as f64 / 1_000.0;
-    match count {
-        0..=999 => format!("{count} tokens"),
-        1_000..=99_999 => format!("{thousands:.1}k tokens"),
-        _ => format!("{thousands:.0}k tokens"),
-    }
 }
 
 /// Who asked, in plain words: "Claude Code agent" for `agent:claude-code`, "Terminal" for
@@ -445,7 +433,7 @@ pub(crate) fn saved_but_not_updated(harnesses: &[&str]) -> Option<String> {
         [_] => "wasn’t",
         _ => "weren’t",
     };
-    let names = crate::routes::usage::usage_presenters::join_names(harnesses);
+    let names = crate::presenters::join_names(harnesses);
     Some(format!("Saved to your Library. {names} {verb} updated."))
 }
 
@@ -1056,11 +1044,20 @@ mod tests {
     }
 
     #[test]
-    fn token_labels_round_to_a_readable_size() {
-        assert_eq!(super::token_label(0), "0 tokens");
-        assert_eq!(super::token_label(999), "999 tokens");
-        assert_eq!(super::token_label(6_240), "6.2k tokens");
-        assert_eq!(super::token_label(123_456), "123k tokens");
+    fn names_read_as_a_list() {
+        assert_eq!(super::join_names::<&str>(&[]), "");
+        assert_eq!(super::join_names(&["Codex"]), "Codex");
+        assert_eq!(super::join_names(&["Codex", "Pi"]), "Codex and Pi");
+        assert_eq!(
+            super::join_names(&["Claude Code", "Codex", "Pi"]),
+            "Claude Code, Codex and Pi"
+        );
+    }
+
+    #[test]
+    fn long_counts_are_grouped() {
+        assert_eq!(super::grouped_count(950), "950");
+        assert_eq!(super::grouped_count(1_511_963), "1,511,963");
     }
 
     #[test]

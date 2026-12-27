@@ -33,7 +33,7 @@ pub(crate) fn no_harness() -> String {
         .collect();
     format!(
         "No AI harness that can run evals is turned on. Evals run in {}.",
-        crate::routes::usage::usage_presenters::join_names(&names)
+        crate::presenters::join_names(&names)
     )
 }
 pub(crate) const CHECK_AGAIN: &str = "Check again";

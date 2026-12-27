@@ -147,7 +147,7 @@ impl SidebarHarnesses {
             }
             names => format!(
                 "{} are turned on but aren’t on this Mac. Open Harnesses to turn them off.",
-                crate::routes::usage::usage_presenters::join_names(names)
+                crate::presenters::join_names(names)
             )
             .into(),
         }
@@ -416,11 +416,12 @@ impl PrimarySidebarView {
     /// A repository your agents used recently, as a muted Project row with Add and a dismiss
     /// control. The row adds it too.
     fn render_suggestions(&self, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
+        let home = crate::routes::resources::resource_presenters::display_home(cx);
         self.suggestions
             .iter()
             .map(|suggestion| {
                 let key = suggestion.path.to_string_lossy().into_owned();
-                let labels = suggestion_labels(suggestion);
+                let labels = suggestion_labels(suggestion, home.as_deref());
                 let add = {
                     let sidebar = cx.weak_entity();
                     let path = suggestion.path.clone();
@@ -666,13 +667,13 @@ struct SuggestionLabels {
     dismiss_tooltip: SharedString,
 }
 
-fn suggestion_labels(suggestion: &SidebarSuggestion) -> SuggestionLabels {
+fn suggestion_labels(suggestion: &SidebarSuggestion, home: Option<&str>) -> SuggestionLabels {
     SuggestionLabels {
         add: format!("Add {}, used by your agents recently", suggestion.name).into(),
         dismiss: format!("Don't suggest {}", suggestion.name).into(),
         dismiss_tooltip: format!(
             "Don't suggest {}",
-            workspace_path_label(&suggestion.path.display().to_string())
+            workspace_path_label(&suggestion.path.display().to_string(), home)
         )
         .into(),
     }
@@ -1347,10 +1348,13 @@ mod tests {
         assert_eq!(
             row.label(),
             Some(
-                super::suggestion_labels(&super::SidebarSuggestion {
-                    path: repository.clone(),
-                    name: "comfy-app".to_owned(),
-                })
+                super::suggestion_labels(
+                    &super::SidebarSuggestion {
+                        path: repository.clone(),
+                        name: "comfy-app".to_owned(),
+                    },
+                    None
+                )
                 .add
                 .as_ref()
             )

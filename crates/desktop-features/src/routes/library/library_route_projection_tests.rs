@@ -29,7 +29,7 @@ fn navigation_uses_published_order_and_handles_empty_indexed_pages() {
     let page = std::sync::Arc::new(test_resource_page(&request, entries));
     let view = crate::routes::library::library_projection::derive_resource_page_list_view(
         &page,
-        crate::routes::library::library_presenters::resource_row_labels(&page, None, 0),
+        crate::routes::library::library_presenters::resource_row_labels(&page, None, 0, None),
     );
     assert_eq!(view.visible_count(), 3);
     assert_eq!(

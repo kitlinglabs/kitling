@@ -11,6 +11,8 @@ use engine::install_preview::{
     NO_LICENCE, NOTHING_TO_INSTALL, Permission, PermissionsAsk, PreviewFile,
 };
 
+use crate::presenters::grouped_count;
+
 pub(crate) const INSTALL_CONFIRM: &str = "Install";
 pub(crate) const INSTALL_BUSY: &str = "Installing";
 pub(crate) const APPROVE_CONFIRM: &str = "Approve";
@@ -183,7 +185,7 @@ pub(crate) fn archive_refusal_line(refusal: &runtime::opened_archives::ArchiveRe
         ),
         Refusal::TooManyFiles { limit } => format!(
             "This zip holds more than {} files, Kitling's limit for one skill.",
-            thousands(*limit)
+            grouped_count(*limit as u64)
         ),
         Refusal::FileTooLarge { path, limit_bytes } => format!(
             "This zip has a file larger than {} ({}), so Kitling didn't open it.",
@@ -216,18 +218,6 @@ pub(crate) fn archive_refusal_line(refusal: &runtime::opened_archives::ArchiveRe
 
 fn megabytes(bytes: u64) -> String {
     format!("{} MB", bytes / (1024 * 1024))
-}
-
-fn thousands(count: usize) -> String {
-    let digits = count.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 pub(crate) fn name_taken_line(name: &str) -> String {

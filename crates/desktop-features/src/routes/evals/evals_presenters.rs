@@ -6,7 +6,7 @@
 //! under How this was measured; color never carries a meaning alone.
 
 use crate::features::relative_time::{AgoStyle, ago};
-use crate::presenters::counted;
+use crate::presenters::{counted, join_names};
 use desktop_app::eval_runs::{EvalRun, TrialProgress};
 use desktop_app::library_session::LibraryMutationSubmissionError;
 use domain::eval_result::{CaseCounts, TrialOutcome};
@@ -2177,8 +2177,8 @@ pub(super) fn automatic_run_ask(
             let model = setup.catalogs.name(*harness, model);
             format!("{} ({model})", display_name(*harness))
         })
-        .collect::<Vec<_>>()
-        .join(" and ");
+        .collect::<Vec<_>>();
+    let on = join_names(&on);
     let (title, when) = match check {
         CheckKind::OnSave => ("Run after each save", ""),
         CheckKind::BeforeUpdate => ("Run before updates apply", " on each incoming update"),
