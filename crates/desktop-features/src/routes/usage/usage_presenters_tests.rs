@@ -550,8 +550,8 @@ fn keep_and_automatic_invocation_off_say_what_they_did_and_what_that_means() {
         "It’s left out of the startup list and still runs when you call it by name."
     );
     assert_eq!(
-        automatic_invocation_failed(2),
-        "Couldn’t change them. Try again."
+        automatic_invocation_failed(&["deploy", "lint"]),
+        "Couldn’t change deploy and lint. Try again."
     );
 }
 

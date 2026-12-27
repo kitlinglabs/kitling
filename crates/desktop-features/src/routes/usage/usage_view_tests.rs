@@ -1150,6 +1150,56 @@ fn only_when_i_ask_leaves_it_to_be_called_by_name_and_undo_reverts_it(
 }
 
 #[gpui::test]
+fn only_when_i_ask_of_some_rows_offers_to_undo_what_it_changed(cx: &mut gpui::TestAppContext) {
+    let (library, ids, _shell, view, cx) = usage_over_candidates(cx, &["Review", "Lint"]);
+    let allowed = |id: &ResourceId| {
+        storage::library_store::LibraryStore::open(library.path())
+            .and_then(|store| store.resource_with_files(id.as_str()))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .map(|(resource, _)| resource.invocation_policy.allow_model_invocation)
+    };
+    // Review starts on, Lint off.
+    for (id, allow) in [(&ids[0], true), (&ids[1], false)] {
+        view.update_in(cx, |view, window, cx| {
+            view.set_automatic_invocation(&BTreeSet::from([id.clone()]), allow, window, cx);
+        });
+        settle_library(cx);
+        assert_eq!(allowed(id), Some(allow));
+    }
+    cx.update(gpui_component::WindowExt::clear_notifications);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle_library(cx);
+    assert_eq!(notice_count(cx), 0);
+
+    // A row whose Resource is gone can't be changed.
+    let gone = candidate("gone", 10, DeletionCandidate::NeverUsed);
+    let missing = gone.resource_id.clone();
+    let mut listed = overview_with_candidates();
+    listed.candidates = vec![
+        real_candidate(&library, &ids[0], "Review"),
+        real_candidate(&library, &ids[1], "Lint"),
+        gone,
+    ];
+    let all = BTreeSet::from([ids[0].clone(), ids[1].clone(), missing]);
+    view.update_in(cx, |view, window, cx| {
+        view.show_overview_for_test(listed, 0, cx);
+        view.selected.clone_from(&all);
+        view.set_automatic_invocation(&all, false, window, cx);
+    });
+    settle_library(cx);
+    assert_eq!(notice_count(cx), 1);
+    assert_eq!(allowed(&ids[0]), Some(false));
+
+    click("usage-automatic-invocation-undo", cx);
+    settle_library(cx);
+    assert_eq!(
+        (allowed(&ids[0]), allowed(&ids[1])),
+        (Some(true), Some(false)),
+        "the one that was off before stays off"
+    );
+}
+
+#[gpui::test]
 fn edit_opens_the_editor_for_that_resource(cx: &mut gpui::TestAppContext) {
     let (_library, ids, shell, view, cx) = usage_over_candidates(cx, &["Review"]);
     view.update(cx, |_, cx| {

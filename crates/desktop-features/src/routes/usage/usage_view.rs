@@ -198,6 +198,15 @@ impl UsageRead {
     }
 }
 
+/// How Only when I ask, or its undo, ended for each Resource.
+#[derive(Default)]
+struct InvocationChange {
+    changed: Vec<(ResourceId, String)>,
+    /// Already as asked.
+    unchanged: Vec<(ResourceId, String)>,
+    failed: Vec<String>,
+}
+
 /// What the selected rows add up to, and which of the selection's actions suit all of them.
 pub(super) struct SelectionFacts {
     pub(super) idle_tokens: u64,
@@ -845,16 +854,16 @@ impl UsageView {
                 )
             })
             .collect::<Vec<_>>();
-        let count = reads.len();
         cx.spawn_in(window, async move |view, cx| {
-            let mut changed = Vec::new();
+            let mut ended = InvocationChange::default();
             for (name, read) in reads {
                 let Ok(detail) = read.await else {
+                    ended.failed.push(name);
                     continue;
                 };
                 let resource = &detail.resource;
                 if resource.invocation_policy.allow_model_invocation == allow {
-                    changed.push((resource.id.clone(), name));
+                    ended.unchanged.push((resource.id.clone(), name));
                     continue;
                 }
                 let mutation = LibraryMutation::UpdateResource {
@@ -874,27 +883,23 @@ impl UsageView {
                 let Ok(Ok((_, receiver))) = view.update(cx, |view, cx| {
                     submit_resource_mutation(&view.library, mutation, cx)
                 }) else {
+                    ended.failed.push(name);
                     continue;
                 };
                 if let Ok(LibraryMutationUpdate::Completed { .. }) = receiver.recv().await {
-                    changed.push((resource.id.clone(), name));
+                    ended.changed.push((resource.id.clone(), name));
+                } else {
+                    ended.failed.push(name);
                 }
             }
             let _ = view.update_in(cx, |view, window, cx| {
-                for (id, _) in &changed {
+                for (id, _) in ended.changed.iter().chain(&ended.unchanged) {
                     view.selected.remove(id);
                 }
-                if changed.len() < count {
-                    window.push_notification(
-                        Notification::error(if allow {
-                            UNDO_FAILED
-                        } else {
-                            automatic_invocation_failed(count)
-                        }),
-                        cx,
-                    );
-                } else if !allow {
-                    Self::notify_automatic_invocation_off(&changed, window, cx);
+                if !allow {
+                    Self::notify_automatic_invocation_off(ended, window, cx);
+                } else if !ended.failed.is_empty() {
+                    window.push_notification(Notification::error(UNDO_FAILED), cx);
                 }
                 view.refresh(cx);
             });
@@ -902,25 +907,42 @@ impl UsageView {
         .detach();
     }
 
+    /// Undo takes back only what this changed.
     fn notify_automatic_invocation_off(
-        changed: &[(ResourceId, String)],
+        ended: InvocationChange,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.weak_entity();
-        let names = changed
+        let InvocationChange {
+            changed,
+            unchanged,
+            failed,
+        } = ended;
+        let failed = (!failed.is_empty()).then(|| {
+            automatic_invocation_failed(&failed.iter().map(String::as_str).collect::<Vec<_>>())
+        });
+        let off = changed
             .iter()
+            .chain(&unchanged)
             .map(|(_, name)| name.as_str())
             .collect::<Vec<_>>();
-        let ids = Rc::new(
-            changed
-                .iter()
-                .map(|(id, _)| id.clone())
-                .collect::<BTreeSet<_>>(),
-        );
-        let notification = Notification::success(automatic_invocation_off_description(names.len()))
-            .title(automatic_invocation_off_notice(&names))
-            .action(move |_, _, _| {
+        let description = automatic_invocation_off_description(off.len());
+        let notification = match failed {
+            Some(failed) if off.is_empty() => Notification::error(failed),
+            Some(failed) => Notification::warning(format!("{description} {failed}"))
+                .title(automatic_invocation_off_notice(&off)),
+            None => Notification::success(description).title(automatic_invocation_off_notice(&off)),
+        };
+        let view = cx.weak_entity();
+        let ids = changed
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>();
+        let notification = if ids.is_empty() {
+            notification
+        } else {
+            let ids = Rc::new(ids);
+            notification.action(move |_, _, _| {
                 let view = view.clone();
                 let ids = Rc::clone(&ids);
                 Button::new("usage-automatic-invocation-undo")
@@ -930,7 +952,8 @@ impl UsageView {
                             view.set_automatic_invocation(&ids, true, window, cx);
                         });
                     })
-            });
+            })
+        };
         window.push_notification(notification, cx);
     }
 

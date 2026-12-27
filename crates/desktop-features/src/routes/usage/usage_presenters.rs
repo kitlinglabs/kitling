@@ -1802,12 +1802,9 @@ pub(crate) const fn automatic_invocation_off_description(count: usize) -> &'stat
     }
 }
 
-pub(crate) const fn automatic_invocation_failed(count: usize) -> &'static str {
-    if count == 1 {
-        "Couldn’t change it. Try again."
-    } else {
-        "Couldn’t change them. Try again."
-    }
+/// What a bulk change left as it was: "Couldn’t change deploy and lint. Try again."
+pub(crate) fn automatic_invocation_failed(names: &[&str]) -> String {
+    format!("Couldn’t change {}. Try again.", named_or_counted(names))
 }
 
 pub(crate) fn read_failure(error: &str) -> &'static str {
