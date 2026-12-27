@@ -173,6 +173,18 @@ impl Connections {
     }
 }
 
+/// A session's place among [`Connections`], given back when its thread ends, even by a panic.
+struct Session {
+    connections: Arc<Connections>,
+    id: u64,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.connections.remove_stream(self.id);
+    }
+}
+
 pub struct IpcServer {
     socket_path: PathBuf,
     stopping: Arc<AtomicBool>,
@@ -374,15 +386,18 @@ fn accept_loop(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id, registered);
-        let connections_for_thread = Arc::clone(connections);
+        let session = Session {
+            connections: Arc::clone(connections),
+            id,
+        };
         let handler = Arc::clone(handler);
         let spawned = thread::Builder::new()
             .name("kitling-ipc-session".to_owned())
             .spawn(move || {
+                let _session = session;
                 if let Err(error) = serve(stream, handler.as_ref(), limits.idle_timeout) {
                     tracing::debug!(%error, "kitling socket session ended with an error");
                 }
-                connections_for_thread.remove_stream(id);
             });
         let mut threads = connections
             .threads
@@ -391,10 +406,7 @@ fn accept_loop(
         threads.retain(|thread| !thread.is_finished());
         match spawned {
             Ok(thread) => threads.push(thread),
-            Err(error) => {
-                tracing::warn!(%error, "could not start a kitling socket session");
-                connections.remove_stream(id);
-            }
+            Err(error) => tracing::warn!(%error, "could not start a kitling socket session"),
         }
     }
 }
@@ -487,7 +499,18 @@ fn serve(
             Err(error) => return Err(error),
         };
         let response = match RequestEnvelope::from_frame(frame) {
-            Ok(envelope) => handler.handle(library.as_deref(), envelope, &session),
+            Ok(envelope) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handler.handle(library.as_deref(), envelope, &session)
+            }))
+            .unwrap_or_else(|_| {
+                Response::failure(
+                    ErrorBody::new(
+                        ErrorCode::Internal,
+                        "Kitling hit an unexpected problem with this request",
+                    ),
+                    None,
+                )
+            }),
             Err(error) => Response::failure(error, None),
         };
         match write_frame(&mut writer, &response, DEFAULT_MAX_FRAME_BYTES) {

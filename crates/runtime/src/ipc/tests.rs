@@ -507,3 +507,61 @@ fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
     server.shutdown(Duration::from_secs(1));
     Ok(())
 }
+
+/// Panics while it accepts a session for `/panics` and while it answers a session for any other.
+struct Panics;
+
+impl Handler for Panics {
+    fn accept(&self, library: Option<&Path>) -> Result<(), ErrorBody> {
+        assert_ne!(library, Some(Path::new("/panics")), "injected accept panic");
+        Ok(())
+    }
+
+    fn handle(&self, _: Option<&Path>, _: RequestEnvelope, _: &Actor) -> Response {
+        panic!("injected request panic");
+    }
+}
+
+#[test]
+fn a_panicking_request_is_answered_and_gives_its_place_back() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("k.sock");
+    let config = ServerConfig {
+        max_connections: 1,
+        ..ServerConfig::new(socket.clone())
+    };
+    let server = IpcServer::start(config, Arc::new(Panics))?;
+
+    let mut client = IpcClient::connect(&socket, &Hello::new(None))?;
+    let answer = client.request(&RequestEnvelope::new(Request::LibraryStatus))?;
+    assert_eq!(
+        answer.error.map(|error| error.code),
+        Some(ErrorCode::Internal)
+    );
+    drop(client);
+    assert!(
+        server
+            .connections
+            .wait_until_idle(std::time::Instant::now() + Duration::from_secs(20))
+    );
+
+    let ended = IpcClient::connect(
+        &socket,
+        &Hello {
+            library: Some("/panics".to_owned()),
+            ..Hello::new(None)
+        },
+    );
+    assert!(
+        !matches!(ended, Err(ClientError::Refused(_))) && ended.is_err(),
+        "the session ends with its thread"
+    );
+    assert!(
+        server
+            .connections
+            .wait_until_idle(std::time::Instant::now() + Duration::from_secs(20)),
+        "the one place is free again"
+    );
+    server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
