@@ -21,8 +21,8 @@ fn start(
         activity_roots,
         &[],
         Some(Path::new(TEST_HOME)),
-        // These tests read the watch plan and presence polling, never a native event; only
-        // `a_plugin_root_created_after_arming_is_watched_after_its_rearm` needs real FSEvents.
+        // These tests read the watch plan and presence polling, never a native event; only the
+        // tests in nextest's `native-watch` group need real FSEvents.
         Watching::Inert,
     )
 }
@@ -180,13 +180,80 @@ fn a_plugin_root_created_after_arming_is_watched_after_its_rearm() -> TestResult
     Ok(())
 }
 
+fn plugin_change() -> WatchInvalidation {
+    WatchInvalidation {
+        plugins: true,
+        ..WatchInvalidation::default()
+    }
+}
+
+/// Both files are watched themselves, not through their folder, and saved by writing a new file
+/// over them: how Kitling delivers an Instruction and how most tools save their settings.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_watched_file_saved_over_stays_watched_without_a_rearm() -> TestResult {
+    let temporary = tempfile::tempdir()?;
+    let base = temporary.path().canonicalize()?;
+    let library = base.join("library");
+    let claude = base.join("home/.claude");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(&claude)?;
+    let instruction = claude.join("CLAUDE.md");
+    let settings = claude.join("settings.json");
+    std::fs::write(&instruction, "# Notes")?;
+    std::fs::write(&settings, "{}")?;
+    let runtime = start_with_sources_activity_and_detection(
+        &library,
+        WatchedRoots {
+            sources: std::slice::from_ref(&instruction),
+            plugins: std::slice::from_ref(&settings),
+        },
+        &[],
+        &[],
+        Some(Path::new(TEST_HOME)),
+        Watching::Native,
+    )?;
+    let save_over = |path: &Path, content: &str| -> std::io::Result<()> {
+        let staged = base.join("staged");
+        std::fs::write(&staged, content)?;
+        std::fs::rename(&staged, path)
+    };
+    let both = |change: &WatchInvalidation| change.sources.is_some() && change.plugins;
+    // The second save is of the files the first one put there.
+    for content in ["one", "two"] {
+        save_over(&instruction, content)?;
+        save_over(&settings, content)?;
+        assert_eq!(
+            wait_for_invalidation(&runtime, both),
+            Some(WatchInvalidation {
+                sources: Some(RootedRequest {
+                    root_changed: false,
+                    request: SourceRefreshRequest::paths(
+                        [instruction.clone()],
+                        [instruction.clone()]
+                    ),
+                }),
+                ..plugin_change()
+            }),
+            "{content}"
+        );
+    }
+    std::fs::remove_file(&instruction)?;
+    let removed = wait_for_invalidation(&runtime, WatchInvalidation::needs_source_rearm);
+    assert!(
+        removed.is_some_and(|change| change.needs_source_rearm()),
+        "a removed root is looked for again"
+    );
+    Ok(())
+}
+
 #[test]
 fn plugin_root_replacement_rearms_and_inner_writes_do_not() {
     let settings = PathBuf::from("/tmp/home/.claude/settings.json");
     let cache = PathBuf::from("/tmp/home/.claude/plugins/cache");
     let event = |kind: EventKind, path: &Path| Event::new(kind).add_path(path.to_path_buf());
     let rearms = |root: &Path, event: &Event| {
-        watch_invalidation::for_plugin_root(root, event)
+        watch_invalidation::for_plugin_root(root, event, || false)
             .is_some_and(|change| change.plugin_observation() && change.needs_plugin_rearm())
     };
     assert!(rearms(
@@ -218,6 +285,18 @@ fn plugin_root_replacement_rearms_and_inner_writes_do_not() {
         )
     };
     assert!(!rearms(&settings, &write(&settings)));
+    assert_eq!(
+        watch_invalidation::for_plugin_root(
+            &settings,
+            &event(
+                EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+                &settings
+            ),
+            || true
+        ),
+        Some(plugin_change()),
+        "a watch that follows the replaced file keeps running"
+    );
     assert!(!rearms(
         &cache,
         &event(
@@ -368,7 +447,7 @@ fn access_and_transaction_sidecar_events_are_ignored() {
 fn watcher_mailbox_coalesces_bursts_without_losing_root_rearm_flags() {
     let root = root();
     let (sender, receiver) = async_channel::bounded(1);
-    let mailbox = Arc::new(Mutex::new(PendingWatch::default()));
+    let mailbox = WatchMailbox::default();
     let canonical = Event::new(EventKind::Create(CreateKind::File))
         .add_path(root.join("resources/one/canonical/SKILL.md"));
     let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
@@ -404,7 +483,7 @@ fn source_events_trigger_only_a_read_only_source_refresh() {
     let removed = Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.clone());
 
     assert_eq!(
-        watch_invalidation::for_source_root(&root, &changed),
+        watch_invalidation::for_source_root(&root, &changed, || false),
         Some(WatchInvalidation {
             library: None,
             sources: Some(RootedRequest {
@@ -421,7 +500,7 @@ fn source_events_trigger_only_a_read_only_source_refresh() {
         })
     );
     assert_eq!(
-        watch_invalidation::for_source_root(&root, &removed),
+        watch_invalidation::for_source_root(&root, &removed, || false),
         Some(WatchInvalidation {
             library: None,
             sources: Some(RootedRequest::sources_root_changed()),
@@ -446,7 +525,7 @@ fn what_a_delivery_stages_beside_a_copy_is_no_source_change() {
         let event = paths
             .iter()
             .fold(Event::new(kind), |event, path| event.add_path(path.into()));
-        watch_invalidation::for_source_root(&root, &event)
+        watch_invalidation::for_source_root(&root, &event, || false)
     };
     for staged in [
         sidecar("stage"),
@@ -486,10 +565,13 @@ fn what_a_delivery_stages_beside_a_copy_is_no_source_change() {
 #[test]
 fn editing_a_file_source_root_is_not_a_root_replacement() {
     let root = PathBuf::from("/tmp/project/AGENTS.md");
-    let sources = |kind: EventKind, path: &Path| {
-        watch_invalidation::for_source_root(&root, &Event::new(kind).add_path(path.into()))
-            .and_then(|invalidation| invalidation.sources)
+    let sources_when = |still_watched: bool, kind: EventKind, path: &Path| {
+        watch_invalidation::for_source_root(&root, &Event::new(kind).add_path(path.into()), || {
+            still_watched
+        })
+        .and_then(|invalidation| invalidation.sources)
     };
+    let sources = |kind: EventKind, path: &Path| sources_when(false, kind, path);
     assert_eq!(
         sources(
             EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Content)),
@@ -510,19 +592,34 @@ fn editing_a_file_source_root_is_not_a_root_replacement() {
             request: SourceRefreshRequest::paths([root.clone()], []),
         })
     );
+    let ancestor = Path::new("/tmp/project");
     for (kind, path) in [
         (EventKind::Modify(ModifyKind::Name(RenameMode::To)), &*root),
         (EventKind::Remove(RemoveKind::File), &*root),
         (EventKind::Create(CreateKind::File), &*root),
         (
             EventKind::Modify(ModifyKind::Name(RenameMode::Any)),
-            Path::new("/tmp/project"),
+            ancestor,
         ),
     ] {
         assert_eq!(
             sources(kind, path),
             Some(RootedRequest::sources_root_changed()),
             "{kind:?} at {}",
+            path.display()
+        );
+        let ordinary = RootedRequest {
+            root_changed: false,
+            request: SourceRefreshRequest::paths([root.clone()], [root.clone()]),
+        };
+        assert_eq!(
+            sources_when(true, kind, path),
+            Some(if path == ancestor {
+                RootedRequest::sources_root_changed()
+            } else {
+                ordinary
+            }),
+            "{kind:?} at {}, still watched",
             path.display()
         );
     }
@@ -552,7 +649,7 @@ fn unrelated_harness_runtime_files_do_not_trigger_source_reconciliation() {
     let triggers = |event: &Event| {
         roots
             .iter()
-            .any(|root| watch_invalidation::for_source_root(root, event).is_some())
+            .any(|root| watch_invalidation::for_source_root(root, event, || false).is_some())
     };
     assert!(!triggers(&session));
     assert!(!triggers(&history));
@@ -581,7 +678,7 @@ fn claude_code_transcripts_do_not_trigger_source_reconciliation() {
     let triggers = |event: &Event| {
         roots
             .iter()
-            .any(|root| watch_invalidation::for_source_root(root, event).is_some())
+            .any(|root| watch_invalidation::for_source_root(root, event, || false).is_some())
     };
     assert!(!triggers(&session));
     assert!(!triggers(&subagent));
@@ -740,7 +837,7 @@ fn activity_events_trigger_only_activity_observation() {
 fn activity_events_coalesce_and_dedupe_harnesses_in_the_mailbox() {
     let root = PathBuf::from("/tmp/home/.codex/sessions");
     let (sender, receiver) = async_channel::bounded(1);
-    let mailbox = Arc::new(Mutex::new(PendingWatch::default()));
+    let mailbox = WatchMailbox::default();
     let activity_root = ActivityWatchRoot {
         source: codex_usage_source(),
         path: root.clone(),
@@ -868,7 +965,7 @@ fn missing_activity_root_is_found_by_presence_polling_and_rearmed() -> TestResul
 fn source_and_library_events_coalesce_without_crossing_refresh_boundaries() {
     let root = root();
     let (sender, receiver) = async_channel::bounded(1);
-    let mailbox = Arc::new(Mutex::new(PendingWatch::default()));
+    let mailbox = WatchMailbox::default();
     let source = Event::new(EventKind::Create(CreateKind::File))
         .add_path(root.join("native/skills/review/SKILL.md"));
     let second_source = Event::new(EventKind::Modify(ModifyKind::Data(
@@ -1140,7 +1237,7 @@ fn project_source_watches_are_bounded_and_leave_the_repo_instruction_files_alone
     let skills = project_root.join(".claude/skills");
     let event = Event::new(EventKind::Create(CreateKind::File)).add_path(skills.join("x/SKILL.md"));
     assert!(
-        watch_invalidation::for_source_root(&skills, &event)
+        watch_invalidation::for_source_root(&skills, &event, || false)
             .is_some_and(|invalidation| invalidation.source_refresh())
     );
 }

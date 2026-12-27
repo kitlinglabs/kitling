@@ -50,7 +50,13 @@ pub fn for_library_root(root: &Path, event: &Event) -> Option<WatchInvalidation>
     })
 }
 
-pub fn for_source_root(root: &Path, event: &Event) -> Option<WatchInvalidation> {
+/// `still_watched` tells whether the watch on `root` outlives whatever replaced the root itself. It
+/// may read the filesystem, so it is asked only then.
+pub fn for_source_root(
+    root: &Path,
+    event: &Event,
+    still_watched: impl Fn() -> bool,
+) -> Option<WatchInvalidation> {
     if event.need_rescan() {
         return Some(WatchInvalidation {
             sources: Some(RootedRequest::sources_root_changed()),
@@ -71,8 +77,11 @@ pub fn for_source_root(root: &Path, event: &Event) -> Option<WatchInvalidation> 
     if !at_or_above_root && under_root.peek().is_none() {
         return None;
     }
-    // A content or metadata edit of a file root itself is an ordinary change under the root.
-    let root_changed = at_or_above_root && replaces_root(event);
+    // A content or metadata edit of a file root itself is an ordinary change under the root, and
+    // so is saving it by writing a new file over it.
+    let root_changed = replaces_root(event)
+        && at_or_above_root
+        && !(only_at_or_under(root, event) && still_watched());
     let sources = if root_changed {
         RootedRequest::sources_root_changed()
     } else {
@@ -99,8 +108,12 @@ pub fn for_source_root(root: &Path, event: &Event) -> Option<WatchInvalidation> 
 }
 
 /// Never scans sources. The root or an ancestor being created, removed, or renamed re-arms the
-/// watches: a rename-replace drops an inode-based watch on the old file.
-pub fn for_plugin_root(root: &Path, event: &Event) -> Option<WatchInvalidation> {
+/// watches unless the root is `still_watched` ([`for_source_root`]).
+pub fn for_plugin_root(
+    root: &Path,
+    event: &Event,
+    still_watched: impl Fn() -> bool,
+) -> Option<WatchInvalidation> {
     if !event.need_rescan() && !supported_event(event) {
         return None;
     }
@@ -110,7 +123,9 @@ pub fn for_plugin_root(root: &Path, event: &Event) -> Option<WatchInvalidation> 
             .iter()
             .any(|path| path.starts_with(root) || root.starts_with(path));
     let root_changed = event.need_rescan()
-        || (replaces_root(event) && event.paths.iter().any(|path| root.starts_with(path)));
+        || (replaces_root(event)
+            && event.paths.iter().any(|path| root.starts_with(path))
+            && !(only_at_or_under(root, event) && still_watched()));
     changed.then_some(WatchInvalidation {
         plugins: true,
         plugin_root_changed: root_changed,
@@ -178,6 +193,14 @@ pub fn for_activity_root(root: &ActivityWatchRoot, event: &Event) -> Option<Watc
 pub struct ActivityWatchRoot {
     pub source: UsageSourceKey,
     pub path: PathBuf,
+}
+
+/// Whether nothing above `root` is named: what happens to an ancestor can take the root with it.
+fn only_at_or_under(root: &Path, event: &Event) -> bool {
+    !event
+        .paths
+        .iter()
+        .any(|path| path != root && root.starts_with(path))
 }
 
 const fn replaces_root(event: &Event) -> bool {

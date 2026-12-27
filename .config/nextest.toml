@@ -2,7 +2,7 @@
 
 [test-groups]
 # Real FSEvents watchers queue on one system daemon and are timing-sensitive under load, so the
-# one test that needs native events never runs beside another like it.
+# tests that need native events never run beside one another.
 native-watch = { max-threads = 1 }
 
 [profile.default]
@@ -12,5 +12,5 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 leak-timeout = { period = "500ms", result = "fail" }
 
 [[profile.default.overrides]]
-filter = 'test(/library_watch::tests::a_plugin_root_created_after_arming_is_watched_after_its_rearm$/)'
+filter = 'test(/library_watch::tests::(a_plugin_root_created_after_arming_is_watched_after_its_rearm|a_watched_file_saved_over_stays_watched_without_a_rearm)$/)'
 test-group = "native-watch"

@@ -53,10 +53,37 @@ pub enum LibraryWatchError {
     Commit(#[source] notify::Error),
 }
 
-type WatchMailbox = Arc<Mutex<PendingWatch>>;
+/// What the event callback shares with the runtime.
+#[derive(Debug, Default)]
+struct WatchShared {
+    pending: Mutex<PendingWatch>,
+    /// What the running watch covers.
+    watched: Mutex<Vec<(PathBuf, RecursiveMode)>>,
+}
+
+impl WatchShared {
+    /// Whether the watch on `root` still covers what is there now. `FSEvents` watches a path, so
+    /// it follows a file or folder replaced by another of its kind; other systems watch the old
+    /// file.
+    fn is_still_watched(&self, root: &Path) -> bool {
+        if !cfg!(target_os = "macos") {
+            return false;
+        }
+        let mode = lock_unpoisoned(&self.watched)
+            .iter()
+            .find(|(path, _)| path == root)
+            .map(|(_, mode)| *mode);
+        mode.is_some_and(|mode| {
+            std::fs::metadata(root)
+                .is_ok_and(|metadata| metadata.is_dir() == (mode == RecursiveMode::Recursive))
+        })
+    }
+}
+
+type WatchMailbox = Arc<WatchShared>;
 
 fn drain_pending(mailbox: &WatchMailbox) -> Vec<WatchMessage> {
-    lock_unpoisoned(mailbox).take_messages()
+    lock_unpoisoned(&mailbox.pending).take_messages()
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -237,6 +264,12 @@ impl LibraryWatchRuntime {
         );
         let result = apply_watch_plan(&mut self.watcher, &self.plan, &plan);
         self.plan = plan;
+        // After an error some of the plan is not watched, so any replaced root re-arms again.
+        *lock_unpoisoned(&self.mailbox.watched) = if result.is_ok() {
+            self.plan.watches.clone()
+        } else {
+            Vec::new()
+        };
         self.presence = self.current_presence();
         result
     }
@@ -406,7 +439,7 @@ fn start_with_sources_activity_and_detection(
     }
     // notify callbacks must never block; the mailbox coalesces flags until the task runs.
     let (sender, receiver) = async_channel::bounded(1);
-    let mailbox = Arc::new(Mutex::new(PendingWatch::default()));
+    let mailbox = WatchMailbox::default();
     let normalized_source_roots = normalize_source_roots(&root, roots.sources)?;
     let normalized_plugin_roots = normalize_source_roots(&root, roots.plugins)?;
     let normalized_activity_roots = normalize_activity_roots(&root, activity_roots)?;
@@ -571,32 +604,35 @@ fn forward_watch_result_with_sources(
     let event = match result {
         Ok(event) => event,
         Err(error) => {
-            lock_unpoisoned(mailbox).merge(WatchMessage::Error(error.to_string()));
+            lock_unpoisoned(&mailbox.pending).merge(WatchMessage::Error(error.to_string()));
             let _ = sender.try_send(());
             return;
         }
     };
-    let trigger =
-        WatchInvalidation::coalesce(
-            watch_invalidation::for_library_root(root, &event)
-                .into_iter()
-                .chain(roots.sources.iter().filter_map(|source_root| {
-                    watch_invalidation::for_source_root(source_root, &event)
-                }))
-                .chain(roots.plugins.iter().filter_map(|plugin_root| {
-                    watch_invalidation::for_plugin_root(plugin_root, &event)
-                }))
-                .chain(activity_roots.iter().filter_map(|activity_root| {
-                    watch_invalidation::for_activity_root(activity_root, &event)
-                }))
-                .chain(detection_roots.iter().filter_map(|detection_root| {
-                    watch_invalidation::for_harness_configuration_root(&detection_root.path, &event)
-                })),
-        );
+    let trigger = WatchInvalidation::coalesce(
+        watch_invalidation::for_library_root(root, &event)
+            .into_iter()
+            .chain(roots.sources.iter().filter_map(|source_root| {
+                watch_invalidation::for_source_root(source_root, &event, || {
+                    mailbox.is_still_watched(source_root)
+                })
+            }))
+            .chain(roots.plugins.iter().filter_map(|plugin_root| {
+                watch_invalidation::for_plugin_root(plugin_root, &event, || {
+                    mailbox.is_still_watched(plugin_root)
+                })
+            }))
+            .chain(activity_roots.iter().filter_map(|activity_root| {
+                watch_invalidation::for_activity_root(activity_root, &event)
+            }))
+            .chain(detection_roots.iter().filter_map(|detection_root| {
+                watch_invalidation::for_harness_configuration_root(&detection_root.path, &event)
+            })),
+    );
     let Some(trigger) = trigger else {
         return;
     };
-    lock_unpoisoned(mailbox).merge(WatchMessage::Event(trigger));
+    lock_unpoisoned(&mailbox.pending).merge(WatchMessage::Event(trigger));
     let _ = sender.try_send(());
 }
 

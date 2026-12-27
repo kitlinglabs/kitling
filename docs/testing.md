@@ -79,7 +79,7 @@ the floor for wall time.
 - **Sweep only reachable points.** A step sweep stops once the operation completes within the
   swept ticks; a crash sweep crashes only at points the run actually reached
   (`crash::REACHED`).
-- **Native watchers** (`Watching::Native`) only in the test that needs real FSEvents; it runs in
+- **Native watchers** (`Watching::Native`) only in the tests that need real FSEvents; they run in
   nextest's `native-watch` group (`.config/nextest.toml`). Everything else uses
   `Watching::Inert`.
 - **One integration-test binary per crate** (`tests/integration/main.rs` with modules). Each
