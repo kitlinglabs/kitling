@@ -318,15 +318,9 @@ impl LibrarySessionController {
         let search = cx.new(|cx| InputState::new(window, cx));
         let library_route = cx.new(|cx| LibraryRoute::new(search, cx));
         let global_search_route = cx.new(|_| GlobalSearchRoute::default());
-        let setup_route = cx.new(|cx| {
-            SetupRoute::new(
-                true,
-                false,
-                crate::routes::setup::setup_route::SetupStep::Tools,
-                window,
-                cx,
-            )
-        });
+        let mut done = runtime::preferences::SetupPreferences::default();
+        done.mark_completed();
+        let setup_route = cx.new(|cx| SetupRoute::new(done, window, cx));
         let shell_state = cx.new(|cx| {
             ShellState::new(
                 desktop_app::navigation::Route::Skills,

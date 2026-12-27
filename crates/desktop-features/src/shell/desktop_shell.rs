@@ -29,7 +29,7 @@ use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
 use crate::routes::settings::settings_view::{SettingsEvent, SettingsView};
-use crate::routes::setup::setup_route::{SetupRoute, SetupStep};
+use crate::routes::setup::setup_route::SetupRoute;
 use crate::routes::setup::setup_view::{SetupEvent, SetupView};
 use crate::routes::usage::usage_view::{UsageView, UsageViewEvent};
 use crate::shell::app_window::sidebar_surface_policy::SidebarSurfaceMode;
@@ -292,12 +292,11 @@ impl KitlingDesktop {
             cx.new(|_| ShellState::new(initial_route, sidebar_surface_mode, focus_handle.clone()));
         let setup_route = cx.new(|cx| {
             SetupRoute::new(
-                startup.setup_preferences.is_completed() && !freshness.is_fresh(),
-                startup.setup_preferences.is_skipped() && !freshness.is_fresh(),
+                // A new Library is set up from the start.
                 if freshness.is_fresh() {
-                    SetupStep::Tools
+                    SetupPreferences::default()
                 } else {
-                    SetupStep::resumed(startup.setup_preferences)
+                    startup.setup_preferences
                 },
                 window,
                 cx,

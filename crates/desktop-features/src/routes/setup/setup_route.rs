@@ -118,10 +118,11 @@ pub struct SetupRoute {
     window: AnyWindowHandle,
     step: SetupStep,
     chosen_harnesses: Option<Vec<HarnessId>>,
-    /// Setup was opened again after launch (Settings → Run setup again), so it can be left
-    /// for where it was opened from.
+    /// Setup was opened again (Settings → Run setup again), so it can be left for where it was
+    /// opened from.
     rerun: bool,
-    /// Setup was done when it was opened again: leaving it without Done leaves it done.
+    /// Setup was done when it was opened again, or had its harnesses confirmed: leaving it
+    /// without Done leaves it done.
     reopened_when_complete: bool,
     settings_return: Option<crate::shell::navigation::NavigationLocation>,
 }
@@ -133,31 +134,34 @@ impl Focusable for SetupRoute {
 }
 
 impl SetupRoute {
-    /// A done or skipped Setup shows its last step; an unfinished one reopens at `resume`
-    /// ([`SetupStep::resumed`]). Past Tools the choice is already confirmed, so adding the
-    /// person's own files does not wait for it again.
-    pub(crate) fn new(
-        completed: bool,
-        skipped: bool,
-        resume: SetupStep,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Self {
+    /// A done or skipped Setup shows its last step; an unfinished one reopens where it was left
+    /// ([`SetupStep::resumed`]). Once the choice is confirmed, adding the person's own files does
+    /// not wait for it again.
+    pub(crate) fn new(preferences: SetupPreferences, window: &Window, cx: &Context<Self>) -> Self {
+        let completed = preferences.is_completed();
+        let skipped = preferences.is_skipped();
+        let confirmed = preferences.harness_configuration_confirmed;
         let (session, step) = if completed || skipped {
             (SetupSession::restored(completed, skipped), SetupStep::Ready)
-        } else if resume == SetupStep::Tools {
-            (SetupSession::first_run(), SetupStep::Tools)
+        } else if confirmed {
+            (
+                SetupSession::restored(false, false),
+                SetupStep::resumed(preferences),
+            )
         } else {
-            (SetupSession::restored(false, false), resume)
+            (SetupSession::first_run(), SetupStep::Tools)
         };
+        // Back at Tools with harnesses already on, as when Setup is run again: it can be
+        // cancelled, which leaves them on, but no longer put off.
+        let rerun = confirmed && step == SetupStep::Tools;
         Self {
             session,
             focus_handle: cx.focus_handle(),
             window: window.window_handle(),
             step,
             chosen_harnesses: None,
-            rerun: false,
-            reopened_when_complete: false,
+            rerun,
+            reopened_when_complete: rerun,
             settings_return: None,
         }
     }
@@ -464,7 +468,7 @@ mod tests {
     fn a_first_run_adds_nothing_until_the_choices_are_confirmed(cx: &mut gpui::TestAppContext) {
         let cx = cx.add_empty_window();
         let route = cx.update(|window, cx| {
-            cx.new(|cx| SetupRoute::new(false, false, SetupStep::Tools, window, cx))
+            cx.new(|cx| SetupRoute::new(SetupPreferences::default(), window, cx))
         });
         route.update(cx, |route, cx| {
             let started = route.update_session(
@@ -498,7 +502,7 @@ mod tests {
     fn completing_setup_schedules_the_ready_frame_milestone(cx: &mut gpui::TestAppContext) {
         let cx = cx.add_empty_window();
         let route = cx.update(|window, cx| {
-            cx.new(|cx| SetupRoute::new(false, false, SetupStep::Tools, window, cx))
+            cx.new(|cx| SetupRoute::new(SetupPreferences::default(), window, cx))
         });
         route.update(cx, |route, cx| {
             route.update_session(
@@ -517,6 +521,14 @@ mod tests {
         assert_eq!(cx.update(Window::simulate_next_frame), 0);
     }
 
+    fn left_at(confirmed: bool, step: SavedSetupStep) -> SetupPreferences {
+        let mut preferences = SetupPreferences::default();
+        preferences.mark_seen();
+        preferences.set_harness_configuration(confirmed, 1);
+        preferences.set_setup_step(step);
+        preferences
+    }
+
     #[test]
     fn an_unfinished_setup_resumes_at_its_saved_step() {
         use SetupStep::{Agents, Ready, Sources, Tools};
@@ -527,12 +539,8 @@ mod tests {
             ((true, SavedSetupStep::Ready), Ready),
             ((false, SavedSetupStep::Sources), Tools),
         ] {
-            let mut preferences = SetupPreferences::default();
-            preferences.mark_seen();
-            preferences.set_harness_configuration(confirmed, 1);
-            preferences.set_setup_step(saved);
             assert_eq!(
-                SetupStep::resumed(preferences),
+                SetupStep::resumed(left_at(confirmed, saved)),
                 expected,
                 "confirmed {confirmed}, saved {saved:?}"
             );
@@ -568,22 +576,28 @@ mod tests {
     fn a_resumed_setup_opens_at_its_step(cx: &mut gpui::TestAppContext) {
         use SetupStep::{Agents, Ready, Sources, Tools};
         let cx = cx.add_empty_window();
-        for (step, awaiting) in [
-            (Tools, true),
-            (Sources, false),
-            (Agents, false),
-            (Ready, false),
+        for ((confirmed, saved), step, awaiting, rerun) in [
+            ((false, SavedSetupStep::Tools), Tools, true, false),
+            // The harnesses are on: adding goes on, and Setup can only be cancelled.
+            ((true, SavedSetupStep::Tools), Tools, false, true),
+            ((true, SavedSetupStep::Sources), Sources, false, false),
+            ((true, SavedSetupStep::Agents), Agents, false, false),
+            ((true, SavedSetupStep::Ready), Ready, false, false),
         ] {
-            let route = cx
-                .update(|window, cx| cx.new(|cx| SetupRoute::new(false, false, step, window, cx)));
+            let route = cx.update(|window, cx| {
+                cx.new(|cx| SetupRoute::new(left_at(confirmed, saved), window, cx))
+            });
             route.read_with(cx, |route, _| {
                 assert_eq!(route.step(), step);
                 assert_eq!(route.session().awaiting_choices(), awaiting, "{step:?}");
+                assert_eq!(route.is_rerun(), rerun, "{step:?}");
+                assert_eq!(route.reopened_when_complete(), rerun, "{step:?}");
                 assert_eq!(route.session().state(), SetupState::Scanning, "{step:?}");
             });
         }
-        let route =
-            cx.update(|window, cx| cx.new(|cx| SetupRoute::new(false, false, Tools, window, cx)));
+        let route = cx.update(|window, cx| {
+            cx.new(|cx| SetupRoute::new(SetupPreferences::default(), window, cx))
+        });
         route.update(cx, |route, cx| route.set_step(Sources, cx));
         cx.run_until_parked();
         assert_eq!(
