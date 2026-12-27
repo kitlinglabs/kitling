@@ -39,8 +39,8 @@ use gpui::{
 };
 use gpui_base::{Checkbox, TestSupportExt as _};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, kbd::Kbd,
-    progress::Progress, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, button::Button,
+    h_flex, kbd::Kbd, progress::Progress, v_flex,
 };
 
 pub(crate) const SETUP_CONTEXT: &str = "Setup";
@@ -129,6 +129,7 @@ impl SetupView {
             subscriptions.push(cx.observe(&availability, |view, _, cx| {
                 view.notice_found_harnesses(cx);
                 view.fall_forward(cx);
+                view.review_again(cx);
                 cx.notify();
             }));
         }
@@ -262,14 +263,33 @@ impl SetupView {
         match step {
             SetupStep::Agents => self.agents.update(cx, |agents, cx| agents.check(cx)),
             SetupStep::Review => {
-                let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
-                let chosen = ToolChoices::current(chosen.as_deref(), cx).chosen;
+                let chosen = self.choices(cx).chosen;
                 self.review.update(cx, |review, cx| review.load(chosen, cx));
             }
             SetupStep::Ready => self.undo.update(cx, SetupUndoView::check),
             SetupStep::Sources => self.sources.update(cx, SetupSourcesView::arrive),
             SetupStep::Tools => {}
         }
+    }
+
+    /// The harnesses found and chosen now.
+    fn choices(&self, cx: &mut App) -> ToolChoices {
+        let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
+        ToolChoices::current(chosen.as_deref(), cx)
+    }
+
+    /// A harness found or gone while Review shows changes what Setup will do, so that is worked
+    /// out again: Set up turns on only what it showed.
+    fn review_again(&self, cx: &mut Context<Self>) {
+        if self.step(cx) != SetupStep::Review || self.saving.is_some() {
+            return;
+        }
+        let chosen = self.choices(cx).chosen;
+        self.review.update(cx, |review, cx| {
+            if review.chosen() != chosen {
+                review.load(chosen, cx);
+            }
+        });
     }
 
     #[cfg(test)]
@@ -334,6 +354,8 @@ impl SetupView {
     fn save_choices(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.save_error = None;
         cx.notify();
+        // What is chosen as the button is pressed, whatever is found while the answers save.
+        let choices = self.choices(cx);
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
             // The answers are kept before any harness is on, so what they are about is never
             // delivered without them.
@@ -344,7 +366,7 @@ impl SetupView {
                 tracing::warn!(%error, "couldn't save the versions chosen in Setup");
                 Err(COULDNT_SAVE_ANSWERS.into())
             } else {
-                let Ok(saved) = this.update(cx, |this, cx| this.save_harnesses(cx)) else {
+                let Ok(saved) = this.update(cx, |_, cx| Self::save_harnesses(choices, cx)) else {
                     return;
                 };
                 saved.await.map_err(|error| {
@@ -395,11 +417,9 @@ impl SetupView {
     }
 
     fn save_harnesses(
-        &self,
+        choices: ToolChoices,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), desktop_app::preference_writer::PreferenceError>> {
-        let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
-        let choices = ToolChoices::current(chosen.as_deref(), cx);
         let change = desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
             confirmed: true,
             enabled_mask: engine::harness_catalog::harnesses_to_mask(choices.chosen),
@@ -738,6 +758,23 @@ impl SetupView {
             .into_any_element()
     }
 
+    fn exit_button(&self, exit: FooterExit, cx: &Context<Self>) -> Button {
+        let (id, label) = match exit {
+            FooterExit::SkipForNow => ("setup-skip", SKIP_FOR_NOW),
+            FooterExit::Cancel => ("setup-cancel", "Cancel"),
+            FooterExit::Done => ("setup-done", "Done"),
+        };
+        let setup_focus = self.route.focus_handle(cx);
+        app_button(id, ButtonRole::Neutral)
+            .label(label)
+            .debug_selector(move || id.to_owned())
+            .disabled(self.saving.is_some())
+            .on_click(cx.listener(move |this, _, window, cx| match exit {
+                FooterExit::SkipForNow => setup_focus.dispatch_action(&SkipSetup, window, cx),
+                FooterExit::Cancel | FooterExit::Done => this.leave(cx),
+            }))
+    }
+
     fn render_footer(
         &self,
         step: SetupStep,
@@ -746,16 +783,20 @@ impl SetupView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let session = self.route.read(cx).session();
-        let awaiting = session.awaiting_choices();
         let primary = session.primary_action();
-        let setup_focus = self.route.focus_handle(cx);
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
         let os = cx.platform_info().os;
         let (label, enabled) = footer_primary(step, primary, finds_none);
         let enabled = enabled && (step != SetupStep::Review || self.review.read(cx).is_ready());
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
-        let exit = footer_exit(step, awaiting, self.route.read(cx).is_rerun());
+        let exit = footer_exit(
+            step,
+            session.awaiting_choices(),
+            self.route.read(cx).is_rerun(),
+        );
+        // Nothing leaves the step once its choices are being saved.
+        let saving = self.saving.is_some();
         h_flex()
             .id("setup-footer")
             .w_full()
@@ -768,26 +809,7 @@ impl SetupView {
             .child(
                 h_flex()
                     .gap_3()
-                    .children(exit.map(|exit| {
-                        match exit {
-                            FooterExit::SkipForNow => app_button("setup-skip", ButtonRole::Neutral)
-                                .label(SKIP_FOR_NOW)
-                                .debug_selector(|| "setup-skip".to_owned())
-                                .on_click(move |_, window, cx| {
-                                    setup_focus.dispatch_action(&SkipSetup, window, cx);
-                                }),
-                            FooterExit::Cancel | FooterExit::Done => {
-                                let (id, label) = if exit == FooterExit::Cancel {
-                                    ("setup-cancel", "Cancel")
-                                } else {
-                                    ("setup-done", "Done")
-                                };
-                                app_button(id, ButtonRole::Neutral)
-                                    .label(label)
-                                    .on_click(cx.listener(|this, _, _, cx| this.leave(cx)))
-                            }
-                        }
-                    }))
+                    .children(exit.map(|exit| self.exit_button(exit, cx)))
                     // With no harness on this Mac there were no harnesses to save.
                     .children(
                         saved_note(step)
@@ -810,6 +832,7 @@ impl SetupView {
                     .children(back.map(|_| {
                         app_button("setup-back", ButtonRole::Neutral)
                             .label("Back")
+                            .disabled(saving)
                             .icon(IconName::ChevronLeft)
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                     }))
@@ -824,8 +847,8 @@ impl SetupView {
                         )
                         .label(label)
                         .min_w(px(132.))
-                        .loading(self.saving.is_some())
-                        .disabled(!enabled || self.saving.is_some())
+                        .loading(saving)
+                        .disabled(!enabled || saving)
                         .when_some(continue_key.filter(|_| enabled), |button, keystroke| {
                             button
                                 .aria_keyshortcuts(keystroke.unparse(os))

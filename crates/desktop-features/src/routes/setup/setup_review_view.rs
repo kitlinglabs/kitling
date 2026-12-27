@@ -183,6 +183,11 @@ impl SetupReviewView {
         matches!(&self.state, State::Ready(shown) if !shown.questions.is_empty())
     }
 
+    /// The harnesses it says what turning on would do.
+    pub(crate) fn chosen(&self) -> &[HarnessId] {
+        &self.chosen
+    }
+
     /// Whether it shows what will change, so that can be agreed to.
     pub(crate) const fn is_ready(&self) -> bool {
         matches!(self.state, State::Ready(_))

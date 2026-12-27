@@ -1511,6 +1511,60 @@ fn setup_saves_nothing_while_what_will_change_cannot_be_checked(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn setup_turns_on_only_the_harnesses_its_review_showed(cx: &mut gpui::TestAppContext) {
+    use desktop_app::supervisor::ApplicationSupervisor;
+    use domain::harness::HarnessId;
+    let (shell, cx) = setup_with_claude_code(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    show_setup_review(&shell, cx);
+    assert!(drawn("setup-review-summary", cx));
+
+    // Cursor is installed while the review shows: it says what that changes first.
+    let handle = cx.update(|_, cx| cx.global::<ApplicationSupervisor>().handle());
+    handle.set_harness_detector_for_test(|host| {
+        engine::harness_catalog::HarnessConfigurationReadModel {
+            confirmed: host.is_confirmed(),
+            harnesses: [HarnessId::ClaudeCode, HarnessId::Cursor]
+                .map(|harness| engine::harness_catalog::DeviceHarnessState {
+                    harness,
+                    detected: true,
+                    enabled: true,
+                    active: true,
+                    folder: None,
+                    folder_from_env: None,
+                })
+                .into(),
+        }
+    });
+    cx.update(|_, cx| handle.detect_harnesses_for_test(cx));
+    settle(cx);
+    assert!(
+        drawn("setup-review-failed", cx),
+        "the review is read again, which fails without a Library"
+    );
+    show_setup_review(&shell, cx);
+
+    // Unticked after Set up was pressed, Claude Code was still agreed to.
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::ContinueSetup), cx));
+    shell.update(cx, |view, cx| {
+        view.setup_route.update(cx, |route, cx| {
+            route.toggle_harness(
+                HarnessId::ClaudeCode,
+                &[HarnessId::ClaudeCode, HarnessId::Cursor],
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    let saved = cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0);
+    assert_eq!(
+        engine::harness_catalog::harnesses_from_mask(saved.enabled_harnesses_mask),
+        [HarnessId::ClaudeCode, HarnessId::Cursor]
+    );
+}
+
+#[gpui::test]
 fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
     let (shell, cx) = setup_with_claude_code(cx);
