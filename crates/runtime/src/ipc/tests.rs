@@ -565,3 +565,31 @@ fn a_panicking_request_is_answered_and_gives_its_place_back() -> TestResult {
     server.shutdown(Duration::from_secs(2));
     Ok(())
 }
+
+#[test]
+fn a_server_stops_without_its_socket_file_and_leaves_another_hosts() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("k.sock");
+    let server = IpcServer::start(ServerConfig::new(socket.clone()), Arc::new(Echo))?;
+    std::fs::remove_file(&socket)?;
+    let other = IpcServer::start(ServerConfig::new(socket.clone()), Arc::new(Echo))?;
+
+    let (stopped, done) = std::sync::mpsc::channel();
+    // Not joined: a server that never stops fails the wait below instead of hanging the test.
+    std::thread::spawn(move || {
+        server.shutdown(Duration::from_millis(500));
+        let _ = stopped.send(());
+    });
+    done.recv_timeout(Duration::from_secs(20))?;
+
+    let mut client = IpcClient::connect(&socket, &Hello::new(None))?;
+    assert!(
+        client
+            .request(&RequestEnvelope::new(Request::LibraryStatus))?
+            .ok,
+        "the other host still answers"
+    );
+    other.shutdown(Duration::from_secs(2));
+    assert!(!socket.exists());
+    Ok(())
+}

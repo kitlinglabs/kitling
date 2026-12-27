@@ -32,13 +32,13 @@ use std::{
     fs,
     io::{self, BufReader},
     os::unix::{
-        fs::{FileTypeExt, PermissionsExt},
+        fs::{FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -187,7 +187,11 @@ impl Drop for Session {
 
 pub struct IpcServer {
     socket_path: PathBuf,
-    stopping: Arc<AtomicBool>,
+    /// The device and inode of the socket this server bound: another host's at the same path is
+    /// left alone.
+    socket_id: (u64, u64),
+    /// Dropping it ends the accept loop, even once the socket's path is gone.
+    accepting: Option<UnixStream>,
     accept_thread: Option<JoinHandle<()>>,
     connections: Arc<Connections>,
     handler: Arc<dyn Handler>,
@@ -195,11 +199,12 @@ pub struct IpcServer {
 
 impl IpcServer {
     pub fn start(config: ServerConfig, handler: Arc<dyn Handler>) -> io::Result<Self> {
-        let listener = bind(&config.socket_path)?;
-        let stopping = Arc::new(AtomicBool::new(false));
+        let (listener, socket_id) = bind(&config.socket_path)?;
+        // A client can go away between the wait and the accept, which must not block then.
+        listener.set_nonblocking(true)?;
+        let (accepting, stopped) = UnixStream::pair()?;
         let connections = Arc::new(Connections::default());
         let accept_thread = {
-            let stopping = Arc::clone(&stopping);
             let connections = Arc::clone(&connections);
             let handler = Arc::clone(&handler);
             let limits = SessionLimits {
@@ -208,11 +213,12 @@ impl IpcServer {
             };
             thread::Builder::new()
                 .name("kitling-ipc-accept".to_owned())
-                .spawn(move || accept_loop(&listener, &stopping, &connections, &handler, limits))?
+                .spawn(move || accept_loop(&listener, &stopped, &connections, &handler, limits))?
         };
         Ok(Self {
             socket_path: config.socket_path,
-            stopping,
+            socket_id,
+            accepting: Some(accepting),
             accept_thread: Some(accept_thread),
             connections,
             handler,
@@ -233,16 +239,19 @@ impl IpcServer {
     }
 
     fn stop(&mut self, drain: Duration) {
-        if self.stopping.swap(true, Ordering::SeqCst) {
+        let Some(accepting) = self.accepting.take() else {
             return;
-        }
+        };
         let started = Instant::now();
-        // Wake the blocking accept so it observes the stop flag.
-        let _ = UnixStream::connect(&self.socket_path);
+        drop(accepting);
         if let Some(accept) = self.accept_thread.take() {
             let _ = accept.join();
         }
-        let _ = fs::remove_file(&self.socket_path);
+        if fs::symlink_metadata(&self.socket_path)
+            .is_ok_and(|metadata| file_id(&metadata) == self.socket_id)
+        {
+            let _ = fs::remove_file(&self.socket_path);
+        }
         // Closing the read half ends idle sessions at their next read; a request already being
         // handled still writes its response.
         self.close_streams(std::net::Shutdown::Read);
@@ -300,11 +309,15 @@ impl Drop for IpcServer {
     }
 }
 
-/// Readies the socket directory, clears a stale socket, and binds a 0600 socket.
+fn file_id(metadata: &fs::Metadata) -> (u64, u64) {
+    (metadata.dev(), metadata.ino())
+}
+
+/// Readies the socket directory, clears a stale socket, and binds a 0600 socket, returned with
+/// its [`file_id`].
 ///
 /// The directory must be private ([`crate::private_fs::private_directory`]).
-fn bind(path: &Path) -> io::Result<UnixListener> {
-    use std::os::unix::fs::MetadataExt as _;
+fn bind(path: &Path) -> io::Result<(UnixListener, (u64, u64))> {
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
@@ -331,7 +344,8 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     // The new socket is owned by this process's user; the directory must be too.
-    if fs::symlink_metadata(path)?.uid() != metadata.uid() {
+    let socket = fs::symlink_metadata(path)?;
+    if socket.uid() != metadata.uid() {
         drop(listener);
         let _ = fs::remove_file(path);
         return Err(io::Error::new(
@@ -339,7 +353,7 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
             format!("{} is owned by another user", directory.display()),
         ));
     }
-    Ok(listener)
+    Ok((listener, file_id(&socket)))
 }
 
 #[derive(Clone, Copy)]
@@ -348,22 +362,47 @@ struct SessionLimits {
     idle_timeout: Duration,
 }
 
+/// The next client; `None` once `stopped`'s other end is dropped.
+fn next_client(listener: &UnixListener, stopped: &UnixStream) -> Option<io::Result<UnixStream>> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let mut waiting = [
+        PollFd::new(stopped, PollFlags::IN),
+        PollFd::new(listener, PollFlags::IN),
+    ];
+    if let Err(error) = poll(&mut waiting, None) {
+        return Some(Err(error.into()));
+    }
+    if !waiting[0].revents().is_empty() {
+        return None;
+    }
+    Some(listener.accept().and_then(|(stream, _)| {
+        // macOS hands the listener's non-blocking mode on to its clients.
+        stream.set_nonblocking(false)?;
+        Ok(stream)
+    }))
+}
+
 fn accept_loop(
     listener: &UnixListener,
-    stopping: &AtomicBool,
+    stopped: &UnixStream,
     connections: &Arc<Connections>,
     handler: &Arc<dyn Handler>,
     limits: SessionLimits,
 ) {
     let mut backoff = Duration::ZERO;
-    for stream in listener.incoming() {
-        if stopping.load(Ordering::SeqCst) {
-            return;
-        }
-        let stream = match stream {
+    while let Some(client) = next_client(listener, stopped) {
+        let stream = match client {
             Ok(stream) => {
                 backoff = Duration::ZERO;
                 stream
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
             }
             Err(error) => {
                 // A persistent failure such as running out of descriptors must not spin.
