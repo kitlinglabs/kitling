@@ -221,14 +221,17 @@ pub enum CheckResult {
     /// Trials of the version under test never finished. Each counts as failed, so a
     /// before-update check that hangs never lets its update apply.
     Unfinished(UnfinishedTrials),
+    /// The versions compare, but no case was graded in both, so the check says nothing about
+    /// the update: a before-update check keeps it waiting for the person.
+    NothingGraded,
     NotCompared,
 }
 
 impl CheckResult {
     /// What the Library does once a run of `subject` on `resource_id` ends with `status`: a
     /// finished before-update check applies the update as an update would have, unless it
-    /// regressed, moved down too close to call, or its trials couldn't finish, which keeps the
-    /// update waiting for the person. Trials that never finished hold the update even when
+    /// regressed, moved down too close to call, had nothing graded to compare, or its trials
+    /// couldn't finish, which keeps the update waiting for the person. Trials that never finished hold the update even when
     /// nothing else was graded (a run whose every trial timed out ends
     /// [`EvalRunStatus::Failed`]). Any other run changes nothing.
     #[must_use]
@@ -243,7 +246,8 @@ impl CheckResult {
         }
         let resource_id = resource_id.clone();
         match (self, status) {
-            (Self::Unfinished(_), EvalRunStatus::Done | EvalRunStatus::Failed) => {
+            (Self::Unfinished(_), EvalRunStatus::Done | EvalRunStatus::Failed)
+            | (Self::NothingGraded, EvalRunStatus::Done) => {
                 Some(LibraryMutation::SetUpstreamUpdates {
                     resource_id,
                     updates: FollowUpdates::Unfinished,
@@ -405,8 +409,10 @@ pub fn failing_update_cases(
 /// again, so a check never disagrees with the "worse" the page and the CLI print.
 #[must_use]
 pub fn check_result(summary: &EvalSummary) -> CheckResult {
-    if !matches!(summary.comparison, Comparison::Compared(_)) {
-        return CheckResult::NotCompared;
+    match summary.comparison {
+        Comparison::Compared(_) => {}
+        Comparison::NothingGraded => return CheckResult::NothingGraded,
+        Comparison::NoBaseline | Comparison::NotComparable(_) => return CheckResult::NotCompared,
     }
     let worse = summary
         .measures
@@ -744,6 +750,13 @@ mod tests {
             ),
             (CheckResult::NotCompared, update, done, Some(applies)),
             (
+                CheckResult::NothingGraded,
+                update,
+                done,
+                Some(waits.clone()),
+            ),
+            (CheckResult::NothingGraded, RunSubject::Head, done, None),
+            (
                 CheckResult::Regressed,
                 update,
                 EvalRunStatus::Cancelled,
@@ -780,6 +793,7 @@ mod tests {
             (CheckResult::TooCloseDown { newly_failing: 1 }, true),
             (CheckResult::NoRegression, false),
             (CheckResult::NotCompared, false),
+            (CheckResult::NothingGraded, false),
         ];
         for (check, asks) in cases {
             assert_eq!(check.asks_the_person(), asks, "{check:?}");
@@ -806,6 +820,38 @@ mod tests {
                 check: crate::eval_ending::UNFINISHED_CHECK.to_owned(),
                 observed: observed.to_owned(),
             }],
+        }
+    }
+
+    #[test]
+    fn a_check_that_graded_no_case_in_both_versions_never_applies_the_update() {
+        let (head, update) = (Arm::Revision(revision('a')), Arm::Revision(revision('b')));
+        let crashed = || TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::Crashed {
+                exit_code: Some(1),
+                detail: String::new(),
+            },
+        };
+        for (label, head_outcome, update_outcome) in [
+            ("the baseline never ran", crashed(), TrialOutcome::Pass),
+            ("the update never ran", TrialOutcome::Pass, crashed()),
+        ] {
+            let report = EvalRunReport {
+                trials: vec![
+                    trial_of(&head, 1, head_outcome),
+                    trial_of(&update, 1, update_outcome),
+                ],
+                ..EvalRunReport::default()
+            };
+            let check = run_check(
+                &report,
+                &[head.clone(), update.clone()],
+                &HARNESSES,
+                &CaseMeasures::new(),
+                1,
+            );
+            assert_eq!(check, CheckResult::NothingGraded, "{label}");
+            assert!(!check.lets_update_apply(EvalRunStatus::Done), "{label}");
         }
     }
 

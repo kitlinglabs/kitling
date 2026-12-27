@@ -1048,7 +1048,7 @@ fn tools() -> Vec<Value> {
                     ),
                     (
                         "check",
-                        json!({ "type": "string", "enum": ["no_regression", "regressed", "too_close_down", "unfinished", "not_compared"] }),
+                        json!({ "type": "string", "enum": ["no_regression", "regressed", "too_close_down", "unfinished", "nothing_graded", "not_compared"] }),
                     ),
                     ("tuning_verdict", of("string")),
                     ("comparable_with_previous_run", of("boolean")),

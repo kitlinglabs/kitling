@@ -324,21 +324,24 @@ fn significant(down: u32, up: u32) -> Option<MeasureChange> {
 /// Worse or Better when the sign test is significant. Otherwise Same when nothing moved, or
 /// when the test had the cases to find a change and confirm trials can't change its answer;
 /// Too close to call when it moved and the test can't decide: fewer than 6 cases compared (no
-/// split of so few is significant), or confirm trials still to come could flip it.
+/// split of so few is significant), or confirm trials still to come could flip it. `None` when
+/// no case was graded in both versions: nothing was compared.
 #[must_use]
-pub fn decide_measure(pairs: &[PairedCase], initial_trials: u32) -> MeasureChange {
+pub fn decide_measure(pairs: &[PairedCase], initial_trials: u32) -> Option<MeasureChange> {
     let (down, up, compared) = tally(pairs);
+    if compared == 0 {
+        return None;
+    }
     if let Some(decided) = significant(down, up) {
-        return decided;
+        return Some(decided);
     }
-    if down + up == 0 {
-        return MeasureChange::Same;
-    }
-    if significant(compared, 0).is_none() || can_still_flip(pairs, initial_trials) {
+    Some(if down + up == 0 {
+        MeasureChange::Same
+    } else if significant(compared, 0).is_none() || can_still_flip(pairs, initial_trials) {
         MeasureChange::TooClose
     } else {
         MeasureChange::Same
-    }
+    })
 }
 
 /// Whether confirm trials could still change a measure's answer (Worse, Better, or neither).
@@ -703,7 +706,7 @@ mod tests {
             ),
         ];
         for (name, pairs, want) in table {
-            assert_eq!(decide_measure(&pairs, 3), want, "{name}");
+            assert_eq!(decide_measure(&pairs, 3), Some(want), "{name}");
         }
     }
 

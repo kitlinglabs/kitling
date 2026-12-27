@@ -191,7 +191,7 @@ const fn verdict_word(verdict: ChangeVerdict) -> &'static str {
 const fn comparison_word(comparison: Comparison) -> &'static str {
     match comparison {
         Comparison::Compared(verdict) => verdict_word(verdict),
-        Comparison::NoBaseline => "not_compared",
+        Comparison::NoBaseline | Comparison::NothingGraded => "not_compared",
         Comparison::NotComparable(_) => "not_comparable",
     }
 }
@@ -237,6 +237,7 @@ const fn check_word(check: CheckResult) -> &'static str {
         CheckResult::Regressed => "regressed",
         CheckResult::TooCloseDown { .. } => "too_close_down",
         CheckResult::Unfinished(_) => "unfinished",
+        CheckResult::NothingGraded => "nothing_graded",
         CheckResult::NotCompared => "not_compared",
     }
 }

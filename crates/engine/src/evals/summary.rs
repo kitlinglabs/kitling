@@ -190,6 +190,9 @@ pub struct MeasureSummary {
 pub enum Comparison {
     NoBaseline,
     NotComparable(NotComparable),
+    /// The versions compare, but no case was graded in both: one side's trials all failed to
+    /// run.
+    NothingGraded,
     Compared(ChangeVerdict),
 }
 
@@ -198,7 +201,7 @@ impl Comparison {
     pub const fn verdict(self) -> Option<ChangeVerdict> {
         match self {
             Self::Compared(verdict) => Some(verdict),
-            Self::NoBaseline | Self::NotComparable(_) => None,
+            Self::NoBaseline | Self::NotComparable(_) | Self::NothingGraded => None,
         }
     }
 }
@@ -298,7 +301,7 @@ impl EvalSummary {
         };
         let verdict = match self.comparison {
             Comparison::NotComparable(_) => return SummaryStatus::OlderTests,
-            Comparison::NoBaseline => return SummaryStatus::FirstRun,
+            Comparison::NoBaseline | Comparison::NothingGraded => return SummaryStatus::FirstRun,
             Comparison::Compared(verdict) => verdict,
         };
         let now = scored.score;
@@ -406,7 +409,11 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
             .iter()
             .filter_map(|summary| summary.change)
             .collect();
-        Comparison::Compared(verdict(&changes, cost))
+        if changes.is_empty() {
+            Comparison::NothingGraded
+        } else {
+            Comparison::Compared(verdict(&changes, cost))
+        }
     } else {
         not_comparable.map_or(Comparison::NoBaseline, Comparison::NotComparable)
     };
@@ -487,7 +494,9 @@ fn measure_summaries(
                 measure,
                 head: rate?,
                 baseline: PassRate::pooled(changes.iter().map(|pair| pair.baseline)),
-                change: compared.then(|| decide_measure(changes, initial_trials)),
+                change: compared
+                    .then(|| decide_measure(changes, initial_trials))
+                    .flatten(),
             })
         })
         .collect()
