@@ -14,14 +14,16 @@ name = "eval_runner"
 domain.workspace = true
 engine.workspace = true
 harnesses.workspace = true
-# A trial's own process group: kill it whole, and wait without reaping (safe wrappers, since the
-# workspace forbids `unsafe`).
-rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 # Trial, judge and draft folders that are deleted however the run ends, a panic included.
 tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+# The tests kill a trial's whole process group (a safe wrapper, since the workspace forbids
+# `unsafe`).
+rustix = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true
