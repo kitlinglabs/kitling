@@ -7,7 +7,7 @@ use domain::revision::{RevisionOrigin, RevisionRecord};
 use domain::{
     identifiers::{ResourceId, RevisionId},
     lineage::{ResourceHead, RevisionParents},
-    resource::Resource,
+    resource::{Resource, ResourceKind},
     revision::ResourceRevision,
 };
 use rusqlite::{OptionalExtension as _, params};
@@ -48,6 +48,30 @@ impl LibraryStore {
             return Ok(None);
         };
         Ok(Some(resource.with_plugin(self.member_plugin(resource_id)?)))
+    }
+
+    /// The Resources of `kind` with one of `slugs`, in Library order. No other Resource's payload
+    /// is read.
+    pub fn resources_with_slugs<'a>(
+        &self,
+        kind: ResourceKind,
+        slugs: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<Resource>, LibraryError> {
+        let mut found = Vec::new();
+        for slug in slugs {
+            found.extend(super::query_vec(
+                &self.connection,
+                "SELECT display_order, id FROM resources WHERE kind = ?1 AND slug = ?2",
+                params![kind.wire_value(), slug],
+                "find Resources by slug",
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )?);
+        }
+        found.sort();
+        found
+            .iter()
+            .filter_map(|(_, resource_id)| self.resource_metadata(resource_id).transpose())
+            .collect()
     }
 
     pub(super) fn decode_resource_payload(

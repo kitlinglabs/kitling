@@ -52,6 +52,12 @@ pub fn member_name(plugin: Option<&str>, slug: &str) -> Option<String> {
         .map(|plugin| named(plugin, slug))
 }
 
+/// Every slug an item delivered as `name` can have: `name` itself, or what follows a plugin's name
+/// in it ([`member_name`]).
+pub fn slugs_delivered_as(name: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(name).chain(name.match_indices('-').map(|(dash, _)| &name[dash + 1..]))
+}
+
 /// What a search types when it names an item as harnesses do (`plugin-dev-agent-creator`,
 /// `/plugin-dev:agent-creator`, `$deploy`), spelled as [`member_name`] spells it.
 ///
@@ -114,6 +120,26 @@ fn repository_name(url: &SourceUrl, slug: &ResourceSlug) -> String {
 mod tests {
     use super::*;
     use domain::upstream::{ProposedSource, UpstreamName};
+
+    #[test]
+    fn the_slugs_of_a_delivered_name_include_every_member_it_can_be() {
+        for (plugin, slug) in [
+            (None, "agent-creator"),
+            (Some("moonpay"), "review"),
+            (Some("plugin-dev"), "agent-creator"),
+            (Some("deploy"), "deploy"),
+        ] {
+            let name = member_name(plugin, slug).unwrap_or_else(|| slug.to_owned());
+            assert!(
+                slugs_delivered_as(&name).any(|found| found == slug),
+                "{plugin:?} {slug}"
+            );
+        }
+        assert_eq!(
+            slugs_delivered_as("plugin-dev-creator").collect::<Vec<_>>(),
+            ["plugin-dev-creator", "dev-creator", "creator"]
+        );
+    }
 
     #[test]
     fn a_taken_name_takes_its_sources() -> Result<(), Box<dyn std::error::Error>> {

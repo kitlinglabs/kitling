@@ -10,6 +10,7 @@ use domain::resource::{NativeSourceRef, Resource, ResourceKind, SourceStatus};
 use engine::read_models::OtherResource;
 use engine::target_application::{DeliveryHold, TargetApplicationError, TargetInstallPlan};
 use harnesses::error::HarnessError;
+use storage::{LibraryError, library_store::LibraryStore};
 
 use super::source_reconciliation::delivered_copy_status;
 use super::taken_instruction::{changed_copy, same_path};
@@ -216,49 +217,53 @@ impl SqliteLibraryBackend {
         if !harnesses::spec::spec(target.harness).runs_commands_as_skills(target.scope) {
             return None;
         }
-        let snapshot = self
-            .with_projection_index_store(
-                storage::library_store::LibraryStore::authoritative_metadata_snapshot,
-            )
-            .ok()?;
-        let copy_at_target = |candidate: &Resource| {
-            snapshot
-                .installation_receipts
-                .iter()
-                .find(|receipt| {
-                    receipt.resource_id == candidate.id && receipt.target_id == target.id
-                })
-                .map(|receipt| receipt.artifact_root.clone())
-                .or_else(|| {
-                    candidate
-                        .sources
-                        .iter()
-                        .find(|source| source_is_at(source, target))
-                        .map(|source| source.logical_path.clone())
-                })
-        };
-        if copy_at_target(resource).is_some() {
-            return None;
-        }
         let name = harnesses::delivered_name::delivered_name(resource, target);
-        snapshot
-            .resources
-            .iter()
-            .filter(|other| {
-                other.kind == other_kind
-                    && harnesses::delivered_name::delivered_name(other, target) == name
-            })
-            .find_map(|other| {
-                Some((
-                    copy_at_target(other)?,
-                    OtherResource {
-                        resource_id: other.id.clone(),
-                        name: other.name.clone(),
-                        kind: other.kind,
-                    },
-                ))
-            })
+        self.with_projection_index_store(|store| {
+            if copy_at_target(store, resource, target)?.is_some() {
+                return Ok(None);
+            }
+            for other in store
+                .resources_with_slugs(other_kind, engine::plugin_name::slugs_delivered_as(&name))?
+            {
+                if harnesses::delivered_name::delivered_name(&other, target) != name {
+                    continue;
+                }
+                if let Some(path) = copy_at_target(store, &other, target)? {
+                    return Ok(Some((
+                        path,
+                        OtherResource {
+                            resource_id: other.id.clone(),
+                            name: other.name.clone(),
+                            kind: other.kind,
+                        },
+                    )));
+                }
+            }
+            Ok(None)
+        })
+        .ok()
+        .flatten()
     }
+}
+
+/// The copy of `resource` that `target`'s harness has: delivered there, or adopted from there.
+fn copy_at_target(
+    store: &LibraryStore,
+    resource: &Resource,
+    target: &HarnessTarget,
+) -> Result<Option<String>, LibraryError> {
+    let delivered = store
+        .installations_for_resource(&resource.id)?
+        .into_iter()
+        .find(|receipt| receipt.target_id == target.id)
+        .map(|receipt| receipt.artifact_root);
+    Ok(delivered.or_else(|| {
+        resource
+            .sources
+            .iter()
+            .find(|source| source_is_at(source, target))
+            .map(|source| source.logical_path.clone())
+    }))
 }
 
 fn source_is_at(source: &NativeSourceRef, target: &HarnessTarget) -> bool {

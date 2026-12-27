@@ -1185,3 +1185,60 @@ fn one_install_plan_verifies_at_most_one_bundle() -> Result<(), Box<dyn Error>> 
     }
     Ok(())
 }
+
+#[test]
+fn the_skill_that_holds_a_commands_name_is_found_without_reading_the_library()
+-> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".claude"))?;
+    let environment = installed_home_environment(home.path());
+    let authoring = ResourceAuthoring::default();
+    let create = |kind, name: &str| {
+        authoring.create_resource(
+            library.path(),
+            CreateResourceInput {
+                kind,
+                ..skill_input(name, "# Steps\n")
+            },
+        )
+    };
+    let skill = create(ResourceKind::Skill, "Acme deploy")?;
+    let command = create(ResourceKind::Command, "Acme deploy")?;
+    let member = create(ResourceKind::Command, "Deploy")?.with_plugin(Some("acme".into()));
+    let other = create(ResourceKind::Command, "Release")?;
+    let unread = create(ResourceKind::Skill, "Unread")?;
+
+    let backend = SqliteLibraryBackend::new(library.path(), environment.clone());
+    let mut snapshot = load_test_snapshot(library.path())?;
+    apply_harness_inventory(&mut snapshot, &environment);
+    let claude = user_target(&snapshot.targets, HarnessId::ClaudeCode)?;
+    assert_eq!(backend.other_kind_holder(&command, &claude), None);
+
+    let files = load_resource_files(library.path(), &skill)?;
+    let coordinator = test_coordinator(backend.clone());
+    // Claude Code's plugins are checked before anything is delivered to it.
+    coordinator.observe_sources()?;
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan_install(&skill, &files, &claude, None)?),
+    })?;
+    // Not a payload that decodes: reading an unrelated Resource's metadata fails.
+    rusqlite::Connection::open(LibraryStore::database_path(library.path()))?.execute(
+        "UPDATE resources SET payload_json = json_object('slug', slug) WHERE id = ?1",
+        [unread.id.as_str()],
+    )?;
+
+    for taken in [&command, &member] {
+        let (path, holder) = backend
+            .other_kind_holder(taken, &claude)
+            .ok_or("the Skill holds the name")?;
+        assert_eq!(
+            Path::new(&path),
+            home.path().join(".claude/skills/acme-deploy")
+        );
+        assert_eq!(holder.resource_id, skill.id);
+    }
+    assert_eq!(backend.other_kind_holder(&other, &claude), None);
+    assert_eq!(backend.other_kind_holder(&skill, &claude), None);
+    Ok(())
+}
