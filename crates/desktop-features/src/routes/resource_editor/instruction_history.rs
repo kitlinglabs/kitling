@@ -6,7 +6,7 @@
 
 use super::controller::submit_resource_mutation;
 use super::editor_controller::ResourceEditorController;
-use super::state::EditorDraft;
+use super::state::{EditorDraft, EditorSurface};
 use crate::presenters::submission_error_message;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resources::version_history::{
@@ -427,12 +427,17 @@ impl ResourceEditorController {
                 ..state.current_draft(cx)
             };
             let instruction_context = state.instruction_context.clone();
+            let reading = state.surface == EditorSurface::Preview;
             state.clear();
             if state.start_editor(intent, &draft, window, cx) {
                 if let Some(draft_id) = draft_id {
                     state.set_draft_id(draft_id);
                 }
                 state.instruction_context = instruction_context;
+                // A page that was read is not opened for editing by a new version.
+                if reading {
+                    state.set_surface(EditorSurface::Preview, window, cx);
+                }
             }
             cx.notify();
         });

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::actions::ShowInstructions;
-use crate::routes::resource_editor::state::{EditorDraft, ResourceEditorState};
+use crate::routes::resource_editor::state::{EditorDraft, EditorSurface, ResourceEditorState};
 use crate::test_harness::drawn;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use domain::harness::HarnessId;
@@ -71,6 +71,18 @@ fn an_unedited_instruction_shows_what_was_saved_elsewhere(cx: &mut gpui::TestApp
             opened(&state, cx),
             Some((id.clone(), "Be thorough.".to_owned(), library.head(&id)?))
         );
+        let surface = |cx: &VisualTestContext| state.read_with(cx, |state, _| state.surface());
+        assert_eq!(surface(cx), EditorSurface::Preview, "still open to read");
+
+        state.update_in(cx, |state, window, cx| {
+            state.set_surface(EditorSurface::Markdown, window, cx);
+        });
+        save_elsewhere(&library, &view, &id, "Be careful.", cx)?;
+        assert_eq!(
+            opened(&state, cx).map(|(_, content, _)| content).as_deref(),
+            Some("Be careful.")
+        );
+        assert_eq!(surface(cx), EditorSurface::Markdown, "still open to edit");
         Ok(())
     })());
 }
