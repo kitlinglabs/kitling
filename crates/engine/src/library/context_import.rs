@@ -1,6 +1,7 @@
 //! Reading a folder into a Context: each text file becomes a note, or a file reference when the
 //! folder belongs to a Project.
 
+use std::io::Read as _;
 use std::path::Path;
 
 use domain::content_proposal::NoteChange;
@@ -17,6 +18,7 @@ pub enum SkipReason {
     TooLarge,
     /// A name that cannot be a note path.
     BadName,
+    Unreadable,
 }
 
 impl SkipReason {
@@ -27,6 +29,7 @@ impl SkipReason {
             Self::NotText => "not text",
             Self::TooLarge => "too large",
             Self::BadName => "unusable name",
+            Self::Unreadable => "couldn't be read",
         }
     }
 }
@@ -67,7 +70,16 @@ pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
     let everything = count_files_without_filters(folder);
     let mut seen = 0;
     for entry in walk {
-        let entry = entry.map_err(|error| std::io::Error::other(error.to_string()))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                let Some(path) = path_inside(&error, folder) else {
+                    return Err(std::io::Error::other(error.to_string()));
+                };
+                import.skipped.push((path, SkipReason::Unreadable));
+                continue;
+            }
+        };
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
@@ -85,11 +97,17 @@ pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
             import.skipped.push((path, SkipReason::BadName));
             continue;
         }
-        let bytes = std::fs::read(entry.path())?;
-        if bytes.len() > ContextDocument::MAX_BODY_BYTES {
-            import.skipped.push((path, SkipReason::TooLarge));
-            continue;
-        }
+        let bytes = match read_up_to_limit(entry.path()) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                import.skipped.push((path, SkipReason::TooLarge));
+                continue;
+            }
+            Err(_) => {
+                import.skipped.push((path, SkipReason::Unreadable));
+                continue;
+            }
+        };
         let Some(body) = String::from_utf8(bytes)
             .ok()
             .filter(|body| !body.contains('\0') && !body.is_empty())
@@ -106,6 +124,32 @@ pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
     }
     import.ignored_count = everything.saturating_sub(seen);
     Ok(import)
+}
+
+/// The file's bytes; `None` when it is larger than a note can be, which is known without
+/// reading it.
+fn read_up_to_limit(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let limit = u64::try_from(ContextDocument::MAX_BODY_BYTES).unwrap_or(u64::MAX);
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > limit {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok((bytes.len() <= ContextDocument::MAX_BODY_BYTES).then_some(bytes))
+}
+
+/// Where below `folder` a walk failed; `None` when `folder` itself could not be read.
+fn path_inside(error: &ignore::Error, folder: &Path) -> Option<String> {
+    match error {
+        ignore::Error::WithDepth { err, .. } => path_inside(err, folder),
+        ignore::Error::WithPath { path, .. } => path
+            .strip_prefix(folder)
+            .ok()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(|path| path.display().to_string()),
+        _ => None,
+    }
 }
 
 fn count_files_without_filters(folder: &Path) -> usize {
@@ -158,6 +202,38 @@ mod tests {
         assert_eq!(
             import.token_count,
             approximate_tokens("Brief") + approximate_tokens("Warm and direct")
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_huge_or_unreadable_file_is_skipped_and_the_rest_imported()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = tempfile::tempdir()?;
+        let root = folder.path();
+        std::fs::write(root.join("brief.md"), "Brief")?;
+        // Sparse: it takes no space on disk, but reading it would take 64 GiB of memory.
+        std::fs::File::create(root.join("video.mov"))?.set_len(64 << 30)?;
+        std::fs::write(root.join("locked.md"), "Locked")?;
+        std::fs::create_dir(root.join("private"))?;
+        for locked in ["locked.md", "private"] {
+            std::fs::set_permissions(root.join(locked), std::fs::Permissions::from_mode(0o000))?;
+        }
+
+        let import = read_folder(root);
+        std::fs::set_permissions(root.join("private"), std::fs::Permissions::from_mode(0o700))?;
+        let import = import?;
+
+        assert_eq!(import.paths(), ["brief.md"]);
+        assert_eq!(
+            import.skipped,
+            [
+                ("locked.md".to_owned(), SkipReason::Unreadable),
+                ("private".to_owned(), SkipReason::Unreadable),
+                ("video.mov".to_owned(), SkipReason::TooLarge),
+            ]
         );
         Ok(())
     }

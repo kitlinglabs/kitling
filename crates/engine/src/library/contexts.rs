@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::content::{ContentPageRequest, ContentPrecondition};
 use crate::operation::Actor;
 use domain::content_proposal::{ContentProposal, ContextSave};
-use domain::digest::sha256_hex;
+use domain::digest::sha256_hex_of;
 use domain::prompt_context::{
     ContentFormat, ContextCollection, ContextCollectionSummary, ContextDocument,
     ContextDocumentSummary, ContextFileStatus,
@@ -292,13 +292,23 @@ pub fn read_context_file(root: &Path, path: &str) -> ContextFileRead {
     if !file.starts_with(&root) || !file.is_file() {
         return ContextFileRead::Missing;
     }
-    let Ok(bytes) = std::fs::read(&file) else {
+    // Kept only while it can still be text, so a large binary is digested without holding it.
+    let mut text = Some(Vec::new());
+    let digest = std::fs::File::open(&file).and_then(|file| {
+        sha256_hex_of(file, |part| {
+            if part.contains(&0) {
+                text = None;
+            } else if let Some(text) = &mut text {
+                text.extend_from_slice(part);
+            }
+        })
+    });
+    let Ok(digest) = digest.map(|digest| format!("sha256:{digest}")) else {
         return ContextFileRead::Missing;
     };
-    let digest = format!("sha256:{}", sha256_hex(&bytes));
-    match String::from_utf8(bytes) {
-        Ok(content) if !content.contains('\0') => ContextFileRead::Text { content, digest },
-        _ => ContextFileRead::NotText { digest },
+    match text.map(String::from_utf8) {
+        Some(Ok(content)) => ContextFileRead::Text { content, digest },
+        Some(Err(_)) | None => ContextFileRead::NotText { digest },
     }
 }
 
@@ -446,7 +456,7 @@ mod tests {
             String::new(),
             ContentFormat::Markdown,
             body.into(),
-            format!("sha256:{}", sha256_hex(body.as_bytes())),
+            format!("sha256:{}", domain::digest::sha256_hex(body.as_bytes())),
             AT.into(),
             AT.into(),
         )?)

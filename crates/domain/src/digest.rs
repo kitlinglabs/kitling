@@ -7,6 +7,26 @@ pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     finalize_hex(Sha256::new_with_prefix(bytes))
 }
 
+/// The digest of everything `reader` yields, giving each part read to `part` on the way, so a
+/// large file is never held whole.
+pub fn sha256_hex_of(
+    mut reader: impl std::io::Read,
+    mut part: impl FnMut(&[u8]),
+) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => return Ok(finalize_hex(hasher)),
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        hasher.update(&buffer[..read]);
+        part(&buffer[..read]);
+    }
+}
+
 #[must_use]
 pub fn finalize_hex(hasher: Sha256) -> String {
     format!("{:x}", hasher.finalize())
