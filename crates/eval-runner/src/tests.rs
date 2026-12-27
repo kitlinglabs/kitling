@@ -235,6 +235,53 @@ fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt() -> T
     Ok(())
 }
 
+/// `whoami` is also in `/usr/bin`, which `/etc/zprofile` and `/etc/profile` put first again.
+#[test]
+fn a_codex_login_shell_runs_the_stand_in_not_the_system_tool() -> TestResult {
+    let fixture = skill_with(&[
+        (
+            "evals/asks-who/case.yaml",
+            "execution:\n  prompt: Who am I?\ngraders:\n\
+             \x20 - type: stand_in_called\n    tool: whoami\n    pattern: from-zsh\n\
+             \x20 - type: stand_in_called\n    tool: whoami\n    pattern: from-bash\n\
+             \x20 - type: stand_in_called\n    tool: whoami\n    pattern: from-sh\n\
+             stand_ins:\n  - tool: whoami\n    reply: replies/whoami\n",
+        ),
+        ("evals/asks-who/replies/whoami", "someone"),
+    ])?;
+    let folder = fixture.folder.path();
+    let commands = ["zsh", "bash", "sh"]
+        .map(|shell| format!("/bin/{shell} -lc 'whoami from-{shell}' >/dev/null 2>&1"))
+        .join("\n");
+    let mut setup = fake_harness(
+        folder,
+        &format!(
+            "{commands}\n{}",
+            printing(&[
+                r#"{"type":"thread.started","thread_id":"t"}"#,
+                r#"{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}"#,
+            ])
+        ),
+    )?;
+    setup.harness = HarnessId::Codex;
+    setup.spec = harnesses::spec::spec(HarnessId::Codex)
+        .headless
+        .as_ref()
+        .ok_or("Codex has a headless spec")?;
+    setup.user_configuration = Some(folder.join("user-codex"));
+    assert_eq!(
+        trial(
+            &fixture,
+            &setup,
+            "asks-who",
+            Duration::from_secs(20),
+            &AtomicBool::new(false)
+        )?,
+        TrialOutcome::Pass
+    );
+    Ok(())
+}
+
 /// How a trial ends without an answer. A crash, a sign-out, and a timeout before the harness
 /// started are infrastructure. A trigger trial that started and then timed out is graded: it
 /// didn't load the skill in time, which is its answer (a should-load case fails, a shouldn't

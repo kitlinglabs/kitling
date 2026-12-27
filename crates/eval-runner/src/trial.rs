@@ -16,7 +16,7 @@ use engine::canonical_bundle::CanonicalBundle;
 use engine::eval_ending::{ChildEnding, classify, decided};
 use engine::eval_records::EvalSpend;
 use engine::eval_trial::{TrialEvent, TrialObservation, WorkspaceFile, awaits_judge, grade};
-use harnesses::spec::{HeadlessAuth, HeadlessTransport, PromptPlacement};
+use harnesses::spec::{HeadlessAuth, HeadlessTransport, IsolatedPath, PromptPlacement};
 use harnesses::trial::delivery::TrialDelivery;
 use harnesses::trial::{Env, Next};
 
@@ -518,6 +518,9 @@ fn prepare(request: &TrialRequest<'_>, folder: &Path) -> Result<Prepared, TrialS
     let log = folder.join(stand_ins::LOG_FILE);
     stand_ins::install(&request.case.stand_ins, &bin, &folder.join("replies"), &log)
         .map_err(TrialSetupError::StandIns)?;
+    if setup.spec.isolate_env.get("HOME") == Some(&IsolatedPath::Home) {
+        stand_ins::lead_login_shells(&home, &bin).map_err(TrialSetupError::StandIns)?;
+    }
 
     let mcp_config = match request.mcp {
         Some(server) => {

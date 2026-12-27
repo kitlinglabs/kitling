@@ -42,6 +42,21 @@ pub fn install(stand_ins: &[StandIn], bin: &Path, replies: &Path, log: &Path) ->
     Ok(())
 }
 
+/// Puts the stand-ins first again in a login shell. macOS's `/etc/zprofile` and `/etc/profile`
+/// move the system folders to the front of `PATH`, so a harness that runs commands in a login
+/// shell (Codex does) would find the real `git` first. These files in the trial's `home` run
+/// after those; `bash` and `sh` both read `.profile`.
+pub fn lead_login_shells(home: &Path, bin: &Path) -> io::Result<()> {
+    let profile = format!(
+        "export PATH={}:\"$PATH\"\n",
+        shell_quote(&bin.to_string_lossy())
+    );
+    for name in [".zprofile", ".profile"] {
+        fs::write(home.join(name), &profile)?;
+    }
+    Ok(())
+}
+
 #[must_use]
 pub fn read_calls(log: &Path) -> Vec<StandInCall> {
     let Ok(text) = fs::read_to_string(log) else {
