@@ -9,6 +9,8 @@
 //! `OpenCode`'s session database ([`OPENCODE_SQLITE_PARSER`]) and Antigravity's session
 //! databases ([`ANTIGRAVITY_SQLITE_PARSER`]) are the registered parsers.
 
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use domain::{harness::HarnessId, resource::ResourceKind};
@@ -220,9 +222,9 @@ fn observe_transcripts(
         .transpose()?
         .filter(|cursor| !baseline_invalidated || cursor.history_start_ms == scan.history_start_ms);
     let resources = activity_resources(&scan.resources, harness, format.names_resources());
-    let bindings = bindings_digest(&resources);
-    // The transcripts were last read against other Resources (or by a build that recorded no
-    // digest), or by older rules: read the history again. With nothing to match there is
+    let bindings = StoredBindings::of(&resources);
+    // The transcripts were last read without something they are matched against now (or by a
+    // build that recorded no bindings), or by older rules: read the history again. With nothing to match there is
     // nothing to find, unless older rules recorded events that must be read again.
     let outdated_rules = scan
         .checkpoint
@@ -232,13 +234,13 @@ fn observe_transcripts(
         || (!resources.is_empty()
             && stored_cursor
                 .as_ref()
-                .is_some_and(|cursor| cursor.bindings.as_deref() != Some(bindings.as_str())));
+                .is_some_and(|cursor| !bindings.covered_by(&cursor.bindings)));
     let mut cursor = if rematch {
         TranscriptUsageCursor::default()
     } else {
         stored_cursor.unwrap_or_default()
     };
-    cursor.bindings = Some(bindings);
+    cursor.bindings = bindings;
     cursor.history_start_ms = scan.history_start_ms;
     // A rematch starts over like a first scan: no high-water mark clamps what it reads, and
     // none is kept until its cycle completes, so its later pages read the same history.
@@ -546,17 +548,16 @@ fn observe_database(
         return unavailable_batch(scan, observing_since_ms, UsageCoverageReason::SourceMissing);
     };
     let resources = activity_resources(&scan.resources, scan.source.key.harness, true);
-    let bindings = bindings_digest(&resources);
-    let stored_bindings = scan.checkpoint.as_ref().and_then(|checkpoint| {
+    let bindings = StoredBindings::of(&resources);
+    let covered = scan.checkpoint.as_ref().is_some_and(|checkpoint| {
         serde_json::from_str::<TranscriptUsageCursor>(&checkpoint.cursor)
-            .ok()
-            .and_then(|cursor| cursor.bindings)
+            .is_ok_and(|cursor| bindings.covered_by(&cursor.bindings))
     });
     let last_scan_ms = scan
         .checkpoint
         .as_ref()
         .and_then(|checkpoint| checkpoint.last_scan_at_ms)
-        .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
+        .filter(|_| covered);
     let since_ms = scan.history_start_ms.max(last_scan_ms);
     let Ok(found) = read(&root, &resources, since_ms) else {
         return unavailable_batch(
@@ -579,7 +580,7 @@ fn observe_database(
         }
     };
     let cursor = TranscriptUsageCursor {
-        bindings: Some(bindings),
+        bindings,
         ..TranscriptUsageCursor::default()
     };
     UsageObservationBatch {
@@ -649,11 +650,88 @@ fn session_key(source_id: &UsageSourceId, relative_path: &str) -> String {
 struct TranscriptUsageCursor {
     #[serde(default)]
     continuation: Option<ActivityContinuation>,
-    #[serde(default)]
-    bindings: Option<String>,
+    #[serde(flatten)]
+    bindings: StoredBindings,
     /// The history start this was written under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history_start_ms: Option<i64>,
+}
+
+/// More than this would make the cursor, written with every batch, too large to be worth it.
+const MAX_STORED_MATCHES: usize = 4_096;
+
+/// The Resources a source's history was read against.
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct StoredBindings {
+    /// The digest of all of them.
+    #[serde(default, rename = "bindings")]
+    digest: Option<String>,
+    /// A short hash of each path and name that stands for one Resource, with that Resource.
+    /// `None` past [`MAX_STORED_MATCHES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    matches: Option<BTreeSet<String>>,
+}
+
+impl StoredBindings {
+    fn of(resources: &[ActivityResource]) -> Self {
+        // A value two Resources share stands for neither, until one of them is gone.
+        let mut stands_for = HashMap::<_, Option<&str>>::new();
+        for resource in resources {
+            let key = resource.resource_key.as_str();
+            let paths = resource
+                .native_paths
+                .iter()
+                .map(|path| path.to_string_lossy());
+            let agents = resource
+                .agent_names
+                .iter()
+                .map(|name| Cow::from(name.as_str()));
+            let skills = resource
+                .skill_names
+                .iter()
+                .map(|name| Cow::from(name.as_str()));
+            for value in paths
+                .map(|path| ("path", path))
+                .chain(agents.map(|name| ("agent", name)))
+                .chain(skills.map(|name| ("skill", name)))
+            {
+                stands_for
+                    .entry(value)
+                    .and_modify(|existing| {
+                        if *existing != Some(key) {
+                            *existing = None;
+                        }
+                    })
+                    .or_insert(Some(key));
+            }
+        }
+        let matches = (stands_for.len() <= MAX_STORED_MATCHES).then(|| {
+            stands_for
+                .iter()
+                .filter_map(|((kind, value), key)| {
+                    let mut hash =
+                        crate::fingerprint::sha256(format!("{kind}\0{value}\0{}", (*key)?));
+                    hash.truncate(12);
+                    Some(hash)
+                })
+                .collect()
+        });
+        Self {
+            digest: Some(bindings_digest(resources)),
+            matches,
+        }
+    }
+
+    /// Whether a history read against `earlier` holds nothing these could still find: something
+    /// that only went away, such as a deleted Resource, needs no second reading.
+    fn covered_by(&self, earlier: &Self) -> bool {
+        self.digest == earlier.digest
+            || self
+                .matches
+                .as_ref()
+                .zip(earlier.matches.as_ref())
+                .is_some_and(|(now, earlier)| now.is_subset(earlier))
+    }
 }
 
 fn bindings_digest(resources: &[ActivityResource]) -> String {
@@ -2040,6 +2118,54 @@ mod tests {
         assert_eq!(read_history(Vec::new())?, 0);
         let reviewer = agent_binding("reviewer", HarnessId::ClaudeCode);
         assert_eq!(read_history(vec![reviewer])?, total);
+        Ok(())
+    }
+
+    #[test]
+    fn a_resource_that_goes_away_reads_the_history_again_only_for_a_name_it_shared() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
+        let session = root.join("project/session.jsonl");
+        fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
+        let call = serde_json::json!({
+            "type": "assistant", "uuid": "m-0", "timestamp": "2026-09-28T10:00:00Z",
+            "message": {"content": [{
+                "type": "tool_use", "id": "toolu_0", "name": "Agent",
+                "input": {"subagent_type": "reviewer"}
+            }]}
+        });
+        fs::write(&session, format!("{call}\n"))?;
+        let reviewer = agent_binding("reviewer", HarnessId::ClaudeCode);
+        let twin = UsageResourceBinding {
+            resource_id: crate::test_id::<ResourceId>("twin"),
+            ..reviewer.clone()
+        };
+        let writer = agent_binding("writer", HarnessId::ClaudeCode);
+        let after_removal = |before: Vec<UsageResourceBinding>,
+                             after: Vec<UsageResourceBinding>|
+         -> TestResult<(usize, usize)> {
+            let first = gateway.observe(&full_scan(source.clone(), before, 4_000_000_000_000))?;
+            let second = gateway.observe(&UsageSourceScan {
+                checkpoint: Some(first.checkpoint),
+                file_states: first.file_states,
+                ..full_scan(source.clone(), after, 4_000_000_060_000)
+            })?;
+            assert!(matches!(
+                second.checkpoint.coverage,
+                UsageSourceCoverage::Complete { .. }
+            ));
+            Ok((second.sessions.len(), second.observations.len()))
+        };
+
+        assert_eq!(
+            after_removal(vec![reviewer.clone(), writer], vec![reviewer.clone()])?,
+            (0, 0),
+            "nothing is read again"
+        );
+        assert_eq!(
+            after_removal(vec![reviewer.clone(), twin], vec![reviewer])?,
+            (1, 1),
+            "the name now stands for one Resource"
+        );
         Ok(())
     }
 }
