@@ -223,6 +223,30 @@ fn a_database_being_created_cannot_be_read_until_it_commits()
 }
 
 #[test]
+fn a_first_launch_stopped_before_its_schema_opens_as_a_new_library()
+-> Result<(), Box<dyn std::error::Error>> {
+    let interrupted = || -> Result<_, Box<dyn std::error::Error>> {
+        let root = tempdir()?;
+        let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+        connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        Ok(root)
+    };
+    let root = interrupted()?;
+    assert!(LibraryStore::open(root.path())?.is_uninitialized()?);
+
+    // Stored files say the database lost its rows: it is not started over.
+    let root = interrupted()?;
+    fs::create_dir_all(root.path().join(REVISIONS_DIR).join("resource-1"))?;
+    let refused = LibraryStore::open(root.path()).map(drop);
+    assert!(
+        matches!(&refused, Err(LibraryError::Invalid(message)) if message
+            == "existing library database has no current schema marker; refusing to initialize a partial database"),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn unsupported_index_version_is_rejected_before_schema_creation()
 -> Result<(), Box<dyn std::error::Error>> {
     for version in ["5", "6", "7", "8", "9", "999"] {

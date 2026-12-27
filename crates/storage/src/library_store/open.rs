@@ -11,8 +11,10 @@ use super::schema::{
 };
 use super::{
     DATABASE_FILE, DEVICE_ID_KEY, HARNESS_HOME_KEY, LIBRARY_UUID_KEY, LibraryStore, PortablePaths,
+    REVISIONS_DIR,
 };
 use crate::LibraryError;
+use crate::authoring::RESOURCES_DIR;
 use domain::identifiers::DeviceId;
 use domain::library::Project;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
@@ -92,6 +94,11 @@ impl LibraryStore {
             let existing_schema_version = read_existing_schema_version(&transaction)?;
             match (database_existed, existing_schema_version.as_deref()) {
                 (false, None) => initialize_current_schema(&transaction)?,
+                // The database file is created before its schema commits, so a first launch
+                // stopped in between leaves a file with nothing in it.
+                (true, None) if holds_nothing(&transaction, &data_root)? => {
+                    initialize_current_schema(&transaction)?;
+                }
                 (true, None) => {
                     return Err(LibraryError::Invalid(
                         "existing library database has no current schema marker; refusing to initialize a partial database".into(),
@@ -282,6 +289,34 @@ impl LibraryStore {
     pub fn ensure_library_ready(&self) -> Result<(), LibraryError> {
         ensure_current_schema_marker(&self.connection)
     }
+}
+
+/// Whether the database has no table and the Library's folder no Resource or revision. An empty
+/// database beside stored files has lost its rows, and starting over would orphan them.
+fn holds_nothing(connection: &Connection, data_root: &Path) -> Result<bool, LibraryError> {
+    let no_schema: bool = connection
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)",
+            [],
+            |row| row.get(0),
+        )
+        .context("inspect library database tables")?;
+    if !no_schema {
+        return Ok(false);
+    }
+    for folder in [RESOURCES_DIR, REVISIONS_DIR] {
+        let path = data_root.join(folder);
+        match fs::read_dir(&path) {
+            Ok(mut entries) => {
+                if entries.next().is_some() {
+                    return Ok(false);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(LibraryError::Read { path, source }),
+        }
+    }
+    Ok(true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
