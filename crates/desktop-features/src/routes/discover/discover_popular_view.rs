@@ -4,7 +4,7 @@
 //! search's; only the heading above them, and a bundle's own page, are its own.
 
 use super::discover_layout::{TileSize, Trust};
-use super::discover_picks::{POPULAR_ROWS, ResultInstall};
+use super::discover_picks::POPULAR_ROWS;
 use super::discover_presenters::{
     CHECK_BEFORE_INSTALL_ALL, NOT_REVIEWED_BY_KITLING, POPULAR, POPULAR_SORTS, SORT, SORT_TIP,
     bundle_number, bundle_preview, collection_line, install_all_count, show_more_page_label,
@@ -23,7 +23,9 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use domain::trust::visible_text;
 use gpui::{AnyElement, Context, ElementId, Role, SharedString, div, prelude::*, px};
-use gpui_component::{IconName, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex};
+use gpui_component::{
+    Disableable as _, IconName, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex,
+};
 use runtime::discovery::Bundle;
 use std::sync::Arc;
 
@@ -120,10 +122,8 @@ impl DiscoverView {
         label: String,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let fetching = matches!(
-            self.picks.read(cx).install(),
-            Some(ResultInstall::Fetching { key, .. }) if *key == install.key
-        );
+        let fetching = self.installing(&install.key, cx);
+        let waits = self.another_installs(&install.key, cx);
         let install = install.clone();
         app_button(id, ButtonRole::Primary)
             .label(if fetching {
@@ -132,6 +132,7 @@ impl DiscoverView {
                 label
             })
             .loading(fetching)
+            .disabled(waits)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(DiscoverViewEvent::InstallRepository(Box::new(
                     install.clone(),

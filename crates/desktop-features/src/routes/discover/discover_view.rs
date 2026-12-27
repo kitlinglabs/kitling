@@ -686,11 +686,16 @@ impl DiscoverView {
         }
     }
 
-    fn installing(&self, key: &str, cx: &App) -> bool {
-        matches!(
-            self.picks.read(cx).install(),
-            Some(super::discover_picks::ResultInstall::Fetching { key: busy, .. }) if busy == key
-        )
+    pub(super) fn installing(&self, key: &str, cx: &App) -> bool {
+        self.picks.read(cx).fetching() == Some(key)
+    }
+
+    /// One install fetches at a time, so the other Install buttons wait for it.
+    pub(super) fn another_installs(&self, key: &str, cx: &App) -> bool {
+        self.picks
+            .read(cx)
+            .fetching()
+            .is_some_and(|fetching| fetching != key)
     }
 
     pub(super) fn pick_control(
@@ -720,10 +725,8 @@ impl DiscoverView {
             return Self::in_your_library(id);
         }
         let install = entry.clone();
-        let busy = self.installing(
-            &super::discover_picks::pick_install_key(entry.id.as_str()),
-            cx,
-        );
+        let key = super::discover_picks::pick_install_key(entry.id.as_str());
+        let busy = self.installing(&key, cx);
         let button = app_button(
             SharedString::from(format!("{id}-install")),
             if named.is_some() {
@@ -734,6 +737,7 @@ impl DiscoverView {
         )
         .label(if busy { INSTALL_BUSY } else { INSTALL })
         .loading(busy)
+        .disabled(self.another_installs(&key, cx))
         .accessibility_label(install_label(entry))
         .when(primary && named.is_none(), |button| {
             self.install_drawn.set(true);
@@ -845,13 +849,12 @@ impl DiscoverView {
             plugin: plugin.name.clone(),
             flags,
         };
-        let busy = self.installing(
-            &super::discover_picks::plugin_install_key(plugin.name.as_str()),
-            cx,
-        );
+        let key = super::discover_picks::plugin_install_key(plugin.name.as_str());
+        let busy = self.installing(&key, cx);
         app_button(SharedString::from(format!("{id}-install")), role)
             .label(if busy { INSTALL_BUSY } else { INSTALL })
             .loading(busy)
+            .disabled(self.another_installs(&key, cx))
             .accessibility_label(install_plugin_label(plugin))
             .when(matches!(role, ButtonRole::Primary), |button| {
                 self.install_drawn.set(true);

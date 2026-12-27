@@ -31,7 +31,7 @@ use domain::trust::visible_text;
 use gpui::{AnyElement, Context, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex,
     skeleton::Skeleton,
     tab::{Tab, TabBar},
     v_flex,
@@ -167,11 +167,7 @@ impl DiscoverView {
                 if follow == Follows::Added {
                     Self::added(id)
                 } else if Self::is_collection_with_follow(result, entry, follow) {
-                    let fetching = matches!(
-                        self.picks.read(cx).install(),
-                        Some(ResultInstall::Fetching { key, .. }) if *key == result.key
-                    );
-                    if fetching {
+                    if self.installing(&result.key, cx) {
                         spinner(SharedString::from(format!("{id}-fetching")), GETTING_FILES)
                     } else {
                         Self::chevron(cx)
@@ -516,10 +512,7 @@ impl DiscoverView {
         if named.is_some() && !detail {
             return Self::in_your_library(id);
         }
-        let fetching = matches!(
-            self.picks.read(cx).install(),
-            Some(ResultInstall::Fetching { key, .. }) if *key == result.key
-        );
+        let fetching = self.installing(&result.key, cx);
         let install = repository_install(result, repository);
         let (label, name) = if self.shows_plugins(result, repository, cx) {
             (
@@ -568,6 +561,7 @@ impl DiscoverView {
                     button.track_focus(&self.install_focus)
                 })
                 .loading(fetching)
+                .disabled(self.another_installs(&result.key, cx))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(DiscoverViewEvent::InstallRepository(Box::new(
                         install.clone(),

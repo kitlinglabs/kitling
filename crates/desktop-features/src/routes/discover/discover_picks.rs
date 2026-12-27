@@ -1014,6 +1014,14 @@ impl DiscoverPicks {
         self.install.as_ref()
     }
 
+    /// The key of the one install that fetches now.
+    pub(crate) fn fetching(&self) -> Option<&str> {
+        match &self.install {
+            Some(ResultInstall::Fetching { key, .. }) => Some(key),
+            Some(ResultInstall::Failed { .. }) | None => None,
+        }
+    }
+
     pub(crate) fn begin_install(
         &mut self,
         key: &str,

@@ -122,6 +122,38 @@ fn a_card_installs_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn other_installs_wait_for_the_one_that_fetches(cx: &mut TestAppContext) {
+    let (view, picks, _, events, cx) = view(cx, |picks, cx| {
+        picks.receive_catalog(
+            catalog(&[
+                ("notes", "Release notes", CatalogCategory::Writing),
+                ("tests", "Test first", CatalogCategory::Writing),
+            ]),
+            cx,
+        );
+    });
+    let waits = |cx: &mut VisualTestContext| {
+        redraw(&view, cx);
+        cx.update(|window, _| {
+            desktop_ui::rendered_node(window, SharedString::from("discover-pick-tests-install"))
+                .disabled()
+                == Some(true)
+        })
+    };
+    assert!(!waits(cx));
+    let fetch = picks.update(cx, |picks, cx| {
+        picks
+            .begin_install(&super::super::discover_picks::pick_install_key("notes"), cx)
+            .unwrap_or_else(|| panic!("nothing else fetches"))
+    });
+    assert!(waits(cx));
+    crate::test_harness::click("discover-pick-tests-install", cx);
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+    picks.update(cx, |picks, cx| picks.install_ended(&fetch, cx));
+    assert!(!waits(cx));
+}
+
+#[gpui::test]
 fn offline_failed_empty_and_added_states_each_take_one_line(cx: &mut TestAppContext) {
     let (view, picks, sources, events, cx) = view(cx, |picks, cx| {
         picks.receive_catalog(
