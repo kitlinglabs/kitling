@@ -81,8 +81,12 @@ pub(crate) struct Publications {
 }
 
 impl Publications {
+    pub(crate) fn shows(&self, resource_id: &ResourceId) -> bool {
+        self.resource_id.as_ref() == Some(resource_id)
+    }
+
     pub(crate) fn of(&self, resource_id: &ResourceId) -> &[PublicationStatus] {
-        if self.resource_id.as_ref() == Some(resource_id) {
+        if self.shows(resource_id) {
             &self.statuses
         } else {
             &[]
@@ -101,7 +105,7 @@ impl Publications {
     }
 
     pub(crate) fn load(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) -> ShareRequest {
-        if self.resource_id.as_ref() != Some(&resource_id) {
+        if !self.shows(&resource_id) {
             self.statuses.clear();
             self.busy = None;
             self.failure = None;
@@ -141,7 +145,17 @@ impl Publications {
         true
     }
 
-    pub(crate) fn ended(&mut self, clone: &Path, failure: Option<String>, cx: &mut Context<Self>) {
+    /// A publish of `resource_id` ended. Another Skill can show by now, from the same clone.
+    pub(crate) fn ended(
+        &mut self,
+        resource_id: &ResourceId,
+        clone: &Path,
+        failure: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shows(resource_id) {
+            return;
+        }
         if self.busy.as_deref() == Some(clone) {
             self.busy = None;
         }
@@ -330,12 +344,17 @@ mod tests {
                 !publications.begin(clone.clone(), cx),
                 "one action at a time"
             );
-            publications.ended(&clone, Some("Couldn't update.".into()), cx);
+            publications.ended(&one, &clone, Some("Couldn't update.".into()), cx);
             assert_eq!(publications.busy(), None);
             assert_eq!(publications.failure_for(&clone), Some("Couldn't update."));
             assert_eq!(publications.failure_for(Path::new("/other")), None);
             publications.load(two.clone(), cx);
             assert_eq!(publications.failure_for(&clone), None, "another Skill's");
+
+            assert!(publications.begin(clone.clone(), cx));
+            publications.ended(&one, &clone, Some("Couldn't update.".into()), cx);
+            assert_eq!(publications.failure_for(&clone), None, "another Skill's");
+            assert_eq!(publications.busy(), Some(clone.as_path()));
         });
     }
 

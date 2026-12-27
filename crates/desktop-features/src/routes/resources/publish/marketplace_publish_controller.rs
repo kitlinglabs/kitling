@@ -387,7 +387,7 @@ impl PublishFlow {
                     });
                 }
                 match result {
-                    Ok(_) => this.load_publications(skill.resource_id.clone(), cx),
+                    Ok(_) => this.reload_publications(&skill.resource_id, cx),
                     Err(PublishFailure::ChangedThere(_)) => this.open_replace(
                         &ReplaceTarget {
                             resource_id: skill.resource_id.clone(),
@@ -428,6 +428,13 @@ impl PublishFlow {
             });
         })
         .detach();
+    }
+
+    /// Reads them again after a publish, unless the details show another Skill by now.
+    fn reload_publications(&self, resource_id: &ResourceId, cx: &mut Context<Self>) {
+        if self.publications.read(cx).shows(resource_id) {
+            self.load_publications(resource_id.clone(), cx);
+        }
     }
 
     pub(crate) fn publication_action(
@@ -522,8 +529,9 @@ impl PublishFlow {
                     Ok(_) | Err(PublishFailure::ChangedThere(_)) => None,
                     Err(failure) => Some(failure_line(&marketplace, failure)),
                 };
-                this.publications
-                    .update(cx, |publications, cx| publications.ended(&row, failure, cx));
+                this.publications.update(cx, |publications, cx| {
+                    publications.ended(&skill.resource_id, &row, failure, cx);
+                });
                 match result {
                     Ok(_) => this.forget_then_reload(&skill.resource_id, forgets, cx),
                     Err(PublishFailure::ChangedThere(_)) => this.open_replace(
@@ -553,7 +561,7 @@ impl PublishFlow {
         cx: &mut Context<Self>,
     ) {
         let (Some(lost), Some(library)) = (forgets, self.link.library_id(cx)) else {
-            self.load_publications(resource_id.clone(), cx);
+            self.reload_publications(resource_id, cx);
             return;
         };
         let forget = cx
@@ -565,7 +573,7 @@ impl PublishFlow {
             if let Err(error) = forget.await {
                 tracing::warn!(%error, "could not forget a lost publication");
             }
-            let _ = this.update(cx, |this, cx| this.load_publications(resource_id, cx));
+            let _ = this.update(cx, |this, cx| this.reload_publications(&resource_id, cx));
         })
         .detach();
     }

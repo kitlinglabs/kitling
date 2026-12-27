@@ -121,3 +121,44 @@ fn a_publish_whose_sheet_closed_still_asks_about_a_skill_changed_there(
         "the changed-there dialog did not open after the sheet closed"
     );
 }
+
+#[gpui::test]
+fn a_publish_leaves_the_rows_of_the_skill_on_screen(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let create = |name: &str| {
+        library
+            .create_skill(name, "# Skill")
+            .unwrap_or_else(|error| panic!("{error}"))
+    };
+    let (shared, shown) = (create("Review"), create("Deploy"));
+    let marketplace = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let root = marketplace.path().join("team-plugins");
+    std::fs::create_dir(&root).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let publish = view.read_with(cx, |view, cx| view.library.read(cx).publish().clone());
+    let skill = SharedSkill {
+        resource_id: shared,
+        name: "Review".to_owned(),
+        slug: "review".to_owned(),
+    };
+    publish.update(cx, |publish, cx| {
+        publish.load_publications(shown.clone(), cx);
+    });
+    settle_library(cx);
+
+    share_into(
+        &view,
+        &skill,
+        &root,
+        CandidateStatus::NotAMarketplaceYet,
+        cx,
+    );
+    view.update_in(cx, |_, window, cx| {
+        publish.update(cx, |publish, cx| publish.share_publish(window, cx));
+    });
+    settle_library(cx);
+    assert!(skill_file(&root).is_some(), "the Skill was written");
+    assert!(publish.read_with(cx, |publish, cx| {
+        publish.publications.read(cx).shows(&shown)
+    }));
+}
