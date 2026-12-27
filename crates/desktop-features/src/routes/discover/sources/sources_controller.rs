@@ -19,6 +19,7 @@ use crate::routes::discover::sources::source_presenters::{
 use crate::routes::discover::sources::sources_state::{SourceActionFailure, SourcesState};
 use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resources::resource_route::delete::SourceMemberTarget;
+use crate::routes::resources::resource_route::delete::sheet::OnConfirmed;
 use crate::routes::settings::sources_settings::{
     REMOVE, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label, keep_members_label,
     remove_detail, remove_marketplace_title, remove_members_detail, remove_title,
@@ -58,6 +59,9 @@ pub(crate) struct DiscoverFlow {
     pub(crate) add_from_git_view: Option<Entity<AddFromGitView>>,
     pub(crate) source_folder: LazySheet<SourceFolderSheet>,
     pub(crate) sources_busy_retry: BusyRetry,
+    /// The marketplace being removed: Kitling stops following it once none of its sources is
+    /// left.
+    unfollow_when_gone: Option<ProposedSource>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -86,6 +90,7 @@ impl DiscoverFlow {
             add_from_git_view: None,
             source_folder: LazySheet::default(),
             sources_busy_retry: BusyRetry::default(),
+            unfollow_when_gone: None,
             _subscriptions: vec![picks],
         }
     }
@@ -110,6 +115,7 @@ impl DiscoverFlow {
 impl DiscoverFlow {
     pub(crate) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources_busy_retry.reset();
+        self.unfollow_when_gone = None;
         self.sources.update(cx, SourcesState::reset);
         if let Some(handle) = self.link.request_handle(cx) {
             let runs = desktop_app::eval_runs::EvalRuns::for_library(&handle, cx);
@@ -158,8 +164,20 @@ impl DiscoverFlow {
             Observed::Ready(_) => self.sources_busy_retry.reset(),
             Observed::Waiting(_) | Observed::Busy { .. } | Observed::Failed { .. } => {}
         }
+        let current = matches!(observed, Observed::Ready(_));
         self.sources
             .update(cx, |sources, cx| sources.show(observed, cx));
+        if current
+            && let Some(catalog) = self.unfollow_when_gone.take_if(|catalog| {
+                let key = engine::marketplace_follow::marketplace_key(catalog);
+                self.sources
+                    .read(cx)
+                    .sources_of_marketplace(&key)
+                    .is_empty()
+            })
+        {
+            self.unfollow_removed_marketplace(catalog, cx);
+        }
     }
 
     pub(crate) fn show_library_skills(&self, cx: &mut Context<Self>) {
@@ -362,14 +380,14 @@ impl DiscoverFlow {
         .detach();
     }
 
-    /// Remove… on a marketplace's Discover page: every plugin source from it goes, and Kitling
-    /// stops following it. Asks first, as removing one source does: its skills stay without
+    /// Remove… on a marketplace's Discover page: every plugin source from it goes, and then
+    /// Kitling stops following it. Asks first, as removing one source does: its skills stay without
     /// updates, or Delete them everywhere opens the Delete sheet (which offers to uninstall
     /// any plugin a harness still loads them from).
     pub(crate) fn confirm_remove_marketplace(
         &self,
         catalog: ProposedSource,
-        delete: impl FnOnce(Vec<SourceMemberTarget>, &mut Window, &mut App) + 'static,
+        delete: impl FnOnce(Vec<SourceMemberTarget>, OnConfirmed, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -442,6 +460,7 @@ impl DiscoverFlow {
         cx.spawn_in(window, async move |this, cx| match confirmation.await {
             Ok(1) => {
                 let _ = this.update(cx, |this, cx| {
+                    this.unfollow_when_gone = Some(catalog);
                     for source_id in source_ids {
                         this.submit_source_change(
                             source_id.clone(),
@@ -450,15 +469,14 @@ impl DiscoverFlow {
                             cx,
                         );
                     }
-                    this.unfollow_removed_marketplace(catalog, cx);
                 });
             }
             // Deleting a source's last member takes the source with it.
             Ok(2) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.unfollow_removed_marketplace(catalog, cx);
+                let on_confirmed = Box::new(move |cx: &mut App| {
+                    let _ = this.update(cx, |this, _| this.unfollow_when_gone = Some(catalog));
                 });
-                let _ = cx.update(|window, cx| delete(members, window, cx));
+                let _ = cx.update(|window, cx| delete(members, on_confirmed, window, cx));
             }
             _ => {}
         })

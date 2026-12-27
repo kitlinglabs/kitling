@@ -306,7 +306,7 @@ impl ResourceRoute {
         match self.deletion_context(cx) {
             Ok(context) => {
                 if let Some(target) = target {
-                    self.ask_to_delete(vec![(target, context)], None, window, cx);
+                    self.ask_to_delete(vec![(target, context)], None, None, window, cx);
                 }
             }
             Err(message) => window.push_notification(Notification::error(message), cx),
@@ -324,13 +324,14 @@ impl ResourceRoute {
         cx: &mut Context<Self>,
     ) {
         diagnostics::event(Milestone::DeleteSheetRequested);
-        self.ask_to_delete_targets(targets, unreported, window, cx);
+        self.ask_to_delete_targets(targets, unreported, None, window, cx);
     }
 
     fn ask_to_delete_targets(
         &self,
         targets: Vec<DeletionTarget>,
         unreported: &[domain::harness::HarnessId],
+        on_confirmed: Option<sheet::OnConfirmed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -360,7 +361,7 @@ impl ResourceRoute {
                 crate::routes::usage::usage_presenters::unreported_line(&names)
             })
             .flatten();
-        self.ask_to_delete(members, unreported, window, cx);
+        self.ask_to_delete(members, unreported, on_confirmed, window, cx);
     }
 
     /// Remove › Delete N everywhere: reads every member's current version, all in one request,
@@ -371,6 +372,7 @@ impl ResourceRoute {
     pub(crate) fn request_source_deletion(
         &self,
         members: Vec<SourceMemberTarget>,
+        on_confirmed: Option<sheet::OnConfirmed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -416,7 +418,7 @@ impl ResourceRoute {
                 if targets.is_empty() {
                     window.push_notification(Notification::error(COULDNT_READ_MEMBERS), cx);
                 } else {
-                    route.ask_to_delete_targets(targets, &[], window, cx);
+                    route.ask_to_delete_targets(targets, &[], on_confirmed, window, cx);
                 }
             });
         });
@@ -426,6 +428,7 @@ impl ResourceRoute {
         &self,
         members: Vec<(DeletionTarget, ResourceDeletionContext)>,
         unreported: Option<String>,
+        on_confirmed: Option<sheet::OnConfirmed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -447,7 +450,7 @@ impl ResourceRoute {
             .collect();
         let home = crate::routes::resources::resource_presenters::display_home(cx);
         let generation = self.delete_sheet.update(cx, |sheet, _| {
-            sheet.open(members, unreported, projects, home)
+            sheet.open(members, unreported, on_confirmed, projects, home)
         });
         if count > 0 {
             self.read_member_plans(generation, (0..count).collect(), false, false, window, cx);
@@ -770,7 +773,13 @@ impl ResourceRoute {
                 .flat_map(|(_, _, plan)| plan.plugin_loads.iter()),
             false,
         );
+        let on_confirmed = self
+            .delete_sheet
+            .update(cx, |sheet, _| sheet.take_on_confirmed());
         self.close_delete_sheet(window, cx);
+        if let Some(on_confirmed) = on_confirmed {
+            on_confirmed(cx);
+        }
         Self::uninstall_with_notices(uninstalls, window, cx);
         Self::switch_skills(switches, window, cx);
         if !single {

@@ -886,9 +886,14 @@ impl KitlingDesktop {
                     this.services.discover.update(cx, |flow, cx| {
                         flow.confirm_remove_marketplace(
                             catalog,
-                            move |members, window, cx| {
+                            move |members, on_confirmed, window, cx| {
                                 resource_route.update(cx, |route, cx| {
-                                    route.request_source_deletion(members, window, cx);
+                                    route.request_source_deletion(
+                                        members,
+                                        Some(on_confirmed),
+                                        window,
+                                        cx,
+                                    );
                                 });
                             },
                             window,

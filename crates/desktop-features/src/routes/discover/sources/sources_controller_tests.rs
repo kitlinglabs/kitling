@@ -553,3 +553,71 @@ fn a_renamed_member_shows_its_new_name_in_its_source(cx: &mut gpui::TestAppConte
 
     assert_eq!(member_names(&window_source(&view, cx)), ["beta", "gamma"]);
 }
+
+#[gpui::test]
+fn a_marketplace_is_followed_until_its_deletion_is_confirmed(cx: &mut gpui::TestAppContext) {
+    use super::super::sources_state::tests::status;
+    use super::OnConfirmed;
+    use domain::upstream::{ProposedSource, UpstreamName, UpstreamSourceKind};
+    use engine::marketplace_follow::MarketplaceFollowWrite;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let flow = view.read_with(cx, |view, cx| view.library.read(cx).services().discover);
+    let catalog = ProposedSource::parse("https://github.com/acme/plugins", None, None)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let handle = cx.update(|_, cx| {
+        cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .handle()
+    });
+    let library_id = flow
+        .read_with(cx, |flow, cx| flow.link.library_id(cx))
+        .unwrap_or_else(|| panic!("the Library is open"));
+    let follow = MarketplaceFollowWrite::Follow {
+        catalog: catalog.clone(),
+        at_ms: 1,
+        read: None,
+    };
+    cx.update(|_, cx| handle.record_marketplace_follow(&library_id, follow, cx))
+        .detach();
+    settle_library(cx);
+    let followed = |cx: &mut VisualTestContext| {
+        settle_library(cx);
+        let read = cx.update(|_, cx| handle.followed_marketplaces(&library_id, cx));
+        cx.foreground_executor()
+            .block_test(read)
+            .unwrap_or_else(|error| panic!("{error}"))
+            .len()
+    };
+    assert_eq!(followed(cx), 1);
+
+    let mut plugin = status(None);
+    plugin.source.kind = UpstreamSourceKind::Marketplace {
+        location: catalog.clone(),
+        catalog: catalog.clone(),
+        plugin: UpstreamName::parse("release-tools").unwrap_or_else(|error| panic!("{error}")),
+        definition: None,
+    };
+    let confirmed = std::rc::Rc::new(std::cell::Cell::new(None::<OnConfirmed>));
+    let asked = confirmed.clone();
+    flow.update_in(cx, |flow, window, cx| {
+        flow.sources
+            .update(cx, |sources, cx| sources.receive(Ok(vec![plugin]), cx));
+        flow.confirm_remove_marketplace(
+            catalog,
+            move |_, on_confirmed, _, _| asked.set(Some(on_confirmed)),
+            window,
+            cx,
+        );
+    });
+    cx.simulate_prompt_answer(&super::delete_members_label(1));
+    assert_eq!(followed(cx), 1, "the Delete sheet has only opened");
+
+    let confirmed = confirmed
+        .take()
+        .unwrap_or_else(|| panic!("the Delete sheet opens"));
+    cx.update(|_, cx| confirmed(cx));
+    assert_eq!(followed(cx), 1, "its plugin is still there");
+    // The Library lists no source of it any more.
+    flow.update(cx, super::DiscoverFlow::show_sources);
+    assert_eq!(followed(cx), 0);
+}

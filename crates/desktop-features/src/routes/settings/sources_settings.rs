@@ -443,7 +443,7 @@ impl SourcesSettingsView {
                         &remove_id,
                         move |members, window, cx| {
                             let _ = resource_route.update(cx, |route, cx| {
-                                route.request_source_deletion(members, window, cx);
+                                route.request_source_deletion(members, None, window, cx);
                             });
                         },
                         window,

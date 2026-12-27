@@ -168,7 +168,7 @@ fn a_large_source_offers_every_member_for_deletion(cx: &mut gpui::TestAppContext
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
-            route.request_source_deletion(members, window, cx);
+            route.request_source_deletion(members, None, window, cx);
         });
     });
     settle_library(cx);
@@ -205,7 +205,7 @@ fn a_large_sheet_reads_every_plan_in_one_request(cx: &mut gpui::TestAppContext) 
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
-            route.request_source_deletion(members, window, cx);
+            route.request_source_deletion(members, None, window, cx);
         });
     });
     settle_library(cx);
@@ -255,7 +255,7 @@ fn a_large_source_reads_its_members_versions_in_one_request(cx: &mut gpui::TestA
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
-            route.request_source_deletion(members, window, cx);
+            route.request_source_deletion(members, None, window, cx);
         });
     });
     settle_library(cx);
@@ -301,7 +301,7 @@ fn remove_source(
 ) {
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
-            route.request_source_deletion(members, window, cx);
+            route.request_source_deletion(members, None, window, cx);
         });
     });
 }
@@ -440,7 +440,7 @@ fn a_bulk_delete_skips_a_member_that_changed_and_deletes_the_rest(cx: &mut gpui:
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
-            route.request_source_deletion(members, window, cx);
+            route.request_source_deletion(members, None, window, cx);
         });
     });
     settle_library(cx);

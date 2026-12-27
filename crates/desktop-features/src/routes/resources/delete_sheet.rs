@@ -33,6 +33,9 @@ pub(crate) enum Recheck {
     BeforeDelete,
 }
 
+/// Runs once the person confirms the sheet, and never when they cancel it.
+pub(crate) type OnConfirmed = Box<dyn FnOnce(&mut gpui::App)>;
+
 #[derive(Default)]
 pub(crate) struct DeleteSheet {
     members: Vec<SheetMember>,
@@ -48,6 +51,7 @@ pub(crate) struct DeleteSheet {
     rechecked: Vec<Option<MemberReview>>,
     /// The offered plugins the person ticked to uninstall too, by harness and plugin id.
     uninstall_chosen: Vec<(domain::harness::HarnessId, String)>,
+    on_confirmed: Option<OnConfirmed>,
 }
 
 impl DeleteSheet {
@@ -55,6 +59,7 @@ impl DeleteSheet {
         &mut self,
         members: Vec<(SheetMember, ResourceDeletionContext)>,
         unreported: Option<String>,
+        on_confirmed: Option<OnConfirmed>,
         projects: Vec<Project>,
         home: Option<String>,
     ) -> u64 {
@@ -63,6 +68,7 @@ impl DeleteSheet {
             members,
             contexts,
             unreported,
+            on_confirmed,
             projects,
             home,
             open: true,
@@ -72,8 +78,13 @@ impl DeleteSheet {
         self.generation
     }
 
-    pub(crate) const fn close(&mut self) {
+    pub(super) const fn take_on_confirmed(&mut self) -> Option<OnConfirmed> {
+        self.on_confirmed.take()
+    }
+
+    pub(crate) fn close(&mut self) {
         self.open = false;
+        self.on_confirmed = None;
         self.recheck = Recheck::Idle;
         self.generation += 1;
     }
