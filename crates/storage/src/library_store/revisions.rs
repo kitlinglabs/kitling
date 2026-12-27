@@ -785,36 +785,11 @@ pub(super) fn write_revision_file(
     bytes: &[u8],
     executable: bool,
 ) -> Result<(), LibraryError> {
-    use std::io::Write as _;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|source| LibraryError::Write {
+    crate::durability::write_bundle_file(path, bytes, executable).map_err(|source| {
+        LibraryError::Write {
             path: path.to_path_buf(),
             source,
-        })?;
-    file.write_all(bytes)
-        .map_err(|source| LibraryError::Write {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(std::fs::Permissions::from_mode(if executable {
-            0o755
-        } else {
-            0o644
-        }))
-        .map_err(|source| LibraryError::Write {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    }
-    crate::durability::sync_file(&file).map_err(|source| LibraryError::Write {
-        path: path.to_path_buf(),
-        source,
+        }
     })
 }
 

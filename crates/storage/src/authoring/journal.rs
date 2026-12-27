@@ -62,13 +62,13 @@ pub(super) fn recover_locked(session: &mut LibraryWriteSession) -> Result<(), Au
                 )));
             }
             let resource_id = domain::identifiers::ResourceId::try_new(bundle.resource_id.clone())?;
-            let head = store.resource_head(&resource_id)?.ok_or_else(|| {
-                AuthoringError::RecoveryRequired(format!(
+            // Verifies the head's pinned files and records them, so later reads need not.
+            if store.resource_head(&resource_id)?.is_none() {
+                return Err(AuthoringError::RecoveryRequired(format!(
                     "authority committed resource {}, but it has no selected revision",
                     bundle.resource_id
-                ))
-            })?;
-            store.materialize_revision(&bundle.resource_id, head.revision_id.as_str())?;
+                )));
+            }
         }
         for bundle in &bundles {
             let resource_root = bundle.resource_root(data_root);

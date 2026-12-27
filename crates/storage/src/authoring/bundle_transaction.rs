@@ -2,7 +2,7 @@
 
 use super::fs_support::{
     barrier_sync_directory, digest, ensure_absent, ensure_directory, io_error, reject_symlink,
-    remove_generated, sync_directory, write_new_file,
+    remove_generated, sync_directory,
 };
 use super::journal::{authority_committed, recover_locked, write_journal};
 use super::validation::{
@@ -21,7 +21,6 @@ use domain::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::fs::File;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -750,35 +749,26 @@ pub(super) fn write_bundle_stage_with_reuse(
         })?;
         fs::create_dir_all(parent)
             .map_err(|source| io_error("create staged bundle directory", parent, source))?;
-        let reuse_key = StagedFileKey {
-            relative_path: file.relative_path.clone(),
-            digest: digest(&file.content),
-            executable: file.executable,
+        let write = || {
+            crate::durability::write_bundle_file(&destination, &file.content, file.executable)
+                .map_err(|source| io_error("write staged bundle file", &destination, source))
         };
         if let Some(reusable_files) = reusable_files.as_deref_mut() {
+            let reuse_key = StagedFileKey {
+                relative_path: file.relative_path.clone(),
+                digest: digest(&file.content),
+                executable: file.executable,
+            };
             if let Some(existing) = reusable_files.files.get(&reuse_key) {
                 fs::hard_link(existing, &destination)
                     .map_err(|source| io_error("reuse staged bundle file", &destination, source))?;
             } else {
-                write_new_file(&destination, &file.content, "write staged bundle file")?;
+                write()?;
                 reusable_files.files.insert(reuse_key, destination.clone());
             }
         } else {
-            write_new_file(&destination, &file.content, "write staged bundle file")?;
+            write()?;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(
-                &destination,
-                fs::Permissions::from_mode(if file.executable { 0o755 } else { 0o644 }),
-            )
-            .map_err(|source| io_error("set staged bundle permissions", &destination, source))?;
-        }
-        // Permissions are part of the durable bundle, so submit them after chmod as well.
-        File::open(&destination)
-            .and_then(|file| crate::durability::sync_file(&file))
-            .map_err(|source| io_error("sync staged bundle file", &destination, source))?;
     }
     crate::durability::sync_directory_tree(stage)
         .map_err(|source| io_error("sync staged bundle directories", stage, source))

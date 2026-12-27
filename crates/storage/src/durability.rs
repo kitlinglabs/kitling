@@ -23,6 +23,24 @@ pub(crate) fn sync_file(file: &File) -> io::Result<()> {
     }
 }
 
+/// Writes a bundle file that must not exist yet: its bytes, then its mode, then one sync for
+/// both, since the mode is part of the durable bundle.
+pub(crate) fn write_bundle_file(path: &Path, bytes: &[u8], executable: bool) -> io::Result<()> {
+    use std::io::Write as _;
+    let mut file = File::options().write(true).create_new(true).open(path)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(fs::Permissions::from_mode(if executable {
+            0o755
+        } else {
+            0o644
+        }))?;
+    }
+    sync_file(&file)
+}
+
 pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
     sync_file(&File::open(path)?)
 }

@@ -384,32 +384,6 @@ impl LibraryStore {
         super::revisions::verify_pinned_revision_cached(&self.data_root, &self.connection, revision)
     }
 
-    pub(crate) fn materialize_revision(
-        &self,
-        resource_id: &str,
-        revision_id: &str,
-    ) -> Result<ResourceRevision, LibraryError> {
-        let resource_id = ResourceId::try_new(resource_id.to_owned())
-            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-        let revision_id = RevisionId::try_new(revision_id.to_owned())
-            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-        super::revisions::validate_revision_id(&revision_id)?;
-        self.ensure_library_ready()?;
-        let revision = self.resource_revision(&revision_id)?;
-        if revision.resource_id != resource_id {
-            return Err(LibraryError::Invalid(format!(
-                "revision {revision_id} does not belong to resource {resource_id}"
-            )));
-        }
-        if !revision.content_available {
-            return Err(LibraryError::Invalid(format!(
-                "revision {revision_id} was published without immutable content"
-            )));
-        }
-        super::revisions::verify_pinned_revision(&self.data_root, &revision)?;
-        Ok(revision)
-    }
-
     /// Not available until the revision reports `content_available = true` and its bytes pass
     /// verification.
     pub fn revision_files_root(

@@ -18,10 +18,7 @@ fn adoption_preserves_nested_executable_files_across_reopen_and_export()
     recover_authoring(root.path())?;
     let reopened = LibraryStore::open(root.path())?;
     let resource_id = domain::identifiers::ResourceId::try_new(resource.id.clone())?;
-    let head = reopened
-        .resource_head(&resource_id)?
-        .ok_or("missing head")?;
-    reopened.materialize_revision(&resource.id, head.revision_id.as_str())?;
+    assert!(reopened.resource_head(&resource_id)?.is_some());
     let export_parent = tempdir()?;
     let package = export_parent.path().join("export");
     export_portable_package(root.path(), &package)?;

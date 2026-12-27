@@ -79,19 +79,13 @@ fn publishes_pinned_revisions_idempotently_and_retains_parented_history()
     assert!(first.content_available);
     assert!(first.parents.is_empty());
 
-    let materialized = store.materialize_revision(&resource_id, first.revision_id().as_str())?;
-    assert!(materialized.content_available);
     let files_root = store.revision_files_root(&resource_id, first.revision_id().as_str())?;
     assert_eq!(fs::read(files_root.join("SKILL.md"))?, b"# Revision one");
-    assert_eq!(
-        store.materialize_revision(&resource_id, first.revision_id().as_str())?,
-        materialized
-    );
 
     store.publish_authoritative_snapshot(&snapshot, "test-revision-idempotent")?;
     let stable = store.resource_revisions(&resource_id, 10)?;
     assert_eq!(stable.len(), 1);
-    assert!(stable.contains(&materialized));
+    assert!(stable.contains(&first));
 
     ResourceAuthoring::default().update_resource_at_current_head(
         root.path(),
@@ -162,11 +156,6 @@ fn publishes_pinned_revisions_idempotently_and_retains_parented_history()
             .ok_or("reopened Resource lost its head")?
             .revision_id,
         newest_id
-    );
-    assert!(
-        reopened
-            .materialize_revision(&resource_id, newest_id.as_str())?
-            .content_available
     );
     Ok(())
 }
