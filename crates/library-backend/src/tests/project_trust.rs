@@ -492,13 +492,30 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
         "the receipt records its Target"
     );
     drop(store);
+    let copy = fixture.project_root.path().join(".claude/skills/own-skill");
+    assert!(copy.exists(), "delivered into the Project");
 
-    fixture.coordinator.mutate_as(
+    let backend = SqliteLibraryBackend::new(
+        fixture.library.path(),
+        installed_home_environment(fixture.home.path()),
+    );
+    let (observed, during_removal) = std::sync::mpsc::channel();
+    let library = fixture.library.path().to_path_buf();
+    backend.on_copy_sync(CopySyncHookPoint::ProjectCopiesRemoved, move || {
+        let another_writer = LibraryWriteSession::try_acquire(&library).is_ok();
+        let _ = observed.send((copy.exists(), another_writer));
+    });
+    test_coordinator(backend).mutate_as(
         LibraryMutation::RemoveProject {
             project_id: fixture.project_id.clone(),
         },
         Actor::app(),
     )?;
+    assert_eq!(
+        during_removal.try_recv()?,
+        (false, false),
+        "no copy can arrive between the copies and their receipts leaving"
+    );
 
     let store = LibraryStore::open(fixture.library.path())?;
     assert_eq!(store.projects()?, [] as [domain::library::Project; 0]);

@@ -16,8 +16,12 @@ impl SqliteLibraryBackend {
         &self,
         project_id: &str,
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
-        let mut snapshot =
-            self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+        // Held until the receipts are gone too, so no copy arrives in between and stays behind
+        // untracked.
+        let mut session = LibraryWriteSession::acquire(&self.data_root)?;
+        let mut snapshot = self.with_authoritative_index_store_locked(|store| {
+            store.authoritative_metadata_snapshot()
+        })?;
         let Some(project_root) = snapshot
             .projects
             .iter()
@@ -87,7 +91,8 @@ impl SqliteLibraryBackend {
                 }
             }
         }
-        let mut session = LibraryWriteSession::acquire(&self.data_root)?;
+        #[cfg(test)]
+        self.run_copy_sync_hook(super::CopySyncHookPoint::ProjectCopiesRemoved);
         let removed = session.remove_project(project_id, &target_ids)?;
         Ok(MutationOutcome::ProjectRemoved {
             project_id: project_id.to_owned(),

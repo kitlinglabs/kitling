@@ -155,6 +155,8 @@ enum FailurePoint {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CopySyncHookPoint {
     AfterPlan,
+    /// A removed Project's copies are gone, its receipts are not.
+    ProjectCopiesRemoved,
     AfterSave,
     /// A Delete run's copies are quarantined and their folders flushed, before the second
     /// checks.
