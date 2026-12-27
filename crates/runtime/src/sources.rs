@@ -1188,6 +1188,24 @@ pub fn read_update(
     incoming: &UpstreamPin,
     caller: Caller<'_>,
 ) -> Result<UpdateRead, SourceError> {
+    read_update_with(
+        runtime,
+        access,
+        status,
+        incoming,
+        caller,
+        &mut Catalogs::default(),
+    )
+}
+
+fn read_update_with(
+    runtime: &LibraryRuntime,
+    access: UpdateAccess<'_>,
+    status: &UpstreamSourceStatus,
+    incoming: &UpstreamPin,
+    caller: Caller<'_>,
+    catalogs: &mut Catalogs,
+) -> Result<UpdateRead, SourceError> {
     let kind = status.source.kind.clone();
     let snapshot = match &kind {
         UpstreamSourceKind::Git { url, path, .. } => {
@@ -1212,7 +1230,7 @@ pub fn read_update(
             // (the catalog cannot be read or moved the plugin elsewhere, or the pin cannot be
             // read there) where it was, so an update found before can still be reviewed from
             // the cache. A move to another repository is never read: a check records it.
-            if let Ok(current) = current_plugin(git, &kind, caller, &mut Catalogs::default())
+            if let Ok(current) = current_plugin(git, &kind, caller, catalogs)
                 && current != kind
                 && let Ok(snapshot) = read_plugin_pin(git, &current, incoming, caller)
             {
@@ -1362,10 +1380,20 @@ pub fn prepare_update(
     status: &UpstreamSourceStatus,
     caller: Caller<'_>,
 ) -> Result<Option<UpdateApply>, SourceError> {
+    prepare_update_with(runtime, access, status, caller, &mut Catalogs::default())
+}
+
+fn prepare_update_with(
+    runtime: &LibraryRuntime,
+    access: UpdateAccess<'_>,
+    status: &UpstreamSourceStatus,
+    caller: Caller<'_>,
+    catalogs: &mut Catalogs,
+) -> Result<Option<UpdateApply>, SourceError> {
     let Some(incoming) = status.offered_update().cloned() else {
         return Ok(None);
     };
-    let read = read_update(runtime, access, status, &incoming, caller)?;
+    let read = read_update_with(runtime, access, status, &incoming, caller, catalogs)?;
     if read.plan.pin != status.source.pin {
         return Ok(None);
     }
@@ -1412,8 +1440,8 @@ fn head_revision(runtime: &LibraryRuntime, resource_id: &ResourceId) -> Option<R
 /// Applies every offered update of a source that is not paused (Update automatically).
 ///
 /// One source at a time, through `submit` (the app's write path, as the app). A member the
-/// user edited or paused keeps its copy and never holds up the rest of its source. A cancelled
-/// pass stops between sources.
+/// user edited or paused keeps its copy and never holds up the rest of its source. The pass
+/// reads each marketplace's catalog once. A cancelled pass stops between sources.
 pub fn apply_offered_updates(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1422,6 +1450,7 @@ pub fn apply_offered_updates(
 ) -> Result<Vec<(UpstreamSourceId, UpdateOutcome)>, CommandFailure> {
     let statuses = source_statuses(runtime)?;
     let mut outcomes = Vec::new();
+    let mut catalogs = Catalogs::default();
     // New members alone are never applied for the user: they wait for Add or Skip.
     for status in statuses
         .iter()
@@ -1430,7 +1459,7 @@ pub fn apply_offered_updates(
         if caller.cancel.load(Ordering::Relaxed) {
             break;
         }
-        let outcome = match prepare_update(runtime, access, status, caller) {
+        let outcome = match prepare_update_with(runtime, access, status, caller, &mut catalogs) {
             Ok(None) => continue,
             Ok(Some(UpdateApply::Ready {
                 mutation,

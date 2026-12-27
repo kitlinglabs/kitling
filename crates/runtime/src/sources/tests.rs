@@ -4011,12 +4011,14 @@ fn catalog_reads(folders: &[String]) -> usize {
         .count()
 }
 
-#[test]
-fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
-    let Some(fixture) = Fixture::new("a_check_pass_reads_each_marketplace_catalog_once")? else {
-        return Ok(());
-    };
-    write_market(&fixture, "1.0.0", NOTES)?;
+fn write_plugin_skills(fixture: &Fixture, notes: &str, review: &str) -> TestResult {
+    fixture.write("plugins/release-tools/skills/notes/SKILL.md", notes, false)?;
+    fixture.write("plugins/review-tools/skills/review/SKILL.md", review, false)
+}
+
+/// Follows `release-tools` and `review-tools`, two plugins of one marketplace.
+fn install_two_plugins_of_a_market(fixture: &Fixture) -> TestResult {
+    write_market(fixture, "1.0.0", NOTES)?;
     fixture.write(
         ".claude-plugin/marketplace.json",
         r#"{"name": "acme-plugins", "plugins": [
@@ -4025,7 +4027,7 @@ fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
         ]}"#,
         false,
     )?;
-    fixture.write("plugins/review-tools/skills/review/SKILL.md", REVIEW, false)?;
+    write_plugin_skills(fixture, NOTES, REVIEW)?;
     fixture.commit("market")?;
     let cancel = no_cancel();
     let market = read_marketplace(&fixture.sources, &source(None)?, Caller::app(&cancel))?;
@@ -4038,8 +4040,18 @@ fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
             None,
             Caller::app(&cancel),
         )?;
-        install(&fixture, &preview, &[])?;
+        install(fixture, &preview, &[])?;
     }
+    Ok(())
+}
+
+#[test]
+fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
+    let Some(fixture) = Fixture::new("a_check_pass_reads_each_marketplace_catalog_once")? else {
+        return Ok(());
+    };
+    install_two_plugins_of_a_market(&fixture)?;
+    let cancel = no_cancel();
     let before = fixture.sources.fetched_folders().len();
 
     let statuses = check_where(
@@ -4067,6 +4079,47 @@ fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
         2,
         "one fetch per plugin: {pass:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn applying_updates_reads_each_marketplace_catalog_once() -> TestResult {
+    let Some(fixture) = Fixture::new("applying_updates_reads_each_marketplace_catalog_once")?
+    else {
+        return Ok(());
+    };
+    install_two_plugins_of_a_market(&fixture)?;
+    write_plugin_skills(
+        &fixture,
+        NOTES_V2,
+        &REVIEW.replace("# Review", "# Review, better"),
+    )?;
+    fixture.commit("newer")?;
+    let cancel = no_cancel();
+    let caller = Caller::app(&cancel);
+    check_where(
+        fixture.runtime(),
+        access(&fixture),
+        10,
+        caller,
+        |statuses| statuses.iter().collect(),
+    )?;
+    let before = fixture.sources.fetched_folders().len();
+
+    let outcomes =
+        apply_offered_updates(fixture.runtime(), access(&fixture), caller, |mutation| {
+            mutate_as(&fixture, mutation, Actor::app()).map(|_| ())
+        })?;
+
+    assert_eq!(outcomes.len(), 2);
+    assert!(
+        outcomes
+            .iter()
+            .all(|(_, outcome)| matches!(outcome, UpdateOutcome::Applied { .. })),
+        "{outcomes:?}"
+    );
+    let pass = fixture.sources.fetched_folders().split_off(before);
+    assert_eq!(catalog_reads(&pass), 1, "one catalog read: {pass:?}");
     Ok(())
 }
 
