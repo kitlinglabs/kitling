@@ -25,7 +25,6 @@ use crate::routes::setup::setup_route::{SetupRoute, SetupStep, StepPlan, ToolCho
 use crate::routes::setup::setup_sources_view::SetupSourcesView;
 use desktop_app::agent_setup::McpClient;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
-use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
@@ -723,7 +722,6 @@ impl SetupView {
             .into_any_element()
     }
 
-    #[expect(clippy::too_many_lines, reason = "the footer's ways out, by step")]
     fn render_footer(
         &self,
         step: SetupStep,
@@ -758,7 +756,6 @@ impl SetupView {
                         match exit {
                             FooterExit::SkipForNow => app_button("setup-skip", ButtonRole::Neutral)
                                 .label(SKIP_FOR_NOW)
-                                .claim_activation_keys()
                                 .debug_selector(|| "setup-skip".to_owned())
                                 .on_click(move |_, window, cx| {
                                     setup_focus.dispatch_action(&SkipSetup, window, cx);
@@ -771,7 +768,6 @@ impl SetupView {
                                 };
                                 app_button(id, ButtonRole::Neutral)
                                     .label(label)
-                                    .claim_activation_keys()
                                     .on_click(cx.listener(|this, _, _, cx| this.leave(cx)))
                             }
                         }
@@ -790,7 +786,6 @@ impl SetupView {
                         this.child(
                             app_button("setup-open-library", ButtonRole::Neutral)
                                 .label("Open Library")
-                                .claim_activation_keys()
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.emit(SetupEvent::ReturnToLibrary);
                                 })),
@@ -800,7 +795,6 @@ impl SetupView {
                         app_button("setup-back", ButtonRole::Neutral)
                             .label("Back")
                             .icon(IconName::ChevronLeft)
-                            .claim_activation_keys()
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                     }))
                     .child(
@@ -814,7 +808,6 @@ impl SetupView {
                         )
                         .label(label)
                         .min_w(px(132.))
-                        .claim_activation_keys()
                         .loading(self.saving.is_some())
                         .disabled(!enabled || self.saving.is_some())
                         .when_some(continue_key.filter(|_| enabled), |button, keystroke| {

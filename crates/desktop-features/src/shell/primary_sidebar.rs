@@ -33,7 +33,6 @@ use desktop_app::setup_stage::{SetupStage, SetupStageModel};
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability, LibraryRequestHandle};
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::keyed_id;
-use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, sidebar_chrome_button,
     sidebar_icon_button, sidebar_row_icon_button, sidebar_search_button,
@@ -557,7 +556,6 @@ impl PrimarySidebarView {
         if harnesses.stage == SetupStage::NotSetUp {
             // A filled neutral button, so it reads as something to do, not as a status.
             return app_button("primary-nav-finish-setup", ButtonRole::Neutral)
-                .claim_activation_keys()
                 .min_w_0()
                 .flex_shrink(1.)
                 .accessibility_label(harnesses.accessible_label())

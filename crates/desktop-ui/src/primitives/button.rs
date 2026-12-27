@@ -23,6 +23,10 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+/// Keeps Enter and Space for the focused button.
+///
+/// Every button built in this module claims them, so a page, list or grid that binds those keys
+/// never swallows its activation. Another button inside such a region claims them itself.
 pub trait ClaimActivationKeys: Sized {
     #[must_use]
     fn claim_activation_keys(self) -> Self;
@@ -159,6 +163,7 @@ pub fn external_link(
 ) -> Button {
     let label = label.into();
     Button::new(id)
+        .claim_activation_keys()
         .link()
         .accessibility_label(format!("{label}, opens in your browser"))
         .label(label)
@@ -173,6 +178,7 @@ pub fn external_link(
 /// it reads as a label on the item, not an action.
 pub fn tag_button(id: impl Into<ElementId>) -> Button {
     Button::new(id)
+        .claim_activation_keys()
         .secondary()
         .xsmall()
         .rounded(px(TAG_HEIGHT / 2.))
@@ -184,6 +190,7 @@ const TAG_HEIGHT: f32 = 20.;
 
 fn compact(id: impl Into<ElementId>) -> Button {
     Button::new(id)
+        .claim_activation_keys()
         .small()
         .h(px(CONTROL_HEIGHT))
         .min_w(px(CONTROL_HEIGHT))
@@ -196,8 +203,7 @@ pub const GITHUB_ICON_PATH: &str = "ui/github.svg";
 
 /// An icon-only toolbar button whose accessible name and tooltip are the same `label`.
 ///
-/// It claims Enter and Space while focused, so a list or grid binding those keys never
-/// swallows its activation. Callers still own `on_click`.
+/// Callers still own `on_click`.
 pub fn icon_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -209,7 +215,6 @@ pub fn icon_button(
         .icon(icon.into())
         .accessibility_label(label.clone())
         .tooltip(label)
-        .claim_activation_keys()
 }
 
 /// An icon-only button for the sidebar chrome (titlebar strip and footer).
@@ -228,7 +233,6 @@ pub fn sidebar_icon_button(
         .icon(icon.into())
         .accessibility_label(label.clone())
         .tooltip(label)
-        .claim_activation_keys()
 }
 
 /// A borderless sidebar chrome button holding the caller's own content.
@@ -236,12 +240,10 @@ pub fn sidebar_icon_button(
 /// It has the sidebar icon buttons' translucent hover, in the muted ink (the footer's harnesses
 /// button). Callers name it with `accessibility_label` and own `on_click`.
 pub fn sidebar_chrome_button(id: impl Into<ElementId>, cx: &App) -> Button {
-    compact(id)
-        .custom(sidebar_button_variant(
-            cx.theme().sidebar_foreground.opacity(0.72),
-            cx,
-        ))
-        .claim_activation_keys()
+    compact(id).custom(sidebar_button_variant(
+        cx.theme().sidebar_foreground.opacity(0.72),
+        cx,
+    ))
 }
 
 /// A full-width sidebar chrome button that opens a search: a leading search glyph, its label,
@@ -274,7 +276,6 @@ pub fn sidebar_search_button(
             button.child(Kbd::new(shortcut).appearance(false).text_color(muted))
         })
         .accessibility_label(label)
-        .claim_activation_keys()
 }
 
 /// A compact `20×20px` trailing action button inside a `28px` sidebar row (such as a suggestion

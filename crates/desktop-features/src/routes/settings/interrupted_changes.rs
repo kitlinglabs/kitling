@@ -13,7 +13,7 @@ use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
 use crate::shell::desktop_shell::MutationState;
-use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::setting_row::SettingRow;
 use engine::mutations::LibraryMutation;
 use engine::read_models::LibraryStatusReadModel;
@@ -308,7 +308,6 @@ impl InterruptedChangesView {
             app_button(id(part), ButtonRole::Neutral)
                 .label(ending.label)
                 .accessibility_label(format!("{}: {title}", ending.label))
-                .claim_activation_keys()
                 .disabled(busy || ending_this)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.end(operation_id.clone(), ending, cx);

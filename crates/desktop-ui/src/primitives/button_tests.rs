@@ -65,6 +65,67 @@ fn icon_button_is_a_named_focusable_button_activated_by_enter_and_space(
     assert_eq!(activations.get(), 2);
 }
 
+struct BoundPage {
+    activations: Rc<Cell<usize>>,
+}
+
+impl Render for BoundPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = || {
+            let activations = self.activations.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {
+                activations.set(activations.get() + 1);
+            }
+        };
+        div()
+            .key_context("Page")
+            .on_action(|_: &OpenSelected, _, _| {
+                panic!("the key pressed on a focused button reached the page binding");
+            })
+            .tab_group()
+            .child(
+                button("button", ButtonRole::Neutral)
+                    .label("Stop")
+                    .on_click(count()),
+            )
+            .child(
+                toolbar_button("toolbar", cx)
+                    .label("Back")
+                    .on_click(count()),
+            )
+            .child(external_link("link", "Guide", "https://kitling.app").on_click(count()))
+            .child(tag_button("tag").label("review").on_click(count()))
+    }
+}
+
+#[gpui::test]
+fn every_kitling_button_is_pressed_by_keys_its_page_binds(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        init(cx);
+        cx.bind_keys(
+            ["enter", "space"].map(|key| KeyBinding::new(key, OpenSelected, Some("Page"))),
+        );
+    });
+    let activations = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view({
+        let activations = activations.clone();
+        move |_, _| BoundPage { activations }
+    });
+    for (index, id) in ["button", "toolbar", "link", "tag"].into_iter().enumerate() {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(rendered_node(window, id).focused(), Some(true));
+        });
+        press(cx, "enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        press(cx, "space");
+        assert_eq!(activations.get(), 2 * (index + 1), "{id}");
+    }
+}
+
 struct DisclosureHarness {
     open: bool,
 }

@@ -18,7 +18,6 @@ use crate::features::retry::{load_failed, refresh_failed};
 use crate::presenters::token_label;
 use crate::routes::paged_query_collection::REFRESH_FAILED;
 use desktop_ui::keyed_id;
-use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
 };
@@ -393,7 +392,6 @@ impl ContextView {
             .h(px(CONTEXT_ROW_HEIGHT))
             .justify_start()
             .accessibility_label(name.clone())
-            .claim_activation_keys()
             .selected(selected)
             .when(selected, |this| this.bg(theme.list_active))
             .on_click(cx.listener(move |this, _, window, cx| {

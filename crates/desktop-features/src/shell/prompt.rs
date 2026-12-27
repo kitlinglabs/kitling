@@ -11,7 +11,7 @@
 //! Cancel for a warning or critical prompt, OK otherwise. Enter clicks the focused choice (the
 //! OK choice when the dialog itself holds focus) and Escape picks the cancel choice.
 
-use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button};
+use desktop_ui::primitives::button::{ButtonRole, button};
 use desktop_ui::primitives::dialog::MODAL_PADDING;
 use gpui::{
     App, Context, ElementId, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PromptButton,
@@ -163,7 +163,6 @@ impl Render for ConfirmationPrompt {
                 self.role_of(action),
             )
             .label(action.label().clone())
-            .claim_activation_keys()
             .when(Some(index) == initial_focus_index, |this| {
                 this.track_focus(&initial_focus)
             })

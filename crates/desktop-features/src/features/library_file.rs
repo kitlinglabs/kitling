@@ -8,7 +8,6 @@
 use crate::features::settings_layout::settings_row;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::shell::desktop_shell::MutationState;
-use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{Tone, busy_line, status_line};
 use engine::mutations::{LibraryMutation, MutationOutcome};
@@ -381,7 +380,6 @@ impl LibraryFileView {
         };
         app_button(id, role)
             .label(label)
-            .claim_activation_keys()
             .loading(self.status == TransferStatus::Working(transfer))
             .disabled(!self.available(cx))
             .on_click(cx.listener(move |this, _, window, cx| this.start(transfer, window, cx)))
