@@ -241,8 +241,11 @@ fn used(name: &str, kind: ResourceKind, idle: u64, loads: u64) -> UsageRow {
     used
 }
 
-fn names(rows: Vec<&UsedRow>) -> Vec<&str> {
-    rows.into_iter().map(|row| row.name.as_str()).collect()
+fn names(table: &UsedSection, places: Vec<usize>) -> Vec<&str> {
+    places
+        .into_iter()
+        .map(|place| table.rows[place].name.as_str())
+        .collect()
 }
 
 #[test]
@@ -262,11 +265,11 @@ fn the_used_table_counts_sorts_and_filters_its_rows() {
         "the rows it holds, not a count it can't show"
     );
     assert_eq!(
-        names(table.shown(UsedSort::MostUsed, None)),
+        names(&table, table.shown(UsedSort::MostUsed, None)),
         ["often", "middle", "costly"]
     );
     assert_eq!(
-        names(table.shown(UsedSort::CostAtStart, None)),
+        names(&table, table.shown(UsedSort::CostAtStart, None)),
         ["costly", "middle", "often"]
     );
     assert!(!table.mixed_kinds(), "one kind: no filter, no Kind column");
@@ -286,7 +289,10 @@ fn the_used_table_counts_sorts_and_filters_its_rows() {
         ["All 4", "Skills 3", "Agents 1"]
     );
     assert_eq!(
-        names(table.shown(UsedSort::MostUsed, Some(ResourceKind::Agent))),
+        names(
+            &table,
+            table.shown(UsedSort::MostUsed, Some(ResourceKind::Agent))
+        ),
         ["helper"]
     );
 }

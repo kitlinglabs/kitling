@@ -693,7 +693,10 @@ fn the_used_table_shows_every_row_and_sorts_by_cost(cx: &mut gpui::TestAppContex
     let costliest = used
         .shown(UsedSort::CostAtStart, None)
         .first()
-        .map(|row| desktop_ui::keyed_id("usage-used-row", row.resource_id.as_str().to_owned()));
+        .map(|place| {
+            let resource_id = used.rows[*place].resource_id.as_str().to_owned();
+            desktop_ui::keyed_id("usage-used-row", resource_id)
+        });
     assert_eq!(rows(cx).first().cloned(), costliest);
 }
 
@@ -1700,4 +1703,86 @@ fn an_empty_library_has_no_usage_yet(cx: &mut gpui::TestAppContext) {
             Some("New skill")
         );
     });
+}
+
+/// Usage showing an unused list of `count` rows, over no real Library, and each row's key.
+fn long_review(
+    cx: &mut gpui::TestAppContext,
+    count: usize,
+) -> (Entity<UsageView>, Vec<String>, &mut VisualTestContext) {
+    let (shell, cx) = shell_window(cx);
+    show_usage(&shell, cx);
+    let view = usage_view(&shell, cx);
+    let mut seeded = overview_with_candidates();
+    seeded.candidates = (0..count)
+        .map(|row| candidate(&format!("row-{row:03}"), 500, DeletionCandidate::NeverUsed))
+        .collect();
+    seeded.candidate_count = count;
+    seeded.listed.clear();
+    seeded.listed_counts.used = 0;
+    view.update(cx, |view, cx| view.show_overview_for_test(seeded, 0, cx));
+    settle(cx);
+    review(&view, Review::Unused, cx);
+    let rows = view
+        .update(cx, |view, cx| view.page(cx))
+        .and_then(|page| {
+            let group = page.summary.as_ref()?.group(Review::Unused)?;
+            Some(
+                group
+                    .rows
+                    .iter()
+                    .map(|row| row.resource_id.as_str().to_owned())
+                    .collect(),
+            )
+        })
+        .unwrap_or_else(|| panic!("the review lists its rows"));
+    (view, rows, cx)
+}
+
+#[gpui::test]
+fn a_long_list_draws_the_rows_near_what_shows(cx: &mut gpui::TestAppContext) {
+    let (view, keys, cx) = long_review(cx, 500);
+    let rows = keys
+        .into_iter()
+        .map(|key| desktop_ui::keyed_id("usage-row", key))
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 500);
+    let drawn = drawn_usage_rows(cx);
+    assert!(drawn.len() < 60, "{} rows drawn", drawn.len());
+    assert_eq!(drawn.first(), rows.first());
+    assert_eq!(drawn.last(), rows.last(), "Shift-Tab enters at the end");
+    assert!(!drawn.contains(&rows[250]));
+
+    view.update(cx, |view, cx| {
+        view.scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(-250. * 40.)));
+        cx.notify();
+    });
+    assert!(drawn_usage_rows(cx).contains(&rows[250]));
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_every_row_of_a_long_list(cx: &mut gpui::TestAppContext) {
+    let (_view, rows, cx) = long_review(cx, 100);
+    let mut focused = Vec::new();
+    for _ in 0..500 {
+        cx.update(gpui::Window::focus_next);
+        redraw(cx);
+        let row = cx.update(|window, _| {
+            (0..rows.len()).find(|row| {
+                let id = desktop_ui::keyed_id("usage-row-select", rows[*row].clone());
+                gpui_base::test_support::find(window, &[], &id)
+                    .is_some_and(|checkbox| checkbox.focused() == Some(true))
+            })
+        });
+        if let Some(row) = row
+            && focused.last() != Some(&row)
+        {
+            focused.push(row);
+        }
+        if row == Some(99) {
+            break;
+        }
+    }
+    assert_eq!(focused, (0..100).collect::<Vec<_>>());
 }

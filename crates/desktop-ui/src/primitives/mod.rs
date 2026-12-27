@@ -21,3 +21,4 @@ pub mod sheet_window;
 pub mod status;
 pub mod tab_focus;
 pub mod window_drag;
+pub mod windowed_rows;

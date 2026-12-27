@@ -147,18 +147,16 @@ pub(crate) struct UsedSection {
 }
 
 impl UsedSection {
-    /// The rows of `kind` (every row for `None`), in `sort`'s order; rows that tie keep the
-    /// most used first.
-    pub(crate) fn shown(&self, sort: UsedSort, kind: Option<ResourceKind>) -> Vec<&UsedRow> {
-        let mut rows = self
-            .rows
-            .iter()
-            .filter(|row| kind.is_none_or(|kind| row.resource_kind == kind))
+    /// The places in `rows` of the rows of `kind` (every row for `None`), in `sort`'s order;
+    /// rows that tie keep the most used first.
+    pub(crate) fn shown(&self, sort: UsedSort, kind: Option<ResourceKind>) -> Vec<usize> {
+        let mut places = (0..self.rows.len())
+            .filter(|place| kind.is_none_or(|kind| self.rows[*place].resource_kind == kind))
             .collect::<Vec<_>>();
         if sort == UsedSort::CostAtStart {
-            rows.sort_by_key(|row| std::cmp::Reverse(row.idle_tokens));
+            places.sort_by_key(|place| std::cmp::Reverse(self.rows[*place].idle_tokens));
         }
-        rows
+        places
     }
 
     /// Whether the table shows a Kind column: only while it holds more than one kind.

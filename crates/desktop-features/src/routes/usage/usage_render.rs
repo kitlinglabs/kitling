@@ -22,6 +22,7 @@ use desktop_ui::primitives::button::{
 };
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::windowed_rows::windowed_rows;
 use desktop_ui::tokens::{PAGE_GUTTER, SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT};
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
@@ -41,6 +42,7 @@ use gpui_component::{
     v_flex,
 };
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 const LOAD_ROW_HEIGHT: f32 = 40.;
 /// Wide enough for "Tokens at start" on one line.
@@ -110,7 +112,75 @@ impl PeriodControl {
     }
 }
 
+/// Which of the page's lists a row is drawn from.
+#[derive(Clone, Copy)]
+enum LoadRows {
+    Group(GroupKind),
+    Review(Review),
+}
+
+impl LoadRows {
+    fn of(self, page: &UsagePage) -> &[LoadRow] {
+        match self {
+            Self::Group(kind) => page
+                .loads
+                .as_ref()
+                .and_then(|loads| loads.groups.iter().find(|group| group.kind == kind)),
+            Self::Review(review) => page
+                .summary
+                .as_ref()
+                .and_then(|summary| summary.group(review)),
+        }
+        .map_or(&[], |group| &group.rows)
+    }
+}
+
 impl UsageView {
+    /// The rows at `places` of one of `page`'s lists, each drawn by `row`; `actions` go below
+    /// the row whose place among `places` they come with.
+    fn windowed(
+        slug: &str,
+        page: &Rc<UsagePage>,
+        places: Vec<usize>,
+        actions: Option<(usize, AnyElement)>,
+        row: impl Fn(&Self, &UsagePage, usize, &Context<Self>) -> Option<AnyElement> + 'static,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let places = Rc::<[usize]>::from(places);
+        let row = Rc::new(row);
+        let view = cx.weak_entity();
+        let rows = |part: &str, range: std::ops::Range<usize>| {
+            let (page, places, row, view) = (
+                Rc::clone(page),
+                Rc::clone(&places),
+                Rc::clone(&row),
+                view.clone(),
+            );
+            let first = range.start;
+            windowed_rows(
+                SharedString::from(format!("usage-rows-{slug}-{part}")),
+                range.len(),
+                px(LOAD_ROW_HEIGHT),
+                move |index, _, cx| {
+                    let place = places[first + index];
+                    view.update(cx, |view, cx| row(view, &page, place, cx))
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| gpui::Empty.into_any_element())
+                },
+            )
+            .into_any_element()
+        };
+        match actions {
+            Some((open, actions)) => vec![
+                rows("above", 0..open + 1),
+                actions,
+                rows("below", open + 1..places.len()),
+            ],
+            None => vec![rows("above", 0..places.len())],
+        }
+    }
+
     fn toolbar(
         &self,
         period_control: PeriodControl,
@@ -705,7 +775,7 @@ impl UsageView {
             .into_any_element()
     }
 
-    fn loads(&self, loads: &LoadsSection, cx: &Context<Self>) -> AnyElement {
+    fn loads(&self, page: &Rc<UsagePage>, loads: &LoadsSection, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let intro = loads.intro.as_ref().map(|intro| match intro {
             LoadsIntro::Reading => Skeleton::new()
@@ -741,7 +811,7 @@ impl UsageView {
                     loads
                         .groups
                         .iter()
-                        .map(|group| self.load_group(group, true, cx)),
+                        .map(|group| self.load_group(page, group, None, cx)),
                 ),
             )
             .into_any_element()
@@ -751,13 +821,19 @@ impl UsageView {
         clippy::too_many_lines,
         reason = "one group: its header, explainer, reasons, rows, and how many it shows"
     )]
-    fn load_group(&self, group: &LoadGroup, folds: bool, cx: &Context<Self>) -> AnyElement {
+    fn load_group(
+        &self,
+        page: &Rc<UsagePage>,
+        group: &LoadGroup,
+        review: Option<Review>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let kind = group.kind;
         let slug = kind.slug();
         // A review shows its list whole: it never folds, and every row shows.
-        let in_review = !folds;
-        let folds = folds && kind.folds();
+        let in_review = review.is_some();
+        let folds = !in_review && kind.folds();
         let open = !folds || self.is_open(Fold::Group(kind), group.open);
         let show_all = in_review || self.show_all.contains(&kind);
         let shown = if show_all {
@@ -766,6 +842,36 @@ impl UsageView {
             copy::ROWS_SHOWN.min(group.rows.len())
         };
         let more_view = cx.weak_entity();
+        let rows = open.then(|| {
+            let source = review.map_or(LoadRows::Group(kind), LoadRows::Review);
+            // A review filtered by kind holds some of its list's rows; every other group is whole.
+            let kind_shown = self.review_kind.filter(|_| in_review);
+            let places = source
+                .of(page)
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| kind_shown.is_none_or(|kind| row.resource_kind == kind))
+                .map(|(place, _)| place)
+                .take(shown)
+                .collect();
+            let actions = self.row_actions.as_ref().and_then(|open| {
+                let at = group.rows[..shown]
+                    .iter()
+                    .position(|row| row.resource_id == *open)?;
+                Some((at, Self::load_row_actions(&group.rows[at], cx)))
+            });
+            Self::windowed(
+                slug,
+                page,
+                places,
+                actions,
+                move |view, page, place, cx| {
+                    let row = source.of(page).get(place)?;
+                    Some(view.load_row(row, in_review, cx))
+                },
+                cx,
+            )
+        });
         v_flex()
             .id(SharedString::from(format!("usage-group-{slug}")))
             .test_support()
@@ -817,13 +923,9 @@ impl UsageView {
                         ),
                 )
             })
-            .when(open, |content| {
+            .when_some(rows, |content, rows| {
                 content
-                    .children(group.rows.iter().take(shown).flat_map(|row| {
-                        let open = self.row_actions.as_ref() == Some(&row.resource_id);
-                        std::iter::once(self.load_row(row, in_review, cx))
-                            .chain(open.then(|| Self::load_row_actions(row, cx)))
-                    }))
+                    .children(rows)
                     .when(
                         !in_review && group.rows.len() > copy::ROWS_SHOWN,
                         |content| {
@@ -1249,7 +1351,12 @@ impl UsageView {
             .into_any_element()
     }
 
-    fn content(&self, page: &UsagePage, track_width: f32, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn content(
+        &self,
+        page: &Rc<UsagePage>,
+        track_width: f32,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut content = Vec::new();
         // A review has the page to itself: the chart gives way to what its selection saves.
         if let (Some(summary), Some(review)) = (&page.summary, self.review) {
@@ -1272,7 +1379,7 @@ impl UsageView {
                 content.push(Self::set_aside(set_aside, cx));
             }
             if let Some(loads) = &page.loads {
-                content.push(self.loads(loads, cx));
+                content.push(self.loads(page, loads, cx));
             }
         }
         content.extend(
@@ -1283,7 +1390,7 @@ impl UsageView {
         content
     }
 
-    fn summary(&self, page: &UsagePage, summary: &Summary, cx: &Context<Self>) -> AnyElement {
+    fn summary(&self, page: &Rc<UsagePage>, summary: &Summary, cx: &Context<Self>) -> AnyElement {
         let earning = page.loads.as_ref().and_then(|loads| {
             loads
                 .groups
@@ -1342,7 +1449,7 @@ impl UsageView {
                 summary
                     .used
                     .as_ref()
-                    .map(|used| self.used_section(used, earning, cx)),
+                    .map(|used| self.used_section(page, used, earning, cx)),
             )
             .into_any_element()
     }
@@ -1428,13 +1535,34 @@ impl UsageView {
     /// the lists' do, with the actions of its row in `earning`.
     fn used_section(
         &self,
+        page: &Rc<UsagePage>,
         used: &UsedSection,
         earning: Option<&LoadGroup>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
         let mixed = used.mixed_kinds();
-        let actions_of = |row: &UsedRow| earning?.rows.get(row.earning?);
+        let places = used.shown(self.used_sort, self.used_kind);
+        let menus = earning.map_or(0, |group| group.rows.len());
+        let actions = self.row_actions.as_ref().and_then(|open| {
+            let at = places
+                .iter()
+                .position(|place| used.rows[*place].resource_id == *open)?;
+            let load = earning?.rows.get(used.rows[places[at]].earning?)?;
+            Some((at, Self::load_row_actions(load, cx)))
+        });
+        let rows = Self::windowed(
+            "used",
+            page,
+            places,
+            actions,
+            move |view, page, place, cx| {
+                let row = page.summary.as_ref()?.used.as_ref()?.rows.get(place)?;
+                let with_menu = row.earning.is_some_and(|earning| earning < menus);
+                Some(view.used_row(row, mixed, with_menu, cx))
+            },
+            cx,
+        );
         v_flex()
             .id("usage-used")
             .test_support()
@@ -1476,18 +1604,7 @@ impl UsageView {
                 )))
             })
             .child(self.used_columns(mixed, cx))
-            .children(
-                used.shown(self.used_sort, self.used_kind)
-                    .into_iter()
-                    .flat_map(|row| {
-                        let load = actions_of(row);
-                        let open = self.row_actions.as_ref() == Some(&row.resource_id);
-                        std::iter::once(self.used_row(row, mixed, load.is_some(), cx)).chain(
-                            load.filter(|_| open)
-                                .map(|load| Self::load_row_actions(load, cx)),
-                        )
-                    }),
-            )
+            .children(rows)
             .into_any_element()
     }
 
@@ -1682,23 +1799,22 @@ impl UsageView {
     /// a filter by kind, then every row.
     fn review(
         &self,
-        page: &UsagePage,
+        page: &Rc<UsagePage>,
         summary: &Summary,
         review: Review,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let _ = page;
         let whole = summary.group(review);
         let filters = whole.map_or_else(Vec::new, |group| {
             copy::kind_filters(group.rows.iter().map(|row| row.resource_kind))
         });
         let list = whole.map(|group| {
             self.review_kind.map_or_else(
-                || self.load_group(group, false, cx),
+                || self.load_group(page, group, Some(review), cx),
                 |kind| {
                     let mut group = group.clone();
                     group.rows.retain(|row| row.resource_kind == kind);
-                    self.load_group(&group, false, cx)
+                    self.load_group(page, &group, Some(review), cx)
                 },
             )
         });
