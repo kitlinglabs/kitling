@@ -1857,7 +1857,9 @@ impl EvalsView {
         });
         let heading_text = failures.map_or(copy::CASES, |(heading, _)| *heading);
         // Default to Passed when nothing failed, and Failed when failures need attention.
-        let show_passed = tests.is_some() && self.open.tests.unwrap_or(failed_count == 0);
+        // With nothing failed the tabs are gone, so a choice of Failed made before no longer holds.
+        let show_passed =
+            tests.is_some() && (failed_count == 0 || self.open.tests.unwrap_or(false));
         // Hide the segmented tabs when nothing failed so there is no empty Failed (0) tab.
         let control = (failed_count > 0 && tests.is_some()).then(|| {
             TabBar::new("evals-cases-tabs")

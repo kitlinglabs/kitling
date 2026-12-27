@@ -1263,3 +1263,25 @@ fn a_change_is_sent_while_another_one_is_in_flight(cx: &mut gpui::TestAppContext
         );
     });
 }
+
+#[gpui::test]
+fn another_skill_starts_on_its_own_cases_tab(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+        let ids = view.overview.as_deref().map_or_default(|overview| {
+            overview
+                .skills
+                .iter()
+                .map(|card| card.resource_id.clone())
+                .collect::<Vec<_>>()
+        });
+        view.select(ids[0].clone(), cx);
+        view.open.tests = Some(false);
+        view.select(ids[0].clone(), cx);
+        assert_eq!(view.open.tests, Some(false), "the same skill keeps it");
+        view.select(ids[1].clone(), cx);
+        assert_eq!(view.open.tests, None);
+    });
+}

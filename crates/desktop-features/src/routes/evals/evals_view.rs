@@ -570,6 +570,7 @@ impl EvalsView {
             self.viewer = None;
             self.asking = None;
             self.run_popover = None;
+            self.open.tests = None;
             self.selected = Some(resource_id);
             self.derive_page(cx);
         }
