@@ -13,6 +13,7 @@
 //! replaced. Kitling never runs a git command that writes: commit, push and pull request stay
 //! with the user ([`git_status_of`] reads what is waiting).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use domain::identifiers::BundleDigest;
@@ -23,7 +24,7 @@ use engine::marketplace::{PluginSource, catalog_flags};
 use engine::publication::OnChangedThere;
 use serde_json::{Value, json};
 
-use crate::bundle_entries::{BundleLimits, EntryChecks, EntryOptions, SkipReason};
+use crate::bundle_entries::{BundleLimits, EntryChecks, EntryOptions, SkipReason, collision_key};
 use crate::discovery::bundle::read_checked_bundle;
 use crate::error::HarnessError;
 use crate::filesystem::confinement::{
@@ -549,14 +550,39 @@ fn bundle_files(name: &str, owner: &str) -> [(&'static str, Value); 7] {
 /// Writes `plan`, and returns every path written or removed for the user to review.
 ///
 /// The Skill's files are written first (each atomically), then the removals inside its folder,
-/// then manifests, then catalogs.
+/// then manifests, then catalogs. Only a path that a written one replaces in other letters
+/// (`API.md` by `api.md`) goes before the writes: a case-insensitive disk holds both as one
+/// file, so removing it later would remove the new one.
 pub fn apply(plan: &PublishPlan) -> Result<Vec<PathBuf>> {
     let root = &plan.root;
     let mut touched = Vec::new();
+    let key = |path: &Path| collision_key(&path.to_string_lossy());
+    let written = plan
+        .files
+        .iter()
+        .map(|write| key(&write.path))
+        .collect::<HashSet<_>>();
+    let (respelled, gone) = plan
+        .removals
+        .iter()
+        .partition::<Vec<_>, _>(|removal| written.contains(&key(removal)));
+    for removal in respelled {
+        let path = root.join(removal);
+        remove_confined_file(root, &path)?;
+        // An emptied folder would keep its old spelling too.
+        for folder in removal.ancestors().skip(1) {
+            if Some(folder) == plan.skill_path.as_deref()
+                || std::fs::remove_dir(root.join(folder)).is_err()
+            {
+                break;
+            }
+        }
+        touched.push(path);
+    }
     for write in &plan.files {
         touched.push(write_one(root, write)?);
     }
-    for removal in &plan.removals {
+    for removal in gone {
         let path = root.join(removal);
         remove_confined_file(root, &path)?;
         touched.push(path);

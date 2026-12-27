@@ -377,6 +377,37 @@ fn an_update_removes_a_file_the_skill_no_longer_has() -> TestResult {
 }
 
 #[test]
+fn an_update_keeps_a_file_and_a_folder_renamed_in_letter_case_only() -> TestResult {
+    let (_parent, root) = clone()?;
+    bundle(&root)?;
+    let with = |paths: [&str; 2]| {
+        let mut files = skill("pr-review");
+        files.extend(paths.map(|path| skill_file(path, path)));
+        files
+    };
+    let first = publish(&root, "pr-review", &with(["API.md", "Reference/notes.md"]))?;
+
+    let plan = plan_publish(
+        &root,
+        &layout_of(&root)?,
+        "pr-review",
+        &with(["api.md", "reference/notes.md"]),
+        first.files_digest(),
+        OnChangedThere::Refuse,
+    )?;
+    apply(&plan)?;
+
+    let folder = root.join("skills/pr-review");
+    assert_eq!(fs::read_to_string(folder.join("api.md"))?, "api.md");
+    assert_eq!(
+        fs::read_to_string(folder.join("reference/notes.md"))?,
+        "reference/notes.md"
+    );
+    assert_eq!(folder_digest(&folder)?.as_ref(), plan.files_digest());
+    Ok(())
+}
+
+#[test]
 fn a_folder_changed_in_the_marketplace_is_refused_unless_replaced() -> TestResult {
     let (_parent, root) = clone()?;
     bundle(&root)?;
