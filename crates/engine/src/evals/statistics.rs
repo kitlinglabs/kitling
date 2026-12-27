@@ -15,8 +15,6 @@
 //! of a kind no result reaches significance at 0.05, so such a measure is too close to call
 //! whenever it moved.
 
-use std::collections::BTreeSet;
-
 use domain::eval_result::CaseCounts;
 use domain::eval_suite::{EvalEffort, TrialKind};
 use domain::harness::HarnessId;
@@ -353,37 +351,30 @@ pub fn decide_measure(pairs: &[PairedCase], initial_trials: u32) -> Option<Measu
 pub fn can_still_flip(pairs: &[PairedCase], initial_trials: u32) -> bool {
     let (down, up, _) = tally(pairs);
     let now = significant(down, up);
-    let (mut fixed_down, mut fixed_up) = (0, 0);
-    let mut open = Vec::new();
+    // Moving a case down only ever makes the split look worse, and moving it up better, so the
+    // two splits with every open case as far down, or up, as it can go bound all the others.
+    let (mut most_down, mut most_up) = ((0, 0), (0, 0));
     for pair in pairs {
-        if pair.still_open(initial_trials) {
-            open.push(pair.reachable(initial_trials));
+        let [can_down, can_tie, can_up] = if pair.still_open(initial_trials) {
+            pair.reachable(initial_trials)
         } else {
-            match pair.direction() {
-                Some(Direction::Down) => fixed_down += 1,
-                Some(Direction::Up) => fixed_up += 1,
-                Some(Direction::Tie) | None => {}
-            }
+            let Some(direction) = pair.direction() else {
+                continue;
+            };
+            [Direction::Down, Direction::Tie, Direction::Up].map(|end| end == direction)
+        };
+        if can_down {
+            most_down.0 += 1;
+        } else if !can_tie {
+            most_down.1 += 1;
+        }
+        if can_up {
+            most_up.1 += 1;
+        } else if !can_tie {
+            most_up.0 += 1;
         }
     }
-    if open.is_empty() {
-        return false;
-    }
-    let mut reachable_down_up_splits = BTreeSet::from([(fixed_down, fixed_up)]);
-    for [can_down, can_tie, can_up] in open {
-        reachable_down_up_splits = reachable_down_up_splits
-            .into_iter()
-            .flat_map(|(down, up)| {
-                [
-                    can_down.then_some((down + 1, up)),
-                    can_tie.then_some((down, up)),
-                    can_up.then_some((down, up + 1)),
-                ]
-            })
-            .flatten()
-            .collect();
-    }
-    reachable_down_up_splits
+    [most_down, most_up]
         .into_iter()
         .any(|(down, up)| significant(down, up) != now)
 }
@@ -707,6 +698,51 @@ mod tests {
         ];
         for (name, pairs, want) in table {
             assert_eq!(decide_measure(&pairs, 3), Some(want), "{name}");
+        }
+    }
+
+    /// Tries every way the open cases can end, which [`can_still_flip`] bounds instead.
+    fn flips_some_way(pairs: &[PairedCase], initial_trials: u32) -> bool {
+        let (down, up, _) = tally(pairs);
+        let now = significant(down, up);
+        let mut splits = std::collections::BTreeSet::from([(0, 0)]);
+        for pair in pairs {
+            let ends = if pair.still_open(initial_trials) {
+                pair.reachable(initial_trials)
+            } else {
+                let direction = pair.direction();
+                [
+                    direction == Some(Direction::Down),
+                    matches!(direction, Some(Direction::Tie) | None),
+                    direction == Some(Direction::Up),
+                ]
+            };
+            splits = splits
+                .into_iter()
+                .flat_map(|(down, up)| [(down + 1, up), (down, up), (down, up + 1)])
+                .enumerate()
+                .filter(|(index, _)| ends[index % 3])
+                .map(|(_, split)| split)
+                .collect();
+        }
+        splits
+            .into_iter()
+            .any(|(down, up)| significant(down, up) != now)
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn an_answer_can_flip_only_when_some_way_the_open_cases_end_flips_it(
+            cases in proptest::collection::vec(((0..=8_u32, 0..=8_u32), (0..=8_u32, 0..=8_u32)), 0..24),
+        ) {
+            let pairs: Vec<PairedCase> = cases
+                .into_iter()
+                .map(|((old, old_tries), (new, new_tries))| PairedCase {
+                    baseline: counts(old.min(old_tries), old_tries),
+                    head: counts(new.min(new_tries), new_tries),
+                })
+                .collect();
+            proptest::prop_assert_eq!(can_still_flip(&pairs, 3), flips_some_way(&pairs, 3));
         }
     }
 
