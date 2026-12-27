@@ -2605,6 +2605,35 @@ fn a_replaced_watcher_hands_over_the_activity_it_was_debouncing(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_long_burst_of_changes_is_read_a_few_times_not_once_per_debounce(cx: &mut TestAppContext) {
+    let watched = WatchedRegistration::start(cx);
+    let source = PathBuf::from("/nonexistent/kitling-unit-test-home/.codex/skills");
+    let pause = std::time::Duration::from_millis(200);
+    let mut admitted = Vec::new();
+    for step in 0..40_u32 {
+        // Four seconds of changes, then four of quiet.
+        if step < 20 {
+            (watched.inject)(WatchMessage::Event(
+                crate::library_watch::fixtures::source_change(
+                    &source,
+                    &[source.join(format!("skill-{step}"))],
+                ),
+            ));
+        }
+        cx.run_until_parked();
+        cx.executor().advance_clock(pause);
+        cx.run_until_parked();
+        while watched.scheduler.take_next_maintenance().is_some() {
+            admitted.push(pause * (step + 1));
+        }
+    }
+    assert_eq!(
+        admitted,
+        [1_600, 3_200, 4_200].map(std::time::Duration::from_millis)
+    );
+}
+
+#[gpui::test]
 fn a_watcher_replaced_twice_still_hands_over_its_debounced_events(cx: &mut TestAppContext) {
     let watched = WatchedRegistration::start(cx);
     let source = PathBuf::from("/nonexistent/kitling-unit-test-home/.codex/skills");

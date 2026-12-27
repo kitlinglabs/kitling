@@ -60,6 +60,7 @@ fn an_activity_only_batch_wakes_no_subscriber(cx: &gpui::TestAppContext) {
         coalesce_watch_messages(&messages),
         false,
         Instant::now(),
+        Instant::now(),
     ));
 
     assert!(mailbox.try_recv().is_none(), "the subscriber was woken");
@@ -214,6 +215,7 @@ fn an_own_write_echo_wakes_no_subscriber_and_enqueues_no_reconcile(cx: &gpui::Te
         coalesce_watch_messages(&messages),
         false,
         written + INSIDE_ECHO_WINDOW,
+        written + INSIDE_ECHO_WINDOW,
     ));
 
     assert!(mailbox.try_recv().is_none(), "the subscriber was woken");
@@ -232,6 +234,7 @@ fn an_own_write_echo_keeps_the_source_part_of_its_batch(cx: &gpui::TestAppContex
         &messages,
         coalesce_watch_messages(&messages),
         false,
+        written + INSIDE_ECHO_WINDOW,
         written + INSIDE_ECHO_WINDOW,
     ));
 
@@ -281,6 +284,7 @@ fn a_batch_that_is_more_than_an_echo_is_processed_in_full(cx: &gpui::TestAppCont
                 &messages,
                 coalesce_watch_messages(&messages),
                 false,
+                written + reported_after,
                 written + reported_after,
             ),
             "{case}"
@@ -350,6 +354,7 @@ fn a_committed_mutation_marks_its_resource_as_an_own_write(cx: &gpui::TestAppCon
         coalesce_watch_messages(&messages),
         false,
         Instant::now(),
+        Instant::now(),
     ));
 
     assert!(mailbox.try_recv().is_none(), "the subscriber was woken");
@@ -382,7 +387,14 @@ fn an_own_harness_write_echo_drops_the_source_part(cx: &gpui::TestAppContext) {
         invalidation.as_ref(),
         reported,
     ));
-    assert!(watch.admit_batch(&cx.to_async(), &messages, invalidation, echoed, reported));
+    assert!(watch.admit_batch(
+        &cx.to_async(),
+        &messages,
+        invalidation,
+        echoed,
+        reported,
+        reported
+    ));
 
     assert!(mailbox.try_recv().is_none(), "the subscriber was woken");
     assert!(watch.scheduler.take_next_maintenance().is_none());
@@ -399,7 +411,14 @@ fn an_own_harness_write_echo_drops_the_source_part(cx: &gpui::TestAppContext) {
         invalidation.as_ref(),
         reported,
     ));
-    assert!(watch.admit_batch(&cx.to_async(), &messages, invalidation, echoed, reported));
+    assert!(watch.admit_batch(
+        &cx.to_async(),
+        &messages,
+        invalidation,
+        echoed,
+        reported,
+        reported
+    ));
     assert!(matches!(
         watch.scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
@@ -424,6 +443,7 @@ fn source_changes_during_a_reconciliation_release_one_trailing_observation(
             &messages,
             coalesce_watch_messages(&messages),
             false,
+            written + Duration::from_millis(offset),
             written + Duration::from_millis(offset),
         ));
     }
@@ -547,6 +567,7 @@ fn changes_to_commit_follow_writes_watched_changes_and_window_activation(
         &messages,
         coalesce_watch_messages(&messages),
         false,
+        Instant::now(),
         Instant::now(),
     ));
     assert_eq!(changes(cx), Some(0), "after a watched change");

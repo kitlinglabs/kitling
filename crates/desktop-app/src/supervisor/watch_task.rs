@@ -20,13 +20,17 @@ use engine::library_runtime::SourceRefreshRequest;
 use engine::usage::ActivityScanRequest;
 use gpui::{App, AsyncApp, BackgroundExecutor, Task};
 use runtime::harness_host::HarnessHost;
-use runtime::scheduling::{self, ActivityDebounce, Delay, LibraryScheduler, delay_unless_shutdown};
+use runtime::scheduling::{self, ActivityDebounce, LibraryScheduler};
 use std::{
     cell::RefCell,
     path::PathBuf,
     rc::Weak,
     time::{Duration, Instant},
 };
+
+/// The longest a burst of changes waits. Shorter than an own delivery is remembered, or a run of
+/// them would no longer be recognised by the time it is admitted.
+const MAX_DEBOUNCE_WAIT: Duration = Duration::from_millis(1_500);
 
 pub(super) struct WatchSpec {
     pub(super) watcher: std::sync::Arc<dyn LibraryWatcher>,
@@ -159,24 +163,42 @@ pub(super) fn spawn_watch_task(
                 }
             }
             if !messages.is_empty() {
+                let reported = Instant::now();
                 let mut invalidation = coalesce_watch_messages(&messages);
                 if needs_refresh_debounce(invalidation.as_ref()) {
-                    let debounce = executor.timer(DEBOUNCE_DELAY);
-                    if delay_unless_shutdown(&shutdown, debounce).await == Delay::Shutdown {
+                    let burst_ended = watch
+                        .absorb_burst(
+                            &executor,
+                            runtime.get(),
+                            (&shutdown, &retired),
+                            &mut messages,
+                        )
+                        .await;
+                    if !burst_ended {
                         break;
                     }
-                    invalidation = watch.absorb_debounced_messages(runtime.get(), &mut messages);
+                    invalidation = coalesce_watch_messages(&messages);
                 }
                 if invalidation.as_ref().is_some_and(needs_rearm) {
                     let (returned, rearmed) = rearm(&executor, runtime.take(), &mut messages).await;
                     runtime.put(returned);
                     invalidation = rearmed;
                 }
-                let now = Instant::now();
-                let sources_echo =
-                    is_own_source_echo(&executor, &watch.scheduler, invalidation.as_ref(), now)
-                        .await;
-                if !watch.admit_batch(cx, &messages, invalidation, sources_echo, now) {
+                let sources_echo = is_own_source_echo(
+                    &executor,
+                    &watch.scheduler,
+                    invalidation.as_ref(),
+                    reported,
+                )
+                .await;
+                if !watch.admit_batch(
+                    cx,
+                    &messages,
+                    invalidation,
+                    sources_echo,
+                    reported,
+                    Instant::now(),
+                ) {
                     break;
                 }
             }
@@ -324,22 +346,41 @@ impl WatchLoop {
             .take_due(Instant::now(), energy_constrained)
     }
 
-    fn absorb_debounced_messages(
+    /// Takes in what follows until [`DEBOUNCE_DELAY`] passes with nothing new, so a checkout or a
+    /// sync is read once it is done. `false` when the Library is closing.
+    #[allow(
+        clippy::future_not_send,
+        reason = "awaited by the watch task on the single-threaded GPUI foreground executor"
+    )]
+    async fn absorb_burst(
         &self,
+        executor: &BackgroundExecutor,
         runtime: &dyn LibraryWatch,
+        (shutdown, retired): (&Receiver<()>, &Receiver<()>),
         messages: &mut Vec<WatchMessage>,
-    ) -> Option<WatchInvalidation> {
-        while self.wake.try_recv().is_ok() {}
-        messages.extend(runtime.drain_messages());
-        coalesce_watch_messages(messages)
+    ) -> bool {
+        let latest = executor.now() + MAX_DEBOUNCE_WAIT;
+        loop {
+            let quiet = DEBOUNCE_DELAY.min(latest.saturating_duration_since(executor.now()));
+            let timer = executor.timer(quiet);
+            match next_watch_wake(&self.wake, shutdown, retired, timer).await {
+                WatchWake::Messages => messages.extend(runtime.drain_messages()),
+                // A retired loop admits this batch, then hands over the rest.
+                WatchWake::Timer | WatchWake::Retired => return true,
+                WatchWake::Stopped => return false,
+            }
+        }
     }
 
+    /// `reported` is when the batch began: an own write is recognised by that, however long the
+    /// rest of the batch took.
     fn admit_batch(
         &mut self,
         cx: &AsyncApp,
         messages: &[WatchMessage],
         mut invalidation: Option<WatchInvalidation>,
         sources_echo: bool,
+        reported: Instant,
         now: Instant,
     ) -> bool {
         let detect_harnesses = invalidation
@@ -357,7 +398,7 @@ impl WatchLoop {
             messages,
             &mut invalidation,
             sources_echo,
-            now,
+            reported,
         );
         let messages = without_echo.as_deref().unwrap_or(messages);
         if let Some(sources) = invalidation
@@ -438,7 +479,7 @@ impl WatchLoop {
                 now,
             )
             .await;
-            if !self.admit_batch(cx, &messages, invalidation, sources_echo, now) {
+            if !self.admit_batch(cx, &messages, invalidation, sources_echo, now, now) {
                 return;
             }
         }
@@ -516,7 +557,7 @@ fn drop_own_write_echo(
     messages: &[WatchMessage],
     invalidation: &mut Option<WatchInvalidation>,
     sources_echo: bool,
-    now: Instant,
+    reported: Instant,
 ) -> Option<Vec<WatchMessage>> {
     let current = invalidation.as_mut()?;
     let library_echo = current.library.as_ref().is_some_and(|change| {
@@ -527,7 +568,9 @@ fn drop_own_write_echo(
                     .libraries
                     .get_mut(library)
                     .is_some_and(|registration| {
-                        registration.changes.wrote_all_recently(resource_ids, now)
+                        registration
+                            .changes
+                            .wrote_all_recently(resource_ids, reported)
                     })
             })
     });
