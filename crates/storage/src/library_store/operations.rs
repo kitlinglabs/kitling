@@ -250,12 +250,7 @@ impl LibraryStore {
     ) -> Result<Vec<OperationRecord>, LibraryError> {
         query_vec(
             &self.connection,
-            "SELECT operation_id, kind, generation, state, details_json, error, created_at_ms,
-                    updated_at_ms, actor
-             FROM operations
-             WHERE (?1 IS NULL OR state = ?1)
-             ORDER BY updated_at_ms DESC, operation_id DESC
-             LIMIT ?2",
+            &operations_query(state.is_some()),
             params![
                 state.map(OperationLedgerState::wire_name),
                 MAX_OPERATION_RECORDS
@@ -264,6 +259,21 @@ impl LibraryStore {
             operation_from_row,
         )
     }
+}
+
+/// The ledger, newest first: `?1` is the state to match when `by_state`, NULL otherwise. The
+/// state is compared plainly, not behind an `OR`, so every status read uses its index instead of
+/// scanning the finished rows.
+pub(super) fn operations_query(by_state: bool) -> String {
+    let filter = if by_state { "state = ?1" } else { "?1 IS NULL" };
+    format!(
+        "SELECT operation_id, kind, generation, state, details_json, error, created_at_ms,
+                updated_at_ms, actor
+         FROM operations
+         WHERE {filter}
+         ORDER BY updated_at_ms DESC, operation_id DESC
+         LIMIT ?2"
+    )
 }
 
 impl From<OperationRecord> for RecoveryOperationSummary {

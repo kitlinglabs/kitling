@@ -184,6 +184,29 @@ fn begin_operation_as_records_the_named_actor_and_rejects_malformed_actors()
 }
 
 #[test]
+fn operations_in_one_state_are_found_through_the_state_index()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let store = LibraryStore::open(root.path())?;
+    let plan = store
+        .connection
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::library_store::operations::operations_query(true)
+        ))?
+        .query_map(params!["recovery-required", 10], |row| {
+            row.get::<_, String>(3)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        plan.first().map(String::as_str),
+        Some("SEARCH operations USING INDEX operations_state_idx (state=?)"),
+        "{plan:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_sweep_fails_a_row_that_never_started() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
