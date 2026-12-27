@@ -39,6 +39,13 @@ pub(super) const CONTRACT: FormatContract = FormatContract {
     dated_by_file: false,
 };
 
+const fn page_of(max_files: usize, max_directory_entries: usize) -> CandidateLimits {
+    CandidateLimits {
+        max_files,
+        max_directory_entries,
+    }
+}
+
 fn write_rollout(root: &Path, records: &[Value]) -> Result<()> {
     write_rollout_at(root, ROLLOUT, records)
 }
@@ -280,8 +287,7 @@ fn selects_newest_files_and_prunes_dates_before_the_file_budget() -> Result<()> 
     let page = rollout_files(
         TranscriptFormat::CodexRollout,
         temporary.path(),
-        1,
-        100,
+        page_of(1, 100),
         Some(since),
         None,
     )?;
@@ -291,8 +297,7 @@ fn selects_newest_files_and_prunes_dates_before_the_file_budget() -> Result<()> 
     let page = rollout_files(
         TranscriptFormat::CodexRollout,
         temporary.path(),
-        2,
-        100,
+        page_of(2, 100),
         Some(since),
         None,
     )?;
@@ -470,35 +475,69 @@ fn integer_and_text_timestamps_are_read() -> Result<()> {
 }
 
 #[test]
-fn directory_enumeration_is_bounded_and_reported() -> Result<()> {
-    let temporary = temporary()?;
-    write_rollout(temporary.path(), &[])?;
-    let page = rollout_files(
-        TranscriptFormat::CodexRollout,
-        temporary.path(),
-        10,
-        0,
-        None,
-        None,
-    )?;
-    assert!(page.files.is_empty());
-    assert!(page.truncated);
-    assert!(page.continuation.is_none());
-
-    let report = observe_activity_page(
-        CODEX,
-        temporary.path(),
-        &[],
-        None,
-        None,
-        ActivityLimits {
-            max_directory_entries: 0,
-            ..ActivityLimits::default()
-        },
-    )?;
-    assert!(report.truncated);
-    assert!(report.continuation.is_none());
-    assert!(!report.cycle_complete());
+fn a_page_stops_at_its_directory_budget_and_the_next_one_goes_on() -> Result<()> {
+    for (format, transcripts) in [
+        (
+            CODEX,
+            [
+                "2025/12/31/a.jsonl",
+                "2026/08/21/b.jsonl",
+                "2026/08/22/a.jsonl",
+                "2026/08/22/c.jsonl",
+            ],
+        ),
+        (
+            TranscriptFormat::ClaudeCodeProjects,
+            [
+                "a/s.jsonl",
+                "a/s/subagents/x.jsonl",
+                "a/s/subagents/y.jsonl",
+                "a-b/s.jsonl",
+            ],
+        ),
+        (
+            TranscriptFormat::CursorAgentTranscripts,
+            [
+                "p/agent-transcripts/c/c.jsonl",
+                "p/agent-transcripts/c/subagents/x.jsonl",
+                "p/agent-transcripts/d/d.jsonl",
+                "q/agent-transcripts/e/e.jsonl",
+            ],
+        ),
+    ] {
+        let temporary = temporary()?;
+        for transcript in transcripts {
+            write_bytes(temporary.path(), transcript, b"{}\n")?;
+        }
+        fs::create_dir_all(temporary.path().join("empty/agent-transcripts")).at(temporary.path())?;
+        let mut expected = transcripts.map(|path| temporary.path().join(path)).to_vec();
+        expected.sort_by(|left, right| right.as_os_str().cmp(left.as_os_str()));
+        for (max_files, max_directory_entries) in [(10, 0), (10, 1), (10, 3), (1, 100), (10, 100)] {
+            let limits = page_of(max_files, max_directory_entries);
+            let mut read = Vec::new();
+            let mut continuation = None;
+            let mut pages = 0;
+            loop {
+                let page = rollout_files(
+                    format,
+                    temporary.path(),
+                    limits,
+                    None,
+                    continuation.as_ref(),
+                )?;
+                assert!(!page.cycle_incomplete);
+                assert_eq!(page.truncated, page.continuation.is_some());
+                read.extend(page.files);
+                pages += 1;
+                assert!(pages <= 20, "{format:?} never ends with {limits:?}");
+                continuation = page.continuation;
+                if continuation.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(read, expected, "{format:?} {limits:?}");
+        }
+    }
     Ok(())
 }
 

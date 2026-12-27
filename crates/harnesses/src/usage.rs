@@ -1487,6 +1487,56 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_over_the_directory_limit_is_read_completely_once() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
+        let project = root.join("project");
+        // Read before the session, whose path is the least.
+        for index in 0..=crate::activity::DEFAULT_ACTIVITY_MAX_DIRECTORY_ENTRIES {
+            fs::create_dir_all(project.join(format!("folder-{index}")))?;
+        }
+        let record = |uuid: &str| {
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "type": "user", "uuid": uuid, "timestamp": "2026-11-20T10:00:00Z",
+                    "message": {"role": "user", "content": "hello"}
+                })
+            )
+        };
+        let session = project.join("a.jsonl");
+        fs::write(&session, record("u-1"))?;
+
+        let mut scan = full_scan(source, Vec::new(), 4_000_000_000_000);
+        let mut sessions = 0;
+        for _ in 0..3 {
+            let batch = gateway.observe(&scan)?;
+            sessions += batch.sessions.len();
+            scan.full_scan = false;
+            scan.checkpoint = Some(batch.checkpoint);
+            scan.file_states = batch.file_states;
+            if !batch.resume_recommended {
+                break;
+            }
+        }
+        assert_eq!(sessions, 1);
+        let coverage = scan
+            .checkpoint
+            .as_ref()
+            .map(|checkpoint| checkpoint.coverage.clone());
+        assert!(
+            matches!(coverage, Some(UsageSourceCoverage::Complete { .. })),
+            "{coverage:?}"
+        );
+
+        fs::write(&session, record("u-1") + &record("u-2"))?;
+        scan.changed_paths = vec![UsageChangedPath::try_new("project/a.jsonl")?];
+        let appended = gateway.observe(&scan)?;
+        assert!(!appended.resume_recommended);
+        assert_eq!(Some(appended.checkpoint.coverage), coverage);
+        Ok(())
+    }
+
+    #[test]
     fn serialized_cursor_stays_bounded_after_many_files() -> TestResult {
         let (_home, gateway, source, root) = usage_source(HarnessId::Codex)?;
         for index in 0..130 {

@@ -24,7 +24,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use domain::harness::HarnessId;
 
-use crate::activity::rollout_files::{open_rollout_file, root_identity};
+use crate::activity::rollout_files::{
+    CandidateLimits, collect_candidates, open_rollout_file, root_identity,
+};
 use crate::inventory::{HarnessEnvironment, supported_harnesses};
 use crate::spec::spec;
 
@@ -118,15 +120,23 @@ pub fn recent_session_folders(
             else {
                 continue;
             };
-            let sessions = format
-                .candidates(&root, limits.max_directory_entries, since_ms)
-                .map(|(files, _)| {
-                    if format.groups_sessions_by_folder() {
-                        newest_per_folder(&root, files)
-                    } else {
-                        with_modified(files)
-                    }
-                });
+            let sessions = collect_candidates(
+                format,
+                &root,
+                CandidateLimits {
+                    max_files: usize::MAX,
+                    max_directory_entries: limits.max_directory_entries,
+                },
+                since_ms,
+                None,
+            )
+            .map(|page| {
+                if format.groups_sessions_by_folder() {
+                    newest_per_folder(&root, page.files)
+                } else {
+                    with_modified(page.files)
+                }
+            });
             // A missing or unreadable history folder means this agent has nothing to say.
             let Ok(sessions) = sessions else {
                 continue;

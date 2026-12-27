@@ -34,9 +34,8 @@ use event_collector::{
 use path_matcher::{ActivityPathMatcher, NameMatcher};
 use pi_collector::PiSessionCollector;
 use rollout_files::{
-    collect_claude_candidates, collect_cursor_candidates, collect_rollout_candidates,
-    mark_continuation_incomplete, open_rollout_file, page_continuation_from, relative_rollout_path,
-    rollout_files, root_identity, sort_events,
+    CandidateLimits, mark_continuation_incomplete, open_rollout_file, page_continuation_from,
+    relative_rollout_path, rollout_files, root_identity, sort_events,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,25 +75,6 @@ impl TranscriptFormat {
             }
             Self::CursorAgentTranscripts => cursor_collector::is_cursor_session(relative_path),
             Self::PiSessions => pi_collector::is_pi_session(relative_path),
-        }
-    }
-
-    pub(crate) fn candidates(
-        self,
-        root: &Path,
-        max_directory_entries: usize,
-        since_ms: Option<i64>,
-    ) -> Result<(Vec<PathBuf>, bool)> {
-        match self {
-            Self::CodexRollout => collect_rollout_candidates(root, max_directory_entries, since_ms),
-            // Pi's `<cwd folder>/<session>.jsonl` is Claude Code's layout; Pi writes no subagent
-            // folders, and omp's (beside each session) hold no session `accepts_path` takes.
-            Self::ClaudeCodeProjects | Self::PiSessions => {
-                collect_claude_candidates(root, max_directory_entries, since_ms)
-            }
-            Self::CursorAgentTranscripts => {
-                collect_cursor_candidates(root, max_directory_entries, since_ms)
-            }
         }
     }
 
@@ -300,13 +280,13 @@ impl ActivityReport {
 
 /// Typed continuation for a deterministic transcript scan cycle.
 ///
-/// Relative paths are used so the cursor does not persist the user's absolute sessions path. The
-/// upper bound freezes the cycle's newest candidate, preventing newly-created files from moving
-/// the older-file frontier. Start a new cycle after this continuation becomes `None` to discover
-/// files created while the previous cycle was in progress.
+/// A relative path is used so the cursor does not persist the user's absolute sessions path. A
+/// cycle only moves on to lesser paths, so newly-created files never move the older-file
+/// frontier. Start a new cycle after this continuation becomes `None` to discover files created
+/// while the previous cycle was in progress.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct ActivityContinuation {
-    upper_bound_relative_path: String,
+    /// A transcript, or a folder ending in `/` when the page stopped before entering it.
     next_relative_path: String,
     #[serde(default)]
     cycle_incomplete: bool,
@@ -322,26 +302,18 @@ impl ActivityContinuation {
     }
 
     fn validate(&self) -> Result<()> {
-        for value in [
-            self.upper_bound_relative_path.as_str(),
-            self.next_relative_path.as_str(),
-        ] {
-            let path = Path::new(value);
-            if value.is_empty()
-                || path.is_absolute()
-                || path.components().any(|component| {
-                    matches!(
-                        component,
-                        std::path::Component::ParentDir
-                            | std::path::Component::RootDir
-                            | std::path::Component::Prefix(_)
-                    )
-                })
-            {
-                return Err(HarnessError::UnsafeRelativePath(value.to_owned()));
-            }
-        }
-        if self.next_relative_path > self.upper_bound_relative_path {
+        let path = Path::new(&self.next_relative_path);
+        if self.next_relative_path.is_empty()
+            || path.is_absolute()
+            || path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
             return Err(HarnessError::UnsafeRelativePath(
                 self.next_relative_path.clone(),
             ));
@@ -355,8 +327,8 @@ impl ActivityContinuation {
 /// Pass `None` to begin a newest-first cycle. If the returned report contains a continuation,
 /// persist it and call this function again with that cursor and the same `since_ms`. A cycle is
 /// complete only when [`ActivityReport::cycle_complete`] returns `true`; only then may the
-/// caller advance its activity high-water mark. A cursorless truncated page means a directory or
-/// aggregate bound prevented completeness and the previous high-water mark must be retained. Start
+/// caller advance its activity high-water mark. A cursorless truncated page means an aggregate
+/// bound prevented completeness and the previous high-water mark must be retained. Start
 /// a fresh cycle with `None` to discover transcripts created during an older-file scan cycle.
 /// Matching is against exact registered native path strings and agent names; malformed or
 /// unsupported records are ignored. The report contains no command input, turn identifiers, or
@@ -373,8 +345,10 @@ pub fn observe_activity_page(
     let page = rollout_files(
         format,
         sessions_root,
-        limits.max_files,
-        limits.max_directory_entries,
+        CandidateLimits {
+            max_files: limits.max_files,
+            max_directory_entries: limits.max_directory_entries,
+        },
         since_ms,
         continuation,
     )?;
