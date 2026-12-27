@@ -28,7 +28,7 @@ impl FollowedMarketplace {
     pub const fn is_due(&self, now_ms: i64) -> bool {
         match self.checked_at_ms {
             None => true,
-            Some(at) => now_ms.saturating_sub(at) >= crate::upstream::UPDATE_CHECK_INTERVAL_MS,
+            Some(at) => crate::upstream::due_again(at, now_ms),
         }
     }
 
@@ -36,7 +36,7 @@ impl FollowedMarketplace {
     pub const fn may_notify(&self, now_ms: i64) -> bool {
         match self.notified_at_ms {
             None => true,
-            Some(at) => now_ms.saturating_sub(at) >= crate::upstream::UPDATE_CHECK_INTERVAL_MS,
+            Some(at) => crate::upstream::due_again(at, now_ms),
         }
     }
 

@@ -371,6 +371,13 @@ pub struct UpstreamMemberResolution {
 
 pub const UPDATE_CHECK_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// Whether what happened daily, last at `at_ms`, is due again at `now_ms`. A time still to come
+/// was written while the clock was ahead, and says nothing about when it happened.
+#[must_use]
+pub const fn due_again(at_ms: i64, now_ms: i64) -> bool {
+    at_ms > now_ms || now_ms.saturating_sub(at_ms) >= UPDATE_CHECK_INTERVAL_MS
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateCheckErrorKind {
     FolderMissing,
@@ -475,13 +482,12 @@ impl UpstreamCheck {
     #[must_use]
     pub const fn due(&self, now_ms: i64) -> bool {
         matches!(self.error_kind, Some(UpdateCheckErrorKind::Offline))
-            || now_ms.saturating_sub(self.checked_at_ms) >= UPDATE_CHECK_INTERVAL_MS
+            || due_again(self.checked_at_ms, now_ms)
     }
 
     #[must_use]
     pub fn may_notify(&self, now_ms: i64) -> bool {
-        self.notified_at_ms
-            .is_none_or(|at| now_ms.saturating_sub(at) >= UPDATE_CHECK_INTERVAL_MS)
+        self.notified_at_ms.is_none_or(|at| due_again(at, now_ms))
     }
 }
 
@@ -1027,6 +1033,24 @@ mod tests {
         assert!(paused[0].offered_update().is_some());
         assert!(sources_to_notify(&paused, 0).is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn a_check_recorded_while_the_clock_was_ahead_is_due_at_once() {
+        let ahead = UpstreamCheck {
+            checked_at_ms: 10 * UPDATE_CHECK_INTERVAL_MS,
+            notified_at_ms: Some(10 * UPDATE_CHECK_INTERVAL_MS),
+            ..check(None)
+        };
+        assert!(ahead.due(UPDATE_CHECK_INTERVAL_MS));
+        assert!(ahead.may_notify(UPDATE_CHECK_INTERVAL_MS));
+        for (elapsed, due) in [
+            (0, false),
+            (UPDATE_CHECK_INTERVAL_MS - 1, false),
+            (UPDATE_CHECK_INTERVAL_MS, true),
+        ] {
+            assert_eq!(due_again(5, 5 + elapsed), due, "{elapsed} ms later");
+        }
     }
 
     #[test]

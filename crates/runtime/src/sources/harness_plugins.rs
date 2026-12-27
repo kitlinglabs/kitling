@@ -23,8 +23,8 @@ use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::one_click::{InstallChoices, one_click_members};
 use engine::plugin_provision::{AwaitingPlugin, HarnessPluginsReport};
 use engine::upstream::{
-    InstallOrigin, ReviewedMember, ReviewedUpstream, UPDATE_CHECK_INTERVAL_MS, UpdateCheckWrite,
-    UpstreamAnswer, UpstreamQuery,
+    InstallOrigin, ReviewedMember, ReviewedUpstream, UpdateCheckWrite, UpstreamAnswer,
+    UpstreamQuery, due_again,
 };
 use harnesses::capabilities::added_permissions;
 use harnesses::marketplace::plugin::plugin_member_files;
@@ -70,7 +70,7 @@ impl FailedPlugins {
     fn waits(&self, plugin: &AwaitingPlugin, now_ms: i64) -> bool {
         self.lock()
             .get(&(plugin.repository.clone(), plugin.plugin.clone()))
-            .is_some_and(|at| now_ms.saturating_sub(*at) < UPDATE_CHECK_INTERVAL_MS)
+            .is_some_and(|at| !due_again(*at, now_ms))
     }
 
     fn record(&self, plugin: &AwaitingPlugin, now_ms: i64) {
