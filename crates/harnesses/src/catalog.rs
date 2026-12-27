@@ -803,34 +803,16 @@ pub(crate) fn keep_as_found(
 /// Whether the Library's files, read as discovery reads them, already say who may run
 /// `resource`.
 fn files_say_the_policy(resource: &Resource, harness: HarnessId, bundle: &CanonicalBundle) -> bool {
-    let files = bundle
-        .files()
-        .iter()
-        .map(|file| domain::discovery::DiscoveryFile {
-            manifest: domain::resource::ResourceFile {
-                relative_path: file.relative_path.clone(),
-                digest: String::new(),
-                size: 0,
-                media_type: file.media_type.clone(),
-                executable: file.executable,
-            },
-            content: file.content.clone(),
-        })
-        .collect::<Vec<_>>();
-    files
-        .iter()
-        .find(|file| file.manifest.relative_path == resource.entrypoint_path)
-        .is_some_and(|entrypoint| {
-            crate::discovery::candidate_metadata::metadata_for(
-                resource.kind,
-                resource.format,
-                harness,
-                &files,
-                &entrypoint.content,
-            )
-            .invocation_policy
-                == resource.invocation_policy
-        })
+    crate::discovery::candidate_metadata::stated_invocation_policy(
+        resource.kind,
+        resource.format,
+        harness,
+        &resource.entrypoint_path,
+        bundle
+            .files()
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.content.as_slice())),
+    ) == Some(resource.invocation_policy)
 }
 
 pub fn render(

@@ -14,8 +14,11 @@ use domain::{
         DiscoveryFile, DiscoveryLocation, DiscoveryStatus, MetadataRepair,
     },
     harness::HarnessId,
-    resource::{InvocationPolicy, InvocationSetting, RepresentationFormat, ResourceKind, slugify},
-    skill_frontmatter::frontmatter_value,
+    resource::{
+        InvocationPolicy, InvocationSetting, RepresentationFormat, ResourceFile, ResourceKind,
+        slugify,
+    },
+    skill_frontmatter::{frontmatter_value, yaml_bool},
 };
 use std::path::Path;
 
@@ -204,6 +207,34 @@ pub fn declared_metadata(candidate: &DiscoveryCandidate) -> DeclaredMetadata {
     .declared
 }
 
+/// Who a Resource's own `files` say may run it, read as discovery reads them in `harness`.
+/// `None` when they hold no `entrypoint_path`.
+pub fn stated_invocation_policy<'a>(
+    kind: ResourceKind,
+    format: RepresentationFormat,
+    harness: HarnessId,
+    entrypoint_path: &str,
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+) -> Option<InvocationPolicy> {
+    let files = files
+        .into_iter()
+        .map(|(relative_path, content)| DiscoveryFile {
+            manifest: ResourceFile {
+                relative_path: relative_path.to_owned(),
+                digest: String::new(),
+                size: 0,
+                media_type: String::new(),
+                executable: false,
+            },
+            content: content.to_vec(),
+        })
+        .collect::<Vec<_>>();
+    let entrypoint = files
+        .iter()
+        .find(|file| file.manifest.relative_path == entrypoint_path)?;
+    Some(metadata_for(kind, format, harness, &files, &entrypoint.content).invocation_policy)
+}
+
 pub(crate) fn after_leading_comments(text: &str) -> &str {
     let mut rest = text.trim_start_matches('\u{feff}').trim_start();
     while let Some(comment) = rest.strip_prefix("<!--") {
@@ -293,26 +324,23 @@ pub(crate) fn metadata_for(
         } else if let Some(value) = line.strip_prefix("description:") {
             description = Some(frontmatter_value(value, &mut lines));
         } else if let Some(value) = line.strip_prefix("disable-model-invocation:") {
-            declares_policy |= matches!(value.trim(), "true" | "false");
-            invocation_policy.allow_model_invocation = match value.trim() {
-                "true" => false,
-                "false" => true,
-                _ => invocation_policy.allow_model_invocation,
-            };
+            if let Some(disabled) = yaml_bool(value) {
+                declares_policy = true;
+                invocation_policy.allow_model_invocation = !disabled;
+            }
         } else if let Some(value) = line.strip_prefix("user-invocable:") {
-            declares_policy |= matches!(value.trim(), "true" | "false");
-            invocation_policy.user = match value.trim() {
-                "true" => InvocationSetting::Allow,
-                "false" => InvocationSetting::Deny,
-                _ => InvocationSetting::Inherit,
+            let stated = yaml_bool(value);
+            declares_policy |= stated.is_some();
+            invocation_policy.user = match stated {
+                Some(true) => InvocationSetting::Allow,
+                Some(false) => InvocationSetting::Deny,
+                None => InvocationSetting::Inherit,
             };
-        } else if let Some(value) = line.strip_prefix("autoinvoke:") {
-            declares_policy |= matches!(value.trim(), "true" | "false");
-            invocation_policy.allow_model_invocation = match value.trim() {
-                "true" => true,
-                "false" => false,
-                _ => invocation_policy.allow_model_invocation,
-            };
+        } else if let Some(value) = line.strip_prefix("autoinvoke:")
+            && let Some(allowed) = yaml_bool(value)
+        {
+            declares_policy = true;
+            invocation_policy.allow_model_invocation = allowed;
         }
     }
     let valid = match kind {

@@ -228,6 +228,54 @@ where
         Ok(plan.resource)
     }
 
+    /// Makes a new version of a Resource that differs only in who may run it: its files stay
+    /// byte for byte.
+    pub fn correct_invocation_policy(
+        &self,
+        data_root: &Path,
+        resource_id: &domain::identifiers::ResourceId,
+        policy: InvocationPolicy,
+        expected_head: &domain::identifiers::RevisionId,
+        origin: RevisionOrigin,
+    ) -> Result<Resource, AuthoringError> {
+        let mut session = LibraryWriteSession::acquire(data_root)?;
+        let mut snapshot = load_for_write(&mut session, false)?;
+        let index = snapshot
+            .resources
+            .iter()
+            .position(|resource| resource.id == resource_id.as_str())
+            .ok_or_else(|| {
+                NotFoundError::new(
+                    "Resource was not found",
+                    "Resource",
+                    resource_id.to_string(),
+                )
+            })?;
+        hydrate_for_write(data_root, &mut snapshot.resources[index])?;
+        let current = snapshot.resources[index].clone();
+        let actual_head = current_resource_head(&mut session, &current.id)?;
+        Precondition::Head(expected_head.clone()).check(
+            &current.id,
+            actual_head.as_ref(),
+            &current,
+        )?;
+        let bundle = read_bundle(data_root, &current)?;
+        let mut next = current.clone();
+        next.update_invocation_policy(policy)?;
+        next.touch(validate_generated(&self.clock.now(), "clock")?)?;
+        let transition = current.transition_to(next)?;
+        apply_resource_transition(&mut snapshot, index, transition)?;
+        commit(
+            &mut session,
+            &snapshot,
+            resource_id.as_str(),
+            &bundle,
+            &RevisionOrigins::every(origin),
+            &self.ids,
+        )?;
+        Ok(snapshot.resources.swap_remove(index))
+    }
+
     /// Replaces a skill's `evals/` folder with `files` (paths relative to the skill, each inside
     /// `evals/`), as one new revision on top of `expected_head` recorded with `origin` (the
     /// user's own edit, or the agent that saved it). The skill's other files stay byte for

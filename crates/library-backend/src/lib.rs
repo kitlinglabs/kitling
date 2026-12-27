@@ -57,6 +57,7 @@ mod index;
 mod installation;
 mod last_bundle;
 pub mod library_file;
+mod misread_policies;
 mod mutations;
 mod name_clash;
 mod numbered_copies;

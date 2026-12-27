@@ -107,6 +107,26 @@ where
     result.trim().to_owned()
 }
 
+/// Reads a YAML boolean in any case, where `value` is the text after the key's colon and may
+/// end in a comment. `None` for anything else.
+#[must_use]
+pub fn yaml_bool(value: &str) -> Option<bool> {
+    let end = value
+        .char_indices()
+        .find(|&(index, character)| {
+            character == '#' && (index == 0 || value[..index].ends_with([' ', '\t']))
+        })
+        .map_or(value.len(), |(index, _)| index);
+    let value = value[..end].trim();
+    if value.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if value.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Whether a block scalar's header (`>`, `|-`, `>2 # note`) starts a literal one, and the
 /// indentation it states. `None` for a value that is no such header.
 fn block_header(value: &str) -> Option<(bool, Option<usize>)> {
@@ -424,6 +444,23 @@ fn unescape_double_quoted(inner: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_boolean_is_read_in_any_case_and_before_a_comment() {
+        for (value, expected) in [
+            (" true", Some(true)),
+            (" True", Some(true)),
+            (" FALSE ", Some(false)),
+            (" true # deploys to prod", Some(true)),
+            (" false\t# manual", Some(false)),
+            (" true#no comment", None),
+            (" # only a comment", None),
+            (" yes", None),
+            ("", None),
+        ] {
+            assert_eq!(yaml_bool(value), expected, "{value:?}");
+        }
+    }
 
     #[test]
     fn identity_rewrites_only_name_and_description() {

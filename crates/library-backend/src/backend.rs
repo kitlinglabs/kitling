@@ -982,6 +982,12 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         }
 
         self.ensure_catalog_runtime_evidence();
+        if request.full_scan
+            && !self.preview
+            && let Err(error) = self.correct_misread_policies()
+        {
+            tracing::warn!(%error, "could not read misread run settings again");
+        }
         let awaited = self.awaited_delivery.current();
         let active_harnesses = self.active_harnesses();
         let (snapshot, indexed_model, trusted) = self.with_index_store(|store| {

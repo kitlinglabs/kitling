@@ -508,6 +508,64 @@ fn parses_native_invocation_metadata_without_rewriting_source() -> TestResult {
 }
 
 #[test]
+fn a_run_setting_with_a_comment_or_capitals_is_read() -> TestResult {
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".codex"))?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    for (harness, folder, header, openai, expected) in [
+        (
+            HarnessId::ClaudeCode,
+            ".claude/skills/deploy",
+            "disable-model-invocation: true # deploys to prod\nuser-invocable: TRUE",
+            None,
+            (false, InvocationSetting::Allow),
+        ),
+        (
+            HarnessId::Cursor,
+            ".cursor/skills/lint",
+            "autoinvoke: False\nuser-invocable: false # model only",
+            None,
+            (false, InvocationSetting::Deny),
+        ),
+        (
+            HarnessId::Codex,
+            ".agents/skills/release",
+            "license: MIT",
+            Some("policy:\n  allow_implicit_invocation: false # manual\n"),
+            (false, InvocationSetting::Inherit),
+        ),
+    ] {
+        let skill = home.path().join(folder);
+        fs::create_dir_all(skill.join("agents"))?;
+        fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: tool\ndescription: A tool\n{header}\n---\n"),
+        )?;
+        if let Some(openai) = openai {
+            fs::write(skill.join("agents/openai.yaml"), openai)?;
+        }
+        let scan = discover_native_resources_for_harness(&environment, &[], harness)?;
+        let policies = scan
+            .candidates
+            .iter()
+            .filter(|candidate| {
+                candidate
+                    .item
+                    .locations
+                    .iter()
+                    .any(|location| Path::new(&location.logical_path).ends_with(folder))
+            })
+            .map(|candidate| {
+                let policy = candidate.invocation_policy;
+                (policy.allow_model_invocation, policy.user)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(policies, [expected], "{folder}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parses_codex_invocation_policy_from_supplemental_metadata() -> TestResult {
     let home = tempdir()?;
     let disabled = home.path().join(".agents/skills/disabled");

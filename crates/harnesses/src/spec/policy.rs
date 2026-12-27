@@ -18,6 +18,7 @@ use domain::{
         Compatibility, InstructionConfig, InvocationPolicy, InvocationSetting, NativeSourceRef,
         RepresentationFormat, Resource, ResourceKind, Scope,
     },
+    skill_frontmatter::yaml_bool,
 };
 
 use crate::filesystem::inspection::path_belongs_to_root;
@@ -768,11 +769,7 @@ impl HarnessSpec {
                 codec_or_passthrough(&supplemental.codec)
                     .metadata_values(content, key)
                     .into_iter()
-                    .find_map(|value| match value.as_str() {
-                        "true" => Some(true),
-                        "false" => Some(false),
-                        _ => None,
-                    })
+                    .find_map(|value| yaml_bool(&value))
             })
             .unwrap_or(true)
     }

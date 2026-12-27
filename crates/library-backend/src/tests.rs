@@ -63,6 +63,7 @@ mod former_copies;
 mod harness_links;
 mod installation;
 mod library_file;
+mod misread_policies;
 mod mutations;
 mod name_clashes;
 mod new_members;

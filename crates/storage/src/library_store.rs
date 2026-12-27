@@ -666,6 +666,22 @@ impl LibraryStore {
     }
 }
 
+/// Set once the run settings an earlier Kitling misread from files were read again.
+const MISREAD_POLICIES_CORRECTED_KEY: &str = "misread_policies_corrected";
+
+impl LibraryStore {
+    pub fn misread_policies_corrected(&self) -> Result<bool, LibraryError> {
+        meta_get(&self.connection, MISREAD_POLICIES_CORRECTED_KEY)
+            .map(|value| value.is_some())
+            .context("read the misread run settings correction")
+    }
+
+    pub fn record_misread_policies_corrected(&self) -> Result<(), LibraryError> {
+        meta_set(&self.connection, MISREAD_POLICIES_CORRECTED_KEY, "1")
+            .context("record the misread run settings correction")
+    }
+}
+
 /// What the cleanup of Kitling's copies beside a harness's own plugin did, for the one-time
 /// notice: the receipts it removed and the edited copies it kept. Nothing is recorded after the
 /// notice is dismissed.
