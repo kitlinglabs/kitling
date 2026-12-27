@@ -315,14 +315,23 @@ impl SetupView {
         self.first_tool_focus.is_focused(window)
     }
 
-    fn advance(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.saving.is_some() {
+    /// Whether the step shows what its button agrees to: the harnesses on this Mac, then what
+    /// turning them on will change.
+    fn knows_what_to_save(&self, cx: &App) -> bool {
+        match self.step(cx) {
+            SetupStep::Tools => Self::detection_landed(cx),
+            SetupStep::Review => self.review.read(cx).is_ready(),
+            SetupStep::Sources | SetupStep::Agents | SetupStep::Ready => true,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.saving.is_some() || !self.knows_what_to_save(cx) {
             return;
         }
         let plan = self.plan(cx);
         let step = self.step(cx);
         match step {
-            SetupStep::Review if !self.review.read(cx).is_ready() => {}
             step if step == plan.saving_step() => self.save_choices(window, cx),
             step @ (SetupStep::Tools
             | SetupStep::Review
@@ -790,7 +799,7 @@ impl SetupView {
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
         let os = cx.platform_info().os;
         let (label, enabled) = footer_primary(step, primary, finds_none);
-        let enabled = enabled && (step != SetupStep::Review || self.review.read(cx).is_ready());
+        let enabled = enabled && self.knows_what_to_save(cx);
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
         let exit = footer_exit(

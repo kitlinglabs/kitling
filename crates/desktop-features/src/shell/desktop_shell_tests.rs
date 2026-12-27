@@ -3279,6 +3279,27 @@ fn a_setup_reopened_on_agents_waits_for_detection(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn setup_continues_only_once_it_knows_which_harnesses_there_are(cx: &mut gpui::TestAppContext) {
+    use crate::routes::setup::setup_route::SetupStep;
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
+    shell.update_in(cx, |view, window, cx| {
+        desktop_app::supervisor::ApplicationSupervisor::install_for_test(cx);
+        view.setup_route.update(cx, |route, cx| {
+            route.update_session(SetupSession::retry, cx);
+            route.update_session(SetupSession::await_choices, cx);
+            route.set_step(SetupStep::Tools, cx);
+        });
+        view.set_route(Route::Setup, window, cx);
+        shown_setup(view).update(cx, |setup, cx| setup.advance(window, cx));
+    });
+    settle(cx);
+    assert!(!harnesses_confirmed(cx));
+    click_rendered(&["setup-continue"], cx);
+    cx.run_until_parked();
+    assert!(harnesses_confirmed(cx), "none was found: Library only");
+}
+
+#[gpui::test]
 fn an_empty_setup_confirms_library_only(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
     use domain::harness::HarnessId;
