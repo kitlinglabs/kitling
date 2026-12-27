@@ -200,7 +200,13 @@ impl MutationOutcome {
                 }
             }
             // A Project's Resources can follow a source installed into it.
-            Self::UpstreamUpdatesSet { .. } | Self::ProjectRemoved { .. } => MutationEffects {
+            Self::UpstreamUpdatesSet { .. } => MutationEffects {
+                sources_changed: true,
+                ..MutationEffects::default()
+            },
+            // Resources that were only in the Project left the Library or are off.
+            Self::ProjectRemoved { .. } => MutationEffects {
+                resources: ChangedResources::Lists,
                 sources_changed: true,
                 ..MutationEffects::default()
             },

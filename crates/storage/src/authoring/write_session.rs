@@ -23,7 +23,7 @@ use domain::{
     identifiers::{BundleDigest, ResourceId, RevisionId},
     installation::InstallationReceipt,
     library::LibrarySnapshot,
-    resource::{Resource, SourceStatus},
+    resource::{Resource, ResourceKind, SourceStatus},
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -619,8 +619,10 @@ impl LibraryWriteSession {
 
 impl LibraryWriteSession {
     /// Removes each Resource that came only from the Project's repository and has no copy
-    /// elsewhere, since the repository keeps its own files. `target_ids`' files were removed
-    /// before. Returns the removed Resources' ids.
+    /// elsewhere, since the repository keeps its own files. One that belonged to this Project
+    /// alone (a source installed into it) is turned off instead: without the Project it would
+    /// go to every harness. `target_ids`' files were removed before. Returns the removed
+    /// Resources' ids.
     pub fn remove_project(
         &mut self,
         project_id: &str,
@@ -634,7 +636,7 @@ impl LibraryWriteSession {
             .ok_or_else(|| {
                 NotFoundError::new("Project was not found", "Project", project_id.to_owned())
             })?;
-        snapshot.projects.remove(index);
+        let project = snapshot.projects.remove(index);
         snapshot
             .installation_receipts
             .retain(|receipt| !target_ids.contains(&receipt.target_id.to_string()));
@@ -643,6 +645,7 @@ impl LibraryWriteSession {
         };
         let mut removed = Vec::new();
         let mut unlinked = Vec::new();
+        let mut homeless = Vec::new();
         let mut kept = Vec::with_capacity(snapshot.resources.len());
         for resource in std::mem::take(&mut snapshot.resources) {
             let copied_elsewhere = snapshot
@@ -654,7 +657,19 @@ impl LibraryWriteSession {
                 && !copied_elsewhere
             {
                 removed.push(resource);
-            } else if resource.sources.iter().any(from_project) {
+                continue;
+            }
+            if project.includes_resource(&resource.id)
+                && !copied_elsewhere
+                && resource.kind != ResourceKind::Instruction
+                && !snapshot
+                    .projects
+                    .iter()
+                    .any(|other| other.includes_resource(&resource.id))
+            {
+                homeless.push(resource.id.clone());
+            }
+            if resource.sources.iter().any(from_project) {
                 unlinked.push(resource.id.clone());
                 let mut fields = resource.into_fields();
                 fields.sources.retain(|source| !from_project(source));
@@ -676,6 +691,8 @@ impl LibraryWriteSession {
                 expected_bundle_digest: &resource.bundle_digest,
             })
             .collect::<Vec<_>>();
+        // Turned off first: stopped in between, none of them is delivered.
+        self.store()?.turn_off(&homeless)?;
         // With no canonical bundle to remove, the publication has no files to journal.
         if removals.is_empty() {
             commit_resource_metadata(self, &snapshot, &unlinked)?;

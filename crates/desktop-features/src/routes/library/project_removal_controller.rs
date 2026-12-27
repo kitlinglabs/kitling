@@ -9,7 +9,8 @@ use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 
 pub(crate) const REMOVE_PROJECT_DETAIL: &str = "Kitling removes the copies it added to this \
-repository and forgets the project on this Mac. The repository's own files stay where they are.";
+repository and forgets the project on this Mac. Skills added only to this project are turned off. \
+The repository's own files stay where they are.";
 const REMOVE_PROJECT_FAILED: &str = "Couldn't remove the project. Try again.";
 pub(crate) const REMOVE_PROJECT_CONFIRM: &str = "Remove project";
 

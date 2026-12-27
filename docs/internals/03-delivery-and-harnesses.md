@@ -62,7 +62,7 @@ When both Codex and Claude Code are active at user scope for a Skill or Instruct
 
 - **Receipt-verified removal:** Removal checks every entry against the receipt's path, digest, and mode, quarantines the artifact, and deletes only after re-verification. Added or modified files block automatic hard deletion.
 - **Changed harness copies:** When deleting a Resource whose delivered copy changed in a harness, Kitling stops (`ChangedInHarness`); if the user confirms in the app, changed copies are moved to the macOS Trash rather than hard-deleted. Tracked user symlinks into external folders are unlinked without touching their target.
-- **Off state:** Turning a Skill, Agent, or Command off removes Kitling's delivered copies across every harness while retaining the Resource, its revision history, evals, and tags—and suppresses delivery to any harness or Project added later.
+- **Off state:** Turning a Skill, Agent, or Command off removes Kitling's delivered copies across every harness while retaining the Resource, its revision history, evals, and tags—and suppresses delivery to any harness or Project added later. Removing a Project turns off the Resources that belonged to it alone, such as a source installed into it, because without the Project they would go to every harness.
 
 ## Harness plugins and edited copies
 

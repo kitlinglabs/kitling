@@ -3395,6 +3395,34 @@ fn a_project_install_previews_that_projects_targets_and_binds_deselection_to_the
 }
 
 #[test]
+fn removing_a_project_turns_off_what_was_installed_only_there() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (_folder, project_id) = add_project(&fixture)?;
+    let first = two_members('a', "#!/bin/sh\n")?;
+    let into = preview_into(&fixture, &first, Some(&project_id))?;
+    let reviewed = reviewed_into(&first, &into, Some(&project_id), |_| false)?;
+    let (_, installed) = committed(install_as(&fixture, &first, reviewed, Actor::app())?)?;
+
+    fixture
+        .coordinator
+        .mutate_as(LibraryMutation::RemoveProject { project_id }, Actor::app())?;
+
+    for resource_id in &installed {
+        let detail = detail_of(&fixture, resource_id)?;
+        assert!(detail.off, "{resource_id} stays in the Library, off");
+        assert!(
+            detail.targets.iter().all(|target| {
+                !engine::target_application::automatic_target_is_eligible(&detail, target)
+            }),
+            "no user Target receives it"
+        );
+    }
+    let own = detail_of(&fixture, &own_skill_id(&fixture)?)?;
+    assert!(!own.off, "the user's own skill was never the Project's");
+    Ok(())
+}
+
+#[test]
 fn an_untrusted_project_receives_no_install() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (_folder, project_id) = add_untrusted_project(&fixture)?;
