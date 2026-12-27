@@ -68,16 +68,17 @@ pub fn skill_document(resource: &Resource) -> String {
 
 fn framed_skill_document(resource: &Resource, heading: bool) -> String {
     if let Some((mut header, body)) = split_skill_frontmatter(&resource.entrypoint_content) {
-        let has_name = frontmatter_field_present(&header, "name:");
-        let has_description = frontmatter_field_present(&header, "description:");
+        let has_name = frontmatter_field_present(&header, "name");
+        let has_description = frontmatter_field_present(&header, "description");
         if !has_name {
-            header.push(format!("name: {}", yaml_scalar(&resource.slug)));
+            set_frontmatter_field(&mut header, "name", Some(&yaml_scalar(&resource.slug)));
         }
         if !has_description {
-            header.push(format!(
-                "description: {}",
-                yaml_scalar(&resource.description)
-            ));
+            set_frontmatter_field(
+                &mut header,
+                "description",
+                Some(&yaml_scalar(&resource.description)),
+            );
         }
         if has_name && has_description {
             return resource.entrypoint_content.clone();

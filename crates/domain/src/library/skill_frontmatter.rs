@@ -180,26 +180,47 @@ fn closes_quote(text: &str, quote: char) -> bool {
     false
 }
 
+/// The lines of `header` that hold the top-level `field`: its key and the lines its value
+/// continues on. A key nested in another field is that field's, never this one.
+fn top_level_field(header: &[String], field: &str) -> Option<std::ops::Range<usize>> {
+    let start = header.iter().position(|line| {
+        line.strip_prefix(field)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    })?;
+    // YAML lets a list's items sit unindented under their key.
+    let continues =
+        |line: &str| line.starts_with([' ', '\t']) || line == "-" || line.starts_with("- ");
+    let mut end = start + 1;
+    for (index, line) in header.iter().enumerate().skip(end) {
+        if continues(line) {
+            end = index + 1;
+        } else if !line.trim().is_empty() {
+            break;
+        }
+    }
+    Some(start..end)
+}
+
+/// Whether `header` gives the top-level `field` a value, on its own line or the ones after it.
 #[must_use]
 pub fn frontmatter_field_present(header: &[String], field: &str) -> bool {
-    header.iter().any(|line| {
-        line.trim_start()
-            .strip_prefix(field)
-            .is_some_and(|value| !value.trim().is_empty())
+    top_level_field(header, field).is_some_and(|lines| {
+        lines.len() > 1
+            || header[lines.start]
+                .split_once(':')
+                .is_some_and(|(_, value)| !value.trim().is_empty())
     })
 }
 
+/// Sets the top-level `field` in place, or takes it out, with every line of its old value. A
+/// new field goes last.
 pub fn set_frontmatter_field(header: &mut Vec<String>, field: &str, value: Option<&str>) {
-    let existing = header
-        .iter()
-        .position(|line| line.trim_start().starts_with(&format!("{field}:")));
-    match (existing, value) {
-        (Some(index), Some(value)) => header[index] = format!("{field}: {value}"),
-        (Some(index), None) => {
-            header.remove(index);
+    let line = value.map(|value| format!("{field}: {value}"));
+    match top_level_field(header, field) {
+        Some(lines) => {
+            header.splice(lines, line);
         }
-        (None, Some(value)) => header.push(format!("{field}: {value}")),
-        (None, None) => {}
+        None => header.extend(line),
     }
 }
 
@@ -253,28 +274,12 @@ pub fn with_skill_identity(
         },
     };
     let mut rebuilt = header.clone();
-    replace_top_level_field(&mut rebuilt, "name", &yaml_scalar(slug));
-    replace_top_level_field(&mut rebuilt, "description", &yaml_scalar(description));
+    set_frontmatter_field(&mut rebuilt, "name", Some(&yaml_scalar(slug)));
+    set_frontmatter_field(&mut rebuilt, "description", Some(&yaml_scalar(description)));
     if whole && rebuilt == header {
         return content.to_owned();
     }
     format!("---\n{}\n---\n{tail}", rebuilt.join("\n"))
-}
-
-fn replace_top_level_field(header: &mut Vec<String>, field: &str, value: &str) {
-    let line = format!("{field}: {value}");
-    let Some(index) = header.iter().position(|line| {
-        line.strip_prefix(field)
-            .is_some_and(|rest| rest.trim_start().starts_with(':'))
-    }) else {
-        header.push(line);
-        return;
-    };
-    let continued = header[index + 1..]
-        .iter()
-        .take_while(|line| line.starts_with([' ', '\t']) || line.trim().is_empty())
-        .count();
-    header.splice(index..=index + continued, [line]);
 }
 
 /// Renders `value` as a single-line YAML scalar that is safe to interpolate after `key: `.
@@ -552,6 +557,67 @@ mod tests {
                 ))
                 .as_deref(),
                 Some("First")
+            );
+        }
+    }
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_field_is_set_at_the_top_level_with_every_line_of_its_old_value() {
+        for (header, field, value, expected) in [
+            (
+                "metadata:\n  model: inner",
+                "model",
+                Some("outer"),
+                "metadata:\n  model: inner\nmodel: outer",
+            ),
+            (
+                "metadata:\n  name: x\nname: old\nmodel: m",
+                "name",
+                Some("new"),
+                "metadata:\n  name: x\nname: new\nmodel: m",
+            ),
+            (
+                "metadata:\n  model: inner",
+                "model",
+                None,
+                "metadata:\n  model: inner",
+            ),
+            (
+                "description: >\n  one\n\n  two\n\nmodel: m",
+                "description",
+                Some("short"),
+                "description: short\n\nmodel: m",
+            ),
+            (
+                "tools:\n- Read\n- Bash\nmodel: m",
+                "tools",
+                None,
+                "model: m",
+            ),
+            ("name: a\nnames: b", "names", None, "name: a"),
+        ] {
+            let mut edited = lines(header);
+            set_frontmatter_field(&mut edited, field, value);
+            assert_eq!(edited, lines(expected), "{field} in {header:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_top_level_value_makes_a_field_present() {
+        for (header, present) in [
+            ("description: Reviews", true),
+            ("description:\n  Reviews", true),
+            ("description:", false),
+            ("metadata:\n  description: inner", false),
+        ] {
+            assert_eq!(
+                frontmatter_field_present(&lines(header), "description"),
+                present,
+                "{header:?}"
             );
         }
     }

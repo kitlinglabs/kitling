@@ -81,7 +81,7 @@ pub fn renamed(resource: &Resource, name: String) -> Result<Cow<'_, Resource>> {
     let plugin = resource.plugin().map(ToOwned::to_owned);
     let mut fields = resource.clone().into_fields();
     if let Some((mut header, body)) = split_skill_frontmatter(&fields.entrypoint_content)
-        && frontmatter_field_present(&header, "name:")
+        && frontmatter_field_present(&header, "name")
     {
         set_frontmatter_field(&mut header, "name", Some(&yaml_scalar(&name)));
         fields.entrypoint_content = format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
