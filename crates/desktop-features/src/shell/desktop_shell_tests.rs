@@ -58,6 +58,39 @@ fn opening_settings_or_returning_to_the_window_checks_an_unreachable_account_aga
     assert_eq!(checks.get(), 2, "returning to the window");
 }
 
+#[gpui::test]
+fn escape_on_a_page_without_details_changes_no_history(cx: &mut gpui::TestAppContext) {
+    use crate::actions::CloseResourceDetails;
+    let (view, _, cx) = mount(cx, Route::Skills, 2, ShellFrame::cached);
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-0", Some(true), cx);
+        view.show_prompts(&ShowPrompts, window, cx);
+    });
+    settle(cx);
+    let history = |cx: &gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let state = view.shell_state().read(cx);
+            (
+                state.history().current().clone(),
+                view.resource_route.read(cx).selected_id(cx).cloned(),
+            )
+        })
+    };
+    let before = history(cx);
+    assert!(before.1.is_some(), "Skills keeps its selection");
+
+    view.update_in(cx, |view, window, cx| {
+        view.close_resource_details(&CloseResourceDetails, window, cx);
+    });
+    assert_eq!(history(cx), before);
+
+    view.update_in(cx, |view, window, cx| {
+        view.show_skills(&ShowSkills, window, cx);
+        view.close_resource_details(&CloseResourceDetails, window, cx);
+    });
+    assert_eq!(history(cx).1, None);
+}
+
 fn begin_mutation(
     view: &Entity<KitlingDesktop>,
     cx: &mut gpui::VisualTestContext,

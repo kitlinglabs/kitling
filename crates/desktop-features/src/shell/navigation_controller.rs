@@ -452,6 +452,11 @@ impl KitlingDesktop {
         if self.editor_open(cx) {
             return;
         }
+        // Only a Library page shows details; the selection it keeps for its return stays.
+        if !self.route(cx).is_library() {
+            cx.propagate();
+            return;
+        }
         self.navigate(cx, |this, cx| {
             this.resource_route.update(cx, |route, cx| {
                 route.close_inspector_with_window(window, cx);
