@@ -13,6 +13,7 @@ use harnesses::spec::HeadlessSpec;
 use harnesses::spec::display_name;
 use harnesses::trial::{Env, Next};
 
+use super::environment::login_environment;
 use super::process::{self, Stdin};
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -133,11 +134,10 @@ pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
         return SignIn::Unknown;
     }
     let mut check = Command::new(&setup.command);
-    check.args(&setup.spec.login_check_args).env_clear().envs(
-        ["PATH", "HOME"]
-            .iter()
-            .filter_map(|key| env(key).map(|value| (*key, value))),
-    );
+    check
+        .args(&setup.spec.login_check_args)
+        .env_clear()
+        .envs(login_environment(setup.harness, env));
     match process::run(
         &mut check,
         Stdin::Null,

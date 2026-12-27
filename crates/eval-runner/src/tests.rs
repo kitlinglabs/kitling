@@ -1072,6 +1072,43 @@ fn a_harness_says_whether_it_is_signed_in_by_its_check() -> TestResult {
     Ok(())
 }
 
+/// A judge, a sign-in check and the model list use the login trials use, wherever `CODEX_HOME`
+/// keeps it.
+#[test]
+fn every_child_with_the_users_login_gets_the_folder_it_is_in() -> TestResult {
+    let folder = TempDir::new()?;
+    let record = folder.path().join("record");
+    let mut setup = fake_harness(
+        folder.path(),
+        &format!("echo \"$CODEX_HOME\" >> '{}'", record.display()),
+    )?;
+    setup.harness = HarnessId::Codex;
+    setup.spec = harnesses::spec::spec(HarnessId::Codex)
+        .headless
+        .as_ref()
+        .ok_or("Codex has a headless spec")?;
+    let env = |name: &str| match name {
+        "CODEX_HOME" => Some("/Users/me/codex-work".into()),
+        name => lookup(name),
+    };
+    let judge = super::helper::EvalHelper {
+        harness: HarnessId::Codex,
+        command: setup.command.clone(),
+        model: "gpt-5".to_owned(),
+        effort: None,
+    };
+    let never = AtomicBool::new(false);
+    // Only what each child was given matters: the fake answers none of them.
+    let _ = judge.ask("{}", "?", Duration::from_secs(20), &env, &never);
+    let _ = super::probe::signed_in(&setup, &env);
+    let _ = super::catalog::model_catalog(&setup, &env);
+    assert_eq!(
+        fs::read_to_string(&record)?,
+        "/Users/me/codex-work\n".repeat(3)
+    );
+    Ok(())
+}
+
 #[test]
 fn only_a_trigger_trial_caps_its_turns() -> TestResult {
     let fixture = skill_with(&[

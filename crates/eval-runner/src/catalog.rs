@@ -14,7 +14,7 @@ use harnesses::spec::{HeadlessAuth, ModelCatalogKind};
 use harnesses::trial::{Env, Next};
 use serde_json::Value;
 
-use super::environment::PASSED_THROUGH;
+use super::environment::login_environment;
 use super::probe::HarnessSetup;
 use super::process::{self, Ending, Stdin};
 
@@ -57,8 +57,10 @@ pub fn model_catalog(
         .args(&catalog.args)
         .current_dir(folder.path())
         .env_clear()
+        .envs(login_environment(setup.harness, env))
         .envs(
-            catalog_variables(&setup.spec.auth)
+            auth_variables(&setup.spec.auth)
+                .iter()
                 .filter_map(|key| env(key).map(|value| (key, value))),
         );
     let stdin = catalog.stdin.as_ref().map(|line| format!("{line}\n"));
@@ -90,15 +92,11 @@ pub fn model_catalog(
     models
 }
 
-fn catalog_variables(auth: &HeadlessAuth) -> impl Iterator<Item = &str> {
-    let auth_vars = match auth {
-        HeadlessAuth::EnvKey { vars } => vars.as_slice(),
+fn auth_variables(auth: &HeadlessAuth) -> &[String] {
+    match auth {
+        HeadlessAuth::EnvKey { vars } => vars,
         HeadlessAuth::Inherit {} | HeadlessAuth::LinkFile { .. } => &[],
-    };
-    ["PATH", "HOME"]
-        .into_iter()
-        .chain(PASSED_THROUGH)
-        .chain(auth_vars.iter().map(String::as_str))
+    }
 }
 
 pub fn parse_catalog(

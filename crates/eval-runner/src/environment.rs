@@ -1,5 +1,11 @@
-//! A trial's child gets only an allowlist of the app's environment: `PATH` (with the stand-ins
-//! first), `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `USER` and `LOGNAME`, every `isolate_env`
+//! What a harness Kitling starts gets of the app's environment: only an allowlist.
+//!
+//! A child that runs with the user's own login (a judge, a drafted test, the sign-in check, the
+//! model list) gets [`login_environment`]: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`,
+//! `USER` and `LOGNAME`, and the variable that moved the harness's configuration folder
+//! (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), where that login is.
+//!
+//! A trial's child gets the same with the stand-ins first on `PATH`, every `isolate_env`
 //! variable pointing into the trial home, and the harness's auth variables. `HOME` is the trial
 //! home when the spec isolates it, else the user's own (a harness that inherits its login reads
 //! it from there).
@@ -8,10 +14,25 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 
+use domain::harness::HarnessId;
 use harnesses::spec::{HeadlessAuth, HeadlessSpec};
 use harnesses::trial::Env;
+use harnesses::trial::delivery::user_configuration_variable;
 
-pub const PASSED_THROUGH: [&str; 6] = ["LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "LOGNAME"];
+const PASSED_THROUGH: [&str; 8] = [
+    "PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "LOGNAME",
+];
+
+pub fn login_environment(harness: HarnessId, env: Env<'_>) -> BTreeMap<OsString, OsString> {
+    PASSED_THROUGH
+        .into_iter()
+        .filter_map(|name| Some((OsString::from(name), env(name)?)))
+        .chain(
+            user_configuration_variable(harness, env)
+                .map(|(name, value)| (OsString::from(name), value)),
+        )
+        .collect()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct TrialPaths<'a> {
@@ -22,22 +43,18 @@ pub struct TrialPaths<'a> {
 
 #[must_use]
 pub fn child_environment(
+    harness: HarnessId,
     spec: &HeadlessSpec,
     paths: TrialPaths<'_>,
     env: Env<'_>,
 ) -> BTreeMap<OsString, OsString> {
-    let mut environment = BTreeMap::new();
+    let mut environment = login_environment(harness, env);
     let mut path = OsString::from(paths.stand_ins.as_os_str());
     if let Some(inherited) = env("PATH").filter(|value| !value.is_empty()) {
         path.push(":");
         path.push(inherited);
     }
     environment.insert(OsString::from("PATH"), path);
-    for name in PASSED_THROUGH.into_iter().chain(["HOME"]) {
-        if let Some(value) = env(name) {
-            environment.insert(OsString::from(name), value);
-        }
-    }
     for (name, place) in &spec.isolate_env {
         environment.insert(
             OsString::from(name),
@@ -104,7 +121,8 @@ mod tests {
             "LANG" => Some("en_GB.UTF-8".into()),
             "OPENAI_API_KEY" => Some("sk-secret".into()),
             "AWS_SECRET_ACCESS_KEY" => Some("leak".into()),
-            "CODEX_HOME" => Some("/Users/me/.codex".into()),
+            "CODEX_HOME" => Some("/Users/me/codex-work".into()),
+            "CLAUDE_CONFIG_DIR" => Some("/Users/me/claude-work".into()),
             _ => None,
         }
     }
@@ -128,6 +146,7 @@ mod tests {
             stand_ins: Path::new("/trial/bin"),
         };
         let environment = child_environment(
+            HarnessId::Codex,
             &spec(
                 &[
                     ("CODEX_HOME", IsolatedPath::Config),
@@ -158,14 +177,23 @@ mod tests {
             stand_ins: Path::new("/trial/bin"),
         };
         let inherited = child_environment(
+            HarnessId::ClaudeCode,
             &spec(&[], HeadlessAuth::Inherit {}),
             paths,
             &app_environment,
         );
         assert_eq!(value(&inherited, "HOME"), Some(OsStr::new("/Users/me")));
-        assert_eq!(names(&inherited), ["HOME", "LANG", "PATH"]);
+        assert_eq!(
+            names(&inherited),
+            ["CLAUDE_CONFIG_DIR", "HOME", "LANG", "PATH"]
+        );
+        assert_eq!(
+            value(&inherited, "CLAUDE_CONFIG_DIR"),
+            Some(OsStr::new("/Users/me/claude-work"))
+        );
 
         let keyed = child_environment(
+            HarnessId::Cursor,
             &spec(
                 &[
                     ("HOME", IsolatedPath::Home),

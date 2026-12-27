@@ -5,6 +5,7 @@
 //! isolated trial ignores its own skill folders. So a trial tests Kitling's per-harness translation too, and the Library head
 //! never moves.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use domain::harness::HarnessId;
@@ -21,7 +22,7 @@ use crate::error::{HarnessError, Result};
 use crate::inventory::HarnessEnvironment;
 use crate::spec::PRIMARY_ROOT;
 use crate::spec::registry::HarnessRegistry;
-use crate::spec::resolve::resolve_root;
+use crate::spec::resolve::{ResolvedRoot, resolve_root};
 
 const TRIAL_INSTALLED_AT: &str = "1970-01-01T00:00:00.000Z";
 
@@ -45,17 +46,31 @@ pub fn configuration_root(home: &Path, harness: HarnessId) -> Result<PathBuf> {
 /// it: below `KITLING_HARNESS_HOME` when that is set, else from the root's variable or `HOME`.
 #[must_use]
 pub fn user_configuration_root(harness: HarnessId, env: Env<'_>) -> Option<PathBuf> {
+    resolve_user_configuration(harness, env).map(|root| root.path)
+}
+
+/// The variable of `env` that names [`user_configuration_root`], with its value.
+///
+/// `None` when that is the harness's default folder. A harness run with the user's own login
+/// needs it: the login is kept in that folder, or by its name.
+#[must_use]
+pub fn user_configuration_variable(harness: HarnessId, env: Env<'_>) -> Option<(String, OsString)> {
+    let name = resolve_user_configuration(harness, env)?.from_env?;
+    let value = env(&name)?;
+    Some((name, value))
+}
+
+fn resolve_user_configuration(harness: HarnessId, env: Env<'_>) -> Option<ResolvedRoot> {
     let path = |name: &str| {
         env(name)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
     let root = crate::spec::spec(harness).roots.get(PRIMARY_ROOT)?;
-    let resolved = path("KITLING_HARNESS_HOME").map_or_else(
+    path("KITLING_HARNESS_HOME").map_or_else(
         || resolve_root(root, path("HOME").as_deref(), Some(&path)),
         |home| resolve_root(root, Some(&home), None),
-    );
-    resolved.map(|root| root.path)
+    )
 }
 
 pub fn deliver_skill(

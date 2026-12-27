@@ -16,10 +16,9 @@ use harnesses::trial::events::usd_micros;
 use harnesses::trial::{Env, Next};
 use serde_json::Value;
 
+use super::environment::login_environment;
 use super::probe::{ProbeError, probe};
 use super::process::{self, Ending, Stdin};
-
-const PASSED_THROUGH: [&str; 6] = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR"];
 
 /// One enabled AI harness on one model, answering questions in a schema.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,11 +151,7 @@ impl EvalHelper {
             .arg(prompt)
             .current_dir(folder.path())
             .env_clear()
-            .envs(
-                PASSED_THROUGH
-                    .iter()
-                    .filter_map(|name| env(name).map(|value| (*name, value))),
-            );
+            .envs(login_environment(self.harness, env));
         let mut output = String::new();
         let finished = process::run(&mut command, Stdin::Null, timeout, cancel, |line| {
             output.push_str(line);
