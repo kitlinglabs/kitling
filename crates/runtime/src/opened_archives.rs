@@ -3,17 +3,19 @@
 //! Each zip is unpacked into its own private folder under
 //! `<support>/cache/opened-archives/<id>` ([`harnesses::skill_archive`] enforces the rules), so
 //! the Install sheet reads and installs it as a folder. The folder lives as long as its
-//! [`OpenedArchive`]: the sheet drops it when it closes. Folders a crash or quit left behind are
-//! swept when the next zip opens, once they are an hour old (younger ones may belong to another
-//! running Kitling).
+//! [`OpenedArchive`], which holds a lock on it: the sheet drops it when it closes. Folders a
+//! crash or quit left behind are swept when the next zip opens, once they are an hour old and
+//! nothing holds their lock.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use harnesses::bundle_entries::BundleLimits;
 use harnesses::skill_archive::{SkillArchiveError, SkillArchiveRefusal, unpack_skill_archive};
 
-/// How old a left-behind folder must be before it is swept.
+/// How old a left-behind folder must be before it is swept: long enough that one just made is
+/// locked by then.
 const STALE_AFTER: Duration = Duration::from_hours(1);
 
 #[must_use]
@@ -26,6 +28,8 @@ pub struct OpenedArchive {
     archive: PathBuf,
     root: PathBuf,
     folder: PathBuf,
+    /// Its folder, locked while the sheet is open.
+    _lock: File,
 }
 
 impl OpenedArchive {
@@ -111,10 +115,12 @@ pub fn open_archive(directory: &Path, archive: &Path) -> Result<OpenedArchive, O
     sweep_stale(directory, SystemTime::now());
     let root = directory.join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&root).map_err(|error| OpenArchiveError::Failed(error.to_string()))?;
+    let lock = lock_folder(&root).map_err(|error| OpenArchiveError::Failed(error.to_string()))?;
     let mut opened = OpenedArchive {
         archive: archive.to_path_buf(),
         folder: root.clone(),
         root,
+        _lock: lock,
     };
     match unpack_skill_archive(archive, &opened.root, BundleLimits::STANDARD) {
         Ok(folder) => {
@@ -124,6 +130,13 @@ pub fn open_archive(directory: &Path, archive: &Path) -> Result<OpenedArchive, O
         Err(SkillArchiveError::Refused(refusal)) => Err(OpenArchiveError::Refused(refusal.into())),
         Err(SkillArchiveError::Harness(error)) => Err(OpenArchiveError::Failed(error.to_string())),
     }
+}
+
+/// Fails when another open zip holds it.
+fn lock_folder(folder: &Path) -> std::io::Result<File> {
+    let file = File::open(folder)?;
+    file.try_lock()?;
+    Ok(file)
 }
 
 fn sweep_stale(directory: &Path, now: SystemTime) {
@@ -137,7 +150,7 @@ fn sweep_stale(directory: &Path, now: SystemTime) {
             .ok()
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age > STALE_AFTER);
-        if stale {
+        if stale && let Ok(_lock) = lock_folder(&entry.path()) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -193,6 +206,23 @@ mod tests {
             std::fs::read_dir(&directory).map(Iterator::count).ok(),
             Some(0)
         );
+    }
+
+    #[test]
+    fn a_zip_still_open_after_an_hour_keeps_its_folder() {
+        let temp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let directory = archives_directory(temp.path());
+        let archive = temp.path().join("Code Review.zip");
+        zip_with(
+            &archive,
+            &[("code-review/SKILL.md", b"---\nname: Code Review\n---\n")],
+        );
+        let opened = open_archive(&directory, &archive).unwrap_or_else(|e| panic!("{e}"));
+        sweep_stale(
+            &directory,
+            SystemTime::now() + STALE_AFTER + Duration::from_secs(1),
+        );
+        assert!(opened.folder().join("SKILL.md").is_file());
     }
 
     #[test]
