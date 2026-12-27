@@ -363,6 +363,76 @@ fn metadata_commit_publishes_authority_only() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+#[test]
+fn a_missing_file_comes_back_from_the_current_version_before_another_change()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-emptied", "tx-1"]);
+    let emptied = service.create_resource(root.path(), skill_input("Emptied", "# Emptied\n"))?;
+    let snapshot = load_authority_snapshot(root.path())?;
+    let entrypoint = canonical_entrypoint(root.path(), &emptied);
+    let commit = || {
+        commit_metadata(
+            &mut LibraryWriteSession::acquire(root.path())?,
+            &snapshot,
+            &RevisionOrigins::default(),
+        )
+    };
+
+    fs::remove_file(&entrypoint)?;
+    commit()?;
+    assert_eq!(
+        fs::read_to_string(&entrypoint)?,
+        emptied.entrypoint_content,
+        "the pinned bytes are back"
+    );
+
+    // A file that is there but differs is the person's to decide about.
+    fs::write(&entrypoint, "# Changed outside Kitling\n")?;
+    let refused = commit();
+    assert!(
+        matches!(
+            &refused,
+            Err(AuthoringError::Library(LibraryError::SizeMismatch { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&entrypoint)?,
+        "# Changed outside Kitling\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn going_back_to_a_version_replaces_a_damaged_bundle() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "tx-2", "tx-3"]);
+    let created = service.create_resource(root.path(), skill_input("Damaged", "first"))?;
+    let id = ResourceId::try_new(created.id.clone())?;
+    let first = head_revision_id(root.path(), &created.id)?;
+    service.update_resource_at_current_head(
+        root.path(),
+        UpdateResourceInput::of(&created, "second"),
+    )?;
+    let head = head_revision_id(root.path(), &created.id)?;
+    let entrypoint = canonical_entrypoint(root.path(), &created);
+    fs::write(&entrypoint, "damaged by another program")?;
+
+    let restored = service.restore_revision(root.path(), &id, &first, &head)?;
+
+    assert_eq!(restored.entrypoint_content, created.entrypoint_content);
+    assert_eq!(fs::read_to_string(&entrypoint)?, created.entrypoint_content);
+    Ok(())
+}
+
+fn canonical_entrypoint(root: &Path, resource: &Resource) -> PathBuf {
+    root.join(RESOURCES_DIR)
+        .join(&resource.id)
+        .join(CANONICAL_DIR)
+        .join(&resource.entrypoint_path)
+}
+
 fn tamper_preserving_stat(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write as _;
     let metadata = fs::metadata(path)?;

@@ -1,8 +1,9 @@
 //! Silent repair of Library files that went missing from disk.
 //!
-//! An OS cleaner can empty a Library kept under a temporary folder: every file goes, folders
+//! Missing canonical files come back from the head revision's pinned files while those are whole.
+//! An OS cleaner can also empty a Library kept under a temporary folder: every file goes, folders
 //! stay, and `SQLite` still records each Resource's manifest. A tracked harness copy whose files
-//! match that manifest byte for byte restores the missing canonical files and the head
+//! match that manifest byte for byte then restores the missing canonical files and the head
 //! revision's missing files. A copy that differs is never used here; it is the user's.
 //! Present files are never replaced.
 
@@ -41,8 +42,52 @@ impl LibraryStore {
         Ok(!missing_files(&root, &revision.files)?.is_empty())
     }
 
-    /// Restores the missing canonical files of `resource`, and its head revision's missing files,
-    /// from the first tracked source folder whose files match the manifest exactly.
+    /// Fills the missing canonical files of `resource` from its head revision's pinned files.
+    /// Returns whether the bundle is whole again.
+    ///
+    /// Nothing is written when a present file disagrees with its manifest or the pinned files
+    /// are not whole. The caller holds the library write session.
+    pub(super) fn fill_from_pinned_head(&self, resource: &Resource) -> Result<bool, LibraryError> {
+        let canonical_root = self.canonical_root(resource);
+        let missing = missing_files(&canonical_root, &resource.files)?;
+        if missing.is_empty() || !present_files_match(&canonical_root, resource, &resource.files) {
+            return Ok(false);
+        }
+        let Some(revision) = self.head_revision_with_content(resource)? else {
+            return Ok(false);
+        };
+        let Ok(pinned) = self.revision_file_bytes(&revision) else {
+            return Ok(false);
+        };
+        let Some(found) = missing
+            .into_iter()
+            .map(|file| {
+                pinned
+                    .iter()
+                    .find(|(pin, _)| {
+                        pin.relative_path == file.relative_path && pin.digest == file.digest
+                    })
+                    .map(|(_, bytes)| (file, bytes))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(false);
+        };
+        for (file, bytes) in &found {
+            restore_file(&self.data_root, &canonical_root, file, bytes)?;
+        }
+        crate::load_resource_files(&self.data_root, resource)?;
+        tracing::info!(
+            resource_id = %resource.id,
+            canonical_files = found.len(),
+            "restored missing Library files from the current version"
+        );
+        Ok(true)
+    }
+
+    /// Restores the missing canonical files of `resource` from its head revision's pinned files,
+    /// or, when those are missing too, both from the first tracked source folder whose files
+    /// match the manifest exactly.
     ///
     /// Nothing is written when no source matches or a present file disagrees with its manifest.
     /// The caller holds the library write session.
@@ -61,6 +106,9 @@ impl LibraryStore {
             None => Vec::new(),
         };
         if canonical_missing.is_empty() && revision_missing.is_empty() {
+            return Ok(());
+        }
+        if revision_missing.is_empty() && self.fill_from_pinned_head(resource)? {
             return Ok(());
         }
         let present_match = present_files_match(&canonical_root, resource, &resource.files)

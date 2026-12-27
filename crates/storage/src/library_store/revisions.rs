@@ -265,12 +265,21 @@ impl LibraryStore {
                     Some(ref root) => root,
                     None => resources_root.insert(crate::resolved_resources_root(&self.data_root)?),
                 };
-                verify_resource_files_cached(
-                    resources_root,
-                    resource,
-                    &self.connection,
-                    &mut verified,
-                )?;
+                let mut verify = || {
+                    verify_resource_files_cached(
+                        resources_root,
+                        resource,
+                        &self.connection,
+                        &mut verified,
+                    )
+                };
+                // A file missing from another Resource must not refuse this change.
+                if let Err(error) = verify() {
+                    if !self.fill_from_pinned_head(resource)? {
+                        return Err(error);
+                    }
+                    verify()?;
+                }
             }
             let mut persisted = resource.clone();
             persisted.clear_entrypoint_content();

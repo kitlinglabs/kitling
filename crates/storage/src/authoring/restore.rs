@@ -4,7 +4,7 @@ use super::bundle_transaction::{
     CanonicalBundleWrite, UpstreamCommit, commit, commit_authority_with_upstream,
 };
 use super::upstream::{follow_rows, followed_source};
-use super::write_session::{hydrate_for_write, load_for_write};
+use super::write_session::load_for_write;
 use super::{
     AuthoringError, BundleContent, Clock, IdGenerator, LibraryWriteSession, ResourceAuthoring,
     plans,
@@ -52,7 +52,10 @@ where
             revision_id,
             expected_head_revision_id,
         )?;
-        hydrate_for_write(data_root, &mut snapshot.resources[current_index])?;
+        // The current version is read from its pinned files, not the canonical ones, so a
+        // Resource whose files were damaged can still go back.
+        let head_content = pinned_entrypoint(session.store()?, expected_head_revision_id)?;
+        snapshot.resources[current_index].hydrate_entrypoint_content(head_content)?;
         let current = snapshot.resources[current_index].clone();
         if revision.kind != current.kind {
             return Err(RestoreRevisionError::KindChanged {
@@ -129,6 +132,23 @@ where
         }
         Ok(plan.resource)
     }
+}
+
+fn pinned_entrypoint(
+    store: &LibraryStore,
+    revision_id: &RevisionId,
+) -> Result<String, AuthoringError> {
+    let revision = store.resource_revision(revision_id)?;
+    store
+        .revision_file_bytes(&revision)?
+        .into_iter()
+        .find(|(file, _)| file.relative_path == revision.entrypoint_path)
+        .and_then(|(_, bytes)| String::from_utf8(bytes).ok())
+        .ok_or_else(|| {
+            AuthoringError::RecoveryRequired(format!(
+                "revision {revision_id} has no readable entrypoint in its pinned bundle"
+            ))
+        })
 }
 
 type RestorableRevision = (ResourceRevision, Vec<(ResourceFile, Vec<u8>)>);
