@@ -40,16 +40,19 @@ pub enum HarnessCommandError {
     Failed(String),
 }
 
-/// The program of `harness`'s own command line, for a harness Kitling runs one of.
-const fn program(harness: HarnessId) -> Option<&'static str> {
-    match harness {
-        HarnessId::ClaudeCode => Some("claude"),
-        HarnessId::Codex => Some("codex"),
-        HarnessId::Gemini => Some("gemini"),
-        HarnessId::Copilot => Some("copilot"),
-        HarnessId::Antigravity => Some("agy"),
-        _ => None,
+/// The program of `harness`'s own command line: the first command its spec detects it by. `None`
+/// for a harness Kitling knows no plugin command of, so a program a user's own spec names is
+/// never run.
+fn program(harness: HarnessId) -> Option<&'static str> {
+    let switches_skills = matches!(harness, HarnessId::Gemini | HarnessId::Copilot);
+    if !can_uninstall_plugins(harness) && !switches_skills {
+        return None;
     }
+    harnesses::spec::spec(harness)
+        .detect
+        .commands
+        .first()
+        .map(String::as_str)
 }
 
 /// How a harness's command names the plugin it uninstalls.
@@ -64,7 +67,6 @@ enum PluginArgument {
 
 /// The command a harness uninstalls a user-scope plugin with.
 struct UninstallCommand {
-    program: &'static str,
     before: &'static [&'static str],
     plugin: PluginArgument,
     after: &'static [&'static str],
@@ -74,19 +76,16 @@ struct UninstallCommand {
 const fn uninstall_command(harness: HarnessId) -> Option<UninstallCommand> {
     match harness {
         HarnessId::ClaudeCode => Some(UninstallCommand {
-            program: "claude",
             before: &["plugin", "uninstall"],
             plugin: PluginArgument::Id,
             after: &["--scope", "user"],
         }),
         HarnessId::Codex => Some(UninstallCommand {
-            program: "codex",
             before: &["plugin", "remove"],
             plugin: PluginArgument::Id,
             after: &[],
         }),
         HarnessId::Antigravity => Some(UninstallCommand {
-            program: "agy",
             before: &["plugin", "uninstall"],
             plugin: PluginArgument::Name,
             after: &[],
@@ -171,7 +170,7 @@ pub fn uninstall_plugin(
     id: &str,
     command: Option<&Path>,
 ) -> Result<(), HarnessCommandError> {
-    let Some(uninstall) = uninstall_command(harness) else {
+    let Some((uninstall, program)) = uninstall_command(harness).zip(program(harness)) else {
         return Err(HarnessCommandError::Unsupported(
             harnesses::spec::display_name(harness).to_owned(),
         ));
@@ -181,7 +180,7 @@ pub fn uninstall_plugin(
             id,
         )));
     }
-    let command = command.ok_or(HarnessCommandError::NotFound(uninstall.program))?;
+    let command = command.ok_or(HarnessCommandError::NotFound(program))?;
     let plugin = match uninstall.plugin {
         PluginArgument::Id => id,
         PluginArgument::Name => id.split_once('@').map_or(id, |(name, _)| name),
@@ -198,10 +197,7 @@ pub fn uninstall_plugin(
     if output.status.success() {
         return Ok(());
     }
-    Err(HarnessCommandError::Failed(first_line(
-        &output,
-        uninstall.program,
-    )))
+    Err(HarnessCommandError::Failed(first_line(&output, program)))
 }
 
 /// What a command that failed said: the first line of its stderr, else of its stdout, made
@@ -515,6 +511,21 @@ mod tests {
             uninstall_plugin(HarnessId::Codex, "x@acme", None),
             Err(HarnessCommandError::NotFound("codex"))
         );
+    }
+
+    #[test]
+    fn only_a_harness_with_a_plugin_command_has_a_program() {
+        for harness in HarnessId::BUILT_IN {
+            let expected = match harness {
+                HarnessId::ClaudeCode => Some("claude"),
+                HarnessId::Codex => Some("codex"),
+                HarnessId::Gemini => Some("gemini"),
+                HarnessId::Copilot => Some("copilot"),
+                HarnessId::Antigravity => Some("agy"),
+                _ => None,
+            };
+            assert_eq!(program(harness), expected, "{harness}");
+        }
     }
 
     #[test]

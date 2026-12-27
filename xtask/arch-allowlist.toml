@@ -120,7 +120,7 @@ count = 1
 rule = "harness-named-in-code"
 file = "crates/runtime/src/harness_cli.rs"
 target = "a built-in HarnessId"
-count = 18
+count = 15
 
 [[violation]]
 rule = "harness-named-in-code"
