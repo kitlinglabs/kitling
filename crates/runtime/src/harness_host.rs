@@ -168,6 +168,25 @@ impl HarnessHost {
         changes
     }
 
+    /// The Projects the Library at `library_root` holds and whether each is trusted, before any
+    /// lane opens it; none for a Library with no current database yet.
+    #[must_use]
+    pub fn stored_projects(library_root: &Path) -> Vec<(Project, bool)> {
+        storage::library_store::LibraryStore::open_projection(library_root)
+            .and_then(|store| {
+                let trusted = store.trusted_project_ids()?;
+                Ok(store
+                    .projects()?
+                    .into_iter()
+                    .map(|project| {
+                        let trusted = trusted.contains(&project.id);
+                        (project, trusted)
+                    })
+                    .collect())
+            })
+            .unwrap_or_default()
+    }
+
     pub fn release_delivery(&self, harness: HarnessId) {
         self.configuration.release_delivery(harness);
     }

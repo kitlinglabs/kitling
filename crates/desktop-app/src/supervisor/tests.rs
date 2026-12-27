@@ -139,6 +139,7 @@ fn delivery_registry(subscriber: SubscriberMailbox) -> LibraryRegistry {
                 proposals: None,
                 watch_task: watch_task::WatchTask::idle(),
                 watch_restart: registry::WatchRestart::default(),
+                root_derivation: None,
                 lane_tasks: Vec::new(),
                 project_change_reads: project_changes::ProjectChangeReads::default(),
                 use_state: registry::RegistrationUse::Serving,
@@ -2441,7 +2442,7 @@ fn an_unchanged_detection_restarts_no_watcher(cx: &mut TestAppContext) {
         handle
             .state
             .borrow_mut()
-            .refresh_harness_source_roots(&handle, app, &active, true);
+            .refresh_harness_source_roots(&handle, app, true);
     });
     settle(cx);
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -2459,6 +2460,71 @@ fn an_unchanged_detection_restarts_no_watcher(cx: &mut TestAppContext) {
         1,
         "a detection that changed nothing active restarted the watcher"
     );
+}
+
+fn install_codex(home: &Path) {
+    fs::create_dir_all(home.join(".codex")).unwrap_or_else(|error| panic!("codex folder: {error}"));
+    let codex_bin = home.join(".local/bin/codex");
+    fs::create_dir_all(codex_bin.parent().unwrap_or_else(|| panic!("bin dir")))
+        .unwrap_or_else(|error| panic!("bin dir: {error}"));
+    fs::write(&codex_bin, "#!/bin/sh\n").unwrap_or_else(|error| panic!("codex bin: {error}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&codex_bin, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|error| panic!("chmod codex: {error}"));
+    }
+}
+
+#[gpui::test]
+fn opening_a_library_watches_its_projects_from_the_start(cx: &mut TestAppContext) {
+    use domain::harness::HarnessId;
+    let root = temp_root();
+    let home = temp_root();
+    install_codex(home.path());
+    let project = home.path().join("comfy-app");
+    fs::create_dir_all(&project).unwrap_or_else(|error| panic!("Project folder: {error}"));
+    storage::library_store::LibraryStore::open(root.path())
+        .and_then(|mut store| {
+            store.publish_authoritative_snapshot(
+                &domain::library::LibrarySnapshot {
+                    projects: vec![domain::library::Project {
+                        id: "project".into(),
+                        name: "comfy-app".into(),
+                        path: project.to_string_lossy().into_owned(),
+                        resource_ids: Vec::new(),
+                    }],
+                    ..domain::library::LibrarySnapshot::default()
+                },
+                "previous-launch",
+            )
+        })
+        .unwrap_or_else(|error| panic!("previous launch: {error}"));
+
+    let (handle, subscription) = register_with(cx, root.path(), |handle| {
+        handle.state.borrow_mut().harness_host =
+            HarnessHost::at_home(home.path(), true, [HarnessId::Codex]);
+    });
+    settle(cx);
+
+    let state = handle.state.borrow();
+    let registration = &state.libraries[subscription.library_id()];
+    assert!(
+        registration
+            .roots
+            .sources
+            .iter()
+            .any(|root| root.starts_with(&project)),
+        "{:?}",
+        registration.roots.sources
+    );
+    assert_eq!(
+        state.watch_starts.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the first status restarted the watcher"
+    );
+    drop(state);
+    subscription.unregister();
 }
 
 struct WatchedRegistration {
@@ -2618,18 +2684,7 @@ fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppCo
 fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext) {
     use domain::harness::HarnessId;
     let home = temp_root();
-    fs::create_dir_all(home.path().join(".codex"))
-        .unwrap_or_else(|error| panic!("codex folder: {error}"));
-    let codex_bin = home.path().join(".local/bin/codex");
-    fs::create_dir_all(codex_bin.parent().unwrap_or_else(|| panic!("bin dir")))
-        .unwrap_or_else(|error| panic!("bin dir: {error}"));
-    fs::write(&codex_bin, "#!/bin/sh\n").unwrap_or_else(|error| panic!("codex bin: {error}"));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&codex_bin, fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|error| panic!("chmod codex: {error}"));
-    }
+    install_codex(home.path());
     let root = temp_root();
     let environment = HarnessEnvironment::for_home(home.path());
     let mut targets = harnesses::inventory::discover_targets(&[], &environment);

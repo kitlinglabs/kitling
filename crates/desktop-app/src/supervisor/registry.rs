@@ -206,9 +206,10 @@ pub(super) fn open_library(
     let spec = WatchSpec {
         watcher,
         root: location.root.clone(),
+        // The Library's own Projects, so the first status finds them watched already.
         roots: derive_watch_roots(
             harness_host,
-            &[],
+            &HarnessHost::stored_projects(&location.root),
             &harness_read_model.active(),
             automatic_source_checks,
         ),
@@ -578,6 +579,7 @@ impl LibraryRegistry {
                 proposals: Some(proposals),
                 watch_task,
                 watch_restart: WatchRestart::default(),
+                root_derivation: None,
                 lane_tasks,
                 project_change_reads: ProjectChangeReads::default(),
                 use_state: RegistrationUse::Serving,
@@ -586,26 +588,12 @@ impl LibraryRegistry {
         self.request_initial_indexed_reconcile(library);
         if placeholder_served {
             // Source roots were derived before any detection existed.
-            let active = self.harness_read_model().active();
-            self.refresh_harness_source_roots(handle, cx, &active, true);
+            self.refresh_harness_source_roots(handle, cx, true);
         } else if configured != self.harness_host.snapshot() {
             // The configuration changed while the Library opened; watch what it now selects.
             self.restart_watcher(handle, cx, library, None);
         }
         Ok(())
-    }
-
-    fn registration_watch_roots(
-        &self,
-        registration: &LibraryRegistration,
-        active_harnesses: &[HarnessId],
-    ) -> WatchRoots {
-        derive_watch_roots(
-            &self.harness_host,
-            &registered_projects(registration),
-            active_harnesses,
-            self.automatic_source_checks,
-        )
     }
 
     /// Newly watched source roots are rescanned once the replacement watcher is installed, since
@@ -649,15 +637,61 @@ impl LibraryRegistry {
         cx: &App,
         library: &LibraryId,
     ) {
+        self.derive_library_sources(handle, cx, library, false);
+    }
+
+    /// Deriving roots can stat Project folders, so it runs on the background executor, once at a
+    /// time: a request that arrives meanwhile derives them once more, from what holds by then.
+    fn derive_library_sources(
+        &mut self,
+        handle: &SupervisorHandle,
+        cx: &App,
+        library: &LibraryId,
+        force_rearm: bool,
+    ) {
         if self.shutting_down {
             return;
         }
         let active = self.harness_read_model().active();
-        let Some(registration) = self.libraries.get(library) else {
+        let host = self.harness_host.clone();
+        let automatic_source_checks = self.automatic_source_checks;
+        let Some(registration) = self.libraries.get_mut(library) else {
             return;
         };
-        let roots = self.registration_watch_roots(registration, &active);
-        self.update_library_sources(handle, cx, library, roots, false);
+        if let Some(derivation) = &mut registration.root_derivation {
+            derivation.again = Some(force_rearm || derivation.again == Some(true));
+            return;
+        }
+        let projects = registered_projects(registration);
+        let state = Rc::downgrade(&handle.state);
+        let library = library.clone();
+        let task = cx.spawn(async move |cx| {
+            let roots = cx
+                .background_spawn(async move {
+                    derive_watch_roots(&host, &projects, &active, automatic_source_checks)
+                })
+                .await;
+            cx.update(|cx| {
+                let Some(state) = state.upgrade() else {
+                    return;
+                };
+                let handle = SupervisorHandle { state };
+                let mut registry = handle.state.borrow_mut();
+                let again = registry
+                    .libraries
+                    .get_mut(&library)
+                    .and_then(|registration| registration.root_derivation.take())
+                    .and_then(|derivation| derivation.again);
+                registry.update_library_sources(&handle, cx, &library, roots, force_rearm);
+                if let Some(force_rearm) = again {
+                    registry.derive_library_sources(&handle, cx, &library, force_rearm);
+                }
+            });
+        });
+        registration.root_derivation = Some(RootDerivation {
+            _task: task,
+            again: None,
+        });
     }
 
     /// Starting a watcher stats every root, so it runs on the background executor. A newer
@@ -770,21 +804,11 @@ impl LibraryRegistry {
         &mut self,
         handle: &SupervisorHandle,
         cx: &App,
-        active_harnesses: &[HarnessId],
         force_rearm: bool,
     ) {
-        let roots = self
-            .libraries
-            .iter()
-            .map(|(library, registration)| {
-                (
-                    library.clone(),
-                    self.registration_watch_roots(registration, active_harnesses),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (library, roots) in roots {
-            self.update_library_sources(handle, cx, &library, roots, force_rearm);
+        let libraries = self.libraries.keys().cloned().collect::<Vec<_>>();
+        for library in libraries {
+            self.derive_library_sources(handle, cx, &library, force_rearm);
         }
     }
 
@@ -884,7 +908,7 @@ impl LibraryRegistry {
         let current_active = self.current_harness_read_model().active();
         let Some(previous_active) = reconfigured_from else {
             if placeholder_served {
-                self.refresh_harness_source_roots(handle, cx, &current_active, true);
+                self.refresh_harness_source_roots(handle, cx, true);
             }
             return;
         };
@@ -928,7 +952,7 @@ impl LibraryRegistry {
                 );
             }
         }
-        self.refresh_harness_source_roots(handle, cx, &current_active, active_changed);
+        self.refresh_harness_source_roots(handle, cx, active_changed);
     }
 
     fn ensure_agent_server(&mut self, state: std::rc::Weak<RefCell<Self>>, cx: &App) {
@@ -1282,6 +1306,7 @@ pub(super) struct LibraryRegistration {
     pub(super) proposals: Option<ProposalSource>,
     pub(super) watch_task: WatchTask,
     pub(super) watch_restart: WatchRestart,
+    pub(super) root_derivation: Option<RootDerivation>,
     pub(super) lane_tasks: Vec<Task<()>>,
     pub(super) project_change_reads: ProjectChangeReads,
     pub(super) use_state: RegistrationUse,
@@ -1292,6 +1317,12 @@ pub(super) enum RegistrationUse {
     #[default]
     Serving,
     Retiring,
+}
+
+pub(super) struct RootDerivation {
+    _task: Task<()>,
+    /// Asked again meanwhile, and whether that must re-arm the watcher even when nothing moved.
+    again: Option<bool>,
 }
 
 #[derive(Default)]
@@ -1408,7 +1439,7 @@ pub(super) struct WatchRoots {
 }
 
 /// No discovery roots when automatic source checks are off; an untrusted Project's settings
-/// files are never watched. Never touches the filesystem.
+/// files are never watched. Can stat a Project's folders, so never on the foreground.
 pub(super) fn derive_watch_roots(
     host: &HarnessHost,
     projects: &[(domain::library::Project, bool)],

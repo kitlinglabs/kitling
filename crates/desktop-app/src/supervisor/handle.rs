@@ -104,8 +104,7 @@ impl SupervisorHandle {
         let libraries = {
             let mut state = self.state.borrow_mut();
             state.automatic_source_checks = enabled;
-            let active = state.harness_read_model().active();
-            state.refresh_harness_source_roots(self, cx, &active, true);
+            state.refresh_harness_source_roots(self, cx, true);
             if enabled {
                 for registration in state.libraries.values() {
                     let _ = registration.scheduler.enqueue_reconcile(
