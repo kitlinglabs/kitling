@@ -17,6 +17,47 @@ use desktop_app::setup::SetupSession;
 use gpui::div;
 use gpui::px;
 
+#[gpui::test]
+fn opening_settings_or_returning_to_the_window_checks_an_unreachable_account_again(
+    cx: &mut gpui::TestAppContext,
+) {
+    use desktop_app::account::AccountSessionState;
+
+    let host = desktop_app::host::Host::inert();
+    assert_eq!(host.account_credentials.save("stored"), Ok(()));
+    cx.update(|cx| host.install(cx));
+    let (view, cx) = shell_window(cx);
+    let account = view.read_with(cx, |view, cx| {
+        view.settings_route.read(cx).account_runtime()
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let checks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _observed = cx.update({
+        let checks = checks.clone();
+        |_, cx| {
+            cx.observe(&account, move |account, cx| {
+                if account.read(cx).state() == AccountSessionState::Loading {
+                    checks.set(checks.get() + 1);
+                }
+            })
+        }
+    });
+
+    view.update_in(cx, |view, window, cx| {
+        view.show_settings(&ShowSettings, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(checks.get(), 1, "opening Settings");
+
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert_eq!(checks.get(), 1);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(checks.get(), 2, "returning to the window");
+}
+
 fn begin_mutation(
     view: &Entity<KitlingDesktop>,
     cx: &mut gpui::VisualTestContext,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::account::fakes::{FakeClient, FakeCredentials, account};
+use crate::account::fakes::{FakeClient, FakeCredentials, account, fresh_oauth};
 use std::future::{Ready, ready};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -182,6 +182,32 @@ fn launch_without_a_stored_credential_stays_local_and_creates_no_guest(
     });
     assert_eq!(client.restores.load(Ordering::SeqCst), 0);
     assert_eq!(credentials.saves(), 0);
+}
+
+#[gpui::test]
+fn a_restore_the_service_could_not_answer_runs_again(cx: &mut gpui::TestAppContext) {
+    let client = Arc::new(FakeClient {
+        userinfo: std::sync::Mutex::new([Err(AccountClientError::Transport)].into()),
+        ..FakeClient::default()
+    });
+    let credentials = Arc::new(FakeCredentials::default());
+    let stored = Credential::OAuth(fresh_oauth("access", "refresh")).to_stored();
+    assert_eq!(credentials.save(&stored), Ok(()));
+    let runtime = cx.new(|_| runtime(&client, &credentials));
+    runtime.update(cx, AccountRuntime::restore);
+    cx.run_until_parked();
+    runtime.read_with(cx, |runtime, _| {
+        assert_eq!(runtime.state(), AccountSessionState::LocalOnlyGuest);
+    });
+
+    runtime.update(cx, AccountRuntime::restore);
+    cx.run_until_parked();
+    runtime.read_with(cx, |runtime, _| {
+        assert_eq!(
+            runtime.state(),
+            AccountSessionState::SignedIn(authenticated().snapshot)
+        );
+    });
 }
 
 /// The Keychain answers only when the test sends the answer, like an unanswered macOS dialog.

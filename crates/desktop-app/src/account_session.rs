@@ -168,10 +168,16 @@ impl AccountRuntime {
         cx.notify();
     }
 
-    /// Once per process. A launch never creates a hosted guest.
+    /// Runs until one restore gets an answer: while the account service can't be reached, the
+    /// next call tries again. A launch never creates a hosted guest.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
         let credentials = self.credentials.clone();
-        let load = cx.background_spawn(async move { load_credential(credentials.as_ref()) });
+        let executor = cx.background_executor().clone();
+        let load = async move {
+            executor
+                .spawn(async move { load_credential(credentials.as_ref()) })
+                .await
+        };
         self.restore_using(load, cx);
     }
 
@@ -218,8 +224,10 @@ impl AccountRuntime {
                     Ok(RestoredSession::SessionExpired) => {
                         runtime.session.finish_local_only(request, true);
                     }
-                    Ok(RestoredSession::NoAccount | RestoredSession::Unavailable)
-                    | Err(CredentialStoreError::Canceled) => {
+                    Ok(RestoredSession::Unavailable) => {
+                        runtime.session.abandon_load(request);
+                    }
+                    Ok(RestoredSession::NoAccount) | Err(CredentialStoreError::Canceled) => {
                         runtime.session.finish_local_only(request, false);
                     }
                     Err(error) => {

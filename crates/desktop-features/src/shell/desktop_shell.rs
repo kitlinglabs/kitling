@@ -246,9 +246,21 @@ impl KitlingDesktop {
         this.library.update(cx, |library, cx| {
             library.start_library_watcher(window, cx);
         });
-        let account_runtime = this.settings_route.read(cx).account_runtime();
-        account_runtime.update(cx, AccountRuntime::restore);
+        this.restore_account(cx);
         this
+    }
+
+    fn window_activated(&self, cx: &mut Context<Self>) {
+        self.library.read(cx).window_activated(cx);
+        self.restore_account(cx);
+    }
+
+    /// Signs the person in again from the Keychain, unless an earlier restore got an answer.
+    pub(super) fn restore_account(&self, cx: &mut Context<Self>) {
+        self.settings_route
+            .read(cx)
+            .account_runtime()
+            .update(cx, AccountRuntime::restore);
     }
 
     #[expect(
@@ -443,7 +455,7 @@ impl KitlingDesktop {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this.library.read(cx).window_activated(cx);
+                    this.window_activated(cx);
                 }
             }),
             cx.observe_in(&updater, window, {

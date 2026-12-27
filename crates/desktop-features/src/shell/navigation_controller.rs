@@ -68,6 +68,7 @@ impl KitlingDesktop {
             }
             Route::Settings => {
                 self.settings_view(window, cx);
+                self.restore_account(cx);
             }
             Route::Setup => {
                 self.setup_view(window, cx);
