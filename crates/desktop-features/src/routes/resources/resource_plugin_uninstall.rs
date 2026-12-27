@@ -24,7 +24,6 @@ use crate::routes::resources::resource_presenters::{
     PluginUninstall, PluginUninstallPhase, uninstall_plugin_prompt,
 };
 use crate::routes::resources::resource_route::ResourceRoute;
-use domain::harness::HarnessId;
 use gpui::{AppContext as _, Context, PromptButton, PromptLevel, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 
@@ -37,7 +36,7 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((harness, plugin, plugin_id, also)) = self.selected_detail().and_then(|detail| {
+        let Some((asked, plugin, also)) = self.selected_detail().and_then(|detail| {
             let target = detail
                 .targets
                 .iter()
@@ -65,7 +64,13 @@ impl ResourceRoute {
                     also.push(name);
                 }
             }
-            Some((owner, provided.plugin.clone(), id, also))
+            let asked = PluginUninstall {
+                resource_id: detail.resource.id.clone(),
+                harness: owner,
+                plugin_id: id,
+                phase: PluginUninstallPhase::Running,
+            };
+            Some((asked, provided.plugin.clone(), also))
         }) else {
             return;
         };
@@ -76,8 +81,9 @@ impl ResourceRoute {
             // One runs at a time; its line keeps showing it.
             return;
         }
-        let harness_name = runtime::harness_catalog::display_name(harness);
-        let (title, detail) = uninstall_plugin_prompt(harness_name, &plugin, &plugin_id, &also);
+        let harness_name = runtime::harness_catalog::display_name(asked.harness);
+        let (title, detail) =
+            uninstall_plugin_prompt(harness_name, &plugin, &asked.plugin_id, &also);
         let prompt = window.prompt(
             PromptLevel::Warning,
             &title,
@@ -91,7 +97,7 @@ impl ResourceRoute {
         cx.spawn_in(window, async move |view, cx| {
             if matches!(prompt.await, Ok(1)) {
                 let _ = view.update_in(cx, |this, window, cx| {
-                    this.uninstall_plugin(harness, plugin_id, window, cx);
+                    this.uninstall_plugin(asked, window, cx);
                 });
             }
         })
@@ -100,8 +106,7 @@ impl ResourceRoute {
 
     fn uninstall_plugin(
         &mut self,
-        harness: HarnessId,
-        plugin_id: String,
+        uninstall: PluginUninstall,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -111,17 +116,10 @@ impl ResourceRoute {
         {
             return;
         }
-        self.set_plugin_uninstall(
-            Some(PluginUninstall {
-                harness,
-                plugin_id: plugin_id.clone(),
-                phase: PluginUninstallPhase::Running,
-            }),
-            cx,
-        );
+        self.set_plugin_uninstall(Some(uninstall.clone()), cx);
         let setup = desktop_app::host::Host::get(cx).agent_setup;
         cx.spawn_in(window, async move |view, cx| {
-            let id = plugin_id.clone();
+            let (harness, id) = (uninstall.harness, uninstall.plugin_id.clone());
             let result = cx
                 .background_spawn(async move { setup.uninstall_plugin(harness, &id) })
                 .await;
@@ -129,20 +127,42 @@ impl ResourceRoute {
                 if let Err(reason) = &result {
                     tracing::warn!(%reason, "a plugin uninstall did not run");
                 }
-                this.set_plugin_uninstall(
-                    Some(PluginUninstall {
-                        harness,
-                        plugin_id,
-                        phase: match result {
-                            Ok(()) => PluginUninstallPhase::Uninstalled,
-                            Err(reason) => PluginUninstallPhase::Failed(reason),
-                        },
-                    }),
-                    cx,
-                );
+                // Another Library was opened meanwhile.
+                if this.plugin_uninstall() != Some(&uninstall) {
+                    return;
+                }
+                let phase = match result {
+                    Ok(()) => PluginUninstallPhase::Uninstalled,
+                    Err(reason) => PluginUninstallPhase::Failed(reason),
+                };
+                this.set_plugin_uninstall(Some(PluginUninstall { phase, ..uninstall }), cx);
+                this.drop_settled_uninstall(cx);
             });
         })
         .detach();
+    }
+
+    /// Forgets a finished uninstall once its Resource no longer lists the plugin, so the plugin
+    /// installed again is not still called uninstalled.
+    pub(crate) fn drop_settled_uninstall(&mut self, cx: &mut Context<Self>) {
+        let (Some(uninstall), Some(detail)) = (self.plugin_uninstall(), self.selected_detail())
+        else {
+            return;
+        };
+        let listed = detail.targets.iter().any(|target| {
+            detail
+                .plugin_providing(target.id.as_str())
+                .is_some_and(|provided| {
+                    provided.from.unwrap_or(target.harness) == uninstall.harness
+                        && provided.plugin_id.as_deref() == Some(uninstall.plugin_id.as_str())
+                })
+        });
+        if uninstall.phase != PluginUninstallPhase::Running
+            && uninstall.resource_id == detail.resource.id
+            && !listed
+        {
+            self.set_plugin_uninstall(None, cx);
+        }
     }
 
     pub(crate) fn set_plugin_uninstall(

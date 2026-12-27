@@ -1269,6 +1269,7 @@ impl ResourceRoute {
         self.pending_row_open = None;
         self.end_selecting(cx);
         self.abandon_plugin_copy_removals(cx);
+        self.set_plugin_uninstall(None, cx);
         self.workflow.clear_selection();
         self.loading_delay.cancel();
         self.workflow.edit.reset_all();
@@ -1308,6 +1309,7 @@ impl ResourceRoute {
         // A shown detail is the selection.
         self.set_selected_id(Some(detail.resource.id.clone()), cx);
         self.workflow.inspector.replace_detail(detail);
+        self.drop_settled_uninstall(cx);
         self.write_inspector_pending(cx);
         if should_restore_draft {
             self.request_resource_edit_draft(window, cx);

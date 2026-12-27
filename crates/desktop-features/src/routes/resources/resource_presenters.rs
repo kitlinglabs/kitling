@@ -1261,6 +1261,8 @@ pub(crate) const PLUGIN_UNINSTALLED: &str = "Plugin uninstalled";
 /// it changes every Resource the plugin provides, not one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginUninstall {
+    /// The Resource it was asked from. Its details show when the plugin is really gone.
+    pub(crate) resource_id: domain::identifiers::ResourceId,
     pub(crate) harness: domain::harness::HarnessId,
     pub(crate) plugin_id: String,
     pub(crate) phase: PluginUninstallPhase,

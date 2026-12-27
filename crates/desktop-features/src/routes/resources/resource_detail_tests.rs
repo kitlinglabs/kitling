@@ -861,7 +861,7 @@ fn uninstall_plugin_asks_then_runs_the_harnesss_own_uninstall(cx: &mut gpui::Tes
     let mut detail = provided_detail(None, false);
     detail.plugin_provided[0].plugin_id = Some("acme-tools@acme".into());
     detail.off = true;
-    let (view, cx) = show_detail_pane(detail, cx);
+    let (view, cx) = show_detail_pane(detail.clone(), cx);
     let label = |id: &'static str, cx: &mut gpui::VisualTestContext| {
         cx.update(|window, _| {
             desktop_ui::rendered_node(window, (id, 0_usize))
@@ -887,6 +887,23 @@ fn uninstall_plugin_asks_then_runs_the_harnesss_own_uninstall(cx: &mut gpui::Tes
     assert_eq!(
         label("resource-plugin-uninstall-status", cx).as_deref(),
         Some(PLUGIN_UNINSTALLED)
+    );
+
+    let show = |detail, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route
+                .update(cx, |route, cx| route.replace_detail(detail, window, cx));
+        });
+        settle(cx);
+    };
+    let mut gone = detail.clone();
+    gone.plugin_provided.clear();
+    show(gone, cx);
+    show(detail, cx);
+    assert_eq!(
+        label("resource-plugin-provided-uninstall", cx).as_deref(),
+        Some(UNINSTALL_PLUGIN),
+        "the plugin was installed again"
     );
 }
 
