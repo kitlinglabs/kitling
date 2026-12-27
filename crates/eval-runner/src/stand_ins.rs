@@ -27,10 +27,12 @@ pub fn install(stand_ins: &[StandIn], bin: &Path, replies: &Path, log: &Path) ->
     for stand_in in stand_ins {
         let reply = replies.join(&stand_in.tool);
         fs::write(&reply, &stand_in.reply)?;
+        // One write per call, so calls made at the same time don't mix in the log.
         // `/bin/cat` by its path: a bare `cat` would find a stand-in named `cat` and never end.
         let script = format!(
             "#!/bin/sh\n\
-             {{ printf '%s\\037' {tool} \"$@\"; printf '\\036'; }} >> {log}\n\
+             call=$(printf '%s\\037' {tool} \"$@\")\n\
+             printf '%s\\036' \"$call\" >> {log}\n\
              /bin/cat {reply}\n",
             tool = shell_quote(&stand_in.tool),
             log = shell_quote(&log.to_string_lossy()),
@@ -60,10 +62,12 @@ pub fn lead_login_shells(home: &Path, bin: &Path) -> io::Result<()> {
 
 #[must_use]
 pub fn read_calls(log: &Path) -> Vec<StandInCall> {
-    let Ok(text) = fs::read_to_string(log) else {
+    let Ok(bytes) = fs::read(log) else {
         return Vec::new();
     };
-    text.split(RECORD)
+    // An argument may be any bytes; one that isn't UTF-8 mustn't lose the other calls.
+    String::from_utf8_lossy(&bytes)
+        .split(RECORD)
         .filter(|record| !record.is_empty())
         .filter_map(|record| {
             // Every field ends with the unit separator; past the last one there is nothing.
@@ -123,6 +127,40 @@ mod tests {
                     tool: "gh".to_owned(),
                     arguments: Vec::new(),
                 }
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_argument_that_is_not_utf8_loses_no_call() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let folder = tempfile::TempDir::new()?;
+        let log = folder.path().join(LOG_FILE);
+        install(
+            &[StandIn {
+                tool: "gh".to_owned(),
+                reply: Vec::new(),
+            }],
+            &folder.path().join("bin"),
+            &folder.path().join("replies"),
+            &log,
+        )?;
+        let gh = folder.path().join("bin/gh");
+        Command::new(&gh).arg("status").output()?;
+        Command::new(&gh)
+            .arg(std::ffi::OsStr::from_bytes(b"a\xff"))
+            .arg("ends in a newline\n")
+            .output()?;
+        let calls: Vec<Vec<String>> = read_calls(&log)
+            .into_iter()
+            .map(|call| call.arguments)
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                vec!["status".to_owned()],
+                vec!["a\u{fffd}".to_owned(), "ends in a newline\n".to_owned()],
             ]
         );
         Ok(())
