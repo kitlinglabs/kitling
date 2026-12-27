@@ -85,7 +85,7 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                 match work_span.in_scope(|| lane.publisher(query.as_ref()).publish(outcome)) {
                     Publication::Delivered => {
                         lane.read_stale_sources(cx);
-                        lane.sync_project_source_roots(cx);
+                        lane.sync_projects(cx);
                     }
                     Publication::RegistryGone => return,
                     Publication::RetryAfter { request, delay } => {
@@ -100,7 +100,7 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                         );
                     }
                     Publication::PluginRetryAfter { delay } => {
-                        lane.sync_project_source_roots(cx);
+                        lane.sync_projects(cx);
                         let timer = executor.timer(delay);
                         if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
                             return;
@@ -117,7 +117,7 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                         );
                     }
                     Publication::PluginFallbackRetryAfter { delay } => {
-                        lane.sync_project_source_roots(cx);
+                        lane.sync_projects(cx);
                         // The slow retry waits off the lane, so other maintenance keeps running.
                         let timer = executor.timer(delay);
                         let retry_scheduler = scheduler.clone();
@@ -135,7 +135,7 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                             .detach();
                     }
                     Publication::EditsSettleAfter { superseded, delay } => {
-                        lane.sync_project_source_roots(cx);
+                        lane.sync_projects(cx);
                         // Edits to Kitling's copies wait for their quiet period off the lane,
                         // then the copies are observed again and taken in.
                         let timer = executor.timer(delay);
@@ -184,7 +184,7 @@ impl ControllerLane {
         }
     }
 
-    fn sync_project_source_roots(&self, cx: &AsyncApp) {
+    fn sync_projects(&self, cx: &AsyncApp) {
         if matches!(self.execution_class, LibraryExecutionClass::InteractiveRead) {
             return;
         }
@@ -195,6 +195,7 @@ impl ControllerLane {
                     .state
                     .borrow_mut()
                     .sync_project_source_roots(&handle, cx, &self.library);
+                handle.read_written_project_changes(&self.library, cx);
             }
         });
     }

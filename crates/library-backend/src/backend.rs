@@ -1092,6 +1092,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
             &self.harness_environment,
             &self.harness_configuration,
             &self.runtime_evidence,
+            &self.project_changes,
         );
         // A change is recorded in the runtime's `PluginChanges`; the flag returned is not needed.
         let _ = self.commit_plugins(plugins);
@@ -1219,6 +1220,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
             &self.harness_environment,
             &self.harness_configuration,
             &self.runtime_evidence,
+            &self.project_changes,
         );
         Ok(OperationResult::Completed(ActivityObservationOutcome {
             read_model,
@@ -1356,6 +1358,7 @@ impl LibraryObservationPort for SqliteLibraryBackend {
             &self.harness_environment,
             &self.harness_configuration,
             &self.runtime_evidence,
+            &self.project_changes,
         );
         Ok(OperationResult::Completed(read_model))
     }

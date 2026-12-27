@@ -123,10 +123,12 @@ impl LibraryConnectionTask {
 }
 
 pub(crate) struct LibrarySessionController {
+    /// The changes to commit last seen in each Project; `None` for one git was not yet asked
+    /// about when the Library opened, whose first answer is what already waited.
     seen_changes: Option<
         std::collections::HashMap<
             String,
-            std::collections::BTreeSet<domain::library::ProjectChange>,
+            Option<std::collections::BTreeSet<domain::library::ProjectChange>>,
         >,
     >,
     #[cfg(test)]
@@ -174,6 +176,12 @@ pub(crate) struct NewChange {
 }
 
 impl LibrarySessionController {
+    pub(crate) fn window_activated(&self, cx: &gpui::App) {
+        if let Some(subscription) = self.session.read(cx).subscription() {
+            subscription.window_activated(cx);
+        }
+    }
+
     pub(crate) fn take_new_changes(&mut self, cx: &gpui::App) -> Vec<NewChange> {
         let Some(status) = self
             .library_route
@@ -185,39 +193,35 @@ impl LibrarySessionController {
             self.seen_changes = None;
             return Vec::new();
         };
-        let current = status
-            .projects
-            .iter()
-            .map(|project| {
-                (
-                    project.id.clone(),
-                    project
-                        .changes_to_commit
+        let mut before = self.seen_changes.take();
+        let opened = before.is_none();
+        let mut seen = std::collections::HashMap::with_capacity(status.projects.len());
+        let mut new = Vec::new();
+        for project in &status.projects {
+            let known = before
+                .as_mut()
+                .and_then(|before| before.remove(&project.id))
+                // Every change in a Project added since the Library opened is new.
+                .unwrap_or_else(|| (!opened).then(std::collections::BTreeSet::new));
+            let Some(changes) = &project.changes_to_commit else {
+                seen.insert(project.id.clone(), known);
+                continue;
+            };
+            if let Some(known) = known {
+                new.extend(
+                    changes
                         .iter()
-                        .cloned()
-                        .collect::<std::collections::BTreeSet<_>>(),
-                )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        let Some(seen) = self.seen_changes.replace(current.clone()) else {
-            return Vec::new();
-        };
-        status
-            .projects
-            .iter()
-            .flat_map(|project| {
-                let before = seen.get(&project.id);
-                current
-                    .get(&project.id)
-                    .into_iter()
-                    .flatten()
-                    .filter(move |change| !before.is_some_and(|before| before.contains(*change)))
-                    .map(move |change| NewChange {
-                        project_name: project.name.clone(),
-                        change: change.clone(),
-                    })
-            })
-            .collect()
+                        .filter(|change| !known.contains(change))
+                        .map(|change| NewChange {
+                            project_name: project.name.clone(),
+                            change: change.clone(),
+                        }),
+                );
+            }
+            seen.insert(project.id.clone(), Some(changes.iter().cloned().collect()));
+        }
+        self.seen_changes = Some(seen);
+        new
     }
 }
 

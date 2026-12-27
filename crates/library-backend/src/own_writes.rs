@@ -26,6 +26,7 @@ struct OwnHarnessWrite {
     root: PathBuf,
     at: Instant,
     fingerprint: Option<Fingerprint>,
+    taken: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +46,7 @@ impl OwnHarnessWrites {
                 fingerprint: fingerprint(&root),
                 root,
                 at: now,
+                taken: false,
             })
             .collect::<Vec<_>>();
         if written.is_empty() {
@@ -81,6 +83,18 @@ impl OwnHarnessWrites {
                             && *unchanged.get_or_insert_with(|| *written == fingerprint(root))
                     })
             })
+    }
+
+    /// The folders written since the last call, as far back as an echo can still be recognised:
+    /// the watcher's report of an older write is handled as any other change.
+    #[must_use]
+    pub fn take_written(&self) -> Vec<PathBuf> {
+        self.lock()
+            .iter_mut()
+            .filter_map(|write| {
+                (!std::mem::replace(&mut write.taken, true)).then(|| write.root.clone())
+            })
+            .collect()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<OwnHarnessWrite>> {
@@ -148,6 +162,9 @@ mod tests {
         let writes = OwnHarnessWrites::default();
         let written = Instant::now();
         writes.record([skill.clone()], written);
+
+        assert_eq!(writes.take_written(), std::slice::from_ref(&skill));
+        assert_eq!(writes.take_written(), [] as [PathBuf; 0]);
 
         let echo = [skill.join("SKILL.md")];
         assert!(writes.covers_all(&echo, written));

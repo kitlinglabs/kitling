@@ -69,12 +69,12 @@ pub(crate) enum ProjectBanner {
 }
 
 impl ProjectBanner {
-    pub(crate) const fn of(project: &ProjectSummary) -> Option<Self> {
+    pub(crate) fn of(project: &ProjectSummary) -> Option<Self> {
         if matches!(project.folder, ProjectFolder::Missing) {
             Some(Self::MissingFolder)
         } else if matches!(project.folder, ProjectFolder::Unreadable) {
             Some(Self::UnreadableFolder)
-        } else if !project.changes_to_commit.is_empty() {
+        } else if !project.known_changes().is_empty() {
             Some(Self::ChangesToCommit)
         } else if project.needs_trust {
             Some(Self::NotSynced)
@@ -86,13 +86,13 @@ impl ProjectBanner {
 
 pub(crate) fn changes_body(project: &ProjectSummary) -> String {
     let mut lines = project
-        .changes_to_commit
+        .known_changes()
         .iter()
         .take(MAX_NAMED_CHANGES)
         .map(change_line)
         .collect::<Vec<_>>();
     let more = project
-        .changes_to_commit
+        .known_changes()
         .len()
         .saturating_sub(MAX_NAMED_CHANGES);
     if more > 0 {
@@ -265,7 +265,7 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement 
         ProjectBanner::ChangesToCommit => {
             let folder = std::path::PathBuf::from(&project.path);
             (
-                changes_to_commit_label(project.changes_to_commit.len()),
+                changes_to_commit_label(project.known_changes().len()),
                 Some(changes_body(project)),
                 app_button("project-show-in-finder", ButtonRole::Neutral)
                     .label(PROJECT_SHOW_IN_FINDER)
@@ -414,7 +414,7 @@ mod tests {
             folder: ProjectFolder::Present,
             needs_trust: false,
             trusted: true,
-            changes_to_commit: Vec::new(),
+            changes_to_commit: None,
         }
     }
 
@@ -516,12 +516,12 @@ mod tests {
         };
         let project = ProjectSummary {
             needs_trust: true,
-            changes_to_commit: vec![
+            changes_to_commit: Some(vec![
                 change(".claude/skills/deploy/SKILL.md", ProjectChangeKind::Deleted),
                 change(".claude/skills/a/SKILL.md", ProjectChangeKind::Changed),
                 change(".claude/skills/b/SKILL.md", ProjectChangeKind::Changed),
                 change(".claude/skills/c/SKILL.md", ProjectChangeKind::Changed),
-            ],
+            ]),
             ..project()
         };
         assert_eq!(
@@ -552,10 +552,10 @@ mod tests {
         let project = ProjectSummary {
             folder: ProjectFolder::Unreadable,
             needs_trust: true,
-            changes_to_commit: vec![domain::library::ProjectChange {
+            changes_to_commit: Some(vec![domain::library::ProjectChange {
                 path: ".claude/skills/deploy/SKILL.md".into(),
                 kind: domain::library::ProjectChangeKind::Deleted,
-            }],
+            }]),
             ..project()
         };
         assert_eq!(

@@ -284,6 +284,11 @@ impl LibrarySubscription {
             })
     }
 
+    /// A window became active: something may have been committed, or changed, while it was not.
+    pub fn window_activated(&self, cx: &gpui::App) {
+        self.handle.read_all_project_changes(&self.library, cx);
+    }
+
     #[must_use]
     pub fn request_handle(&self) -> LibraryRequestHandle {
         LibraryRequestHandle {

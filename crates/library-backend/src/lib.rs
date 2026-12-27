@@ -68,6 +68,7 @@ pub mod own_writes;
 mod plugin_adoption;
 pub mod plugin_cache;
 mod plugin_duplicates;
+pub mod project_changes;
 mod project_removal;
 mod recovery;
 mod recovery_inspection;
@@ -188,6 +189,7 @@ pub struct SqliteLibraryBackend {
     own_harness_writes: own_writes::OwnHarnessWrites,
     awaited_delivery: awaited_delivery::SharedAwaitedDelivery,
     taken_names: taken_names::TakenNames,
+    project_changes: project_changes::ProjectChanges,
     trash: trash::Trash,
     edit_flow: edit_flow::EditFlow,
     sync_guard: sync_guard::SyncGuard,
@@ -364,6 +366,7 @@ impl SqliteLibraryBackend {
             own_harness_writes: own_writes::OwnHarnessWrites::default(),
             awaited_delivery: awaited_delivery::SharedAwaitedDelivery::default(),
             taken_names: taken_names::TakenNames::default(),
+            project_changes: project_changes::ProjectChanges::default(),
             trash,
             edit_flow: edit_flow::EditFlow::default(),
             sync_guard: sync_guard::SyncGuard::default(),
@@ -410,6 +413,12 @@ impl SqliteLibraryBackend {
     #[must_use]
     pub fn with_taken_names(mut self, taken: taken_names::TakenNames) -> Self {
         self.taken_names = taken;
+        self
+    }
+
+    #[must_use]
+    pub fn with_project_changes(mut self, changes: project_changes::ProjectChanges) -> Self {
+        self.project_changes = changes;
         self
     }
 
@@ -939,6 +948,7 @@ impl SqliteLibraryBackend {
             &self.harness_environment,
             &self.harness_configuration,
             &self.runtime_evidence,
+            &self.project_changes,
         );
         Ok(OperationResult::Completed(MutationExecution {
             read_model,
@@ -983,6 +993,7 @@ impl SqliteLibraryBackend {
             &self.harness_environment,
             &self.harness_configuration,
             &self.runtime_evidence,
+            &self.project_changes,
         ))
     }
 

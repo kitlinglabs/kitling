@@ -360,6 +360,17 @@ impl WatchLoop {
             now,
         );
         let messages = without_echo.as_deref().unwrap_or(messages);
+        if let Some(sources) = invalidation
+            .as_ref()
+            .and_then(|invalidation| invalidation.sources.as_ref())
+        {
+            let handle = SupervisorHandle {
+                state: std::rc::Rc::clone(&state),
+            };
+            cx.update(|cx| {
+                handle.read_observed_project_changes(&self.library, &sources.request, cx);
+            });
+        }
         self.hold_sources_during_reconciliation(&mut invalidation, now);
         // Usage activity alone queues nothing and changes nothing a subscriber shows until its
         // debounced scan lands, nor does a held source change. A watcher error never reaches

@@ -441,6 +441,11 @@ impl KitlingDesktop {
                     Theme::sync_system_appearance(Some(window), cx);
                 }
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.library.read(cx).window_activated(cx);
+                }
+            }),
             cx.observe_in(&updater, window, {
                 // Each version is announced once, however often the updater says it again.
                 let mut announced: Option<String> = None;

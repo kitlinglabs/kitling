@@ -110,8 +110,8 @@ pub(crate) fn project_attention(project: &engine::read_models::ProjectSummary) -
         engine::read_models::ProjectFolder::Unreadable
     ) {
         Some("can’t read folder".to_owned())
-    } else if !project.changes_to_commit.is_empty() {
-        Some(changes_to_commit_label(project.changes_to_commit.len()))
+    } else if !project.known_changes().is_empty() {
+        Some(changes_to_commit_label(project.known_changes().len()))
     } else if project.needs_trust {
         Some("needs review before syncing".to_owned())
     } else {
@@ -187,7 +187,7 @@ mod tests {
             folder: engine::read_models::ProjectFolder::Present,
             needs_trust: false,
             trusted: true,
-            changes_to_commit: Vec::new(),
+            changes_to_commit: None,
         }];
         let selected = WorkspaceSelection::Project("project".into());
         assert!(selected_project_menu(&selected, Some(&status)).can_remove);
@@ -224,7 +224,7 @@ mod tests {
             folder: engine::read_models::ProjectFolder::Present,
             needs_trust: false,
             trusted: true,
-            changes_to_commit: Vec::new(),
+            changes_to_commit: None,
         };
         assert_eq!(project_attention(&project), None);
         project.needs_trust = true;
@@ -232,10 +232,10 @@ mod tests {
             project_attention(&project).as_deref(),
             Some("needs review before syncing")
         );
-        project.changes_to_commit = vec![domain::library::ProjectChange {
+        project.changes_to_commit = Some(vec![domain::library::ProjectChange {
             path: ".claude/skills/deploy/SKILL.md".into(),
             kind: domain::library::ProjectChangeKind::Deleted,
-        }];
+        }]);
         assert_eq!(
             project_attention(&project).as_deref(),
             Some("1 change to commit")
@@ -264,7 +264,7 @@ mod tests {
             folder: engine::read_models::ProjectFolder::Present,
             needs_trust: false,
             trusted: true,
-            changes_to_commit: Vec::new(),
+            changes_to_commit: None,
         }];
         let selected = WorkspaceSelection::Project("project".into());
         assert!(selected_project_menu(&selected, Some(&status)).can_remove);

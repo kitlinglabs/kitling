@@ -85,8 +85,8 @@ pub struct ProjectSummary {
     pub needs_trust: bool,
     pub trusted: bool,
     /// Committed files in the Project's agent folders that differ from git: changes for the
-    /// person to commit. Read from git, never written.
-    pub changes_to_commit: Vec<domain::library::ProjectChange>,
+    /// person to commit. Read from git, never written. `None` until git was asked.
+    pub changes_to_commit: Option<Vec<domain::library::ProjectChange>>,
 }
 
 impl ProjectSummary {
@@ -99,8 +99,14 @@ impl ProjectSummary {
             folder,
             needs_trust: false,
             trusted: false,
-            changes_to_commit: Vec::new(),
+            changes_to_commit: None,
         }
+    }
+
+    /// The changes to commit git is known to have; none until it was asked.
+    #[must_use]
+    pub fn known_changes(&self) -> &[domain::library::ProjectChange] {
+        self.changes_to_commit.as_deref().unwrap_or_default()
     }
 }
 

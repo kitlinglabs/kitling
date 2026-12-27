@@ -140,6 +140,7 @@ fn delivery_registry(subscriber: SubscriberMailbox) -> LibraryRegistry {
                 watch_task: watch_task::WatchTask::idle(),
                 watch_restart: registry::WatchRestart::default(),
                 lane_tasks: Vec::new(),
+                project_change_reads: project_changes::ProjectChangeReads::default(),
                 use_state: registry::RegistrationUse::Serving,
             },
         )]),

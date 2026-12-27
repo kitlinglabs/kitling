@@ -183,6 +183,7 @@ impl SqliteLibraryBackend {
             &self.harness_environment,
             &self.harness_configuration,
             &self.runtime_evidence,
+            &self.project_changes,
         );
         Ok(OperationResult::Completed(read_model))
     }

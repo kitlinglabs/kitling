@@ -27,6 +27,7 @@ mod numbered_copies;
 #[cfg(test)]
 mod pending_change_tests;
 mod plugin_duplicate_cleanup;
+mod project_changes;
 mod project_suggestions;
 mod project_trust;
 pub mod proposals;

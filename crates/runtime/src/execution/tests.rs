@@ -1360,7 +1360,7 @@ fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit() -> TestResul
         .find(|project| project.id == fixture.project_id)
         .ok_or("the project is not in the status")?;
     assert_eq!(
-        project.changes_to_commit,
+        project.known_changes(),
         [domain::library::ProjectChange {
             path: ".claude/skills/deploy/SKILL.md".into(),
             kind: domain::library::ProjectChangeKind::Changed,

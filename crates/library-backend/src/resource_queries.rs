@@ -16,30 +16,7 @@ use harnesses::{
 };
 use storage::library_store::LibraryReadModel;
 
-fn with_changes_to_commit(
-    mut projects: Vec<engine::read_models::ProjectSummary>,
-) -> Vec<engine::read_models::ProjectSummary> {
-    for project in &mut projects {
-        if !project.folder.is_present() {
-            continue;
-        }
-        let catalog = [domain::library::Project {
-            id: project.id.clone(),
-            name: project.name.clone(),
-            path: project.path.clone(),
-            resource_ids: Vec::new(),
-        }];
-        let folders = harnesses::discovery::project_discovery_watch_roots_for_harnesses(
-            &catalog,
-            supported_harnesses(),
-        );
-        project.changes_to_commit = harnesses::project_ownership::changes_to_commit(
-            std::path::Path::new(&project.path),
-            &folders,
-        );
-    }
-    projects
-}
+use crate::project_changes::ProjectChanges;
 
 pub(crate) fn compact_read_model(
     library: &LibraryId,
@@ -48,8 +25,13 @@ pub(crate) fn compact_read_model(
     harness_environment: &HarnessEnvironment,
     harness_configuration: &HarnessConfiguration,
     runtime_evidence: &[(domain::harness::HarnessId, HarnessRuntimeEvidence)],
+    project_changes: &ProjectChanges,
 ) -> LibraryStatusReadModel {
-    let targets = available_targets(&indexed_model.projects, harness_environment);
+    let mut projects = indexed_model.projects;
+    for project in &mut projects {
+        project.changes_to_commit = project_changes.of(project);
+    }
+    let targets = available_targets(&projects, harness_environment);
     LibraryStatusReadModel {
         library_id: library.clone(),
         generation,
@@ -59,7 +41,7 @@ pub(crate) fn compact_read_model(
         attention_resource_count: indexed_model.attention_resource_count,
         awaiting_delivery_count: indexed_model.awaiting_delivery_count,
         installed_target_count: indexed_model.installed_target_count,
-        projects: with_changes_to_commit(indexed_model.projects),
+        projects,
         global_instructions: indexed_model.global_instructions,
         harnesses: supported_harnesses()
             .into_iter()

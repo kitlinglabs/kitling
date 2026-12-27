@@ -119,6 +119,7 @@ pub struct LibraryScheduler {
     own_harness_writes: library_backend::own_writes::OwnHarnessWrites,
     awaited_delivery: SharedAwaitedDelivery,
     taken_names: library_backend::taken_names::TakenNames,
+    project_changes: library_backend::project_changes::ProjectChanges,
     superseded_source_observations: Arc<std::sync::atomic::AtomicU32>,
     eval: eval_lane::EvalLane,
 }
@@ -659,6 +660,7 @@ impl LibraryScheduler {
                 own_harness_writes: library_backend::own_writes::OwnHarnessWrites::default(),
                 awaited_delivery: SharedAwaitedDelivery::default(),
                 taken_names: library_backend::taken_names::TakenNames::default(),
+                project_changes: library_backend::project_changes::ProjectChanges::default(),
                 superseded_source_observations: Arc::default(),
                 eval: eval_lane::EvalLane::default(),
             },
@@ -819,6 +821,11 @@ impl LibraryScheduler {
     #[must_use]
     pub fn taken_names(&self) -> library_backend::taken_names::TakenNames {
         self.taken_names.clone()
+    }
+
+    #[must_use]
+    pub fn project_changes(&self) -> library_backend::project_changes::ProjectChanges {
+        self.project_changes.clone()
     }
 
     #[must_use]

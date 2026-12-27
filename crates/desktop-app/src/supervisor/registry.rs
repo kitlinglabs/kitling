@@ -1,5 +1,6 @@
 //! Process-owned Library registration and watcher lifecycle.
 
+use super::project_changes::ProjectChangeReads;
 use super::proposals::ProposalSource;
 use super::{
     HarnessAvailability, LibraryRegistrationHandle, LibrarySubscription,
@@ -221,6 +222,7 @@ pub(super) fn open_library(
             .open_library(location.clone())?
             .with_owner(owner),
     );
+    runtime.scheduler().project_changes().keep();
     Ok(OpenedLibrary {
         location,
         runtime,
@@ -577,6 +579,7 @@ impl LibraryRegistry {
                 watch_task,
                 watch_restart: WatchRestart::default(),
                 lane_tasks,
+                project_change_reads: ProjectChangeReads::default(),
                 use_state: RegistrationUse::Serving,
             },
         );
@@ -1280,6 +1283,7 @@ pub(super) struct LibraryRegistration {
     pub(super) watch_task: WatchTask,
     pub(super) watch_restart: WatchRestart,
     pub(super) lane_tasks: Vec<Task<()>>,
+    pub(super) project_change_reads: ProjectChangeReads,
     pub(super) use_state: RegistrationUse,
 }
 

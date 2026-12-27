@@ -450,3 +450,105 @@ fn source_changes_during_a_reconciliation_release_one_trailing_observation(
         )
     ));
 }
+
+fn git(repository: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(["-c", "user.name=Kitling Test"])
+        .args(["-c", "user.email=test@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(repository)
+        .status()
+        .unwrap_or_else(|error| panic!("git {args:?}: {error}"));
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A status asks no git process itself, so each way a Project can have changed must.
+#[gpui::test]
+fn changes_to_commit_follow_writes_watched_changes_and_window_activation(
+    cx: &gpui::TestAppContext,
+) {
+    use crate::supervisor::tests::{register_with, settle, temp_root};
+
+    let project = temp_root();
+    let path = std::fs::canonicalize(project.path())
+        .unwrap_or_else(|error| panic!("Project folder: {error}"));
+    let skills = path.join(".claude/skills");
+    let skill = skills.join("deploy/SKILL.md");
+    let write = |content: &str| {
+        std::fs::write(&skill, content).unwrap_or_else(|error| panic!("skill: {error}"));
+    };
+    std::fs::create_dir_all(skills.join("deploy")).unwrap_or_else(|error| panic!("{error}"));
+    write("# Deploy");
+    git(&path, &["init", "-q"]);
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "skill"]);
+    write("# Edited before Kitling opened");
+    let root = temp_root();
+    storage::library_store::LibraryStore::open(root.path())
+        .and_then(|mut store| {
+            let mut snapshot = store.authoritative_snapshot()?;
+            snapshot.projects.push(domain::library::Project {
+                id: "project".into(),
+                name: "comfy-app".into(),
+                path: path.to_string_lossy().into_owned(),
+                resource_ids: Vec::new(),
+            });
+            store.publish_authoritative_snapshot(&snapshot, "project")
+        })
+        .unwrap_or_else(|error| panic!("Library with a Project: {error}"));
+
+    let (handle, subscription) = register_with(cx, root.path(), |_| {});
+    let library = subscription.library_id().clone();
+    let changes = |cx: &gpui::TestAppContext| {
+        settle(cx);
+        cx.update(|_| {
+            handle.state.borrow().libraries[&library]
+                .queries
+                .snapshot::<engine::read_models::LibraryStatusReadModel>(
+                    &crate::library_queries::LibraryQueryKey::Status,
+                )
+                .into_data()
+                .and_then(|status| status.projects.first()?.changes_to_commit.clone())
+                .map(|changes| changes.len())
+        })
+    };
+    assert_eq!(changes(cx), Some(1), "read once the Library opened");
+
+    git(&path, &["commit", "-q", "-a", "-m", "edit"]);
+    cx.update(|cx| subscription.window_activated(cx));
+    assert_eq!(changes(cx), Some(0), "committed while another app was used");
+
+    write("# Written by Kitling");
+    let scheduler = cx.update(|_| handle.state.borrow().libraries[&library].scheduler.clone());
+    scheduler
+        .own_harness_writes()
+        .record([skills.join("deploy")], Instant::now());
+    assert!(scheduler.enqueue_refresh());
+    assert_eq!(changes(cx), Some(1), "after a write into the Project");
+
+    git(&path, &["checkout", "-q", "."]);
+    let (_wake_sender, wake) = async_channel::bounded(1);
+    let mut watch = WatchLoop {
+        wake,
+        state: std::rc::Rc::downgrade(&handle.state),
+        library: library.clone(),
+        scheduler,
+        activity: ActivityDebounce::default(),
+        held_sources: ActivityDebounce::default(),
+        presence_poll: PresencePollSchedule::starting_at(Instant::now()),
+    };
+    let messages = [WatchMessage::Event(source_change(
+        &skills,
+        std::slice::from_ref(&skill),
+    ))];
+    assert!(watch.admit_batch(
+        &cx.to_async(),
+        &messages,
+        coalesce_watch_messages(&messages),
+        false,
+        Instant::now(),
+    ));
+    assert_eq!(changes(cx), Some(0), "after a watched change");
+    subscription.unregister();
+}

@@ -2586,7 +2586,7 @@ fn a_change_to_commit_is_announced_once_and_never_one_already_waiting(
     use engine::read_models::{LibraryStatusReadModel, ProjectSummary};
     let (view, cx) = shell_window(cx);
     settle(cx);
-    let status = |changes: Vec<ProjectChange>| {
+    let status = |changes: Option<Vec<ProjectChange>>| {
         let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
         status.projects = vec![ProjectSummary {
             id: "project".into(),
@@ -2603,7 +2603,7 @@ fn a_change_to_commit_is_announced_once_and_never_one_already_waiting(
         path: path.into(),
         kind,
     };
-    let take = |changes: Vec<ProjectChange>, cx: &mut gpui::VisualTestContext| {
+    let take = |changes: Option<Vec<ProjectChange>>, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
             crate::routes::library::library_route::LibraryRoute::mutate(
                 &view.library_route,
@@ -2615,19 +2615,20 @@ fn a_change_to_commit_is_announced_once_and_never_one_already_waiting(
         })
     };
     let waiting = change(".claude/skills/review/SKILL.md", ProjectChangeKind::Changed);
+    assert!(take(None, cx).is_empty(), "git was not asked yet");
     assert!(
-        take(vec![waiting.clone()], cx).is_empty(),
+        take(Some(vec![waiting.clone()]), cx).is_empty(),
         "what already waited"
     );
     let deleted = change(".claude/skills/deploy/SKILL.md", ProjectChangeKind::Deleted);
-    let new = take(vec![waiting.clone(), deleted.clone()], cx);
+    let new = take(Some(vec![waiting.clone(), deleted.clone()]), cx);
     assert_eq!(new.len(), 1);
     assert_eq!(
         super::changes_to_commit_notice("comfy-app", &new),
         "deploy deleted in comfy-app. Commit it in git when you're ready."
     );
     assert!(
-        take(vec![waiting, deleted], cx).is_empty(),
+        take(Some(vec![waiting, deleted]), cx).is_empty(),
         "announced once"
     );
 }
