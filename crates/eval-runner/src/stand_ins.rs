@@ -27,10 +27,11 @@ pub fn install(stand_ins: &[StandIn], bin: &Path, replies: &Path, log: &Path) ->
     for stand_in in stand_ins {
         let reply = replies.join(&stand_in.tool);
         fs::write(&reply, &stand_in.reply)?;
+        // `/bin/cat` by its path: a bare `cat` would find a stand-in named `cat` and never end.
         let script = format!(
             "#!/bin/sh\n\
              {{ printf '%s\\037' {tool} \"$@\"; printf '\\036'; }} >> {log}\n\
-             cat {reply}\n",
+             /bin/cat {reply}\n",
             tool = shell_quote(&stand_in.tool),
             log = shell_quote(&log.to_string_lossy()),
             reply = shell_quote(&reply.to_string_lossy()),
@@ -84,6 +85,12 @@ fn shell_quote(text: &str) -> String {
 mod tests {
     use super::*;
     use std::process::Command;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use harnesses::trial::Next;
+
+    use crate::process::{self, Ending, Stdin};
 
     #[test]
     fn a_stand_in_logs_its_call_and_prints_its_reply() -> Result<(), Box<dyn std::error::Error>> {
@@ -117,6 +124,46 @@ mod tests {
                     arguments: Vec::new(),
                 }
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_stand_in_named_cat_prints_its_reply_once() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::TempDir::new()?;
+        let bin = folder.path().join("bin");
+        let log = folder.path().join(LOG_FILE);
+        install(
+            &[StandIn {
+                tool: "cat".to_owned(),
+                reply: b"meow".to_vec(),
+            }],
+            &bin,
+            &folder.path().join("replies"),
+            &log,
+        )?;
+        let mut printed = Vec::new();
+        // The deadline ends the whole process group, should the stand-in ever call itself.
+        let finished = process::run(
+            Command::new(bin.join("cat"))
+                .arg("notes.md")
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display())),
+            Stdin::Null,
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+            |line| {
+                printed.push(line.to_owned());
+                Next::Continue
+            },
+        )?;
+        assert_eq!(finished.ending, Ending::Exited);
+        assert_eq!(printed, ["meow"]);
+        assert_eq!(
+            read_calls(&log),
+            [StandInCall {
+                tool: "cat".to_owned(),
+                arguments: vec!["notes.md".to_owned()],
+            }]
         );
         Ok(())
     }
