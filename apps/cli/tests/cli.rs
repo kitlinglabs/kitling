@@ -1575,6 +1575,34 @@ fn reply(responses: &[Value], id: u64) -> Value {
 }
 
 #[test]
+fn mcp_answers_a_batch_as_one() -> TestResult {
+    let fixture = Fixture::new()?;
+    let ping = |id: u64| json!({ "jsonrpc": "2.0", "id": id, "method": "ping" });
+    let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let responses = mcp_session(
+        &fixture,
+        &[
+            json!([ping(1), note, 5, ping(2)]).to_string(),
+            json!([note]).to_string(),
+            "[]".to_owned(),
+            ping(3).to_string(),
+        ],
+    )?;
+    let answered = |id: u64| json!({ "jsonrpc": "2.0", "id": id, "result": {} });
+    let invalid = json!({ "jsonrpc": "2.0", "id": null,
+        "error": { "code": -32600, "message": "a message is a JSON-RPC object" } });
+    assert_eq!(
+        responses,
+        [
+            json!([answered(1), invalid, answered(2)]),
+            invalid,
+            answered(3)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn mcp_is_an_agent_from_the_first_message_and_negotiates_its_version() -> TestResult {
     let fixture = Fixture::new()?;
     // With agent writes off, a refused save shows the session runs as an agent.

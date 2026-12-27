@@ -382,12 +382,49 @@ impl Server {
     }
 
     fn handle_line(&mut self, line: &str) -> Option<Value> {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return Some(failure(&Value::Null, PARSE_ERROR, "parse error"));
+        match serde_json::from_str::<Value>(line) {
+            Err(_) => Some(failure(&Value::Null, PARSE_ERROR, "parse error")),
+            // Revision 2025-03-26 may send several messages as one: their answers go back as one.
+            Ok(Value::Array(batch)) if !batch.is_empty() => {
+                let replies: Vec<Value> = batch
+                    .iter()
+                    .filter_map(|message| self.handle(message))
+                    .collect();
+                (!replies.is_empty()).then_some(Value::Array(replies))
+            }
+            Ok(message) => {
+                if self.answers_later(&message) {
+                    None
+                } else {
+                    self.handle(&message)
+                }
+            }
+        }
+    }
+
+    /// Whether `message` is a call that takes minutes and now answers on its own thread.
+    fn answers_later(&self, message: &Value) -> bool {
+        let (Some(id), Some(method), Some(params)) = (
+            message.get("id"),
+            message.get("method").and_then(Value::as_str),
+            message.get("params"),
+        ) else {
+            return false;
         };
-        let id = message.get("id").cloned();
+        takes_minutes(method, params) && self.answer_later(id, method, params)
+    }
+
+    fn handle(&mut self, message: &Value) -> Option<Value> {
+        if !message.is_object() {
+            return Some(failure(
+                &Value::Null,
+                INVALID_REQUEST,
+                "a message is a JSON-RPC object",
+            ));
+        }
+        let id = message.get("id");
         let Some(method) = message.get("method").and_then(Value::as_str) else {
-            return id.map(|id| failure(&id, INVALID_REQUEST, "missing method"));
+            return id.map(|id| failure(id, INVALID_REQUEST, "missing method"));
         };
         // Notifications (no id) are never answered.
         let Some(id) = id else {
@@ -398,11 +435,8 @@ impl Server {
             }
             return None;
         };
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
-        if takes_minutes(method, &params) && self.answer_later(&id, method, &params) {
-            return None;
-        }
-        Some(self.answer(&id, method, &params))
+        let params = message.get("params").unwrap_or(&Value::Null);
+        Some(self.answer(id, method, params))
     }
 
     fn answer(&mut self, id: &Value, method: &str, params: &Value) -> Value {
