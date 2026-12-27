@@ -147,7 +147,17 @@ pub(super) fn spawn_watch_task(
             {
                 WatchWake::Stopped => break,
                 WatchWake::Retired => {
-                    watch.hand_over(cx, runtime.get()).await;
+                    // The replacement starts from what is there now, so only this loop can tell
+                    // that a harness was installed since its last poll.
+                    let (returned, messages) =
+                        off_foreground(&executor, runtime.take(), |runtime| {
+                            let mut messages = runtime.drain_messages();
+                            messages.extend(runtime.poll_presence().map(WatchMessage::Event));
+                            messages
+                        })
+                        .await;
+                    runtime.put(returned);
+                    watch.hand_over(cx, &messages).await;
                     break;
                 }
                 WatchWake::Messages => runtime.get_mut().drain_messages(),
@@ -467,10 +477,9 @@ impl WatchLoop {
         clippy::future_not_send,
         reason = "awaited by the watch task on the single-threaded GPUI foreground executor"
     )]
-    async fn hand_over(&mut self, cx: &AsyncApp, runtime: &dyn LibraryWatch) {
-        let messages = runtime.drain_messages();
+    async fn hand_over(&mut self, cx: &AsyncApp, messages: &[WatchMessage]) {
         if !messages.is_empty() {
-            let invalidation = coalesce_watch_messages(&messages);
+            let invalidation = coalesce_watch_messages(messages);
             let now = Instant::now();
             let sources_echo = is_own_source_echo(
                 cx.background_executor(),
@@ -479,7 +488,7 @@ impl WatchLoop {
                 now,
             )
             .await;
-            if !self.admit_batch(cx, &messages, invalidation, sources_echo, now, now) {
+            if !self.admit_batch(cx, messages, invalidation, sources_echo, now, now) {
                 return;
             }
         }

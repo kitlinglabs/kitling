@@ -181,6 +181,7 @@ impl crate::library_watch::LibraryWatcher for InjectingWatcher {
 struct InjectedWatch {
     mailbox: Arc<std::sync::Mutex<crate::library_watch::PendingWatch>>,
     wake: (async_channel::Sender<()>, async_channel::Receiver<()>),
+    presence_change: Arc<std::sync::Mutex<Option<WatchInvalidation>>>,
 }
 
 impl Default for InjectedWatch {
@@ -188,6 +189,7 @@ impl Default for InjectedWatch {
         Self {
             mailbox: Arc::default(),
             wake: async_channel::bounded(1),
+            presence_change: Arc::default(),
         }
     }
 }
@@ -227,7 +229,7 @@ impl crate::library_watch::LibraryWatch for InjectedWatch {
     }
 
     fn poll_presence(&mut self) -> Option<WatchInvalidation> {
-        None
+        crate::library_watch::lock_unpoisoned(&self.presence_change).take()
     }
 }
 
@@ -2533,6 +2535,7 @@ struct WatchedRegistration {
     handle: SupervisorHandle,
     scheduler: LibraryScheduler,
     inject: Box<dyn Fn(WatchMessage)>,
+    presence_change: Arc<std::sync::Mutex<Option<WatchInvalidation>>>,
 }
 
 impl WatchedRegistration {
@@ -2542,6 +2545,7 @@ impl WatchedRegistration {
         registration(&mut registry, &test_library()).root = library_root.path().to_path_buf();
         let runtime = InjectedWatch::default();
         let inject = Box::new(runtime.injector());
+        let presence_change = Arc::clone(&runtime.presence_change);
         let handle = SupervisorHandle {
             state: Rc::new(std::cell::RefCell::new(registry)),
         };
@@ -2564,6 +2568,7 @@ impl WatchedRegistration {
             handle,
             scheduler,
             inject,
+            presence_change,
         }
     }
 
@@ -2602,6 +2607,22 @@ fn a_replaced_watcher_hands_over_the_activity_it_was_debouncing(cx: &mut TestApp
         ),
         "the replaced watcher's pending activity was dropped"
     );
+}
+
+#[gpui::test]
+fn a_harness_installed_just_before_the_watcher_is_replaced_is_detected(cx: &mut TestAppContext) {
+    let watched = WatchedRegistration::start(cx);
+    watched.handle.state.borrow_mut().harness_detector = Arc::new(detect_every_harness);
+    cx.run_until_parked();
+    *crate::library_watch::lock_unpoisoned(&watched.presence_change) = Some(WatchInvalidation {
+        harness_detection_changed: true,
+        ..WatchInvalidation::default()
+    });
+
+    watched.replace(cx);
+
+    let detected = watched.handle.state.borrow().current_harness_read_model();
+    assert!(detected.harnesses.iter().all(|harness| harness.detected));
 }
 
 #[gpui::test]

@@ -231,6 +231,8 @@ pub struct LibraryWatchRuntime {
     detection_roots: Vec<DetectionWatchRoot>,
     plan: WatchPlan,
     presence: Vec<PathState>,
+    /// Whether the last rearm found a harness installed or removed since the poll before it.
+    detection_changed: bool,
 }
 
 impl LibraryWatchRuntime {
@@ -270,7 +272,12 @@ impl LibraryWatchRuntime {
         } else {
             Vec::new()
         };
-        self.presence = self.current_presence();
+        let presence = self.current_presence();
+        let detection = self.detection_start()..;
+        // The first rearm starts the watch: there is nothing before it to compare with.
+        self.detection_changed =
+            !self.presence.is_empty() && presence[detection.clone()] != self.presence[detection];
+        self.presence = presence;
         result
     }
 
@@ -284,7 +291,7 @@ impl LibraryWatchRuntime {
             sources: (!self.source_roots.is_empty()).then(RootedRequest::source_rescan),
             activity: (!self.activity_roots.is_empty())
                 .then(|| RootedRequest::activity_rescan(false)),
-            harness_detection_changed: false,
+            harness_detection_changed: self.detection_changed,
             plugins: !self.plugin_roots.is_empty(),
             plugin_root_changed: false,
         }
@@ -301,7 +308,7 @@ impl LibraryWatchRuntime {
         let sources_start = 1;
         let plugins_start = sources_start + self.source_roots.len();
         let activity_start = plugins_start + self.plugin_roots.len();
-        let detection_start = activity_start + self.activity_roots.len();
+        let detection_start = self.detection_start();
         let library_changed = changed(0..sources_start);
         let sources_changed = changed(sources_start..plugins_start);
         let plugins_changed = changed(plugins_start..activity_start);
@@ -327,6 +334,11 @@ impl LibraryWatchRuntime {
             plugins: plugins_changed,
             plugin_root_changed: plugins_changed,
         })
+    }
+
+    /// Where the detection roots begin in [`Self::current_presence`].
+    const fn detection_start(&self) -> usize {
+        1 + self.source_roots.len() + self.plugin_roots.len() + self.activity_roots.len()
     }
 
     fn current_presence(&self) -> Vec<PathState> {
@@ -485,6 +497,7 @@ fn start_with_sources_activity_and_detection(
         detection_roots: normalized_detection_roots,
         plan: WatchPlan::default(),
         presence: Vec::new(),
+        detection_changed: false,
     };
     runtime.rearm()?;
     Ok(runtime)

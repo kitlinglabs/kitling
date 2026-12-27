@@ -1152,6 +1152,29 @@ fn presence_polling_reports_a_newly_installed_harness_once() -> TestResult {
 }
 
 #[test]
+fn a_harness_installed_before_a_rearm_is_reported_by_its_catch_up() -> TestResult {
+    let temporary = tempfile::tempdir()?;
+    let cursor = temporary.path().join("home/.cursor");
+    let mut runtime = start_with_sources_activity_and_detection(
+        &temporary.path().join("library"),
+        WatchedRoots::default(),
+        &[],
+        &[DetectionWatchRoot::presence(cursor.clone())],
+        None,
+        Watching::Inert,
+    )?;
+    assert!(!runtime.catch_up_invalidation().harness_detection_refresh());
+
+    std::fs::create_dir_all(&cursor)?;
+    runtime.rearm()?;
+    assert!(runtime.catch_up_invalidation().harness_detection_refresh());
+    assert_eq!(runtime.poll_presence(), None);
+    runtime.rearm()?;
+    assert!(!runtime.catch_up_invalidation().harness_detection_refresh());
+    Ok(())
+}
+
+#[test]
 fn presence_polling_reports_a_node_version_installed_after_the_watch_started() -> TestResult {
     let temporary = tempfile::tempdir()?;
     let home = temporary.path().join("home");
