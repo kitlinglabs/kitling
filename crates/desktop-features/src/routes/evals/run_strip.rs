@@ -205,7 +205,8 @@ pub(super) fn running_strip(
     let depth = depth_label(live.depth);
     let started = format!("{depth} of {} started.", card.name);
     let planned = live.planned.trials();
-    let finished = u32::try_from(live.finished.len()).unwrap_or(u32::MAX);
+    let finished = live.finished.iter().filter(|trial| !cut_short(trial));
+    let finished = u32::try_from(finished.count()).unwrap_or(u32::MAX);
     let pause_text = run.paused.as_ref().map(|pause| {
         (
             pause_line(pause, finished, planned, zone),
@@ -385,12 +386,18 @@ const fn depth_label(depth: RunDepth) -> &'static str {
     }
 }
 
+/// Whether Stop ended the trial before it had an answer, so it counts neither way.
+const fn cut_short(trial: &FinishedTrial) -> bool {
+    matches!(
+        trial.outcome,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::Cancelled
+        }
+    )
+}
+
 fn failed(trial: &FinishedTrial) -> bool {
-    match &trial.outcome {
-        TrialOutcome::Pass => false,
-        TrialOutcome::Fail { .. } => true,
-        TrialOutcome::Infrastructure { reason } => *reason != InfrastructureReason::Cancelled,
-    }
+    trial.outcome != TrialOutcome::Pass && !cut_short(trial)
 }
 
 fn per_harness(live: &LiveRun, harnesses: &[HarnessId]) -> String {
@@ -407,7 +414,7 @@ fn per_harness(live: &LiveRun, harnesses: &[HarnessId]) -> String {
             let finished = live
                 .finished
                 .iter()
-                .filter(|trial| trial.harness == *harness)
+                .filter(|trial| trial.harness == *harness && !cut_short(trial))
                 .count();
             format!("{} {finished} of {planned}", display_name(*harness))
         })
@@ -434,7 +441,7 @@ fn live_cases(
             let total = live
                 .finished
                 .iter()
-                .filter(|trial| &trial.case_id == case_id)
+                .filter(|trial| &trial.case_id == case_id && !cut_short(trial))
                 .count();
             let passed = live
                 .finished

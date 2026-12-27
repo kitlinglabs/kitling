@@ -516,3 +516,31 @@ fn time_left_leaves_out_the_time_a_run_was_paused() {
         going.time_left(&resource, FOUR_MIN)
     );
 }
+
+#[gpui::test]
+fn a_trial_stop_cut_short_leaves_its_case_unchecked(cx: &mut gpui::TestAppContext) {
+    use domain::eval_result::{InfrastructureReason, TrialOutcome};
+    let mut live = live_run(false);
+    let mut cut_short = live.finished[0].clone();
+    cut_short.case_id = case_id("task-0");
+    cut_short.outcome = TrialOutcome::Infrastructure {
+        reason: InfrastructureReason::Cancelled,
+    };
+    live.finished.push(cut_short);
+    let (strip, _, _) = read_run(live, FOUR_MIN, None, cx);
+    let (strip, _) = strip.unwrap_or_else(|| panic!("the person's run has a strip"));
+    let state = strip
+        .cases
+        .iter()
+        .find(|case| case.case_id == case_id("task-0"))
+        .map(|case| case.state);
+    assert_eq!(state, Some(LiveCaseState::Pending));
+    assert_eq!(
+        (
+            strip.checked_cases,
+            strip.line.as_ref(),
+            strip.failed.as_deref()
+        ),
+        (3, "Full eval: 3 of 6 trials", Some("1 failed"))
+    );
+}
