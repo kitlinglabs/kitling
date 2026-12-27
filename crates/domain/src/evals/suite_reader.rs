@@ -484,15 +484,24 @@ fn read_grader(
     match kind.as_str() {
         "tool_used" => {
             let tool = required("tool")?;
-            let max = get(hash, "max").and_then(Yaml::as_i64);
+            let max = get(hash, "max");
+            let min = get(hash, "min");
             match tool.as_str() {
                 "Skill" => Ok(Grader::SkillLoaded {
-                    expect: if max == Some(0) {
+                    expect: if max.and_then(Yaml::as_i64) == Some(0) {
                         TriggerExpectation::ShouldNotLoad
                     } else {
                         TriggerExpectation::ShouldLoad
                     },
                 }),
+                // Kitling only checks that a command ran: read as that, a limit such as `max: 0`
+                // would pass the very command it forbids.
+                "Bash" if max.is_some() || min.is_some_and(|min| min.as_i64() != Some(1)) => {
+                    Err(fail(
+                        "tool_used on Bash with `max`, or a `min` other than 1, isn't graded yet"
+                            .to_owned(),
+                    ))
+                }
                 "Bash" => command_ran("input_match"),
                 other => Err(fail(format!(
                     "tool_used is graded for Skill and Bash only, not {other:?}"
@@ -1525,6 +1534,14 @@ mod tests {
                 "---\ntype: regex\npattern: ok\ntarget: mock_calls\n---\n",
                 "mocked MCP tools",
             ),
+            (
+                "---\ntype: tool_used\ntool: Bash\ninput_match: 'rm -rf'\nmax: 0\n---\n",
+                "tool_used on Bash with `max`",
+            ),
+            (
+                "---\ntype: tool_used\ntool: Bash\ninput_match: cargo\nmin: 2\n---\n",
+                "tool_used on Bash with `max`",
+            ),
         ] {
             let Err(error) = read(&[
                 ("evals/a/prompt.md", "Hi"),
@@ -1534,6 +1551,26 @@ mod tests {
             };
             assert!(error.message.contains(says), "{grader}: {error}");
         }
+    }
+
+    #[test]
+    fn a_command_that_must_run_once_is_read() {
+        let suite = read(&[
+            ("evals/a/prompt.md", "Hi"),
+            (
+                "evals/a/graders/g.md",
+                "---\ntype: tool_used\ntool: Bash\ninput_match: cargo\nmin: 1\n---\n",
+            ),
+        ])
+        .unwrap_or_else(|error| panic!("{error:?}: reads"))
+        .unwrap_or_else(|| panic!("exists"));
+        let CaseKind::Task { graders } = &suite.cases()[0].kind else {
+            panic!("a task: {:?}", suite.cases()[0].kind);
+        };
+        assert!(
+            matches!(graders.as_slice(), [Grader::CommandRan { pattern: Some(pattern) }] if pattern.as_str() == "cargo"),
+            "{graders:?}"
+        );
     }
 
     const COPY_SCRIPT: &str =
