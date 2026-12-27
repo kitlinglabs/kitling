@@ -740,7 +740,9 @@ impl ContextView {
                     Textarea::new(&self.document_body)
                         .aria_label("Note")
                         .appearance(false)
-                        .disabled(busy)
+                        // A list being read again or a save never stops typing: what was typed
+                        // during either stays an edit.
+                        .disabled(self.mutating || self.import_task.is_some())
                         .flex_1()
                         .min_h(px(200.)),
                 ),

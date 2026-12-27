@@ -461,6 +461,35 @@ fn type_note(text: &str, view: &Entity<ContextView>, cx: &mut VisualTestContext)
 }
 
 #[gpui::test]
+fn a_note_takes_typing_while_it_saves_and_the_list_is_read(cx: &mut TestAppContext) {
+    use crate::test_harness::{TempLibrary, redraw, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
+    let (_shell, view, cx) = open_edited_note(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.document_body
+            .update(cx, |body, cx| body.focus(window, cx));
+        view.collections.set_loading(true);
+        view.save_document(window, cx);
+        assert!(view.authoring.is_saving(), "the save was not submitted");
+    });
+    redraw(cx);
+    cx.simulate_input("More ");
+    settle_library(cx);
+    view.read_with(cx, |view, cx| {
+        assert!(!view.authoring.is_saving());
+        assert_eq!(view.document_body.read(cx).value().as_str(), "More Edited");
+        assert_eq!(
+            view.authoring.baseline().map(|note| note.body.as_str()),
+            Some("Edited")
+        );
+        assert!(
+            view.has_unsaved_changes(),
+            "what was typed is still to save"
+        );
+    });
+}
+
+#[gpui::test]
 fn a_note_save_answered_after_a_reopen_moves_the_baseline(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
