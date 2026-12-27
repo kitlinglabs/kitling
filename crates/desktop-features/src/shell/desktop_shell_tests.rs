@@ -3163,6 +3163,32 @@ fn a_first_run_with_no_harnesses_skips_sources_and_agents(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn a_setup_reopened_on_agents_waits_for_detection(cx: &mut gpui::TestAppContext) {
+    use crate::routes::setup::setup_route::SetupStep;
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
+    let step = |cx: &mut gpui::VisualTestContext| {
+        shell.read_with(cx, |view, cx| view.setup_route.read(cx).step())
+    };
+    shell.update_in(cx, |view, window, cx| {
+        // As at launch: the page is built before the first detection answers.
+        desktop_app::supervisor::ApplicationSupervisor::install_for_test(cx);
+        view.setup_route.update(cx, |route, cx| {
+            route.update_session(SetupSession::retry, cx);
+            route.set_step(SetupStep::Agents, cx);
+        });
+        view.set_route(Route::Setup, window, cx);
+    });
+    assert_eq!(
+        step(cx),
+        SetupStep::Agents,
+        "no harness has been looked for yet"
+    );
+    // The test host has no harness and no command-line tool.
+    settle(cx);
+    assert_eq!(step(cx), SetupStep::Ready);
+}
+
+#[gpui::test]
 fn an_empty_setup_confirms_library_only(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
     use domain::harness::HarnessId;

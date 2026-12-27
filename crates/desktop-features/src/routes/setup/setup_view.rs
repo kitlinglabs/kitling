@@ -179,11 +179,18 @@ impl SetupView {
     }
 
     /// A step that does not apply on this Mac moves on to the next one that does: Agents once
-    /// the command-line tool is found missing, or a Setup reopened on Sources once detection
-    /// finds no harness.
+    /// the command-line tool is found missing, or a Setup reopened on Sources or Agents once
+    /// detection finds no harness for it.
     fn fall_forward(&self, cx: &mut Context<Self>) {
         let step = self.step(cx);
-        if step == SetupStep::Sources && !Self::detection_landed(cx) {
+        // Which harnesses there are is not known yet; without the command-line tool, Agents
+        // applies to none of them.
+        let waits_for_detection = match step {
+            SetupStep::Sources => true,
+            SetupStep::Agents => self.agents.read(cx).cli_available(),
+            SetupStep::Tools | SetupStep::Review | SetupStep::Ready => false,
+        };
+        if waits_for_detection && !Self::detection_landed(cx) {
             return;
         }
         let plan = self.plan(cx);
