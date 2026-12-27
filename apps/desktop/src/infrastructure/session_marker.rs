@@ -102,6 +102,9 @@ impl CleanShutdownGuard {
 
 impl Drop for CleanShutdownGuard {
     fn drop(&mut self) {
+        // A fetch, a draft or a check of a harness runs in its own process group, which outlives
+        // the app that started it. Nothing here waits for its answer any more.
+        harnesses::process::kill_active_process_groups();
         if self.quitting_cleanly
             && !std::thread::panicking()
             && let Some(marker) = self.marker.take()
@@ -369,6 +372,18 @@ mod tests {
         guard.mark_clean_quit();
         drop(guard);
         assert!(!marker(&folder).path.exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_still_running_at_quit_is_stopped() -> io::Result<()> {
+        use std::os::unix::process::ExitStatusExt as _;
+        let mut child = harnesses::process::ChildGroup::spawn(
+            std::process::Command::new("/bin/sleep").arg("30"),
+        )?;
+        drop(CleanShutdownGuard::new(None, LoggingGuard::inert(), None));
+        assert_eq!(child.wait_exited()?.signal(), Some(9));
         Ok(())
     }
 
