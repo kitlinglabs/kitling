@@ -59,6 +59,7 @@ pub(crate) struct DiscoverFlow {
     pub(crate) add_from_git_view: Option<Entity<AddFromGitView>>,
     pub(crate) source_folder: LazySheet<SourceFolderSheet>,
     pub(crate) sources_busy_retry: BusyRetry,
+    pub(super) follow_retry: BusyRetry,
     /// The marketplace being removed: Kitling stops following it once none of its sources is
     /// left.
     unfollow_when_gone: Option<ProposedSource>,
@@ -90,6 +91,7 @@ impl DiscoverFlow {
             add_from_git_view: None,
             source_folder: LazySheet::default(),
             sources_busy_retry: BusyRetry::default(),
+            follow_retry: BusyRetry::default(),
             unfollow_when_gone: None,
             _subscriptions: vec![picks],
         }

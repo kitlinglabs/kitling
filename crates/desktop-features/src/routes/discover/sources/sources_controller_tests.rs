@@ -621,3 +621,34 @@ fn a_marketplace_is_followed_until_its_deletion_is_confirmed(cx: &mut gpui::Test
     flow.update(cx, super::DiscoverFlow::show_sources);
     assert_eq!(followed(cx), 0);
 }
+
+#[gpui::test]
+fn a_follow_read_that_keeps_failing_ends(cx: &mut gpui::TestAppContext) {
+    use crate::routes::discover::discover_picks::{DiscoverPicks, tests::marketplace};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    // Every read from here on is refused.
+    cx.update(|_, cx| {
+        cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .handle()
+            .shutdown();
+    });
+    let picks = view.read_with(cx, |view, _| view.services.discover_picks.clone());
+    let (changes, _observed) = crate::test_harness::notification_counter(&picks, cx);
+    picks.update(cx, |picks, cx| {
+        picks.show_marketplace(marketplace(1), Vec::new(), cx);
+    });
+    crate::test_harness::advance_past_every_retry(cx);
+    assert_eq!(
+        changes.get(),
+        1,
+        "a failed read changes nothing on the page"
+    );
+    let reads_again =
+        |cx: &mut VisualTestContext| picks.update(cx, |picks, _| picks.begin_follow_read());
+    assert!(reads_again(cx).is_none(), "it has given up");
+    picks.update(cx, |picks: &mut DiscoverPicks, cx| {
+        picks.show_marketplace(marketplace(1), Vec::new(), cx);
+        assert!(picks.begin_follow_read().is_some(), "opened again");
+    });
+}

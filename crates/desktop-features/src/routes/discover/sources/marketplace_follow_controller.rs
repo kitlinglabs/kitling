@@ -1,8 +1,8 @@
 //! Follow on a marketplace's Discover page. Nothing is installed.
 
 use super::sources_controller::DiscoverFlow;
-use crate::routes::discover::discover_picks::{DiscoverPicks, MarketplaceFollow};
-use desktop_app::supervisor::ApplicationSupervisor;
+use crate::routes::discover::discover_picks::MarketplaceFollow;
+use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use engine::marketplace_follow::{MarketplaceFollowWrite, marketplace_key};
 use gpui::{AppContext as _, Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
@@ -36,11 +36,15 @@ impl DiscoverFlow {
             let followed = read.await;
             let _ = this.update(cx, |this, cx| {
                 let picks = this.discover_picks.clone();
-                let Ok(followed) = followed else {
-                    picks.update(cx, DiscoverPicks::forget_follow);
-                    return;
-                };
                 let key = marketplace_key(&marketplace.source);
+                let followed = match followed {
+                    Ok(followed) => followed,
+                    Err(error) => {
+                        this.follow_read_failed(&key, &error, cx);
+                        return;
+                    }
+                };
+                this.follow_retry.reset();
                 let entry = followed
                     .iter()
                     .find(|entry| marketplace_key(&entry.catalog) == key);
@@ -77,6 +81,28 @@ impl DiscoverFlow {
             });
         })
         .detach();
+    }
+
+    /// Asks again after each pause a busy Library gets, then leaves Follow out until the
+    /// marketplace is opened again.
+    fn follow_read_failed(
+        &mut self,
+        key: &str,
+        error: &SupervisorRequestError,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::warn!(%error, "could not read whether a marketplace is followed");
+        let retry_key = key.to_owned();
+        let retried = self.follow_retry.schedule(cx, move |this, cx| {
+            this.discover_picks
+                .update(cx, |picks, _| picks.follow_failed(&retry_key, true));
+            this.read_marketplace_follow(cx);
+        });
+        if !retried {
+            self.follow_retry.reset();
+            self.discover_picks
+                .update(cx, |picks, _| picks.follow_failed(key, false));
+        }
     }
 
     pub(crate) fn toggle_marketplace_follow(&self, window: &Window, cx: &mut Context<Self>) {

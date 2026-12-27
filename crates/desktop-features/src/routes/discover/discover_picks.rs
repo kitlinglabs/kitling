@@ -224,6 +224,8 @@ pub(crate) enum FollowState {
     #[default]
     Unknown,
     Reading(String),
+    /// Not read again until the marketplace is opened again.
+    Failed(String),
     Known(MarketplaceFollow),
 }
 
@@ -240,7 +242,7 @@ impl DiscoverPicks {
         let marketplace = self.marketplace()?;
         let key = engine::marketplace_follow::marketplace_key(&marketplace.source);
         match &self.follow {
-            FollowState::Reading(read) if *read == key => None,
+            FollowState::Reading(read) | FollowState::Failed(read) if *read == key => None,
             FollowState::Known(known) if known.key == key => None,
             _ => {
                 let marketplace = Arc::clone(marketplace);
@@ -267,9 +269,15 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    pub(crate) fn forget_follow(&mut self, cx: &mut Context<Self>) {
-        self.follow = FollowState::Unknown;
-        cx.notify();
+    /// The read of `key` failed: it can begin again when `retry` is set.
+    pub(crate) fn follow_failed(&mut self, key: &str, retry: bool) {
+        if matches!(&self.follow, FollowState::Reading(read) if read == key) {
+            self.follow = if retry {
+                FollowState::Unknown
+            } else {
+                FollowState::Failed(key.to_owned())
+            };
+        }
     }
 
     pub(crate) fn follow(&self) -> Option<&MarketplaceFollow> {
