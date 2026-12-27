@@ -108,12 +108,21 @@ pub(crate) struct NotificationSnapshot {
     has_error: bool,
 }
 
+impl NotificationSnapshot {
+    const fn item_count(self) -> usize {
+        self.attention_count.saturating_sub(self.recovery_count)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SparseNotification {
     AttentionRaised(NotificationSnapshot),
     HostErrorRaised,
 }
 
+/// Library items and interrupted changes each raise attention on their own, so an interrupted
+/// change that waits does not silence an item that breaks after it. Only what was raised is
+/// announced.
 const fn sparse_notification(
     previous: Option<NotificationSnapshot>,
     next: NotificationSnapshot,
@@ -122,12 +131,26 @@ const fn sparse_notification(
         return None;
     };
     if !previous.has_error && next.has_error {
-        Some(SparseNotification::HostErrorRaised)
-    } else if previous.attention_count == 0 && next.attention_count > 0 && !next.has_error {
-        Some(SparseNotification::AttentionRaised(next))
-    } else {
-        None
+        return Some(SparseNotification::HostErrorRaised);
     }
+    let items = if previous.item_count() == 0 {
+        next.item_count()
+    } else {
+        0
+    };
+    let recovery_count = if previous.recovery_count == 0 {
+        next.recovery_count
+    } else {
+        0
+    };
+    if next.has_error || items + recovery_count == 0 {
+        return None;
+    }
+    Some(SparseNotification::AttentionRaised(NotificationSnapshot {
+        attention_count: items + recovery_count,
+        recovery_count,
+        has_error: false,
+    }))
 }
 
 const STATUS_MENU: [Option<(MenuBarAction, &str)>; 7] = [
@@ -775,7 +798,7 @@ fn sparse_notification_payload(
 
 fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (String, String) {
     let recoveries = snapshot.recovery_count;
-    let items = snapshot.attention_count.saturating_sub(recoveries);
+    let items = snapshot.item_count();
     let items_title = |count: usize| match (named.names.as_slice(), named.total) {
         ([name], 1) => format!("{name} needs a fix"),
         ([first, second], 2) => format!("{first} and {second} need a fix"),
@@ -989,6 +1012,30 @@ mod tests {
                     snapshot(after.0, after.1)
                 ),
                 raised,
+                "{before:?} to {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_waiting_interrupted_change_does_not_silence_a_new_problem() {
+        let counts = |items: usize, recovery_count: usize| NotificationSnapshot {
+            attention_count: items + recovery_count,
+            recovery_count,
+            has_error: false,
+        };
+        for (before, after, raised) in [
+            ((0, 1), (1, 1), Some((1, 0))),
+            ((2, 0), (2, 1), Some((0, 1))),
+            ((0, 0), (1, 1), Some((1, 1))),
+            ((1, 1), (2, 2), None),
+            ((1, 1), (0, 1), None),
+        ] {
+            assert_eq!(
+                sparse_notification(Some(counts(before.0, before.1)), counts(after.0, after.1)),
+                raised.map(|(items, recoveries)| {
+                    SparseNotification::AttentionRaised(counts(items, recoveries))
+                }),
                 "{before:?} to {after:?}"
             );
         }
