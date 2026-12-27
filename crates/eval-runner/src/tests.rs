@@ -1572,6 +1572,61 @@ fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> TestResult {
 }
 
 #[test]
+fn a_binary_or_large_file_a_command_wrote_exists() -> TestResult {
+    let fixture = skill_with(&[
+        ("evals/writes/prompt.md", "Draw a chart."),
+        (
+            "evals/writes/graders/binary.md",
+            "---\ntype: file_exists\npath: out/chart.png\n---\n",
+        ),
+        (
+            "evals/writes/graders/large.md",
+            "---\ntype: file_exists\npath: data.csv\n---\n",
+        ),
+        ("evals/misses/prompt.md", "Draw a chart."),
+        (
+            "evals/misses/graders/file.md",
+            "---\ntype: file_exists\npath: chart.pdf\n---\n",
+        ),
+    ])?;
+    let body = format!(
+        "mkdir -p out\nprintf '\\377\\330' > out/chart.png\nhead -c 300000 /dev/zero | tr '\\0' a > data.csv\n{}",
+        printing(&[INIT, REPLY, RESULT])
+    );
+    let setup = fake_harness(fixture.folder.path(), &body)?;
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let run = |case: &str| -> TestResult<TrialOutcome> {
+        let case = suite
+            .case(&CaseId::try_new(case)?)
+            .ok_or("the case exists")?;
+        Ok(run_trial(
+            &TrialRequest {
+                effort: None,
+                setup: &setup,
+                case,
+                arm: &fixture.skill.arm,
+                model: None,
+                timeout: Duration::from_secs(20),
+                budget_usd: None,
+                scratch: &fixture.folder.path().join("scratch"),
+                env: &lookup,
+                judge: None,
+                mcp: None,
+            },
+            &AtomicBool::new(false),
+        )
+        .outcome)
+    };
+    assert_eq!(run("writes")?, TrialOutcome::Pass);
+    assert!(matches!(run("misses")?, TrialOutcome::Fail { .. }));
+    Ok(())
+}
+
+#[test]
 fn the_judge_runs_only_when_every_other_grader_passed() -> TestResult {
     let fixture = skill_with(&[
         ("evals/failed/prompt.md", "Write a haiku about rain."),

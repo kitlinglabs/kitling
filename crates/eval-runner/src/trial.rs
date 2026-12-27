@@ -185,6 +185,7 @@ fn run_in(
 
     let mut observation = TrialObservation {
         files: workspace_files(&prepared.workspace),
+        existing: existing_files(request.case, &prepared.workspace),
         stand_in_calls: stand_ins::read_calls(&prepared.log),
         events,
         judgements: Vec::new(),
@@ -622,6 +623,23 @@ fn child_ending(finished: &process::Finished, timeout: Duration) -> ChildEnding 
         },
         Ending::Cancelled => ChildEnding::Cancelled,
     }
+}
+
+fn existing_files(case: &domain::eval_suite::EvalCase, workspace: &Path) -> Vec<String> {
+    let CaseKind::Task { graders } = &case.kind else {
+        return Vec::new();
+    };
+    graders
+        .iter()
+        .filter_map(|grader| match grader {
+            domain::eval_suite::Grader::FileExists { path } => Some(path.as_str()),
+            _ => None,
+        })
+        .filter(|path| {
+            fs::symlink_metadata(workspace.join(path)).is_ok_and(|metadata| metadata.is_file())
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 fn workspace_files(workspace: &Path) -> Vec<WorkspaceFile> {

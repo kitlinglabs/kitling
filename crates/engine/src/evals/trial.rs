@@ -91,7 +91,11 @@ pub struct Judgement {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TrialObservation {
     pub events: Vec<TrialEvent>,
+    /// The text files a grader or the judge can read; large and binary ones are left out.
     pub files: Vec<WorkspaceFile>,
+    /// The files the case's [`Grader::FileExists`] graders name that are there, whatever they
+    /// hold.
+    pub existing: Vec<String>,
     pub stand_in_calls: Vec<StandInCall>,
     pub judgements: Vec<Judgement>,
 }
@@ -375,6 +379,7 @@ fn check(grader: &Grader, observation: &TrialObservation) -> Check {
         }
         Grader::FileExists { path } => {
             let exists = observation.files.iter().any(|file| file.path == path.as_str())
+                || observation.existing.iter().any(|existing| existing == path.as_str())
                 || observation.events.iter().any(|event| {
                     matches!(event, TrialEvent::FileWritten { path: written } if written == path.as_str())
                 });
@@ -736,6 +741,7 @@ mod tests {
                 path: "poem.md".to_owned(),
                 text: "fin".to_owned(),
             }],
+            existing: Vec::new(),
             stand_in_calls: vec![StandInCall {
                 tool: "gh".to_owned(),
                 arguments: ["pr", "create", "--fill"].map(str::to_owned).to_vec(),
