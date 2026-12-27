@@ -868,6 +868,7 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
         [HarnessLoads {
             harness: HarnessId::ClaudeCode,
             loads: 2,
+            days: 2,
             last_at_ms: now - DAY_MS,
         }]
     );

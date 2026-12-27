@@ -193,6 +193,7 @@ fn what_was_used_shows_most_used_first_with_its_trend() {
     let mut overview = overview();
     overview.listed[1].verdict = UsageVerdict::Used {
         loads: 30,
+        days: 30,
         last_at_ms: NOW,
     };
     overview.listed[1].load_buckets = vec![0, 2, 4, 0, 1, 0, 0, 4];
@@ -222,6 +223,7 @@ fn used(name: &str, kind: ResourceKind, idle: u64, loads: u64) -> UsageRow {
     let mut used = row(name, kind, idle, Some(300));
     used.verdict = UsageVerdict::Used {
         loads,
+        days: loads,
         last_at_ms: NOW,
     };
     used
@@ -289,11 +291,11 @@ fn a_used_rows_name_says_its_units_and_trend() {
     let review = &table.rows[0];
     assert_eq!(
         (review.how_often.as_str(), review.startup.as_str()),
-        ("1 in 35", "80")
+        ("4 times", "80")
     );
     assert_eq!(
         review.label,
-        "review, Skill, 1 in 35 sessions, fading, 80 tokens at start, 300 per use"
+        "review, Skill, Used 4 times, fading, 80 tokens at start, 300 per use"
     );
     let unsized_row = &table.rows[1];
     assert_eq!(unsized_row.startup, UNKNOWN_SIZE);

@@ -95,7 +95,7 @@ pub(crate) struct UsedRow {
     pub(crate) name: String,
     pub(crate) resource_kind: ResourceKind,
     pub(crate) kind: &'static str,
-    /// "1 in 12", "Every session", "3 of 7 sessions", "Kept"; see [`how_often`].
+    /// "Once", "12 times", "Kept"; see [`how_often`].
     pub(crate) how_often: String,
     /// Loads in each slice of the period, oldest first, as a share of the busiest; empty when
     /// its harnesses don't time their loads.
@@ -105,7 +105,7 @@ pub(crate) struct UsedRow {
     /// "1,420".
     pub(crate) per_use: Option<String>,
     /// The whole row in words, with the units and trend the cells leave to the headings and the
-    /// bars: "review, Skill, 1 in 12 sessions, fading, 92 tokens at start, 1,420 per use".
+    /// bars: "review, Skill, Used 12 times, fading, 92 tokens at start, 1,420 per use".
     pub(crate) label: String,
     loads: u64,
     idle_tokens: u64,

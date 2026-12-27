@@ -50,11 +50,11 @@ pub const MAX_INSTRUCTIONS: usize = 20;
 
 pub const LOAD_BUCKETS: usize = 8;
 
-/// Sessions per load at which a Resource still counts as used often ([`is_used_often`]).
+/// Sessions per day with a load at which a Resource still counts as used often ([`is_used_often`]).
 ///
 /// The sessions are those of the reporting harnesses it reaches. Raising it counts more
 /// Resources as used often; lowering it moves them to "sometimes".
-pub const OFTEN_SESSIONS_PER_LOAD: u64 = 10;
+pub const OFTEN_SESSIONS_PER_LOAD_DAY: u64 = 10;
 
 pub const MIN_LOADS_FOR_TREND: u64 = 4;
 
@@ -98,7 +98,12 @@ pub enum HeldBack {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UsageVerdict {
-    Used { loads: u64, last_at_ms: i64 },
+    Used {
+        loads: u64,
+        /// Days with a load ([`HarnessLoads::days`]), each harness's own.
+        days: u64,
+        last_at_ms: i64,
+    },
     Candidate(DeletionCandidate),
     HeldBack(HeldBack),
 }
@@ -191,6 +196,9 @@ pub struct HarnessAvailability {
 pub struct HarnessLoads {
     pub harness: HarnessId,
     pub loads: u64,
+    /// The days with a load. A session can load a Resource many times, and history doesn't say
+    /// which loads share one, so this is what loads are weighed against sessions by.
+    pub days: u64,
     pub last_at_ms: i64,
 }
 
@@ -452,7 +460,12 @@ pub fn classify(
             .map(|harness| harness.last_at_ms)
             .max()
             .unwrap_or(request.now_ms);
-        return UsageVerdict::Used { loads, last_at_ms };
+        let days = resource.loads.iter().map(|harness| harness.days).sum();
+        return UsageVerdict::Used {
+            loads,
+            days,
+            last_at_ms,
+        };
     }
     // Turned off: it costs nothing now and is kept on purpose, so it is never suggested.
     if resource.off {
@@ -704,9 +717,9 @@ pub fn likely_unused(row: &UsageRow) -> bool {
     ) && strongest_unused_evidence(row).is_some()
 }
 
-const fn window_loads_of(row: &UsageRow) -> u64 {
+const fn load_days_of(row: &UsageRow) -> u64 {
     match row.verdict {
-        UsageVerdict::Used { loads, .. } => loads,
+        UsageVerdict::Used { days, .. } => days,
         UsageVerdict::Candidate(_) | UsageVerdict::HeldBack(_) => 0,
     }
 }
@@ -725,7 +738,7 @@ pub fn reported_sessions(evidence: &UsageEvidence) -> u64 {
 #[must_use]
 pub fn is_used_often(row: &UsageRow) -> bool {
     let sessions = reported_sessions(&row.evidence);
-    sessions > 0 && window_loads_of(row).saturating_mul(OFTEN_SESSIONS_PER_LOAD) >= sessions
+    sessions > 0 && load_days_of(row).saturating_mul(OFTEN_SESSIONS_PER_LOAD_DAY) >= sessions
 }
 
 #[must_use]
@@ -1215,6 +1228,7 @@ mod tests {
         resource.loads.push(HarnessLoads {
             harness: HarnessId::ClaudeCode,
             loads,
+            days: loads,
             last_at_ms: at_ms,
         });
         resource.last_loaded_at_ms = Some(at_ms);
@@ -1287,6 +1301,7 @@ mod tests {
                 None,
                 UsageVerdict::Used {
                     loads: 3,
+                    days: 3,
                     last_at_ms: NOW - 5,
                 },
             ),
@@ -1715,6 +1730,7 @@ mod tests {
             resource.loads = vec![HarnessLoads {
                 harness: HarnessId::Codex,
                 loads: 1,
+                days: 1,
                 last_at_ms: NOW - 5,
             }];
             resource
@@ -2134,6 +2150,7 @@ mod tests {
         sometimes.loads = vec![HarnessLoads {
             harness: HarnessId::Codex,
             loads: 3,
+            days: 3,
             last_at_ms: NOW - 1,
         }];
         let three_loads_in_codexs_forty_sessions = sometimes;
@@ -2154,6 +2171,25 @@ mod tests {
         let row = |name: &str| overview.listed.iter().find(|row| row.name == name);
         assert!(row("Often").is_some_and(is_used_often));
         assert!(row("Sometimes").is_some_and(|row| !is_used_often(row)));
+    }
+
+    #[test]
+    fn many_loads_on_one_day_are_not_used_often() {
+        let mut burst = loaded(resource("burst", "Burst"), 60, NOW - 1);
+        burst.loads[0].days = 1;
+        let mut harnesses = reporting();
+        for harness in &mut harnesses {
+            harness.sessions = 60;
+        }
+        let overview = build_overview(
+            &UsageEvidenceSet {
+                harnesses,
+                resources: vec![burst],
+                ..UsageEvidenceSet::default()
+            },
+            &request(),
+        );
+        assert_eq!((overview.used_count, overview.used_often_count), (1, 0));
     }
 
     #[test]
@@ -2245,6 +2281,7 @@ mod tests {
         let cursor_load = HarnessLoads {
             harness: HarnessId::Cursor,
             loads: 2,
+            days: 2,
             last_at_ms: NOW - 1,
         };
         let mut cursor_only = resource("cursor-only", "Cursor only");

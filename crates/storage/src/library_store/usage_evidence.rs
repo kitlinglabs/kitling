@@ -365,10 +365,12 @@ impl LibraryStore {
         window: ActivityWindow,
         now_ms: i64,
     ) -> Result<(), LibraryError> {
-        for (resource_id, harness, loads, last_in_window, last_ever) in super::query_vec(
+        for (resource_id, harness, loads, days, last_in_window, last_ever) in super::query_vec(
             &self.connection,
             "SELECT resource_id, harness,
                     COALESCE(SUM(?1 IS NULL OR observed_at_ms >= ?1), 0),
+                    COUNT(DISTINCT CASE WHEN ?1 IS NULL OR observed_at_ms >= ?1
+                                        THEN observed_at_ms / 86400000 END),
                     MAX(CASE WHEN ?1 IS NULL OR observed_at_ms >= ?1
                              THEN observed_at_ms END),
                     MAX(observed_at_ms)
@@ -383,8 +385,9 @@ impl LibraryStore {
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     u64_from_i64_sql(row.get(2)?, 2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, i64>(4)?,
+                    u64_from_i64_sql(row.get(3)?, 3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, i64>(5)?,
                 ))
             },
         )? {
@@ -396,6 +399,7 @@ impl LibraryStore {
                 resource.loads.push(HarnessLoads {
                     harness: stored_harness(&harness)?,
                     loads,
+                    days,
                     last_at_ms,
                 });
             }

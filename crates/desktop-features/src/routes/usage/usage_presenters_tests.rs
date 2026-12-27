@@ -42,6 +42,7 @@ pub(crate) fn row(name: &str, kind: ResourceKind, idle: u64, per_use: Option<u64
         instruction_lines: None,
         verdict: UsageVerdict::Used {
             loads: 4,
+            days: 4,
             last_at_ms: NOW - DAY,
         },
         evidence: UsageEvidence {
@@ -212,6 +213,7 @@ fn every_verdict_has_words() {
     assert_eq!(
         label(UsageVerdict::Used {
             loads: 1,
+            days: 1,
             last_at_ms: NOW
         }),
         "Used once"
@@ -219,6 +221,7 @@ fn every_verdict_has_words() {
     assert_eq!(
         label(UsageVerdict::Used {
             loads: 1_200,
+            days: 1_200,
             last_at_ms: NOW
         }),
         "Used 1,200 times"
@@ -1018,10 +1021,7 @@ fn what_wasnt_picked_up_leads_with_what_turning_it_off_saves() {
             .iter()
             .map(|row| (row.detail.as_str(), row.cost.as_str(), row.action))
             .collect::<Vec<_>>(),
-        [
-            ("1 in 35 sessions", "120", None),
-            ("1 in 35 sessions", "80", None)
-        ]
+        [("Used 4 times", "120", None), ("Used 4 times", "80", None)]
     );
 }
 
@@ -1297,21 +1297,20 @@ fn an_unused_row_on_thin_evidence_says_so() {
 
 #[test]
 fn how_often_reads_in_one_shape_down_the_column() {
-    let used = |loads: u64, sessions: u64| {
+    let used = |loads: u64| {
         let mut row = row("review", ResourceKind::Skill, 80, None);
         row.verdict = UsageVerdict::Used {
             loads,
+            days: 1,
             last_at_ms: NOW,
         };
-        row.evidence.harnesses = vec![reported(HarnessId::ClaudeCode, loads, sessions)];
+        // One session can load it as often as the period has sessions.
+        row.evidence.harnesses = vec![reported(HarnessId::ClaudeCode, loads, 30)];
         how_often(&row)
     };
-    assert_eq!(used(1, 328), "1 in 328");
-    assert_eq!(used(2, 329), "1 in 165");
-    assert_eq!(used(4, 16), "1 in 4");
-    assert_eq!(used(3, 7), "3 of 7 sessions");
-    assert_eq!(used(7, 7), "Every session");
-    assert_eq!(used(10, 12), "Most sessions");
+    assert_eq!(used(1), "Once");
+    assert_eq!(used(30), "30 times");
+    assert_eq!(used(1_420), "1,420 times");
     let mut kept = row("kept", ResourceKind::Skill, 80, None);
     kept.verdict = UsageVerdict::HeldBack(HeldBack::Kept);
     assert_eq!(how_often(&kept), "Kept");

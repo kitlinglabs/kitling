@@ -990,6 +990,7 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
         row.verdict,
         UsageVerdict::Used {
             loads: 1,
+            days: 1,
             last_at_ms: now - DAY_MS,
         }
     );
@@ -1075,6 +1076,7 @@ fn a_skill_loaded_through_a_claude_plugin_is_used() -> Result<(), Box<dyn Error>
         row.verdict,
         UsageVerdict::Used {
             loads: 1,
+            days: 1,
             last_at_ms: loaded_at,
         }
     );

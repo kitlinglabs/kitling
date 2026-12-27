@@ -14,8 +14,7 @@ use engine::insights::activity::{ActivityCoverageStatus, ActivityWindow};
 use engine::insights::usage_overview::{
     DeletionCandidate, HarnessContext, HarnessReport, HeldBack, ListingBudget, OffCopy,
     OffCopyOrigin, OfferGrade, OfferedSessions, ResourceOrigin, UsageEvidence, UsageOverview,
-    UsageRow, UsageVerdict, earns_its_place, is_fading, not_picked_up, reported_sessions,
-    strongest_unused_evidence,
+    UsageRow, UsageVerdict, earns_its_place, is_fading, not_picked_up, strongest_unused_evidence,
 };
 use engine::mutations::DeletionSkip;
 use engine::usage::UsageSupport;
@@ -581,28 +580,12 @@ fn set_aside_line(overview: &UsageOverview) -> Option<String> {
     }
 }
 
-/// Fewest sessions before a use count reads as a rate ("1 in 4 sessions") rather than a count
-/// ("Used 3 times").
-const RATE_MIN_SESSIONS: u64 = 10;
-
+/// A use is counted, never read as a share of sessions: one session can load a Resource many
+/// times, and history doesn't say which uses share one.
 pub(super) fn usage_text(row: &UsageRow, now_ms: i64) -> String {
     match &row.verdict {
         UsageVerdict::Used { loads, .. } => {
-            let sessions = reported_sessions(&row.evidence);
-            let mut text = if sessions < RATE_MIN_SESSIONS {
-                capitalised(&times_used(*loads))
-            } else if *loads >= sessions {
-                "Every session".to_owned()
-            } else {
-                // One or two uses are counted, not read as a rate. Beyond that, sessions per use;
-                // one in one is most, not every, session.
-                match (*loads, sessions_per_use(*loads, sessions)) {
-                    (1, _) => format!("Once in {}", sessions_label(sessions)),
-                    (2, _) => format!("Twice in {}", sessions_label(sessions)),
-                    (_, 0 | 1) => "Most sessions".to_owned(),
-                    (_, every) => format!("1 in {} sessions", grouped(every)),
-                }
-            };
+            let mut text = capitalised(&times_used(*loads));
             if is_fading(&row.load_buckets) {
                 text.push_str(", fading");
             }
@@ -628,31 +611,14 @@ pub(super) fn usage_text(row: &UsageRow, now_ms: i64) -> String {
     }
 }
 
-/// Sessions per use, rounded half up: 2 uses in 329 sessions is 1 in 165. `loads` is at least 1.
-fn sessions_per_use(loads: u64, sessions: u64) -> u64 {
-    (sessions + loads / 2) / loads.max(1)
-}
-
-/// How often a row that earns its place was used, short enough for a column headed "How often",
-/// and always in one shape so the column reads down: "1 in 12", "Every session", "Most
-/// sessions"; "3 of 7 sessions" while too few sessions make a rate; "Kept" for one kept but not
+/// How often a used row was used, short enough for a column and always in one shape so the column
+/// reads down: "Once", "12 times". A row held back from judgement says "Kept" when nothing
 /// used.
 pub(crate) fn how_often(row: &UsageRow) -> String {
-    let UsageVerdict::Used { loads, .. } = row.verdict else {
-        return "Kept".to_owned();
-    };
-    let sessions = reported_sessions(&row.evidence);
-    if sessions == 0 {
-        capitalised(&times_used(loads))
-    } else if loads >= sessions {
-        "Every session".to_owned()
-    } else if sessions < RATE_MIN_SESSIONS {
-        format!("{} of {}", grouped(loads), sessions_label(sessions))
-    } else {
-        match sessions_per_use(loads, sessions) {
-            0 | 1 => "Most sessions".to_owned(),
-            every => format!("1 in {}", grouped(every)),
-        }
+    match row.verdict {
+        UsageVerdict::Used { loads: 1, .. } => "Once".to_owned(),
+        UsageVerdict::Used { loads, .. } => format!("{} times", grouped(loads)),
+        UsageVerdict::Candidate(_) | UsageVerdict::HeldBack(_) => "Kept".to_owned(),
     }
 }
 
