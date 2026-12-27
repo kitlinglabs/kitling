@@ -2,9 +2,7 @@
 
 use super::SqliteResultExt as _;
 use super::index_validation::validate_index_contents;
-use super::migrations::{
-    UPGRADE_BACKUP_FILE, foreign_key_violation, is_upgradable_schema_marker, upgrade_library,
-};
+use super::migrations::{UPGRADE_BACKUP_FILE, is_upgradable_schema_marker, upgrade_library};
 use super::schema::{
     DATABASE_SCHEMA_VERSION, ensure_current_schema_marker, initialize_current_schema,
     is_current_schema_marker, read_existing_schema_version, validate_current_schema_connection,
@@ -17,7 +15,7 @@ use crate::LibraryError;
 use crate::authoring::RESOURCES_DIR;
 use domain::identifiers::DeviceId;
 use domain::library::Project;
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension as _, TransactionBehavior};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,13 +27,14 @@ impl LibraryStore {
         data_root.as_ref().join(DATABASE_FILE)
     }
 
-    /// Opens or creates the library metadata database. Refuses a Library in which any row names
-    /// a missing parent, such as one edited with foreign keys off.
+    /// Opens or creates the library metadata database. Refuses a Library in which a row names a
+    /// missing parent, such as one edited with foreign keys off. Usage history is left to daily
+    /// maintenance: it can hold a million rows, and one astray only miscounts.
     pub fn open(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
         Self::open_checking(data_root.into(), ForeignKeyCheck::Always)
     }
 
-    /// The full foreign-key check runs on the Library's first open in this process, not on each
+    /// The foreign-key check runs on the Library's first open in this process, not on each
     /// write: every connection this process opens enforces foreign keys, so only an edit made
     /// outside the app could add a violation, and the next launch's first open refuses it.
     pub(crate) fn open_for_write_session(
@@ -44,7 +43,7 @@ impl LibraryStore {
         Self::open_checking(data_root.into(), ForeignKeyCheck::OncePerProcess)
     }
 
-    /// As [`Self::open_for_write_session`], the full foreign-key check runs once per process.
+    /// As [`Self::open_for_write_session`], the foreign-key check runs once per process.
     pub fn open_for_lane(data_root: impl Into<PathBuf>) -> Result<Self, LibraryError> {
         Self::open_checking(data_root.into(), ForeignKeyCheck::OncePerProcess)
     }
@@ -325,12 +324,24 @@ enum ForeignKeyCheck {
     OncePerProcess,
 }
 
-/// Databases whose full foreign-key check passed in this process.
+/// Databases whose foreign-key check passed in this process.
 static FOREIGN_KEYS_CHECKED: LazyLock<Mutex<HashSet<(PathBuf, u64, u64)>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 fn check_foreign_keys(connection: &Connection) -> Result<(), LibraryError> {
-    match foreign_key_violation(connection)? {
+    let violation = connection
+        .query_row(
+            "SELECT violation.\"table\", violation.parent
+             FROM sqlite_master AS stored, pragma_foreign_key_check(stored.name) AS violation
+             WHERE stored.type = 'table'
+               AND stored.name NOT IN ('resource_activity_events', 'usage_session_offers')
+             LIMIT 1",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .context("check library foreign keys")?;
+    match violation {
         None => Ok(()),
         Some((table, parent)) => Err(LibraryError::Invalid(format!(
             "library table {table} has a row that references a missing {parent} row; recreate the library"

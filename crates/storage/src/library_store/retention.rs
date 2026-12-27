@@ -5,6 +5,7 @@ use super::{
     LibraryError, LibraryStore, OperationLedgerState,
     attempts::{prune_abandoned_attempts, remove_attempt_files},
     meta_get, meta_set,
+    migrations::foreign_key_violation,
     revisions::sweep_orphan_revision_files,
 };
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -77,7 +78,11 @@ impl LibraryStore {
         }) {
             return Ok(StorageMaintenance::NotDue);
         }
-        let integrity_problems = integrity_problems(&self.connection)?;
+        let mut integrity_problems = integrity_problems(&self.connection)?;
+        // Opening leaves usage history out of its own check.
+        if let Some((table, parent)) = foreign_key_violation(&self.connection)? {
+            integrity_problems.push(format!("a {table} row references a missing {parent} row"));
+        }
         for problem in &integrity_problems {
             tracing::error!(problem = %problem, "library database failed its integrity check");
         }

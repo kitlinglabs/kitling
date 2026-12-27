@@ -61,6 +61,31 @@ fn opening_refuses_a_library_with_a_foreign_key_violation() -> Result<(), Box<dy
 }
 
 #[test]
+fn a_stray_usage_row_is_reported_by_maintenance_and_never_refuses_the_library()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::library_store::retention::{MaintenanceReport, StorageMaintenance};
+    let root = tempdir()?;
+    drop(LibraryStore::open(root.path())?);
+    let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+    connection.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    connection.execute(
+        "INSERT INTO usage_session_offers (session_key, resource_id) VALUES (?1, 'missing')",
+        ["a".repeat(64)],
+    )?;
+    drop(connection);
+
+    let mut store = LibraryStore::open(root.path())?;
+    assert_eq!(
+        store.maintain(1)?,
+        StorageMaintenance::Ran(MaintenanceReport {
+            integrity_problems: 1,
+            ..MaintenanceReport::default()
+        })
+    );
+    Ok(())
+}
+
+#[test]
 fn rejects_an_unsupported_index_schema_version() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let store = LibraryStore::open(root.path())?;
