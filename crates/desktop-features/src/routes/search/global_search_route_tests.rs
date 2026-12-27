@@ -258,6 +258,43 @@ fn a_typed_query_searches_until_both_sources_settle_and_a_cleared_query_does_not
     });
 }
 
+#[gpui::test]
+fn return_opens_a_late_result_only_for_the_query_it_was_pressed_on(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let route = new_route(cx);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _events = cx.update({
+        let opened = opened.clone();
+        |_, cx| {
+            cx.subscribe(&route, move |_, event, _| {
+                if let super::GlobalSearchRouteEvent::OpenTarget(target) = event {
+                    opened.borrow_mut().push(target.clone());
+                }
+            })
+        }
+    });
+    let answer = |id: &str, cx: &mut gpui::VisualTestContext| {
+        cx.executor().advance_clock(crate::debounce::INPUT_DEBOUNCE);
+        cx.run_until_parked();
+        route.update(cx, |route, cx| {
+            route.accept_page(resource_page(id));
+            route.open_pending(cx);
+        });
+    };
+    route.update(cx, |route, cx| route.open(cx));
+
+    type_query(&route, "rev", cx);
+    assert!(route.update(cx, |route, cx| route.confirm_before_results(cx)));
+    type_query(&route, "review-old", cx);
+    answer("review-old", cx);
+    assert!(opened.borrow().is_empty());
+
+    type_query(&route, "deploy", cx);
+    assert!(route.update(cx, |route, cx| route.confirm_before_results(cx)));
+    answer("deploy", cx);
+    assert_eq!(*opened.borrow(), [resource_target("deploy")]);
+}
+
 fn resource_page(id: &str) -> engine::read_models::ResourcePage {
     use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
     let request = ResourcePageRequest::new(0, 128, "", None);

@@ -365,6 +365,8 @@ impl GlobalSearchRoute {
             return;
         }
         self.applied_query = query;
+        // Return asked for the first result of the query it was pressed on.
+        self.pending_open = PendingOpen::Nothing;
         self.clear_results();
         self.palette = Palette::Debouncing;
         self.query_debounce.schedule_input(cx, |route, cx| {
