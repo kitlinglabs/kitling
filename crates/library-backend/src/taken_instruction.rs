@@ -393,7 +393,17 @@ impl SqliteLibraryBackend {
         if detail.resource.kind == ResourceKind::Instruction {
             return Vec::new();
         }
-        let edits = self.waiting_edits(detail);
+        let edits = match self.waiting_edits(detail) {
+            Ok(edits) => edits,
+            Err(error) => {
+                tracing::warn!(
+                    resource_id = %detail.resource.id,
+                    %error,
+                    "could not review the copies a harness has"
+                );
+                return Vec::new();
+            }
+        };
         let mut copies = Vec::<TakenCopy>::new();
         for target in detail.targets.iter().filter(|target| {
             active_harnesses.contains(&target.harness)
@@ -408,11 +418,14 @@ impl SqliteLibraryBackend {
         copies
     }
 
-    fn settleable_copies(&self, detail: &ResourceDetail) -> Vec<SyncableCopy> {
+    fn settleable_copies(
+        &self,
+        detail: &ResourceDetail,
+    ) -> Result<Vec<SyncableCopy>, SqliteLibraryBackendError> {
         if detail.resource.kind == ResourceKind::Instruction {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let edits = self.waiting_edits(detail);
+        let edits = self.waiting_edits(detail)?;
         let mut copies = Vec::<SyncableCopy>::new();
         for target in detail.targets.iter().filter(|target| {
             target.scope == Scope::User || edited_receipt(detail, target.id.as_str()).is_some()
@@ -422,7 +435,7 @@ impl SqliteLibraryBackend {
             };
             push_grouped_syncable_copy(&mut copies, target, path, reason);
         }
-        copies
+        Ok(copies)
     }
 
     /// Where a residual line says the copy is: its source's path, else the Target's folder.
@@ -573,22 +586,25 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    fn waiting_edits(&self, detail: &ResourceDetail) -> crate::edit_review::EditReview {
+    fn waiting_edits(
+        &self,
+        detail: &ResourceDetail,
+    ) -> Result<crate::edit_review::EditReview, SqliteLibraryBackendError> {
         let receipts = detail
             .installation_receipts
             .iter()
             .filter(|receipt| receipt.status == InstallationStatus::Modified)
             .collect::<Vec<_>>();
         if receipts.is_empty() {
-            return crate::edit_review::EditReview::default();
+            return Ok(crate::edit_review::EditReview::default());
         }
-        let trusted = self
-            .with_index_store(|store| store.trusted_project_ids())
-            .unwrap_or_default();
-        let withheld = self
-            .with_index_store(|store| store.withholding_projects(&detail.resource))
-            .unwrap_or_default();
-        self.review_edits(
+        let (trusted, withheld) = self.with_index_store(|store| {
+            Ok((
+                store.trusted_project_ids()?,
+                store.withholding_projects(&detail.resource)?,
+            ))
+        })?;
+        Ok(self.review_edits(
             &detail.resource,
             &receipts,
             &crate::edit_review::ReviewContext {
@@ -599,7 +615,7 @@ impl SqliteLibraryBackend {
                 own_copy: crate::edited_copies::holds_own_copy(&detail.resource, &[]),
                 plugin_provided: &detail.plugin_provided,
             },
-        )
+        ))
     }
 
     fn inspect_copy_for_settle(
@@ -837,7 +853,7 @@ impl SqliteLibraryBackend {
         if detail.resource.kind == ResourceKind::Instruction {
             return self.auto_sync_instruction_targets(library, &detail, target_ids, operation);
         }
-        let all_copies = self.settleable_copies(&detail);
+        let all_copies = self.settleable_copies(&detail)?;
         let copies = all_copies
             .iter()
             .filter(|copy| copy.target_ids.iter().any(|id| target_ids.contains(id)))

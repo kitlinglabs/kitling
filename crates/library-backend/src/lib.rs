@@ -136,6 +136,7 @@ enum FailurePoint {
     Applying,
     CopiesRetired,
     InstallCommitted,
+    EditLimitsRead,
     TargetWritten,
     AliasWritten,
     NativeArtifactRemoved,

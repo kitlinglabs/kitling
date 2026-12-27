@@ -391,6 +391,23 @@ fn a_copy_saved_again_while_its_edit_is_taken_in_is_never_overwritten() -> Resul
 }
 
 #[test]
+fn an_edit_whose_limits_cannot_be_read_waits_for_the_next_check() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    fixture.observe()?;
+    fixture.wait(EDIT_QUIET_PERIOD.as_secs());
+    fixture.backend.inject_failure(FailurePoint::EditLimitsRead);
+    fixture.observe()?;
+    let path = fixture.copy(HarnessId::ClaudeCode)?.join("SKILL.md");
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    assert_eq!(fs::read_to_string(&path)?, EDITED_SKILL);
+
+    fixture.observe()?;
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    Ok(())
+}
+
+#[test]
 fn a_version_without_a_file_takes_it_out_of_every_delivered_copy() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
     let dropped = "references/notes.md";

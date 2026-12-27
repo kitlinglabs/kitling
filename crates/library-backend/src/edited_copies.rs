@@ -39,6 +39,38 @@ pub(super) struct EditPass {
     pub(super) settling_edits: Option<SettlingEdits>,
 }
 
+impl EditPass {
+    /// Records nothing of `resource_id`'s edits, delivered or tracked, so the next pass finds
+    /// them again.
+    fn leave_for_the_next(
+        &mut self,
+        resource_id: &str,
+        newly_edited: &[InstallationReceipt],
+        observed: &[ObservedSourceCopy],
+    ) {
+        self.settling.extend(
+            newly_edited
+                .iter()
+                .filter(|receipt| receipt.resource_id == resource_id)
+                .map(|receipt| receipt.id.clone()),
+        );
+        self.synced_sources.extend(
+            observed
+                .iter()
+                .filter(|copy| copy.resource_id == resource_id)
+                .map(|copy| copy.source_id.clone()),
+        );
+    }
+}
+
+/// What keeps an edited copy of a Resource from being taken in or written over.
+struct EditLimits {
+    upstream: Option<engine::plugin_provision::UpstreamPlugin>,
+    withheld: Vec<String>,
+    excluded: Vec<String>,
+    is_off: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum EditedCopy<'a> {
     Delivered(&'a InstallationReceipt),
@@ -147,12 +179,23 @@ impl SqliteLibraryBackend {
             // A copy at a Target a harness plugin provides is the user's to keep: its edit is
             // never taken in and keeps its receipt modified.
             let plugins = self.plugins.snapshot();
-            let upstream = self
-                .with_index_store(|store| {
-                    crate::backend::upstream_plugin(store, resource, &plugins)
-                })
-                .ok()
-                .flatten();
+            let EditLimits {
+                upstream,
+                withheld,
+                excluded,
+                is_off,
+            } = match self.edit_limits(resource, &plugins) {
+                Ok(limits) => limits,
+                Err(error) => {
+                    tracing::warn!(
+                        resource_id = %resource.id,
+                        %error,
+                        "left an edit made in a harness for the next check"
+                    );
+                    pass.leave_for_the_next(resource_id, &newly_edited, &observed);
+                    continue;
+                }
+            };
             let plugin_targets = self.plugin_targets_of(
                 &plugins,
                 resource,
@@ -180,20 +223,7 @@ impl SqliteLibraryBackend {
                 .max()
                 .unwrap_or_default();
             if !quiet_in.is_zero() {
-                pass.settling.extend(
-                    newly_edited
-                        .iter()
-                        .filter(|receipt| receipt.resource_id == resource_id)
-                        .map(|receipt| receipt.id.clone()),
-                );
-                // Keep tracked source observed digests untouched while delivered copies of the
-                // same Resource settle, so the post-quiet pass still sees tracked edits.
-                pass.synced_sources.extend(
-                    observed
-                        .iter()
-                        .filter(|copy| copy.resource_id == resource_id)
-                        .map(|copy| copy.source_id.clone()),
-                );
+                pass.leave_for_the_next(resource_id, &newly_edited, &observed);
                 let settling = pass.settling_edits.get_or_insert(SettlingEdits {
                     due_in: quiet_in,
                     paths: Vec::new(),
@@ -206,15 +236,6 @@ impl SqliteLibraryBackend {
                 );
                 continue;
             }
-            let withheld = self
-                .with_index_store(|store| store.withholding_projects(resource))
-                .unwrap_or_default();
-            let excluded = self
-                .with_index_store(|store| store.delivery_exclusions(resource.id.as_str()))
-                .unwrap_or_default();
-            let is_off = self
-                .with_index_store(|store| store.is_off(resource.id.as_str()))
-                .unwrap_or(false);
             if observed.iter().any(|copy| {
                 copy.resource_id == resource_id && (copy.edited || copy.changed_from_recorded)
             }) {
@@ -360,6 +381,24 @@ impl SqliteLibraryBackend {
             }
         }
         pass
+    }
+
+    /// Read together, and an error is never taken for "nothing holds it back".
+    fn edit_limits(
+        &self,
+        resource: &Resource,
+        plugins: &engine::plugin_provision::PluginInventory,
+    ) -> Result<EditLimits, SqliteLibraryBackendError> {
+        #[cfg(test)]
+        self.maybe_inject_failure(crate::FailurePoint::EditLimitsRead)?;
+        self.with_index_store(|store| {
+            Ok(EditLimits {
+                upstream: crate::backend::upstream_plugin(store, resource, plugins)?,
+                withheld: store.withholding_projects(resource)?,
+                excluded: store.delivery_exclusions(resource.id.as_str())?,
+                is_off: store.is_off(resource.id.as_str())?,
+            })
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
