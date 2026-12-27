@@ -15,7 +15,9 @@ use harnesses::trial::Next;
 
 const POLL: Duration = Duration::from_millis(100);
 const REAP_POLL: Duration = Duration::from_millis(5);
-const STDERR_GRACE: Duration = Duration::from_millis(500);
+/// How long a pipe gets to be read out once the child's group is dead; only a process that left
+/// the group still holds it then.
+const PIPE_GRACE: Duration = Duration::from_millis(500);
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 /// The longest stdout line kept; the rest of a longer line is read and dropped, so one line
 /// can't hold unbounded memory.
@@ -60,7 +62,8 @@ impl From<Next> for Reply {
 }
 
 /// Spawns `command` in a new process group, writes `stdin`, and feeds each stdout line to
-/// `on_line` until the child exits, `on_line` asks to stop, `deadline` passes or `cancel` is
+/// `on_line` until the child exits (a process it left behind may still hold its stdout open),
+/// `on_line` asks to stop, `deadline` passes or `cancel` is
 /// set. Stdin is written on its own thread, so a child that writes before it reads cannot
 /// deadlock the run.
 pub fn run<R: Into<Reply>>(
@@ -122,6 +125,8 @@ pub fn run<R: Into<Reply>>(
                     break Ending::StoppedEarly;
                 }
             }
+            // Another process the child started may hold stdout open long after its exit.
+            Err(mpsc::RecvTimeoutError::Timeout) if group.leader_exited() => break Ending::Exited,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 stdout_open = false;
@@ -131,7 +136,14 @@ pub fn run<R: Into<Reply>>(
     };
     drop(writer);
     let status = group.finish();
-    let stderr = stderr.recv_timeout(STDERR_GRACE).unwrap_or_default();
+    if ending == Ending::Exited {
+        // What it wrote as it exited, now that nothing holds the pipe open.
+        let until = Instant::now() + PIPE_GRACE;
+        while let Ok(line) = lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            on_line(&line);
+        }
+    }
+    let stderr = stderr.recv_timeout(PIPE_GRACE).unwrap_or_default();
     Ok(Finished {
         ending,
         status,

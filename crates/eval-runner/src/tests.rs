@@ -1460,6 +1460,32 @@ mod process_supervision {
     }
 
     #[test]
+    fn a_process_left_holding_stdout_does_not_delay_the_end() -> TestResult {
+        // Without a line ending, the last line is whole only once nothing holds stdout.
+        let mut command = sh("echo first; sleep 60 & printf last; exit 4");
+        let mut read = Vec::new();
+        let finished = process::run(
+            &mut command,
+            Stdin::Null,
+            GUARD,
+            &AtomicBool::new(false),
+            |line| {
+                read.push(line.to_owned());
+                Next::Continue
+            },
+        )?;
+        assert_eq!(
+            (
+                finished.ending,
+                finished.status.and_then(|status| status.code())
+            ),
+            (Ending::Exited, Some(4))
+        );
+        assert_eq!(read, ["first", "last"]);
+        Ok(())
+    }
+
+    #[test]
     fn stderr_past_the_cap_is_drained_not_cut_off() -> TestResult {
         let mut command = sh(&format!("head -c {BIG} /dev/zero >&2 || exit 9"));
         let finished = process::run(
