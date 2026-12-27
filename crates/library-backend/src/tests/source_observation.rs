@@ -203,7 +203,7 @@ fn disabled_harnesses_are_detected_without_deeper_source_discovery() -> Result<(
 }
 
 #[test]
-fn catalog_runtime_observation_publishes_bounded_evidence() -> Result<(), Box<dyn Error>> {
+fn a_refresh_publishes_the_version_a_harness_was_updated_to() -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;
     let home = root.path().join("home");
     fs::create_dir_all(home.join(".cursor"))?;
@@ -225,34 +225,30 @@ fn catalog_runtime_observation_publishes_bounded_evidence() -> Result<(), Box<dy
     )?;
     let environment = installed_home_environment(&home);
     let coordinator = test_coordinator(SqliteLibraryBackend::new(root.path(), environment));
-    let generation = coordinator.request_refresh()?;
-    coordinator.execute(LibraryCommand::Refresh { generation })?;
-    let result = coordinator.execute(LibraryCommand::ProbeHarnessRuntime {
-        generation,
-        harness: HarnessId::Cursor,
-    })?;
-    let CommandResult::Completed { read_model, .. } = result else {
-        return Err("runtime probe did not publish a compact model".into());
+    let refreshed_version = || -> Result<_, Box<dyn Error>> {
+        let generation = coordinator.request_refresh()?;
+        let CommandResult::Completed { read_model, .. } =
+            coordinator.execute(LibraryCommand::Refresh { generation })?
+        else {
+            return Err("the refresh did not publish a compact model".into());
+        };
+        Ok(read_model
+            .harnesses
+            .iter()
+            .find(|summary| summary.harness == HarnessId::Cursor)
+            .ok_or("cursor summary was not published")?
+            .runtime_version
+            .clone())
     };
-    let cursor = read_model
-        .harnesses
-        .iter()
-        .find(|summary| summary.harness == HarnessId::Cursor)
-        .ok_or("cursor summary was not published")?;
     assert_eq!(
-        cursor.runtime_version,
+        refreshed_version()?,
         engine::read_models::HarnessVersionSummary::Observed("0.9.0".into())
     );
+    fs::write(home.join(".cursor/version.json"), br#"{"version":"1.0.0"}"#)?;
     assert_eq!(
-        cursor.runtime_evidence.capabilities,
-        engine::read_models::HarnessCapabilityEvidenceSummary::Observed(vec![
-            "agents".into(),
-            "skills".into(),
-        ])
+        refreshed_version()?,
+        engine::read_models::HarnessVersionSummary::Observed("1.0.0".into())
     );
-    assert_eq!(cursor.runtime_evidence.files_inspected, 1);
-    assert!(cursor.runtime_evidence.bytes_inspected > 0);
-    assert!(!cursor.runtime_evidence.truncated);
     Ok(())
 }
 

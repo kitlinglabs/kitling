@@ -7,32 +7,13 @@ use domain::{harness::HarnessId, resource::ResourceKind};
 use crate::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
 use crate::read_models::SourceRefreshResult;
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum ResourceFilterOperator {
-    #[default]
-    Is,
-    IsNot,
-}
-
-impl ResourceFilterOperator {
-    #[must_use]
-    pub const fn matches(self, equal: bool) -> bool {
-        match self {
-            Self::Is => equal,
-            Self::IsNot => !equal,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ResourcePageRequest {
     pub offset: usize,
     pub limit: usize,
     pub query: String,
     pub kind: Option<ResourceKind>,
-    pub kind_operator: ResourceFilterOperator,
     pub harness: Option<HarnessId>,
-    pub harness_operator: ResourceFilterOperator,
     pub scope: ResourceScope,
     pub activity_window: ActivityWindow,
     /// `SQLite` ordering applied before pagination.
@@ -138,9 +119,7 @@ impl ResourcePageRequest {
             limit: limit.clamp(1, MAX_RESOURCE_PAGE_SIZE),
             query: query.into(),
             kind,
-            kind_operator: crate::queries::ResourceFilterOperator::Is,
             harness: None,
-            harness_operator: crate::queries::ResourceFilterOperator::Is,
             scope: ResourceScope::default(),
             activity_window: crate::insights::activity::ActivityWindow::Lifetime,
             sort: crate::insights::resource_ordering::ResourceSort::Name,
@@ -154,24 +133,6 @@ impl ResourcePageRequest {
     #[must_use]
     pub const fn for_harness(mut self, harness: domain::harness::HarnessId) -> Self {
         self.harness = Some(harness);
-        self
-    }
-
-    #[must_use]
-    pub const fn with_kind_operator(
-        mut self,
-        operator: crate::queries::ResourceFilterOperator,
-    ) -> Self {
-        self.kind_operator = operator;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_harness_operator(
-        mut self,
-        operator: crate::queries::ResourceFilterOperator,
-    ) -> Self {
-        self.harness_operator = operator;
         self
     }
 
@@ -259,25 +220,11 @@ mod tests {
     }
 
     #[test]
-    fn resource_page_identity_distinguishes_filter_operators() {
+    fn resource_page_identity_distinguishes_filters() {
         let request =
             ResourcePageRequest::new(0, 1, "", Some(domain::resource::ResourceKind::Skill))
                 .for_harness(domain::harness::HarnessId::Codex);
         let page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-        assert!(
-            !page.matches_request(
-                &request
-                    .clone()
-                    .with_kind_operator(crate::queries::ResourceFilterOperator::IsNot)
-            )
-        );
-        assert!(
-            !page.matches_request(
-                &request
-                    .clone()
-                    .with_harness_operator(crate::queries::ResourceFilterOperator::IsNot)
-            )
-        );
         assert!(!page.matches_request(&request.clone().with_off_filter(ResourceOffFilter::OnlyOn)));
         assert!(
             !page.matches_request(&request.clone().with_off_filter(ResourceOffFilter::OnlyOff))

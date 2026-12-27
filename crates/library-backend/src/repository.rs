@@ -165,7 +165,7 @@ impl SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
 
-        self.ensure_catalog_runtime_evidence();
+        self.refresh_catalog_runtime_evidence();
         let mut indexed_model = self.indexed_read_model()?;
         if interrupted == InterruptedOperations::Settle
             && !indexed_model.recovery_operations.is_empty()
@@ -223,15 +223,12 @@ impl SqliteLibraryBackend {
             active_harnesses.clone(),
         )
         .source_catalog();
-        let harness_lens = request
-            .harness
-            .filter(|_| request.harness_operator == engine::queries::ResourceFilterOperator::Is);
         let mut entries = indexed_page.entries;
         for entry in &mut entries {
             entry.insights.coverage.status = activity_coverage_status(
                 &usage_catalog,
                 &observer_statuses,
-                harness_lens,
+                request.harness,
                 entry.insights.load_count > 0,
             );
             entry.name_taken_in = self.taken_names.of(entry.id.as_str(), &active_harnesses);
@@ -270,9 +267,7 @@ impl SqliteLibraryBackend {
             generation: operation.generation(),
             query: request.query.clone(),
             kind: request.kind,
-            kind_operator: request.kind_operator,
             harness: request.harness,
-            harness_operator: request.harness_operator,
             scope: request.scope.clone(),
             activity_window: request.activity_window,
             sort: request.sort,

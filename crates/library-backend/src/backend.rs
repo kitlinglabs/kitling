@@ -16,12 +16,10 @@ use engine::{
         ActivityObservationOutcome, DraftClearOutcome, LibraryBackendError,
         LibraryDeliveryPlanPort, LibraryDraftPort, LibraryObservationPort, LibraryResourcePort,
         LibraryUpstreamPort, LinkedInstallPlanInput, MutationExecution, OperationResult,
-        ResourceDeletionInput, SourceRefreshOutcome, TargetArtifactPreviewInput,
-        TargetInstallPlanInput,
+        ResourceDeletionInput, SourceRefreshOutcome, TargetInstallPlanInput,
     },
     ids::LibraryId,
     insights::{
-        activity::{ActivityDaySummary, ResourceActivityReadModel, ResourceActivityRequest},
         deletion::ResourceDeletionPlan,
         usage_overview::{
             HarnessEvidence, ResourceDelivery, UsageEvidenceSet, UsageOverviewRequest,
@@ -37,10 +35,7 @@ use engine::{
     target_application::TargetApplication,
     usage::{ActivityScanRequest, UsageObservationApplication, UsageSupport},
 };
-use harnesses::{
-    adapter::observe_runtime_catalog, runtime::RuntimeProbeLimits,
-    usage::NativeUsageEvidenceGateway,
-};
+use harnesses::usage::NativeUsageEvidenceGateway;
 use std::collections::HashMap;
 use std::path::Path;
 use storage::{
@@ -979,7 +974,11 @@ impl LibraryObservationPort for SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
 
-        self.ensure_catalog_runtime_evidence();
+        if request.full_scan {
+            self.refresh_catalog_runtime_evidence();
+        } else {
+            self.ensure_catalog_runtime_evidence();
+        }
         if request.full_scan
             && !self.preview
             && let Err(error) = self.correct_misread_policies()
@@ -1228,66 +1227,6 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         }))
     }
 
-    fn read_resource_activity(
-        &mut self,
-        request: &ResourceActivityRequest,
-        _operation: &OperationContext,
-    ) -> Result<OperationResult<ResourceActivityReadModel>, Self::Error> {
-        let storage_window = request.window;
-        let harness = request.harness.map(HarnessId::wire_value);
-        let (mut summary, stored_days, observer_statuses) = self.with_index_store(|store| {
-            let summary = store
-                .resource_activity_summary_at(
-                    request.resource_id.as_str(),
-                    storage_window,
-                    harness,
-                    request.now_ms,
-                )?
-                .ok_or_else(|| {
-                    LibraryError::Invalid(format!(
-                        "resource {} was not found",
-                        request.resource_id.as_str()
-                    ))
-                })?;
-            let days = store.resource_activity_days_at(
-                request.resource_id.as_str(),
-                storage_window,
-                harness,
-                request.now_ms,
-            )?;
-            let observer_statuses = store.activity_observer_statuses()?;
-            Ok((summary, days, observer_statuses))
-        })?;
-        let usage_catalog = NativeUsageEvidenceGateway::for_harnesses(
-            self.harness_environment.clone(),
-            self.harness_configuration
-                .active_harnesses(&self.harness_environment),
-        )
-        .source_catalog();
-        summary.coverage.status = activity_coverage_status(
-            &usage_catalog,
-            &observer_statuses,
-            request.harness,
-            summary.coverage.confirmed_loads > 0 || summary.coverage.inferred_loads > 0,
-        );
-        let (stored_days, days_truncated) = stored_days;
-        let days = stored_days
-            .into_iter()
-            .map(|day| ActivityDaySummary {
-                day_start_ms: day.day_start_ms,
-                load_count: day.load_count,
-                context_tokens: day.instruction_tokens,
-            })
-            .collect();
-        Ok(OperationResult::Completed(ResourceActivityReadModel {
-            resource_id: request.resource_id.clone(),
-            window: request.window,
-            summary,
-            days,
-            days_truncated,
-        }))
-    }
-
     fn read_usage_evidence(
         &mut self,
         request: &UsageOverviewRequest,
@@ -1307,58 +1246,6 @@ impl LibraryObservationPort for SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
         Ok(OperationResult::Completed(inspection))
-    }
-
-    fn probe_harness_runtime(
-        &mut self,
-        library: &LibraryId,
-        harness: HarnessId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::read_models::LibraryStatusReadModel>, Self::Error> {
-        let _span = tracing::info_span!(
-            "library.probe_harness_runtime",
-            library_id = %library,
-            harness = ?harness,
-            generation = operation.generation().get(),
-        )
-        .entered();
-        if !self
-            .harness_configuration
-            .is_active(harness, &self.harness_environment)
-        {
-            return Err(SqliteLibraryBackendError::Library(LibraryError::Invalid(
-                "runtime metadata is available only for an enabled, detected Harness".to_owned(),
-            )));
-        }
-        let observed = observe_runtime_catalog(
-            harness,
-            &self.harness_environment,
-            RuntimeProbeLimits::default(),
-        );
-        if let Some((_, evidence)) = self
-            .runtime_evidence
-            .iter_mut()
-            .find(|(known_harness, _)| *known_harness == harness)
-        {
-            *evidence = observed;
-        } else {
-            self.runtime_evidence.push((harness, observed));
-        }
-        self.ensure_catalog_runtime_evidence();
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        let indexed_model = self.indexed_read_model()?;
-        let read_model = resource_queries::compact_read_model(
-            library,
-            operation.generation(),
-            indexed_model,
-            &self.harness_environment,
-            &self.harness_configuration,
-            &self.runtime_evidence,
-            &self.project_changes,
-        );
-        Ok(OperationResult::Completed(read_model))
     }
 }
 
@@ -1408,31 +1295,6 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
         Ok(OperationResult::Completed(
             self.with_projection_index_store(|store| store.waiting_approvals(&crate::RULES))?,
         ))
-    }
-
-    fn read_target_artifact_preview(
-        &mut self,
-        request: &TargetArtifactPreviewInput,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<engine::target_application::TargetArtifactPreview>, Self::Error>
-    {
-        let preview = TargetApplication::new(
-            super::repository::TargetRepository::new(self, None),
-            self.harness_target_gateway.clone(),
-        )
-        .preview(
-            &request.resource_id,
-            &request.target_id,
-            &request.expected_target_root,
-            &request.precondition,
-            request.offset,
-            request.limit,
-        )
-        .map_err(SqliteLibraryBackendError::Target)?;
-        if operation.is_cancelled() {
-            return Ok(OperationResult::Cancelled);
-        }
-        Ok(OperationResult::Completed(preview))
     }
 
     #[allow(clippy::too_many_lines)]

@@ -76,9 +76,7 @@ struct HarnessCountsKey {
 struct TagCountsKey {
     search_query: Option<String>,
     kind_wire: Option<&'static str>,
-    kind_operator: engine::queries::ResourceFilterOperator,
     harness_wire: Option<&'static str>,
-    harness_operator: engine::queries::ResourceFilterOperator,
     exclude_global_instructions: bool,
     source: Option<String>,
     project_id: Option<String>,
@@ -97,9 +95,7 @@ struct CachedTagCounts {
 struct FilterKey {
     search_query: Option<String>,
     kind_wire: Option<&'static str>,
-    kind_operator: engine::queries::ResourceFilterOperator,
     harness_wire: Option<&'static str>,
-    harness_operator: engine::queries::ResourceFilterOperator,
     exclude_global_instructions: bool,
     tag: Option<ResourceTagFilter>,
     source: Option<String>,
@@ -215,9 +211,7 @@ impl<'a> ResourcePageQuery<'a> {
         FilterKey {
             search_query: self.search_query.clone(),
             kind_wire: self.kind_wire,
-            kind_operator: self.request.kind_operator,
             harness_wire: self.harness_wire,
-            harness_operator: self.request.harness_operator,
             exclude_global_instructions: self.exclude_global_instructions,
             tag: self.request.tag.clone(),
             source: self.source_value.clone(),
@@ -340,9 +334,7 @@ impl<'a> ResourcePageQuery<'a> {
             entry.available_harnesses = availability.remove(entry.id.as_str()).unwrap_or_default();
             entry.loaded_paths = loaded.remove(entry.id.as_str()).unwrap_or_default();
         }
-        if let Some(harness) = self.request.harness
-            && self.request.harness_operator == engine::queries::ResourceFilterOperator::Is
-        {
+        if let Some(harness) = self.request.harness {
             let statuses = harness_resource_statuses(
                 &store.connection,
                 entries.len(),
@@ -388,11 +380,9 @@ impl<'a> ResourcePageQuery<'a> {
                 resource_alias: "resource",
                 kind_all_parameter: "1 = 1",
                 kind_parameter: "NULL",
-                kind_operator: engine::queries::ResourceFilterOperator::Is,
                 search_parameter: "NULL",
                 name_parameter: None,
                 harness_parameter: "harness.value",
-                harness_operator: engine::queries::ResourceFilterOperator::Is,
                 harness_inactive: false,
                 exclude_global_parameter: "?2",
                 project_parameter: "?3",
@@ -455,11 +445,9 @@ impl<'a> ResourcePageQuery<'a> {
             resource_alias: "resource",
             kind_all_parameter: "?1 = 1",
             kind_parameter: "?2",
-            kind_operator: self.request.kind_operator,
             search_parameter: "?3",
             name_parameter,
             harness_parameter: "?4",
-            harness_operator: self.request.harness_operator,
             harness_inactive: self.harness_inactive,
             exclude_global_parameter: "?5",
             project_parameter: "?6",
@@ -599,9 +587,7 @@ impl<'a> ResourcePageQuery<'a> {
         let tag_key = TagCountsKey {
             search_query: self.search_query.clone(),
             kind_wire: self.kind_wire,
-            kind_operator: self.request.kind_operator,
             harness_wire: self.harness_wire,
-            harness_operator: self.request.harness_operator,
             exclude_global_instructions: self.exclude_global_instructions,
             source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
@@ -644,16 +630,9 @@ impl<'a> ResourcePageQuery<'a> {
     }
 
     fn total_count_from_kinds(&self, kind_counts: [usize; 4]) -> usize {
-        let sum: usize = kind_counts.iter().sum();
-        let Some(index) = self.kind_wire.and_then(resource_kind_index_wire) else {
-            return sum;
-        };
-        match self.request.kind_operator {
-            engine::queries::ResourceFilterOperator::Is => kind_counts[index],
-            engine::queries::ResourceFilterOperator::IsNot => {
-                sum.saturating_sub(kind_counts[index])
-            }
-        }
+        self.kind_wire
+            .and_then(resource_kind_index_wire)
+            .map_or_else(|| kind_counts.iter().sum(), |index| kind_counts[index])
     }
 
     /// The On and Off counts per kind, regardless of the request's Off filter.
@@ -672,11 +651,9 @@ impl<'a> ResourcePageQuery<'a> {
                 resource_alias: "resource",
                 kind_all_parameter: "1 = 1",
                 kind_parameter: "NULL",
-                kind_operator: self.request.kind_operator,
                 search_parameter: "?1",
                 name_parameter: name_parameter.as_deref(),
                 harness_parameter: "?2",
-                harness_operator: self.request.harness_operator,
                 harness_inactive: self.harness_inactive,
                 exclude_global_parameter: "?3",
                 project_parameter: "?4",
@@ -781,11 +758,9 @@ impl<'a> ResourcePageQuery<'a> {
             resource_alias: "resource",
             kind_all_parameter: "?4 = 1",
             kind_parameter: "?5",
-            kind_operator: self.request.kind_operator,
             search_parameter: "?6",
             name_parameter: name_parameter.as_deref(),
             harness_parameter: "?7",
-            harness_operator: self.request.harness_operator,
             harness_inactive: self.harness_inactive,
             exclude_global_parameter: "?8",
             project_parameter: "?11",
@@ -956,12 +931,10 @@ struct ResourceFilterSql<'a> {
     resource_alias: &'a str,
     kind_all_parameter: &'a str,
     kind_parameter: &'a str,
-    kind_operator: engine::queries::ResourceFilterOperator,
     search_parameter: &'a str,
     /// The search as a name harnesses use, matched from the start of any of its words.
     name_parameter: Option<&'a str>,
     harness_parameter: &'a str,
-    harness_operator: engine::queries::ResourceFilterOperator,
     harness_inactive: bool,
     exclude_global_parameter: &'a str,
     project_parameter: &'a str,
@@ -999,11 +972,9 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         resource_alias,
         kind_all_parameter,
         kind_parameter,
-        kind_operator,
         search_parameter,
         name_parameter,
         harness_parameter,
-        harness_operator,
         harness_inactive,
         exclude_global_parameter,
         project_parameter,
@@ -1046,26 +1017,11 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
             )
         },
     );
-    let kind_comparison = if kind_operator == engine::queries::ResourceFilterOperator::Is {
-        "="
-    } else {
-        "!="
-    };
     let harness_filter = if harness_inactive {
-        match harness_operator {
-            engine::queries::ResourceFilterOperator::Is => format!("({harness_parameter} IS NULL)"),
-            engine::queries::ResourceFilterOperator::IsNot => {
-                format!("({harness_parameter} IS NOT NULL)")
-            }
-        }
+        format!("({harness_parameter} IS NULL)")
     } else {
-        let harness_negation = if harness_operator == engine::queries::ResourceFilterOperator::Is {
-            ""
-        } else {
-            "NOT"
-        };
         format!(
-            "({harness_parameter} IS NULL OR {harness_negation} (EXISTS (
+            "({harness_parameter} IS NULL OR EXISTS (
                 SELECT 1 FROM native_sources AS source
                 WHERE source.resource_id = {resource_alias}.id
                   AND source.harness = {harness_parameter}
@@ -1075,11 +1031,11 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
                 WHERE installation.resource_id = {resource_alias}.id
                   AND installation.harness = {harness_parameter}
                   AND installation.status NOT IN ('missing', 'not-installed')
-            )))"
+            ))"
         )
     };
     format!(
-        "({kind_all_parameter} OR {resource_alias}.kind {kind_comparison} {kind_parameter})
+        "({kind_all_parameter} OR {resource_alias}.kind = {kind_parameter})
          AND ({search_parameter} IS NULL OR {resource_alias}.rowid IN (
              SELECT rowid FROM resource_search WHERE resource_search MATCH {search_parameter}
          ) {name_match})
@@ -1103,29 +1059,9 @@ const fn resource_sort_order(sort: ResourceSort) -> &'static str {
             "CASE WHEN activity.last_observed_at_ms IS NULL THEN 1 ELSE 0 END ASC, \
              activity.last_observed_at_ms DESC, resource.name COLLATE NOCASE ASC, resource.id ASC"
         }
-        ResourceSort::LastObservedOldest => {
-            "CASE WHEN activity.last_observed_at_ms IS NULL THEN 1 ELSE 0 END ASC, \
-             activity.last_observed_at_ms ASC, resource.name COLLATE NOCASE ASC, resource.id ASC"
-        }
         ResourceSort::LoadsDescending => {
             "CASE WHEN activity.load_count IS NULL THEN 1 ELSE 0 END ASC, \
              activity.load_count DESC, resource.name COLLATE NOCASE ASC, resource.id ASC"
-        }
-        ResourceSort::LoadsAscending => {
-            "CASE WHEN activity.load_count IS NULL THEN 1 ELSE 0 END ASC, \
-             activity.load_count ASC, resource.name COLLATE NOCASE ASC, resource.id ASC"
-        }
-        ResourceSort::AverageTokensDescending => {
-            "CASE WHEN activity.token_sample_count IS NULL OR activity.token_sample_count = 0 THEN 1 ELSE 0 END ASC, \
-             (activity.total_instruction_tokens / activity.token_sample_count) DESC, resource.name COLLATE NOCASE ASC, resource.id ASC"
-        }
-        ResourceSort::AverageTokensAscending => {
-            "CASE WHEN activity.token_sample_count IS NULL OR activity.token_sample_count = 0 THEN 1 ELSE 0 END ASC, \
-             (activity.total_instruction_tokens / activity.token_sample_count) ASC, resource.name COLLATE NOCASE ASC, resource.id ASC"
-        }
-        ResourceSort::ContextImpactDescending => {
-            "CASE WHEN activity.token_sample_count IS NULL OR activity.token_sample_count = 0 THEN 1 ELSE 0 END ASC, \
-             activity.total_instruction_tokens DESC, resource.name COLLATE NOCASE ASC, resource.id ASC"
         }
         ResourceSort::CurrentFootprintDescending => {
             "CASE WHEN current_footprint.current_instruction_tokens IS NULL THEN 1 ELSE 0 END ASC, \

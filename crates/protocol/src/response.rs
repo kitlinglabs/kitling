@@ -1489,7 +1489,6 @@ pub fn context_data(result: &ContextCommandResult) -> Result<(Value, Option<Stri
             Ok((to_data(&RenderedContextDto::from(rendered))?, None))
         }
         ContextCommandResult::Proposals(proposals) => Ok((to_data(proposals)?, None)),
-        ContextCommandResult::Proposal(proposal) => Ok((to_data(proposal)?, None)),
     }
 }
 

@@ -85,12 +85,7 @@ pub(crate) const fn resource_sort_label(sort: ResourceSort) -> &'static str {
     match sort {
         ResourceSort::Name => "Name",
         ResourceSort::LastObservedNewest => "Recently used",
-        ResourceSort::LastObservedOldest => "Least recently used",
         ResourceSort::LoadsDescending => "Most used",
-        ResourceSort::LoadsAscending => "Least used",
-        ResourceSort::AverageTokensDescending => "Highest avg. tokens",
-        ResourceSort::AverageTokensAscending => "Lowest avg. tokens",
-        ResourceSort::ContextImpactDescending => "Highest impact",
         ResourceSort::CurrentFootprintDescending => "Largest footprint",
     }
 }
@@ -98,13 +93,7 @@ pub(crate) const fn resource_sort_label(sort: ResourceSort) -> &'static str {
 pub(crate) const fn resource_sort_uses_activity(sort: ResourceSort) -> bool {
     matches!(
         sort,
-        ResourceSort::LastObservedNewest
-            | ResourceSort::LastObservedOldest
-            | ResourceSort::LoadsDescending
-            | ResourceSort::LoadsAscending
-            | ResourceSort::AverageTokensDescending
-            | ResourceSort::AverageTokensAscending
-            | ResourceSort::ContextImpactDescending
+        ResourceSort::LastObservedNewest | ResourceSort::LoadsDescending
     )
 }
 
@@ -225,16 +214,6 @@ pub(crate) fn resource_usage_level(insights: &ResourceInsightSummary) -> Option<
         || insights.coverage.status
             != engine::insights::activity::ActivityCoverageStatus::Unavailable)
         .then(|| resource_usage_bars(insights.load_count))
-}
-
-pub(crate) const fn resource_sort_shows_usage(sort: ResourceSort) -> bool {
-    matches!(
-        sort,
-        ResourceSort::LastObservedNewest
-            | ResourceSort::LastObservedOldest
-            | ResourceSort::LoadsDescending
-            | ResourceSort::LoadsAscending
-    )
 }
 
 pub(crate) fn rows_show_kind_icon(

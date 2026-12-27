@@ -297,8 +297,8 @@ fn collection_identity_excludes_pagination_but_preserves_all_result_affecting_in
     for excluded in [
         first
             .clone()
-            .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot),
-        first.with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
+            .with_off_filter(engine::queries::ResourceOffFilter::OnlyOff),
+        first.for_harness(domain::harness::HarnessId::ClaudeCode),
     ] {
         let key = ResourceCollectionKey::from_request(&excluded);
         assert_ne!(key, next);

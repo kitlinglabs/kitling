@@ -32,10 +32,6 @@ fn refresh_maps_current_schema_to_a_compact_read_model() -> Result<(), Box<dyn E
     assert_eq!(read_model.installed_target_count, 0);
     assert_eq!(read_model.harnesses.len(), HarnessId::BUILT_IN.len());
     assert!(read_model.harnesses.iter().all(|harness| {
-        harness.capabilities.transactional_delivery
-            == engine::read_models::CapabilityAvailability::Supported
-    }));
-    assert!(read_model.harnesses.iter().all(|harness| {
         harness.harness == HarnessId::Cursor
             || matches!(
                 harness.runtime_version,

@@ -4,7 +4,7 @@ use std::error::Error;
 
 use domain::{
     installation::{HarnessTarget, InstallPlan, InstallationReceipt, InstallationStatus},
-    resource::{NativeSourceRef, Resource},
+    resource::Resource,
 };
 
 use crate::{
@@ -45,14 +45,6 @@ pub trait HarnessTargetGateway: Send + Sync {
         bundle: &CanonicalBundle,
         target: &HarnessTarget,
         existing: Option<&InstallationReceipt>,
-    ) -> Result<TargetArtifactDraft, Self::Error>;
-
-    fn read_target_preview(
-        &self,
-        resource: &Resource,
-        target: &HarnessTarget,
-        planned: TargetArtifactDraft,
-        source: Option<&NativeSourceRef>,
     ) -> Result<TargetArtifactDraft, Self::Error>;
 
     fn apply(

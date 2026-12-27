@@ -22,11 +22,6 @@ pub fn create_new_file(path: &Path, mode: u32) -> io::Result<File> {
         .open(path)
 }
 
-/// Creates a new private regular file (`0o600`) at `path`, refusing existing files and links.
-pub fn create_private_file(path: &Path) -> io::Result<File> {
-    create_new_file(path, 0o600)
-}
-
 /// Atomically and durably replaces `path` with `bytes` using standard file permissions (`0o644`).
 pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace_file_with(path, 0o644, |file| file.write_all(bytes))

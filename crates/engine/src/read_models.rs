@@ -15,8 +15,8 @@ use crate::insights::{
     resource_ordering::ResourceSort,
 };
 use crate::queries::{
-    ResourceFilterOperator, ResourceInstructionFilter, ResourceOffFilter, ResourcePageRequest,
-    ResourceScope, ResourceTagFilter,
+    ResourceInstructionFilter, ResourceOffFilter, ResourcePageRequest, ResourceScope,
+    ResourceTagFilter,
 };
 use crate::recovery::RecoveryOperationSummary;
 
@@ -218,25 +218,6 @@ pub struct HarnessObservationSummary {
     pub harness: HarnessId,
     pub detected: bool,
     pub runtime_version: HarnessVersionSummary,
-    pub runtime_evidence: HarnessRuntimeEvidenceSummary,
-    pub capabilities: HarnessCapabilitySummary,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HarnessRuntimeEvidenceSummary {
-    pub version: HarnessVersionSummary,
-    pub capabilities: HarnessCapabilityEvidenceSummary,
-    pub files_inspected: usize,
-    pub bytes_inspected: u64,
-    pub truncated: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HarnessCapabilityEvidenceSummary {
-    NotProbed,
-    Observed(Vec<String>),
-    Unknown(String),
-    Unavailable(String),
 }
 
 /// Runtime version evidence kept intentionally separate from executable harness activation.
@@ -246,21 +227,6 @@ pub enum HarnessVersionSummary {
     Observed(String),
     Unknown(String),
     Unavailable(String),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HarnessCapabilitySummary {
-    pub read_only_discovery: CapabilityAvailability,
-    pub user_scope: CapabilityAvailability,
-    pub project_scope: CapabilityAvailability,
-    pub transactional_delivery: CapabilityAvailability,
-    pub preserves_unknown_files: CapabilityAvailability,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CapabilityAvailability {
-    Unsupported,
-    Supported,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -327,9 +293,7 @@ pub struct ResourcePage {
     pub generation: Generation,
     pub query: String,
     pub kind: Option<ResourceKind>,
-    pub kind_operator: ResourceFilterOperator,
     pub harness: Option<HarnessId>,
-    pub harness_operator: ResourceFilterOperator,
     pub scope: ResourceScope,
     pub activity_window: ActivityWindow,
     /// Request ordering echoed for UI reconciliation.
@@ -362,9 +326,7 @@ impl ResourcePage {
     pub fn matches_request(&self, request: &ResourcePageRequest) -> bool {
         self.query == request.query
             && self.kind == request.kind
-            && self.kind_operator == request.kind_operator
             && self.harness == request.harness
-            && self.harness_operator == request.harness_operator
             && self.scope == request.scope
             && self.activity_window == request.activity_window
             && self.sort == request.sort
@@ -779,9 +741,7 @@ impl ResourcePage {
             generation,
             query: request.query.clone(),
             kind: request.kind,
-            kind_operator: request.kind_operator,
             harness: request.harness,
-            harness_operator: request.harness_operator,
             scope: request.scope.clone(),
             activity_window: request.activity_window,
             sort: request.sort,

@@ -342,8 +342,6 @@ fn continuation_replaces_with_authoritative_prefix_and_preserves_identity() {
         ResourcePageRequest::new(0, 2, "skill", Some(domain::resource::ResourceKind::Agent))
             .for_project("project-a")
             .for_harness(HarnessId::ClaudeCode)
-            .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
-            .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot)
             .with_activity_window(ActivityWindow::Days30)
             .with_sort(ResourceSort::LastObservedNewest);
     let mut current_page = Some(Arc::new(page(&initial_request, &["first"], 2)));
@@ -358,11 +356,7 @@ fn continuation_replaces_with_authoritative_prefix_and_preserves_identity() {
     assert_eq!(continuation.offset, 1);
     assert_eq!(continuation.scope, initial_request.scope);
     assert_eq!(continuation.harness, initial_request.harness);
-    assert_eq!(continuation.kind_operator, initial_request.kind_operator);
-    assert_eq!(
-        continuation.harness_operator,
-        initial_request.harness_operator
-    );
+    assert_eq!(continuation.kind, initial_request.kind);
     let mut request = PageRequest::start(continuation, None);
 
     assert_eq!(

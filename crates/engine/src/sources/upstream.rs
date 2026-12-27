@@ -1,5 +1,5 @@
-//! Upstream sources: the reviewed install and update a source's commands carry, the reads that
-//! show a source, and what accepting a `source` proposal yields.
+//! Upstream sources: the reviewed install and update a source's commands carry, and the reads
+//! that show a source.
 //!
 //! Commands take an [`UpstreamSnapshot`] as input, so the engine has no git port. Installing and
 //! resolving are trust grants: both carry what the user reviewed ([`ReviewedUpstream`]), bound
@@ -8,7 +8,6 @@
 //! on its own.
 
 use domain::{
-    content_proposal::{ContentProposal, ProposedChange},
     identifiers::{BundleDigest, ResourceId, ResourceSlug, UpstreamSourceId},
     lineage::Precondition,
     three_way::{FileDecision, ThreeWayPlan},
@@ -20,7 +19,6 @@ use domain::{
 use crate::install_preview::{
     InstallDecision, InstallPreview, InstallRefusal, InstallReviewError, ReviewedInstall,
 };
-use crate::operation::Actor;
 use crate::source_review::ReviewSides;
 
 pub const MAX_UPSTREAM_SOURCE_PAGE: usize = 100;
@@ -643,10 +641,6 @@ pub enum UpstreamQuery {
         snapshot: Box<UpstreamSnapshot>,
     },
     Projects,
-    ProjectTargets {
-        project_id: String,
-        resource_ids: Vec<ResourceId>,
-    },
     /// What Kitling did with the plugins the harnesses load at user scope, as last observed:
     /// how many each harness's Library follows, which it can't follow and why, and which only
     /// an update check brings in. `automatic_checks` says whether Harness checks are on (so
@@ -674,7 +668,6 @@ pub enum UpstreamAnswer {
     PreviewInstall(UpstreamInstallPreview),
     PlanUpdate(UpstreamUpdatePlan),
     Projects(Vec<domain::library::Project>),
-    ProjectTargets(Vec<crate::install_preview::PreviewTarget>),
     HarnessPlugins(crate::plugin_provision::HarnessPluginsReport),
     HarnessPluginCopies(Vec<(UpstreamSourceId, crate::plugin_provision::AdoptionCandidate)>),
     FollowedMarketplaces(Vec<crate::marketplace_follow::FollowedMarketplace>),
@@ -695,7 +688,6 @@ impl UpstreamAnswer {
             }
             (Self::PreviewInstall(_), UpstreamQuery::PreviewInstall { .. })
             | (Self::Projects(_), UpstreamQuery::Projects)
-            | (Self::ProjectTargets(_), UpstreamQuery::ProjectTargets { .. })
             | (Self::HarnessPlugins(_), UpstreamQuery::HarnessPlugins { .. })
             | (Self::HarnessPluginCopies(_), UpstreamQuery::HarnessPluginCopies)
             | (Self::FollowedMarketplaces(_), UpstreamQuery::FollowedMarketplaces)
@@ -842,59 +834,10 @@ pub fn sources_to_notify(
         .collect()
 }
 
-/// What the app opens when the user accepts a `source` proposal: a preview to fetch and show.
-/// Never an install: installing needs its own review and trust grant.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UpstreamPreviewRequest {
-    pub kind: UpstreamSourceKind,
-    /// The proposal, consumed only when an install carrying it commits.
-    pub request_id: String,
-    pub proposed_by: String,
-}
-
-/// Why a `source` proposal cannot be accepted.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum AcceptSourceError {
-    #[error("only the user can accept a source, in Kitling")]
-    NotTheUser,
-    #[error("the proposal is not a source")]
-    NotASource,
-}
-
-pub fn accept_source_proposal(
-    proposal: &ContentProposal,
-    actor: &Actor,
-) -> Result<UpstreamPreviewRequest, AcceptSourceError> {
-    if actor != &Actor::app() {
-        return Err(AcceptSourceError::NotTheUser);
-    }
-    let ProposedChange::Source(source) = &proposal.change else {
-        return Err(AcceptSourceError::NotASource);
-    };
-    Ok(UpstreamPreviewRequest {
-        kind: source.kind(),
-        request_id: proposal.id.clone(),
-        proposed_by: proposal.actor.clone(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use domain::upstream::{ProposedSource, UpstreamFile};
-
-    fn proposal(change: ProposedChange) -> ContentProposal {
-        ContentProposal {
-            id: "proposal-1".into(),
-            target_id: None,
-            base_etag: None,
-            title: "github.com/acme/skills".into(),
-            actor: "agent:claude-code".into(),
-            change,
-            created_at: "2026-10-10T00:00:00Z".into(),
-            updated_at: "2026-10-10T00:00:00Z".into(),
-        }
-    }
 
     fn check(error_kind: Option<UpdateCheckErrorKind>) -> UpstreamCheck {
         UpstreamCheck {
@@ -1084,24 +1027,6 @@ mod tests {
         let mut unavailable = check(Some(UpdateCheckErrorKind::Unavailable));
         unavailable.last_error = Some("gitlab.example.com/tools/release".into());
         assert_eq!(unavailable.moved_to(), None);
-    }
-
-    #[test]
-    fn accepting_a_source_proposal_yields_a_preview_request_for_the_app_only()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let source = ProposedSource::parse("https://github.com/acme/skills", Some("main"), None)?;
-        let proposal = proposal(ProposedChange::Source(source.clone()));
-        let request = accept_source_proposal(&proposal, &Actor::app())?;
-        assert_eq!(request.kind, source.kind());
-        assert_eq!(request.request_id, "proposal-1");
-        assert_eq!(request.proposed_by, "agent:claude-code");
-        for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-            assert_eq!(
-                accept_source_proposal(&proposal, &actor),
-                Err(AcceptSourceError::NotTheUser)
-            );
-        }
-        Ok(())
     }
 
     #[test]

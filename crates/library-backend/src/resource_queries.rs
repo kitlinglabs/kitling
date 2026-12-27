@@ -2,14 +2,9 @@
 
 use engine::{
     ids::LibraryId,
-    read_models::{
-        CapabilityAvailability, HarnessCapabilityEvidenceSummary, HarnessCapabilitySummary,
-        HarnessObservationSummary, HarnessRuntimeEvidenceSummary, HarnessVersionSummary,
-        LibraryStatusReadModel,
-    },
+    read_models::{HarnessObservationSummary, HarnessVersionSummary, LibraryStatusReadModel},
 };
 use harnesses::{
-    adapter::{CapabilitySupport, observe},
     configuration::HarnessConfiguration,
     inventory::{HarnessEnvironment, discover_targets, supported_harnesses},
     runtime::HarnessRuntimeEvidence,
@@ -46,39 +41,20 @@ pub(crate) fn compact_read_model(
         harnesses: supported_harnesses()
             .into_iter()
             .map(|harness| {
-                let observation = observe(harness, harness_environment);
-                let active =
-                    harness_configuration.is_active(observation.harness, harness_environment);
-                let runtime = runtime_evidence_summary(
-                    active
-                        .then(|| {
-                            runtime_evidence
-                                .iter()
-                                .find(|(harness, _)| *harness == observation.harness)
-                                .map(|(_, evidence)| evidence)
-                        })
-                        .flatten(),
-                );
+                let active = harness_configuration.is_active(harness, harness_environment);
                 HarnessObservationSummary {
-                    harness: observation.harness,
-                    detected: harness_environment.is_installed(observation.harness),
-                    runtime_version: runtime.version.clone(),
-                    runtime_evidence: runtime,
-                    capabilities: HarnessCapabilitySummary {
-                        read_only_discovery: capability_availability(
-                            observation.capabilities.read_only_discovery,
-                        ),
-                        user_scope: capability_availability(observation.capabilities.user_scope),
-                        project_scope: capability_availability(
-                            observation.capabilities.project_scope,
-                        ),
-                        transactional_delivery: capability_availability(
-                            observation.capabilities.transactional_delivery,
-                        ),
-                        preserves_unknown_files: capability_availability(
-                            observation.capabilities.preserves_unknown_files,
-                        ),
-                    },
+                    harness,
+                    detected: harness_environment.is_installed(harness),
+                    runtime_version: runtime_version(
+                        active
+                            .then(|| {
+                                runtime_evidence
+                                    .iter()
+                                    .find(|(observed, _)| *observed == harness)
+                                    .map(|(_, evidence)| evidence)
+                            })
+                            .flatten(),
+                    ),
                 }
             })
             .collect(),
@@ -111,19 +87,11 @@ fn available_targets(
         .collect()
 }
 
-fn runtime_evidence_summary(
-    evidence: Option<&HarnessRuntimeEvidence>,
-) -> HarnessRuntimeEvidenceSummary {
+fn runtime_version(evidence: Option<&HarnessRuntimeEvidence>) -> HarnessVersionSummary {
     let Some(HarnessRuntimeEvidence::Probed(report)) = evidence else {
-        return HarnessRuntimeEvidenceSummary {
-            version: HarnessVersionSummary::NotProbed,
-            capabilities: HarnessCapabilityEvidenceSummary::NotProbed,
-            files_inspected: 0,
-            bytes_inspected: 0,
-            truncated: false,
-        };
+        return HarnessVersionSummary::NotProbed;
     };
-    let version = match &report.version {
+    match &report.version {
         harnesses::runtime::RuntimeVersionEvidence::Observed { version, .. } => {
             HarnessVersionSummary::Observed(version.clone())
         }
@@ -133,32 +101,5 @@ fn runtime_evidence_summary(
         harnesses::runtime::RuntimeVersionEvidence::Unavailable { reason } => {
             HarnessVersionSummary::Unavailable(reason.code().to_owned())
         }
-    };
-    let capabilities = match &report.capabilities {
-        harnesses::runtime::RuntimeCapabilitiesEvidence::Observed(entries) => {
-            HarnessCapabilityEvidenceSummary::Observed(
-                entries.iter().map(|entry| entry.name.clone()).collect(),
-            )
-        }
-        harnesses::runtime::RuntimeCapabilitiesEvidence::Unknown { reason } => {
-            HarnessCapabilityEvidenceSummary::Unknown(reason.code().to_owned())
-        }
-        harnesses::runtime::RuntimeCapabilitiesEvidence::Unavailable { reason } => {
-            HarnessCapabilityEvidenceSummary::Unavailable(reason.code().to_owned())
-        }
-    };
-    HarnessRuntimeEvidenceSummary {
-        version,
-        capabilities,
-        files_inspected: report.files_inspected,
-        bytes_inspected: report.bytes_inspected,
-        truncated: report.truncated,
-    }
-}
-
-const fn capability_availability(capability: CapabilitySupport) -> CapabilityAvailability {
-    match capability {
-        CapabilitySupport::Unsupported => CapabilityAvailability::Unsupported,
-        CapabilitySupport::Supported => CapabilityAvailability::Supported,
     }
 }

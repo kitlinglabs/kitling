@@ -9,7 +9,7 @@ use crate::features::resource_components::{
     kind_label, kind_tile as resource_kind_tile, resource_kind_icon,
 };
 use crate::routes::library::library_presenters::{
-    ResourceRowLabels, ResourceRows, resource_grid_row_count, resource_sort_shows_usage,
+    ResourceRowLabels, ResourceRows, resource_grid_row_count, resource_sort_uses_activity,
     resource_usage_caption, resource_usage_level, row_description, rows_show_kind_icon,
 };
 use crate::routes::library::library_projection::ResourceListView;
@@ -159,7 +159,7 @@ impl ResourceCollectionView {
         let route = self.library_route.read(cx);
         let model = route.model();
         RowDisplay {
-            show_usage: resource_sort_shows_usage(model.resource_sort),
+            show_usage: resource_sort_uses_activity(model.resource_sort),
             // A Project of one kind has nothing to tell apart.
             show_kind: rows_show_kind_icon(model.kind_filter)
                 && route.project_kinds().is_none_or(ProjectKinds::mixed),

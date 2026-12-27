@@ -161,7 +161,6 @@ pub enum ContextCommand {
     ReadDocument { id: String },
     Render { id: String },
     ReadProposals { limit: usize },
-    ReadProposal { id: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -172,7 +171,6 @@ pub enum ContextCommandResult {
     Document(ContextDocument),
     Rendered(RenderedContext),
     Proposals(Vec<ContentProposal>),
-    Proposal(ContentProposal),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -207,8 +205,6 @@ pub trait ContextApplication: Send {
     fn read_content_proposals(&mut self, limit: usize)
     -> Result<Vec<ContentProposal>, Self::Error>;
 
-    fn read_content_proposal(&mut self, id: &str) -> Result<ContentProposal, Self::Error>;
-
     /// Applies one mutation, recording it in the durable operation ledger as `actor`.
     fn mutate_context(
         &mut self,
@@ -240,9 +236,6 @@ pub fn execute_context_command<B: ContextApplication>(
         ContextCommand::ReadProposals { limit } => backend
             .read_content_proposals(limit)
             .map(ContextCommandResult::Proposals),
-        ContextCommand::ReadProposal { id } => backend
-            .read_content_proposal(&id)
-            .map(ContextCommandResult::Proposal),
     }
 }
 

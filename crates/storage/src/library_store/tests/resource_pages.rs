@@ -451,47 +451,6 @@ fn harness_pages_include_only_resources_present_in_that_harness()
     );
     assert!(missing_entry.available_harnesses.is_empty());
 
-    for sort in [ResourceSort::Name, ResourceSort::LastObservedNewest] {
-        let request = ResourcePageRequest::new(0, 1, "", Some(ResourceKind::Skill))
-            .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
-            .with_sort(sort);
-        let first = store.indexed_resource_page(&request, None)?;
-        let second = store.indexed_resource_page(
-            &ResourcePageRequest {
-                offset: 1,
-                ..request
-            },
-            None,
-        )?;
-        assert_eq!(first.total_count, 2);
-        assert_eq!(first.kind_counts, [1, 1, 1, 0]);
-        assert_eq!(first.entries[0].id, missing_resource.id);
-        assert_eq!(second.entries[0].id, receipt_resource.id);
-    }
-    let not_claude = store.indexed_resource_page(
-        &ResourcePageRequest::new(0, 25, "", None)
-            .for_harness(HarnessId::ClaudeCode)
-            .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
-        None,
-    )?;
-    assert_eq!(not_claude.total_count, 2);
-    assert_eq!(not_claude.kind_counts, [0, 1, 1, 0]);
-    assert!(
-        not_claude
-            .entries
-            .iter()
-            .all(|entry| entry.id != source_resource.id)
-    );
-    let excluded_with_search = store.indexed_resource_page(
-        &ResourcePageRequest::new(0, 25, "missing", Some(ResourceKind::Agent))
-            .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
-            .for_harness(HarnessId::Codex)
-            .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
-        None,
-    )?;
-    assert_eq!(excluded_with_search.total_count, 1);
-    assert_eq!(excluded_with_search.entries[0].id, missing_resource.id);
-
     let claude = resource_page_for_harness(&mut store, "", None, HarnessId::ClaudeCode, 0, 25)?;
     assert_eq!(claude.total_count, 1);
     assert_eq!(claude.kind_counts, [1, 0, 0, 0]);
@@ -1005,9 +964,7 @@ fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::
 
 #[test]
 fn both_status_counts_respect_kind_tag_and_scope() -> Result<(), Box<dyn std::error::Error>> {
-    use engine::queries::{
-        ResourceFilterOperator, ResourceOffFilter, ResourceScope, ResourceTagFilter,
-    };
+    use engine::queries::{ResourceOffFilter, ResourceScope, ResourceTagFilter};
     let (_root, mut store, _) = seed_off_filter_store()?;
 
     let skills_on = store.indexed_resource_page(
@@ -1022,21 +979,6 @@ fn both_status_counts_respect_kind_tag_and_scope() -> Result<(), Box<dyn std::er
             skills_on.off_count
         ),
         (1, 1, 1)
-    );
-
-    let not_skills_on = store.indexed_resource_page(
-        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
-            .with_kind_operator(ResourceFilterOperator::IsNot)
-            .with_off_filter(ResourceOffFilter::OnlyOn),
-        None,
-    )?;
-    assert_eq!(
-        (
-            not_skills_on.total_count,
-            not_skills_on.on_count,
-            not_skills_on.off_count
-        ),
-        (0, 0, 1)
     );
 
     let audit_tag = store.indexed_resource_page(
@@ -1190,15 +1132,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     )?;
     assert_eq!(opencode_only.total_count, 0);
     assert!(opencode_only.entries.is_empty());
-
-    let not_opencode = store.indexed_resource_page(
-        &ResourcePageRequest::new(0, 25, "", None)
-            .for_harness(HarnessId::OpenCode)
-            .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
-        Some(&active),
-    )?;
-    assert_eq!(not_opencode.total_count, 1);
-    assert_eq!(not_opencode.entries[0].name, "Code Review");
 
     let none_active: [HarnessId; 0] = [];
     let empty_model = store.read_model(&AwaitedDelivery::Nothing, Some(&none_active))?;

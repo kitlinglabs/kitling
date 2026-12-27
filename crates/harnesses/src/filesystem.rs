@@ -4,7 +4,6 @@
 )]
 
 use std::collections::HashSet;
-use std::fs;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
 use std::path::{Component, Path, PathBuf};
@@ -12,8 +11,6 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::catalog::TargetArtifactFile;
-use crate::error::IoContext;
 use crate::error::{HarnessError, Result};
 use crate::fingerprint::{TargetArtifactEntry, TargetEntryKind, target_fingerprint};
 
@@ -39,16 +36,13 @@ use confinement::{
     confined_rename, confined_rename_unflushed, confined_unlink, metadata_if_present, sync_parent,
     validate_confined_absolute, validate_existing_ancestors, validate_root,
 };
-use inspection::{InspectBudget, collect_observed_directory, collect_observed_file, inspect_one};
+use inspection::{InspectBudget, inspect_one};
 #[cfg(doc)]
 use journal::inspect_transaction;
 use journal::{
     classify, invalid_journal, parse_journal, recover_layout, resolve_inspected_transaction,
 };
 
-const MAX_OBSERVED_ARTIFACT_FILES: usize = crate::bundle_entries::MAX_BUNDLE_FILES;
-const MAX_OBSERVED_ARTIFACT_FILE_BYTES: u64 = crate::bundle_entries::MAX_BUNDLE_FILE_BYTES;
-const MAX_OBSERVED_ARTIFACT_TOTAL_BYTES: u64 = crate::bundle_entries::MAX_BUNDLE_TOTAL_BYTES;
 /// Bounds for install/remove inspection. Content is hashed in a stream, so these limit time and
 /// descriptor use rather than memory.
 const MAX_INSPECTED_ENTRIES: usize = 10_000;
@@ -57,19 +51,6 @@ const MAX_INSPECTED_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_INSPECTED_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 64 * 1024;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ObservedArtifactRepresentation {
-    Regular,
-    Symlink,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ObservedArtifact {
-    pub representation: ObservedArtifactRepresentation,
-    pub files: Vec<TargetArtifactFile>,
-    pub entries: Vec<TargetArtifactEntry>,
-}
 
 /// Whether `path` is, or is inside, something a delivery only stages under `root`. Discovery
 /// skips these too.
@@ -100,92 +81,6 @@ pub fn inspect_artifact(root: &Path, artifact_root: &Path) -> Result<Vec<TargetA
     )?;
     entries.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(entries)
-}
-
-/// Reads a target artifact without mutating it or following links below the artifact root.
-///
-/// A final artifact-root symlink is allowed only when its resolved path matches the explicitly
-/// supplied native source location. This keeps shared resources readable while preserving the
-/// stricter install and removal rules enforced by [`validate_shape`] and [`ReviewedArtifact`].
-pub fn read_artifact(
-    root: &Path,
-    artifact_root: &Path,
-    directory: bool,
-    allowed_link_target: Option<&Path>,
-) -> Result<Option<ObservedArtifact>> {
-    validate_confined_absolute(root, artifact_root)?;
-    let parent = artifact_root
-        .parent()
-        .ok_or_else(|| HarnessError::PathEscapesRoot {
-            root: root.to_path_buf(),
-            path: artifact_root.to_path_buf(),
-        })?;
-    if parent == root {
-        validate_root(root)?;
-    } else {
-        validate_existing_ancestors(root, parent)?;
-    }
-    let Some(metadata) = metadata_if_present(artifact_root)? else {
-        return Ok(None);
-    };
-
-    let representation = if metadata.file_type().is_symlink() {
-        let Some(allowed_link_target) = allowed_link_target else {
-            return Err(HarnessError::SymbolicLink(artifact_root.to_path_buf()));
-        };
-        let resolved = fs::canonicalize(artifact_root).at(artifact_root)?;
-        let expected = fs::canonicalize(allowed_link_target).at(allowed_link_target)?;
-        if resolved != expected {
-            return Err(HarnessError::SymbolicLink(artifact_root.to_path_buf()));
-        }
-        ObservedArtifactRepresentation::Symlink
-    } else {
-        ObservedArtifactRepresentation::Regular
-    };
-
-    let followed = fs::metadata(artifact_root).at(artifact_root)?;
-    if (directory && !followed.is_dir()) || (!directory && !followed.is_file()) {
-        return Err(HarnessError::TargetShape(artifact_root.to_path_buf()));
-    }
-
-    let mut files = Vec::new();
-    let mut entries = Vec::new();
-    let mut total_bytes = 0_u64;
-    if directory {
-        collect_observed_directory(
-            artifact_root,
-            artifact_root,
-            &mut files,
-            &mut entries,
-            &mut total_bytes,
-        )?;
-    } else {
-        collect_observed_file(
-            artifact_root,
-            artifact_root,
-            &mut files,
-            &mut entries,
-            &mut total_bytes,
-        )?;
-    }
-    entries.sort_by(|left, right| left.path.cmp(&right.path));
-    files.sort_by(|left, right| left.target_relative_path.cmp(&right.target_relative_path));
-    if representation == ObservedArtifactRepresentation::Symlink {
-        let resolved = fs::canonicalize(artifact_root).at(artifact_root)?;
-        let expected = fs::canonicalize(
-            allowed_link_target
-                .ok_or_else(|| HarnessError::SymbolicLink(artifact_root.to_path_buf()))?,
-        )
-        .at(artifact_root)?;
-        if resolved != expected {
-            return Err(HarnessError::SymbolicLink(artifact_root.to_path_buf()));
-        }
-    }
-    Ok(Some(ObservedArtifact {
-        representation,
-        files,
-        entries,
-    }))
 }
 
 /// A filesystem artifact reviewed for exact, confined removal.

@@ -265,7 +265,6 @@ const GLOBAL_INSTRUCTION_SQL_RESOURCES: &str = "(
           AND delivered.status NOT IN ('missing', 'not-installed')
     )
 )";
-const MAX_ACTIVITY_EVENTS: usize = 16_384;
 const MAX_ACTIVITY_DAY_BUCKETS: usize = 366;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -336,13 +335,6 @@ pub struct LibraryResourcePage {
     pub tag_counts: Vec<(String, usize)>,
     pub untagged_count: usize,
     pub entries: Vec<engine::read_models::ResourceListEntry>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResourceActivityDay {
-    pub day_start_ms: i64,
-    pub load_count: u64,
-    pub instruction_tokens: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

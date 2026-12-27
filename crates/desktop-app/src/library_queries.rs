@@ -24,9 +24,7 @@ use std::sync::Arc;
 pub struct ResourceCollectionKey {
     pub(crate) query: String,
     pub(crate) kind: Option<domain::resource::ResourceKind>,
-    pub(crate) kind_operator: engine::queries::ResourceFilterOperator,
     pub(crate) harness: Option<domain::harness::HarnessId>,
-    pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
     pub(crate) scope: engine::queries::ResourceScope,
     pub(crate) activity_window: engine::insights::activity::ActivityWindow,
     pub(crate) sort: engine::insights::resource_ordering::ResourceSort,
@@ -42,9 +40,7 @@ impl ResourceCollectionKey {
         Self {
             query: request.query.clone(),
             kind: request.kind,
-            kind_operator: request.kind_operator,
             harness: request.harness,
-            harness_operator: request.harness_operator,
             scope: request.scope.clone(),
             activity_window: request.activity_window,
             sort: request.sort,
@@ -60,9 +56,7 @@ impl ResourceCollectionKey {
         Self {
             query: page.query.clone(),
             kind: page.kind,
-            kind_operator: page.kind_operator,
             harness: page.harness,
-            harness_operator: page.harness_operator,
             scope: page.scope.clone(),
             activity_window: page.activity_window,
             sort: page.sort,
@@ -77,8 +71,6 @@ impl ResourceCollectionKey {
     pub fn page_request(&self, offset: usize, limit: usize) -> ResourcePageRequest {
         let request = ResourcePageRequest::new(offset, limit, self.query.clone(), self.kind)
             .with_scope(self.scope.clone())
-            .with_kind_operator(self.kind_operator)
-            .with_harness_operator(self.harness_operator)
             .with_activity_window(self.activity_window)
             .with_sort(self.sort)
             .with_instruction_filter(self.instruction_filter)
@@ -386,9 +378,9 @@ impl LibraryQueryStore {
                 }
                 ContextCommand::ReadDocument { id } => LibraryQueryKey::ContextDocument(id.clone()),
                 ContextCommand::Render { id } => LibraryQueryKey::ContextRendered(id.clone()),
-                ContextCommand::ReadDocuments(_)
-                | ContextCommand::ReadProposals { .. }
-                | ContextCommand::ReadProposal { .. } => return None,
+                ContextCommand::ReadDocuments(_) | ContextCommand::ReadProposals { .. } => {
+                    return None;
+                }
             },
         })
     }
@@ -621,9 +613,7 @@ impl CollectionPage for ResourcePage {
             generation: self.generation,
             query: self.query.clone(),
             kind: self.kind,
-            kind_operator: self.kind_operator,
             harness: self.harness,
-            harness_operator: self.harness_operator,
             scope: self.scope.clone(),
             activity_window: self.activity_window,
             sort: self.sort,

@@ -5,7 +5,7 @@
 //! bounded projections. It never exposes a Harness `TargetArtifact` or canonical file bytes to a
 //! caller.
 
-use std::path::{Component, Path};
+use std::path::Path;
 
 use domain::{
     harness::HarnessId,
@@ -15,15 +15,12 @@ use domain::{
     },
     library::Project,
     lineage::Precondition,
-    resource::{NativeSourceRef, Resource, Scope, SourceStatus},
+    resource::{Resource, Scope, SourceStatus},
 };
 
 use crate::ports::{HarnessTargetGateway, LibraryRepository};
 use domain::identifiers::ResourceId;
 
-pub const TARGET_PREVIEW_PAGE_SIZE: usize = 12;
-pub const TARGET_PREVIEW_FILE_BYTES: usize = 4 * 1024;
-pub const TARGET_PREVIEW_TOTAL_BYTES: usize = 32 * 1024;
 /// Maximum changes accepted in an `InstallPlan` delivered to GPUI.
 ///
 /// A replacement can contain one removal and one creation for every file in the bounded 1,000-file
@@ -38,19 +35,6 @@ pub struct TargetIdentity {
     pub scope: domain::resource::Scope,
     pub label: String,
     pub root_path: String,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TargetPresence {
-    Missing,
-    Present,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TargetRepresentation {
-    Planned,
-    Regular,
-    Symlink,
 }
 
 impl From<&HarnessTarget> for TargetIdentity {
@@ -71,39 +55,6 @@ impl TargetIdentity {
         identity.root_path = target.install_root(kind).to_string_lossy().into_owned();
         identity
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TargetArtifactPreviewFile {
-    pub relative_path: String,
-    pub target_relative_path: String,
-    pub preview: Option<String>,
-    pub preview_truncated: bool,
-    pub size: u64,
-    pub media_type: String,
-    pub executable: bool,
-    pub primary: bool,
-}
-
-/// A bounded, read-only Target artifact projection for GPUI.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TargetArtifactPreview {
-    pub resource_id: ResourceId,
-    pub resource_bundle_digest: BundleDigest,
-    pub head_revision_id: RevisionId,
-    pub target: TargetIdentity,
-    pub artifact_path: String,
-    pub directory: bool,
-    pub compatibility: domain::resource::Compatibility,
-    pub compatibility_note: String,
-    pub current_target_fingerprint: Option<String>,
-    pub presence: TargetPresence,
-    pub representation: TargetRepresentation,
-    pub total_files: usize,
-    pub offset: usize,
-    pub limit: usize,
-    pub has_more: bool,
-    pub files: Vec<TargetArtifactPreviewFile>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -515,18 +466,11 @@ fn resource_is_in_project(
         })
 }
 
-/// Adapter-neutral Target artifact data. It remains inside the engine/harness Seam and is
-/// converted to [`TargetArtifactPreview`] before crossing into GPUI.
+/// Adapter-neutral Target artifact data. It never leaves the engine/harness Seam.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetArtifactDraft {
     pub root_path: String,
     pub artifact_relative_path: String,
-    pub directory: bool,
-    pub compatibility: domain::resource::Compatibility,
-    pub compatibility_note: String,
-    pub current_target_fingerprint: Option<String>,
-    pub presence: TargetPresence,
-    pub representation: TargetRepresentation,
     pub primary_relative_path: String,
     pub files: Vec<TargetArtifactDraftFile>,
 }
@@ -605,38 +549,6 @@ impl TargetApplicationError {
     }
 }
 
-fn source_for_target<'a>(
-    resource: &'a Resource,
-    target: &HarnessTarget,
-    artifact_root: &Path,
-) -> Result<Option<&'a NativeSourceRef>, TargetApplicationError> {
-    let matches_identity = |source: &&NativeSourceRef| {
-        source.harness == target.harness
-            && source.scope == target.scope
-            && source.project_id == target.project_id
-    };
-    let matches_location = |source: &&NativeSourceRef| {
-        matches_identity(source)
-            && (paths_equivalent(Path::new(&source.logical_path), artifact_root)
-                || paths_equivalent(Path::new(&source.real_path), artifact_root))
-    };
-
-    let identity_matches = resource.sources.iter().filter(matches_identity).count();
-    let mut matches = resource.sources.iter().filter(matches_location);
-    let source = matches.next();
-    if matches.next().is_some() {
-        return Err(TargetApplicationError::invalid(
-            "multiple native sources match the requested Target artifact root",
-        ));
-    }
-    if source.is_none() && identity_matches > 0 {
-        return Err(TargetApplicationError::invalid(
-            "native source does not belong to the requested Target artifact root",
-        ));
-    }
-    Ok(source)
-}
-
 fn paths_equivalent(left: &Path, right: &Path) -> bool {
     left == right
         || match (
@@ -670,54 +582,6 @@ where
             repository,
             harness,
         }
-    }
-
-    pub fn preview(
-        &mut self,
-        resource_id: &ResourceId,
-        target_id: &str,
-        expected_target_root: &str,
-        precondition: &Precondition,
-        offset: usize,
-        limit: usize,
-    ) -> Result<TargetArtifactPreview, TargetApplicationError> {
-        let context =
-            self.resolve_context(resource_id, target_id, expected_target_root, precondition)?;
-        let delivery = self
-            .repository
-            .read_verified(&context)
-            .map_err(|error| TargetApplicationError::Bundle(Box::new(error)))?;
-        let mut rendered = self
-            .harness
-            .render_preview(
-                &delivery.resource,
-                &delivery.bundle,
-                &context.target,
-                context.existing_receipt.as_ref(),
-            )
-            .map_err(|error| TargetApplicationError::HarnessAdapter(Box::new(error)))?;
-        if delivery.without_permissions {
-            domain::trust::mark_without_permissions(
-                &mut rendered.compatibility,
-                &mut rendered.compatibility_note,
-            );
-        }
-        validate_artifact_draft(&context.resource, &context.target, &rendered)?;
-        let artifact_root = Path::new(&rendered.root_path).join(&rendered.artifact_relative_path);
-        let source = source_for_target(&context.resource, &context.target, &artifact_root)?;
-        let draft = self
-            .harness
-            .read_target_preview(&context.resource, &context.target, rendered, source)
-            .map_err(|error| TargetApplicationError::HarnessAdapter(Box::new(error)))?;
-        project_preview(
-            resource_id,
-            &context.resource,
-            &context.head_revision_id,
-            &context.target,
-            draft,
-            offset,
-            limit,
-        )
     }
 
     pub fn prepare_install_plan(
@@ -973,143 +837,6 @@ fn validate_plan(
     Ok(())
 }
 
-fn project_preview(
-    resource_id: &ResourceId,
-    resource: &Resource,
-    head_revision_id: &RevisionId,
-    target: &HarnessTarget,
-    draft: TargetArtifactDraft,
-    offset: usize,
-    requested_limit: usize,
-) -> Result<TargetArtifactPreview, TargetApplicationError> {
-    validate_artifact_draft(resource, target, &draft)?;
-    let limit = requested_limit.clamp(1, TARGET_PREVIEW_PAGE_SIZE);
-    let total_files = draft.files.len();
-    let bounded_offset = offset.min(total_files);
-    let end = bounded_offset.saturating_add(limit).min(total_files);
-    let mut total_preview_bytes = 0;
-    let files = draft.files[bounded_offset..end]
-        .iter()
-        .map(|file| {
-            let (preview, preview_truncated) = bounded_preview(
-                &file.content,
-                &mut total_preview_bytes,
-                TARGET_PREVIEW_FILE_BYTES,
-                TARGET_PREVIEW_TOTAL_BYTES,
-            );
-            TargetArtifactPreviewFile {
-                relative_path: file.relative_path.clone(),
-                target_relative_path: file.target_relative_path.clone(),
-                preview,
-                preview_truncated,
-                size: u64::try_from(file.content.len()).unwrap_or(u64::MAX),
-                media_type: file.media_type.clone(),
-                executable: file.executable,
-                primary: file.target_relative_path == draft.primary_relative_path,
-            }
-        })
-        .collect();
-    Ok(TargetArtifactPreview {
-        resource_id: resource_id.clone(),
-        resource_bundle_digest: resource.bundle_digest.clone(),
-        head_revision_id: head_revision_id.clone(),
-        target: TargetIdentity::for_resource(target, resource.kind),
-        artifact_path: Path::new(&draft.root_path)
-            .join(&draft.artifact_relative_path)
-            .to_string_lossy()
-            .into_owned(),
-        directory: draft.directory,
-        compatibility: draft.compatibility,
-        compatibility_note: draft.compatibility_note,
-        current_target_fingerprint: draft.current_target_fingerprint,
-        presence: draft.presence,
-        representation: draft.representation,
-        total_files,
-        offset: bounded_offset,
-        limit,
-        has_more: end < total_files,
-        files,
-    })
-}
-
-fn validate_artifact_draft(
-    resource: &Resource,
-    target: &HarnessTarget,
-    draft: &TargetArtifactDraft,
-) -> Result<(), TargetApplicationError> {
-    let expected_root = target
-        .install_root(resource.kind)
-        .to_string_lossy()
-        .into_owned();
-    if draft.root_path != expected_root {
-        return Err(TargetApplicationError::Harness(
-            "Harness returned an artifact outside the Target install root".to_owned(),
-        ));
-    }
-    validate_safe_relative_path(&draft.artifact_relative_path, "artifact path")?;
-    validate_safe_relative_path(&draft.primary_relative_path, "primary file path")?;
-    for file in &draft.files {
-        validate_safe_relative_path(&file.relative_path, "Resource file path")?;
-        validate_safe_relative_path(&file.target_relative_path, "Target file path")?;
-    }
-    if draft
-        .files
-        .iter()
-        .filter(|file| file.target_relative_path == draft.primary_relative_path)
-        .count()
-        != 1
-    {
-        return Err(TargetApplicationError::Harness(
-            "Harness returned a missing or ambiguous primary artifact file".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_safe_relative_path(path: &str, label: &str) -> Result<(), TargetApplicationError> {
-    if path.is_empty() || path.contains('\\') {
-        return Err(TargetApplicationError::Harness(format!(
-            "Harness returned an unsafe {label}"
-        )));
-    }
-    let path = Path::new(path);
-    if path.is_absolute()
-        || path.components().count() == 0
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(TargetApplicationError::Harness(format!(
-            "Harness returned an unsafe {label}"
-        )));
-    }
-    Ok(())
-}
-
-fn bounded_preview(
-    bytes: &[u8],
-    total_bytes: &mut usize,
-    file_limit: usize,
-    total_limit: usize,
-) -> (Option<String>, bool) {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return (None, false);
-    };
-    let remaining = total_limit.saturating_sub(*total_bytes);
-    let limit = file_limit.min(remaining);
-    let mut end = text.len().min(limit);
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let truncated = end < text.len();
-    let mut preview = text[..end].to_owned();
-    if truncated && end > 0 && end.saturating_add("…".len()) <= limit {
-        preview.push('…');
-    }
-    *total_bytes = total_bytes.saturating_add(preview.len());
-    (Some(preview), truncated)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1189,16 +916,6 @@ mod tests {
             Err(TestError)
         }
 
-        fn read_target_preview(
-            &self,
-            _resource: &Resource,
-            _target: &HarnessTarget,
-            _planned: TargetArtifactDraft,
-            _source: Option<&domain::resource::NativeSourceRef>,
-        ) -> Result<TargetArtifactDraft, Self::Error> {
-            Err(TestError)
-        }
-
         fn apply(
             &self,
             _resource: &Resource,
@@ -1227,15 +944,6 @@ mod tests {
         ) -> Result<(), Self::Error> {
             Err(TestError)
         }
-    }
-
-    #[test]
-    fn preview_bounds_are_utf8_safe_and_total_bounded() {
-        let mut total = 0;
-        let (preview, truncated) = bounded_preview("ééé".as_bytes(), &mut total, 3, 3);
-        assert_eq!(preview.as_deref(), Some("é"));
-        assert!(truncated);
-        assert!(total <= 3);
     }
 
     #[test]
@@ -1367,132 +1075,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_page_is_limited_to_twelve_files() {
-        let resource = test_resource();
-        let target = test_target();
-        let draft = TargetArtifactDraft {
-            root_path: "/tmp/root".into(),
-            artifact_relative_path: "skill".into(),
-            directory: true,
-            compatibility: domain::resource::Compatibility::Exact,
-            compatibility_note: "exact".into(),
-            current_target_fingerprint: Some("fingerprint".into()),
-            presence: TargetPresence::Missing,
-            representation: TargetRepresentation::Planned,
-            primary_relative_path: "file-0".into(),
-            files: (0..20)
-                .map(|index| TargetArtifactDraftFile {
-                    relative_path: format!("file-{index}"),
-                    target_relative_path: format!("file-{index}"),
-                    content: b"text".to_vec(),
-                    executable: false,
-                    media_type: "text/plain".into(),
-                })
-                .collect(),
-        };
-        let preview = project_preview(
-            &crate::test_support::test_id::<ResourceId>("resource"),
-            &resource,
-            &crate::test_support::test_id("head"),
-            &target,
-            draft,
-            0,
-            99,
-        )
-        .unwrap_or_else(|error| panic!("preview projection should be valid: {error}"));
-        assert_eq!(preview.files.len(), TARGET_PREVIEW_PAGE_SIZE);
-        assert!(preview.has_more);
-    }
-
-    #[test]
-    fn preview_rejects_unsafe_adapter_paths_and_wrong_root() {
-        let resource = test_resource();
-        let target = test_target();
-        let mut draft = TargetArtifactDraft {
-            root_path: "/tmp/root".into(),
-            artifact_relative_path: "skill".into(),
-            directory: true,
-            compatibility: domain::resource::Compatibility::Exact,
-            compatibility_note: "exact".into(),
-            current_target_fingerprint: None,
-            presence: TargetPresence::Missing,
-            representation: TargetRepresentation::Planned,
-            primary_relative_path: "safe".into(),
-            files: vec![TargetArtifactDraftFile {
-                relative_path: "../escape".into(),
-                target_relative_path: "safe".into(),
-                content: b"text".to_vec(),
-                executable: false,
-                media_type: "text/plain".into(),
-            }],
-        };
-        let unsafe_path = validate_artifact_draft(&resource, &target, &draft);
-        assert!(
-            matches!(&unsafe_path, Err(TargetApplicationError::Harness(reason))
-                if reason == "Harness returned an unsafe Resource file path"),
-            "{unsafe_path:?}"
-        );
-        draft.files[0].relative_path = "safe".into();
-        draft.root_path = "/tmp/other".into();
-        let other_root = validate_artifact_draft(&resource, &target, &draft);
-        assert!(
-            matches!(&other_root, Err(TargetApplicationError::Harness(reason))
-                if reason == "Harness returned an artifact outside the Target install root"),
-            "{other_root:?}"
-        );
-    }
-
-    #[test]
-    fn preview_marks_primary_in_the_target_relative_coordinate() {
-        let resource = test_resource();
-        let target = test_target();
-        let draft = TargetArtifactDraft {
-            root_path: "/tmp/root".into(),
-            artifact_relative_path: "skill".into(),
-            directory: true,
-            compatibility: domain::resource::Compatibility::Exact,
-            compatibility_note: "exact".into(),
-            current_target_fingerprint: None,
-            presence: TargetPresence::Missing,
-            representation: TargetRepresentation::Planned,
-            primary_relative_path: "native/SKILL.md".into(),
-            files: vec![
-                TargetArtifactDraftFile {
-                    relative_path: "SKILL.md".into(),
-                    target_relative_path: "native/SKILL.md".into(),
-                    content: b"primary".to_vec(),
-                    executable: false,
-                    media_type: "text/markdown".into(),
-                },
-                TargetArtifactDraftFile {
-                    relative_path: "native/SKILL.md".into(),
-                    target_relative_path: "metadata.json".into(),
-                    content: b"supporting".to_vec(),
-                    executable: false,
-                    media_type: "application/json".into(),
-                },
-            ],
-        };
-
-        validate_artifact_draft(&resource, &target, &draft)
-            .unwrap_or_else(|error| panic!("remapped draft should validate: {error}"));
-        let preview = project_preview(
-            &crate::test_support::test_id::<ResourceId>("resource"),
-            &resource,
-            &crate::test_support::test_id("head"),
-            &target,
-            draft,
-            0,
-            TARGET_PREVIEW_PAGE_SIZE,
-        )
-        .unwrap_or_else(|error| panic!("remapped draft should project: {error}"));
-
-        assert!(preview.files[0].primary);
-        assert!(!preview.files[1].primary);
-    }
-
-    #[test]
-    fn stale_head_rejects_preview_and_plan_admission() {
+    fn stale_head_rejects_plan_admission() {
         let resource = test_resource();
         let target = test_target();
         let context = TargetContext {
@@ -1508,18 +1091,6 @@ mod tests {
             .install_root(resource.kind)
             .to_string_lossy()
             .into_owned();
-        let preview = application.preview(
-            &crate::test_support::test_id::<ResourceId>(resource.id.clone()),
-            &target.id,
-            &root,
-            &crate::test_support::test_precondition(
-                "older-revision",
-                resource.bundle_digest.as_str(),
-            ),
-            0,
-            12,
-        );
-        assert!(matches!(preview, Err(TargetApplicationError::Stale { .. })));
         let plan = application.prepare_install_plan(
             &crate::test_support::test_id::<ResourceId>(resource.id.clone()),
             &target.id,
@@ -1533,7 +1104,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_rejects_an_unavailable_target_before_loading_files() {
+    fn planning_rejects_an_unavailable_target_before_loading_files() {
         let resource = test_resource();
         let mut target = test_target();
         target.available = false;
@@ -1551,13 +1122,11 @@ mod tests {
             .to_string_lossy()
             .into_owned();
 
-        let result = application.preview(
+        let result = application.prepare_install_plan(
             &crate::test_support::test_id::<ResourceId>(resource.id.clone()),
             &target.id,
             &root,
             &crate::test_support::test_precondition("head", resource.bundle_digest.as_str()),
-            0,
-            12,
         );
         assert!(matches!(
             result,
@@ -1618,19 +1187,6 @@ mod tests {
             },
             TestHarness,
         );
-
-        let preview = application.preview(
-            &crate::test_support::test_id::<ResourceId>(resource.id.clone()),
-            &target.id,
-            &root,
-            &crate::test_support::test_precondition("head", resource.bundle_digest.as_str()),
-            0,
-            12,
-        );
-        assert!(matches!(
-            preview,
-            Err(TargetApplicationError::Invalid { .. })
-        ));
 
         let plan = application.prepare_install_plan(
             &crate::test_support::test_id::<ResourceId>(resource.id.clone()),
@@ -2414,12 +1970,6 @@ mod tests {
                     .to_string_lossy()
                     .into_owned(),
                 artifact_relative_path: file_name.clone(),
-                directory: false,
-                compatibility: domain::resource::Compatibility::Exact,
-                compatibility_note: String::new(),
-                current_target_fingerprint: None,
-                presence: TargetPresence::Missing,
-                representation: TargetRepresentation::Planned,
                 primary_relative_path: file_name.clone(),
                 files: vec![TargetArtifactDraftFile {
                     relative_path: file_name.clone(),
@@ -2429,16 +1979,6 @@ mod tests {
                     media_type: "text/markdown".into(),
                 }],
             })
-        }
-
-        fn read_target_preview(
-            &self,
-            _resource: &Resource,
-            _target: &HarnessTarget,
-            planned: TargetArtifactDraft,
-            _source: Option<&domain::resource::NativeSourceRef>,
-        ) -> Result<TargetArtifactDraft, Self::Error> {
-            Ok(planned)
         }
 
         fn apply(

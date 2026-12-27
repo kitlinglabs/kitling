@@ -78,6 +78,13 @@ impl SqliteLibraryBackend {
         }
     }
 
+    /// Reads every active harness's runtime files again, so a harness updated while Kitling is
+    /// open shows its new version.
+    pub(super) fn refresh_catalog_runtime_evidence(&mut self) {
+        self.runtime_evidence.clear();
+        self.ensure_catalog_runtime_evidence();
+    }
+
     pub(super) fn ensure_catalog_runtime_evidence(&mut self) {
         for harness in supported_harnesses() {
             if !self

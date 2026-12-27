@@ -24,7 +24,6 @@ use engine::{
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, MissingTrackedSource, SourceRefreshResult},
     recovery::{RecoveryRecommendation, RecoveryTargetObservation},
-    target_application::{TargetApplication, TargetPresence},
 };
 use engine::{
     insights::deletion::AvailabilityRemovalPlan,
@@ -382,53 +381,6 @@ fn setup_installed_cursor_resource() -> Result<InstalledCursorFixture, Box<dyn E
         }
     ));
     Ok((library, home, resource, target, coordinator))
-}
-
-type CursorPreviewFixture = (
-    tempfile::TempDir,
-    tempfile::TempDir,
-    domain::resource::Resource,
-    domain::installation::HarnessTarget,
-    HarnessEnvironment,
-    SqliteLibraryBackend,
-);
-
-fn setup_cursor_preview_fixture(
-    logical_source_path: &Path,
-) -> Result<CursorPreviewFixture, Box<dyn Error>> {
-    let library = tempdir()?;
-    let home = tempdir()?;
-    let cursor_root = home.path().join(".cursor");
-    fs::create_dir_all(&cursor_root)?;
-    let environment = installed_home_environment(home.path());
-    let resource = ResourceAuthoring::default().create_resource(
-        library.path(),
-        skill_input("Cursor preview resource", "# Cursor preview\n"),
-    )?;
-    let mut snapshot = load_test_snapshot(library.path())?;
-    apply_harness_inventory(&mut snapshot, &environment);
-    let target = user_target(&snapshot.targets, HarnessId::Cursor)?;
-    let artifact_root = target
-        .install_root(ResourceKind::Skill)
-        .join("skills")
-        .join(&resource.slug);
-    fs::create_dir_all(&artifact_root)?;
-    fs::write(artifact_root.join("SKILL.md"), "# Observed Cursor skill\n")?;
-    snapshot.resources[0].add_source(domain::resource::NativeSourceRef {
-        real_path: artifact_root.to_string_lossy().into_owned(),
-        format: domain::resource::RepresentationFormat::CursorAgentMarkdown,
-        adopted_digest: resource.bundle_digest.to_string(),
-        ..source_ref(
-            "cursor-preview-source",
-            HarnessId::Cursor,
-            &logical_source_path.to_string_lossy(),
-        )
-    })?;
-    let resource = snapshot.resources[0].clone();
-    LibraryStore::open(library.path())?
-        .publish_authoritative_snapshot(&snapshot, "target-preview-fixture")?;
-    let backend = SqliteLibraryBackend::new(library.path(), environment.clone());
-    Ok((library, home, resource, target, environment, backend))
 }
 
 fn current_precondition(

@@ -157,8 +157,6 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
             kind: None,
             harness: None,
             scope: engine::queries::ResourceScope::default(),
-            kind_operator: engine::queries::ResourceFilterOperator::Is,
-            harness_operator: engine::queries::ResourceFilterOperator::Is,
             activity_window: ActivityWindow::Lifetime,
             sort: ResourceSort::CurrentFootprintDescending,
             instruction_filter: engine::queries::ResourceInstructionFilter::All,
@@ -218,8 +216,6 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         kind: None,
         harness: None,
         scope: engine::queries::ResourceScope::default(),
-        kind_operator: engine::queries::ResourceFilterOperator::Is,
-        harness_operator: engine::queries::ResourceFilterOperator::Is,
         activity_window: ActivityWindow::Lifetime,
         sort: ResourceSort::Name,
         instruction_filter: engine::queries::ResourceInstructionFilter::All,
@@ -585,40 +581,28 @@ fn committed_claude_skill_load_carries_its_current_footprint_tokens() -> Result<
         (unmeasured.id.as_str(), "unmeasured-load", 1_000),
     ])?)?;
 
-    let store = LibraryStore::open(root.path())?;
-    let events = store.resource_activity_events_at(
-        &measured.id,
-        ActivityWindow::Lifetime,
-        None,
-        10,
-        5_000,
-    )?;
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].instruction_tokens, Some(321));
-    let summary = store
-        .resource_activity_summary_at(&measured.id, ActivityWindow::Lifetime, None, 5_000)?
-        .ok_or("measured summary missing")?;
-    assert_eq!(summary.total_context_tokens, 321);
-    assert_eq!(summary.average_tokens_per_load, Some(321));
-
-    let events = store.resource_activity_events_at(
-        &unmeasured.id,
-        ActivityWindow::Lifetime,
-        None,
-        10,
-        5_000,
-    )?;
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].instruction_tokens, None);
-    let summary = store
-        .resource_activity_summary_at(&unmeasured.id, ActivityWindow::Lifetime, None, 5_000)?
-        .ok_or("unmeasured summary missing")?;
-    assert_eq!(summary.average_tokens_per_load, None);
+    let page = LibraryStore::open(root.path())?
+        .indexed_resource_page(&ResourcePageRequest::new(0, 10, "", None), None)?;
+    let insights = |id: &ResourceId| {
+        page.entries
+            .iter()
+            .find(|entry| entry.id == *id)
+            .map(|entry| {
+                let insights = &entry.insights;
+                (
+                    insights.load_count,
+                    insights.total_context_tokens,
+                    insights.average_tokens_per_load,
+                )
+            })
+    };
+    assert_eq!(insights(&measured.id), Some((1, 321, Some(321))));
+    assert_eq!(insights(&unmeasured.id), Some((1, 0, None)));
     Ok(())
 }
 
 #[test]
-fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn Error>> {
+fn committed_loads_add_up_each_resources_context_tokens() -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;
     let home = tempdir()?;
     let authoring = ResourceAuthoring::default();
@@ -639,17 +623,13 @@ fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn E
     ])?)?;
 
     let mut store = LibraryStore::open(root.path())?;
-    let mut request = ResourcePageRequest::new(0, 10, "", None);
-    request.sort = ResourceSort::ContextImpactDescending;
-    let page = store.indexed_resource_page(&request, None)?;
-    let names = page
+    let page = store.indexed_resource_page(&ResourcePageRequest::new(0, 10, "", None), None)?;
+    let totals = page
         .entries
         .iter()
-        .map(|entry| entry.name.as_str())
+        .map(|entry| (entry.name.as_str(), entry.insights.total_context_tokens))
         .collect::<Vec<_>>();
-    assert_eq!(names, ["Beta large", "Alpha small"]);
-    assert_eq!(page.entries[0].insights.total_context_tokens, 900);
-    assert_eq!(page.entries[1].insights.total_context_tokens, 30);
+    assert_eq!(totals, [("Alpha small", 30), ("Beta large", 900)]);
     Ok(())
 }
 
@@ -1216,9 +1196,10 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
 fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Box<dyn Error>> {
     // Harness, day start, idle tokens.
     type SnapshotRow = (String, i64, i64);
-    use engine::insights::activity::MAX_ACTIVITY_DAY_BUCKETS;
     use engine::insights::usage_overview::{ContextSnapshot, UsageOverviewRequest};
     const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+    // The day rows storage keeps per harness.
+    const KEPT_DAYS: usize = 366;
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
     let snapshot = |harness, day: i64, idle_tokens| ContextSnapshot {
@@ -1277,7 +1258,7 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
         Some(400 * DAY_MS)
     );
 
-    let days = i64::try_from(MAX_ACTIVITY_DAY_BUCKETS)?;
+    let days = i64::try_from(KEPT_DAYS)?;
     let many = (0..days + 3)
         .map(|day| snapshot(HarnessId::ClaudeCode, 1_000 + day, 10))
         .collect::<Vec<_>>();
@@ -1287,17 +1268,13 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
         .filter(|(harness, ..)| harness == "claude-code")
         .map(|(_, day, _)| day)
         .collect::<Vec<_>>();
-    assert_eq!(claude.len(), MAX_ACTIVITY_DAY_BUCKETS);
+    assert_eq!(claude.len(), KEPT_DAYS);
     assert_eq!(
         claude.first(),
         Some(&((1_003) * DAY_MS)),
         "the oldest go first"
     );
-    assert_eq!(
-        rows()?.len(),
-        MAX_ACTIVITY_DAY_BUCKETS + 1,
-        "Codex keeps its row"
-    );
+    assert_eq!(rows()?.len(), KEPT_DAYS + 1, "Codex keeps its row");
 
     store.clear_activity_history(now)?;
     assert_eq!(rows()?, [] as [(std::string::String, i64, i64); 0]);

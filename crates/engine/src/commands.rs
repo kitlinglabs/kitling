@@ -24,7 +24,6 @@
 
 use domain::{
     draft::{ResourceDraft, ResourceDraftWriteOutcome},
-    harness::HarnessId,
     identifiers::{DraftId, ResourceId, RevisionId},
     installation::LinkedInstallGroupPlan,
     lineage::Precondition,
@@ -34,13 +33,11 @@ use domain::{
 use crate::{
     applications::{
         LibraryBackend, LinkedInstallPlanInput, MutationExecution, OperationResult,
-        ResourceDeletionInput, TargetArtifactPreviewInput, TargetInstallPlanInput,
+        ResourceDeletionInput, TargetInstallPlanInput,
     },
     ids::{Generation, LibraryId},
     insights::{
-        activity::{
-            MAX_ACTIVITY_OBSERVATIONS_PER_SCAN, ResourceActivityReadModel, ResourceActivityRequest,
-        },
+        activity::MAX_ACTIVITY_OBSERVATIONS_PER_SCAN,
         deletion::ResourceDeletionPlan,
         usage_overview::{UsageOverview, UsageOverviewRequest, build_overview},
     },
@@ -56,7 +53,7 @@ use crate::{
         SourceRefreshResult,
     },
     recovery::RecoveryInspection,
-    target_application::{TargetArtifactPreview, TargetInstallPlan},
+    target_application::TargetInstallPlan,
     usage::{ActivityScanRequest, UsageSourceChange},
 };
 
@@ -271,16 +268,7 @@ library_commands! {
             resource_id: ResourceId,
             target_id: String,
         } => InteractiveRead, RevisionChanges;
-        ReadResourceActivity { request: ResourceActivityRequest } => InteractiveRead, ResourceActivity;
         ReadUsageOverview { request: UsageOverviewRequest } => InteractiveRead, UsageOverview;
-        ReadTargetArtifactPreview {
-            resource_id: ResourceId,
-            target_id: String,
-            expected_target_root: String,
-            precondition: Precondition,
-            offset: usize,
-            limit: usize,
-        } => InteractiveRead, TargetArtifactPreview;
         PrepareInstallPlan {
             resource_id: ResourceId,
             target_id: String,
@@ -298,7 +286,6 @@ library_commands! {
             resource_id: ResourceId,
             precondition: Precondition,
         } => InteractiveRead, ResourceDeletionPlan;
-        ProbeHarnessRuntime { harness: HarnessId } => Maintenance, Completed;
         /// Inspects one durable recovery operation without changing targets or receipts.
         InspectRecovery { operation_id: String } => InteractiveRead, RecoveryInspection;
         ReadProjectTrust { project_id: String } => InteractiveRead, ProjectTrust;
@@ -402,9 +389,7 @@ library_commands! {
         Revisions { resource_id: ResourceId, revisions: Vec<ResourceRevision> };
         RevisionFiles { files: RevisionFiles };
         RevisionChanges { changes: Box<crate::revision_changes::RevisionChanges> };
-        ResourceActivity { activity: ResourceActivityReadModel };
         UsageOverview { overview: Box<UsageOverview> };
-        TargetArtifactPreview { preview: TargetArtifactPreview };
         TargetInstallPlan { plan: TargetInstallPlan };
         LinkedInstallGroupPlan { plan: LinkedInstallGroupPlan };
         ResourceDeletionPlan { plan: ResourceDeletionPlan };
@@ -696,18 +681,6 @@ fn execute_application<B: LibraryBackend>(
                 })
             },
         ),
-        LibraryCommand::ReadResourceActivity { request, .. } => {
-            request.validate().map_err(invalid)?;
-            checked(
-                backend.read_resource_activity(&request, operation),
-                |activity| {
-                    if activity.validate_for(&request).is_err() {
-                        return Err(ExecutionError::Unexpected);
-                    }
-                    Ok(ExecutionResult::ResourceActivity { activity })
-                },
-            )
-        }
         LibraryCommand::ReadUsageOverview { request, .. } => {
             request.validate().map_err(invalid)?;
             completed(
@@ -717,28 +690,6 @@ fn execute_application<B: LibraryBackend>(
                 },
             )
         }
-        LibraryCommand::ReadTargetArtifactPreview {
-            resource_id,
-            target_id,
-            expected_target_root,
-            precondition,
-            offset,
-            limit,
-            ..
-        } => completed(
-            backend.read_target_artifact_preview(
-                &TargetArtifactPreviewInput {
-                    resource_id,
-                    target_id,
-                    expected_target_root,
-                    precondition,
-                    offset,
-                    limit,
-                },
-                operation,
-            ),
-            |preview| ExecutionResult::TargetArtifactPreview { preview },
-        ),
         LibraryCommand::PrepareInstallPlan {
             resource_id,
             target_id,
@@ -804,10 +755,6 @@ fn execute_application<B: LibraryBackend>(
                 },
             )
         }
-        LibraryCommand::ProbeHarnessRuntime { harness, .. } => completed(
-            backend.probe_harness_runtime(library, harness, operation),
-            |read_model| ExecutionResult::Completed { read_model },
-        ),
         LibraryCommand::InspectRecovery { operation_id, .. } => completed(
             backend.inspect_recovery(&operation_id, operation),
             |inspection| ExecutionResult::RecoveryInspection { inspection },
@@ -1204,9 +1151,7 @@ mod tests {
         OperationKind::ReadRevisionFiles,
         OperationKind::ReadRevisionChanges,
         OperationKind::ReadTakenCopyChanges,
-        OperationKind::ReadResourceActivity,
         OperationKind::ReadUsageOverview,
-        OperationKind::ReadTargetArtifactPreview,
         OperationKind::PrepareInstallPlan,
         OperationKind::PrepareLinkedInstallPlan,
         OperationKind::PrepareResourceDeletion,

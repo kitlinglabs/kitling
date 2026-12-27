@@ -79,8 +79,8 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Atomically and durably replaces `path` with what `write` writes.
 ///
-/// `write` fills a new 0600 sibling ([`create_private_file`]: never a link or an existing
-/// file) whose name is unique to this process and call, so concurrent writers never share one.
+/// `write` fills a new 0600 sibling (never a link or an existing file) whose name is unique to
+/// this process and call, so concurrent writers never share one.
 /// It is synced, renamed over `path`, and the directory synced so the rename survives a crash.
 /// On failure the temporary file is removed and `path` is untouched.
 pub fn replace_file_with(

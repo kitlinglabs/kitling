@@ -265,10 +265,6 @@ fn fifo_artifacts_are_rejected_without_blocking() -> TestResult {
     ));
     let entries = super::inspect_artifact(&root, &fifo)?;
     assert_eq!(entries[0].kind, TargetEntryKind::Special);
-    assert!(matches!(
-        super::read_artifact(&root, &fifo, false, None),
-        Err(HarnessError::TargetShape(path)) if path == fifo
-    ));
     Ok(())
 }
 
@@ -285,49 +281,6 @@ fn bounded_opens_do_not_follow_a_final_symlink() -> TestResult {
         Err(HarnessError::SymbolicLink(_))
     ));
     assert!(super::inspection::open_regular_file(&link, true).is_ok());
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn read_artifact_accepts_verified_root_links_for_files_and_directories() -> TestResult {
-    use std::os::unix::fs::symlink;
-
-    let fixture = tempfile::tempdir()?;
-    let root = fixture.path().join("target");
-    let shared = fixture.path().join("shared");
-    fs::create_dir_all(&root)?;
-    fs::create_dir_all(shared.join("skill"))?;
-    fs::write(shared.join("agents.md"), b"shared instructions")?;
-    fs::write(shared.join("skill/SKILL.md"), b"---\nname: shared\n---\n")?;
-
-    let linked_file = root.join("AGENTS.md");
-    let linked_directory = root.join("skill");
-    symlink(shared.join("agents.md"), &linked_file)?;
-    symlink(shared.join("skill"), &linked_directory)?;
-
-    let file = super::read_artifact(&root, &linked_file, false, Some(&shared.join("agents.md")))?
-        .ok_or("linked file was not observed")?;
-    assert_eq!(
-        file.representation,
-        super::ObservedArtifactRepresentation::Symlink
-    );
-    assert_eq!(file.files[0].content, b"shared instructions");
-    assert_eq!(file.entries[0].path, linked_file.to_string_lossy());
-
-    let directory =
-        super::read_artifact(&root, &linked_directory, true, Some(&shared.join("skill")))?
-            .ok_or("linked directory was not observed")?;
-    assert_eq!(
-        directory.representation,
-        super::ObservedArtifactRepresentation::Symlink
-    );
-    assert_eq!(directory.files[0].target_relative_path, "SKILL.md");
-
-    assert!(matches!(
-        super::read_artifact(&root, &linked_file, false, Some(&shared)),
-        Err(HarnessError::SymbolicLink(_))
-    ));
     Ok(())
 }
 

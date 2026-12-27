@@ -152,8 +152,6 @@ fn count_text_tokens(text: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use domain::resource::Compatibility;
-
     use super::*;
 
     #[test]
@@ -161,12 +159,6 @@ mod tests {
         let mut draft = TargetArtifactDraft {
             root_path: "/tmp/root".into(),
             artifact_relative_path: "skill".into(),
-            directory: true,
-            compatibility: Compatibility::Exact,
-            compatibility_note: "exact".into(),
-            current_target_fingerprint: None,
-            presence: crate::target_application::TargetPresence::Missing,
-            representation: crate::target_application::TargetRepresentation::Planned,
             primary_relative_path: String::new(),
             files: Vec::new(),
         };
@@ -253,12 +245,6 @@ mod tests {
         let draft = TargetArtifactDraft {
             root_path: "/tmp/root".into(),
             artifact_relative_path: "skill".into(),
-            directory: true,
-            compatibility: Compatibility::Exact,
-            compatibility_note: "exact".into(),
-            current_target_fingerprint: None,
-            presence: crate::target_application::TargetPresence::Missing,
-            representation: crate::target_application::TargetRepresentation::Planned,
             primary_relative_path: "native/README.md".into(),
             files: vec![
                 crate::target_application::TargetArtifactDraftFile {

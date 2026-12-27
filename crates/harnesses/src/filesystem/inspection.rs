@@ -7,10 +7,8 @@ use super::confinement::{
 };
 use super::{
     MAX_INSPECTED_DEPTH, MAX_INSPECTED_ENTRIES, MAX_INSPECTED_FILE_BYTES,
-    MAX_INSPECTED_TOTAL_BYTES, MAX_OBSERVED_ARTIFACT_FILE_BYTES, MAX_OBSERVED_ARTIFACT_FILES,
-    MAX_OBSERVED_ARTIFACT_TOTAL_BYTES, READ_CHUNK_BYTES,
+    MAX_INSPECTED_TOTAL_BYTES, READ_CHUNK_BYTES,
 };
-use crate::catalog::TargetArtifactFile;
 use crate::error::IoContext;
 use crate::error::{HarnessError, Result};
 use crate::fingerprint::{TargetArtifactEntry, TargetEntryKind, sha256};
@@ -487,103 +485,4 @@ pub(crate) fn inspect_final_alias(root: &Path, alias: &Path) -> Result<Vec<Targe
     let mut entries = Vec::new();
     inspect_one(root, alias, &mut entries, &mut InspectBudget::default(), 0)?;
     Ok(entries)
-}
-
-pub(super) fn collect_observed_directory(
-    root: &Path,
-    current: &Path,
-    files: &mut Vec<TargetArtifactFile>,
-    entries: &mut Vec<TargetArtifactEntry>,
-    total_bytes: &mut u64,
-) -> Result<()> {
-    for entry in fs::read_dir(current).at(current)? {
-        let entry = entry.at(current)?;
-        let path = entry.path();
-        let metadata = fs::symlink_metadata(&path).at(&path)?;
-        if metadata.file_type().is_symlink() {
-            return Err(HarnessError::SymbolicLink(path));
-        }
-        if metadata.is_dir() {
-            collect_observed_directory(root, &path, files, entries, total_bytes)?;
-        } else if metadata.is_file() {
-            collect_observed_file(root, &path, files, entries, total_bytes)?;
-        } else {
-            return Err(HarnessError::SpecialFile(path));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn collect_observed_file(
-    root: &Path,
-    path: &Path,
-    files: &mut Vec<TargetArtifactFile>,
-    entries: &mut Vec<TargetArtifactEntry>,
-    total_bytes: &mut u64,
-) -> Result<()> {
-    if files.len() >= MAX_OBSERVED_ARTIFACT_FILES {
-        return Err(HarnessError::TargetPreviewTooManyFiles(
-            MAX_OBSERVED_ARTIFACT_FILES,
-        ));
-    }
-    let metadata = fs::symlink_metadata(path).at(path)?;
-    let followed = if metadata.file_type().is_symlink() {
-        if path != root {
-            return Err(HarnessError::SymbolicLink(path.to_path_buf()));
-        }
-        fs::metadata(path).at(path)?
-    } else {
-        metadata
-    };
-    if !followed.is_file() {
-        return Err(HarnessError::SpecialFile(path.to_path_buf()));
-    }
-    let file = open_regular_file(path, path == root)?;
-    let mut content = Vec::new();
-    let size = stream_file(file, path, MAX_OBSERVED_ARTIFACT_FILE_BYTES, |chunk| {
-        content.extend_from_slice(chunk);
-    })?;
-    *total_bytes = total_bytes
-        .checked_add(size)
-        .ok_or(HarnessError::TargetPreviewTooLarge)?;
-    if *total_bytes > MAX_OBSERVED_ARTIFACT_TOTAL_BYTES {
-        return Err(HarnessError::TargetPreviewTooLarge);
-    }
-
-    let relative = path
-        .strip_prefix(root)
-        .ok()
-        .filter(|value| !value.as_os_str().is_empty())
-        .map_or_else(
-            || {
-                path.file_name()
-                    .map_or_else(|| PathBuf::from("artifact"), PathBuf::from)
-            },
-            PathBuf::from,
-        );
-    let relative_path = relative
-        .to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/");
-    let logical_path = if path == root {
-        root.to_path_buf()
-    } else {
-        root.join(&relative)
-    };
-    let executable = is_executable(&followed);
-    let digest = sha256(&content);
-    files.push(TargetArtifactFile {
-        relative_path: relative_path.clone(),
-        target_relative_path: relative_path,
-        content,
-        executable,
-        media_type: crate::discovery::candidate_metadata::media_type(&logical_path),
-    });
-    entries.push(TargetArtifactEntry {
-        path: path_string(&logical_path)?,
-        digest,
-        executable,
-        kind: TargetEntryKind::File,
-        size,
-    });
-    Ok(())
 }

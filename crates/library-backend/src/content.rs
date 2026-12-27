@@ -408,13 +408,6 @@ impl ContextApplication for SqliteLibraryBackend {
         self.with_index_store(|store| store.content_proposals(limit))
     }
 
-    fn read_content_proposal(
-        &mut self,
-        id: &str,
-    ) -> Result<domain::content_proposal::ContentProposal, Self::Error> {
-        self.with_index_store(|store| store.read_content_proposal(id))
-    }
-
     fn mutate_context(
         &mut self,
         mutation: &ContextMutation,

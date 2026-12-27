@@ -2,7 +2,6 @@
 
 use domain::{
     draft::ResourceDraft,
-    harness::HarnessId,
     identifiers::{DraftId, ResourceId},
     lineage::Precondition,
     revision::ResourceRevision,
@@ -10,14 +9,14 @@ use domain::{
 
 use crate::{
     ids::LibraryId,
-    insights::{activity::ResourceActivityReadModel, deletion::ResourceDeletionPlan},
+    insights::deletion::ResourceDeletionPlan,
     library_runtime::SourceRefreshRequest,
     mutations::MutationOutcome,
     operation::OperationContext,
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, ResourceDetail, ResourcePage, SourceRefreshResult},
     recovery::RecoveryInspection,
-    target_application::{TargetArtifactPreview, TargetInstallPlan},
+    target_application::TargetInstallPlan,
     usage::ActivityScanRequest,
 };
 use domain::draft::ResourceDraftWriteOutcome;
@@ -43,16 +42,6 @@ pub struct ActivityObservationOutcome {
 pub struct MutationExecution {
     pub read_model: LibraryStatusReadModel,
     pub outcome: MutationOutcome,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TargetArtifactPreviewInput {
-    pub resource_id: ResourceId,
-    pub target_id: String,
-    pub expected_target_root: String,
-    pub precondition: Precondition,
-    pub offset: usize,
-    pub limit: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -133,24 +122,11 @@ pub trait LibraryObservationPort: LibraryBackendError {
         operation: &OperationContext,
     ) -> Result<OperationResult<ActivityObservationOutcome>, Self::Error>;
 
-    fn read_resource_activity(
-        &mut self,
-        request: &crate::insights::activity::ResourceActivityRequest,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<ResourceActivityReadModel>, Self::Error>;
-
     fn read_usage_evidence(
         &mut self,
         request: &crate::insights::usage_overview::UsageOverviewRequest,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::insights::usage_overview::UsageEvidenceSet>, Self::Error>;
-
-    fn probe_harness_runtime(
-        &mut self,
-        library: &LibraryId,
-        harness: HarnessId,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error>;
 
     /// Inspects one durable operation and its target/receipt evidence.
     fn inspect_recovery(
@@ -455,12 +431,6 @@ pub trait LibraryDraftPort: LibraryBackendError {
 
 /// Delivery previews, install/linked/deletion plans, and file-approval reviews.
 pub trait LibraryDeliveryPlanPort: LibraryBackendError {
-    fn read_target_artifact_preview(
-        &mut self,
-        request: &TargetArtifactPreviewInput,
-        operation: &OperationContext,
-    ) -> Result<OperationResult<TargetArtifactPreview>, Self::Error>;
-
     fn prepare_install_plan(
         &mut self,
         request: &TargetInstallPlanInput,

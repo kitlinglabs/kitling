@@ -3,14 +3,12 @@
 use domain::{
     harness::HarnessId,
     installation::{HarnessTarget, InstallPlan, InstallationReceipt, InstallationStatus},
-    resource::{NativeSourceRef, Resource},
+    resource::Resource,
 };
 use engine::{
     canonical_bundle::CanonicalBundle,
     ports::HarnessTargetGateway,
-    target_application::{
-        TargetArtifactDraft, TargetArtifactDraftFile, TargetPresence, TargetRepresentation,
-    },
+    target_application::{TargetArtifactDraft, TargetArtifactDraftFile},
 };
 
 use crate::{
@@ -173,74 +171,6 @@ impl NativeHarnessTargetGateway {
         }
         Ok(())
     }
-
-    fn source_read_location<'a>(
-        source: Option<&'a NativeSourceRef>,
-        target: &HarnessTarget,
-        kind: domain::resource::ResourceKind,
-        environment: &HarnessEnvironment,
-        artifact_root: &std::path::Path,
-    ) -> Result<
-        (
-            std::path::PathBuf,
-            std::path::PathBuf,
-            Option<&'a std::path::Path>,
-        ),
-        HarnessError,
-    > {
-        let Some(source) = source else {
-            return Ok((
-                artifact_root
-                    .parent()
-                    .ok_or_else(|| HarnessError::PathEscapesRoot {
-                        root: artifact_root.to_path_buf(),
-                        path: artifact_root.to_path_buf(),
-                    })?
-                    .to_path_buf(),
-                artifact_root.to_path_buf(),
-                None,
-            ));
-        };
-        if !crate::inventory::source_matches_target(environment, source, target, kind) {
-            return Err(HarnessError::TargetUnavailable(format!(
-                "native source {} does not belong to target {}",
-                source.id, target.id
-            )));
-        }
-        if paths_equivalent(std::path::Path::new(&source.logical_path), artifact_root)
-            || paths_equivalent(std::path::Path::new(&source.real_path), artifact_root)
-        {
-            return Ok((
-                artifact_root
-                    .parent()
-                    .ok_or_else(|| HarnessError::PathEscapesRoot {
-                        root: artifact_root.to_path_buf(),
-                        path: artifact_root.to_path_buf(),
-                    })?
-                    .to_path_buf(),
-                artifact_root.to_path_buf(),
-                Some(std::path::Path::new(&source.real_path)),
-            ));
-        }
-
-        let source_path = if std::fs::symlink_metadata(&source.logical_path).is_ok() {
-            std::path::PathBuf::from(&source.logical_path)
-        } else {
-            std::path::PathBuf::from(&source.real_path)
-        };
-        let source_root = source_path
-            .parent()
-            .ok_or_else(|| HarnessError::PathEscapesRoot {
-                root: source_path.clone(),
-                path: source_path.clone(),
-            })?
-            .to_path_buf();
-        let allowed_link_target = std::fs::symlink_metadata(&source_path)
-            .ok()
-            .filter(|metadata| metadata.file_type().is_symlink())
-            .map(|_| std::path::Path::new(&source.real_path));
-        Ok((source_root, source_path, allowed_link_target))
-    }
 }
 
 fn draft_file(file: crate::catalog::TargetArtifactFile) -> TargetArtifactDraftFile {
@@ -317,57 +247,7 @@ impl HarnessTargetGateway for NativeHarnessTargetGateway {
             root_path: rendered.root_path,
             artifact_relative_path: rendered.artifact_relative_path,
             primary_relative_path: rendered.primary_relative_path,
-            directory: rendered.directory,
-            compatibility: rendered.compatibility,
-            compatibility_note: rendered.note,
-            current_target_fingerprint: None,
             files: rendered.files.into_iter().map(draft_file).collect(),
-            presence: TargetPresence::Missing,
-            representation: TargetRepresentation::Planned,
-        })
-    }
-
-    fn read_target_preview(
-        &self,
-        resource: &Resource,
-        target: &HarnessTarget,
-        planned: TargetArtifactDraft,
-        source: Option<&NativeSourceRef>,
-    ) -> Result<TargetArtifactDraft, Self::Error> {
-        let artifact_root =
-            std::path::Path::new(&planned.root_path).join(&planned.artifact_relative_path);
-        let (read_root, read_artifact, allowed_link_target) = Self::source_read_location(
-            source,
-            target,
-            resource.kind,
-            &self.environment,
-            &artifact_root,
-        )?;
-        let observed = crate::filesystem::read_artifact(
-            &read_root,
-            &read_artifact,
-            planned.directory,
-            allowed_link_target,
-        )?;
-        let Some(observed) = observed else {
-            return Ok(planned);
-        };
-        let representation = match observed.representation {
-            crate::filesystem::ObservedArtifactRepresentation::Regular => {
-                TargetRepresentation::Regular
-            }
-            crate::filesystem::ObservedArtifactRepresentation::Symlink => {
-                TargetRepresentation::Symlink
-            }
-        };
-        let current_target_fingerprint =
-            Some(crate::fingerprint::target_fingerprint(&observed.entries));
-        Ok(TargetArtifactDraft {
-            current_target_fingerprint,
-            files: observed.files.into_iter().map(draft_file).collect(),
-            presence: TargetPresence::Present,
-            representation,
-            ..planned
         })
     }
 

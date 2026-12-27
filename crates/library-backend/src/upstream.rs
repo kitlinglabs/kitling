@@ -410,10 +410,6 @@ impl SqliteLibraryBackend {
             UpstreamQuery::Projects => UpstreamAnswer::Projects(
                 self.with_projection_index_store(storage::library_store::LibraryStore::projects)?,
             ),
-            UpstreamQuery::ProjectTargets {
-                project_id,
-                resource_ids,
-            } => UpstreamAnswer::ProjectTargets(self.project_targets(project_id, resource_ids)?),
         })
     }
 
@@ -1204,30 +1200,6 @@ impl SqliteLibraryBackend {
             source_id: source_id.clone(),
             resource_ids: resource_ids.into_boxed_slice(),
         })
-    }
-
-    fn project_targets(
-        &self,
-        project_id: &str,
-        resource_ids: &[ResourceId],
-    ) -> Result<Vec<engine::install_preview::PreviewTarget>, SqliteLibraryBackendError> {
-        let project = self.install_project(Some(project_id), None)?;
-        let mut snapshot =
-            self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
-        self.apply_inventory(&mut snapshot);
-        let kinds = snapshot
-            .resources
-            .iter()
-            .filter(|resource| {
-                resource_ids
-                    .iter()
-                    .any(|resource_id| resource_id.as_str() == resource.id.as_str())
-            })
-            .map(|resource| resource.kind)
-            .collect::<Vec<_>>();
-        Ok(self.preview_targets(&snapshot, project.as_ref(), |target| {
-            kinds.iter().any(|kind| target.supports_kind(*kind))
-        }))
     }
 
     pub(super) fn set_upstream_updates(

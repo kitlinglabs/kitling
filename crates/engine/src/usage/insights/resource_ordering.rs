@@ -5,11 +5,6 @@ pub enum ResourceSort {
     #[default]
     Name,
     LastObservedNewest,
-    LastObservedOldest,
     LoadsDescending,
-    LoadsAscending,
-    AverageTokensDescending,
-    AverageTokensAscending,
-    ContextImpactDescending,
     CurrentFootprintDescending,
 }

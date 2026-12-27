@@ -598,8 +598,7 @@ pub(super) fn publish_context_command(
             Ok(CachedQueryValue::ContextRendered(Arc::new(rendered)))
         }
         engine::contexts::ContextCommandResult::Documents(_)
-        | engine::contexts::ContextCommandResult::Proposals(_)
-        | engine::contexts::ContextCommandResult::Proposal(_) => {
+        | engine::contexts::ContextCommandResult::Proposals(_) => {
             Err(SupervisorError::MismatchedQuery)
         }
     });

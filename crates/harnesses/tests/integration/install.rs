@@ -20,7 +20,6 @@ use domain::{
 use engine::{
     canonical_bundle::{CanonicalBundle, CanonicalBundleFile},
     ports::HarnessTargetGateway,
-    target_application::{TargetPresence, TargetRepresentation},
 };
 use harnesses::{
     adapter::observe_runtime_catalog,
@@ -281,8 +280,7 @@ fn large_skill_bundle_can_be_previewed_applied_and_inspected()
 
 #[cfg(unix)]
 #[test]
-fn gateway_reads_a_linked_target_as_present_without_relaxing_install_safety()
--> Result<(), Box<dyn std::error::Error>> {
+fn installing_over_a_linked_target_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
     let target = target(temporary.path(), HarnessId::ClaudeCode)?;
     let resource = resource(ResourceKind::Skill, "shared-agents", "# Shared Agents\n");
@@ -295,145 +293,10 @@ fn gateway_reads_a_linked_target_as_present_without_relaxing_install_safety()
     fs::create_dir_all(artifact.parent().ok_or("linked artifact parent missing")?)?;
     symlink(&shared, &artifact)?;
 
-    let source = NativeSourceRef {
-        id: "claude-shared-agents".to_owned(),
-        harness: HarnessId::ClaudeCode,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: artifact.to_string_lossy().into_owned(),
-        real_path: shared.to_string_lossy().into_owned(),
-        format: RepresentationFormat::AgentSkill,
-        adopted_digest: "shared".to_owned(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
-    };
-    let gateway = NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(temporary.path()));
-    let planned = gateway.render_preview(&resource, &bundle, &target, None)?;
-    let preview = gateway.read_target_preview(&resource, &target, planned, Some(&source))?;
-
-    assert_eq!(preview.presence, TargetPresence::Present);
-    assert_eq!(preview.representation, TargetRepresentation::Symlink);
-    assert_eq!(preview.files.len(), 1);
-    assert_eq!(preview.files[0].target_relative_path, "SKILL.md");
-    assert_eq!(
-        preview.files[0].content,
-        b"# Shared Agents from agents.md\n"
-    );
     assert!(matches!(
         plan_install(&resource, &bundle, &target, None),
         Err(HarnessError::SymbolicLink(path)) if path == artifact
     ));
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn gateway_previews_linked_targets_for_every_harness() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::symlink;
-
-    for harness in HarnessId::BUILT_IN {
-        let temporary = TempDir::new()?;
-        let target = target(temporary.path(), harness)?;
-        let slug = format!("{}-shared", harness.wire_value());
-        let resource = resource(ResourceKind::Skill, &slug, "# Shared Agents\n");
-        let bundle = files(&resource, false);
-        let rendered = render(&resource, &bundle, &target)?;
-        let artifact = PathBuf::from(&rendered.root_path).join(&rendered.artifact_relative_path);
-        let shared = temporary.path().join("shared/agents");
-        fs::create_dir_all(&shared)?;
-        fs::write(
-            shared.join("SKILL.md"),
-            format!("# {harness:?} Shared Agents\n"),
-        )?;
-        fs::create_dir_all(artifact.parent().ok_or("linked artifact parent missing")?)?;
-        symlink(&shared, &artifact)?;
-
-        let source = NativeSourceRef {
-            id: format!("{harness:?}-shared-agents"),
-            harness,
-            scope: Scope::User,
-            project_id: None,
-            logical_path: artifact.to_string_lossy().into_owned(),
-            real_path: shared.to_string_lossy().into_owned(),
-            format: RepresentationFormat::AgentSkill,
-            adopted_digest: "shared".to_owned(),
-            delivered_bundle_digest: None,
-            status: SourceStatus::InSync,
-            ownership: domain::resource::SourceOwnership::Uncommitted,
-            approved_digest: None,
-            observed_digest: None,
-        };
-        let gateway =
-            NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(temporary.path()));
-        let rendered_preview = gateway.render_preview(&resource, &bundle, &target, None)?;
-        assert_eq!(
-            rendered_preview.artifact_relative_path, rendered.artifact_relative_path,
-            "{harness:?} preview must render the linked artifact path"
-        );
-        let preview =
-            gateway.read_target_preview(&resource, &target, rendered_preview, Some(&source))?;
-
-        assert_eq!(
-            preview.presence,
-            TargetPresence::Present,
-            "{harness:?} presence"
-        );
-        assert_eq!(
-            preview.representation,
-            TargetRepresentation::Symlink,
-            "{harness:?} representation"
-        );
-        assert_eq!(preview.files.len(), 1, "{harness:?} file count");
-        assert_eq!(
-            preview.files[0].content,
-            format!("# {harness:?} Shared Agents\n").into_bytes(),
-            "{harness:?} observed bytes"
-        );
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn gateway_previews_a_shared_agents_source_for_cursor_without_a_cursor_copy()
--> Result<(), Box<dyn std::error::Error>> {
-    let temporary = TempDir::new()?;
-    let target = target(temporary.path(), HarnessId::Cursor)?;
-    let resource = resource(ResourceKind::Skill, "shared-agents", "# Shared Agents\n");
-    let bundle = files(&resource, false);
-    let shared = temporary.path().join("shared/agents");
-    fs::create_dir_all(&shared)?;
-    fs::write(shared.join("SKILL.md"), b"# Shared Agents\n")?;
-    let logical = temporary.path().join(".agents/skills/shared-agents");
-    fs::create_dir_all(logical.parent().ok_or("shared source parent missing")?)?;
-    symlink(&shared, &logical)?;
-    let source = NativeSourceRef {
-        id: "codex-shared-agents".into(),
-        harness: HarnessId::Codex,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: logical.to_string_lossy().into_owned(),
-        real_path: shared.canonicalize()?.to_string_lossy().into_owned(),
-        format: RepresentationFormat::AgentSkill,
-        adopted_digest: "shared".into(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
-    };
-    let gateway = NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(temporary.path()));
-
-    let planned = gateway.render_preview(&resource, &bundle, &target, None)?;
-    let preview = gateway.read_target_preview(&resource, &target, planned, Some(&source))?;
-
-    assert_eq!(preview.presence, TargetPresence::Present);
-    assert_eq!(preview.representation, TargetRepresentation::Symlink);
-    assert_eq!(preview.files.len(), 1);
-    assert_eq!(preview.files[0].content, b"# Shared Agents\n");
     Ok(())
 }
 

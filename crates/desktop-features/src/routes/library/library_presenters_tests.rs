@@ -72,13 +72,13 @@ fn usage_bars_have_stable_boundaries() {
     ] {
         assert_eq!(super::resource_usage_bars(count), expected);
     }
-    assert!(super::resource_sort_shows_usage(
+    assert!(super::resource_sort_uses_activity(
         engine::insights::resource_ordering::ResourceSort::LoadsDescending
     ));
-    assert!(super::resource_sort_shows_usage(
+    assert!(super::resource_sort_uses_activity(
         engine::insights::resource_ordering::ResourceSort::LastObservedNewest
     ));
-    assert!(!super::resource_sort_shows_usage(
+    assert!(!super::resource_sort_uses_activity(
         engine::insights::resource_ordering::ResourceSort::Name
     ));
     let now = crate::features::relative_time::VERIFY_NOW_MS;

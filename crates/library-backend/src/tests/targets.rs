@@ -1,4 +1,4 @@
-//! Target contexts, previews, and source removal roots.
+//! Target contexts and source removal roots.
 
 use super::*;
 
@@ -102,84 +102,5 @@ fn target_context_rejects_an_unavailable_target() -> Result<(), Box<dyn Error>> 
         "unavailable-target",
     );
     assert!(result.is_err_and(|error| error.to_string().contains("unavailable")));
-    Ok(())
-}
-
-#[test]
-fn target_preview_loads_files_when_source_matches_the_exact_artifact_location()
--> Result<(), Box<dyn Error>> {
-    let library = tempdir()?;
-    let home = tempdir()?;
-    let environment = installed_home_environment(home.path());
-    let cursor_root = home.path().join(".cursor");
-    fs::create_dir_all(&cursor_root)?;
-    let resource = ResourceAuthoring::default().create_resource(
-        library.path(),
-        skill_input("Exact Cursor preview", "# Exact preview\n"),
-    )?;
-    let mut snapshot = load_test_snapshot(library.path())?;
-    apply_harness_inventory(&mut snapshot, &environment);
-    let target = user_target(&snapshot.targets, HarnessId::Cursor)?;
-    let artifact_root = target
-        .install_root(ResourceKind::Skill)
-        .join("skills")
-        .join(&resource.slug);
-    fs::create_dir_all(&artifact_root)?;
-    fs::write(artifact_root.join("SKILL.md"), "# Observed Cursor skill\n")?;
-    snapshot.resources[0].add_source(domain::resource::NativeSourceRef {
-        format: domain::resource::RepresentationFormat::CursorAgentMarkdown,
-        adopted_digest: resource.bundle_digest.to_string(),
-        ..source_ref(
-            "exact-cursor-source",
-            HarnessId::Cursor,
-            &artifact_root.to_string_lossy(),
-        )
-    })?;
-    let resource = snapshot.resources[0].clone();
-    LibraryStore::open(library.path())?
-        .publish_authoritative_snapshot(&snapshot, "exact-target-preview-test")?;
-    let backend = SqliteLibraryBackend::new(library.path(), environment.clone());
-    let mut application =
-        TargetApplication::new(backend, NativeHarnessTargetGateway::new(environment));
-    let root = target
-        .install_root(resource.kind)
-        .to_string_lossy()
-        .into_owned();
-    let preview = application.preview(
-        &storage::test_support::test_id::<ResourceId>(resource.id.clone()),
-        &target.id,
-        &root,
-        &storage::test_support::test_store_precondition(library.path(), &resource)?,
-        0,
-        12,
-    )?;
-    assert_eq!(preview.presence, TargetPresence::Present);
-    assert!(preview.files.iter().any(|file| file.primary));
-    Ok(())
-}
-
-#[test]
-fn target_preview_loads_a_source_with_a_stale_logical_path_when_real_path_is_exact()
--> Result<(), Box<dyn Error>> {
-    let fixture_root = tempdir()?;
-    let wrong_path = fixture_root.path().join("wrong-resource");
-    let (library, _home, resource, target, environment, backend) =
-        setup_cursor_preview_fixture(wrong_path.as_path())?;
-    let mut application =
-        TargetApplication::new(backend, NativeHarnessTargetGateway::new(environment));
-    let root = target
-        .install_root(resource.kind)
-        .to_string_lossy()
-        .into_owned();
-    let result = application.preview(
-        &storage::test_support::test_id::<ResourceId>(resource.id.clone()),
-        &target.id,
-        &root,
-        &storage::test_support::test_store_precondition(library.path(), &resource)?,
-        0,
-        12,
-    );
-    let preview = result?;
-    assert_eq!(preview.presence, TargetPresence::Present);
     Ok(())
 }

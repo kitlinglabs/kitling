@@ -11,6 +11,19 @@ use engine::{
     },
 };
 
+fn load_count(
+    store: &mut LibraryStore,
+    resource: &Resource,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    let page = resource_page(store, "", None, 0, 25)?;
+    let entry = page
+        .entries
+        .iter()
+        .find(|entry| entry.id == resource.id)
+        .ok_or("resource missing from the page")?;
+    Ok(entry.insights.load_count)
+}
+
 #[test]
 fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -73,16 +86,18 @@ fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred(
     confirmed.detection_method = "native-injection".into();
     assert_eq!(store.record_activity_events(&[confirmed], None)?, 1);
     assert_eq!(store.record_activity_events(&[], Some(&second_cursor))?, 0);
-    let events = store.resource_activity_events_at(
-        &resource.id,
-        ActivityWindow::Lifetime,
-        None,
-        10,
-        3_000,
-    )?;
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].confidence, ActivityConfidence::Confirmed);
-    assert_eq!(events[0].detection_method, "native-injection");
+    assert_eq!(
+        store.connection.query_row(
+            "SELECT COUNT(*), confidence, detection_method FROM resource_activity_events",
+            [],
+            |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?
+            )),
+        )?,
+        (1, "confirmed".to_owned(), "native-injection".to_owned())
+    );
     assert_eq!(
         observer_cursor(&store, HarnessId::Codex, "sessions-jsonl-v1")?,
         Some(first_cursor)
@@ -131,12 +146,11 @@ fn a_newer_observer_version_replaces_the_sources_events() -> Result<(), Box<dyn 
         &[activity_event(&resource.id, "next-page", 1_000, None)],
         Some(&cursor(3)),
     )?;
-    let mut keys = store
-        .resource_activity_events_at(&resource.id, ActivityWindow::Lifetime, None, 10, 3_000)?
-        .into_iter()
-        .map(|event| event.event_key)
-        .collect::<Vec<_>>();
-    keys.sort_unstable();
+    let keys = store
+        .connection
+        .prepare("SELECT event_key FROM resource_activity_events ORDER BY event_key")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(keys, ["new-rules", "next-page", "other-source"]);
     Ok(())
 }
@@ -201,16 +215,7 @@ fn clearing_activity_history_is_atomic_idempotent_and_retains_current_footprints
     assert_eq!(effective_at_ms, now);
     assert_eq!(store.activity_history_start_ms()?, Some(now));
     assert!(observer_cursor(&store, HarnessId::Codex, "sessions-jsonl-v1")?.is_none());
-    assert!(
-        store
-            .resource_activity_summary_at(
-                &resource.id,
-                ActivityWindow::Lifetime,
-                None,
-                Utc::now().timestamp_millis()
-            )?
-            .is_some_and(|summary| summary.load_count == 0)
-    );
+    assert_eq!(load_count(&mut store, &resource)?, 0);
     assert_eq!(
         store
             .current_token_footprints(&resource.id, &resource.bundle_digest)?
@@ -234,17 +239,7 @@ fn clearing_activity_history_is_atomic_idempotent_and_retains_current_footprints
     assert_eq!(removed, 0);
     assert_eq!(repeated_effective_at_ms, now);
     assert_eq!(store.activity_history_start_ms()?, Some(now));
-    assert_eq!(
-        store
-            .resource_activity_summary_at(
-                &resource.id,
-                ActivityWindow::Lifetime,
-                None,
-                Utc::now().timestamp_millis()
-            )?
-            .map(|summary| summary.load_count),
-        Some(1)
-    );
+    assert_eq!(load_count(&mut store, &resource)?, 1);
 
     assert_eq!(
         store.record_activity_events(
@@ -344,70 +339,25 @@ fn activity_batches_are_idempotent_and_windowed_before_pagination()
         0,
         25,
         ActivityWindow::Days7,
-        ResourceSort::AverageTokensDescending,
+        ResourceSort::Name,
     )?;
     assert_eq!(page.entries.len(), 3);
-    assert_eq!(page.entries[0].id, beta.id);
+    assert_eq!(page.entries[0].id, alpha.id);
+    assert_eq!(page.entries[0].insights.load_count, 1);
+    assert_eq!(page.entries[0].insights.total_context_tokens, 100);
+    assert_eq!(page.entries[1].id, beta.id);
     assert_eq!(
-        page.entries[0].insights.average_tokens_per_load,
+        page.entries[1].insights.average_tokens_per_load,
         Some(2_000)
     );
-    assert_eq!(page.entries[1].id, alpha.id);
-    assert_eq!(page.entries[1].insights.load_count, 1);
-    assert_eq!(page.entries[1].insights.total_context_tokens, 100);
     assert_eq!(page.entries[2].id, gamma.id);
     assert_eq!(page.entries[2].insights.average_tokens_per_load, None);
 
-    let alpha_summary = store
-        .resource_activity_summary_at(
-            &alpha.id,
-            ActivityWindow::Lifetime,
-            None,
-            Utc::now().timestamp_millis(),
-        )?
-        .ok_or("alpha activity summary missing")?;
+    let lifetime = resource_page(&mut store, "", None, 0, 25)?;
+    let alpha_summary = &lifetime.entries[0].insights;
     assert_eq!(alpha_summary.load_count, 2);
     assert_eq!(alpha_summary.total_context_tokens, 1_000);
     assert_eq!(alpha_summary.average_tokens_per_load, Some(500));
-    Ok(())
-}
-
-#[test]
-fn activity_aggregates_all_events_and_marks_bounded_daily_history()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempdir()?;
-    let resource = create_test_resource(
-        root.path(),
-        skill_input("Long-lived activity", "# Activity\n"),
-    )?;
-    let now = Utc::now().timestamp_millis();
-    let events = (0..=MAX_ACTIVITY_EVENTS)
-        .map(|index| {
-            let day = i64::try_from(index % 367).unwrap_or(0);
-            activity_event(
-                &resource.id,
-                &format!("long-lived-{index}"),
-                now - day * 24 * 60 * 60 * 1_000,
-                None,
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut store = LibraryStore::open(root.path())?;
-    assert_eq!(
-        store.record_activity_events(&events, None)?,
-        MAX_ACTIVITY_EVENTS + 1
-    );
-
-    let summary = store
-        .resource_activity_summary_at(&resource.id, ActivityWindow::Lifetime, None, now)?
-        .ok_or("long-lived activity summary missing")?;
-    assert_eq!(summary.load_count, u64::try_from(MAX_ACTIVITY_EVENTS + 1)?);
-    let (days, days_truncated) =
-        store.resource_activity_days_at(&resource.id, ActivityWindow::Lifetime, None, now)?;
-    assert!(days_truncated);
-    assert_eq!(days.len(), MAX_ACTIVITY_DAY_BUCKETS);
-    let bounded_day_loads = days.iter().map(|day| day.load_count).sum::<u64>();
-    assert!(bounded_day_loads <= summary.load_count);
     Ok(())
 }
 
@@ -479,16 +429,8 @@ fn resource_publication_upsert_preserves_activity_and_fk_delete_cascades()
             tags: resource.tags.clone(),
         },
     )?;
-    let store = LibraryStore::open(root.path())?;
-    let summary = store
-        .resource_activity_summary_at(
-            &resource.id,
-            ActivityWindow::Lifetime,
-            None,
-            Utc::now().timestamp_millis(),
-        )?
-        .ok_or("activity was lost during publication")?;
-    assert_eq!(summary.load_count, 1);
+    let mut store = LibraryStore::open(root.path())?;
+    assert_eq!(load_count(&mut store, &resource)?, 1);
 
     store.connection.execute(
         "DELETE FROM resources WHERE id = ?1",

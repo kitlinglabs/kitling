@@ -1138,8 +1138,7 @@ fn deleting_members_and_stopping_updates_shrink_and_remove_the_source() -> Resul
 }
 
 #[test]
-fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_preview()
--> Result<(), Box<dyn Error>> {
+fn a_source_proposal_stores_no_fetched_bytes_and_records_its_actor() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let mut backend =
         SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
@@ -1178,17 +1177,7 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
     );
     assert!(matches!(proposal.change, ProposedChange::Source(_)));
 
-    let request = engine::upstream::accept_source_proposal(&proposal, &Actor::app())?;
-    assert_eq!(request.kind, source.kind());
-    assert_eq!(request.proposed_by, "agent:claude-code");
-    assert!(
-        matches!(
-            engine::upstream::accept_source_proposal(&proposal, &Actor::agent("x")?),
-            Err(engine::upstream::AcceptSourceError::NotTheUser)
-        ),
-        "only the user accepts a source proposal"
-    );
-    assert_eq!(source_rows(&fixture)?, 0, "accepting installs nothing");
+    assert_eq!(source_rows(&fixture)?, 0, "proposing installs nothing");
     assert_eq!(
         load_test_snapshot(fixture.library.path())?.resources.len(),
         1
@@ -1202,7 +1191,7 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
 
     let snapshot = snapshot('a', &[("SKILL.md", NOTES, false)])?;
     let mut reviewed = reviewed_install(&fixture, &snapshot, &[])?;
-    reviewed.request_id = Some(request.request_id);
+    reviewed.request_id = Some(proposal.id.clone());
     let (source_id, _) = committed(install_as(&fixture, &snapshot, reviewed, Actor::app())?)?;
     assert_eq!(status(&fixture, &source_id)?.source.kind, source.kind());
     let consumed = LibraryStore::open(fixture.library.path())?.read_content_proposal(&proposal.id);
