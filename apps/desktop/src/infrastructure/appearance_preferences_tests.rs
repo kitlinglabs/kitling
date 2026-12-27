@@ -42,6 +42,25 @@ fn the_chosen_editor_is_saved_and_an_unknown_one_is_automatic() -> io::Result<()
 }
 
 #[test]
+fn saving_replaces_the_file_instead_of_rewriting_it_in_place() -> io::Result<()> {
+    let temporary = tempdir()?;
+    let path = temporary.path().join("appearance");
+    let dark = AppearancePreferences {
+        theme: ThemePreference::Dark,
+        ..AppearancePreferences::default()
+    };
+    write(&path, dark)?;
+    let still_open = temporary.path().join("previous");
+    fs::hard_link(&path, &still_open)?;
+
+    write(&path, AppearancePreferences::default())?;
+
+    assert_eq!(load_from(&still_open)?, dark, "the old bytes stay whole");
+    assert_eq!(load_from(&path)?, AppearancePreferences::default());
+    Ok(())
+}
+
+#[test]
 fn a_file_from_before_the_layout_setting_loads_the_list_layout() -> io::Result<()> {
     let temporary = tempdir()?;
     let path = temporary.path().join("appearance");

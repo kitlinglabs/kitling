@@ -114,7 +114,7 @@ fn write(path: &Path, preferences: AppearancePreferences) -> io::Result<()> {
         lines.push_str(editor.key());
         lines.push('\n');
     }
-    fs::write(path, lines)
+    harnesses::atomic_fs::replace_private_file(path, lines.as_bytes())
 }
 
 /// Desktop unit tests have none, so they never read or write the real user's preferences.

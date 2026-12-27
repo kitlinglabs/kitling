@@ -7,6 +7,7 @@ use desktop_app::agent_setup::{
 };
 use domain::harness::HarnessId;
 use harnesses::spec::mcp_client::{self, McpClientSpec, McpSettingsFormat};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -632,16 +633,15 @@ fn add_kitling_to_settings_file(
         .parent()
         .ok_or_else(|| McpConnectError::Io("the settings file has no folder".to_owned()))?;
     std::fs::create_dir_all(directory)?;
-    let file_name = target
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let temporary = directory.join(format!(".{file_name}.kitling-tmp"));
-    std::fs::write(&temporary, updated)?;
-    if let Ok(metadata) = std::fs::metadata(&target) {
-        std::fs::set_permissions(&temporary, metadata.permissions())?;
-    }
-    std::fs::rename(&temporary, &target).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporary);
+    let permissions = match std::fs::metadata(&target) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    // The settings can hold tokens: the new file is private until it takes the old one's mode.
+    harnesses::atomic_fs::replace_private_file_with(&target, |file| {
+        file.write_all(updated.as_bytes())?;
+        permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions))
     })?;
     Ok(())
 }
@@ -1108,6 +1108,32 @@ mod tests {
             settings_path_in(of(HarnessId::Amp), home.path()),
             directory.join("settings.jsonc")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn adding_kitling_keeps_the_settings_mode_and_writes_through_no_planted_link()
+    -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir()?;
+        let path = home.path().join("config.toml");
+        std::fs::write(&path, "token = \"secret\"\n")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640))?;
+        let elsewhere = home.path().join("elsewhere");
+        std::fs::write(&elsewhere, "untouched")?;
+        std::os::unix::fs::symlink(&elsewhere, home.path().join(".config.toml.kitling-tmp"))?;
+
+        let added = add_kitling_to_settings_file(&path, |existing| {
+            Ok(codex_config_with_kitling(existing, "codex"))
+        });
+
+        assert!(added.is_ok(), "{added:?}");
+        assert_eq!(std::fs::read_to_string(&elsewhere)?, "untouched");
+        assert!(std::fs::read_to_string(&path)?.starts_with("token = \"secret\"\n\n[mcp_servers"));
+        let metadata = std::fs::symlink_metadata(&path)?;
+        assert!(metadata.is_file());
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
+        assert_eq!(std::fs::read_dir(home.path())?.count(), 3);
         Ok(())
     }
 
