@@ -262,13 +262,12 @@ impl SqliteLibraryBackend {
         if resource_ids.is_some_and(HashSet::is_empty) {
             return Ok(());
         }
-        let mut snapshot =
-            self.with_authoritative_index_store(|store| store.authoritative_metadata_snapshot())?;
-        if let Some(resource_ids) = resource_ids {
-            snapshot
-                .resources
-                .retain(|resource| resource_ids.contains(&resource.id));
-        }
+        let mut snapshot = self.with_authoritative_index_store(|store| {
+            resource_ids.map_or_else(
+                || store.authoritative_metadata_snapshot(),
+                |resource_ids| store.authoritative_metadata_of(resource_ids),
+            )
+        })?;
         self.apply_inventory(&mut snapshot);
         let resource_bundles = snapshot
             .resources

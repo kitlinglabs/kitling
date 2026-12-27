@@ -425,12 +425,22 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
     let other_copy = fs::read_to_string(taken.claude_md())?;
     assert_eq!(taken.detail()?.taken_instruction_files.len(), 1);
 
-    taken
+    let result = taken
         .coordinator
         .mutate(LibraryMutation::ReplaceInstructionFile {
             resource_id: taken.conventions.id.clone(),
             target_id: taken.claude.id.to_string(),
         })?;
+    assert!(
+        matches!(
+            &result,
+            CommandResult::Mutation {
+                outcome: MutationOutcome::Installed { replaced, .. },
+                ..
+            } if *replaced == [other.id.clone()]
+        ),
+        "{result:?}"
+    );
     assert_ne!(fs::read_to_string(taken.claude_md())?, other_copy);
     assert_eq!(
         taken.detail()?.taken_instruction_files,

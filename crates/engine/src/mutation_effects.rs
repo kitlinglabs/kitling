@@ -170,8 +170,17 @@ impl MutationOutcome {
                 reconcile: Some(Reconcile::AllActive),
                 ..MutationEffects::default()
             },
-            Self::Installed { resource_id, .. } => MutationEffects {
-                resources: ChangedResources::All,
+            Self::Installed {
+                resource_id,
+                replaced,
+                ..
+            } => MutationEffects {
+                resources: ChangedResources::These(
+                    std::iter::once(resource_id)
+                        .chain(replaced)
+                        .cloned()
+                        .collect(),
+                ),
                 footprints: one(resource_id),
                 ..MutationEffects::default()
             },

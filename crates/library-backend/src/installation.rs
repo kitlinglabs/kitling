@@ -478,6 +478,7 @@ impl SqliteLibraryBackend {
         Ok(MutationOutcome::Installed {
             installation_id: installed.id.to_string(),
             resource_id: resource.id.clone(),
+            replaced: Vec::new(),
         })
     }
 

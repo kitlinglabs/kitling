@@ -69,6 +69,8 @@ pub enum MutationOutcome {
     Installed {
         installation_id: String,
         resource_id: ResourceId,
+        /// The Instructions whose copy there it replaced, which are not delivered there any more.
+        replaced: Vec<ResourceId>,
     },
     LinkedGroupInstalled {
         installation_ids: Vec<String>,

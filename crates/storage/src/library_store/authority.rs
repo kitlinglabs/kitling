@@ -47,6 +47,30 @@ impl LibraryStore {
         self.snapshot_with(resources)
     }
 
+    /// [`Self::authoritative_metadata_snapshot`] with only `resource_ids` and their receipts, and
+    /// no history. Nothing of any other Resource is read.
+    pub fn authoritative_metadata_of<'a>(
+        &self,
+        resource_ids: impl IntoIterator<Item = &'a ResourceId>,
+    ) -> Result<LibrarySnapshot, LibraryError> {
+        self.ensure_library_ready()?;
+        let mut snapshot = LibrarySnapshot {
+            projects: self.projects()?,
+            targets: self.targets()?,
+            ..empty_library_snapshot()
+        };
+        for resource_id in resource_ids {
+            let Some(resource) = self.resource_metadata(resource_id)? else {
+                continue;
+            };
+            snapshot.resources.push(resource);
+            snapshot
+                .installation_receipts
+                .extend(self.installations_for_resource(resource_id)?);
+        }
+        Ok(snapshot)
+    }
+
     fn snapshot_with(&self, resources: Vec<Resource>) -> Result<LibrarySnapshot, LibraryError> {
         Ok(LibrarySnapshot {
             schema_version: PortablePackageVersion,

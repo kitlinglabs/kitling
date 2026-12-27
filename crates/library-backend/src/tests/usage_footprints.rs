@@ -310,6 +310,11 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
             .join(&resource.files[0].relative_path)
     };
     fs::write(canonical_path(unaffected), "invalid unrelated bytes")?;
+    // Not a payload that decodes: reading any of the unaffected Resource's metadata fails.
+    rusqlite::Connection::open(LibraryStore::database_path(root.path()))?.execute(
+        "UPDATE resources SET payload_json = '{}' WHERE id = ?1",
+        [unaffected.id.as_str()],
+    )?;
     let effects = backend.committed_resource_outcome(&changed)?.effects();
     backend.refresh_mutation_token_footprints(&effects)?;
     let current = backend.with_index_store(|store| {

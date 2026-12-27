@@ -323,9 +323,19 @@ pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, libr
 }
 
 /// Reads the open lists again. Nothing in the Library changed, so open details stay as they are.
-pub(super) fn show_lists_again(state: &mut LibraryRegistry, library: &LibraryId) {
+fn show_lists_again(state: &mut LibraryRegistry, library: &LibraryId) {
     invalidate_and_deliver(state, library, None, |registration| {
         invalidate_query_families(registration, [QueryFamily::ResourceCollection])
+    });
+}
+
+/// What has a Resource's name in a harness changed: the lists say so, and so does its own page.
+pub(super) fn show_taken_names_again(state: &mut LibraryRegistry, library: &LibraryId) {
+    invalidate_and_deliver(state, library, None, |registration| {
+        invalidate_query_families(
+            registration,
+            [QueryFamily::ResourceCollection, QueryFamily::ResourceDetail],
+        )
     });
 }
 

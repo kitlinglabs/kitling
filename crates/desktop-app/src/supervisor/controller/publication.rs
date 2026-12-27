@@ -12,7 +12,7 @@ use crate::supervisor::subscriber_delivery::{
     invalidate_context_queries, invalidate_mutation_queries, invalidate_prompt_queries,
     invalidate_resource_mutation_queries, invalidate_sources, publish_context_command,
     publish_prompt_command, recount_attention_after_delivery, settle_resource_change,
-    show_lists_again,
+    show_taken_names_again,
 };
 use async_channel::Sender;
 use engine::ids::LibraryId;
@@ -383,7 +383,7 @@ impl Publisher<'_> {
             self.with_registry(recount_attention_after_delivery);
         }
         if self.scheduler.taken_names().take_changed() {
-            self.with_registry(show_lists_again);
+            self.with_registry(show_taken_names_again);
         }
         publication
     }

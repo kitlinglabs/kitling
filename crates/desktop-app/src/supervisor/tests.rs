@@ -430,6 +430,23 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
     );
     assert!(detail_snapshot(&state, library, "first").is_ready());
 
+    let mut installed = |replaced| {
+        let keys = subscriber_delivery::invalidate_mutation_queries(
+            registration(&mut state, library),
+            &engine::mutations::MutationOutcome::Installed {
+                installation_id: "receipt".into(),
+                resource_id: crate::test_id("second"),
+                replaced,
+            },
+        );
+        detail_snapshot(&state, library, "first")
+            .is_stale()
+            .then_some(keys)
+    };
+    assert_eq!(installed(Vec::new()), None);
+    assert!(installed(vec![crate::test_id("first")]).is_some());
+    publish_detail(registration(&mut state, library), "first");
+
     deliver_batch(
         &mut state,
         library,

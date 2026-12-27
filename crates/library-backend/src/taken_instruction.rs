@@ -151,19 +151,22 @@ impl SqliteLibraryBackend {
             self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         }
         let (plan, replaced_copies) = self.finalize_replace_instruction_plan(taken)?;
-        let installed = self.execute_mutation(
+        let mut installed = self.execute_mutation(
             library,
             &LibraryMutation::Install {
                 plan: Box::new(plan),
             },
             operation,
         )?;
-        if matches!(installed, OperationResult::Completed(_)) {
+        if let OperationResult::Completed(execution) = &mut installed {
             let target_ids = [target_id.to_owned()];
             for other in &replaced_copies {
                 self.with_index_store(|store| {
                     store.exclude_delivery_targets(other.as_str(), &target_ids)
                 })?;
+            }
+            if let MutationOutcome::Installed { replaced, .. } = &mut execution.outcome {
+                *replaced = replaced_copies;
             }
         }
         Ok(installed)
