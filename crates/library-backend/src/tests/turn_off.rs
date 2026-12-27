@@ -184,6 +184,11 @@ fn a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable() -> Result<(
     Ok(())
 }
 
+/// Whether nothing is at `path`, not even a dangling link.
+fn is_gone(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn trash_adopted_off_copy(
     library: &Path,
     home: &Path,
@@ -232,7 +237,7 @@ fn trashing_an_off_copy_removes_a_link_and_never_the_files_behind_it() -> Result
         "{outcome:?}"
     );
     assert!(own.join("SKILL.md").exists(), "the person's folder stays");
-    assert!(fs::symlink_metadata(&link).is_err(), "the link is gone");
+    assert!(is_gone(&link), "the link is gone");
     assert_eq!(fs::read_dir(trash.path())?.count(), 0);
     assert!(
         load_test_snapshot(library.path())?.resources[0]
@@ -264,10 +269,7 @@ fn trashing_an_off_copy_moves_the_real_folder_and_removes_links_to_it() -> Resul
         "{outcome:?}"
     );
     assert!(!shared.exists());
-    assert!(
-        fs::symlink_metadata(&link).is_err(),
-        "no dangling link stays"
-    );
+    assert!(is_gone(&link), "no dangling link stays");
     assert!(trash.path().join("sheets/SKILL.md").exists());
     Ok(())
 }

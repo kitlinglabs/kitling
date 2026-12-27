@@ -637,7 +637,7 @@ fn a_panicking_request_is_answered_and_gives_its_place_back() -> TestResult {
         },
     );
     assert!(
-        !matches!(ended, Err(ClientError::Refused(_))) && ended.is_err(),
+        matches!(ended, Err(ClientError::Unavailable(_))),
         "the session ends with its thread"
     );
     assert!(
