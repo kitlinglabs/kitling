@@ -396,6 +396,7 @@ fn the_short_form_names_a_github_repository_and_skill() {
         ("https://github.com/acme/skills", None),
         ("git@github.com:acme/skills.git", None),
         ("github.com/acme/skills", None),
+        ("github.com/acme", None),
         // Not a GitHub name.
         ("-acme/skills", None),
         ("acme/-skills", None),
@@ -426,6 +427,62 @@ fn the_short_form_names_a_github_repository_and_skill() {
     assert_eq!(
         line("acme/skills").as_deref(),
         Some("Repository github.com/acme/skills")
+    );
+}
+
+#[gpui::test]
+fn one_field_reads_an_address_as_add_from_git_does(cx: &mut TestAppContext) {
+    let sheet = cx.new(|_| AddFromGitSheet::default());
+    let source = |url: &str, reference: Option<&str>, path: Option<&str>| {
+        ProposedSource::parse(url, reference, path).unwrap_or_else(|error| panic!("{error}"))
+    };
+    let github = "https://github.com/acme/skills";
+    for (typed, expected) in [
+        ("acme/skills", Some(source(github, None, None))),
+        (
+            " github.com/acme/skills/ ",
+            Some(source(github, None, None)),
+        ),
+        (github, Some(source(github, None, None))),
+        (
+            "https://github.com/acme/skills/tree/main/skills/review",
+            Some(source(github, Some("main"), Some("skills/review"))),
+        ),
+        (
+            "github.com/acme/skills/tree/main",
+            Some(source(github, Some("main"), None)),
+        ),
+        (
+            "git.acme.dev:8443/team/tools",
+            Some(source("https://git.acme.dev:8443/team/tools", None, None)),
+        ),
+        (
+            "git@github.com:acme/skills.git",
+            Some(source("git@github.com:acme/skills.git", None, None)),
+        ),
+        ("acme", None),
+        ("./skills", None),
+        ("not an address", None),
+    ] {
+        assert_eq!(super::typed_source(typed), expected, "{typed}");
+        // The sheet splits a pasted folder link into its fields.
+        let fields = super::split_github_link(typed).unwrap_or_else(|| Prefill {
+            url: typed.to_owned(),
+            reference: String::new(),
+            path: String::new(),
+        });
+        let begun = sheet.update(cx, |sheet, cx| {
+            sheet.open(None, cx);
+            let begun = sheet.begin(&fields.url, &fields.reference, &fields.path, cx);
+            sheet.close(cx);
+            begun.map(|begun| begun.source)
+        });
+        assert_eq!(begun, expected, "{typed}");
+    }
+    assert_eq!(
+        super::typed_source("acme/skills@code-review"),
+        None,
+        "one skill can't be chosen in one field"
     );
 }
 

@@ -277,7 +277,8 @@ pub(crate) fn split_github_link(text: &str) -> Option<Prefill> {
     let text = text.trim();
     let rest = text
         .strip_prefix("https://")
-        .or_else(|| text.strip_prefix("http://"))?;
+        .or_else(|| text.strip_prefix("http://"))
+        .unwrap_or(text);
     let rest = rest.strip_prefix("www.").unwrap_or(rest);
     let rest = rest.strip_prefix("github.com/")?;
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
@@ -336,14 +337,52 @@ pub(crate) fn short_form(text: &str) -> Option<ShortForm> {
     };
     let (owner, name) = repository.split_once('/')?;
     let name = name.strip_suffix(".git").unwrap_or(name);
-    (named(owner) && named(name) && skill.is_none_or(named)).then(|| ShortForm {
+    // GitHub names no owner with a dot: that is a host.
+    let is_owner = named(owner) && !owner.contains('.');
+    (is_owner && named(name) && skill.is_none_or(named)).then(|| ShortForm {
         repository: format!("{owner}/{name}"),
         skill: skill.map(str::to_owned),
     })
 }
 
+/// The URL a typed address names: `owner/repo` is on GitHub, and an address that begins with its
+/// host needs no `https://`.
 fn typed_url(text: &str) -> String {
-    short_form(text).map_or_else(|| text.trim().to_owned(), |short| short.url())
+    let text = text.trim().trim_end_matches('/');
+    if let Some(short) = short_form(text) {
+        return short.url();
+    }
+    let begins_with_host = text.split_once('/').is_some_and(|(authority, _)| {
+        let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+        host.contains('.')
+            && host.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+            && port.chars().all(|c| c.is_ascii_digit())
+    });
+    if begins_with_host {
+        format!("https://{text}")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The source one field names, read as Add from Git reads its three. `None` for
+/// `owner/repo@skill` too: one field adds everything the source has.
+pub(crate) fn typed_source(text: &str) -> Option<ProposedSource> {
+    if short_form(text).is_some_and(|short| short.skill.is_some()) {
+        return None;
+    }
+    let (url, reference, path) = split_github_link(text).map_or_else(
+        || (typed_url(text), String::new(), String::new()),
+        |link| (link.url, link.reference, link.path),
+    );
+    ProposedSource::parse(&url, present(&reference), present(&path)).ok()
+}
+
+fn present(value: &str) -> Option<&str> {
+    Some(value.trim()).filter(|value| !value.is_empty())
 }
 
 pub(crate) const FILES_REFUSED: &str = "Couldn't add these files";
@@ -591,9 +630,6 @@ impl AddFromGitSheet {
         path: &str,
         cx: &mut Context<Self>,
     ) -> Option<Begun> {
-        fn present(value: &str) -> Option<&str> {
-            Some(value.trim()).filter(|value| !value.is_empty())
-        }
         if !matches!(self.phase, AddPhase::Editing) {
             return None;
         }

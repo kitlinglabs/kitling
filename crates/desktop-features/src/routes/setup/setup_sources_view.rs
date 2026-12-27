@@ -7,6 +7,7 @@ use crate::features::github_connection::{
     Place, code_chip, github_line, perform,
 };
 use crate::routes::discover::install::one_click_install::UndoReplace;
+use crate::routes::discover::sources::add_from_git::typed_source;
 use crate::routes::discover::sources::setup_sources_controller::{
     SetupInstallDone, SetupSourceRead,
 };
@@ -15,7 +16,7 @@ use crate::routes::setup::setup_sources::{
     Adding, FIELD_ERROR, FIELD_LABEL, FIELD_PLACEHOLDER, ORGANIZATION_ROWS, PRIVATE_NOTE,
     RowAction, RowGroups, SUGGESTED_HEADING, SUGGESTED_REASON, SourceOrigin, SourceRow,
     SourceState, add_plugins_label, bring_to_top, group_rows, is_busy, preview_count, removable,
-    remove_label, row_action, row_status, source_address, state_after, suggested_sources,
+    remove_label, row_action, row_status, state_after, suggested_sources,
 };
 use desktop_app::github_connection::Discovery;
 use desktop_app::github_session::{GitHubSession, GitHubState};
@@ -256,7 +257,7 @@ impl SetupSourcesView {
         if typed.trim().is_empty() {
             return;
         }
-        let Ok(source) = ProposedSource::parse(&source_address(&typed), None, None) else {
+        let Some(source) = typed_source(&typed) else {
             self.refused = Some(typed);
             cx.notify();
             return;

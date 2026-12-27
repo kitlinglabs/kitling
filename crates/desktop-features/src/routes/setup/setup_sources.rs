@@ -29,15 +29,6 @@ pub(crate) const FIELD_ERROR: &str =
     "Paste a repository address, like github.com/owner/repository.";
 pub(crate) const PRIVATE_NOTE: &str = "Private repositories use your Git sign-in.";
 
-pub(crate) fn source_address(typed: &str) -> String {
-    let typed = typed.trim().trim_end_matches('/');
-    if typed.contains("://") || typed.starts_with("git@") {
-        typed.to_owned()
-    } else {
-        format!("https://{typed}")
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceOrigin {
     Typed,
@@ -175,6 +166,20 @@ pub(crate) fn state_after(ends: Vec<InstallEnd>, before: SourceState) -> SourceS
     }
 }
 
+/// The repository, and the branch and folder of a link to one: a folder is not its repository.
+fn source_identity(source: &ProposedSource) -> String {
+    let mut identity = source.url.identity().to_ascii_lowercase();
+    if let Some(reference) = &source.reference {
+        identity.push('@');
+        identity.push_str(reference.as_str());
+    }
+    if let Some(folder) = &source.path {
+        identity.push('/');
+        identity.push_str(folder.as_str());
+    }
+    identity
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct SourceRow {
     pub(crate) source: ProposedSource,
@@ -196,11 +201,15 @@ impl SourceRow {
     }
 
     pub(crate) fn name(&self) -> String {
-        self.source.url.short_name()
+        let repository = self.source.url.short_name();
+        match &self.source.path {
+            Some(folder) => format!("{repository}/{folder}"),
+            None => repository,
+        }
     }
 
     pub(crate) fn identity(&self) -> String {
-        self.source.url.identity().to_ascii_lowercase()
+        source_identity(&self.source)
     }
 
     fn is_untouched_offer(&self) -> bool {
@@ -222,7 +231,7 @@ impl SourceRow {
 }
 
 pub(crate) fn bring_to_top(rows: &mut Vec<SourceRow>, source: ProposedSource) -> bool {
-    let identity = source.url.identity().to_ascii_lowercase();
+    let identity = source_identity(&source);
     let (row, fetch) = rows
         .iter()
         .position(|row| row.identity() == identity)
@@ -398,25 +407,6 @@ pub(crate) fn suggested_sources() -> Vec<ProposedSource> {
 mod tests {
     use super::*;
     use crate::routes::discover::install::one_click_install::{InstallEnd, Replaced};
-
-    #[test]
-    fn a_typed_address_gains_https_and_loses_a_trailing_slash() {
-        assert_eq!(
-            source_address(" github.com/acme/agent-plugins/ "),
-            "https://github.com/acme/agent-plugins"
-        );
-        assert_eq!(
-            source_address("https://gitlab.com/acme/tools"),
-            "https://gitlab.com/acme/tools"
-        );
-        assert_eq!(
-            source_address("ssh://git@github.com/acme/tools"),
-            "ssh://git@github.com/acme/tools"
-        );
-        assert!(
-            ProposedSource::parse(&source_address("github.com/acme/tools"), None, None).is_ok()
-        );
-    }
 
     #[test]
     fn every_suggestion_parses_in_order() {
@@ -647,6 +637,24 @@ mod tests {
         );
         assert_eq!(rows[0].name(), "acme/one");
         assert_eq!(rows.len(), 3, "nothing is listed twice");
+    }
+
+    #[test]
+    fn a_link_to_a_folder_is_not_its_repository() {
+        let mut rows = vec![SourceRow::new(
+            source("https://github.com/acme/one"),
+            SourceOrigin::Suggested,
+        )];
+        let folder = ProposedSource::parse(
+            "https://github.com/acme/one",
+            Some("main"),
+            Some("skills/a"),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(bring_to_top(&mut rows, folder.clone()));
+        assert!(!bring_to_top(&mut rows, folder), "once each");
+        let names: Vec<_> = rows.iter().map(SourceRow::name).collect();
+        assert_eq!(names, ["acme/one/skills/a", "acme/one"]);
     }
 
     #[test]
