@@ -392,10 +392,8 @@ impl MenuBarHost {
                     MenuBarAction::NewResource
                     | MenuBarAction::Settings
                     | MenuBarAction::FinishSetup => {
-                        if let Some(shown) = action.shown_in_window()
-                            && Self::ensure_host_window(cx)
-                        {
-                            cx.dispatch_action(shown);
+                        if let Some(shown) = action.shown_in_window() {
+                            Self::show_in_window(shown, cx);
                         }
                     }
                     MenuBarAction::Refresh => {
@@ -977,6 +975,30 @@ mod tests {
             Some(gpui::Action::name(&crate::actions::ShowSettings))
         );
         assert_eq!(shown(MenuBarAction::Open), None);
+    }
+
+    /// The window is open behind another app's, so it is not the active one when the item is
+    /// chosen.
+    #[gpui::test]
+    fn settings_in_the_status_menu_opens_in_a_window_behind_other_apps(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shell, cx) = crate::test_harness::root_shell_window(cx);
+        cx.update(|window, cx| {
+            crate::shell::editor_lifecycle::register_window(&shell, window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.deactivate_window();
+        cx.run_until_parked();
+
+        let (chosen, receiver) = async_channel::bounded(1);
+        let _pump = cx.update(|_, cx| super::MenuBarHost::spawn_event_pump(receiver, cx));
+        assert!(chosen.try_send(MenuBarAction::Settings).is_ok());
+        cx.run_until_parked();
+        assert_eq!(
+            shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
+            desktop_app::navigation::Route::Settings
+        );
     }
 
     #[test]
