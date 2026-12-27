@@ -125,14 +125,8 @@ impl ResourceEditorController {
                     .focus(window, cx);
                 return None;
             }
-            Err(AuthoringSaveRequestError::Conflict) => {
-                self.update_state(cx, |route| {
-                    route.set_error(
-                        "This Resource changed while it was open. Keep your version, or cancel.",
-                    );
-                });
-                return None;
-            }
+            // The conflict notice is showing, with the one way to save.
+            Err(AuthoringSaveRequestError::Conflict) => return None,
         };
         let (name, kind) = (draft.name.clone(), draft.kind);
         let mutation = if let Some(context) = &instruction_context
@@ -521,10 +515,12 @@ impl ResourceEditorController {
         cx: &mut Context<Self>,
     ) {
         self.state.update(cx, |route, cx| {
+            // A conflict has its own notice; "Try again" beside it could never work.
             let message = match &outcome {
-                AuthoringSaveOutcome::Failed { message }
-                | AuthoringSaveOutcome::Conflict { message } => Some(message.clone()),
-                AuthoringSaveOutcome::Committed { .. } => None,
+                AuthoringSaveOutcome::Failed { message } => Some(message.clone()),
+                AuthoringSaveOutcome::Conflict { .. } | AuthoringSaveOutcome::Committed { .. } => {
+                    None
+                }
             };
             route.complete_save(save_request, outcome, cx);
             if let Some(message) = message {

@@ -167,8 +167,13 @@ fn a_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
             "the editor stayed Saving after its save answered"
         );
         assert!(
-            state.read_with(cx, |state, _| state.error.is_some()),
-            "the refused save reports nothing"
+            crate::test_harness::drawn("editor-conflict", cx),
+            "the refused save shows the conflict notice"
+        );
+        assert_eq!(
+            state.read_with(cx, |state, _| state.error.clone()),
+            None,
+            "nothing beside the notice says to try again"
         );
         assert_eq!(sheet_content(&state, cx), "# Edited");
         assert!(state.read_with(cx, ResourceEditorState::is_dirty));
