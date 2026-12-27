@@ -1998,7 +1998,8 @@ impl OverviewFilter {
                 )
             }
             Self::Passed => {
-                matches!(row.group, EvalGroup::Tested | EvalGroup::QuickChecks)
+                row.passed
+                    && matches!(row.group, EvalGroup::Tested | EvalGroup::QuickChecks)
                     && !matches!(
                         row.kind,
                         StatusKind::Worse | StatusKind::Problem | StatusKind::Danger
@@ -2018,6 +2019,8 @@ pub(super) struct EvalRow {
     pub(super) result: SharedString,
     pub(super) last_run: SharedString,
     pub(super) kind: StatusKind,
+    /// A score that is good or better, or a quick check with every trial passed.
+    pub(super) passed: bool,
     pub(super) label: SharedString,
     pub(super) tile: Option<ScoreTile>,
     pub(super) running: Option<(RowRunMark, SharedString)>,
@@ -2661,6 +2664,13 @@ fn row(
         result: row_result_text(card).into(),
         last_run: last_run.into(),
         kind: status_kind(card),
+        passed: card.summary.scored.is_some_and(|scored| {
+            if card.summary.quick_check {
+                scored.score == 100
+            } else {
+                matches!(scored.band(), ScoreBand::Good | ScoreBand::Great)
+            }
+        }),
         label: running.as_ref().map_or_else(
             || row_label(card).into(),
             |(_, running)| format!("{}, {running}", card.name).into(),

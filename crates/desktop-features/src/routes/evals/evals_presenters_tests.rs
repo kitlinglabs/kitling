@@ -2145,3 +2145,22 @@ fn a_held_update_notifies_that_it_didnt_apply() {
     assert_eq!(title, "frontend-design: the update didn't apply");
     assert!(body.starts_with("Too close to call. "), "{body}");
 }
+
+#[test]
+fn passed_lists_no_skill_whose_cases_failed() {
+    let listed = |score: u32, quick_check: bool| {
+        let mut summary = summary(Some(score), None, Vec::new());
+        summary.quick_check = quick_check;
+        let row = row(
+            &named("review", card(summary, false)),
+            EvalGroup::Tested,
+            0,
+            None,
+        );
+        OverviewFilter::Passed.matches(&row)
+    };
+    assert!(listed(90, false));
+    assert!(!listed(0, false), "a first run where everything failed");
+    assert!(listed(100, true));
+    assert!(!listed(80, true), "a quick check with a failed trial");
+}
