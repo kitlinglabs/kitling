@@ -14,7 +14,8 @@ use crate::account::{
 
 const REFRESH_MARGIN_SECS: u64 = 60;
 
-/// Serializes every refresh and sign-out in this process. A refresh token is spent on first use
+/// Serializes every write of the stored credential in this process: refresh, sign-in and
+/// sign-out. A refresh token is spent on first use
 /// and replaying it revokes every token issued from it, so two callers must never send the same
 /// one, and a sign-out must not race a refresh that would store tokens again.
 static CREDENTIAL_ROTATION: Mutex<()> = Mutex::new(());
@@ -68,10 +69,14 @@ impl SignOutError {
     }
 }
 
+/// Waits for a rotation still running, whose tokens would otherwise be stored over these.
 pub fn store_account<C: CredentialStore + ?Sized>(
     account: AuthenticatedAccount,
     credential_store: &C,
 ) -> Result<AuthenticatedAccount, CredentialStoreError> {
+    let _rotation = CREDENTIAL_ROTATION
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     credential_store.save(&account.credential.to_stored())?;
     Ok(account)
 }
@@ -119,13 +124,21 @@ where
     match credential {
         Credential::Session(token) => match client.current(token.expose_secret()) {
             Ok(account) => {
-                if account.credential != Credential::Session(token)
-                    && let Err(error) = credential_store.save(&account.credential.to_stored())
-                {
-                    if !account.is_anonymous {
-                        return Err(error);
+                let loaded = Credential::Session(token);
+                if account.credential != loaded {
+                    let _rotation = CREDENTIAL_ROTATION
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    // Signed out or replaced while this restore ran; leave the store alone.
+                    if load_credential(credential_store)? != Some(loaded) {
+                        return Ok(RestoredSession::Unavailable);
                     }
-                    tracing::warn!(%error, "could not store the guest session's rotated token");
+                    if let Err(error) = credential_store.save(&account.credential.to_stored()) {
+                        if !account.is_anonymous {
+                            return Err(error);
+                        }
+                        tracing::warn!(%error, "could not store the guest session's rotated token");
+                    }
                 }
                 Ok(RestoredSession::Account(account))
             }
@@ -699,6 +712,55 @@ mod tests {
             .filter(|call| call.starts_with("refresh"))
             .collect();
         assert_eq!(refreshes, vec!["refresh refresh-1"]);
+    }
+
+    #[test]
+    fn a_sign_in_during_an_abandoned_refresh_is_the_one_kept() {
+        let store = Arc::new(store_with(&Credential::OAuth(oauth(
+            "access-1",
+            "refresh-1",
+            0,
+        ))));
+        let signing_in = Arc::new(std::sync::Mutex::new(None));
+        let client = FakeClient {
+            during_refresh: Some(Box::new({
+                let (store, signing_in) = (Arc::clone(&store), Arc::clone(&signing_in));
+                move || {
+                    let store = Arc::clone(&store);
+                    let (started, wait) = std::sync::mpsc::channel();
+                    *signing_in.lock().expect("lock") = Some(std::thread::spawn(move || {
+                        let _ = started.send(());
+                        store_account(account("new-sign-in", false), store.as_ref())
+                    }));
+                    let _ = wait.recv();
+                }
+            })),
+            ..FakeClient::default()
+        };
+
+        let _abandoned = restore_session(&client, store.as_ref());
+        let sign_in = signing_in.lock().expect("lock").take().expect("signed in");
+        assert!(sign_in.join().expect("sign-in thread").is_ok());
+        assert_eq!(
+            store.credential(),
+            Some(Credential::Session("new-sign-in".into()))
+        );
+    }
+
+    #[test]
+    fn a_rotated_session_token_never_replaces_a_newer_sign_in() {
+        let client = FakeClient {
+            current: Ok(account("rotated-token", false)),
+            ..FakeClient::default()
+        };
+        let newer = Credential::Session("new-sign-in".into());
+        let store = store_with(&newer);
+
+        assert_eq!(
+            restore_credential(&client, &store, Some(Credential::Session("old".into()))),
+            Ok(RestoredSession::Unavailable)
+        );
+        assert_eq!(store.credential(), Some(newer));
     }
 
     #[test]

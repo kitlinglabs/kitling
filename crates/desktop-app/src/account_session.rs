@@ -206,6 +206,13 @@ impl AccountRuntime {
                     load.await
                 }
             };
+            let _ = runtime.update(cx, |runtime, cx| {
+                if let Some(attempt) = &mut runtime.restore_attempt
+                    && std::mem::take(&mut attempt.waiting_for_keychain)
+                {
+                    cx.notify();
+                }
+            });
             let result = match loaded {
                 Ok(credential) => {
                     cx.background_spawn(async move {
