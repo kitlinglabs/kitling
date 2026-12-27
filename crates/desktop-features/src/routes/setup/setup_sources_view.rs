@@ -413,18 +413,17 @@ impl SetupSourcesView {
                 replaced,
                 Box::new(move |_, result, _, cx| {
                     let _ = view.update(cx, |this, cx| {
-                        let Some(SourceState::Added { undo, .. }) = this
+                        let Some(SourceState::Added { undo, replaced, .. }) = this
                             .index_of(&identity)
                             .and_then(|index| this.rows.get_mut(index))
                             .map(|row| &mut row.state)
                         else {
                             return;
                         };
-                        *undo = if result.is_ok() {
-                            UndoReplace::Done
-                        } else {
-                            UndoReplace::Failed
-                        };
+                        *undo = UndoReplace::after(&result);
+                        if let Err(left) = result {
+                            *replaced = left.replaced;
+                        }
                         cx.notify();
                     });
                 }),

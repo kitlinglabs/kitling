@@ -825,7 +825,7 @@ mod asking {
         view: &Entity<KitlingDesktop>,
         replaced: Vec<Replaced>,
         cx: &mut VisualTestContext,
-    ) -> Option<Result<(), super::super::UndoRefused>> {
+    ) -> Option<Result<(), super::super::UndoLeft>> {
         let undone = std::rc::Rc::new(std::cell::RefCell::new(None));
         let result = std::rc::Rc::clone(&undone);
         view.update_in(cx, |view, window, cx| {
@@ -899,6 +899,45 @@ mod asking {
     }
 
     #[gpui::test]
+    fn undo_replace_puts_back_every_skill_that_still_can_go_back(cx: &mut gpui::TestAppContext) {
+        check((|| {
+            let library = TempLibrary::new()?;
+            let mut replaced = Vec::new();
+            for name in ["first", "second", "third"] {
+                let resource_id = library.create_skill(name, "# Mine\n")?;
+                let before = library.head(&resource_id)?;
+                library.update_skill(&resource_id, name, "# Theirs\n", &before)?;
+                replaced.push(Replaced {
+                    installed: Some(library.head(&resource_id)?),
+                    before: Some(before),
+                    name: name.to_owned(),
+                    resource_id,
+                });
+            }
+            let changed = replaced[1].clone();
+            library.update_skill(
+                &changed.resource_id,
+                "second",
+                "# Later\n",
+                &library.head(&changed.resource_id)?,
+            )?;
+            let (view, cx) = open_library(cx, &library);
+
+            assert_eq!(
+                undo(&view, replaced.clone(), cx),
+                Some(Err(super::super::UndoLeft {
+                    refused: super::super::UndoRefused::ChangedSince(changed.resource_id.clone()),
+                    replaced: vec![changed.clone()],
+                }))
+            );
+            assert!(content(&library, &replaced[0].resource_id)?.contains("Mine"));
+            assert!(content(&library, &changed.resource_id)?.contains("Later"));
+            assert!(content(&library, &replaced[2].resource_id)?.contains("Mine"));
+            Ok(())
+        })());
+    }
+
+    #[gpui::test]
     fn undo_replace_after_a_later_change_leaves_it(cx: &mut gpui::TestAppContext) {
         check((|| {
             let library = TempLibrary::new()?;
@@ -918,8 +957,11 @@ mod asking {
             library.update_skill(&mine, "review", "# Later\n", &installed)?;
             settle_library(cx);
             assert_eq!(
-                undo(&view, replaced, cx),
-                Some(Err(super::super::UndoRefused::ChangedSince(mine.clone())))
+                undo(&view, replaced.clone(), cx),
+                Some(Err(super::super::UndoLeft {
+                    refused: super::super::UndoRefused::ChangedSince(mine.clone()),
+                    replaced,
+                }))
             );
             let now = content(&library, &mine)?;
             assert!(now.contains("Later"), "the later change stays: {now}");

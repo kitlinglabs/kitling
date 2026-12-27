@@ -530,11 +530,15 @@ impl QueueSummaryFooter {
                 replaced,
                 Box::new(move |_, result, window, cx| {
                     let undo = UndoReplace::after(&result);
-                    if let Err(refused) = result {
-                        say_undo_refused(refused, window, cx);
-                    }
+                    let left = result.err().map(|left| {
+                        say_undo_refused(left.refused, window, cx);
+                        left.replaced
+                    });
                     let _ = footer.update(cx, |footer, cx| {
                         footer.undo = undo;
+                        if let Some(left) = left {
+                            footer.summary.replaced = left;
+                        }
                         cx.notify();
                     });
                 }),

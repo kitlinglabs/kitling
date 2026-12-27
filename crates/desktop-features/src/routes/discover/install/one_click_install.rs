@@ -870,19 +870,23 @@ impl InstallFlow {
         cx: &Context<Self>,
     ) -> Notification {
         let controller = cx.entity().downgrade();
+        let replaced = Rc::new(RefCell::new(replaced));
         notification.action(move |_, _, _| {
             let controller = controller.clone();
-            let replaced = replaced.clone();
+            let replaced = Rc::clone(&replaced);
             Button::new("install-undo-replace")
                 .label(UNDO_REPLACE)
                 .on_click(move |_, window, cx| {
                     if let Some(controller) = controller.upgrade() {
+                        let still_replaced = Rc::clone(&replaced);
+                        let waiting = replaced.borrow().clone();
                         controller.update(cx, |this, cx| {
                             this.undo_replace(
-                                replaced.clone(),
-                                Box::new(|_, result, window, cx| {
-                                    if let Err(refused) = result {
-                                        say_undo_refused(refused, window, cx);
+                                waiting,
+                                Box::new(move |_, result, window, cx| {
+                                    if let Err(left) = result {
+                                        *still_replaced.borrow_mut() = left.replaced;
+                                        say_undo_refused(left.refused, window, cx);
                                     }
                                 }),
                                 window,
@@ -901,45 +905,45 @@ impl InstallFlow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let restores = replaced
-            .into_iter()
-            .map(|skill| match (skill.before, skill.installed) {
-                (Some(before), Some(installed)) => Some(LibraryMutation::RestoreRevision {
-                    resource_id: skill.resource_id,
-                    revision_id: before,
-                    expected_head_revision_id: installed,
-                }),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
-        let Some(restores) = restores else {
-            tracing::warn!("a replaced skill has no version to go back to");
-            done(self, Err(UndoRefused::Failed), window, cx);
-            return;
+        let undo = UndoRun {
+            waiting: replaced,
+            left: Vec::new(),
+            refused: None,
         };
-        self.submit_restores(restores, done, window, cx);
+        self.restore_next(undo, done, window, cx);
     }
 
-    fn submit_restores(
+    /// Restores each skill on its own: one that can't go back never keeps the others from it.
+    fn restore_next(
         &mut self,
-        mut restores: Vec<LibraryMutation>,
+        mut undo: UndoRun,
         done: UndoDone,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(restore) = restores.pop() else {
-            done(self, Ok(()), window, cx);
+        let Some(skill) = undo.waiting.pop() else {
+            done(self, undo.ended(), window, cx);
             return;
         };
-        let resource_id = match &restore {
-            LibraryMutation::RestoreRevision { resource_id, .. } => Some(resource_id.clone()),
-            _ => None,
+        let (Some(before), Some(installed)) = (skill.before.clone(), skill.installed.clone())
+        else {
+            tracing::warn!("a replaced skill has no version to go back to");
+            undo.refuse(skill, UndoRefused::Failed);
+            self.restore_next(undo, done, window, cx);
+            return;
+        };
+        let restore = LibraryMutation::RestoreRevision {
+            resource_id: skill.resource_id.clone(),
+            revision_id: before,
+            expected_head_revision_id: installed,
         };
         let operation = match self.link.session().read(cx).submit_mutation(restore) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit an undo of a replace");
-                done(self, Err(UndoRefused::Failed), window, cx);
+                undo.refuse(skill, UndoRefused::Failed);
+                undo.left.append(&mut undo.waiting);
+                done(self, undo.ended(), window, cx);
                 return;
             }
         };
@@ -953,23 +957,22 @@ impl InstallFlow {
                 match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
                         this.link.accept_status(read_model, cx);
-                        this.submit_restores(restores, done, window, cx);
                     }
-                    other => {
-                        let refused = match (&other, resource_id) {
-                            (Ok(LibraryMutationUpdate::Error(error)), Some(resource_id))
-                                if error.kind() == LibraryMutationFailureKind::Conflict =>
-                            {
-                                UndoRefused::ChangedSince(resource_id)
-                            }
-                            _ => UndoRefused::Failed,
+                    Ok(LibraryMutationUpdate::Error(error)) => {
+                        tracing::warn!(%error, "an undo of a replace changed nothing");
+                        let refused = if error.kind() == LibraryMutationFailureKind::Conflict {
+                            UndoRefused::ChangedSince(skill.resource_id.clone())
+                        } else {
+                            UndoRefused::Failed
                         };
-                        if let Ok(LibraryMutationUpdate::Error(error)) = &other {
-                            tracing::warn!(%error, "an undo of a replace changed nothing");
-                        }
-                        done(this, Err(refused), window, cx);
+                        undo.refuse(skill, refused);
+                    }
+                    Err(error) => {
+                        tracing::warn!(?error, "an undo of a replace stopped without an answer");
+                        undo.refuse(skill, UndoRefused::Failed);
                     }
                 }
+                this.restore_next(undo, done, window, cx);
             });
         });
     }
@@ -1015,6 +1018,36 @@ impl InstallFlow {
     }
 }
 
+struct UndoRun {
+    waiting: Vec<Replaced>,
+    left: Vec<Replaced>,
+    refused: Option<UndoRefused>,
+}
+
+impl UndoRun {
+    fn refuse(&mut self, skill: Replaced, refused: UndoRefused) {
+        self.left.push(skill);
+        self.refused.get_or_insert(refused);
+    }
+
+    fn ended(self) -> Result<(), UndoLeft> {
+        self.refused.map_or(Ok(()), |refused| {
+            Err(UndoLeft {
+                refused,
+                replaced: self.left,
+            })
+        })
+    }
+}
+
+/// An Undo replace that did not put everything back: the skills still replaced, which another
+/// try takes, and why the first of them stayed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct UndoLeft {
+    pub(crate) refused: UndoRefused,
+    pub(crate) replaced: Vec<Replaced>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum UndoRefused {
     Failed,
@@ -1055,7 +1088,7 @@ impl UndoReplace {
         matches!(self, Self::Offered | Self::Failed)
     }
 
-    pub(crate) const fn after(result: &Result<(), UndoRefused>) -> Self {
+    pub(crate) const fn after(result: &Result<(), UndoLeft>) -> Self {
         if result.is_ok() {
             Self::Done
         } else {
@@ -1107,9 +1140,8 @@ fn with_versions(mut replaced: Vec<Replaced>, outcome: &MutationOutcome) -> Vec<
     replaced
 }
 
-pub(crate) type UndoDone = Box<
-    dyn FnOnce(&mut InstallFlow, Result<(), UndoRefused>, &mut Window, &mut Context<InstallFlow>),
->;
+pub(crate) type UndoDone =
+    Box<dyn FnOnce(&mut InstallFlow, Result<(), UndoLeft>, &mut Window, &mut Context<InstallFlow>)>;
 
 pub(crate) const UNDO_REPLACE: &str = "Undo replace";
 pub(crate) const UNDO_FAILED: &str = "Couldn't undo the replace.";
