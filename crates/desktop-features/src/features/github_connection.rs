@@ -221,10 +221,7 @@ pub(crate) fn perform(action: GitHubAction, session: &Entity<GitHubSession>, cx:
         GitHubAction::CopyAndOpen => session.copy_and_open(cx),
         GitHubAction::Cancel => session.cancel(cx),
         GitHubAction::ChooseOrganizations => session.choose_organizations(cx),
-        GitHubAction::TryAgain => match session.state() {
-            GitHubState::Failed(failure) if failure.still_connected() => session.refresh(cx),
-            _ => session.connect(cx),
-        },
+        GitHubAction::TryAgain => session.try_again(cx),
     });
 }
 

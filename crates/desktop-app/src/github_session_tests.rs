@@ -176,6 +176,51 @@ fn declining_or_letting_the_code_expire_says_so(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn trying_a_failed_sign_in_again_asks_for_a_new_code(cx: &mut gpui::TestAppContext) {
+    let store = Arc::new(MemoryStore::default());
+    let offline = FakeGitHub {
+        device_code: Err(GitHubError::Offline),
+        ..FakeGitHub::default()
+    };
+    let session = cx.new(|_| session(offline, &store, &opened()));
+    session.update(cx, GitHubSession::connect);
+    cx.run_until_parked();
+    session.update(cx, |session, cx| {
+        assert_eq!(
+            session.state(),
+            &GitHubState::Failed(GitHubFailure::Offline)
+        );
+        session.try_again(cx);
+        assert_eq!(session.state(), &GitHubState::RequestingCode);
+    });
+}
+
+#[gpui::test]
+fn a_network_drop_while_approving_keeps_the_code(cx: &mut gpui::TestAppContext) {
+    let store = Arc::new(MemoryStore::default());
+    let github = granted();
+    github
+        .polls
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push_front(Err(GitHubError::Offline));
+    let session = cx.new(|_| session(github, &store, &opened()));
+    session.update(cx, GitHubSession::connect);
+    cx.run_until_parked();
+    wait_for_polls(cx, 1);
+    session.read_with(cx, |session, _| {
+        assert!(matches!(
+            session.state(),
+            GitHubState::AwaitingApproval { .. }
+        ));
+    });
+    wait_for_polls(cx, 2);
+    session.read_with(cx, |session, _| {
+        assert!(matches!(session.state(), GitHubState::Connected(_)));
+    });
+}
+
+#[gpui::test]
 fn cancel_stops_the_sign_in(cx: &mut gpui::TestAppContext) {
     let store = Arc::new(MemoryStore::default());
     let session = cx.new(|_| session(granted(), &store, &opened()));
@@ -284,7 +329,7 @@ fn a_keychain_refusal_is_named_as_such_rather_than_blamed_on_github(cx: &mut gpu
             session.state(),
             &GitHubState::Failed(GitHubFailure::Keychain)
         );
-        session.refresh(cx);
+        session.try_again(cx);
         assert!(
             matches!(session.state(), GitHubState::Searching { .. }),
             "Try again looks again rather than starting a new sign-in"

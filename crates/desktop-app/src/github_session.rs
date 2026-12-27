@@ -40,15 +40,13 @@ impl GitHubFailure {
             GitHubError::NotConfigured | GitHubError::InvalidResponse => Self::Unreadable,
         }
     }
+}
 
-    /// Try again then searches rather than signs in.
-    #[must_use]
-    pub const fn still_connected(self) -> bool {
-        matches!(
-            self,
-            Self::Offline | Self::RateLimited | Self::Unreadable | Self::Keychain
-        )
-    }
+/// What the session last set out to do, which Try again does again when it failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Attempt {
+    SignIn,
+    Search,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -70,6 +68,7 @@ pub struct GitHubSession {
     state: GitHubState,
     device: Option<DeviceAuthorization>,
     recheck_on_return: bool,
+    attempt: Attempt,
     task: Option<Task<()>>,
 }
 
@@ -109,6 +108,7 @@ impl GitHubSession {
             open_url,
             device: None,
             recheck_on_return: false,
+            attempt: Attempt::Search,
             task: None,
         }
     }
@@ -147,6 +147,7 @@ impl GitHubSession {
             return;
         };
         self.device = None;
+        self.attempt = Attempt::SignIn;
         self.set(GitHubState::RequestingCode, cx);
         let request = cx.background_spawn(async move { client.request_device_code() });
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -199,7 +200,8 @@ impl GitHubSession {
                     .background_spawn(async move { client.poll_device_token(&code) })
                     .await;
                 match answer {
-                    Ok(TokenPoll::Pending) if waited < lifetime => {}
+                    // The code stays good while the network is away.
+                    Ok(TokenPoll::Pending) | Err(GitHubError::Offline) if waited < lifetime => {}
                     Ok(TokenPoll::SlowDown) if waited < lifetime => interval += SLOW_DOWN,
                     Ok(TokenPoll::Pending | TokenPoll::SlowDown | TokenPoll::Expired) => {
                         break Err(GitHubFailure::CodeExpired);
@@ -240,16 +242,25 @@ impl GitHubSession {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let login = match &self.state {
             GitHubState::Connected(found) => Some(found.login.clone()),
-            GitHubState::Failed(failure) if failure.still_connected() => None,
+            GitHubState::Failed(_) if self.attempt == Attempt::Search => None,
             _ => return,
         };
         self.search(login, cx);
+    }
+
+    /// Repeats the step that failed: a sign-in that never finished has nothing to search with.
+    pub fn try_again(&mut self, cx: &mut Context<Self>) {
+        match self.attempt {
+            Attempt::SignIn => self.connect(cx),
+            Attempt::Search => self.refresh(cx),
+        }
     }
 
     fn search(&mut self, login: Option<String>, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else {
             return;
         };
+        self.attempt = Attempt::Search;
         self.set(GitHubState::Searching { login }, cx);
         let store = self.store.clone();
         let search = cx
