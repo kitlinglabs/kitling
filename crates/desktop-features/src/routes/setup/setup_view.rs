@@ -396,20 +396,23 @@ impl SetupView {
         }));
     }
 
+    /// Records the answers even when Review asked nothing, so those of an earlier try that never
+    /// finished are not carried out.
     fn save_answers(
         &self,
         cx: &Context<Self>,
     ) -> Task<Result<(), desktop_app::supervisor::SupervisorRequestError>> {
-        let choices = self.review.read(cx).choices();
-        if choices.is_empty() || self.step(cx) != SetupStep::Review {
+        if self.step(cx) != SetupStep::Review {
             return Task::ready(Ok(()));
         }
+        let choices = self.review.read(cx).choices();
         let library = self.library.read(cx).library_id(cx);
         let handle = cx
             .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
             .map(desktop_app::supervisor::ApplicationSupervisor::handle);
         match (library, handle) {
             (Some(library), Some(handle)) => handle.record_setup_choices(&library, choices, cx),
+            _ if choices.is_empty() => Task::ready(Ok(())),
             _ => Task::ready(Err(
                 desktop_app::supervisor::SupervisorRequestError::NotOpen,
             )),

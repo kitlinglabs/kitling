@@ -3582,3 +3582,51 @@ fn setup_uses_the_chosen_version_and_undo_gives_the_folders_back(cx: &mut gpui::
     let saved = cx.update(|_, cx| desktop_app::preference_writer::load_setup(cx).0);
     assert_eq!(saved.enabled_harnesses_mask, 0, "Library only");
 }
+
+#[gpui::test]
+fn setting_up_without_questions_forgets_the_answers_of_an_earlier_try(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::routes::setup::setup_route::SetupStep;
+    use crate::test_harness::{
+        TempLibrary, click, install_harness_stub, open_library_at_home, settle_library,
+    };
+    use engine::setup::{SetupChoice, SetupChosen};
+    let library = TempLibrary::new().unwrap_or_else(|e| panic!("{e}"));
+    let root = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let home = root.path().canonicalize().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(home.join(".claude/skills")).unwrap_or_else(|e| panic!("{e}"));
+    install_harness_stub(&home, "claude");
+    let store = || {
+        storage::library_store::LibraryStore::open(library.path()).unwrap_or_else(|e| panic!("{e}"))
+    };
+    // Answered while Codex was chosen too; Setup never finished.
+    store()
+        .record_setup_choices(&[SetupChoice {
+            kind: domain::resource::ResourceKind::Skill,
+            slug: domain::resource::slugify("review"),
+            chosen: SetupChosen::Use {
+                path: None,
+                replaces: vec![
+                    home.join(".agents/skills/review")
+                        .to_string_lossy()
+                        .into_owned(),
+                ],
+            },
+        }])
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let (view, cx) = open_library_at_home(cx, &library, &home, []);
+    view.update_in(cx, |view, window, cx| {
+        view.show_setup(&crate::actions::ShowSetup, window, cx);
+    });
+    settle_library(cx);
+    click("setup-continue", cx);
+    settle_library(cx);
+    click("setup-continue", cx);
+    settle_library(cx);
+    let step = view.read_with(cx, |view, cx| view.setup_route.read(cx).step());
+    assert_eq!(step, SetupStep::Sources);
+    let waiting = store().setup_choices().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(waiting, []);
+}
