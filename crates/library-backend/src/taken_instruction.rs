@@ -429,6 +429,19 @@ impl SqliteLibraryBackend {
         )
     }
 
+    /// Whether Kitling's copy at `target` holds only leftovers or other line endings besides its
+    /// files.
+    fn holds_only_noise(detail: &ResourceDetail, target: &HarnessTarget) -> bool {
+        detail.installation_receipts.iter().any(|receipt| {
+            receipt.target_id == target.id
+                && receipt.status == InstallationStatus::InSync
+                && crate::edit_review::only_noise_changed(
+                    Path::new(&receipt.artifact_root),
+                    receipt,
+                )
+        })
+    }
+
     fn residual_taken_copy(
         &self,
         detail: &ResourceDetail,
@@ -475,16 +488,6 @@ impl SqliteLibraryBackend {
             self.sync_guard
                 .is_blocked(&detail.resource.id, &target.id, self.edit_flow.now())
         };
-        let only_noise = || {
-            detail.installation_receipts.iter().any(|receipt| {
-                receipt.target_id == target.id
-                    && receipt.status == InstallationStatus::InSync
-                    && crate::edit_review::only_noise_changed(
-                        Path::new(&receipt.artifact_root),
-                        receipt,
-                    )
-            })
-        };
         if detail.own_copy_targets.iter().any(|id| id == target_id) && guard_blocked() {
             return Some((
                 copy_path(),
@@ -508,7 +511,11 @@ impl SqliteLibraryBackend {
             target,
             &detail.precondition(),
         ) {
-            Ok(plan) if plan.replaces_unverified_files() && only_noise() => None,
+            Ok(plan)
+                if plan.replaces_unverified_files() && Self::holds_only_noise(detail, target) =>
+            {
+                None
+            }
             Ok(plan) if plan.replaces_unverified_files() => self
                 .other_holder(&detail.resource.id, &target.id, &plan.plan.changes)
                 .map(|(path, other)| (path, TakenCopyReason::NameInUse(other)))
@@ -602,17 +609,7 @@ impl SqliteLibraryBackend {
         target: &HarnessTarget,
         edits: &crate::edit_review::EditReview,
     ) -> Option<(String, SyncableReason)> {
-        let copy_path = || {
-            self.copy_source(&detail.resource, target).map_or_else(
-                || {
-                    target
-                        .install_root(detail.resource.kind)
-                        .display()
-                        .to_string()
-                },
-                |source| source.logical_path.clone(),
-            )
-        };
+        let copy_path = || self.taken_copy_path(detail, target);
         let target_id = target.id.as_str();
         let kept = detail.excluded_target_ids.iter().any(|id| id == target_id);
         if detail.off
@@ -644,17 +641,6 @@ impl SqliteLibraryBackend {
             }
             None => {}
         }
-        // Kitling's copy there holds only leftovers or other line endings besides its files.
-        let only_noise = || {
-            detail.installation_receipts.iter().any(|receipt| {
-                receipt.target_id == target.id
-                    && receipt.status == InstallationStatus::InSync
-                    && crate::edit_review::only_noise_changed(
-                        Path::new(&receipt.artifact_root),
-                        receipt,
-                    )
-            })
-        };
         if detail.permissions_unreadable {
             return None;
         }
@@ -672,7 +658,11 @@ impl SqliteLibraryBackend {
             target,
             &detail.precondition(),
         ) {
-            Ok(plan) if plan.replaces_unverified_files() && only_noise() => None,
+            Ok(plan)
+                if plan.replaces_unverified_files() && Self::holds_only_noise(detail, target) =>
+            {
+                None
+            }
             Ok(plan) if plan.replaces_unverified_files() => Some(
                 self.other_holder(&detail.resource.id, &target.id, &plan.plan.changes)
                     .map_or_else(
