@@ -4,7 +4,7 @@
 //! than the Library (a Codex prompt has no description) the edit is merged: what the copy
 //! changed is taken, what it can't hold is kept.
 
-use super::{SqliteLibraryBackend, taken_instruction::CopyFiles};
+use super::{SqliteLibraryBackend, copy_files::CopyFiles};
 use domain::skill_frontmatter::{after_leading_comments, frontmatter_span};
 use domain::{
     discovery::DiscoveryFile,

@@ -131,7 +131,7 @@ impl SqliteLibraryBackend {
         receipt.linked_alias.is_none()
             && target.scope == Scope::User
             && harnesses::catalog::delivery_path(resource, target).is_some_and(|path| {
-                !super::taken_instruction::same_path(&path, Path::new(&receipt.artifact_root))
+                !super::copy_files::same_path(&path, Path::new(&receipt.artifact_root))
             })
     }
 

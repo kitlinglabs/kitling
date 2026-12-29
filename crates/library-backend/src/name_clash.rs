@@ -12,8 +12,9 @@ use engine::target_application::{DeliveryHold, TargetApplicationError, TargetIns
 use harnesses::error::HarnessError;
 use storage::{LibraryError, library_store::LibraryStore};
 
+use super::copy_files::same_path;
 use super::source_reconciliation::delivered_copy_status;
-use super::taken_instruction::{changed_copy, same_path};
+use super::taken_instruction::changed_copy;
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 
 impl SqliteLibraryBackend {

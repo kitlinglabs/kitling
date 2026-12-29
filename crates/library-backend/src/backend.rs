@@ -847,7 +847,8 @@ impl LibraryResourcePort for SqliteLibraryBackend {
     ) -> Result<OperationResult<MutationExecution>, Self::Error> {
         #[cfg(feature = "test-hooks")]
         super::test_hooks::panic_if_armed();
-        // Replace and SyncCopies are applied as the `Install`s they plan (`taken_instruction`).
+        // Replace (`taken_instruction`) and SyncCopies (`copy_sync`) are applied as the
+        // `Install`s they plan.
         match mutation {
             LibraryMutation::ReplaceInstructionFile {
                 resource_id,

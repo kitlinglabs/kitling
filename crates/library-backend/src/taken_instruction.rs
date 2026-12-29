@@ -7,14 +7,14 @@
 
 #[cfg(test)]
 use super::CopySyncHookPoint;
+use super::copy_files::{plan_artifact_root, read_raw_copy, same_path};
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, sync_guard::SyncGuard};
 use domain::{
-    harness::HarnessId,
     identifiers::{ResourceId, RevisionId, TargetId},
     installation::{HarnessTarget, InstallPlan, InstallationReceipt, InstallationStatus},
     library::LibrarySnapshot,
     lineage::Precondition,
-    resource::{NativeSourceRef, Resource, ResourceFile, ResourceKind, Scope, SourceStatus},
+    resource::{NativeSourceRef, Resource, ResourceKind, Scope, SourceStatus},
 };
 use engine::{
     applications::{MutationExecution, OperationResult},
@@ -28,7 +28,6 @@ use engine::{
     target_application::{TargetApplication, TargetApplicationError, TargetInstallPlan},
 };
 use std::path::{Path, PathBuf};
-use storage::authoring::CopyOrigin;
 
 impl SqliteLibraryBackend {
     pub(super) fn taken_instruction_files(
@@ -174,7 +173,7 @@ impl SqliteLibraryBackend {
         self.finalize_replace_instruction_plan(taken)
     }
 
-    fn inspect_taken_instruction(
+    pub(super) fn inspect_taken_instruction(
         &self,
         resource_id: &ResourceId,
         target_id: &str,
@@ -296,7 +295,7 @@ impl SqliteLibraryBackend {
 
     /// The Target's plan as a plain write, never a link: what automatic delivery checks for a
     /// taken copy, and what Replace applies when no owner copy can be linked.
-    fn plain_install_plan(
+    pub(super) fn plain_install_plan(
         &self,
         resource_id: &ResourceId,
         kind: ResourceKind,
@@ -315,14 +314,6 @@ impl SqliteLibraryBackend {
         )
         .map_err(SqliteLibraryBackendError::Target)
     }
-}
-
-pub(super) fn same_path(left: &Path, right: &Path) -> bool {
-    left == right
-        || matches!(
-            (left.canonicalize(), right.canonicalize()),
-            (Ok(left), Ok(right)) if left == right
-        )
 }
 
 pub(super) fn instruction_overrides(
@@ -396,7 +387,7 @@ impl SqliteLibraryBackend {
         copies
     }
 
-    fn settleable_copies(
+    pub(super) fn settleable_copies(
         &self,
         detail: &ResourceDetail,
     ) -> Result<Vec<SyncableCopy>, SqliteLibraryBackendError> {
@@ -702,7 +693,7 @@ impl SqliteLibraryBackend {
     /// Another Resource whose copy at `target_id` holds one of `changes`' files (delivered there,
     /// or adopted from there), with that copy's path: the two share a name, and Kitling never
     /// writes one over the other.
-    fn other_holder(
+    pub(super) fn other_holder(
         &self,
         resource_id: &ResourceId,
         target_id: &TargetId,
@@ -733,7 +724,7 @@ impl SqliteLibraryBackend {
         self.other_holder_for_paths(resource_id, &receipt.target_id, &paths)
     }
 
-    fn other_holder_for_paths(
+    pub(super) fn other_holder_for_paths(
         &self,
         resource_id: &ResourceId,
         target_id: &TargetId,
@@ -799,814 +790,29 @@ impl SqliteLibraryBackend {
                 )
         })
     }
-
-    pub(super) fn sync_copies(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        target_ids: &[String],
-        operation: &OperationContext,
-    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
-        let OperationResult::Completed(detail) =
-            self.read_reviewed_detail(library, resource_id, operation)?
-        else {
-            return Ok(OperationResult::Cancelled);
-        };
-        if detail.resource.kind == ResourceKind::Instruction {
-            return self.auto_sync_instruction_targets(library, &detail, target_ids, operation);
-        }
-        let all_copies = self.settleable_copies(&detail)?;
-        let copies = all_copies
-            .iter()
-            .filter(|copy| copy.target_ids.iter().any(|id| target_ids.contains(id)))
-            .collect::<Vec<_>>();
-        if copies.is_empty() {
-            return Err(SqliteLibraryBackendError::conflict(
-                "the copy is no longer differing",
-            ));
-        }
-        self.refuse_non_syncable_copies(&detail, &copies)?;
-        let mut last = None;
-        for copy in copies {
-            if let Some(result) = self.take_over_copy(library, &detail, copy, operation)? {
-                if matches!(result, OperationResult::Completed(_)) {
-                    // The lists are read again before anything plans or reviews these Targets.
-                    for target in matching_syncable_targets(&detail, copy) {
-                        self.taken_names.planned(
-                            detail.resource.id.as_str(),
-                            (target.id.as_str(), target.harness, target.scope),
-                            false,
-                        );
-                    }
-                }
-                last = Some(result);
-            }
-        }
-        last.ok_or_else(|| {
-            SqliteLibraryBackendError::conflict("the copy already holds Kitling's version")
-        })
-    }
-
-    /// Refuses automatic sync for any copy that must never be backed up or overwritten.
-    fn refuse_non_syncable_copies(
-        &self,
-        detail: &ResourceDetail,
-        copies: &[&SyncableCopy],
-    ) -> Result<(), SqliteLibraryBackendError> {
-        let now = self.edit_flow.now();
-        for copy in copies {
-            if let SyncableReason::Residual(reason) = &copy.reason {
-                match reason {
-                    TakenCopyReason::NameInUse(other) => return Err(name_taken(other)),
-                    TakenCopyReason::UntrustedProject { project, .. } => {
-                        return Err(SqliteLibraryBackendError::conflict(format!(
-                            "the copy is in {project}, which this Mac doesn't trust"
-                        )));
-                    }
-                    TakenCopyReason::Unreadable(why) => {
-                        return Err(SqliteLibraryBackendError::conflict(format!(
-                            "the copy can't be read: {why}"
-                        )));
-                    }
-                    TakenCopyReason::CouldntUpdate(why) => {
-                        return Err(SqliteLibraryBackendError::conflict(why));
-                    }
-                    TakenCopyReason::EditedBesidePlugin { plugin, .. } => {
-                        return Err(SqliteLibraryBackendError::conflict(format!(
-                            "plugin {plugin} gives the harness this item"
-                        )));
-                    }
-                    TakenCopyReason::BrokenLink { .. } | TakenCopyReason::LinkOutside { .. } => {
-                        return Err(SqliteLibraryBackendError::conflict(
-                            "a link is there, and Kitling doesn't write through links",
-                        ));
-                    }
-                    // Asked for: the person chose Replace.
-                    TakenCopyReason::NameTaken { .. } => {}
-                }
-            }
-            for target in matching_syncable_targets(detail, copy) {
-                if self
-                    .sync_guard
-                    .is_blocked(&detail.resource.id, &target.id, now)
-                {
-                    return Err(SqliteLibraryBackendError::conflict(
-                        SyncGuard::blocked_reason(target.harness),
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Automatic backup-and-sync for user-scope global instruction files held by the user's own
-    /// content (never another Instruction's copy).
-    fn auto_sync_instruction_targets(
-        &mut self,
-        library: &LibraryId,
-        detail: &ResourceDetail,
-        target_ids: &[String],
-        operation: &OperationContext,
-    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
-        let resource_id = &detail.resource.id;
-        let mut last = None;
-        for target_id in target_ids {
-            let Some(target) = detail
-                .targets
-                .iter()
-                .find(|target| target.id.as_str() == target_id)
-            else {
-                continue;
-            };
-            if !engine::target_application::automatic_target_is_eligible(detail, target) {
-                return Err(SqliteLibraryBackendError::conflict(
-                    "this AI harness is not eligible for automatic sync",
-                ));
-            }
-            if self
-                .sync_guard
-                .is_blocked(resource_id, &target.id, self.edit_flow.now())
-            {
-                return Err(SqliteLibraryBackendError::conflict(
-                    SyncGuard::blocked_reason(target.harness),
-                ));
-            }
-            let taken = self.inspect_taken_instruction(resource_id, target_id)?;
-            if taken.delivered
-                || other_instruction_holds_path(resource_id, &taken.snapshot, &taken.taken_path)
-            {
-                return Err(SqliteLibraryBackendError::conflict(
-                    "another Instruction already holds this instruction file",
-                ));
-            }
-            let raw = read_raw_copy(&taken.taken_path)?;
-            if let Err(why) = crate::edit_review::check_copy_readable(
-                &raw.files,
-                raw.single_file,
-                &taken.resource,
-            ) {
-                return Err(SqliteLibraryBackendError::conflict(format!(
-                    "the instruction file can't be read: {why}"
-                )));
-            }
-            drop(raw);
-            let installed =
-                self.replace_instruction_file(library, resource_id, target_id, operation)?;
-            if matches!(installed, OperationResult::Completed(_)) {
-                self.sync_guard
-                    .record_overwrite(resource_id, &target.id, self.edit_flow.now());
-            }
-            last = Some(installed);
-        }
-        last.ok_or_else(|| {
-            SqliteLibraryBackendError::conflict("the instruction file is no longer taken")
-        })
-    }
-
-    /// Use Kitling's version: the copy's bytes are saved without moving the head, matched
-    /// against the install plan's fingerprint so unsaved edits are never overwritten.
-    fn take_over_copy(
-        &mut self,
-        library: &LibraryId,
-        detail: &ResourceDetail,
-        copy: &SyncableCopy,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let resource_id = &detail.resource.id;
-        let sources = matching_sources(&detail.resource, Path::new(&copy.path));
-        let targets = matching_syncable_targets(detail, copy);
-        let edited = matching_edited_receipt(detail, &targets, Path::new(&copy.path));
-        if let Some(source) = sources.first()
-            && targets
-                .iter()
-                .any(|target| self.own_copy_that_differs(detail, target).is_some())
-        {
-            return self.take_over_own_folder(library, resource_id, source, &targets, operation);
-        }
-        if !sources.is_empty() {
-            return self.take_over_tracked_copy(
-                library,
-                resource_id,
-                &sources,
-                &targets,
-                operation,
-            );
-        }
-        if let Some((receipt, target)) = edited {
-            return self.take_over_delivered_copy(
-                library,
-                resource_id,
-                receipt,
-                target,
-                &targets,
-                operation,
-            );
-        }
-        self.take_over_unmanaged_copy(library, resource_id, &targets, operation)
-    }
-
-    pub(super) fn sync_over_delivered_receipt(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        receipt: &InstallationReceipt,
-        target: &HarnessTarget,
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<bool, SqliteLibraryBackendError> {
-        if self
-            .sync_guard
-            .is_blocked(resource_id, &target.id, self.edit_flow.now())
-            || self
-                .other_holder_for_receipt(resource_id, receipt)
-                .is_some()
-        {
-            return Ok(false);
-        }
-        Ok(matches!(
-            self.take_over_delivered_copy(
-                library,
-                resource_id,
-                receipt,
-                target,
-                targets,
-                operation
-            )?,
-            Some(OperationResult::Completed(_))
-        ))
-    }
-
-    pub(super) fn sync_over_tracked_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        sources: &[NativeSourceRef],
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<bool, SqliteLibraryBackendError> {
-        let now = self.edit_flow.now();
-        if targets
-            .iter()
-            .any(|target| self.sync_guard.is_blocked(resource_id, &target.id, now))
-        {
-            return Ok(false);
-        }
-        Ok(matches!(
-            self.take_over_tracked_copy(library, resource_id, sources, targets, operation)?,
-            Some(OperationResult::Completed(_))
-        ))
-    }
-
-    fn take_over_delivered_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        receipt: &InstallationReceipt,
-        target: &HarnessTarget,
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
-        if Self::is_former_copy(&resource, receipt, target) {
-            if let Some((_, other)) = self.other_holder_for_receipt(resource_id, receipt) {
-                return Err(name_taken(&other));
-            }
-            let raw = read_readable_copy(Path::new(&receipt.artifact_root), &resource)?;
-            let saved = raw.files.clone();
-            let files = self
-                .copy_edit_from_raw(&resource, receipt, target, &raw.files, raw.single_file)
-                .unwrap_or_else(|| raw.into_copy_files(&resource));
-            let origin = delivered_copy_origin(receipt, target, &resource);
-            self.save_copy_version(resource_id, &head, &origin, target.harness, files)?;
-            self.settle_former_copy(receipt, &saved, operation)?;
-            return self.move_former_copy(library, resource_id, target, operation);
-        }
-        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
-        #[cfg(test)]
-        self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
-        if let Some((_, other)) = self
-            .other_holder_for_receipt(resource_id, receipt)
-            .or_else(|| self.other_holder(resource_id, &target.id, &plan.plan.changes))
-        {
-            return Err(name_taken(&other));
-        }
-        let raw = read_verified_copy(Path::new(&receipt.artifact_root), &plan, &resource)?;
-        let files = self
-            .copy_edit_from_raw(&resource, receipt, target, &raw.files, raw.single_file)
-            .unwrap_or_else(|| raw.into_copy_files(&resource));
-        let origin = delivered_copy_origin(receipt, target, &resource);
-        self.save_copy_version(resource_id, &head, &origin, target.harness, files)?;
-        #[cfg(test)]
-        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-        self.deliver_and_guard(library, &resource, plan, target, targets, operation)
-    }
-
-    fn take_over_unmanaged_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let Some(&first) = targets.first() else {
-            return Ok(None);
-        };
-        let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
-        let plan = self.plain_install_plan(resource_id, resource.kind, first, &precondition)?;
-        #[cfg(test)]
-        self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
-        if plan.replaces_unverified_files() {
-            if let Some((_, other)) = self.other_holder(resource_id, &first.id, &plan.plan.changes)
-            {
-                return Err(name_taken(&other));
-            }
-            let rendered_root = self
-                .rendered_artifact_root(resource_id, first)?
-                .ok_or_else(|| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
-            let artifact_root = plan_artifact_root(&plan, &rendered_root);
-            let raw = read_verified_copy(&artifact_root, &plan, &resource)?;
-            let files = raw.into_copy_files(&resource);
-            let origin = target_copy_origin(&artifact_root, first, &resource, &files.copy_digest);
-            self.save_copy_version(resource_id, &head, &origin, first.harness, files)?;
-            #[cfg(test)]
-            self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-        }
-        self.deliver_and_guard(library, &resource, plan, first, targets, operation)
-    }
-
-    /// Replace for a copy in a folder Kitling doesn't deliver into: once its content is in
-    /// Version history it goes to the Trash, so the harness never loads both, and the Library's
-    /// version is delivered where Kitling keeps it.
-    fn take_over_own_folder(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        source: &NativeSourceRef,
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        if !self.trash.is_available() {
-            return Err(SqliteLibraryBackendError::invalid(
-                "there is no Trash to move the copy to on this system".to_owned(),
-            ));
-        }
-        let (resource, head, _) = self.current_with_precondition(resource_id)?;
-        // Refused before anything moves: another item's copy is where this one would go.
-        for target in targets {
-            if let Some(path) = harnesses::catalog::delivery_path(&resource, target)
-                && std::fs::symlink_metadata(&path).is_ok()
-                && let Some((_, other)) =
-                    self.other_holder_for_paths(resource_id, &target.id, &[&path])
-            {
-                return Err(name_taken(&other));
-            }
-        }
-        let folder = Path::new(&source.real_path);
-        let raw = read_readable_copy(folder, &resource)?;
-        let saved = raw.target_fingerprint(folder);
-        let files = raw.into_copy_files(&resource);
-        self.save_copy_version(resource_id, &head, source, source.harness, files)?;
-        #[cfg(test)]
-        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-        {
-            let mut session = storage::authoring::LibraryWriteSession::acquire(&self.data_root)?;
-            if saved.is_none() || read_raw_copy(folder)?.target_fingerprint(folder) != saved {
-                return Err(SqliteLibraryBackendError::conflict(
-                    "the copy changed before it could be replaced",
-                ));
-            }
-            self.trash.move_item(folder).map_err(|error| {
-                SqliteLibraryBackendError::conflict(format!(
-                    "the copy couldn't be moved to the Trash: {error}"
-                ))
-            })?;
-            session.record_copies_trashed(&[(
-                resource_id.as_str(),
-                std::slice::from_ref(&source.real_path),
-            )])?;
-        }
-        let mut last = None;
-        for target in targets {
-            // A second folder of the person's may have the name there: it is saved first.
-            let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
-            let plan =
-                self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
-            let installed = if plan.replaces_unverified_files() {
-                self.take_over_unmanaged_copy(
-                    library,
-                    resource_id,
-                    std::slice::from_ref(target),
-                    operation,
-                )?
-            } else {
-                self.apply_planned_install(library, &resource, plan, operation)?
-            };
-            if installed.is_some() {
-                last = installed;
-            }
-        }
-        Ok(last)
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn take_over_tracked_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        sources: &[NativeSourceRef],
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let Some(source) = sources.first() else {
-            return Ok(None);
-        };
-        let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
-        let Some(&first) = targets.first() else {
-            return Ok(None);
-        };
-        let source = sources
-            .iter()
-            .find(|source| source.harness == first.harness)
-            .unwrap_or(source);
-        let plan = match self.plain_install_plan(resource_id, resource.kind, first, &precondition) {
-            Ok(plan) => {
-                #[cfg(test)]
-                self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
-                let raw = read_verified_copy(Path::new(&source.real_path), &plan, &resource)?;
-                let files = raw.into_copy_files(&resource);
-                let copy_digest = files.copy_digest.clone();
-                self.save_copy_version(resource_id, &head, source, source.harness, files)?;
-                self.record_sources_taken_over(
-                    resource_id,
-                    resource.bundle_digest.as_str(),
-                    sources,
-                    &copy_digest,
-                )?;
-                plan
-            }
-            // Shared Skills reject planning until the tracked source's baseline matches the
-            // copy on disk: read, back up, update the baseline, then plan and verify the
-            // plan's fingerprint matches the exact bytes just saved.
-            Err(error) if changed_copy(&error).is_some() => {
-                let raw = read_readable_copy(Path::new(&source.real_path), &resource)?;
-                let snapshot = raw.fingerprint_snapshot();
-                let files = raw.into_copy_files(&resource);
-                let copy_digest = files.copy_digest.clone();
-                self.save_copy_version(resource_id, &head, source, source.harness, files)?;
-                self.record_sources_taken_over(
-                    resource_id,
-                    resource.bundle_digest.as_str(),
-                    sources,
-                    &copy_digest,
-                )?;
-                #[cfg(test)]
-                self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
-                let plan =
-                    self.plain_install_plan(resource_id, resource.kind, first, &precondition)?;
-                let artifact_root = plan_artifact_root(&plan, Path::new(&source.real_path));
-                if snapshot.target_fingerprint(&artifact_root).as_deref()
-                    != Some(plan.expected_target_fingerprint())
-                {
-                    return Err(SqliteLibraryBackendError::conflict(
-                        "the copy changed before it could be saved",
-                    ));
-                }
-                plan
-            }
-            Err(error) => return Err(error),
-        };
-        #[cfg(test)]
-        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-        let current = self.current_resource(resource_id)?;
-        self.deliver_and_guard(library, &current, plan, first, targets, operation)
-    }
-
-    fn deliver_and_guard(
-        &mut self,
-        library: &LibraryId,
-        resource: &Resource,
-        plan: TargetInstallPlan,
-        first: &HarnessTarget,
-        targets: &[&HarnessTarget],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let resource_id = &resource.id;
-        let mut last = self.apply_planned_install(library, resource, plan, operation)?;
-        if matches!(last, Some(OperationResult::Completed(_))) {
-            self.sync_guard
-                .record_overwrite(resource_id, &first.id, self.edit_flow.now());
-        }
-        for &other in targets.iter().filter(|other| other.id != first.id) {
-            if let Some(installed) = self.install_current(library, resource_id, other, operation)? {
-                if matches!(installed, OperationResult::Completed(_)) {
-                    self.sync_guard
-                        .record_overwrite(resource_id, &other.id, self.edit_flow.now());
-                }
-                last = Some(installed);
-            }
-        }
-        Ok(last)
-    }
-
-    fn record_sources_taken_over(
-        &self,
-        resource_id: &ResourceId,
-        bundle_digest: &str,
-        sources: &[NativeSourceRef],
-        copy_digest: &str,
-    ) -> Result<(), SqliteLibraryBackendError> {
-        let source_ids = sources
-            .iter()
-            .map(|source| source.id.clone())
-            .collect::<Vec<_>>();
-        storage::authoring::LibraryWriteSession::acquire(&self.data_root)?
-            .record_source_take_over(
-                resource_id.as_str(),
-                bundle_digest,
-                &source_ids,
-                copy_digest,
-            )?;
-        Ok(())
-    }
-
-    pub(super) fn adopt_delivered_copy(
-        &mut self,
-        library: &LibraryId,
-        resource: &Resource,
-        receipt: &InstallationReceipt,
-        target: &HarnessTarget,
-        files: CopyFiles,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let origin = delivered_copy_origin(receipt, target, resource);
-        let former = Self::is_former_copy(resource, receipt, target);
-        // Read again, so exactly the bytes taken in are the ones replaced or removed below.
-        let raw = self.read_edit_as(resource, receipt, target, &files.kept_digest)?;
-        self.use_copy_as_head(resource, files, (&origin, CopyOrigin::EditedInHarness))?;
-        #[cfg(test)]
-        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-        if former {
-            self.settle_former_copy(receipt, &raw.files, operation)?;
-            return self.move_former_copy(library, &resource.id, target, operation);
-        }
-        let read = raw.target_fingerprint(Path::new(&receipt.artifact_root));
-        self.install_over_read_copy(library, &resource.id, target, read.as_deref(), operation)
-    }
-
-    /// The bytes at `receipt`'s copy, only while the edit in them is still the one that makes
-    /// the version `kept`.
-    fn read_edit_as(
-        &self,
-        resource: &Resource,
-        receipt: &InstallationReceipt,
-        target: &HarnessTarget,
-        kept: &str,
-    ) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
-        let raw = read_readable_copy(Path::new(&receipt.artifact_root), resource)?;
-        let current =
-            self.merged_edit_from_raw(resource, receipt, target, &raw.files, raw.single_file);
-        if current.is_none_or(|current| current.kept_digest != kept) {
-            return Err(SqliteLibraryBackendError::conflict(
-                "the copy changed before it could be taken in",
-            ));
-        }
-        Ok(raw)
-    }
-
-    /// What `receipt`'s copy may hold when the version `kept` replaces it: the delivered bytes,
-    /// or the edit that made that version. `None` when no copy is there.
-    pub(super) fn replaceable_fingerprint(
-        &self,
-        resource: &Resource,
-        receipt: &InstallationReceipt,
-        target: &HarnessTarget,
-        kept: &str,
-    ) -> Result<Option<String>, SqliteLibraryBackendError> {
-        let path = Path::new(&receipt.artifact_root);
-        // Read before the status, so an edit in between is found edited.
-        let Ok(raw) = read_raw_copy(path) else {
-            return Ok(None);
-        };
-        let status = crate::source_reconciliation::delivered_copy_status(
-            &self.harness_target_gateway,
-            resource,
-            target,
-            receipt,
-        );
-        let raw = if status == Some(InstallationStatus::Modified) {
-            self.read_edit_as(resource, receipt, target, kept)?
-        } else {
-            raw
-        };
-        Ok(raw.target_fingerprint(path))
-    }
-
-    /// [`Self::install_current`] over a copy read as `read`: one that changed since then holds
-    /// bytes the Library doesn't have, and stays.
-    pub(super) fn install_over_read_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        target: &HarnessTarget,
-        read: Option<&str>,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
-        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
-        if read.is_some_and(|read| read != plan.expected_target_fingerprint()) {
-            return Err(SqliteLibraryBackendError::conflict(
-                "the copy changed before it could be replaced",
-            ));
-        }
-        self.apply_planned_install(library, &resource, plan, operation)
-    }
-
-    /// Delivers `resource_id` under the name it has now, which takes its settled former copy away
-    /// once the new one is there. A path something else holds is left to the next pass, which
-    /// says so.
-    fn move_former_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        target: &HarnessTarget,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
-        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
-        if plan.replaces_unverified_files() {
-            return Ok(None);
-        }
-        self.apply_planned_install(library, &resource, plan, operation)
-    }
-
-    fn save_copy_version(
-        &self,
-        resource_id: &ResourceId,
-        expected_head: &RevisionId,
-        source: &NativeSourceRef,
-        harness: HarnessId,
-        files: CopyFiles,
-    ) -> Result<(), SqliteLibraryBackendError> {
-        storage::authoring::ResourceAuthoring::default().save_copy_revision(
-            &self.data_root,
-            resource_id,
-            expected_head,
-            (source, harness),
-            files
-                .files
-                .into_iter()
-                .map(|file| storage::authoring::AdoptedResourceFile {
-                    relative_path: file.manifest.relative_path,
-                    content: file.content,
-                    executable: file.manifest.executable,
-                    media_type: file.manifest.media_type,
-                })
-                .collect(),
-        )?;
-        Ok(())
-    }
-
-    pub(super) fn use_copy_as_head(
-        &self,
-        resource: &Resource,
-        files: CopyFiles,
-        origin: (&NativeSourceRef, CopyOrigin),
-    ) -> Result<(), SqliteLibraryBackendError> {
-        if resource.bundle_digest == files.kept_digest {
-            return Ok(());
-        }
-        storage::authoring::ResourceAuthoring::default().record_copy_revision(
-            &self.data_root,
-            resource.id.as_str(),
-            resource.bundle_digest.as_str(),
-            origin,
-            files
-                .files
-                .into_iter()
-                .map(|file| storage::authoring::AdoptedResourceFile {
-                    relative_path: file.manifest.relative_path,
-                    content: file.content,
-                    executable: file.manifest.executable,
-                    media_type: file.manifest.media_type,
-                })
-                .collect(),
-        )?;
-        Ok(())
-    }
-
-    /// Installs the Library's current version at `target` when its plan changes anything;
-    /// `None` when the Target already holds it. Callers have already saved any unverified copy at
-    /// `target` as a version, so replacing unverified files is allowed.
-    pub(super) fn install_current(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        target: &HarnessTarget,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
-        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
-        self.apply_planned_install(library, &resource, plan, operation)
-    }
-
-    fn apply_planned_install(
-        &mut self,
-        library: &LibraryId,
-        resource: &Resource,
-        plan: TargetInstallPlan,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let delivers = plan.needs_automatic_delivery(resource) || plan.replaces_unverified_files();
-        if !delivers {
-            return Ok(None);
-        }
-        Ok(Some(self.execute_mutation(
-            library,
-            &LibraryMutation::Install {
-                plan: Box::new(plan.into_plan()),
-            },
-            &operation.ledger_step(),
-        )?))
-    }
-
-    fn rendered_artifact_root(
-        &self,
-        resource_id: &ResourceId,
-        target: &HarnessTarget,
-    ) -> Result<Option<PathBuf>, SqliteLibraryBackendError> {
-        let Some(delivery) = self.with_index_store(|store| {
-            store.delivery_resource_with_files(&crate::RULES, resource_id.as_str())
-        })?
-        else {
-            return Ok(None);
-        };
-        let rendered = harnesses::catalog::render(&delivery.resource, &delivery.bundle, target)
-            .map_err(|error| {
-                SqliteLibraryBackendError::Target(TargetApplicationError::HarnessAdapter(Box::new(
-                    error,
-                )))
-            })?;
-        Ok(Some(
-            Path::new(&rendered.root_path).join(&rendered.artifact_relative_path),
-        ))
-    }
-
-    fn current_with_precondition(
-        &self,
-        resource_id: &ResourceId,
-    ) -> Result<(Resource, RevisionId, Precondition), SqliteLibraryBackendError> {
-        let resource = self.current_resource(resource_id)?;
-        let head = self.current_head_revision(resource_id)?;
-        let precondition = Precondition::HeadAndBundle {
-            head: head.clone(),
-            bundle_digest: resource.bundle_digest.clone(),
-        };
-        Ok((resource, head, precondition))
-    }
-
-    fn current_head_revision(
-        &self,
-        resource_id: &ResourceId,
-    ) -> Result<RevisionId, SqliteLibraryBackendError> {
-        self.with_index_store(|store| store.resource_head(resource_id))?
-            .map(|head| head.revision_id)
-            .ok_or_else(|| {
-                SqliteLibraryBackendError::conflict("the Resource has no current version")
-            })
-    }
-
-    pub(super) fn current_resource(
-        &self,
-        resource_id: &ResourceId,
-    ) -> Result<Resource, SqliteLibraryBackendError> {
-        self.with_index_store(|store| store.resource_metadata(resource_id.as_str()))?
-            .ok_or_else(|| {
-                SqliteLibraryBackendError::conflict("the Resource is no longer in the Library")
-            })
-    }
 }
 
-struct TakenInstructionReplacement {
-    snapshot: LibrarySnapshot,
-    resource: Resource,
+pub(super) struct TakenInstructionReplacement {
+    pub(super) snapshot: LibrarySnapshot,
+    pub(super) resource: Resource,
     target: HarnessTarget,
     head_revision_id: RevisionId,
     plan: TargetInstallPlan,
-    taken_path: PathBuf,
+    pub(super) taken_path: PathBuf,
     digest: String,
     /// The file is as another Instruction's delivery left it.
-    delivered: bool,
+    pub(super) delivered: bool,
     adopted: bool,
     kept_by_self: bool,
 }
 
-struct SyncableCopy {
-    target_ids: Vec<String>,
-    path: String,
-    reason: SyncableReason,
+pub(super) struct SyncableCopy {
+    pub(super) target_ids: Vec<String>,
+    pub(super) path: String,
+    pub(super) reason: SyncableReason,
 }
 
-enum SyncableReason {
+pub(super) enum SyncableReason {
     Syncable,
     Residual(TakenCopyReason),
 }
@@ -1631,217 +837,7 @@ fn push_grouped_syncable_copy(
     }
 }
 
-fn matching_syncable_targets<'a>(
-    detail: &'a ResourceDetail,
-    copy: &SyncableCopy,
-) -> Vec<&'a HarnessTarget> {
-    detail
-        .targets
-        .iter()
-        .filter(|target| copy.target_ids.iter().any(|id| id == target.id.as_str()))
-        .collect()
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct CopyFiles {
-    pub(super) copy_digest: String,
-    pub(super) kept_digest: String,
-    pub(super) files: Vec<domain::discovery::DiscoveryFile>,
-}
-
-struct RawCopyFiles {
-    single_file: bool,
-    files: Vec<domain::discovery::DiscoveryFile>,
-}
-
-struct RawFingerprintSnapshot {
-    single_file: bool,
-    manifests: Vec<ResourceFile>,
-}
-
-impl RawCopyFiles {
-    fn target_fingerprint(&self, artifact_root: &Path) -> Option<String> {
-        target_fingerprint_for_manifests(
-            self.single_file,
-            self.files.iter().map(|file| &file.manifest),
-            artifact_root,
-        )
-    }
-
-    fn fingerprint_snapshot(&self) -> RawFingerprintSnapshot {
-        RawFingerprintSnapshot {
-            single_file: self.single_file,
-            manifests: self
-                .files
-                .iter()
-                .map(|file| file.manifest.clone())
-                .collect(),
-        }
-    }
-
-    fn into_copy_files(self, resource: &Resource) -> CopyFiles {
-        let digest = |files: &[domain::discovery::DiscoveryFile]| {
-            harnesses::fingerprint::bundle_fingerprint(
-                &files
-                    .iter()
-                    .map(|file| file.manifest.clone())
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let copy_digest = digest(&self.files);
-        let mut files = self.files;
-        if self.single_file {
-            for file in &mut files {
-                file.manifest
-                    .relative_path
-                    .clone_from(&resource.entrypoint_path);
-            }
-        }
-        CopyFiles {
-            copy_digest,
-            kept_digest: digest(&files),
-            files,
-        }
-    }
-}
-
-impl RawFingerprintSnapshot {
-    fn target_fingerprint(&self, artifact_root: &Path) -> Option<String> {
-        target_fingerprint_for_manifests(self.single_file, self.manifests.iter(), artifact_root)
-    }
-}
-
-fn target_fingerprint_for_manifests<'a>(
-    single_file: bool,
-    manifests: impl IntoIterator<Item = &'a ResourceFile>,
-    artifact_root: &Path,
-) -> Option<String> {
-    let entries = manifests
-        .into_iter()
-        .map(|manifest| {
-            let path = if single_file {
-                artifact_root.to_path_buf()
-            } else {
-                let mut joined = artifact_root.to_path_buf();
-                for component in manifest.relative_path.split('/') {
-                    joined.push(component);
-                }
-                joined
-            };
-            Some(harnesses::fingerprint::TargetArtifactEntry {
-                path: path.to_str()?.to_owned(),
-                digest: manifest.digest.clone(),
-                executable: manifest.executable,
-                kind: harnesses::fingerprint::TargetEntryKind::File,
-                size: manifest.size,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(harnesses::fingerprint::target_fingerprint(&entries))
-}
-
-fn name_taken(other: &OtherResource) -> SqliteLibraryBackendError {
-    SqliteLibraryBackendError::conflict(format!(
-        "the {} “{}” already uses this name there",
-        other.kind.wire_value(),
-        other.name
-    ))
-}
-
-fn read_raw_copy(path: &Path) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
-    let single_file = path.is_file();
-    let files = harnesses::folder_import::read_copy(path)
-        .map_err(|_| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
-    Ok(RawCopyFiles { single_file, files })
-}
-
-fn read_readable_copy(
-    path: &Path,
-    resource: &Resource,
-) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
-    let raw = read_raw_copy(path)?;
-    if let Err(why) = crate::edit_review::check_copy_readable(&raw.files, raw.single_file, resource)
-    {
-        return Err(SqliteLibraryBackendError::conflict(format!(
-            "the copy can't be read: {why}"
-        )));
-    }
-    Ok(raw)
-}
-
-fn read_verified_copy(
-    path: &Path,
-    plan: &TargetInstallPlan,
-    resource: &Resource,
-) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
-    let artifact_root = plan_artifact_root(plan, path);
-    let raw = read_raw_copy(path)?;
-    if raw.target_fingerprint(&artifact_root).as_deref() != Some(plan.expected_target_fingerprint())
-    {
-        return Err(SqliteLibraryBackendError::conflict(
-            "the copy changed before it could be saved",
-        ));
-    }
-    if let Err(why) = crate::edit_review::check_copy_readable(&raw.files, raw.single_file, resource)
-    {
-        return Err(SqliteLibraryBackendError::conflict(format!(
-            "the copy can't be read: {why}"
-        )));
-    }
-    Ok(raw)
-}
-
-pub(super) fn read_copy_files(
-    path: &Path,
-    resource: &Resource,
-) -> Result<CopyFiles, SqliteLibraryBackendError> {
-    Ok(read_raw_copy(path)?.into_copy_files(resource))
-}
-
-fn plan_artifact_root(plan: &TargetInstallPlan, copy_path: &Path) -> PathBuf {
-    if let Some(shared) = &plan.plan.shared_source {
-        return PathBuf::from(&shared.artifact_path);
-    }
-    for change in &plan.plan.changes {
-        for ancestor in Path::new(&change.path).ancestors() {
-            if same_path(ancestor, copy_path) {
-                return ancestor.to_path_buf();
-            }
-        }
-    }
-    copy_path.to_path_buf()
-}
-
-fn matching_sources(resource: &Resource, copy_path: &Path) -> Vec<NativeSourceRef> {
-    resource
-        .sources
-        .iter()
-        .filter(|source| {
-            source.status != SourceStatus::Missing
-                && (same_path(Path::new(&source.logical_path), copy_path)
-                    || same_path(Path::new(&source.real_path), copy_path))
-        })
-        .cloned()
-        .collect()
-}
-
-fn matching_edited_receipt<'a>(
-    detail: &'a ResourceDetail,
-    targets: &[&'a HarnessTarget],
-    copy_path: &Path,
-) -> Option<(&'a InstallationReceipt, &'a HarnessTarget)> {
-    let matching = |prefer_owner: bool| {
-        targets.iter().find_map(|target| {
-            let receipt = edited_receipt(detail, target.id.as_str())?;
-            let owner_ok = !prefer_owner || receipt.linked_alias.is_none();
-            (owner_ok && same_path(Path::new(&receipt.artifact_root), copy_path))
-                .then_some((receipt, *target))
-        })
-    };
-    matching(true).or_else(|| matching(false))
-}
-
-fn edited_receipt<'a>(
+pub(super) fn edited_receipt<'a>(
     detail: &'a ResourceDetail,
     target_id: &str,
 ) -> Option<&'a InstallationReceipt> {
@@ -1852,29 +848,7 @@ fn edited_receipt<'a>(
     })
 }
 
-fn delivered_copy_origin(
-    receipt: &InstallationReceipt,
-    target: &HarnessTarget,
-    resource: &Resource,
-) -> NativeSourceRef {
-    NativeSourceRef {
-        id: receipt.id.to_string(),
-        harness: receipt.harness,
-        scope: receipt.scope,
-        project_id: target.project_id.clone(),
-        logical_path: receipt.artifact_root.clone(),
-        real_path: receipt.artifact_root.clone(),
-        format: resource.format,
-        adopted_digest: receipt.digest.clone(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::default(),
-        approved_digest: None,
-        observed_digest: None,
-    }
-}
-
-fn target_copy_origin(
+pub(super) fn target_copy_origin(
     path: &Path,
     target: &HarnessTarget,
     resource: &Resource,
@@ -1928,28 +902,4 @@ fn push_grouped_copy(
             reason,
         });
     }
-}
-
-fn other_instruction_holds_path(
-    resource_id: &ResourceId,
-    snapshot: &LibrarySnapshot,
-    taken_path: &Path,
-) -> bool {
-    let held_by_receipt = snapshot.installation_receipts.iter().any(|receipt| {
-        receipt.resource_id != *resource_id
-            && (same_path(Path::new(&receipt.artifact_root), taken_path)
-                || receipt
-                    .files
-                    .iter()
-                    .any(|file| same_path(Path::new(&file.absolute_path), taken_path)))
-    });
-    held_by_receipt
-        || snapshot.resources.iter().any(|other| {
-            other.id != *resource_id
-                && other.sources.iter().any(|source| {
-                    source.status != SourceStatus::Missing
-                        && (same_path(Path::new(&source.logical_path), taken_path)
-                            || same_path(Path::new(&source.real_path), taken_path))
-                })
-        })
 }

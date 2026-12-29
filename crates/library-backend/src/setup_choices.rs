@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::taken_instruction::read_copy_files;
+use super::copy_files::read_copy_files;
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, artifact_path};
 use domain::installation::HarnessTarget;
 use domain::resource::{NativeSourceRef, Resource, Scope, SourceStatus};

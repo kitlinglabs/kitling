@@ -103,7 +103,7 @@ impl SqliteLibraryBackend {
             return false;
         }
         !taking.any(|(target, delivery)| {
-            super::taken_instruction::same_path(&delivery, path)
+            super::copy_files::same_path(&delivery, path)
                 || (delivery.file_name() == path.file_name()
                     && self
                         .harness_target_gateway

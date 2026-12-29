@@ -6,9 +6,9 @@
 
 use super::{
     SqliteLibraryBackend, SqliteLibraryBackendError,
+    copy_files::{CopyFiles, read_copy_files, same_path},
     edit_review::{EditHold, ReviewContext, is_noise},
     source_reconciliation::ObservedSourceCopy,
-    taken_instruction::{CopyFiles, read_copy_files, same_path},
 };
 use domain::{
     identifiers::InstallationId,
