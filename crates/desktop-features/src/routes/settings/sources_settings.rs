@@ -135,17 +135,8 @@ pub(crate) fn stop_member_title(name: &str) -> String {
     format!("Stop updates to {}?", visible_text(name))
 }
 
-pub(crate) fn remove_detail(kinds: impl IntoIterator<Item = ResourceKind>) -> String {
-    let parts = kind_counts(kinds);
-    let total = parts.iter().map(|(count, _)| count).sum::<usize>();
-    let things = if parts.is_empty() {
-        "resources".to_owned()
-    } else {
-        kinds_in_words(&parts)
-    };
-    let verb = if total == 1 { "stays" } else { "stay" };
-    format!("Its {things} {verb}, without updates.")
-}
+/// Said when the Library no longer holds anything the source brought.
+pub(crate) const REMOVE_DETAIL: &str = "Its resources stay, without updates.";
 
 pub(crate) fn members_line(kinds: impl IntoIterator<Item = ResourceKind>) -> Option<String> {
     let parts = kind_counts(kinds);
@@ -952,25 +943,6 @@ mod tests {
         ] {
             assert!(line.split_whitespace().count() <= 8, "{line}");
         }
-    }
-
-    #[test]
-    fn remove_names_what_the_source_brings() {
-        use super::remove_detail;
-        use domain::resource::ResourceKind::{Agent, Command, Instruction, Skill};
-        assert_eq!(remove_detail([Skill]), "Its skill stays, without updates.");
-        assert_eq!(
-            remove_detail([Command, Command, Command]),
-            "Its 3 commands stay, without updates."
-        );
-        assert_eq!(
-            remove_detail([Agent, Skill, Skill]),
-            "Its 2 skills and 1 agent stay, without updates."
-        );
-        assert_eq!(
-            remove_detail([Instruction, Command, Skill, Agent, Skill]),
-            "Its 2 skills, 1 agent, 1 command and 1 instruction stay, without updates."
-        );
     }
 
     #[test]

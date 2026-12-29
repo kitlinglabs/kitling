@@ -21,8 +21,8 @@ use crate::routes::query_observation::{Observed, observe};
 use crate::routes::resources::resource_route::delete::SourceMemberTarget;
 use crate::routes::resources::resource_route::delete::sheet::OnConfirmed;
 use crate::routes::settings::sources_settings::{
-    REMOVE, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label, keep_members_label,
-    remove_detail, remove_marketplace_title, remove_members_detail, remove_title,
+    REMOVE, REMOVE_DETAIL, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label,
+    keep_members_label, remove_marketplace_title, remove_members_detail, remove_title,
     stop_member_title,
 };
 use crate::shell::library_link::LibraryLink;
@@ -34,7 +34,7 @@ use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::{ProposedSource, UpstreamSourceKind};
 use engine::ids::LibraryId;
 use engine::mutations::LibraryMutation;
-use engine::upstream::{LibrarySkill, UpstreamSourceStatus};
+use engine::upstream::{LibrarySkill, UpstreamMemberStatus, UpstreamSourceStatus};
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Window};
 use runtime::outcomes::LibraryMutationUpdate;
 use std::sync::Arc;
@@ -64,6 +64,67 @@ pub(crate) struct DiscoverFlow {
     /// left.
     unfollow_when_gone: Option<ProposedSource>,
     _subscriptions: Vec<gpui::Subscription>,
+}
+
+/// What someone chose when asked about removing a source, or a marketplace with all of its
+/// sources.
+enum RemoveAnswer {
+    Cancel,
+    KeepMembers,
+    DeleteMembers(Vec<SourceMemberTarget>),
+}
+
+/// Asks before removing what brings `members`: they stay without updates, or go too. Deleting is
+/// offered only when the Library still holds one.
+fn ask_remove(
+    title: &str,
+    members: &[&UpstreamMemberStatus],
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = RemoveAnswer> + use<> {
+    let targets = members
+        .iter()
+        .filter_map(|member| {
+            Some(SourceMemberTarget {
+                resource_id: member.resource_id.clone(),
+                name: member.name.clone(),
+                kind: member.kind?,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut buttons = vec![gpui::PromptButton::cancel("Cancel")];
+    let detail = if targets.is_empty() {
+        buttons.push(gpui::PromptButton::ok(REMOVE));
+        REMOVE_DETAIL.to_owned()
+    } else {
+        buttons.push(gpui::PromptButton::ok(keep_members_label(targets.len())));
+        buttons.push(gpui::PromptButton::new(delete_members_label(targets.len())));
+        let removable = members
+            .iter()
+            .filter_map(|member| {
+                Some(RemovableMember {
+                    name: member.name.clone(),
+                    kind: member.kind?,
+                    edited: member.locally_modified == Some(true),
+                })
+            })
+            .collect::<Vec<_>>();
+        remove_members_detail(&removable)
+    };
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        title,
+        Some(&detail),
+        &buttons,
+        cx,
+    );
+    async move {
+        match answer.await {
+            Ok(1) => RemoveAnswer::KeepMembers,
+            Ok(2) => RemoveAnswer::DeleteMembers(targets),
+            _ => RemoveAnswer::Cancel,
+        }
+    }
 }
 
 impl DiscoverFlow {
@@ -307,61 +368,12 @@ impl DiscoverFlow {
         let Some(status) = self.sources.read(cx).status(source_id).cloned() else {
             return;
         };
-        let members = status
-            .members
-            .iter()
-            .filter_map(|member| {
-                Some(SourceMemberTarget {
-                    resource_id: member.resource_id.clone(),
-                    name: member.name.clone(),
-                    kind: member.kind?,
-                })
-            })
-            .collect::<Vec<_>>();
         let title = remove_title(&list_name(&status.source.kind));
-        let (detail, delete_label) = if members.is_empty() {
-            (
-                remove_detail(status.members.iter().filter_map(|member| member.kind)),
-                None,
-            )
-        } else {
-            let removable = status
-                .members
-                .iter()
-                .filter_map(|member| {
-                    Some(RemovableMember {
-                        name: member.name.clone(),
-                        kind: member.kind?,
-                        edited: member.locally_modified == Some(true),
-                    })
-                })
-                .collect::<Vec<_>>();
-            (
-                remove_members_detail(&removable),
-                Some(delete_members_label(members.len())),
-            )
-        };
-        let keep_label = if members.is_empty() {
-            REMOVE
-        } else {
-            keep_members_label(members.len())
-        };
-        let mut buttons = vec![
-            gpui::PromptButton::cancel("Cancel"),
-            gpui::PromptButton::ok(keep_label),
-        ];
-        if let Some(label) = &delete_label {
-            buttons.push(gpui::PromptButton::new(label.clone()));
-        }
-        let confirmation = window.prompt(
-            gpui::PromptLevel::Warning,
-            &title,
-            Some(&detail),
-            &buttons,
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| match confirmation.await {
-            Ok(1) => {
+        let members = status.members.iter().collect::<Vec<_>>();
+        let answer = ask_remove(&title, &members, window, cx);
+        cx.spawn_in(window, async move |this, cx| match answer.await {
+            RemoveAnswer::Cancel => {}
+            RemoveAnswer::KeepMembers => {
                 let _ = this.update(cx, |this, cx| {
                     this.submit_source_change(
                         status.source.id.clone(),
@@ -374,10 +386,9 @@ impl DiscoverFlow {
                 });
             }
             // Outside this controller's update: the Delete sheet reads the Library.
-            Ok(2) => {
+            RemoveAnswer::DeleteMembers(members) => {
                 let _ = cx.update(|window, cx| delete(members, window, cx));
             }
-            _ => {}
         })
         .detach();
     }
@@ -408,59 +419,15 @@ impl DiscoverFlow {
             .iter()
             .map(|status| status.source.id.clone())
             .collect::<Vec<_>>();
-        let all_members = statuses.iter().flat_map(|status| status.members.iter());
-        let members = all_members
-            .clone()
-            .filter_map(|member| {
-                Some(SourceMemberTarget {
-                    resource_id: member.resource_id.clone(),
-                    name: member.name.clone(),
-                    kind: member.kind?,
-                })
-            })
-            .collect::<Vec<_>>();
         let title = remove_marketplace_title(&catalog.url.short_name(), statuses.len());
-        let (detail, delete_label) = if members.is_empty() {
-            (
-                remove_detail(all_members.filter_map(|member| member.kind)),
-                None,
-            )
-        } else {
-            let removable = all_members
-                .filter_map(|member| {
-                    Some(RemovableMember {
-                        name: member.name.clone(),
-                        kind: member.kind?,
-                        edited: member.locally_modified == Some(true),
-                    })
-                })
-                .collect::<Vec<_>>();
-            (
-                remove_members_detail(&removable),
-                Some(delete_members_label(members.len())),
-            )
-        };
-        let keep_label = if members.is_empty() {
-            REMOVE
-        } else {
-            keep_members_label(members.len())
-        };
-        let mut buttons = vec![
-            gpui::PromptButton::cancel("Cancel"),
-            gpui::PromptButton::ok(keep_label),
-        ];
-        if let Some(label) = &delete_label {
-            buttons.push(gpui::PromptButton::new(label.clone()));
-        }
-        let confirmation = window.prompt(
-            gpui::PromptLevel::Warning,
-            &title,
-            Some(&detail),
-            &buttons,
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| match confirmation.await {
-            Ok(1) => {
+        let members = statuses
+            .iter()
+            .flat_map(|status| &status.members)
+            .collect::<Vec<_>>();
+        let answer = ask_remove(&title, &members, window, cx);
+        cx.spawn_in(window, async move |this, cx| match answer.await {
+            RemoveAnswer::Cancel => {}
+            RemoveAnswer::KeepMembers => {
                 let _ = this.update(cx, |this, cx| {
                     this.unfollow_when_gone = Some(catalog);
                     for source_id in source_ids {
@@ -474,13 +441,12 @@ impl DiscoverFlow {
                 });
             }
             // Deleting a source's last member takes the source with it.
-            Ok(2) => {
+            RemoveAnswer::DeleteMembers(members) => {
                 let on_confirmed = Box::new(move |cx: &mut App| {
                     let _ = this.update(cx, |this, _| this.unfollow_when_gone = Some(catalog));
                 });
                 let _ = cx.update(|window, cx| delete(members, on_confirmed, window, cx));
             }
-            _ => {}
         })
         .detach();
     }
