@@ -184,6 +184,230 @@ fn a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable() -> Result<(
     Ok(())
 }
 
+/// Two Skills, each a copy in Codex's folder and a link to it in Claude Code's.
+fn linked_skills() -> Result<(tempfile::TempDir, tempfile::TempDir, Vec<ResourceId>), Box<dyn Error>>
+{
+    let library = tempdir()?;
+    let home = tempdir()?;
+    for root in [".codex", ".agents/skills", ".claude/skills"] {
+        fs::create_dir_all(home.path().join(root))?;
+    }
+    let environment = installed_home_environment(home.path());
+    let resources = ["First linked", "Second linked"]
+        .into_iter()
+        .map(|name| {
+            ResourceAuthoring::default()
+                .create_resource(library.path(), skill_input(name, &format!("# {name}\n")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut snapshot = load_test_snapshot(library.path())?;
+    apply_harness_inventory(&mut snapshot, &environment);
+    let owner = user_target(&snapshot.targets, HarnessId::Codex)?;
+    let alias = user_target(&snapshot.targets, HarnessId::ClaudeCode)?;
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    let mut ids = Vec::new();
+    for resource in &resources {
+        let resource_id = storage::test_support::test_id::<ResourceId>(resource.id.clone());
+        let CommandResult::LinkedInstallGroupPlan { plan, .. } =
+            coordinator.execute(LibraryCommand::PrepareLinkedInstallPlan {
+                generation: coordinator.current_generation()?,
+                resource_id: resource_id.clone(),
+                owner_target_id: owner.id.to_string(),
+                alias_target_id: alias.id.to_string(),
+                precondition: current_precondition(&coordinator, &resource.id)?,
+            })?
+        else {
+            return Err("linked plan missing".into());
+        };
+        coordinator.mutate(LibraryMutation::InstallLinkedGroup {
+            plan: Box::new(plan),
+        })?;
+        ids.push(resource_id);
+    }
+    assert_eq!(receipts_and_copies(library.path(), &ids)?, (4, 4));
+    Ok((library, home, ids))
+}
+
+#[test]
+fn a_turn_off_takes_each_link_and_its_copy_in_one_run() -> Result<(), Box<dyn Error>> {
+    // (where the run stops) => (what was counted, receipts kept, removals as recovery finds them)
+    for (point, removed, receipts, state, recommendation) in [
+        (None, 2, 0, OperationLedgerState::Complete, None),
+        (
+            Some(FailurePoint::NativeArtifactRemoved),
+            0,
+            4,
+            OperationLedgerState::RecoveryRequired,
+            Some(RecoveryRecommendation::Review),
+        ),
+        (
+            Some(FailurePoint::RunPublished),
+            0,
+            0,
+            OperationLedgerState::RecoveryRequired,
+            Some(RecoveryRecommendation::Complete),
+        ),
+    ] {
+        let (library, home, resource_ids) = linked_skills()?;
+        let turned_off = turn_off(library.path(), home.path(), &resource_ids, point)?;
+
+        assert_eq!(
+            turned_off
+                .iter()
+                .map(|resource| resource.removed)
+                .collect::<Vec<_>>(),
+            [removed; 2],
+            "{point:?}"
+        );
+        assert_eq!(
+            receipts_and_copies(library.path(), &resource_ids)?,
+            (receipts, 0),
+            "{point:?}"
+        );
+        for folder in [".agents/skills", ".claude/skills"] {
+            let left = fs::read_dir(home.path().join(folder))?.count();
+            assert_eq!(left, 0, "{point:?}: {folder}, a dangling link too");
+        }
+        let removals = removals_in(library.path(), state)?;
+        assert_eq!(removals.len(), 4, "{point:?}: each its own removal");
+        let reopened =
+            SqliteLibraryBackend::new(library.path(), installed_home_environment(home.path()));
+        for removal in &removals {
+            if let Some(recommendation) = recommendation {
+                assert_eq!(
+                    reopened.inspect_operation(removal)?.recommendation,
+                    recommendation,
+                    "{point:?}: {removal:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_stays_keeps_the_copy_it_points_at() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (library, home, resource_ids) = linked_skills()?;
+    let links = home.path().join(".claude/skills");
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o555))?;
+
+    let turned_off = turn_off(library.path(), home.path(), &resource_ids, None);
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o755))?;
+
+    assert_eq!(
+        turned_off?
+            .iter()
+            .map(|resource| (resource.removed, resource.left.len()))
+            .collect::<Vec<_>>(),
+        [(0, 2); 2]
+    );
+    assert_eq!(receipts_and_copies(library.path(), &resource_ids)?, (4, 4));
+    Ok(())
+}
+
+/// Another program changed the Library file of `resource_id`, so its bundle can't be read.
+fn damage(library: &Path, resource_id: &ResourceId) -> Result<(), Box<dyn Error>> {
+    fs::write(
+        library
+            .join("resources")
+            .join(resource_id.as_str())
+            .join("canonical/SKILL.md"),
+        "changed by another program",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_damaged_resource_keeps_its_copies_and_no_one_else_s() -> Result<(), Box<dyn Error>> {
+    for damaged in 0..2 {
+        let (library, home, resource_ids, copies) = delivered_skills()?;
+        damage(library.path(), &resource_ids[damaged])?;
+
+        let turned_off = turn_off(library.path(), home.path(), &resource_ids, None)?;
+
+        let left = |index: usize| receipts_and_copies(library.path(), &resource_ids[index..=index]);
+        assert_eq!(left(1 - damaged)?, (0, 0), "damaged: {damaged}");
+        assert_eq!(
+            left(damaged)?,
+            (copies / 2, copies / 2),
+            "damaged: {damaged}"
+        );
+        assert_eq!(
+            (turned_off[damaged].removed, turned_off[damaged].left.len()),
+            (0, copies / 2),
+            "the answer says what stayed"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn trashing_off_copies_records_what_moved_beside_a_damaged_resource() -> Result<(), Box<dyn Error>>
+{
+    let (library, home, trash) = (tempdir()?, tempdir()?, tempdir()?);
+    let copy = |name: &str| home.path().join(".claude/skills").join(name);
+    for name in ["first", "second"] {
+        fs::create_dir_all(copy(name))?;
+        fs::write(copy(name).join("SKILL.md"), skill_md(name, name, name))?;
+    }
+    let environment = installed_home_environment(home.path());
+    let coordinator = test_coordinator(
+        SqliteLibraryBackend::new(library.path(), environment.clone())
+            .with_trash_folder(trash.path()),
+    );
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discover_native_resources(&environment, &[])?
+            .candidates
+            .into_boxed_slice(),
+    })?;
+    let resources = load_test_snapshot(library.path())?.resources;
+    let id = |name: &str| {
+        resources
+            .iter()
+            .find(|resource| resource.name == name)
+            .map(|resource| resource.id.clone())
+            .ok_or("no such Resource")
+    };
+    let resource_ids = vec![id("first")?, id("second")?];
+    coordinator.mutate(LibraryMutation::TurnOff {
+        resource_ids: resource_ids.clone(),
+    })?;
+    damage(library.path(), &resource_ids[1])?;
+
+    let CommandResult::Mutation { outcome, .. } =
+        coordinator.mutate(LibraryMutation::TrashOffCopies {
+            resource_ids: resource_ids.clone(),
+        })?
+    else {
+        return Err("trashing answered with another result".into());
+    };
+
+    let MutationOutcome::OffCopiesTrashed { trashed, refused } = outcome else {
+        return Err("trashing answered with another outcome".into());
+    };
+    assert_eq!(trashed, resource_ids[..1]);
+    assert_eq!(
+        refused
+            .iter()
+            .map(|refused| &refused.resource_id)
+            .collect::<Vec<_>>(),
+        [&resource_ids[1]]
+    );
+    assert!(is_gone(&copy("first")) && copy("second").exists());
+    let mut statuses = LibraryStore::open(library.path())?
+        .resource_metadata(resource_ids[0].as_str())?
+        .ok_or("the first Resource is gone")?
+        .sources
+        .iter()
+        .map(|source| source.status)
+        .collect::<Vec<_>>();
+    statuses.dedup();
+    assert_eq!(statuses, [domain::resource::SourceStatus::Missing]);
+    Ok(())
+}
+
 /// Whether nothing is at `path`, not even a dangling link.
 fn is_gone(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)

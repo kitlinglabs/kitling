@@ -3,20 +3,23 @@
 //!
 //! The copies go in runs ([`MAX_REMOVALS_PER_RUN`] at most) that keep a lone removal's
 //! durability order for each copy (intent, durable rename, unlinks, publication) with one flush
-//! per folder and one publication per run. Recovery reads each removal as a lone one. Linked
-//! aliases go first, one at a time: the copy each points at is shared until the link is gone.
+//! per folder and one publication per run. Recovery reads each removal as a lone one. A Resource's
+//! linked aliases are unlinked before its own copies move: the copy each points at is shared until
+//! the link is gone, so a link that stays keeps its copy.
 
 use std::collections::{HashMap, HashSet};
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
-use domain::identifiers::ResourceId;
+use domain::identifiers::{ResourceId, RevisionId};
 use domain::installation::{HarnessTarget, InstallationReceipt};
-use domain::resource::SourceStatus;
+use domain::library::Project;
+use domain::resource::{Resource, SourceStatus};
 use engine::applications::{MutationExecution, OperationResult};
 use engine::ids::LibraryId;
 use engine::insights::deletion::{AvailabilityRemovalPlan, DeletionArtifactState};
 use engine::mutations::{CopyLeft, CopyLeftReason, LibraryMutation, MutationOutcome};
 use engine::operation::OperationContext;
+use engine::ports::HarnessTargetGateway as _;
 use harnesses::filesystem::QuarantinedArtifact;
 use storage::LibraryError;
 
@@ -30,10 +33,27 @@ struct OffRemoval {
     plan: AvailabilityRemovalPlan,
 }
 
-struct StartedRemoval {
-    step: OperationContext,
-    removal: OffRemoval,
-    quarantined: QuarantinedArtifact,
+/// An Off Resource's copies as its turn in a run finds them.
+struct OffResource {
+    resource: Resource,
+    head: RevisionId,
+    projects: Vec<Project>,
+    targets: Vec<HarnessTarget>,
+    installations: Vec<InstallationReceipt>,
+}
+
+#[derive(Default)]
+struct RemovalRun {
+    /// Links, already gone from their folders for good.
+    unlinked: Vec<(OperationContext, OffRemoval)>,
+    /// Copies moved aside, not flushed yet.
+    aside: Vec<((OperationContext, OffRemoval), QuarantinedArtifact)>,
+}
+
+impl RemovalRun {
+    const fn is_full(&self) -> bool {
+        self.unlinked.len() + self.aside.len() >= MAX_REMOVALS_PER_RUN
+    }
 }
 
 impl SqliteLibraryBackend {
@@ -66,7 +86,7 @@ impl SqliteLibraryBackend {
             let (resources, projects) = self.with_index_store(|store| {
                 let resources = resource_ids
                     .iter()
-                    .filter_map(|id| store.resource(id.as_str()).transpose())
+                    .filter_map(|id| store.resource_metadata(id.as_str()).transpose())
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((resources, store.projects()?))
             })?;
@@ -92,10 +112,6 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<HashMap<ResourceId, usize>, SqliteLibraryBackendError> {
         let mut removed = HashMap::new();
-        for resource_id in resource_ids {
-            let aliases = self.remove_linked_aliases_of_off(resource_id, operation)?;
-            *removed.entry(resource_id.clone()).or_default() += aliases;
-        }
         let mut resources = resource_ids.iter().peekable();
         let mut tried = HashSet::new();
         while resources.peek().is_some() && !operation.is_cancelled() {
@@ -131,23 +147,19 @@ impl SqliteLibraryBackend {
         let mut trashed_paths: Vec<(String, Vec<String>)> = Vec::new();
 
         for resource_id in resource_ids {
-            let (is_off, resource) = self.with_index_store(|store| {
-                Ok((
-                    store.is_off(resource_id.as_str())?,
-                    store.resource(resource_id.as_str())?,
-                ))
-            })?;
-            let result = match resource {
-                _ if !is_off => Err("This Resource is not turned off.".to_owned()),
-                None => Err("This Resource is no longer in the Library.".to_owned()),
-                Some(resource) => {
-                    let (gone, result) = self.trash_copies_of_off_locked(resource_id, &resource)?;
-                    if !gone.is_empty() {
-                        trashed_paths.push((resource_id.as_str().to_owned(), gone));
-                    }
-                    result
-                }
-            };
+            // Nothing of a Resource that can't be read moved: it is refused on its own, so what
+            // moved before it is still recorded.
+            let (gone, result) =
+                self.trash_copies_of_off_locked(resource_id)
+                    .unwrap_or_else(|error| {
+                        (
+                            Vec::new(),
+                            Err(format!("Couldn’t move copy to Trash: {error}")),
+                        )
+                    });
+            if !gone.is_empty() {
+                trashed_paths.push((resource_id.as_str().to_owned(), gone));
+            }
             match result {
                 Ok(()) => trashed.push(resource_id.clone()),
                 Err(reason) => refused.push(engine::mutations::RefusedResource {
@@ -177,16 +189,29 @@ impl SqliteLibraryBackend {
         Ok(MutationOutcome::OffCopiesTrashed { trashed, refused })
     }
 
-    /// Moves every copy of the Off `resource` to the Trash, reviewed as a deletion's are: a link
-    /// to files outside the folders Kitling may remove from leaves alone, and one copy that can't
-    /// be moved safely keeps them all. Returns the recorded paths whose copy is gone, also after
-    /// a move that failed part way, and why it stopped.
+    /// Moves every copy of the Off `resource_id` to the Trash, reviewed as a deletion's are: a
+    /// link to files outside the folders Kitling may remove from leaves alone, and one copy that
+    /// can't be moved safely keeps them all. Returns the recorded paths whose copy is gone, also
+    /// after a move that failed part way, and why it stopped. An error means nothing moved.
     fn trash_copies_of_off_locked(
         &self,
         resource_id: &ResourceId,
-        resource: &domain::resource::Resource,
     ) -> Result<(Vec<String>, Result<(), String>), SqliteLibraryBackendError> {
-        let (_, projects, targets, installations) =
+        let (is_off, known) = self.with_index_store(|store| {
+            Ok((
+                store.is_off(resource_id.as_str())?,
+                store.resource_metadata(resource_id.as_str())?.is_some(),
+            ))
+        })?;
+        if !is_off {
+            let reason = "This Resource is not turned off.".to_owned();
+            return Ok((Vec::new(), Err(reason)));
+        }
+        if !known {
+            let reason = "This Resource is no longer in the Library.".to_owned();
+            return Ok((Vec::new(), Err(reason)));
+        }
+        let (resource, projects, targets, installations) =
             self.load_resource_deletion_metadata(resource_id)?;
         let sources = resource
             .sources
@@ -202,7 +227,7 @@ impl SqliteLibraryBackend {
             return Ok((Vec::new(), Err(reason)));
         };
         let mut plan = self.resource_deletion_plan(
-            resource,
+            &resource,
             head.revision_id,
             &projects,
             &targets,
@@ -240,66 +265,6 @@ impl SqliteLibraryBackend {
         Ok((gone, result))
     }
 
-    fn remove_linked_aliases_of_off(
-        &self,
-        resource_id: &ResourceId,
-        operation: &OperationContext,
-    ) -> Result<usize, SqliteLibraryBackendError> {
-        let mut removed = 0;
-        let mut tried = HashSet::new();
-        while let Some((receipt_id, removal)) = self.next_alias_removal(resource_id, &tried)? {
-            tried.insert(receipt_id);
-            let mutation = LibraryMutation::RemoveAvailability {
-                plan: Box::new(removal),
-            };
-            match self.commit_step(&mutation, &operation.ledger_step()) {
-                Ok(OperationResult::Completed(_)) => removed += 1,
-                Ok(OperationResult::Cancelled) => break,
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        resource_id = %resource_id,
-                        "a copy of a Resource turned off could not be removed; it stays"
-                    );
-                }
-            }
-        }
-        Ok(removed)
-    }
-
-    fn next_alias_removal(
-        &self,
-        resource_id: &ResourceId,
-        tried: &HashSet<String>,
-    ) -> Result<Option<(String, AvailabilityRemovalPlan)>, SqliteLibraryBackendError> {
-        let (resource, projects, targets, installations) =
-            self.load_resource_deletion_metadata(resource_id)?;
-        let candidates = installations
-            .iter()
-            .filter(|receipt| receipt.linked_alias.is_some())
-            .filter(|receipt| !tried.contains(&receipt.id.to_string()))
-            .collect::<Vec<_>>();
-        if candidates.is_empty() {
-            return Ok(None);
-        }
-        let Some(head) = self.with_index_store(|store| store.resource_head(resource_id))? else {
-            return Ok(None);
-        };
-        let plan = self.resource_deletion_plan(
-            &resource,
-            head.revision_id,
-            &projects,
-            &targets,
-            &installations,
-        );
-        Ok(candidates.into_iter().find_map(|receipt| {
-            let id = receipt.id.to_string();
-            plan.receipt_removal(&id)
-                .filter(AvailabilityRemovalPlan::is_executable)
-                .map(|removal| (id, removal))
-        }))
-    }
-
     /// A Resource whose copies don't all fit stays in `resources` for the next run. `tried`
     /// names every receipt a run already took, so a copy that could not go is not taken again.
     /// Returns the Resource of each copy that went.
@@ -311,94 +276,145 @@ impl SqliteLibraryBackend {
     ) -> Result<Vec<ResourceId>, SqliteLibraryBackendError> {
         let _admission = self.acquire_admission()?;
         let _session = storage::authoring::LibraryWriteSession::acquire(&self.data_root)?;
-        let mut run = Vec::new();
+        let mut run = RemovalRun::default();
         while let Some(resource_id) = resources.peek() {
-            if operation.is_cancelled() {
+            if run.is_full() || operation.is_cancelled() {
                 break;
             }
-            let removals = match self.off_removals_locked(resource_id, tried) {
-                Ok(removals) => removals,
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        resource_id = %resource_id,
-                        "the copies of a Resource turned off could not be reviewed; they stay"
-                    );
-                    Vec::new()
+            match self.off_resource_locked(resource_id) {
+                Ok(Some(off)) => {
+                    if !self.take_copies_of_off(off, tried, &mut run, operation) {
+                        break;
+                    }
                 }
-            };
-            let room = MAX_REMOVALS_PER_RUN - run.len();
-            let fits = removals.len() <= room;
-            for removal in removals.into_iter().take(room) {
-                tried.insert(removal.receipt.id.to_string());
-                if let Some(started) = self.start_removal(removal, operation) {
-                    run.push(started);
-                }
-            }
-            if !fits {
-                break;
+                Ok(None) => {}
+                Err(error) => tracing::warn!(
+                    %error,
+                    resource_id = %resource_id,
+                    "the copies of a Resource turned off could not be reviewed; they stay"
+                ),
             }
             resources.next();
-            if run.len() == MAX_REMOVALS_PER_RUN {
-                break;
-            }
         }
         Ok(self.finish_removal_run(run, operation))
     }
 
-    /// The copies of the Off `resource_id` a run removes, reviewed under its write session:
-    /// each receipt not `tried` yet that alone accounts for its copy (never a linked alias:
-    /// those went first) and whose copy is still what Kitling wrote, or already gone.
-    fn off_removals_locked(
+    /// `None` when Kitling wrote no copy of it.
+    fn off_resource_locked(
         &self,
         resource_id: &ResourceId,
-        tried: &HashSet<String>,
-    ) -> Result<Vec<OffRemoval>, SqliteLibraryBackendError> {
+    ) -> Result<Option<OffResource>, SqliteLibraryBackendError> {
         let (resource, projects, targets, installations) =
             self.load_resource_deletion_metadata_locked(resource_id)?;
-        if installations.iter().all(|receipt| {
-            receipt.linked_alias.is_some() || tried.contains(&receipt.id.to_string())
-        }) {
-            return Ok(Vec::new());
+        if installations.is_empty() {
+            return Ok(None);
         }
-        let Some(head) =
-            self.with_authoritative_index_store_locked(|store| store.resource_head(resource_id))?
-        else {
-            return Ok(Vec::new());
-        };
-        let plan = self.resource_deletion_plan(
-            &resource,
-            head.revision_id,
-            &projects,
-            &targets,
-            &installations,
-        );
-        Ok(installations
+        let head =
+            self.with_authoritative_index_store_locked(|store| store.resource_head(resource_id))?;
+        Ok(head.map(|head| OffResource {
+            resource,
+            head: head.revision_id,
+            projects,
+            targets,
+            installations,
+        }))
+    }
+
+    /// Unlinks the links of `off`, then moves its own copies aside. Returns whether they all fit
+    /// in `run`.
+    fn take_copies_of_off(
+        &self,
+        mut off: OffResource,
+        tried: &mut HashSet<String>,
+        run: &mut RemovalRun,
+        operation: &OperationContext,
+    ) -> bool {
+        for link in self.off_removals(&off, tried, |receipt| receipt.linked_alias.is_some()) {
+            if run.is_full() {
+                return false;
+            }
+            tried.insert(link.receipt.id.to_string());
+            let unlinked = self.start_removal(&link, operation, || {
+                Ok(self
+                    .harness_target_gateway
+                    .remove(&link.target, &link.receipt)?)
+            });
+            if let Some((step, _)) = unlinked {
+                // The copy it pointed at is no longer shared with it.
+                off.installations
+                    .retain(|receipt| receipt.id != link.receipt.id);
+                run.unlinked.push((step, link));
+            }
+        }
+        for removal in self.off_removals(&off, tried, |receipt| receipt.linked_alias.is_none()) {
+            if run.is_full() {
+                return false;
+            }
+            tried.insert(removal.receipt.id.to_string());
+            let aside = self.start_removal(&removal, operation, || {
+                Ok(harnesses::workflow::quarantine_installation(
+                    &removal.target,
+                    &removal.receipt,
+                )?)
+            });
+            if let Some((step, quarantined)) = aside {
+                let quarantined = quarantined.unwrap_or_else(QuarantinedArtifact::absent);
+                run.aside.push(((step, removal), quarantined));
+            }
+        }
+        true
+    }
+
+    /// The `wanted` copies of `off` a run removes, reviewed under its write session: each receipt
+    /// not `tried` yet that alone accounts for its copy, whose copy is still what Kitling wrote,
+    /// or already gone.
+    fn off_removals(
+        &self,
+        off: &OffResource,
+        tried: &HashSet<String>,
+        wanted: impl Fn(&InstallationReceipt) -> bool,
+    ) -> Vec<OffRemoval> {
+        let receipts = off
+            .installations
             .iter()
-            .filter(|receipt| receipt.linked_alias.is_none())
-            .filter(|receipt| !tried.contains(&receipt.id.to_string()))
+            .filter(|receipt| wanted(receipt) && !tried.contains(&receipt.id.to_string()))
+            .collect::<Vec<_>>();
+        if receipts.is_empty() {
+            return Vec::new();
+        }
+        let plan = self.resource_deletion_plan(
+            &off.resource,
+            off.head.clone(),
+            &off.projects,
+            &off.targets,
+            &off.installations,
+        );
+        receipts
+            .into_iter()
             .filter_map(|receipt| {
                 let plan = plan
                     .receipt_removal(&receipt.id)
                     .filter(AvailabilityRemovalPlan::is_executable)?;
-                let target = crate::target_of(&targets, receipt)?.clone();
+                let target = crate::target_of(&off.targets, receipt)?.clone();
                 Some(OffRemoval {
-                    resource_name: resource.name.clone(),
+                    resource_name: off.resource.name.clone(),
                     receipt: receipt.clone(),
                     target,
                     plan,
                 })
             })
-            .collect())
+            .collect()
     }
 
-    /// `None` when it can't start; its operation then ends failed, or needs recovery once its
-    /// copy may have been touched.
-    fn start_removal(
+    /// Journals `removal` and takes its copy with `take`, unless the copy is already gone. `None`
+    /// when it can't start; its operation then ends failed, or needs recovery once its copy may
+    /// have been touched.
+    fn start_removal<T>(
         &self,
-        removal: OffRemoval,
+        removal: &OffRemoval,
         operation: &OperationContext,
-    ) -> Option<StartedRemoval> {
+        take: impl FnOnce() -> Result<T, SqliteLibraryBackendError>,
+    ) -> Option<(OperationContext, Option<T>)> {
         let step = operation.ledger_step();
         let mutation = LibraryMutation::RemoveAvailability {
             plan: Box::new(removal.plan.clone()),
@@ -414,21 +430,12 @@ impl SqliteLibraryBackend {
             .begin_admitted_operation_locked(&step, kind, &details)
             .and_then(|()| self.checkpoint_external_effect(&step))
             .and_then(|()| {
-                if removal.plan.artifact.state == DeletionArtifactState::Clean {
-                    Ok(harnesses::workflow::quarantine_installation(
-                        &removal.target,
-                        &removal.receipt,
-                    )?)
-                } else {
-                    Ok(QuarantinedArtifact::absent())
-                }
+                (removal.plan.artifact.state == DeletionArtifactState::Clean)
+                    .then(take)
+                    .transpose()
             });
         match started {
-            Ok(quarantined) => Some(StartedRemoval {
-                step,
-                removal,
-                quarantined,
-            }),
+            Ok(taken) => Some((step, taken)),
             Err(error) => {
                 self.fail_removal(&step, &error);
                 None
@@ -437,44 +444,11 @@ impl SqliteLibraryBackend {
     }
 
     /// Returns the Resource of each copy that went.
-    fn finish_removal_run(
-        &self,
-        run: Vec<StartedRemoval>,
-        operation: &OperationContext,
-    ) -> Vec<ResourceId> {
-        if run.is_empty() {
+    fn finish_removal_run(&self, run: RemovalRun, operation: &OperationContext) -> Vec<ResourceId> {
+        let mut gone = run.unlinked;
+        gone.extend(self.remove_copies_aside(run.aside));
+        if gone.is_empty() {
             return Vec::new();
-        }
-        let (removals, quarantined): (Vec<_>, Vec<_>) = run
-            .into_iter()
-            .map(|started| ((started.step, started.removal), started.quarantined))
-            .unzip();
-        let flushed = match harnesses::filesystem::flush_quarantines(quarantined) {
-            Ok(flushed) => flushed,
-            Err(failed) => {
-                let error = SqliteLibraryBackendError::from(failed.error);
-                for artifact in failed.artifacts {
-                    if let Err(error) = artifact.restore() {
-                        tracing::warn!(%error, "a quarantined copy could not be put back");
-                    }
-                }
-                for (step, _) in &removals {
-                    self.fail_removal(step, &error);
-                }
-                return Vec::new();
-            }
-        };
-        let mut gone = Vec::with_capacity(removals.len());
-        for ((step, removal), flushed) in removals.into_iter().zip(flushed) {
-            let removed = harnesses::workflow::remove_quarantined_installation(
-                &removal.target,
-                &removal.receipt,
-                flushed,
-            );
-            match removed {
-                Ok(()) => gone.push((step, removal)),
-                Err(error) => self.fail_removal(&step, &error.into()),
-            }
         }
         let written = gone
             .iter()
@@ -518,6 +492,43 @@ impl SqliteLibraryBackend {
                 }
             })
             .collect()
+    }
+
+    /// Flushes each folder once, then deletes each copy moved aside. Returns the removals whose
+    /// copy went.
+    fn remove_copies_aside(
+        &self,
+        aside: Vec<((OperationContext, OffRemoval), QuarantinedArtifact)>,
+    ) -> Vec<(OperationContext, OffRemoval)> {
+        let (removals, quarantined): (Vec<_>, Vec<_>) = aside.into_iter().unzip();
+        let flushed = match harnesses::filesystem::flush_quarantines(quarantined) {
+            Ok(flushed) => flushed,
+            Err(failed) => {
+                let error = SqliteLibraryBackendError::from(failed.error);
+                for artifact in failed.artifacts {
+                    if let Err(error) = artifact.restore() {
+                        tracing::warn!(%error, "a quarantined copy could not be put back");
+                    }
+                }
+                for (step, _) in &removals {
+                    self.fail_removal(step, &error);
+                }
+                return Vec::new();
+            }
+        };
+        let mut gone = Vec::with_capacity(removals.len());
+        for ((step, removal), flushed) in removals.into_iter().zip(flushed) {
+            let removed = harnesses::workflow::remove_quarantined_installation(
+                &removal.target,
+                &removal.receipt,
+                flushed,
+            );
+            match removed {
+                Ok(()) => gone.push((step, removal)),
+                Err(error) => self.fail_removal(&step, &error.into()),
+            }
+        }
+        gone
     }
 
     fn publish_removal_run(
@@ -594,7 +605,12 @@ impl SqliteLibraryBackend {
         &self,
         resource_id: &ResourceId,
     ) -> Result<Vec<CopyLeft>, SqliteLibraryBackendError> {
-        let (resource, _, _, installations) = self.load_resource_deletion_metadata(resource_id)?;
+        let (resource, installations) = self.with_index_store(|store| {
+            Ok((
+                store.resource_metadata(resource_id.as_str())?,
+                store.installations_for_resource(resource_id.as_str())?,
+            ))
+        })?;
         let mut left = Vec::new();
         let copies = installations
             .iter()
@@ -604,8 +620,8 @@ impl SqliteLibraryBackend {
             })
             .chain(
                 resource
-                    .sources
                     .iter()
+                    .flat_map(|resource| &resource.sources)
                     .filter(|source| source.status != SourceStatus::Missing)
                     .map(|source| CopyLeft {
                         harness: source.harness,
