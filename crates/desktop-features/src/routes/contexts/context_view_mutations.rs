@@ -350,7 +350,7 @@ impl ContextView {
                 }
         );
         let Some(receiver) = handle.mutate_context(mutation) else {
-            self.error = Some("The Context mutation queue is full. Try again in a moment.".into());
+            self.error = Some(crate::presenters::LIBRARY_BUSY.into());
             cx.notify();
             return false;
         };
@@ -451,7 +451,31 @@ impl ContextView {
             };
             let (inside, outside) = split_inside(&root, &paths);
             let _ = view.update_in(cx, |this, window, cx| {
-                if !outside.is_empty() {
+                let current = collection
+                    .files
+                    .iter()
+                    .map(|file| file.path.as_str())
+                    .collect::<std::collections::HashSet<_>>();
+                let files = inside
+                    .into_iter()
+                    .filter(|path| !current.contains(path.as_str()))
+                    .collect::<Vec<_>>();
+                // A change that can't be sent says why itself.
+                let refused = !files.is_empty()
+                    && !this.submit_mutation(
+                        ContextMutation::Save {
+                            save: ContextSave {
+                                context: Some(collection.id.to_string()),
+                                files,
+                                ..ContextSave::default()
+                            },
+                            expected_updated_at: None,
+                        },
+                        window,
+                        cx,
+                    );
+                // Said after the change is sent: sending clears the last message.
+                if !refused && !outside.is_empty() {
                     this.error = Some(
                         format!(
                             "Only files in the project folder can be added; {} {} left out.",
@@ -462,33 +486,6 @@ impl ContextView {
                     );
                     cx.notify();
                 }
-                if inside.is_empty() {
-                    return;
-                }
-                let current = collection
-                    .files
-                    .iter()
-                    .map(|file| file.path.as_str())
-                    .collect::<std::collections::HashSet<_>>();
-                let files = inside
-                    .into_iter()
-                    .filter(|path| !current.contains(path.as_str()))
-                    .collect::<Vec<_>>();
-                if files.is_empty() {
-                    return;
-                }
-                this.submit_mutation(
-                    ContextMutation::Save {
-                        save: ContextSave {
-                            context: Some(collection.id.to_string()),
-                            files,
-                            ..ContextSave::default()
-                        },
-                        expected_updated_at: None,
-                    },
-                    window,
-                    cx,
-                );
             });
         })
         .detach();
@@ -518,6 +515,8 @@ impl ContextView {
             return;
         };
         let Some(handle) = self.collections.request_handle().cloned() else {
+            self.error = Some(crate::presenters::LIBRARY_REOPENING.into());
+            cx.notify();
             return;
         };
         // Files may have changed since the last render, so render again and copy that.

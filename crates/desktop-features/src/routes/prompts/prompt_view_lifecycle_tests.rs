@@ -1027,6 +1027,35 @@ fn a_full_prompt_queue_is_retried_quietly(cx: &mut gpui::TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn saving_while_the_library_reopens_says_so_and_keeps_the_edit(cx: &mut gpui::TestAppContext) {
+    let (_library, prompts, shell, view, cx) = open_prompts_in_shell(cx);
+    let chosen = closed_prompt(&prompts, &view, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.accept_prompt(chosen.clone(), window, cx);
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, reopen_shell);
+    view.update_in(cx, |view, window, cx| {
+        assert!(
+            view.prompts.request_handle().is_none(),
+            "the Library is still attached"
+        );
+        view.save(window, cx);
+        assert_eq!(view.error, None, "there is nothing to save yet");
+        view.body.update(cx, |body, cx| {
+            body.set_value("Edited", window, cx);
+        });
+        view.save(window, cx);
+        assert_eq!(
+            view.error,
+            Some(crate::presenters::LIBRARY_REOPENING.into())
+        );
+        assert!(view.authoring.is_dirty());
+    });
+    crate::test_harness::settle_library(cx);
+}
+
 fn prompt_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::Prompt, answer)
 }

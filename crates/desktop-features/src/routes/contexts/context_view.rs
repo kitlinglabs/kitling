@@ -928,6 +928,10 @@ impl ContextView {
         self.authoring
             .set_body_str(&self.document_body.read(cx).value());
         let Some(request_handle) = self.collections.request_handle().cloned() else {
+            if self.authoring.is_dirty() {
+                self.error = Some(crate::presenters::LIBRARY_REOPENING.into());
+                cx.notify();
+            }
             return;
         };
         let Some((save, mutation)) = self.authoring.begin_save() else {
@@ -935,7 +939,7 @@ impl ContextView {
         };
         let Some(receiver) = request_handle.mutate_context(mutation) else {
             self.authoring.reject_save(save);
-            self.error = Some("The Context mutation queue is full. Try again in a moment.".into());
+            self.error = Some(crate::presenters::LIBRARY_BUSY.into());
             cx.notify();
             return;
         };

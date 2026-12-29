@@ -15,7 +15,7 @@ use desktop_app::help::{
 use desktop_app::host::Host;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
-use desktop_ui::primitives::status::text_line;
+use desktop_ui::primitives::status::{Tone, text_line, warning_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use engine::read_models::{HarnessVersionSummary, LibraryStatusReadModel};
 use gpui::{
@@ -93,6 +93,7 @@ pub(crate) struct ReportProblemSheet {
     include_logs: bool,
     shown: Expanded,
     copied: bool,
+    browser_unavailable: bool,
     sheet_handle: Option<crate::shell::native_sheet::NativeSheetHandle>,
     _read: Task<()>,
     _description_changed: gpui::Subscription,
@@ -159,6 +160,7 @@ impl ReportProblemSheet {
             include_logs: true,
             shown: Expanded::default(),
             copied: false,
+            browser_unavailable: false,
             sheet_handle: None,
             _read: read,
             _description_changed: description_changed,
@@ -195,7 +197,9 @@ impl ReportProblemSheet {
         cx.notify();
     }
 
-    fn open_issue(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the issue and closes the sheet. When the browser can't open, the sheet stays, with
+    /// the report and its Copy button.
+    fn open_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let link = issue_link(
             &domain::issue::title(&self.description_text(cx)),
             &self.report(cx),
@@ -203,29 +207,23 @@ impl ReportProblemSheet {
         if let Some(text) = &link.clipboard {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }
-        let opened = (Host::get(cx).open_browser)(&link.url);
+        if let Err(error) = (Host::get(cx).open_browser)(&link.url) {
+            tracing::warn!(%error, "the new issue couldn't be opened");
+            self.browser_unavailable = true;
+            cx.notify();
+            return;
+        }
         if let Some(handle) = &self.sheet_handle {
             handle.close(cx);
         } else if window.sheet_parent().is_some() {
             window.remove_window();
         }
-        match opened {
-            Err(error) => {
-                tracing::warn!(%error, "the new issue couldn't be opened");
-                crate::shell::native_sheet::push_host_notification(
-                    window,
-                    Notification::warning(BROWSER_UNAVAILABLE),
-                    cx,
-                );
-            }
-            Ok(()) if link.clipboard.is_some() => {
-                crate::shell::native_sheet::push_host_notification(
-                    window,
-                    Notification::info(ON_CLIPBOARD),
-                    cx,
-                );
-            }
-            Ok(()) => {}
+        if link.clipboard.is_some() {
+            crate::shell::native_sheet::push_host_notification(
+                window,
+                Notification::info(ON_CLIPBOARD),
+                cx,
+            );
         }
     }
 
@@ -431,6 +429,14 @@ impl gpui::Render for ReportProblemSheet {
             .gap_4()
             // Room for the field's focus ring, which the dialog body would clip.
             .py_1()
+            .when(self.browser_unavailable, |this| {
+                this.child(warning_line(
+                    "report-browser-unavailable",
+                    BROWSER_UNAVAILABLE,
+                    Tone::Warning,
+                    cx,
+                ))
+            })
             .children(
                 self.trigger
                     .as_ref()

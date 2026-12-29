@@ -13,7 +13,8 @@ use gpui_component::input::InputEvent;
 
 use super::{ReportProblemSheet, ReportTrigger, open};
 use crate::routes::settings::help_presenters::{
-    COPIED_REPORT, COPY_REPORT, DELIVERY_ERROR, PREVIEW_DIAGNOSTICS, issue_link,
+    BROWSER_UNAVAILABLE, COPIED_REPORT, COPY_REPORT, DELIVERY_ERROR, OPEN_GITHUB_ISSUE,
+    PREVIEW_DIAGNOSTICS, issue_link,
 };
 
 struct FakeHelp {
@@ -251,6 +252,47 @@ fn click(label: &str, cx: &mut VisualTestContext) {
         }
     }
     panic!("no {label}");
+}
+
+#[gpui::test]
+fn a_browser_that_cannot_open_keeps_the_report(cx: &mut TestAppContext) {
+    let (cx, _) = window(
+        Arc::new(FakeHelp {
+            lines: Vec::new(),
+            sessions: Mutex::default(),
+        }),
+        cx,
+    );
+    cx.update(|_, cx| {
+        Host {
+            open_browser: Arc::new(|_: &str| {
+                Err(desktop_app::account::AccountClientError::BrowserUnavailable)
+            }),
+            ..Host::get(cx)
+        }
+        .install(cx);
+    });
+    let sheet = open_sheet(None, cx);
+    let description = sheet.read_with(cx, |sheet, _| sheet.description.clone());
+    description.update_in(cx, |description, window, cx| {
+        description.set_value("It broke", window, cx);
+    });
+
+    click(OPEN_GITHUB_ISSUE, cx);
+
+    assert_eq!(crate::test_harness::dialog_layers(cx), 1, "the sheet stays");
+    assert!(
+        labels(cx).iter().any(|label| label == BROWSER_UNAVAILABLE),
+        "it says why"
+    );
+    click(COPY_REPORT, cx);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert!(
+        copied
+            .as_deref()
+            .is_some_and(|report| report.contains("It broke")),
+        "{copied:?}"
+    );
 }
 
 #[gpui::test]

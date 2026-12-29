@@ -724,15 +724,15 @@ impl PromptView {
                         return;
                     }
                     let Some(handle) = this.prompts.request_handle().cloned() else {
+                        this.error = Some(crate::presenters::LIBRARY_REOPENING.into());
+                        cx.notify();
                         return;
                     };
                     let Some(receiver) = handle.mutate_prompt(PromptMutation::Delete {
                         id: prompt.id.clone(),
                         expected: engine::content::ContentPrecondition::from_prompt(&prompt),
                     }) else {
-                        this.error = Some(
-                            "The Prompt mutation queue is full. Try again in a moment.".into(),
-                        );
+                        this.error = Some(crate::presenters::LIBRARY_BUSY.into());
                         cx.notify();
                         return;
                     };
@@ -779,6 +779,10 @@ impl PromptView {
             return;
         }
         let Some(request_handle) = self.prompts.request_handle().cloned() else {
+            if self.authoring.is_dirty() {
+                self.error = Some(crate::presenters::LIBRARY_REOPENING.into());
+                cx.notify();
+            }
             return;
         };
         let Some((save, mutation)) = self.authoring.begin_save() else {
@@ -786,7 +790,7 @@ impl PromptView {
         };
         let Some(receiver) = request_handle.mutate_prompt(mutation) else {
             self.authoring.reject_save(save);
-            self.error = Some("The Prompt mutation queue is full. Try again in a moment.".into());
+            self.error = Some(crate::presenters::LIBRARY_BUSY.into());
             cx.notify();
             return;
         };

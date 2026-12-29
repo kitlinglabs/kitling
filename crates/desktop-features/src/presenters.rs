@@ -228,6 +228,7 @@ pub(crate) fn preference_error_message(error: &PreferenceError) -> String {
 }
 
 pub(crate) const LIBRARY_REOPENING: &str = "Your Library is reopening. Try again in a moment.";
+pub(crate) const LIBRARY_BUSY: &str = "Your Library is busy. Try again in a moment.";
 
 pub(crate) fn supervisor_error_message(error: &SupervisorError) -> String {
     match error {

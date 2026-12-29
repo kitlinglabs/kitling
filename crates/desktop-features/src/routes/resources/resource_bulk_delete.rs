@@ -5,8 +5,8 @@
 //! it was, and the run deletes the rest; only a failure of the whole run stops it. One notice
 //! says what was deleted and what wasn't, grouped by why.
 
-use super::{LIBRARY_BUSY, ResourceDeletionContext, deletion_removed_current_selection};
-use crate::presenters::user_operation_error;
+use super::{ResourceDeletionContext, deletion_removed_current_selection};
+use crate::presenters::{LIBRARY_BUSY, user_operation_error};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};

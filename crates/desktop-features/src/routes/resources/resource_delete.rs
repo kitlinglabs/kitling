@@ -4,7 +4,7 @@
 //! Remove copy asks, plans, and submits. Each is checked against the version it
 //! started from.
 
-use crate::presenters::user_operation_error;
+use crate::presenters::{LIBRARY_BUSY, user_operation_error};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::delete_sheet_presenters::{
@@ -35,7 +35,6 @@ const SELECT_FIRST: &str = "Select a resource and wait for its details to load."
 const CHANGE_PENDING: &str = "This one already has a change in progress.";
 const LIBRARY_LOADING: &str = "Your Library is still loading. Try again in a moment.";
 const COULDNT_READ_MEMBERS: &str = "Couldn’t read what it brought. Try again in a moment.";
-const LIBRARY_BUSY: &str = "Your Library is busy. Try again in a moment.";
 const CHANGED_BEFORE_DELETION: &str = "It changed before deletion started. Refresh and try again.";
 const CHANGED_WHILE_REVIEWED: &str =
     "The item changed while its deletion was being reviewed. Refresh and try again.";

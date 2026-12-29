@@ -1206,8 +1206,85 @@ fn a_context_change_refused_while_detached_says_so(cx: &mut TestAppContext) {
             ));
             assert!(view.error.is_some(), "the refused change said nothing");
         }
+        let said = Some(gpui::SharedString::from(
+            crate::presenters::LIBRARY_REOPENING,
+        ));
+        view.error = None;
+        view.save(window, cx);
+        assert_eq!(view.error, said, "Save");
+        assert!(view.has_unsaved_changes());
+        view.error = None;
+        view.copy_context(cx);
+        assert_eq!(view.error, said, "Copy");
     });
     settle_library(cx);
+}
+
+#[gpui::test]
+fn files_outside_the_project_are_said_to_be_left_out(cx: &mut TestAppContext) {
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("skill: {error}"));
+    let folder = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let folder = folder
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let project = folder.join("app");
+    std::fs::create_dir_all(&project).unwrap_or_else(|error| panic!("{error}"));
+    let (inside, outside) = (project.join("notes.md"), folder.join("other.md"));
+    for file in [&inside, &outside] {
+        std::fs::write(file, "# Notes\n").unwrap_or_else(|error| panic!("{error}"));
+    }
+    let (shell, cx) = open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.library.update(cx, |library, cx| {
+            library.add_project_from_path(&project, window, cx);
+        });
+    });
+    settle_library(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle_library(cx);
+    let view = shell.update_in(cx, |shell, window, cx| {
+        shell.show_contexts(&crate::actions::ShowContexts, window, cx);
+        shell.context_view(window, cx)
+    });
+    settle_library(cx);
+    let project_id = view.read_with(cx, |view, _| view.projects[0].id.clone());
+    let work = library
+        .save_context(ContextSave {
+            title: Some("Work".into()),
+            project_id: Some(project_id),
+            notes: vec![proposed_note("rules.md", "Rules")],
+            ..ContextSave::default()
+        })
+        .unwrap_or_else(|error| panic!("save the Work context: {error}"));
+    view.update_in(cx, |view, window, cx| {
+        view.select_collection(work.id.as_str(), window, cx);
+    });
+    settle_library(cx);
+
+    view.update_in(cx, |view, window, cx| view.add_files(window, cx));
+    cx.simulate_path_prompt_response(|_| Some(vec![inside.clone(), outside.clone()]));
+    settle_library(cx);
+
+    view.read_with(cx, |view, _| {
+        let files = view.detail.as_ref().map(|detail| {
+            detail
+                .files
+                .iter()
+                .map(|file| file.path.as_str().to_owned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(files, Some(vec!["notes.md".to_owned()]));
+        assert_eq!(
+            view.error.as_deref(),
+            Some("Only files in the project folder can be added; 1 was left out.")
+        );
+    });
 }
 
 #[gpui::test]
