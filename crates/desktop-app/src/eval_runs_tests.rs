@@ -816,6 +816,48 @@ fn a_run_asked_for_while_another_goes_queues_and_goes_after_it(cx: &mut TestAppC
     assert_eq!(finished(&events), 2);
 }
 
+/// Each run is planned on its own, so the second can be ready, and take the lane, first.
+#[gpui::test]
+fn the_run_that_begins_first_is_the_one_shown_and_stopped(cx: &mut TestAppContext) {
+    let library = Rc::new(FakeLibrary::default());
+    *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));
+    let (runs, _events) = eval_runs(&library, cx);
+    let first = library.queue_run("run-1");
+    let second = library.queue_run("run-2");
+    for _ in 0..2 {
+        assert!(runs.update(cx, |runs, cx| runs.start(
+            update_check(),
+            TrialStats::default(),
+            cx
+        )));
+    }
+    cx.run_until_parked();
+    let order = |cx: &mut TestAppContext| {
+        runs.read_with(cx, |runs, _| {
+            runs.current()
+                .into_iter()
+                .chain(runs.queued())
+                .filter_map(|run| run.run_id.as_ref().map(|id| id.as_str().to_owned()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let _ = second
+        .events
+        .try_send(EvalRunEvent::Begun { started_at_ms: 5 });
+    cx.run_until_parked();
+    assert_eq!(order(cx), ["run-2", "run-1"]);
+
+    runs.update(cx, EvalRuns::stop);
+    assert_eq!(*library.cancelled.borrow(), [run_id_of("run-2")]);
+    let _ = second.events.try_send(finished_ok());
+    drop(second);
+    let _ = first
+        .events
+        .try_send(EvalRunEvent::Begun { started_at_ms: 9 });
+    cx.run_until_parked();
+    assert_eq!(order(cx), ["run-1"]);
+}
+
 #[gpui::test]
 fn a_paused_run_says_why_and_a_raised_budget_reaches_it(cx: &mut TestAppContext) {
     use engine::eval_run::RunPause;

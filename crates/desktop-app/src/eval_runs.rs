@@ -706,9 +706,13 @@ impl EvalRuns {
             EvalRunEvent::Paused { pause, at_ms } => self.on_paused(key, Some(pause), at_ms, cx),
             EvalRunEvent::Resumed { at_ms } => self.on_paused(key, None, at_ms, cx),
             EvalRunEvent::Finished(_) => {}
-            event @ (EvalRunEvent::Begun { .. }
-            | EvalRunEvent::Planned(_)
-            | EvalRunEvent::TrialFinished(_)) => self.on_live(key, event, cx),
+            event @ EvalRunEvent::Begun { .. } => {
+                self.show_begun(key);
+                self.on_live(key, event, cx);
+            }
+            event @ (EvalRunEvent::Planned(_) | EvalRunEvent::TrialFinished(_)) => {
+                self.on_live(key, event, cx);
+            }
         }
     }
 
@@ -802,6 +806,22 @@ impl EvalRuns {
         cx.emit(EvalRunsEvent::Changed);
         cx.notify();
         true
+    }
+
+    /// Makes the run that began the one shown and stopped, ahead of one still being planned.
+    /// Each is planned on its own, so they need not begin in the order they were asked for.
+    fn show_begun(&mut self, key: u64) {
+        let planning = self.run.as_ref().is_some_and(|run| {
+            run.live
+                .as_ref()
+                .is_some_and(|live| live.started_at_ms.is_none())
+        });
+        if planning
+            && let Some(index) = self.queued.iter().position(|run| run.key == key)
+            && let Some(waiting) = self.run.replace(self.queued.remove(index))
+        {
+            self.queued.insert(0, waiting);
+        }
     }
 
     fn run_mut(&mut self, key: u64) -> Option<&mut EvalRun> {
