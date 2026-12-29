@@ -1,7 +1,8 @@
 //! The library write lock, operation admission, and the write session that holds them.
 
 use super::bundle_transaction::{
-    CanonicalBundleRemoval, commit_authority_with_removals, commit_resource_metadata, manifest_for,
+    AuthorityChange, CanonicalBundleRemoval, commit_authority, commit_resource_metadata,
+    manifest_for,
 };
 use super::fs_support::{io_error, reject_symlink};
 use super::installation::{record_installation_locked, record_installation_removal_locked};
@@ -611,7 +612,12 @@ impl LibraryWriteSession {
                 },
             )
             .collect::<Vec<_>>();
-        commit_authority_with_removals(self, &snapshot, &bundles, &SystemDependencies, true)?;
+        commit_authority(
+            self,
+            &snapshot,
+            &SystemDependencies,
+            AuthorityChange::Remove(&bundles),
+        )?;
         prune_capsules(self);
         Ok(snapshot)
     }
@@ -697,8 +703,13 @@ impl LibraryWriteSession {
         if removals.is_empty() {
             commit_resource_metadata(self, &snapshot, &unlinked)?;
         } else {
-            // Kept Resources lose the removed Project's sources: a full publication.
-            commit_authority_with_removals(self, &snapshot, &removals, &SystemDependencies, false)?;
+            // Kept Resources lose the removed Project's sources.
+            commit_authority(
+                self,
+                &snapshot,
+                &SystemDependencies,
+                AuthorityChange::RemoveAndUpdate(&removals),
+            )?;
         }
         prune_capsules(self);
         Ok(removed

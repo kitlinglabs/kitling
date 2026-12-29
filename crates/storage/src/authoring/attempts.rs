@@ -1,6 +1,8 @@
 //! Saving an agent's attempt at a Resource without publishing it, and publishing one
 
-use super::bundle_transaction::{commit_attempt_publication, read_bundle};
+use super::bundle_transaction::{
+    AuthorityChange, CanonicalBundleWrite, commit_authority, read_bundle,
+};
 use super::write_session::{current_resource_head, hydrate_for_write, load_for_write};
 use super::{
     AuthoringError, BundleContent, Clock, IdGenerator, LibraryWriteSession, ResourceAuthoring,
@@ -154,13 +156,17 @@ where
             bundle,
             &At(attempt.created_at.clone()),
         )?;
-        commit_attempt_publication(
+        commit_authority(
             &mut session,
             &plan.snapshot,
-            &plan.resource_id,
-            &plan.bundle,
-            &attempt,
             &self.ids,
+            AuthorityChange::Attempt {
+                write: &CanonicalBundleWrite {
+                    resource_id: &plan.resource_id,
+                    bundle: &plan.bundle,
+                },
+                attempt: &attempt,
+            },
         )?;
         Ok(plan.resource)
     }

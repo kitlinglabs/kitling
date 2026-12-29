@@ -6,7 +6,7 @@ use super::{
     upstream_baseline_capsule_id,
 };
 use crate::authoring::bundle_transaction::{
-    CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream,
+    AuthorityChange, CanonicalBundleWrite, UpstreamCommit, commit_authority,
 };
 use crate::authoring::validation::validate_generated;
 use crate::authoring::write_session::load_for_write;
@@ -193,18 +193,21 @@ where
                 },
             )
             .collect::<Vec<_>>();
-        commit_authority_with_upstream(
+        commit_authority(
             &mut session,
             &snapshot,
-            &writes,
-            &RevisionOrigins::every(RevisionOrigin::ReceivedFromUpstream {
-                source: stored.kind.short_name(),
-                commit: input.pin.commit.to_string(),
-            }),
             &self.ids,
-            UpstreamCommit {
-                capsules: &capsules,
-                rows: vec![rows],
+            AuthorityChange::Write {
+                writes: &writes,
+                origins: &RevisionOrigins::every(RevisionOrigin::ReceivedFromUpstream {
+                    source: stored.kind.short_name(),
+                    commit: input.pin.commit.to_string(),
+                }),
+                upstream: UpstreamCommit {
+                    capsules: &capsules,
+                    rows: vec![rows],
+                },
+                meta: Vec::new(),
             },
         )?;
         Ok(resources)

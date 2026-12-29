@@ -5,8 +5,8 @@
 //! failed import writes nothing.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, ImportedLibrary, ImportedRevisions, UpstreamCommit,
-    commit_imported_library, manifest_for, read_bundle,
+    AuthorityChange, CanonicalBundleWrite, ImportedLibrary, ImportedRevisions, UpstreamCommit,
+    commit_authority, manifest_for, read_bundle,
 };
 use super::portable_package::{
     PackageStage, PortableLibrary, PortableMarketplace, PortableMember, PortableRevision,
@@ -379,16 +379,18 @@ pub(super) fn import(
                 manifest: &member.baseline_files,
             })
             .collect::<Vec<_>>();
-        commit_imported_library(
+        commit_authority(
             &mut session,
             &next,
-            &writes,
             &SystemDependencies,
-            UpstreamCommit {
-                capsules: &capsules,
-                rows,
+            AuthorityChange::Import {
+                writes: &writes,
+                upstream: UpstreamCommit {
+                    capsules: &capsules,
+                    rows,
+                },
+                imported: ImportedLibrary { history, choices },
             },
-            ImportedLibrary { history, choices },
         )?;
     }
     Ok(LibraryImport {

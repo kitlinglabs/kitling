@@ -1,7 +1,8 @@
 //! Adopting native harness resources.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, commit, commit_authority_with_files, commit_metadata, manifest_for,
+    AuthorityChange, CanonicalBundleWrite, UpstreamCommit, commit, commit_authority,
+    commit_metadata, manifest_for,
 };
 use super::resources::apply_resource_transition;
 use super::validation::{
@@ -127,7 +128,17 @@ where
                     bundle: &prepared[index].bundle,
                 })
                 .collect::<Vec<_>>();
-            commit_authority_with_files(&mut session, &snapshot, &writes, &origins, &self.ids)?;
+            commit_authority(
+                &mut session,
+                &snapshot,
+                &self.ids,
+                AuthorityChange::Write {
+                    writes: &writes,
+                    origins: &origins,
+                    upstream: UpstreamCommit::default(),
+                    meta: Vec::new(),
+                },
+            )?;
         }
 
         planned_outcomes.sort_by_key(|(position, _)| *position);

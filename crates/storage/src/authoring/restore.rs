@@ -1,7 +1,7 @@
 //! Restoring an earlier revision's content as a new head revision.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, UpstreamCommit, commit, commit_authority_with_upstream,
+    AuthorityChange, CanonicalBundleWrite, UpstreamCommit, commit, commit_authority,
 };
 use super::upstream::{follow_rows, followed_source};
 use super::write_session::load_for_write;
@@ -113,18 +113,21 @@ where
             Some((source, mut row)) => {
                 row.follow.paused = Some(PauseReason::WentBack);
                 row.follow.resumed_digest = None;
-                commit_authority_with_upstream(
+                commit_authority(
                     &mut session,
                     &plan.snapshot,
-                    &[CanonicalBundleWrite {
-                        resource_id: &plan.resource_id,
-                        bundle: &plan.bundle,
-                    }],
-                    &origins,
                     &self.ids,
-                    UpstreamCommit {
-                        capsules: &[],
-                        rows: vec![follow_rows(&source, row, Vec::new(), now_ms())],
+                    AuthorityChange::Write {
+                        writes: &[CanonicalBundleWrite {
+                            resource_id: &plan.resource_id,
+                            bundle: &plan.bundle,
+                        }],
+                        origins: &origins,
+                        upstream: UpstreamCommit {
+                            capsules: &[],
+                            rows: vec![follow_rows(&source, row, Vec::new(), now_ms())],
+                        },
+                        meta: Vec::new(),
                     },
                 )?;
             }

@@ -5,8 +5,8 @@
 //! code of its own.
 
 use super::bundle_transaction::{
-    CanonicalBundleWrite, UpstreamCommit, commit_authority_with_upstream, commit_resource_metadata,
-    manifest_for, read_bundle, write_bundle_stage_with_reuse,
+    AuthorityChange, CanonicalBundleWrite, UpstreamCommit, commit_authority,
+    commit_resource_metadata, manifest_for, read_bundle, write_bundle_stage_with_reuse,
 };
 use super::folder_import::ImportedFolder;
 use super::fs_support::{
@@ -621,18 +621,21 @@ where
                 },
             )
             .collect::<Vec<_>>();
-        commit_authority_with_upstream(
+        commit_authority(
             &mut session,
             &snapshot,
-            &writes,
-            &RevisionOrigins::every(RevisionOrigin::ReceivedFromUpstream {
-                source: identity,
-                commit: input.pin.commit.to_string(),
-            }),
             &self.ids,
-            UpstreamCommit {
-                capsules: &capsules,
-                rows: vec![rows],
+            AuthorityChange::Write {
+                writes: &writes,
+                origins: &RevisionOrigins::every(RevisionOrigin::ReceivedFromUpstream {
+                    source: identity,
+                    commit: input.pin.commit.to_string(),
+                }),
+                upstream: UpstreamCommit {
+                    capsules: &capsules,
+                    rows: vec![rows],
+                },
+                meta: Vec::new(),
             },
         )?;
         // Still under the lock: the versions the install made. It is committed, so one that
@@ -898,15 +901,18 @@ where
                     manifest,
                 })
                 .collect::<Vec<_>>();
-            commit_authority_with_upstream(
+            commit_authority(
                 &mut session,
                 &snapshot,
-                &writes,
-                &origins,
                 &self.ids,
-                UpstreamCommit {
-                    capsules: &capsules,
-                    rows: vec![rows],
+                AuthorityChange::Write {
+                    writes: &writes,
+                    origins: &origins,
+                    upstream: UpstreamCommit {
+                        capsules: &capsules,
+                        rows: vec![rows],
+                    },
+                    meta: Vec::new(),
                 },
             )?;
             prune_capsules(&mut session);
@@ -998,26 +1004,25 @@ where
             &bundle,
             &manifest,
         );
-        let mut origins = RevisionOrigins::default();
-        origins.insert(
-            resource_id.to_string(),
-            RevisionOrigin::ReceivedFromUpstream {
-                source: source.kind.short_name(),
-                commit: source.pin.commit.to_string(),
-            },
-        );
-        commit_authority_with_upstream(
+        let origins = RevisionOrigins::every(RevisionOrigin::ReceivedFromUpstream {
+            source: source.kind.short_name(),
+            commit: source.pin.commit.to_string(),
+        });
+        commit_authority(
             &mut session,
             &snapshot,
-            &[CanonicalBundleWrite {
-                resource_id: resource_id.as_str(),
-                bundle: &bundle,
-            }],
-            &origins,
             &self.ids,
-            UpstreamCommit {
-                capsules: &[],
-                rows: vec![follow_rows(&source, row, declines, now_ms())],
+            AuthorityChange::Write {
+                writes: &[CanonicalBundleWrite {
+                    resource_id: resource_id.as_str(),
+                    bundle: &bundle,
+                }],
+                origins: &origins,
+                upstream: UpstreamCommit {
+                    capsules: &[],
+                    rows: vec![follow_rows(&source, row, declines, now_ms())],
+                },
+                meta: Vec::new(),
             },
         )?;
         let resource = snapshot

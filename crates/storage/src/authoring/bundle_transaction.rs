@@ -13,11 +13,14 @@ use super::{
     JOURNAL_FILE, LibraryWriteSession, NATIVE_CAPSULES_DIR, RESOURCES_DIR, StagedFileKey,
     StagedFileReuse, TransactionBundle, TransactionCapsule, TransactionJournal,
 };
-use crate::library_store::{ImportedChoices, RevisionOrigins};
+use crate::library_store::{
+    ImportedChoices, LibraryStore, PreparedRevisionPublication, RevisionOrigins,
+};
 use domain::{
     errors::{ConflictError, ValidationError},
     library::LibrarySnapshot,
     resource::{Resource, ResourceFile},
+    revision::ResourceRevision,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -44,21 +47,19 @@ pub(super) fn commit_with_meta<I: IdGenerator>(
     ids: &I,
     meta: Vec<(String, String)>,
 ) -> Result<(), AuthoringError> {
-    commit_authority_with_changes(
+    commit_authority(
         session,
         next,
-        &[CanonicalBundleWrite {
-            resource_id,
-            bundle,
-        }],
-        &[],
-        origins,
         ids,
-        None,
-        None,
-        None,
-        meta,
-        false,
+        AuthorityChange::Write {
+            writes: &[CanonicalBundleWrite {
+                resource_id,
+                bundle,
+            }],
+            origins,
+            upstream: UpstreamCommit::default(),
+            meta,
+        },
     )
 }
 
@@ -74,117 +75,15 @@ pub(super) struct CanonicalBundleRemoval<'a> {
     pub(super) expected_bundle_digest: &'a str,
 }
 
-/// Commits the removal of `removals`. `others_unchanged` says `next` holds every other Resource
-/// exactly as stored, so the publication touches only the removed ones; a caller that changed
-/// another Resource (a removed Project's sources) passes `false` for the full publication.
-pub(super) fn commit_authority_with_removals<I: IdGenerator>(
-    session: &mut LibraryWriteSession,
-    next: &LibrarySnapshot,
-    removals: &[CanonicalBundleRemoval<'_>],
-    ids: &I,
-    others_unchanged: bool,
-) -> Result<(), AuthoringError> {
-    commit_authority_with_changes(
-        session,
-        next,
-        &[],
-        removals,
-        &RevisionOrigins::default(),
-        ids,
-        None,
-        None,
-        None,
-        Vec::new(),
-        others_unchanged,
-    )
-}
-
-/// Commits `bundle` as `resource_id`'s canonical bundle with `attempt`, the unpublished revision
-/// that already holds exactly this content, as its new head: the ordinary journaled commit,
-/// except that the stored attempt is selected instead of a new revision being appended.
-pub(super) fn commit_attempt_publication<I: IdGenerator>(
-    session: &mut LibraryWriteSession,
-    next: &LibrarySnapshot,
-    resource_id: &str,
-    bundle: &[BundleContent],
-    attempt: &domain::revision::ResourceRevision,
-    ids: &I,
-) -> Result<(), AuthoringError> {
-    commit_authority_with_changes(
-        session,
-        next,
-        &[CanonicalBundleWrite {
-            resource_id,
-            bundle,
-        }],
-        &[],
-        &RevisionOrigins::default(),
-        ids,
-        None,
-        Some(attempt),
-        None,
-        Vec::new(),
-        false,
-    )
-}
-
+/// Baseline capsules and source rows that commit with the bundles.
+#[derive(Default)]
 pub(super) struct UpstreamCommit<'a> {
     pub(super) capsules: &'a [super::upstream::UpstreamCapsuleWrite<'a>],
     pub(super) rows: Vec<crate::library_store::upstream_sources::UpstreamRowsChange>,
 }
 
-/// Commits canonical bundles, upstream baseline capsules, and the source rows in one authoring
-/// transaction: a crash at any checkpoint recovers to all of them or none.
-pub(super) fn commit_authority_with_upstream<I: IdGenerator>(
-    session: &mut LibraryWriteSession,
-    next: &LibrarySnapshot,
-    writes: &[CanonicalBundleWrite<'_>],
-    origins: &RevisionOrigins,
-    ids: &I,
-    upstream: UpstreamCommit<'_>,
-) -> Result<(), AuthoringError> {
-    commit_authority_with_changes(
-        session,
-        next,
-        writes,
-        &[],
-        origins,
-        ids,
-        Some(upstream),
-        None,
-        None,
-        Vec::new(),
-        false,
-    )
-}
-
-pub(super) fn commit_authority_with_files<I: IdGenerator>(
-    session: &mut LibraryWriteSession,
-    next: &LibrarySnapshot,
-    writes: &[CanonicalBundleWrite<'_>],
-    origins: &RevisionOrigins,
-    ids: &I,
-) -> Result<(), AuthoringError> {
-    commit_authority_with_changes(
-        session,
-        next,
-        writes,
-        &[],
-        origins,
-        ids,
-        None,
-        None,
-        None,
-        Vec::new(),
-        false,
-    )
-}
-
 pub(super) type ImportedRevisions = (
-    Vec<(
-        domain::revision::ResourceRevision,
-        engine::canonical_bundle::CanonicalBundle,
-    )>,
+    Vec<(ResourceRevision, engine::canonical_bundle::CanonicalBundle)>,
     Vec<(
         domain::identifiers::ResourceId,
         domain::identifiers::RevisionId,
@@ -198,49 +97,148 @@ pub(super) struct ImportedLibrary {
     pub(super) choices: ImportedChoices,
 }
 
-/// Commits an imported Library in one authoring transaction: its canonical bundles, its
-/// baseline capsules and source rows, its history, and its choices.
-pub(super) fn commit_imported_library<I: IdGenerator>(
-    session: &mut LibraryWriteSession,
-    next: &LibrarySnapshot,
-    writes: &[CanonicalBundleWrite<'_>],
-    ids: &I,
-    upstream: UpstreamCommit<'_>,
-    imported: ImportedLibrary,
-) -> Result<(), AuthoringError> {
-    commit_authority_with_changes(
-        session,
-        next,
-        writes,
-        &[],
-        &RevisionOrigins::default(),
-        ids,
-        Some(upstream),
-        None,
-        Some(imported),
-        Vec::new(),
-        false,
-    )
+/// What one authoring transaction changes beside the snapshot it publishes.
+pub(super) enum AuthorityChange<'a> {
+    /// Canonical bundles, each a new revision of its Resource.
+    Write {
+        writes: &'a [CanonicalBundleWrite<'a>],
+        origins: &'a RevisionOrigins,
+        upstream: UpstreamCommit<'a>,
+        /// Values the metadata table keeps with the commit.
+        meta: Vec<(String, String)>,
+    },
+    /// One canonical bundle whose head becomes `attempt`, the stored unpublished revision with
+    /// exactly this content, instead of a new one.
+    Attempt {
+        write: &'a CanonicalBundleWrite<'a>,
+        attempt: &'a ResourceRevision,
+    },
+    /// Removed Resources, with every other one exactly as stored: the publication reads and
+    /// rewrites only what the removal changes, and adds no revision.
+    Remove(&'a [CanonicalBundleRemoval<'a>]),
+    /// Removed Resources, with changes to others (a removed Project's sources).
+    RemoveAndUpdate(&'a [CanonicalBundleRemoval<'a>]),
+    /// A whole imported Library.
+    Import {
+        writes: &'a [CanonicalBundleWrite<'a>],
+        upstream: UpstreamCommit<'a>,
+        imported: ImportedLibrary,
+    },
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-fn commit_authority_with_changes<I: IdGenerator>(
+impl<'a> AuthorityChange<'a> {
+    const fn writes(&self) -> &'a [CanonicalBundleWrite<'a>] {
+        match self {
+            Self::Write { writes, .. } | Self::Import { writes, .. } => writes,
+            Self::Attempt { write, .. } => std::slice::from_ref(*write),
+            Self::Remove(_) | Self::RemoveAndUpdate(_) => &[],
+        }
+    }
+
+    const fn removals(&self) -> &'a [CanonicalBundleRemoval<'a>] {
+        match self {
+            Self::Remove(removals) | Self::RemoveAndUpdate(removals) => removals,
+            Self::Write { .. } | Self::Attempt { .. } | Self::Import { .. } => &[],
+        }
+    }
+
+    const fn capsules(&self) -> &'a [super::upstream::UpstreamCapsuleWrite<'a>] {
+        match self {
+            Self::Write { upstream, .. } | Self::Import { upstream, .. } => upstream.capsules,
+            Self::Attempt { .. } | Self::Remove(_) | Self::RemoveAndUpdate(_) => &[],
+        }
+    }
+}
+
+/// How the prepared revisions reach the authority: each publication reads and rewrites only what
+/// its change can touch.
+enum Publish<'a> {
+    Removals,
+    Resource(&'a Resource),
+    Snapshot,
+}
+
+/// Prepares the revisions `change` adds, pinned and ordered ahead of the commit that names them.
+fn prepare_change<'a>(
+    store: &LibraryStore,
+    next: &'a LibrarySnapshot,
+    change: AuthorityChange<'_>,
+) -> Result<(PreparedRevisionPublication, Publish<'a>), AuthoringError> {
+    let next_resource = |write: &CanonicalBundleWrite<'_>| {
+        next.resources
+            .iter()
+            .find(|resource| resource.id == write.resource_id)
+    };
+    Ok(match change {
+        AuthorityChange::Write {
+            writes,
+            origins,
+            upstream,
+            meta,
+        } => {
+            let only = match writes {
+                [write] if upstream.capsules.is_empty() => next_resource(write),
+                _ => None,
+            };
+            let (prepared, publish) = match only {
+                Some(resource) => (
+                    store.prepare_resource_revision(&next.projects, resource, origins)?,
+                    Publish::Resource(resource),
+                ),
+                None => (
+                    store.prepare_revision_publication(next, origins)?,
+                    Publish::Snapshot,
+                ),
+            };
+            (
+                prepared.with_upstream(upstream.rows).with_meta(meta),
+                publish,
+            )
+        }
+        AuthorityChange::Attempt { write, attempt } => {
+            let resource = next_resource(write).ok_or_else(|| {
+                AuthoringError::RecoveryRequired(format!(
+                    "the attempt of {} is absent from the next snapshot",
+                    write.resource_id
+                ))
+            })?;
+            (
+                store.prepare_attempt_publication(&next.projects, resource, attempt.clone())?,
+                Publish::Resource(resource),
+            )
+        }
+        AuthorityChange::Remove(_) => (PreparedRevisionPublication::default(), Publish::Removals),
+        AuthorityChange::RemoveAndUpdate(_) => (
+            store.prepare_revision_publication(next, &RevisionOrigins::default())?,
+            Publish::Snapshot,
+        ),
+        AuthorityChange::Import {
+            upstream, imported, ..
+        } => {
+            let prepared = match imported.history {
+                Some((revisions, heads)) => store.prepare_imported_history(revisions, heads)?,
+                None => store.prepare_revision_publication(next, &RevisionOrigins::default())?,
+            };
+            (
+                prepared
+                    .with_upstream(upstream.rows)
+                    .with_choices(imported.choices),
+                Publish::Snapshot,
+            )
+        }
+    })
+}
+
+/// Commits `change` and `next` in one journaled transaction: a crash at any checkpoint recovers
+/// to all of it or none.
+#[allow(clippy::too_many_lines)]
+pub(super) fn commit_authority<I: IdGenerator>(
     session: &mut LibraryWriteSession,
     next: &LibrarySnapshot,
-    writes: &[CanonicalBundleWrite<'_>],
-    removals: &[CanonicalBundleRemoval<'_>],
-    origins: &RevisionOrigins,
     ids: &I,
-    upstream: Option<UpstreamCommit<'_>>,
-    attempt: Option<&domain::revision::ResourceRevision>,
-    imported: Option<ImportedLibrary>,
-    meta: Vec<(String, String)>,
-    others_unchanged: bool,
+    change: AuthorityChange<'_>,
 ) -> Result<(), AuthoringError> {
-    let capsules = upstream
-        .as_ref()
-        .map_or(&[][..], |upstream| upstream.capsules);
-    let upstream_rows = upstream.map_or_default(|upstream| upstream.rows);
+    let (writes, removals, capsules) = (change.writes(), change.removals(), change.capsules());
     let has_capsules = !capsules.is_empty();
     if writes.is_empty() && !has_capsules && removals.is_empty() {
         return Err(AuthoringError::RecoveryRequired(
@@ -493,74 +491,34 @@ fn commit_authority_with_changes<I: IdGenerator>(
         crash_point(Checkpoint::BundleSwapped)?;
 
         let (data_root, store) = session.root_and_store()?;
-        // Removing Resources when the caller changed no other one: no revision is prepared, and
-        // the publication reads and rewrites only what the removal changes.
-        let removal_only = others_unchanged
-            && writes.is_empty()
-            && !has_capsules
-            && !removals.is_empty()
-            && imported.is_none()
-            && attempt.is_none();
-        let incremental_resource =
-            (writes.len() == 1 && !has_capsules && removals.is_empty() && imported.is_none())
-                .then(|| {
-                    next.resources
-                        .iter()
-                        .find(|resource| resource.id == writes[0].resource_id)
-                })
-                .flatten();
-        let ImportedLibrary { history, choices } = imported.unwrap_or_default();
-        // Removing Resources appends no revision: it changes no other one.
-        let prepared = if removal_only {
-            crate::library_store::PreparedRevisionPublication::default()
-        } else if let Some((revisions, heads)) = history {
-            store.prepare_imported_history(revisions, heads)?
-        } else {
-            match (incremental_resource, attempt) {
-                (Some(resource), Some(attempt)) => {
-                    store.prepare_attempt_publication(&next.projects, resource, attempt.clone())?
-                }
-                (None, Some(_)) => {
-                    return Err(AuthoringError::RecoveryRequired(
-                        "an attempt is published only on its own".into(),
-                    ));
-                }
-                (Some(resource), None) => {
-                    store.prepare_resource_revision(&next.projects, resource, origins)?
-                }
-                (None, None) => store.prepare_revision_publication(next, origins)?,
-            }
-        }
-        .with_upstream(upstream_rows.clone())
-        .with_meta(meta)
-        .with_choices(choices);
+        let (prepared, publish) = prepare_change(store, next, change)?;
         // Every preparer that pins revision bytes orders them with its own barrier
         // (`flush_revision_publication`), and nothing is written between it and the commit.
         crash_point(Checkpoint::RevisionsPinned)?;
-        if removal_only {
-            let removed = removals
-                .iter()
-                .map(|removal| removal.resource_id.to_owned())
-                .collect::<Vec<_>>();
-            store.publish_resource_removals_prepared(
-                next,
-                &removed,
-                &journal.transaction_id,
-                &prepared,
-            )?;
-        } else if let Some(resource) = incremental_resource {
-            store.publish_resource_revision_prepared(
+        match publish {
+            Publish::Removals => {
+                let removed = removals
+                    .iter()
+                    .map(|removal| removal.resource_id.to_owned())
+                    .collect::<Vec<_>>();
+                store.publish_resource_removals_prepared(
+                    next,
+                    &removed,
+                    &journal.transaction_id,
+                    &prepared,
+                )?;
+            }
+            Publish::Resource(resource) => store.publish_resource_revision_prepared(
                 next,
                 resource,
                 &journal.transaction_id,
                 &prepared,
-            )?;
-        } else {
-            store.publish_authoritative_snapshot_prepared(
+            )?,
+            Publish::Snapshot => store.publish_authoritative_snapshot_prepared(
                 next,
                 &journal.transaction_id,
                 &prepared,
-            )?;
+            )?,
         }
         // Ordered after every phase before it, not flushed to the device: a power loss may
         // undo the newest commits, each whole, never part of one.
