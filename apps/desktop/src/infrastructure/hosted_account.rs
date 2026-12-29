@@ -292,7 +292,17 @@ impl HostedAccountClient {
             // A wrong verifier (401) or a spent code (400) both mean this sign-in is over.
             |_, _| AccountClientError::AuthFailed,
         )?;
-        let identity = self.userinfo(&tokens.access_token)?;
+        let mut identity = self.userinfo(&tokens.access_token);
+        if matches!(
+            identity,
+            Err(AccountClientError::Transport | AccountClientError::ServiceUnavailable)
+        ) {
+            identity = self.userinfo(&tokens.access_token);
+        }
+        let identity = identity.inspect_err(|_| {
+            // Best effort: the tokens are dropped here, and nobody else could revoke them.
+            let _ = self.revoke(&tokens.refresh_token, OAuthTokenKind::Refresh);
+        })?;
         Ok(AuthenticatedAccount {
             snapshot: identity.snapshot,
             credential: Credential::OAuth(tokens),

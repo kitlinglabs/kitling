@@ -117,6 +117,67 @@ fn sign_in_sends_pkce_s256_and_one_redirect_uri_and_reads_userinfo()
     Ok(())
 }
 
+fn grant() -> AuthorizationGrant {
+    AuthorizationGrant {
+        code: "code-1".into(),
+        verifier: "verifier".into(),
+        redirect_uri: "http://127.0.0.1:9/callback".to_owned(),
+    }
+}
+
+fn routes(stub: &StubService) -> Vec<String> {
+    stub.seen()
+        .iter()
+        .map(|request| request.route().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_profile_that_fails_once_does_not_undo_the_sign_in() -> Result<(), Box<dyn std::error::Error>> {
+    let stub = StubService::start(|_| {
+        vec![
+            (200, tokens("access-1", "refresh-1")),
+            (503, serde_json::json!({})),
+            (200, userinfo(false)),
+        ]
+    })?;
+    let account = stub.client().complete_sign_in(&grant())?;
+    assert_eq!(account.snapshot.email, "person@example.com");
+    Ok(())
+}
+
+/// The tokens of a sign-in that fails are given back: nobody holds them to sign out with.
+#[test]
+fn a_sign_in_without_a_profile_revokes_its_new_tokens() -> Result<(), Box<dyn std::error::Error>> {
+    let stub = StubService::start(|_| {
+        vec![
+            (200, tokens("access-1", "refresh-1")),
+            (503, serde_json::json!({})),
+            (503, serde_json::json!({})),
+            (200, serde_json::json!({})),
+        ]
+    })?;
+    assert_eq!(
+        stub.client().complete_sign_in(&grant()).err(),
+        Some(AccountClientError::ServiceUnavailable)
+    );
+    assert_eq!(
+        routes(&stub),
+        [
+            "/api/auth/oauth2/token",
+            "/api/auth/oauth2/userinfo",
+            "/api/auth/oauth2/userinfo",
+            "/api/auth/oauth2/revoke",
+        ]
+    );
+    let revoked = stub.seen()[3].form();
+    assert!(
+        revoked.contains(&("token".to_owned(), "refresh-1".to_owned())),
+        "{revoked:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn only_sign_up_asks_the_page_to_start_on_account_creation()
 -> Result<(), Box<dyn std::error::Error>> {
