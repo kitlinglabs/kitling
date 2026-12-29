@@ -34,8 +34,8 @@ use event_collector::{
 use path_matcher::{ActivityPathMatcher, NameMatcher};
 use pi_collector::PiSessionCollector;
 use rollout_files::{
-    CandidateLimits, mark_continuation_incomplete, open_rollout_file, page_continuation_from,
-    relative_rollout_path, rollout_files, root_identity, sort_events,
+    CandidateLimits, is_denied, is_gone, mark_continuation_incomplete, open_rollout_file,
+    page_continuation_from, relative_rollout_path, rollout_files, root_identity, sort_events,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -330,6 +330,7 @@ impl ActivityContinuation {
 /// caller advance its activity high-water mark. A cursorless truncated page means an aggregate
 /// bound prevented completeness and the previous high-water mark must be retained. Start
 /// a fresh cycle with `None` to discover transcripts created during an older-file scan cycle.
+/// A transcript or folder that can't be read is left out, and the cycle is then incomplete.
 /// Matching is against exact registered native path strings and agent names; malformed or
 /// unsupported records are ignored. The report contains no command input, turn identifiers, or
 /// transcript content, and file cursors contain only root-relative paths and positions.
@@ -372,7 +373,16 @@ pub fn observe_activity_page(
         limits,
     );
     for (file_index, path) in page.files.iter().enumerate() {
-        let file = open_rollout_file(sessions_root, path, root_identity)?;
+        let file = match open_rollout_file(sessions_root, path, root_identity) {
+            Ok(file) => file,
+            Err(error) if is_gone(&error) => continue,
+            Err(error) if is_denied(&error) => {
+                tracing::warn!(%error, "a transcript can't be read");
+                cycle_incomplete = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let metadata = file.metadata().at(path)?;
         let relative = relative_rollout_path(sessions_root, path).unwrap_or_default();
         let start_offset = start_offset(&cursor_by_path, &relative, &metadata);
@@ -433,7 +443,7 @@ pub fn observe_activity_page(
 /// For Codex the cursor deliberately rewinds to the beginning of the newest user turn. This
 /// bounded replay lets a skill link and its injected block arrive in separate appends without
 /// persisting turn identifiers or transcript content. A changed path that no longer exists is
-/// skipped.
+/// skipped; one that can't be read is too, and the report is then truncated.
 pub fn observe_activity_changes(
     format: TranscriptFormat,
     sessions_root: &Path,
@@ -476,9 +486,10 @@ pub fn observe_activity_changes(
         // without a separate, racy `exists` probe.
         let file = match open_rollout_file(sessions_root, &path, root_identity) {
             Ok(file) => file,
-            Err(HarnessError::Io { source, .. })
-                if source.kind() == std::io::ErrorKind::NotFound =>
-            {
+            Err(error) if is_gone(&error) => continue,
+            Err(error) if is_denied(&error) => {
+                tracing::warn!(%error, "a transcript can't be read");
+                truncated = true;
                 continue;
             }
             // A dangling rollout symlink fails the no-follow open (`ELOOP`) instead of reporting

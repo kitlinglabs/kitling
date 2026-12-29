@@ -74,6 +74,22 @@ pub struct CandidatePage {
     /// Where the next page starts: a transcript, or a folder (ending in `/`) with everything in
     /// it. `None` when every folder was read.
     pub next: Option<String>,
+    /// Whether a folder on the way can't be read, and what it holds was left out.
+    pub unreadable: bool,
+}
+
+/// Whether `error` says that one entry, still there, can't be read by this user.
+pub(super) fn is_denied(error: &HarnessError) -> bool {
+    has_kind(error, std::io::ErrorKind::PermissionDenied)
+}
+
+/// Whether `error` says that an entry is gone, as one removed since it was listed is.
+pub(super) fn is_gone(error: &HarnessError) -> bool {
+    has_kind(error, std::io::ErrorKind::NotFound)
+}
+
+fn has_kind(error: &HarnessError, kind: std::io::ErrorKind) -> bool {
+    matches!(error, HarnessError::Io { source, .. } if source.kind() == kind)
 }
 
 /// Collects transcripts below `root`, the greatest relative path first, starting at `from` (a
@@ -101,6 +117,7 @@ pub fn collect_candidates(
         page: CandidatePage {
             files: Vec::new(),
             next: None,
+            unreadable: false,
         },
     };
     // A break only says the page is full; `next` holds where.
@@ -173,17 +190,30 @@ impl CandidateWalk<'_> {
         Ok(ControlFlow::Continue(()))
     }
 
+    /// A folder below the root that is gone or can't be read leaves the others to be read.
+    fn inner_folder(&mut self, folder: &str) -> Result<ControlFlow<()>> {
+        match self.folder(folder) {
+            Err(error) if is_gone(&error) => Ok(ControlFlow::Continue(())),
+            Err(error) if is_denied(&error) => {
+                tracing::warn!(%error, "a folder of transcripts can't be read");
+                self.page.unreadable = true;
+                Ok(ControlFlow::Continue(()))
+            }
+            walked => walked,
+        }
+    }
+
     fn entry(&mut self, relative: String) -> Result<ControlFlow<()>> {
         if relative.ends_with('/') {
             return match self.enters(&relative) {
                 Folder::Skip => Ok(ControlFlow::Continue(())),
-                Folder::Enter => self.folder(&relative),
+                Folder::Enter => self.inner_folder(&relative),
                 Folder::EnterOnly(name) => {
                     let only = format!("{relative}{name}");
                     if fs::symlink_metadata(self.root.join(&only))
                         .is_ok_and(|metadata| metadata.is_dir())
                     {
-                        self.folder(&format!("{only}/"))
+                        self.inner_folder(&format!("{only}/"))
                     } else {
                         Ok(ControlFlow::Continue(()))
                     }
@@ -290,7 +320,8 @@ pub(super) fn rollout_files(
         since_ms,
         continuation.map(|continuation| continuation.next_relative_path.as_str()),
     )?;
-    let cycle_incomplete = continuation.is_some_and(ActivityContinuation::cycle_incomplete);
+    let cycle_incomplete =
+        page.unreadable || continuation.is_some_and(ActivityContinuation::cycle_incomplete);
     Ok(RolloutFilePage {
         files: page.files,
         truncated: cycle_incomplete || page.next.is_some(),

@@ -890,37 +890,88 @@ fn changed_file_scan_stops_at_its_byte_bound_after_the_first_file() -> Result<()
     Ok(())
 }
 
-/// A transcript that is there but can't be read fails the scan: skipping it, as a deleted one is,
-/// would lose its loads without a word.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|source| HarnessError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// One transcript or folder that can't be read leaves the others to be read, and the report
+/// says that something was left out: neither loses its loads without a word.
 #[cfg(unix)]
 #[test]
-fn changed_file_scan_fails_on_a_transcript_it_cannot_read() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let temporary = temporary()?;
-    let relative = PathBuf::from(ROLLOUT);
-    write_rollout_at(temporary.path(), ROLLOUT, &[])?;
-    let transcript = temporary.path().join(&relative);
-    fs::set_permissions(&transcript, fs::Permissions::from_mode(0o000)).map_err(|source| {
-        HarnessError::Io {
-            path: transcript.clone(),
-            source,
+fn a_transcript_or_folder_that_cannot_be_read_leaves_the_rest() -> Result<()> {
+    let skill = "/skills/review/SKILL.md";
+    let resources = [ActivityResource::paths("review", [PathBuf::from(skill)])];
+    let load = |turn: &str| {
+        exec_record(
+            "2026-08-22T00:00:00Z",
+            turn,
+            "completed",
+            &format!("cat {skill}"),
+        )
+    };
+    let blocked = "2026/08/21/blocked.jsonl";
+    for unreadable in [blocked, "2026/08/21"] {
+        let temporary = temporary()?;
+        write_rollout_at(temporary.path(), "2026/08/22/a.jsonl", &[load("a")])?;
+        write_rollout_at(temporary.path(), blocked, &[load("blocked")])?;
+        write_rollout_at(temporary.path(), "2026/08/20/b.jsonl", &[load("b")])?;
+        set_mode(&temporary.path().join(unreadable), 0o000)?;
+        let page = observe_activity_page(
+            CODEX,
+            temporary.path(),
+            &resources,
+            None,
+            None,
+            &[],
+            ActivityLimits::default(),
+        );
+        let changes = observe_activity_changes(
+            CODEX,
+            temporary.path(),
+            &resources,
+            None,
+            &["2026/08/22/a.jsonl", blocked, "2026/08/20/b.jsonl"].map(PathBuf::from),
+            &[],
+            ActivityLimits::default(),
+        );
+        set_mode(&temporary.path().join(unreadable), 0o755)?;
+        for report in [page?, changes?] {
+            assert_eq!(report.events.len(), 2, "{unreadable}: {report:?}");
+            assert!(!report.cycle_complete(), "{unreadable}: {report:?}");
+            assert_eq!(report.continuation, None, "{unreadable}: {report:?}");
         }
-    })?;
-    let scanned = observe_activity_changes(
+    }
+    Ok(())
+}
+
+/// The transcripts folder itself can't be read: nothing is known, so nothing is reported.
+#[cfg(unix)]
+#[test]
+fn a_scan_fails_on_a_root_it_cannot_read() -> Result<()> {
+    let temporary = temporary()?;
+    let root = temporary.path().join("sessions");
+    write_rollout_at(&root, ROLLOUT, &[])?;
+    set_mode(&root, 0o000)?;
+    let scanned = observe_activity_page(
         CODEX,
-        temporary.path(),
+        &root,
         &[],
         None,
-        &[relative],
+        None,
         &[],
         ActivityLimits::default(),
     );
+    set_mode(&root, 0o755)?;
     assert!(
         matches!(
             &scanned,
             Err(HarnessError::Io { path, source })
-                if path.ends_with(ROLLOUT)
+                if *path == root.join("")
                     && source.kind() == std::io::ErrorKind::PermissionDenied
         ),
         "{scanned:?}"
