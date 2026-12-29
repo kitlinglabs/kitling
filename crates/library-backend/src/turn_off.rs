@@ -124,7 +124,7 @@ impl SqliteLibraryBackend {
             .filter(|(_, count)| **count > 0)
             .map(|(resource_id, _)| resource_id.clone())
             .collect::<HashSet<_>>();
-        if let Err(error) = self.refresh_current_token_footprints(Some(&footprints)) {
+        if let Err(error) = self.refresh_current_token_footprints(&footprints) {
             tracing::warn!(error = %error, "current Resource token footprints could not be refreshed");
         }
         Ok(removed)
@@ -177,7 +177,7 @@ impl SqliteLibraryBackend {
             session.record_copies_trashed(&borrowed)?;
             let footprints = trashed.iter().cloned().collect::<HashSet<_>>();
             if !footprints.is_empty()
-                && let Err(error) = self.refresh_current_token_footprints(Some(&footprints))
+                && let Err(error) = self.refresh_current_token_footprints(&footprints)
             {
                 tracing::warn!(
                     error = %error,

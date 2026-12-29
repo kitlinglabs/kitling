@@ -3,7 +3,9 @@
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use chrono::Utc;
 use domain::identifiers::ResourceId;
-use domain::{harness::HarnessId, installation::HarnessTarget, library::LibrarySnapshot};
+use domain::{
+    harness::HarnessId, installation::HarnessTarget, library::LibrarySnapshot, resource::Resource,
+};
 use engine::ports::HarnessTargetGateway as _;
 use engine::{
     insights::{
@@ -176,73 +178,74 @@ impl UsageRepository for SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
-    pub(super) fn compute_current_token_footprints(
+    /// The footprint of `resource`'s current version in each Target of `snapshot` that can render
+    /// it; one stored for the same rendering is reused.
+    pub(super) fn token_footprints_of(
         &self,
+        resource: &Resource,
         snapshot: &LibrarySnapshot,
     ) -> Result<Vec<ResourceTokenFootprint>, SqliteLibraryBackendError> {
         let mut footprints = Vec::new();
-        for metadata_resource in &snapshot.resources {
-            let Some((resource, bundle)) =
-                self.with_index_store(|store| store.resource_with_files(&metadata_resource.id))?
+        let Some((resource, bundle)) =
+            self.with_index_store(|store| store.resource_with_files(&resource.id))?
+        else {
+            return Ok(footprints);
+        };
+        let cached = self.with_index_store(|store| {
+            store.current_token_footprints(&resource.id, &resource.bundle_digest)
+        })?;
+        for target in &snapshot.targets {
+            let identity = target_identity_key(target, resource.kind);
+            let existing = snapshot.installation_receipts.iter().find(|receipt| {
+                receipt.resource_id == resource.id && receipt.target_id == target.id
+            });
+            let Ok(draft) = self
+                .harness_target_gateway
+                .render_preview(&resource, &bundle, target, existing)
             else {
                 continue;
             };
-            let cached = self.with_index_store(|store| {
-                store.current_token_footprints(&resource.id, &resource.bundle_digest)
-            })?;
-            for target in &snapshot.targets {
-                let identity = target_identity_key(target, resource.kind);
-                let existing = snapshot.installation_receipts.iter().find(|receipt| {
-                    receipt.resource_id == resource.id && receipt.target_id == target.id
-                });
-                let Ok(draft) = self
-                    .harness_target_gateway
-                    .render_preview(&resource, &bundle, target, existing)
-                else {
-                    continue;
-                };
-                let tokenizer_profile = format!(
-                    "{}@{}",
-                    engine::insights::token_footprint::REFERENCE_TOKENIZER.name,
-                    engine::insights::token_footprint::REFERENCE_TOKENIZER.version
-                );
-                if let Some(cached) = cached.iter().find(|footprint| {
-                    footprint.target_identity == identity
-                        && footprint.harness == target.harness.wire_value()
-                        && footprint.scope == target.scope.wire_value()
-                        && footprint.primary_relative_path == draft.primary_relative_path
-                        && footprint.adapter_contract_version
-                            == engine::insights::token_footprint::RENDERER_CONTRACT_VERSION
-                        && footprint.tokenizer_profile == tokenizer_profile
-                }) {
-                    footprints.push(cached.clone());
-                    continue;
-                }
-                let Ok(footprint) = estimate_target_artifact_tokens(&draft) else {
-                    continue;
-                };
-                let listing = rendered_listing(&resource, target.harness, &draft);
-                footprints.push(ResourceTokenFootprint {
-                    resource_id: resource.id.to_string(),
-                    bundle_digest: resource.bundle_digest.to_string(),
-                    harness: target.harness.wire_value().to_owned(),
-                    scope: target.scope.wire_value().to_owned(),
-                    target_identity: identity,
-                    primary_relative_path: draft.primary_relative_path,
-                    tokenizer_profile: format!(
-                        "{}@{}",
-                        footprint.tokenizer.name, footprint.tokenizer.version
-                    ),
-                    adapter_contract_version: footprint.renderer_contract_version,
-                    instruction_tokens: footprint.instruction_tokens,
-                    supporting_text_tokens: footprint.supporting_text_tokens,
-                    full_text_tokens: footprint.full_bundle_tokens,
-                    excluded_file_count: footprint.excluded_file_count,
-                    computed_at_ms: Utc::now().timestamp_millis(),
-                    listing_tokens: listing.map(|listing| listing.listing_tokens),
-                    listing_chars: listing.map(|listing| listing.listing_chars),
-                });
+            let tokenizer_profile = format!(
+                "{}@{}",
+                engine::insights::token_footprint::REFERENCE_TOKENIZER.name,
+                engine::insights::token_footprint::REFERENCE_TOKENIZER.version
+            );
+            if let Some(cached) = cached.iter().find(|footprint| {
+                footprint.target_identity == identity
+                    && footprint.harness == target.harness.wire_value()
+                    && footprint.scope == target.scope.wire_value()
+                    && footprint.primary_relative_path == draft.primary_relative_path
+                    && footprint.adapter_contract_version
+                        == engine::insights::token_footprint::RENDERER_CONTRACT_VERSION
+                    && footprint.tokenizer_profile == tokenizer_profile
+            }) {
+                footprints.push(cached.clone());
+                continue;
             }
+            let Ok(footprint) = estimate_target_artifact_tokens(&draft) else {
+                continue;
+            };
+            let listing = rendered_listing(&resource, target.harness, &draft);
+            footprints.push(ResourceTokenFootprint {
+                resource_id: resource.id.to_string(),
+                bundle_digest: resource.bundle_digest.to_string(),
+                harness: target.harness.wire_value().to_owned(),
+                scope: target.scope.wire_value().to_owned(),
+                target_identity: identity,
+                primary_relative_path: draft.primary_relative_path,
+                tokenizer_profile: format!(
+                    "{}@{}",
+                    footprint.tokenizer.name, footprint.tokenizer.version
+                ),
+                adapter_contract_version: footprint.renderer_contract_version,
+                instruction_tokens: footprint.instruction_tokens,
+                supporting_text_tokens: footprint.supporting_text_tokens,
+                full_text_tokens: footprint.full_bundle_tokens,
+                excluded_file_count: footprint.excluded_file_count,
+                computed_at_ms: Utc::now().timestamp_millis(),
+                listing_tokens: listing.map(|listing| listing.listing_tokens),
+                listing_chars: listing.map(|listing| listing.listing_chars),
+            });
         }
         Ok(footprints)
     }
@@ -252,29 +255,37 @@ impl SqliteLibraryBackend {
         effects: &MutationEffects,
     ) -> Result<(), SqliteLibraryBackendError> {
         let resource_ids = effects.footprints.iter().cloned().collect::<HashSet<_>>();
-        self.refresh_current_token_footprints(Some(&resource_ids))
+        self.refresh_current_token_footprints(&resource_ids)
     }
 
     pub(super) fn refresh_current_token_footprints(
         &self,
-        resource_ids: Option<&HashSet<ResourceId>>,
+        resource_ids: &HashSet<ResourceId>,
     ) -> Result<(), SqliteLibraryBackendError> {
-        if resource_ids.is_some_and(HashSet::is_empty) {
+        if resource_ids.is_empty() {
             return Ok(());
         }
         let mut snapshot = self.with_authoritative_index_store(|store| {
-            resource_ids.map_or_else(
-                || store.authoritative_metadata_snapshot(),
-                |resource_ids| store.authoritative_metadata_of(resource_ids),
-            )
+            store.authoritative_metadata_of(resource_ids)
         })?;
         self.apply_inventory(&mut snapshot);
-        let resource_bundles = snapshot
-            .resources
-            .iter()
-            .map(|resource| (resource.id.to_string(), resource.bundle_digest.to_string()))
-            .collect::<Vec<_>>();
-        let footprints = self.compute_current_token_footprints(&snapshot)?;
+        let mut resource_bundles = Vec::with_capacity(snapshot.resources.len());
+        let mut footprints = Vec::new();
+        for resource in &snapshot.resources {
+            match self.token_footprints_of(resource, &snapshot) {
+                Ok(computed) => {
+                    resource_bundles
+                        .push((resource.id.to_string(), resource.bundle_digest.to_string()));
+                    footprints.extend(computed);
+                }
+                // The others still get theirs; this one is tried again at the next launch.
+                Err(error) => tracing::warn!(
+                    resource_id = %resource.id,
+                    %error,
+                    "a Resource's token footprint could not be computed"
+                ),
+            }
+        }
         self.with_index_store(|store| {
             store
                 .replace_current_token_footprints(&resource_bundles, &footprints)
@@ -288,13 +299,13 @@ impl SqliteLibraryBackend {
             return false;
         }
         self.token_footprints_initialized = true;
-        let needs_refresh = self
-            .with_index_store(|store| store.has_missing_current_token_footprints())
-            .unwrap_or(false);
-        if !needs_refresh {
+        let missing = self
+            .with_index_store(|store| store.resources_missing_token_footprints())
+            .unwrap_or_default();
+        if missing.is_empty() {
             return false;
         }
-        if let Err(error) = self.refresh_current_token_footprints(None) {
+        if let Err(error) = self.refresh_current_token_footprints(&missing) {
             tracing::warn!(error = %error, "current Resource token footprints could not be initialized");
             return false;
         }

@@ -2,7 +2,7 @@
 
 use super::SqliteResultExt as _;
 use super::{ActivityWindow, LibraryError, LibraryStore, ResourceTokenFootprint};
-use domain::{harness::HarnessId, resource::Scope};
+use domain::{harness::HarnessId, identifiers::ResourceId, resource::Scope};
 use engine::{
     insights::activity::{
         ActivityConfidence, ActivityObservation, HarnessSessionCount, SessionObservation,
@@ -14,6 +14,7 @@ use engine::{
     },
 };
 use rusqlite::{OptionalExtension as _, params};
+use std::collections::HashSet;
 
 impl LibraryStore {
     /// Event keys are the idempotency boundary: replaying a batch after a crash is safe, and the
@@ -447,30 +448,34 @@ impl LibraryStore {
         )
     }
 
-    pub fn has_missing_current_token_footprints(&self) -> Result<bool, LibraryError> {
+    /// The Resources with no footprint for their current version.
+    pub fn resources_missing_token_footprints(&self) -> Result<HashSet<ResourceId>, LibraryError> {
         self.ensure_library_ready()?;
-        self.connection
-            .query_row(
-                "SELECT EXISTS (
-                     SELECT 1
-                     FROM resources AS resource
-                     WHERE resource.payload_json IS NOT NULL
-                       AND NOT EXISTS (
-                           SELECT 1
-                           FROM resource_token_footprints AS footprint
-                           JOIN resource_heads AS head
-                             ON head.resource_id = footprint.resource_id
-                           JOIN resource_revisions AS revision
-                             ON revision.revision_id = head.revision_id
-                            AND revision.bundle_digest = footprint.bundle_digest
-                           WHERE footprint.resource_id = resource.id
-                       )
-                     LIMIT 1
-                 )",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .context("check current token footprint coverage")
+        let missing = super::query_vec(
+            &self.connection,
+            "SELECT resource.id
+             FROM resources AS resource
+             WHERE resource.payload_json IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM resource_token_footprints AS footprint
+                   JOIN resource_heads AS head
+                     ON head.resource_id = footprint.resource_id
+                   JOIN resource_revisions AS revision
+                     ON revision.revision_id = head.revision_id
+                    AND revision.bundle_digest = footprint.bundle_digest
+                   WHERE footprint.resource_id = resource.id
+               )",
+            [],
+            "list Resources without a current token footprint",
+            |row| row.get::<_, String>(0),
+        )?;
+        missing
+            .into_iter()
+            .map(|id| {
+                ResourceId::try_new(id).map_err(|error| LibraryError::Validation(Box::new(error)))
+            })
+            .collect()
     }
 
     /// Only harnesses with at least one session appear, ordered by wire value. Whether an absent

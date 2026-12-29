@@ -214,7 +214,7 @@ impl SqliteLibraryBackend {
             }
         }
 
-        if let Err(error) = self.refresh_current_token_footprints(Some(&affected_resource_ids)) {
+        if let Err(error) = self.refresh_current_token_footprints(&affected_resource_ids) {
             tracing::warn!(error = %error, "adopted Resource token footprints could not be refreshed");
         }
 

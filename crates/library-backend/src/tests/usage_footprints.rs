@@ -197,7 +197,7 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         store.current_token_footprints(&resource.id, &resource.bundle_digest)?,
         [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
-    assert!(store.has_missing_current_token_footprints()?);
+    assert_eq!(store.resources_missing_token_footprints()?.len(), 1);
     drop(store);
 
     let coordinator = test_coordinator(SqliteLibraryBackend::new(
@@ -239,7 +239,12 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         first_page.entries[0].insights.current_instruction_tokens,
         None
     );
-    assert!(LibraryStore::open(root.path())?.has_missing_current_token_footprints()?);
+    assert_eq!(
+        LibraryStore::open(root.path())?
+            .resources_missing_token_footprints()?
+            .len(),
+        1
+    );
 
     assert!(matches!(
         coordinator.execute(LibraryCommand::ObserveActivity {
@@ -280,7 +285,7 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
         resources.push(authoring.create_resource(root.path(), skill_input(name, "# Short skill"))?);
     }
     let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
-    backend.refresh_current_token_footprints(None)?;
+    refresh_every_footprint(&backend)?;
     let unaffected = &resources[1];
     let retained = backend.with_index_store(|store| {
         store.current_token_footprints(&unaffected.id, &unaffected.bundle_digest)
@@ -338,9 +343,13 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
         [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
     fs::write(canonical_path(&changed), "invalid selected bytes")?;
-    assert_refused(
-        &backend.refresh_mutation_token_footprints(&effects),
-        canonical_size_mismatch,
+    backend.refresh_mutation_token_footprints(&effects)?;
+    assert_eq!(
+        current,
+        backend.with_index_store(|store| {
+            store.current_token_footprints(&changed.id, &changed.bundle_digest)
+        })?,
+        "a Resource that can't be read keeps the footprint it had"
     );
     Ok(())
 }
@@ -366,7 +375,7 @@ fn adoption_token_footprints_preserve_unrelated_cache_rows() -> Result<(), Box<d
     blocked.item.status = DiscoveryStatus::Blocked;
     scan.candidates.push(blocked);
     let backend = SqliteLibraryBackend::new(root.path(), environment);
-    backend.refresh_current_token_footprints(None)?;
+    refresh_every_footprint(&backend)?;
     let mut retained = backend.with_index_store(|store| {
         store.current_token_footprints(&unrelated.id, &unrelated.bundle_digest)
     })?;
@@ -432,10 +441,10 @@ fn token_footprint_scan_reuses_the_current_target_cache_key() -> Result<(), Box<
     apply_harness_inventory(&mut snapshot, &environment);
     let backend = SqliteLibraryBackend::new(root.path(), environment);
 
-    let first = backend.compute_current_token_footprints(&snapshot)?;
+    let first = backend.token_footprints_of(&resource, &snapshot)?;
     assert_eq!(first.len(), domain::harness::HarnessId::BUILT_IN.len());
     backend.with_index_store(|store| store.upsert_token_footprints(&first).map(|_| ()))?;
-    let second = backend.compute_current_token_footprints(&snapshot)?;
+    let second = backend.token_footprints_of(&resource, &snapshot)?;
     assert_eq!(second, first);
     let cached = backend.with_index_store(|store| {
         store.current_token_footprints(&resource.id, &resource.bundle_digest)
@@ -463,7 +472,7 @@ fn token_footprint_scan_reuses_the_current_target_cache_key() -> Result<(), Box<
     stale.primary_relative_path = "obsolete/SKILL.md".into();
     stale.instruction_tokens = stale.instruction_tokens.saturating_add(1);
     backend.with_index_store(|store| store.upsert_token_footprints(&[stale]))?;
-    let recomputed = backend.compute_current_token_footprints(&snapshot)?;
+    let recomputed = backend.token_footprints_of(&resource, &snapshot)?;
     assert_eq!(recomputed.len(), first.len());
     assert!(
         recomputed.iter().any(|footprint| {
@@ -483,6 +492,64 @@ fn token_footprint_scan_reuses_the_current_target_cache_key() -> Result<(), Box<
             .all(|expected| retained.iter().any(|actual| actual == expected))
     );
     Ok(())
+}
+
+/// At launch only Resources without a footprint are read. One that can't be stays without, and
+/// the rest still get theirs.
+#[test]
+fn launch_fills_in_only_the_missing_footprints() -> Result<(), Box<dyn Error>> {
+    let root = tempdir()?;
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".cursor/skills"))?;
+    let [counted, missing, damaged] = ["Counted", "Missing", "Damaged"].map(|name| {
+        ResourceAuthoring::default()
+            .create_resource(root.path(), skill_input(name, "# Skill\n\nUse this skill."))
+    });
+    let (counted, missing, damaged) = (counted?, missing?, damaged?);
+    let mut backend =
+        SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
+    let marked = claude_footprint(&counted, 123_456);
+    backend.with_index_store(|store| store.upsert_token_footprints(&[marked]))?;
+    fs::write(
+        root.path()
+            .join("resources")
+            .join(damaged.id.as_str())
+            .join("canonical/SKILL.md"),
+        "changed by something else",
+    )?;
+
+    assert!(backend.initialize_current_token_footprints());
+
+    let footprints = |resource: &domain::resource::Resource| {
+        backend.with_index_store(|store| {
+            store.current_token_footprints(&resource.id, &resource.bundle_digest)
+        })
+    };
+    assert_eq!(
+        footprints(&counted)?
+            .iter()
+            .map(|footprint| footprint.instruction_tokens)
+            .collect::<Vec<_>>(),
+        [123_456],
+        "a Resource with a footprint is left alone"
+    );
+    assert_eq!(
+        footprints(&missing)?.len(),
+        domain::harness::HarnessId::BUILT_IN.len()
+    );
+    assert!(footprints(&damaged)?.is_empty());
+    Ok(())
+}
+
+fn refresh_every_footprint(backend: &SqliteLibraryBackend) -> Result<(), Box<dyn Error>> {
+    let snapshot =
+        backend.with_authoritative_index_store(|store| store.authoritative_metadata_snapshot())?;
+    let resource_ids = snapshot
+        .resources
+        .iter()
+        .map(|resource| resource.id.clone())
+        .collect();
+    Ok(backend.refresh_current_token_footprints(&resource_ids)?)
 }
 
 fn claude_footprint(
@@ -803,7 +870,7 @@ fn rendered_footprints_record_listing_tokens_apart_from_per_use_tokens()
         },
     )?;
     let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
-    backend.refresh_current_token_footprints(None)?;
+    refresh_every_footprint(&backend)?;
     let store = LibraryStore::open(root.path())?;
     let claude = |resource: &domain::resource::Resource| {
         store
@@ -881,7 +948,7 @@ fn a_skill_the_model_may_not_invoke_has_no_listing_cost_where_the_harness_hides_
         },
     )?;
     let backend = SqliteLibraryBackend::new(root.path(), installed_home_environment(home.path()));
-    backend.refresh_current_token_footprints(None)?;
+    refresh_every_footprint(&backend)?;
     let footprints = LibraryStore::open(root.path())?.current_token_footprints(
         &automatic_invocation_off.id,
         &automatic_invocation_off.bundle_digest,
