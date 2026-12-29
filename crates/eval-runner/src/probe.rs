@@ -13,7 +13,7 @@ use harnesses::spec::HeadlessSpec;
 use harnesses::spec::display_name;
 use harnesses::trial::{Env, Next};
 
-use super::environment::login_environment;
+use super::environment::{command_path, login_environment};
 use super::process::{self, Stdin};
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -78,7 +78,7 @@ fn probe_within(
     version_command
         .args(&spec.version_args)
         .env_clear()
-        .envs(env("PATH").map(|value| ("PATH", value)))
+        .env("PATH", command_path(&command, env))
         .env("HOME", probe_home.path())
         .env("XDG_CONFIG_HOME", probe_home.path().join(".config"))
         .env("XDG_DATA_HOME", probe_home.path().join(".local/share"));
@@ -137,7 +137,7 @@ pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
     check
         .args(&setup.spec.login_check_args)
         .env_clear()
-        .envs(login_environment(setup.harness, env));
+        .envs(login_environment(setup.harness, &setup.command, env));
     match process::run(
         &mut check,
         Stdin::Null,
@@ -228,6 +228,39 @@ mod tests {
                 ..
             })
         ));
+        Ok(())
+    }
+
+    /// Opened from the Dock, the app has a short `PATH` that holds neither the harness nor the
+    /// Node its script starts with.
+    #[test]
+    fn a_harness_script_finds_its_interpreter_off_the_apps_path()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir()?;
+        let bin = home.path().join(".npm-global/bin");
+        std::fs::create_dir_all(&bin)?;
+        for (name, script) in [
+            ("codex", "#!/usr/bin/env kitling-fake-node\n"),
+            ("kitling-fake-node", "#!/bin/sh\necho 'codex-cli 0.144.5'\n"),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, script)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+        let env = |name: &str| -> Option<std::ffi::OsString> {
+            match name {
+                "PATH" => Some("/usr/bin:/bin".into()),
+                "HOME" => Some(home.path().as_os_str().to_owned()),
+                _ => None,
+            }
+        };
+        let setup = probe(HarnessId::Codex, &env)?;
+        assert_eq!(
+            (setup.version.as_str(), setup.command.clone()),
+            ("0.144.5", bin.join("codex"))
+        );
+        assert_eq!(signed_in(&setup, &env), SignIn::SignedIn);
         Ok(())
     }
 

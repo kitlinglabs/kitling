@@ -279,7 +279,13 @@ fn harness_command(
         configuration: &prepared.configuration,
         stand_ins: &prepared.bin,
     };
-    command.envs(child_environment(setup.harness, spec, paths, request.env));
+    command.envs(child_environment(
+        setup.harness,
+        &setup.command,
+        spec,
+        paths,
+        request.env,
+    ));
     let prompt = &request.case.prompt;
     match &spec.transport {
         HeadlessTransport::Print {

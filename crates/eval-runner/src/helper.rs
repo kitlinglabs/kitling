@@ -153,7 +153,7 @@ impl EvalHelper {
             .arg(prompt)
             .current_dir(folder.path())
             .env_clear()
-            .envs(login_environment(self.harness, env));
+            .envs(login_environment(self.harness, &self.command, env));
         let mut output = String::new();
         let finished = process::run(&mut command, Stdin::Null, timeout, cancel, |line| {
             output.push_str(line);

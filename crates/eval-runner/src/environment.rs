@@ -3,7 +3,8 @@
 //! A child that runs with the user's own login (a judge, a drafted test, the sign-in check, the
 //! model list) gets [`login_environment`]: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`,
 //! `USER` and `LOGNAME`, and the variable that moved the harness's configuration folder
-//! (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), where that login is.
+//! (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), where that login is. Its `PATH` is
+//! [`child_path`]'s: the app's own is short when it was opened from the Dock.
 //!
 //! A trial's child gets the same with the stand-ins first on `PATH`, every `isolate_env`
 //! variable pointing into the trial home, and the harness's auth variables. `HOME` is the trial
@@ -15,6 +16,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use domain::harness::HarnessId;
+use harnesses::command_path::child_path;
 use harnesses::spec::{HeadlessAuth, HeadlessSpec};
 use harnesses::trial::Env;
 use harnesses::trial::delivery::user_configuration_variable;
@@ -23,15 +25,32 @@ const PASSED_THROUGH: [&str; 8] = [
     "PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "LOGNAME",
 ];
 
-pub fn login_environment(harness: HarnessId, env: Env<'_>) -> BTreeMap<OsString, OsString> {
-    PASSED_THROUGH
+/// The environment `command`, `harness`'s own, runs in with the user's login.
+pub fn login_environment(
+    harness: HarnessId,
+    command: &Path,
+    env: Env<'_>,
+) -> BTreeMap<OsString, OsString> {
+    let mut environment: BTreeMap<OsString, OsString> = PASSED_THROUGH
         .into_iter()
         .filter_map(|name| Some((OsString::from(name), env(name)?)))
         .chain(
             user_configuration_variable(harness, env)
                 .map(|(name, value)| (OsString::from(name), value)),
         )
-        .collect()
+        .collect();
+    environment.insert(OsString::from("PATH"), command_path(command, env));
+    environment
+}
+
+/// The `PATH` to run `command` with, from the app's `PATH` and `HOME`.
+pub fn command_path(command: &Path, env: Env<'_>) -> OsString {
+    let home = env("HOME");
+    child_path(
+        command,
+        env("PATH").as_deref(),
+        home.as_deref().map(Path::new),
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,16 +63,15 @@ pub struct TrialPaths<'a> {
 #[must_use]
 pub fn child_environment(
     harness: HarnessId,
+    command: &Path,
     spec: &HeadlessSpec,
     paths: TrialPaths<'_>,
     env: Env<'_>,
 ) -> BTreeMap<OsString, OsString> {
-    let mut environment = login_environment(harness, env);
+    let mut environment = login_environment(harness, command, env);
     let mut path = OsString::from(paths.stand_ins.as_os_str());
-    if let Some(inherited) = env("PATH").filter(|value| !value.is_empty()) {
-        path.push(":");
-        path.push(inherited);
-    }
+    path.push(":");
+    path.push(command_path(command, env));
     environment.insert(OsString::from("PATH"), path);
     for (name, place) in &spec.isolate_env {
         environment.insert(
@@ -147,6 +165,7 @@ mod tests {
         };
         let environment = child_environment(
             HarnessId::Codex,
+            Path::new("/Users/me/.npm-global/bin/codex"),
             &spec(
                 &[
                     ("CODEX_HOME", IsolatedPath::Config),
@@ -163,9 +182,15 @@ mod tests {
             value(&environment, "CODEX_HOME"),
             Some(OsStr::new("/trial/home/.codex"))
         );
+        let path = value(&environment, "PATH").unwrap_or_default();
         assert_eq!(
-            value(&environment, "PATH"),
-            Some(OsStr::new("/trial/bin:/usr/bin"))
+            std::env::split_paths(path).take(3).collect::<Vec<_>>(),
+            [
+                Path::new("/trial/bin"),
+                Path::new("/Users/me/.npm-global/bin"),
+                Path::new("/usr/bin"),
+            ],
+            "the stand-ins stay first"
         );
     }
 
@@ -178,6 +203,7 @@ mod tests {
         };
         let inherited = child_environment(
             HarnessId::ClaudeCode,
+            Path::new("/usr/bin/claude"),
             &spec(&[], HeadlessAuth::Inherit {}),
             paths,
             &app_environment,
@@ -194,6 +220,7 @@ mod tests {
 
         let keyed = child_environment(
             HarnessId::Cursor,
+            Path::new("/usr/bin/cursor-agent"),
             &spec(
                 &[
                     ("HOME", IsolatedPath::Home),

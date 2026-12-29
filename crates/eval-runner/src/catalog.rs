@@ -57,7 +57,7 @@ pub fn model_catalog(
         .args(&catalog.args)
         .current_dir(folder.path())
         .env_clear()
-        .envs(login_environment(setup.harness, env))
+        .envs(login_environment(setup.harness, &setup.command, env))
         .envs(
             auth_variables(&setup.spec.auth)
                 .iter()

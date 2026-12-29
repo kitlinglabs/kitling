@@ -155,6 +155,22 @@ pub fn find_command(
     harnesses::command_path::find_command(name, path, home)
 }
 
+/// `program`, a harness's own, with the `PATH` its script needs: this process's is short when
+/// the app was opened from the Dock.
+fn harness_command(program: &Path) -> Command {
+    let home = std::env::var_os("HOME");
+    let mut command = Command::new(program);
+    command.env(
+        "PATH",
+        harnesses::command_path::child_path(
+            program,
+            std::env::var_os("PATH").as_deref(),
+            home.as_deref().map(Path::new),
+        ),
+    );
+    command
+}
+
 /// Uninstalls the user-scope plugin `id` from `harness` with the harness's own command.
 ///
 /// That is `claude plugin uninstall <id> --scope user`, `codex plugin remove <id>`, or
@@ -186,7 +202,7 @@ pub fn uninstall_plugin(
         PluginArgument::Name => id.split_once('@').map_or(id, |(name, _)| name),
     };
     let output = crate::process::run_with_deadline(
-        Command::new(command)
+        harness_command(command)
             .args(uninstall.before)
             .arg(plugin)
             .args(uninstall.after),
@@ -265,7 +281,7 @@ pub fn switch_plugin_skill(
             "params": {"name": name, "enabled": enabled},
         }),
     ];
-    let answer = ask_app_server(Command::new(command).arg("app-server"), &requests)?;
+    let answer = ask_app_server(harness_command(command).arg("app-server"), &requests)?;
     if let Some(error) = answer.get("error") {
         let message = error
             .get("message")
@@ -298,7 +314,7 @@ fn switch_gemini_skill(
     name: &str,
     enabled: bool,
 ) -> Result<(), HarnessCommandError> {
-    let mut gemini = Command::new(command);
+    let mut gemini = harness_command(command);
     gemini.args(["skills", if enabled { "enable" } else { "disable" }, name]);
     if !enabled {
         gemini.args(["--scope", "user"]);
@@ -324,7 +340,7 @@ fn switch_copilot_skill(
     enabled: bool,
 ) -> Result<(), HarnessCommandError> {
     let output = crate::process::run_with_deadline(
-        Command::new(command).args(["skill", if enabled { "enable" } else { "disable" }, name]),
+        harness_command(command).args(["skill", if enabled { "enable" } else { "disable" }, name]),
         SWITCH_TIMEOUT,
         MAX_OUTPUT_BYTES,
     )
@@ -475,6 +491,38 @@ mod tests {
             )?;
             uninstall_plugin(harness, "rust-skills@rust-skills", Some(&command))?;
             assert_eq!(std::fs::read_to_string(&log)?.trim(), expected, "{name}");
+        }
+        Ok(())
+    }
+
+    /// npm installs a harness as a script whose interpreter is often only beside it, off the
+    /// `PATH` this process has.
+    #[test]
+    fn a_harness_script_finds_the_interpreter_beside_it() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let script = "#!/usr/bin/env kitling-fake-node\n";
+        fake_command(
+            folder.path(),
+            "kitling-fake-node",
+            "#!/bin/sh\nshift\ncase \"$1 $2\" in\n  'skills disable') echo \"Skill \\\"$3\\\" disabled\";;\n  'skill disable') echo \"Disabled skill \\\"$3\\\".\";;\n  app-server*) while read -r line; do case \"$line\" in *skills/config/write*) echo '{\"id\":2,\"result\":{\"effectiveEnabled\":false}}';; esac; done;;\nesac\n",
+        )?;
+        let claude = fake_command(folder.path(), "claude", script)?;
+        assert_eq!(
+            uninstall_plugin(HarnessId::ClaudeCode, "x@acme", Some(&claude)),
+            Ok(())
+        );
+        for (harness, name, skill) in [
+            (HarnessId::Codex, "codex", "tools:review"),
+            (HarnessId::Gemini, "gemini", "review"),
+            (HarnessId::Copilot, "copilot", "review"),
+        ] {
+            let command = fake_command(folder.path(), name, script)?;
+            assert_eq!(
+                switch_plugin_skill(harness, skill, false, Some(&command)),
+                Ok(()),
+                "{name}"
+            );
         }
         Ok(())
     }
