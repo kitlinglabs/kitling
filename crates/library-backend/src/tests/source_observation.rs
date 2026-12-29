@@ -1,7 +1,9 @@
 //! Native source observation, inventory, and discovery.
 
 use super::*;
-use crate::source_reconciliation::{SourceInventory, refresh_snapshot_resources};
+use crate::source_reconciliation::{
+    ReconciliationIndex, SourceInventory, refresh_snapshot_resources,
+};
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -97,6 +99,54 @@ fn missing_sources_on_one_resource_share_one_authoritative_publication()
             .as_deref(),
         Some("source-observation-42")
     );
+    Ok(())
+}
+
+/// Another program changed one Resource's Library file: what is observed of the others is still
+/// recorded, and the changed file stays for the person to decide about.
+#[test]
+fn a_changed_library_file_does_not_stop_other_resources_being_observed()
+-> Result<(), Box<dyn Error>> {
+    for damaged in [false, true] {
+        let library = tempdir()?;
+        let home = tempdir()?;
+        let native_skill = home.path().join(".cursor/skills/observed");
+        fs::create_dir_all(&native_skill)?;
+        fs::write(
+            native_skill.join("SKILL.md"),
+            skill_md("observed", "Observed", "Observed"),
+        )?;
+        let environment = installed_home_environment(home.path());
+        let candidates = discover_native_resources(&environment, &[])?.candidates;
+        let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+        coordinator.mutate(LibraryMutation::AdoptNativeResources {
+            candidates: candidates.into_boxed_slice(),
+        })?;
+        let other = ResourceAuthoring::default()
+            .create_resource(library.path(), skill_input("other", "# Other\n"))?;
+        let entrypoint = library
+            .path()
+            .join("resources")
+            .join(&other.id)
+            .join("canonical/SKILL.md");
+        if damaged {
+            fs::write(&entrypoint, "changed by another program")?;
+        }
+        let on_disk = fs::read_to_string(&entrypoint)?;
+        fs::remove_dir_all(&native_skill)?;
+
+        coordinator.observe_sources()?;
+
+        let statuses = LibraryStore::open(library.path())?
+            .authoritative_metadata_snapshot()?
+            .resources
+            .iter()
+            .filter(|resource| resource.id != other.id)
+            .flat_map(|resource| resource.sources.iter().map(|source| source.status))
+            .collect::<Vec<_>>();
+        assert_eq!(statuses, [SourceStatus::Missing], "damaged: {damaged}");
+        assert_eq!(fs::read_to_string(&entrypoint)?, on_disk);
+    }
     Ok(())
 }
 
@@ -567,8 +617,10 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
         library.path(),
         environment.clone(),
     ));
+    let adopted = load_test_snapshot(library.path())?;
     let scan = refresh_snapshot_resources(
-        &load_test_snapshot(library.path())?,
+        &adopted,
+        &ReconciliationIndex::new(&adopted),
         &environment,
         &mut SourceInventory::default(),
         &SourceRefreshRequest::full_scan(),
@@ -606,6 +658,7 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
     for _ in 0..3 {
         let rescanned = refresh_snapshot_resources(
             &current,
+            &ReconciliationIndex::new(&current),
             &environment,
             &mut SourceInventory::default(),
             &SourceRefreshRequest::full_scan(),

@@ -330,12 +330,20 @@ impl SqliteLibraryBackend {
         })
     }
 
+    /// `known` is the Library as it is now, when the caller has it.
     pub(super) fn remove_delivery_echoes(
         &mut self,
         library: &LibraryId,
+        known: Option<&LibrarySnapshot>,
         operation: &OperationContext,
     ) -> Result<bool, SqliteLibraryBackendError> {
-        let snapshot = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+        let read;
+        let snapshot = if let Some(known) = known {
+            known
+        } else {
+            read = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+            &read
+        };
         let mut removed = false;
         let command_slugs = command_slugs(&snapshot.resources);
         let candidates = snapshot
@@ -381,7 +389,7 @@ impl SqliteLibraryBackend {
             {
                 continue;
             }
-            let keep_sources = other_resource_owns_source(resource, &snapshot);
+            let keep_sources = other_resource_owns_source(resource, snapshot);
             let Some(plan) = self.echo_deletion_plan(resource, keep_sources)? else {
                 continue;
             };

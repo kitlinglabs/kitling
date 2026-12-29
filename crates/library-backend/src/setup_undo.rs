@@ -356,6 +356,7 @@ impl SqliteLibraryBackend {
             snapshot
                 .installation_receipts
                 .retain(|receipt| receipt.scope != Scope::User);
+            let mut changed = Vec::new();
             for resource in &mut snapshot.resources {
                 let forgotten = resource
                     .sources
@@ -366,18 +367,20 @@ impl SqliteLibraryBackend {
                     })
                     .map(|source| source.id.clone())
                     .collect::<Vec<_>>();
+                if !forgotten.is_empty() {
+                    changed.push(resource.id.clone());
+                }
                 for source in forgotten {
                     resource
                         .remove_source(&source)
                         .map_err(|error| LibraryError::Validation(Box::new(error)))?;
                 }
             }
-            store
-                .publish_authoritative_snapshot(
-                    &snapshot,
-                    &format!("undo-setup-{}", operation.operation_id().get()),
-                )
-                .map(drop)
+            store.publish_authoritative_resources(
+                &snapshot,
+                &changed,
+                &format!("undo-setup-{}", operation.operation_id().get()),
+            )
         })
     }
 

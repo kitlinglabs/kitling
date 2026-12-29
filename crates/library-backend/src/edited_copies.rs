@@ -27,6 +27,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default)]
 pub(super) struct EditPass {
+    /// Whether anything was edited, so the Library may have changed: a step that failed can have
+    /// got part way.
+    pub(super) reviewed: bool,
     pub(super) adopted: bool,
     pub(super) synced: bool,
     pub(super) settling: Vec<InstallationId>,
@@ -93,10 +96,13 @@ struct FastForward<'a> {
 }
 
 impl SqliteLibraryBackend {
+    /// `known` is the Library the copies were compared with: all that a pass with nothing edited
+    /// needs.
     #[allow(clippy::too_many_lines)]
     pub(super) fn adopt_edited_copies(
         &mut self,
         library: &LibraryId,
+        known: &LibrarySnapshot,
         operation: &OperationContext,
     ) -> EditPass {
         let reviewed = self.source_inventory.reviewed_copies().to_vec();
@@ -117,18 +123,10 @@ impl SqliteLibraryBackend {
             .collect::<Vec<_>>();
         let observed = self.source_inventory.observed_copies().to_vec();
         let mut pass = EditPass::default();
-        let mut snapshot =
-            match self.with_index_store(|store| store.authoritative_metadata_snapshot()) {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    tracing::warn!(error = %error, "could not review edits made in a harness");
-                    return pass;
-                }
-            };
         let active = self
             .harness_configuration
             .active_harnesses(&self.harness_environment);
-        let waiting = snapshot
+        let waiting = known
             .installation_receipts
             .iter()
             .filter(|receipt| {
@@ -148,6 +146,16 @@ impl SqliteLibraryBackend {
         {
             return pass;
         }
+        pass.reviewed = true;
+        // Read again before anything is written over: the scan took a while.
+        let mut snapshot =
+            match self.with_index_store(|store| store.authoritative_metadata_snapshot()) {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    tracing::warn!(error = %error, "could not review edits made in a harness");
+                    return pass;
+                }
+            };
         self.apply_inventory(&mut snapshot);
         let trusted = self
             .with_index_store(|store| store.trusted_project_ids())

@@ -416,8 +416,11 @@ fn receipt_is_own_source(
         .is_some_and(|owners| owners.contains(receipt.resource_id.as_str()))
 }
 
-fn suppress_managed_installations(scan: &mut DiscoveryScan, snapshot: &LibrarySnapshot) {
-    let owners = source_owners(snapshot);
+fn suppress_managed_installations(
+    scan: &mut DiscoveryScan,
+    snapshot: &LibrarySnapshot,
+    owners: &HashMap<String, HashSet<&str>>,
+) {
     let managed = snapshot
         .installation_receipts
         .iter()
@@ -426,7 +429,7 @@ fn suppress_managed_installations(scan: &mut DiscoveryScan, snapshot: &LibrarySn
                 .targets
                 .iter()
                 .any(|target| target.id == receipt.target_id)
-                && !receipt_is_own_source(&owners, receipt)
+                && !receipt_is_own_source(owners, receipt)
         })
         .flat_map(|receipt| receipt_paths(&receipt.artifact_root))
         .collect::<HashSet<_>>();
@@ -473,6 +476,7 @@ pub(crate) fn delivered_copy_status(
 
 fn review_delivered_copies(
     snapshot: &LibrarySnapshot,
+    owners: &HashMap<String, HashSet<&str>>,
     environment: &HarnessEnvironment,
     request: &SourceRefreshRequest,
     active_harnesses: &[HarnessId],
@@ -509,13 +513,12 @@ fn review_delivered_copies(
     if receipts.is_empty() {
         return Vec::new();
     }
-    let owners = source_owners(snapshot);
     let gateway = NativeHarnessTargetGateway::new(environment.clone());
     receipts
         .into_iter()
         .filter_map(|receipt| {
             let target = crate::target_of(&snapshot.targets, receipt)?;
-            if receipt_is_own_source(&owners, receipt) {
+            if receipt_is_own_source(owners, receipt) {
                 return None;
             }
             let resource = snapshot
@@ -550,14 +553,14 @@ struct SourceMatch {
 ///
 /// Discovery already read and hashed each candidate, so reconciliation never walks native
 /// source trees again.
-struct ReconciliationIndex {
+pub(crate) struct ReconciliationIndex {
     sources_by_location: HashMap<SourceLocationKey, Vec<SourceMatch>>,
     resources_by_kind_slug: HashMap<(domain::resource::ResourceKind, String), Vec<usize>>,
     resources_by_kind_fingerprint: HashMap<(domain::resource::ResourceKind, String), Vec<usize>>,
 }
 
 impl ReconciliationIndex {
-    fn new(snapshot: &LibrarySnapshot) -> Self {
+    pub(crate) fn new(snapshot: &LibrarySnapshot) -> Self {
         let mut index = Self {
             sources_by_location: HashMap::new(),
             resources_by_kind_slug: HashMap::new(),
@@ -656,6 +659,7 @@ fn source_location_keys<'a>(
 
 pub(crate) fn refresh_snapshot_resources(
     snapshot: &LibrarySnapshot,
+    index: &ReconciliationIndex,
     harness_environment: &HarnessEnvironment,
     inventory: &mut SourceInventory,
     request: &SourceRefreshRequest,
@@ -667,14 +671,19 @@ pub(crate) fn refresh_snapshot_resources(
         request,
         active_harnesses,
     )?;
-    suppress_managed_installations(&mut scan, snapshot);
-    inventory.reviewed_copies =
-        review_delivered_copies(snapshot, harness_environment, request, active_harnesses);
-    let index = ReconciliationIndex::new(snapshot);
+    let owners = source_owners(snapshot);
+    suppress_managed_installations(&mut scan, snapshot, &owners);
+    inventory.reviewed_copies = review_delivered_copies(
+        snapshot,
+        &owners,
+        harness_environment,
+        request,
+        active_harnesses,
+    );
     for candidate in &mut scan.candidates {
-        classify_candidate_with_index(&mut candidate.item, snapshot, &index);
+        classify_candidate_with_index(&mut candidate.item, snapshot, index);
     }
-    inventory.observed_copies = observed_source_copies(snapshot, &index, &scan.candidates);
+    inventory.observed_copies = observed_source_copies(snapshot, index, &scan.candidates);
     scan.report.items = scan
         .candidates
         .iter()
@@ -754,6 +763,7 @@ pub(crate) struct RecoveredTrackedSource {
 
 pub(crate) fn recovered_tracked_sources(
     snapshot: &LibrarySnapshot,
+    index: &ReconciliationIndex,
     result: &SourceRefreshResult,
     harness_environment: &HarnessEnvironment,
     active_harnesses: &[HarnessId],
@@ -766,7 +776,6 @@ pub(crate) fn recovered_tracked_sources(
     if !any_missing {
         return Vec::new();
     }
-    let index = ReconciliationIndex::new(snapshot);
     let mut recovered = Vec::new();
     for candidate in &result.candidates {
         let item = &candidate.candidate.item;
@@ -985,9 +994,9 @@ pub(crate) struct SourceOwnershipChange {
 
 pub(crate) fn source_ownership_changes(
     snapshot: &LibrarySnapshot,
+    index: &ReconciliationIndex,
     result: &SourceRefreshResult,
 ) -> Vec<SourceOwnershipChange> {
-    let index = ReconciliationIndex::new(snapshot);
     let mut changes = Vec::<SourceOwnershipChange>::new();
     for candidate in &result.candidates {
         let item = &candidate.candidate.item;

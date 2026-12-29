@@ -6,8 +6,9 @@
 //! rows before it is used as benchmark input.
 
 use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
-use domain::{inputs::CreateResourceInput, resource::ResourceKind};
+use domain::{discovery::DiscoveryCandidate, inputs::CreateResourceInput, resource::ResourceKind};
 use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
+use engine::library_runtime::SourceRefreshRequest;
 use engine::queries::ResourcePageRequest;
 use engine::{
     commands::{CommandResult, LibraryCommand},
@@ -463,69 +464,84 @@ fn resource_search_index(c: &mut Criterion) {
     group.finish();
 }
 
+/// A home folder with `count` skills of its own and an empty Library beside it, with what
+/// discovery found there.
+fn native_skills(
+    count: usize,
+) -> (
+    TempDir,
+    TempDir,
+    LibraryCoordinator<SqliteLibraryBackend>,
+    Vec<DiscoveryCandidate>,
+) {
+    let library =
+        tempfile::tempdir().unwrap_or_else(|error| panic!("create library root: {error}"));
+    let home = tempfile::tempdir().unwrap_or_else(|error| panic!("create home: {error}"));
+    let skills = home.path().join(".cursor/skills");
+    for index in 0..count {
+        let name = format!("performance-skill-{index:03}");
+        let root = skills.join(&name);
+        std::fs::create_dir_all(&root)
+            .unwrap_or_else(|error| panic!("create skill fixture: {error}"));
+        std::fs::write(
+            root.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: Performance fixture {index}\n---\n\n# {name}\n"
+            ),
+        )
+        .unwrap_or_else(|error| panic!("write skill fixture: {error}"));
+    }
+    let environment = HarnessEnvironment::for_home(home.path());
+    let scan = discover_native_resources(&environment, &[])
+        .unwrap_or_else(|error| panic!("discover fixtures: {error}"));
+    assert_eq!(scan.candidates.len(), count);
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment),
+        CoordinatorConfig::default(),
+    );
+    (library, home, coordinator, scan.candidates)
+}
+
+fn adopt(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    candidates: Vec<DiscoveryCandidate>,
+) {
+    let count = candidates.len();
+    let result = coordinator
+        .execute(LibraryCommand::Mutate {
+            generation: coordinator
+                .current_generation()
+                .unwrap_or_else(|error| panic!("library generation: {error}")),
+            mutation: LibraryMutation::AdoptNativeResources {
+                candidates: candidates.into_boxed_slice(),
+            },
+        })
+        .unwrap_or_else(|error| panic!("adoption batch: {error}"));
+    let CommandResult::Mutation {
+        outcome:
+            MutationOutcome::Adoption {
+                adopted_count,
+                failures,
+                ..
+            },
+        ..
+    } = result
+    else {
+        panic!("adoption batch did not complete");
+    };
+    assert_eq!(adopted_count, count as u64);
+    assert_eq!(failures, [] as [engine::mutations::MutationFailure; 0]);
+}
+
 fn adoption_batch(c: &mut Criterion) {
     const RESOURCE_COUNT: usize = 129;
     let mut group = c.benchmark_group("adoption_batch/cold_library");
     group.sample_size(10);
     group.bench_function(format!("resources_{RESOURCE_COUNT}"), |benchmark| {
         benchmark.iter_batched(
-            || {
-                let library = tempfile::tempdir()
-                    .unwrap_or_else(|error| panic!("create library root: {error}"));
-                let home =
-                    tempfile::tempdir().unwrap_or_else(|error| panic!("create home: {error}"));
-                let skills = home.path().join(".cursor/skills");
-                for index in 0..RESOURCE_COUNT {
-                    let name = format!("performance-skill-{index:03}");
-                    let root = skills.join(&name);
-                    std::fs::create_dir_all(&root)
-                        .unwrap_or_else(|error| panic!("create skill fixture: {error}"));
-                    std::fs::write(
-                        root.join("SKILL.md"),
-                        format!(
-                            "---\nname: {name}\ndescription: Performance fixture {index}\n---\n\n# {name}\n"
-                        ),
-                    )
-                    .unwrap_or_else(|error| panic!("write skill fixture: {error}"));
-                }
-                let environment = HarnessEnvironment::for_home(home.path());
-                let scan = discover_native_resources(&environment, &[])
-                    .unwrap_or_else(|error| panic!("discover fixtures: {error}"));
-                assert_eq!(scan.candidates.len(), RESOURCE_COUNT);
-                let coordinator = LibraryCoordinator::new(
-                    LibraryId::from_u128(1),
-                    SqliteLibraryBackend::new(library.path(), environment),
-                    CoordinatorConfig::default(),
-                );
-                (library, home, coordinator, scan.candidates)
-            },
-            |(_library, _home, coordinator, candidates)| {
-                let generation = coordinator
-                    .current_generation()
-                    .unwrap_or_else(|error| panic!("library generation: {error}"));
-                let result = coordinator
-                    .execute(LibraryCommand::Mutate {
-                        generation,
-                        mutation: LibraryMutation::AdoptNativeResources {
-                            candidates: candidates.into_boxed_slice(),
-                        },
-                    })
-                    .unwrap_or_else(|error| panic!("adoption batch: {error}"));
-                let CommandResult::Mutation {
-                    outcome:
-                        MutationOutcome::Adoption {
-                            adopted_count,
-                            failures,
-                            ..
-                        },
-                    ..
-                } = result
-                else {
-                    panic!("adoption batch did not complete");
-                };
-                assert_eq!(adopted_count, RESOURCE_COUNT as u64);
-                assert_eq!(failures, [] as [engine::mutations::MutationFailure; 0]);
-            },
+            || native_skills(RESOURCE_COUNT),
+            |(_library, _home, coordinator, candidates)| adopt(&coordinator, candidates),
             BatchSize::PerIteration,
         );
     });
@@ -958,6 +974,42 @@ fn reconciliation_plans(c: &mut Criterion) {
     group.finish();
 }
 
+/// One look at the harness folders with nothing changed in them, as a full scan and as the watcher
+/// asks after a write to one folder.
+fn source_observation(c: &mut Criterion) {
+    const RESOURCE_COUNT: usize = 200;
+    let (_library, home, coordinator, candidates) = native_skills(RESOURCE_COUNT);
+    adopt(&coordinator, candidates);
+    let generation = coordinator
+        .current_generation()
+        .unwrap_or_else(|error| panic!("library generation: {error}"));
+    let observe = |request: SourceRefreshRequest| {
+        let result = coordinator
+            .execute(LibraryCommand::ObserveSources {
+                generation,
+                request,
+            })
+            .unwrap_or_else(|error| panic!("observe sources: {error}"));
+        assert!(
+            matches!(result, CommandResult::SourceRefresh { .. }),
+            "the observation did not complete"
+        );
+    };
+    observe(SourceRefreshRequest::full_scan());
+    let mut group = c.benchmark_group(format!(
+        "source_observation/adopted_resources_{RESOURCE_COUNT}"
+    ));
+    group.sample_size(10);
+    group.bench_function("full_scan", |benchmark| {
+        benchmark.iter(|| observe(SourceRefreshRequest::full_scan()));
+    });
+    let changed = home.path().join(".cursor/skills");
+    group.bench_function("one_folder", |benchmark| {
+        benchmark.iter(|| observe(SourceRefreshRequest::dirty_roots([changed.clone()])));
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     reconciliation_plans,
@@ -968,6 +1020,7 @@ criterion_group!(
     resource_search_index,
     adoption_batch,
     source_removal,
+    source_observation,
     turn_off
 );
 criterion_main!(benches);

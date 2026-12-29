@@ -1077,8 +1077,10 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         if request.full_scan {
             self.restore_missing_library_files(&snapshot.resources);
         }
+        let index = source_reconciliation::ReconciliationIndex::new(&snapshot);
         let result = source_reconciliation::refresh_snapshot_resources(
             &snapshot,
+            &index,
             &self.harness_environment,
             &mut self.source_inventory,
             request,
@@ -1098,11 +1100,13 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         }
         let recovered_sources = source_reconciliation::recovered_tracked_sources(
             &snapshot,
+            &index,
             &result,
             &self.harness_environment,
             &active_harnesses,
         );
-        let ownership_changes = source_reconciliation::source_ownership_changes(&snapshot, &result);
+        let ownership_changes =
+            source_reconciliation::source_ownership_changes(&snapshot, &index, &result);
         // Copies gone beside a live one are forgotten, as are copies in folders a harness
         // manages itself; a harness that lost its only user copy stops being sent it.
         let vanished = source_reconciliation::settle_vanished_copies(
@@ -1123,10 +1127,15 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         // settling keeps its receipt as it was, so the next observation finds the edit again.
         // The items an answer is about may all be here already, so nothing is adopted.
         let answered = !self.preview && self.settle_setup_choices(library, operation);
+        // The Library is read again only after a step that can have changed it.
+        let reread = answered
+            .then(|| self.with_index_store(|store| store.authoritative_metadata_snapshot()))
+            .transpose()?;
+        let current = reread.as_ref().unwrap_or(&snapshot);
         let edits = if self.preview {
             super::edited_copies::EditPass::default()
         } else {
-            self.adopt_edited_copies(library, operation)
+            self.adopt_edited_copies(library, current, operation)
         };
         let statuses_persisted = self.persist_source_statuses(
             &result.missing_sources,
@@ -1140,7 +1149,8 @@ impl LibraryObservationPort for SqliteLibraryBackend {
             operation.operation_id().get(),
         )?;
         // Resources adopted earlier from Kitling's own delivered copies leave on their own.
-        let echoes_removed = match self.remove_delivery_echoes(library, operation) {
+        let known = (!edits.reviewed && !statuses_persisted).then_some(current);
+        let echoes_removed = match self.remove_delivery_echoes(library, known, operation) {
             Ok(removed) => removed,
             Err(error) => {
                 tracing::warn!(error = %error, "could not review Resources adopted from Kitling's own copies");

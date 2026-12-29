@@ -192,7 +192,7 @@ impl SqliteLibraryBackend {
                 stored.digest.clone_from(&digest);
                 stored.status = InstallationStatus::InSync;
             }
-            store.publish_authoritative_snapshot(
+            store.publish_authoritative_receipts(
                 &snapshot,
                 &format!("former-copy-{}-{}", receipt.id, operation.ledger_id()),
             )

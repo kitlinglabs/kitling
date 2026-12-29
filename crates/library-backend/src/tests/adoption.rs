@@ -1,7 +1,9 @@
 //! Native resource adoption.
 
 use super::*;
-use crate::source_reconciliation::{SourceInventory, refresh_snapshot_resources};
+use crate::source_reconciliation::{
+    ReconciliationIndex, SourceInventory, refresh_snapshot_resources,
+};
 
 #[test]
 fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
@@ -376,6 +378,7 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
     );
     let rescanned = refresh_snapshot_resources(
         &snapshot,
+        &ReconciliationIndex::new(&snapshot),
         &environment,
         &mut SourceInventory::default(),
         &SourceRefreshRequest::full_scan(),

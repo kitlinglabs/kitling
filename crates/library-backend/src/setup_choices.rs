@@ -32,7 +32,7 @@ impl SqliteLibraryBackend {
         }
         self.with_authoritative_index_store(|store| {
             let mut snapshot = store.authoritative_metadata_snapshot()?;
-            let mut changed = false;
+            let mut changed = Vec::new();
             for resource in &mut snapshot.resources {
                 if !choices
                     .iter()
@@ -49,16 +49,19 @@ impl SqliteLibraryBackend {
                     })
                     .map(|source| source.id.clone())
                     .collect::<Vec<_>>();
+                if !leaving.is_empty() {
+                    changed.push(resource.id.clone());
+                }
                 for source in leaving {
                     resource
                         .remove_source(&source)
                         .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-                    changed = true;
                 }
             }
-            if changed {
-                store.publish_authoritative_snapshot(
+            if !changed.is_empty() {
+                store.publish_authoritative_resources(
                     &snapshot,
+                    &changed,
                     &format!("setup-choices-{}", operation.operation_id().get()),
                 )?;
             }
@@ -99,8 +102,9 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Returns whether an answer was carried out. Never fails the pass that runs it: an answer
-    /// that can't be carried out yet, or that failed, is tried again by the next one.
+    /// Returns whether there was an answer to carry out, so the Library may have changed: one
+    /// that failed can have got part way. Never fails the pass that runs it: an answer that can't
+    /// be carried out yet, or that failed, is tried again by the next one.
     pub(super) fn settle_setup_choices(
         &mut self,
         library: &LibraryId,
@@ -125,13 +129,12 @@ impl SqliteLibraryBackend {
                 }
             }
         }
-        let settled = waiting.len() < choices.len();
-        if settled
+        if waiting.len() < choices.len()
             && let Err(error) = self.with_index_store(|store| store.record_setup_choices(&waiting))
         {
             tracing::warn!(%error, "could not record that the choices made in Setup are done");
         }
-        settled
+        true
     }
 
     /// Returns whether nothing is left to do for `choice`.

@@ -86,7 +86,7 @@ impl SqliteLibraryBackend {
                     || receipt.status != InstallationStatus::Modified
             });
             if snapshot.installation_receipts.len() != receipt_count {
-                store.publish_authoritative_snapshot(
+                store.publish_authoritative_receipts(
                     &snapshot,
                     &format!("keep-theirs-{}", operation.ledger_id()),
                 )?;

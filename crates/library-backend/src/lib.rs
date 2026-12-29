@@ -208,6 +208,26 @@ pub struct SqliteLibraryBackend {
     copy_sync_hook: CopySyncHook,
 }
 
+/// Gives the receipt of each `reviewed` copy the status the copy was read with. Returns whether
+/// one changed.
+fn record_reviewed_statuses<'a>(
+    receipts: &mut [domain::installation::InstallationReceipt],
+    reviewed: impl Iterator<Item = &'a source_reconciliation::ReviewedCopy>,
+) -> bool {
+    let mut changed = false;
+    for reviewed in reviewed {
+        if let Some(receipt) = receipts
+            .iter_mut()
+            .find(|receipt| receipt.receipt_matches(&reviewed.receipt))
+            && receipt.status != reviewed.status
+        {
+            receipt.status = reviewed.status;
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl SqliteLibraryBackend {
     /// Persists the source statuses one observation established. Tracked sources record the
     /// bytes read there, so a restart never reads an edit as new again. Re-checked delivered
@@ -247,7 +267,7 @@ impl SqliteLibraryBackend {
                 store.exclude_delivery_targets(resource_id, target_ids)?;
             }
             let mut snapshot = store.authoritative_metadata_snapshot()?;
-            let mut changed = false;
+            let mut changed = Vec::new();
             for resource in &mut snapshot.resources {
                 let persisted_status = |source_id: &str| {
                     resource
@@ -293,13 +313,16 @@ impl SqliteLibraryBackend {
                         .cloned()
                         .collect()
                 };
-                changed |= apply_source_membership_changes(
+                let membership_changed = apply_source_membership_changes(
                     resource,
                     &resource_id,
                     ownership_changes,
                     &observed,
                     forgotten,
                 )?;
+                if membership_changed || !source_changes.is_empty() {
+                    changed.push(resource.id.clone());
+                }
                 if source_changes.is_empty() {
                     continue;
                 }
@@ -313,27 +336,20 @@ impl SqliteLibraryBackend {
                     ));
                 }
                 *resource = next_resource;
-                changed = true;
             }
-            for reviewed in reviewed_copies.iter().filter(|reviewed| {
-                !settling.contains(&reviewed.receipt.id)
-                    && !synced_receipts.contains(&reviewed.receipt.id)
-            }) {
-                if let Some(receipt) = snapshot
-                    .installation_receipts
-                    .iter_mut()
-                    .find(|receipt| receipt.receipt_matches(&reviewed.receipt))
-                    && receipt.status != reviewed.status
-                {
-                    receipt.status = reviewed.status;
-                    changed = true;
-                }
+            let receipts_changed = record_reviewed_statuses(
+                &mut snapshot.installation_receipts,
+                reviewed_copies.iter().filter(|reviewed| {
+                    !settling.contains(&reviewed.receipt.id)
+                        && !synced_receipts.contains(&reviewed.receipt.id)
+                }),
+            );
+            if !changed.is_empty() {
+                store.publish_authoritative_resources(&snapshot, &changed, &publication_id)?;
+            } else if receipts_changed {
+                store.publish_authoritative_receipts(&snapshot, &publication_id)?;
             }
-            if !changed {
-                return Ok(false);
-            }
-            store.publish_authoritative_snapshot(&snapshot, &publication_id)?;
-            Ok(true)
+            Ok(receipts_changed || !changed.is_empty())
         })
     }
 
@@ -944,7 +960,7 @@ impl SqliteLibraryBackend {
                 | LibraryMutation::AddUpstreamMembers { .. }
                 | LibraryMutation::ResolveUpstream { .. }
         ) {
-            match self.remove_delivery_echoes(library, operation) {
+            match self.remove_delivery_echoes(library, None, operation) {
                 Ok(true) => indexed_model = self.indexed_read_model()?,
                 Ok(false) => {}
                 Err(error) => tracing::warn!(
