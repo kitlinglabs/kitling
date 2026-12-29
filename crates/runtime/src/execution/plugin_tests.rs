@@ -2,6 +2,7 @@
 //! harness home decide which Targets automatic delivery skips.
 
 use super::*;
+use crate::execution::settle::{HostStay, settle_maintenance};
 use crate::test_support::TestResult;
 use domain::harness::HarnessId;
 
@@ -1729,11 +1730,19 @@ fn a_list_read_before_the_first_observation_is_refreshed_by_it() -> TestResult {
         scheduler
     ));
 
-    fixture.harness.runtime.request_plugin_observation();
-    fixture.harness.runtime.run_until_idle();
-    assert!(fixture.harness.runtime.plugins_observed());
+    let runtime = &fixture.harness.runtime;
+    runtime.request_plugin_observation();
+    let lane = crate::scheduling::LibraryExecutionClass::Maintenance;
+    let work = scheduler
+        .take_next_scheduled(lane)
+        .ok_or("no observation")?;
+    let ExecutionOutcome::Maintenance(outcome) = runtime.execute_scheduled(lane, work, false)
+    else {
+        return Err("not a maintenance outcome".into());
+    };
+    assert!(runtime.plugins_observed());
     assert!(
-        crate::execution::maintenance::plugin_display_changed(scheduler),
+        settle_maintenance(scheduler, outcome, HostStay::WhileOpen).lists_changed,
         "the list that peeked is shown again"
     );
     Ok(())

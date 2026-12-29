@@ -15,20 +15,13 @@ use crate::errors::{CommandFailure, SupervisorError};
 use crate::execution::{
     ExecutionOutcome, LaneRuntime, OneShotResponse, PanicSettlement,
     content::ContentOutcome,
-    execute_contained, execute_scheduled_library_work,
-    harness_reconciliation::{
-        ReconciliationOutcome, continue_reconciliation, resume_after_automatic_failure,
-    },
-    log_rejected_admission,
-    maintenance::{
-        MaintenanceOutcome, continue_activity, reconcile_after_plugin_change, requeue_activity,
-        requeue_plugin_observation, requeue_source_observation,
-    },
+    execute_contained, execute_scheduled_library_work, log_rejected_admission,
     reads::ReadOutcome,
+    settle::{FollowUp, HostStay, settle_maintenance, settle_reconciliation},
     source_check::SourceCheck,
     writes::{WriteOutcome, settle_command, settle_mutation},
 };
-use crate::outcomes::{LibraryMutationUpdate, LibraryStatusUpdate, MutationAnswer};
+use crate::outcomes::MutationAnswer;
 use crate::owner::OwnerGuard;
 use crate::scheduling::{LibraryExecutionClass, LibraryScheduler, MutationRequest};
 use async_channel::Receiver;
@@ -442,97 +435,25 @@ impl LibraryRuntime {
                 reconciliation,
             }) => settle_command(&self.scheduler, responder, result, delivery, reconciliation),
             ExecutionOutcome::Content(outcome) => settle_content(outcome),
-            ExecutionOutcome::Maintenance(outcome) => self.settle_maintenance(outcome),
-            ExecutionOutcome::Reconciliation(outcome) => self.settle_reconciliation(outcome),
+            // Nothing is shown here, so what the outcome changed is dropped.
+            ExecutionOutcome::Maintenance(outcome) => self.wait_for(
+                settle_maintenance(&self.scheduler, outcome, HostStay::UntilIdle).follow_ups,
+            ),
+            ExecutionOutcome::Reconciliation(outcome) => {
+                self.wait_for(settle_reconciliation(&self.scheduler, outcome));
+            }
             ExecutionOutcome::Read(_)
             | ExecutionOutcome::Superseded
             | ExecutionOutcome::Panicked => {}
         }
     }
 
-    fn settle_maintenance(&self, outcome: MaintenanceOutcome) {
-        // A headless host shows nothing to refresh.
-        let _ = reconcile_after_plugin_change(&self.scheduler);
-        match outcome {
-            MaintenanceOutcome::Reconciled {
-                read_model,
-                source,
-                plugin_failed,
-            } => {
-                if source.is_some() {
-                    crate::execution::maintenance::source_observation_completed(&self.scheduler);
-                }
-                if matches!(read_model, Some(LibraryStatusUpdate::Updated(_))) {
-                    self.scheduler.mark_initial_indexed_ready();
-                }
-                if plugin_failed
-                    && let Some(delay) =
-                        crate::execution::maintenance::plugin_retry(&self.scheduler)
-                {
-                    // Retries are bounded: the plugin cache stops waiting after a few.
-                    std::thread::sleep(delay);
-                    requeue_plugin_observation(&self.scheduler);
-                }
-            }
-            MaintenanceOutcome::Activity {
-                pending_sources, ..
-            } => continue_activity(&self.scheduler, pending_sources),
-            MaintenanceOutcome::ActivitySuperseded(request) => {
-                requeue_activity(&self.scheduler, request);
-            }
-            MaintenanceOutcome::SourceObservationSuperseded(request) => {
-                // Backs off while writes keep superseding it.
-                std::thread::sleep(crate::execution::maintenance::source_observation_retry(
-                    &self.scheduler,
-                ));
-                requeue_source_observation(&self.scheduler, request);
-            }
-            MaintenanceOutcome::PluginObservationSuperseded => {
-                requeue_plugin_observation(&self.scheduler);
-            }
-            // Its delivery and any further run were admitted as it ran.
-            MaintenanceOutcome::PluginsAdopted { .. } => {}
+    /// Every retry a host that stays only until idle asks for is bounded, so this ends.
+    fn wait_for(&self, follow_ups: impl IntoIterator<Item = FollowUp>) {
+        for follow_up in follow_ups {
+            std::thread::sleep(follow_up.delay());
+            follow_up.admit(&self.scheduler);
         }
-    }
-
-    fn settle_reconciliation(&self, outcome: ReconciliationOutcome) {
-        let lane = outcome.lane();
-        match outcome {
-            ReconciliationOutcome::Step { next } => {
-                if let Some(next) = next {
-                    continue_reconciliation(&self.scheduler, next);
-                }
-            }
-            ReconciliationOutcome::Retry { request, delay } => {
-                // Bounded per position: `MAX_STALE_READS` stale reads, then the transient
-                // budget's backoffs, then the position is skipped.
-                std::thread::sleep(delay);
-                log_rejected_admission(
-                    self.scheduler
-                        .enqueue_harness_reconciliation_request(request),
-                    "reconciliation_retry",
-                );
-            }
-            ReconciliationOutcome::AutomaticMutation {
-                update,
-                resume,
-                target_id,
-            } => match *update {
-                LibraryMutationUpdate::Completed { .. } => {
-                    continue_reconciliation(
-                        &self.scheduler,
-                        resume.after_automatic_target(target_id),
-                    );
-                }
-                LibraryMutationUpdate::Error(error) => continue_reconciliation(
-                    &self.scheduler,
-                    resume_after_automatic_failure(&error, &resume, target_id),
-                ),
-            },
-        }
-        // After any continuation or retry is queued, so the pass ends (and logs its summary)
-        // only once nothing of it remains.
-        self.scheduler.settle_harness_reconciliation(lane);
     }
 
     #[cfg(test)]

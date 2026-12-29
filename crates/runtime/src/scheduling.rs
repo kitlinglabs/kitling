@@ -279,6 +279,8 @@ struct LibraryRuntimeMailbox {
     initial_background: InitialBackgroundState,
     closed: bool,
     reconciliation_step: Option<HarnessReconciliationScope>,
+    /// Steps to try again once their delay, spent off the maintenance lane, is over.
+    held_retries: Vec<HarnessReconciliationScope>,
     automatic_install: Option<RunningAutomaticMutation>,
     committed_delivery: Option<HarnessReconciliationScope>,
     reconciliation_tally: ReconciliationTally,
@@ -375,21 +377,21 @@ impl LibraryRuntimeMailbox {
         left.map(|left| *left = true).is_some()
     }
 
-    fn admit_harness_reconciliation(&mut self, mut request: HarnessReconciliationRequest) -> bool {
+    fn admit_harness_reconciliation(&mut self, mut request: HarnessReconciliationRequest) {
         if request
             .scheduler_generation
             .is_some_and(|generation| generation < self.harness_reconciliation_generation)
         {
             // A replacement full pass also supersedes continuations returning
             // from the write lane after that replacement has started.
-            return true;
+            return;
         }
         if self
             .harness_reconciliations
             .iter()
             .any(|queued| queued == &request || queued.subsumes(&request))
         {
-            return true;
+            return;
         }
         self.harness_reconciliations
             .retain(|queued| !request.subsumes(queued));
@@ -398,10 +400,13 @@ impl LibraryRuntimeMailbox {
             .iter_mut()
             .any(|queued| queued.merge_selected_resources(&request))
         {
-            return true;
+            return;
         }
         if self.harness_reconciliations.len() >= MAX_PENDING_HARNESS_RECONCILIATIONS {
-            return false;
+            // One full pass covers this request and every queued one, so no commit goes
+            // undelivered.
+            self.harness_reconciliations.clear();
+            request = HarnessReconciliationRequest::all_active();
         }
         if request.scheduler_generation.is_none()
             && matches!(request.scope, HarnessReconciliationScope::AllActive)
@@ -410,7 +415,6 @@ impl LibraryRuntimeMailbox {
         }
         request.scheduler_generation = Some(self.harness_reconciliation_generation);
         self.harness_reconciliations.push_back(request);
-        true
     }
 
     fn awaited_delivery(&self) -> AwaitedDelivery {
@@ -427,6 +431,7 @@ impl LibraryRuntimeMailbox {
                     .map(|mutation| &mutation.resume.scope),
             )
             .chain(&self.reconciliation_step)
+            .chain(&self.held_retries)
             .chain(
                 self.automatic_install
                     .as_ref()
@@ -453,6 +458,14 @@ impl LibraryRuntimeMailbox {
         resource_ids.sort();
         resource_ids.dedup();
         AwaitedDelivery::Resources(resource_ids.into())
+    }
+
+    fn reconciliation_busy(&self) -> bool {
+        self.reconciliation_step.is_some()
+            || self.automatic_install.is_some()
+            || !self.held_retries.is_empty()
+            || !self.harness_reconciliations.is_empty()
+            || !self.automatic_mutations.is_empty()
     }
 }
 
@@ -670,6 +683,7 @@ impl LibraryScheduler {
                     initial_background: InitialBackgroundState::Pending,
                     closed: false,
                     reconciliation_step: None,
+                    held_retries: Vec::new(),
                     automatic_install: None,
                     committed_delivery: None,
                     reconciliation_tally: ReconciliationTally::default(),
@@ -872,7 +886,7 @@ impl LibraryScheduler {
 
     /// Queues the Harness reconciliation a settled commit implies, if any, in place of the hold
     /// its execution placed ([`Self::hold_committed_delivery`]), in one step so nothing it covers
-    /// counts as needing attention in between. Returns `false` when admission refused it.
+    /// counts as needing attention in between. Returns `false` when the scheduler is closed.
     #[must_use]
     pub fn queue_committed_delivery(
         &self,
@@ -887,9 +901,9 @@ impl LibraryScheduler {
         };
         self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
             mailbox.committed_delivery = None;
-            let admitted = mailbox.admit_harness_reconciliation(reconciliation);
+            mailbox.admit_harness_reconciliation(reconciliation);
             self.publish_awaited_delivery(mailbox);
-            admitted
+            true
         })
     }
 
@@ -1073,11 +1087,7 @@ impl LibraryScheduler {
 
     #[must_use]
     pub fn harness_reconciliation_busy(&self) -> bool {
-        let mailbox = self.lock_mailbox();
-        mailbox.reconciliation_step.is_some()
-            || mailbox.automatic_install.is_some()
-            || !mailbox.harness_reconciliations.is_empty()
-            || !mailbox.automatic_mutations.is_empty()
+        self.lock_mailbox().reconciliation_busy()
     }
 
     /// Whether an automatic mutation writing `target_id` for `resource_id` is queued or running.
@@ -1102,12 +1112,9 @@ impl LibraryScheduler {
             else {
                 return false;
             };
-            let request = HarnessReconciliationRequest::resource(resource_id);
-            let admitted = mailbox.admit_harness_reconciliation(request);
-            if !admitted {
-                tracing::warn!("a Resource left to another pass's delivery was not queued again");
-            }
-            admitted
+            mailbox
+                .admit_harness_reconciliation(HarnessReconciliationRequest::resource(resource_id));
+            true
         });
     }
 
@@ -1129,11 +1136,7 @@ impl LibraryScheduler {
             LibraryExecutionClass::InteractiveRead => {}
         }
         self.publish_awaited_delivery(&mailbox);
-        if mailbox.reconciliation_step.is_some()
-            || mailbox.automatic_install.is_some()
-            || !mailbox.harness_reconciliations.is_empty()
-            || !mailbox.automatic_mutations.is_empty()
-        {
+        if mailbox.reconciliation_busy() {
             return None;
         }
         let tally = std::mem::take(&mut mailbox.reconciliation_tally);
@@ -1171,9 +1174,35 @@ impl LibraryScheduler {
         request: HarnessReconciliationRequest,
     ) -> bool {
         self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
-            let admitted = mailbox.admit_harness_reconciliation(request);
+            mailbox.admit_harness_reconciliation(request);
             self.publish_awaited_delivery(mailbox);
-            admitted
+            true
+        })
+    }
+
+    /// Counts the step `request` tries again as still going while its delay passes off the lane:
+    /// other passes run and end meanwhile, and none takes this one for finished.
+    pub fn hold_reconciliation_retry(&self, request: &HarnessReconciliationRequest) {
+        let mut mailbox = self.lock_mailbox();
+        mailbox.held_retries.push(request.scope.clone());
+        self.publish_awaited_delivery(&mailbox);
+        drop(mailbox);
+    }
+
+    /// Queues the step [`Self::hold_reconciliation_retry`] held, in place of its hold.
+    #[must_use]
+    pub fn queue_reconciliation_retry(&self, request: HarnessReconciliationRequest) -> bool {
+        self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
+            let held = mailbox
+                .held_retries
+                .iter()
+                .position(|scope| *scope == request.scope);
+            if let Some(held) = held {
+                mailbox.held_retries.swap_remove(held);
+            }
+            mailbox.admit_harness_reconciliation(request);
+            self.publish_awaited_delivery(mailbox);
+            true
         })
     }
 

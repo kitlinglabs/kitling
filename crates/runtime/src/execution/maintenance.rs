@@ -62,7 +62,7 @@ const fn reconciled(
 /// 250 ms after the first failure in a row, doubling with each. `None` once the plugin cache
 /// stopped waiting ([`MAX_PLUGIN_OBSERVATION_FAILURES`]), or when nothing failed.
 #[must_use]
-pub fn plugin_retry(scheduler: &LibraryScheduler) -> Option<Duration> {
+pub(super) fn plugin_retry(scheduler: &LibraryScheduler) -> Option<Duration> {
     let failures = scheduler.plugin_changes().failures();
     (1..MAX_PLUGIN_OBSERVATION_FAILURES)
         .contains(&failures)
@@ -78,14 +78,14 @@ pub const PLUGIN_FALLBACK_RETRY: Duration = Duration::from_secs(45);
 /// scheduled: a host keeps one going, admitting it with [`requeue_plugin_fallback_retry`].
 /// Copies delivered during the fallback stay as Remove copy offers.
 #[must_use]
-pub fn plugin_fallback_retry(scheduler: &LibraryScheduler) -> Option<Duration> {
+pub(super) fn plugin_fallback_retry(scheduler: &LibraryScheduler) -> Option<Duration> {
     scheduler
         .plugin_changes()
         .claim_fallback_retry()
         .then_some(PLUGIN_FALLBACK_RETRY)
 }
 
-pub fn requeue_plugin_fallback_retry(scheduler: &LibraryScheduler) {
+pub(super) fn requeue_plugin_fallback_retry(scheduler: &LibraryScheduler) {
     scheduler.plugin_changes().release_fallback_retry();
     requeue_plugin_observation(scheduler);
 }
@@ -355,7 +355,7 @@ pub(crate) fn superseded_reconcile(request: &ReconcileRequest) -> ExecutionOutco
 /// what a list shows, so a host refreshes it: a first observation that finds no plugin only
 /// decides the Targets that waited for it, and their delivery reports itself.
 #[must_use]
-pub fn reconcile_after_plugin_change(scheduler: &LibraryScheduler) -> bool {
+pub(super) fn reconcile_after_plugin_change(scheduler: &LibraryScheduler) -> bool {
     if !scheduler.plugin_changes().take() {
         return false;
     }
@@ -369,18 +369,21 @@ pub fn reconcile_after_plugin_change(scheduler: &LibraryScheduler) -> bool {
 /// Whether a list that showed the plugin inventory before the first observation must be shown
 /// again, though nothing reconciles (see [`reconcile_after_plugin_change`]). Clears it.
 #[must_use]
-pub fn plugin_display_changed(scheduler: &LibraryScheduler) -> bool {
+pub(super) fn plugin_display_changed(scheduler: &LibraryScheduler) -> bool {
     scheduler.plugin_changes().take_display()
 }
 
-pub fn requeue_plugin_observation(scheduler: &LibraryScheduler) {
+pub(super) fn requeue_plugin_observation(scheduler: &LibraryScheduler) {
     log_rejected_admission(
         scheduler.enqueue_plugin_observation(),
         "plugin_observation_retry",
     );
 }
 
-pub fn requeue_source_observation(scheduler: &LibraryScheduler, superseded: SupersededSources) {
+pub(super) fn requeue_source_observation(
+    scheduler: &LibraryScheduler,
+    superseded: SupersededSources,
+) {
     let SupersededSources { request, plugins } = superseded;
     log_rejected_admission(
         scheduler.enqueue_automatic_observation(false, Some(request), None),
@@ -396,7 +399,7 @@ pub fn requeue_source_observation(scheduler: &LibraryScheduler, superseded: Supe
 /// It observes the edited copies' own paths once their quiet period is over
 /// (`requeue_source_observation`). `None` when no edit settles.
 #[must_use]
-pub fn settling_edits_observation(
+pub(super) fn settling_edits_observation(
     source: Option<&LibrarySourceUpdate>,
 ) -> Option<(SupersededSources, Duration)> {
     let Some(LibrarySourceUpdate::Updated(result)) = source else {
@@ -421,18 +424,21 @@ pub const SOURCE_OBSERVATION_RETRY_MAX: Duration = Duration::from_secs(2);
 /// delivery fires the watcher) does not keep rescanning the harness folders. A completed
 /// observation starts over ([`source_observation_completed`]).
 #[must_use]
-pub fn source_observation_retry(scheduler: &LibraryScheduler) -> Duration {
+pub(super) fn source_observation_retry(scheduler: &LibraryScheduler) -> Duration {
     let superseded = scheduler.record_superseded_source_observation();
     SOURCE_OBSERVATION_RETRY_MIN
         .saturating_mul(1_u32 << superseded.saturating_sub(1).min(8))
         .min(SOURCE_OBSERVATION_RETRY_MAX)
 }
 
-pub fn source_observation_completed(scheduler: &LibraryScheduler) {
+pub(super) fn source_observation_completed(scheduler: &LibraryScheduler) {
     scheduler.reset_superseded_source_observations();
 }
 
-pub fn continue_activity(scheduler: &LibraryScheduler, pending_sources: Vec<UsageSourceChange>) {
+pub(super) fn continue_activity(
+    scheduler: &LibraryScheduler,
+    pending_sources: Vec<UsageSourceChange>,
+) {
     if pending_sources.is_empty() {
         return;
     }
@@ -442,7 +448,7 @@ pub fn continue_activity(scheduler: &LibraryScheduler, pending_sources: Vec<Usag
     );
 }
 
-pub fn requeue_activity(scheduler: &LibraryScheduler, request: ActivityScanRequest) {
+pub(super) fn requeue_activity(scheduler: &LibraryScheduler, request: ActivityScanRequest) {
     log_rejected_admission(
         scheduler.enqueue_automatic_observation(false, None, Some(request)),
         "activity_continuation",

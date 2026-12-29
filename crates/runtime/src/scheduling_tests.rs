@@ -235,6 +235,76 @@ fn awaited_delivery_covers_everything_for_a_full_pass_and_nothing_while_paused()
     assert_eq!(awaited.current(), AwaitedDelivery::Everything);
 }
 
+/// Its delay passes off the maintenance lane, so other passes run and end meanwhile.
+#[test]
+fn a_retry_waiting_out_its_delay_keeps_its_pass_going() {
+    let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
+    let failing = test_id::<ResourceId>("failing");
+    let take = || match scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance) {
+        Some(ScheduledLibraryWork::HarnessReconciliation(request)) => request,
+        _ => panic!("a reconciliation is queued"),
+    };
+    assert!(scheduler.enqueue_harness_reconciliation_request(
+        HarnessReconciliationRequest::resource(failing.clone())
+    ));
+    let request = take();
+    scheduler.hold_reconciliation_retry(&request);
+    let _ = scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance);
+
+    assert!(scheduler.enqueue_harness_reconciliation_request(
+        HarnessReconciliationRequest::resource(test_id::<ResourceId>("other"))
+    ));
+    let _ = take();
+    scheduler.tally_reconciled_target(ReconciledTarget::Delivered);
+    assert_eq!(
+        scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance),
+        None,
+        "the failing Resource is still to come"
+    );
+    assert!(scheduler.harness_reconciliation_busy());
+    assert_eq!(
+        scheduler.awaited_delivery().current(),
+        AwaitedDelivery::Resources(vec![failing].into())
+    );
+
+    assert!(scheduler.queue_reconciliation_retry(request.clone()));
+    assert_eq!(take(), request);
+    assert_eq!(
+        scheduler
+            .settle_harness_reconciliation(LibraryExecutionClass::Maintenance)
+            .map(|tally| tally.delivered),
+        Some(1),
+        "the pass ends once"
+    );
+    assert!(!scheduler.harness_reconciliation_busy());
+}
+
+/// Many Resources changed one at a time while the lane is busy: none is left undelivered.
+#[test]
+fn a_full_reconciliation_queue_becomes_one_full_pass() {
+    let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
+    for index in 0..=MAX_PENDING_HARNESS_RECONCILIATIONS {
+        assert!(
+            scheduler.queue_committed_delivery(Some(HarnessReconciliationRequest::resource(
+                test_id::<ResourceId>(&format!("resource-{index}")),
+            ))),
+            "change {index} is delivered"
+        );
+    }
+    assert_eq!(
+        scheduler.awaited_delivery().current(),
+        AwaitedDelivery::Everything
+    );
+    let queued =
+        std::iter::from_fn(|| scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance))
+            .map(|work| match work {
+                ScheduledLibraryWork::HarnessReconciliation(request) => request.scope,
+                _ => panic!("only reconciliations were queued"),
+            })
+            .collect::<Vec<_>>();
+    assert_eq!(queued, [HarnessReconciliationScope::AllActive]);
+}
+
 #[test]
 fn the_write_lane_drops_a_commit_hold_its_job_left_behind() {
     let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();

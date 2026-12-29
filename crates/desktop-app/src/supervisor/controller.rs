@@ -12,10 +12,11 @@ use gpui::{App, AsyncApp, BackgroundExecutor, Task};
 use publication::Publication;
 use query_admission::{QueryAdmission, QuerySettlement};
 use runtime::{
-    execution::{ExecutionOutcome, log_rejected_admission, source_check::SourceCheck},
+    execution::{ExecutionOutcome, settle::FollowUp, source_check::SourceCheck},
     library::LibraryRuntime,
     scheduling::{
-        Delay, LibraryExecutionClass, MutationRequest, ScheduledLibraryWork, delay_unless_shutdown,
+        Delay, LibraryExecutionClass, LibraryScheduler, MutationRequest, ScheduledLibraryWork,
+        delay_unless_shutdown,
     },
 };
 use std::{cell::RefCell, rc::Weak, sync::Arc, time::Instant};
@@ -30,7 +31,6 @@ pub(super) struct ControllerLane {
     pub(super) execution_class: LibraryExecutionClass,
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> {
     App::spawn(cx, async move |cx| {
         let executor = cx.background_executor().clone();
@@ -83,73 +83,38 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                     source_check.finish(&scheduler, &work_span, &outcome);
                 }
                 match work_span.in_scope(|| lane.publisher(query.as_ref()).publish(outcome)) {
-                    Publication::Delivered => {
+                    Publication::Delivered(follow_ups) => {
                         lane.read_stale_sources(cx);
                         lane.sync_projects(cx);
+                        for follow_up in follow_ups {
+                            admit_when_due(&executor, &scheduler, &shutdown, follow_up);
+                        }
                     }
                     Publication::RegistryGone => return,
-                    Publication::RetryAfter { request, delay } => {
-                        // A pending retry must not outlive supervisor shutdown.
-                        let timer = executor.timer(delay);
-                        if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
-                            return;
-                        }
-                        log_rejected_admission(
-                            scheduler.enqueue_harness_reconciliation_request(request),
-                            "reconciliation_retry",
-                        );
-                    }
-                    Publication::PluginRetryAfter { delay } => {
-                        lane.sync_projects(cx);
-                        let timer = executor.timer(delay);
-                        if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
-                            return;
-                        }
-                        runtime::execution::maintenance::requeue_plugin_observation(&scheduler);
-                    }
-                    Publication::PluginFallbackRetryAfter { delay } => {
-                        lane.sync_projects(cx);
-                        // The slow retry waits off the lane, so other maintenance keeps running.
-                        let timer = executor.timer(delay);
-                        let retry_scheduler = scheduler.clone();
-                        let retry_shutdown = shutdown.clone();
-                        executor
-                            .spawn(async move {
-                                if delay_unless_shutdown(&retry_shutdown, timer).await
-                                    == Delay::Elapsed
-                                {
-                                    runtime::execution::maintenance::requeue_plugin_fallback_retry(
-                                        &retry_scheduler,
-                                    );
-                                }
-                            })
-                            .detach();
-                    }
-                    Publication::ObserveSourcesAfter { superseded, delay } => {
-                        lane.sync_projects(cx);
-                        // Edits to Kitling's copies wait for their quiet period, and a scan that
-                        // a newer change replaced waits its turn. Both wait off the lane, so the
-                        // delivery of that change does not wait with them.
-                        let timer = executor.timer(delay);
-                        let observe_scheduler = scheduler.clone();
-                        let observe_shutdown = shutdown.clone();
-                        executor
-                            .spawn(async move {
-                                if delay_unless_shutdown(&observe_shutdown, timer).await
-                                    == Delay::Elapsed
-                                {
-                                    runtime::execution::maintenance::requeue_source_observation(
-                                        &observe_scheduler,
-                                        superseded,
-                                    );
-                                }
-                            })
-                            .detach();
-                    }
                 }
             }
         }
     })
+}
+
+/// Admits `follow_up` once its delay passes, unless the supervisor shuts down first. The wait is
+/// off the lane, so other work runs meanwhile.
+fn admit_when_due(
+    executor: &BackgroundExecutor,
+    scheduler: &LibraryScheduler,
+    shutdown: &async_channel::Receiver<()>,
+    follow_up: FollowUp,
+) {
+    let timer = executor.timer(follow_up.delay());
+    let scheduler = scheduler.clone();
+    let shutdown = shutdown.clone();
+    executor
+        .spawn(async move {
+            if delay_unless_shutdown(&shutdown, timer).await == Delay::Elapsed {
+                follow_up.admit(&scheduler);
+            }
+        })
+        .detach();
 }
 
 impl ControllerLane {

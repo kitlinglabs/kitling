@@ -30,6 +30,7 @@ pub mod harness_reconciliation;
 pub(crate) mod in_sync_memo;
 pub mod maintenance;
 pub mod reads;
+pub mod settle;
 pub mod source_check;
 #[cfg(test)]
 mod tests;

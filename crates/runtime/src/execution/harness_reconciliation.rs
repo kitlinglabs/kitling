@@ -906,7 +906,7 @@ pub(crate) fn execute_automatic_harness_mutation(
 }
 
 #[must_use]
-pub fn resume_after_automatic_failure(
+pub(super) fn resume_after_automatic_failure(
     error: &LibraryMutationError,
     resume: &HarnessReconciliationRequest,
     target_id: String,
@@ -922,7 +922,10 @@ pub fn resume_after_automatic_failure(
     resume.after_automatic_target(target_id)
 }
 
-pub fn continue_reconciliation(scheduler: &LibraryScheduler, next: HarnessReconciliationRequest) {
+pub(super) fn continue_reconciliation(
+    scheduler: &LibraryScheduler,
+    next: HarnessReconciliationRequest,
+) {
     log_rejected_admission(
         scheduler.enqueue_harness_reconciliation_request(next),
         "reconciliation_continuation",

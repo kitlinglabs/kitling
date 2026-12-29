@@ -1,7 +1,7 @@
 //! Foreground publication of runtime outcomes into the process registry.
 //!
-//! Publication never waits; a reconciliation retry is handed back to the lane task so the wait
-//! can race supervisor shutdown.
+//! Publication never waits: work due later is handed back to the lane task, whose wait races
+//! supervisor shutdown.
 
 use super::ControllerLane;
 use crate::library_queries::QueryReadAdmission;
@@ -20,45 +20,30 @@ use runtime::{
     execution::{
         ExecutionOutcome, answer,
         content::ContentOutcome,
-        harness_reconciliation::{
-            ReconciliationOutcome, continue_reconciliation, resume_after_automatic_failure,
-        },
-        maintenance::{MaintenanceOutcome, SupersededSources, continue_activity},
+        harness_reconciliation::ReconciliationOutcome,
+        maintenance::MaintenanceOutcome,
         reads::ReadOutcome,
+        settle::{FollowUp, HostStay, settle_maintenance, settle_reconciliation},
         writes::{WriteOutcome, settle_command, settle_mutation},
     },
     outcomes::{
         LibraryMutationError, LibraryMutationFailureKind, LibraryMutationUpdate,
         LibrarySourceUpdate, LibraryStatusUpdate,
     },
-    reconciliation_request::HarnessReconciliationRequest,
     scheduling::{LibraryScheduler, ResourceMutationId},
 };
-use std::{cell::RefCell, rc::Weak, sync::Arc, time::Duration};
+use std::{cell::RefCell, rc::Weak, sync::Arc};
 
 pub(super) enum Publication {
-    Delivered,
+    /// Shown, with the work the lane task admits once its delays pass.
+    Delivered(Vec<FollowUp>),
     RegistryGone,
-    RetryAfter {
-        request: HarnessReconciliationRequest,
-        delay: Duration,
-    },
-    PluginRetryAfter {
-        delay: Duration,
-    },
-    PluginFallbackRetryAfter {
-        delay: Duration,
-    },
-    ObserveSourcesAfter {
-        superseded: SupersededSources,
-        delay: Duration,
-    },
 }
 
 impl Publication {
     const fn unless_registry_gone(alive: bool) -> Self {
         if alive {
-            Self::Delivered
+            Self::Delivered(Vec::new())
         } else {
             Self::RegistryGone
         }
@@ -91,7 +76,9 @@ impl Publisher<'_> {
             ExecutionOutcome::Write(outcome) => self.publish_write(outcome),
             ExecutionOutcome::Maintenance(outcome) => self.publish_maintenance(outcome),
             ExecutionOutcome::Reconciliation(outcome) => self.publish_reconciliation(outcome),
-            ExecutionOutcome::Superseded | ExecutionOutcome::Panicked => Publication::Delivered,
+            ExecutionOutcome::Superseded | ExecutionOutcome::Panicked => {
+                Publication::Delivered(Vec::new())
+            }
         };
         if !matches!(publication, Publication::RegistryGone) {
             tracing::debug!("work publication finished");
@@ -163,14 +150,14 @@ impl Publisher<'_> {
             }
         }
         // Content publication never stops the lane, even when the registry is gone.
-        Publication::Delivered
+        Publication::Delivered(Vec::new())
     }
 
     fn publish_write(&self, outcome: WriteOutcome) -> Publication {
         match outcome {
             WriteOutcome::Response(response) => {
                 response.deliver();
-                return Publication::Delivered;
+                return Publication::Delivered(Vec::new());
             }
             WriteOutcome::Mutation {
                 result_sender,
@@ -202,7 +189,7 @@ impl Publisher<'_> {
         }
         // A commit whose delivery could not be queued leaves nothing for its status to wait on.
         self.with_registry(recount_attention_after_delivery);
-        Publication::Delivered
+        Publication::Delivered(Vec::new())
     }
 
     fn publish_mutation(
@@ -253,127 +240,45 @@ impl Publisher<'_> {
     }
 
     fn publish_maintenance(&self, outcome: MaintenanceOutcome) -> Publication {
-        // Changed harness plugins change which Targets any Resource is provided to, and plugins
-        // brought in add sources and Resources.
-        let lists_changed =
-            runtime::execution::maintenance::reconcile_after_plugin_change(self.scheduler);
-        let display_changed =
-            runtime::execution::maintenance::plugin_display_changed(self.scheduler);
-        let adopted = matches!(
-            outcome,
-            MaintenanceOutcome::PluginsAdopted { changed: true }
-        );
-        if (lists_changed || display_changed || adopted)
-            && !self.with_registry(|state, library| {
+        let settled = settle_maintenance(self.scheduler, outcome, HostStay::WhileOpen);
+        let alive = self.with_registry(|state, library| {
+            if settled.lists_changed {
                 invalidate_and_deliver(state, library, None, invalidate_resource_mutation_queries);
                 invalidate_sources(state, library);
-            })
-        {
-            return Publication::RegistryGone;
-        }
-        match outcome {
-            MaintenanceOutcome::Reconciled {
-                read_model,
-                source,
-                plugin_failed,
-            } => {
-                if source.is_some() {
-                    runtime::execution::maintenance::source_observation_completed(self.scheduler);
-                }
-                let settling =
-                    runtime::execution::maintenance::settling_edits_observation(source.as_ref());
-                if !self.deliver_reconciled(read_model, source) {
-                    return Publication::RegistryGone;
-                }
-                if !plugin_failed {
-                    return settling.map_or(Publication::Delivered, |(superseded, delay)| {
-                        Publication::ObserveSourcesAfter { superseded, delay }
-                    });
-                }
-                if let Some(delay) = runtime::execution::maintenance::plugin_retry(self.scheduler) {
-                    return Publication::PluginRetryAfter { delay };
-                }
-                runtime::execution::maintenance::plugin_fallback_retry(self.scheduler)
-                    .map_or(Publication::Delivered, |delay| {
-                        Publication::PluginFallbackRetryAfter { delay }
-                    })
             }
-            MaintenanceOutcome::Activity {
-                read_model,
-                pending_sources,
-            } => {
-                if !self.deliver_reconciled(read_model, None) {
-                    return Publication::RegistryGone;
-                }
-                let still_to_read = pending_sources
-                    .iter()
-                    .map(|change| change.source.harness)
-                    .collect::<Vec<_>>();
-                let read_through = pending_sources.is_empty();
-                continue_activity(self.scheduler, pending_sources);
+            deliver_reconciled(state, library, settled.read_model, settled.source);
+            if let Some(still_to_read) = settled.still_to_read {
                 // Nothing left to read and no other scan waiting: verdicts resting on "no use
                 // found" now hold. Until then, the windows hear which harnesses are still to go.
-                let delivered = if read_through && self.scheduler.usage_history_settled() {
-                    self.with_registry(deliver_usage_history_read)
+                if still_to_read.is_empty() && self.scheduler.usage_history_settled() {
+                    deliver_usage_history_read(state, library);
                 } else {
-                    self.with_registry(|state, library| {
-                        deliver_usage_history_reading(state, library, still_to_read);
-                    })
-                };
-                if !delivered {
-                    return Publication::RegistryGone;
-                }
-                Publication::Delivered
-            }
-            MaintenanceOutcome::ActivitySuperseded(request) => {
-                runtime::execution::maintenance::requeue_activity(self.scheduler, request);
-                Publication::Delivered
-            }
-            MaintenanceOutcome::SourceObservationSuperseded(superseded) => {
-                Publication::ObserveSourcesAfter {
-                    superseded,
-                    delay: runtime::execution::maintenance::source_observation_retry(
-                        self.scheduler,
-                    ),
+                    deliver_usage_history_reading(state, library, still_to_read);
                 }
             }
-            MaintenanceOutcome::PluginObservationSuperseded => {
-                runtime::execution::maintenance::requeue_plugin_observation(self.scheduler);
-                Publication::Delivered
-            }
-            // Its delivery and any further run were admitted as it ran.
-            MaintenanceOutcome::PluginsAdopted { .. } => Publication::Delivered,
+        });
+        if alive {
+            Publication::Delivered(settled.follow_ups)
+        } else {
+            Publication::RegistryGone
         }
-    }
-
-    fn deliver_reconciled(
-        &self,
-        read_model: Option<LibraryStatusUpdate>,
-        source: Option<LibrarySourceUpdate>,
-    ) -> bool {
-        let indexed_ready = matches!(&read_model, Some(LibraryStatusUpdate::Updated(_)));
-        self.with_registry(|state, library| {
-            if let Some(read_model) = read_model {
-                deliver_read_model(state, library, read_model);
-            }
-            if let Some(source) = source {
-                deliver_source(state, library, &source);
-            }
-            if indexed_ready && let Some(registration) = state.libraries.get(library) {
-                registration.scheduler.mark_initial_indexed_ready();
-                let _ = admit_initial_observation(state, library);
-            }
-        })
     }
 
     fn publish_reconciliation(&self, outcome: ReconciliationOutcome) -> Publication {
         let retry = matches!(outcome, ReconciliationOutcome::Retry { .. });
-        let lane = outcome.lane();
-        let publication = self.publish_reconciliation_outcome(outcome);
-        // After any continuation is queued, so the pass ends (and logs its summary) only once
-        // nothing of it remains. A retry is queued again after its delay and stays running.
+        let alive = match &outcome {
+            ReconciliationOutcome::AutomaticMutation { update, .. } => {
+                self.publish_automatic_mutation(update)
+            }
+            ReconciliationOutcome::Step { .. } | ReconciliationOutcome::Retry { .. } => {
+                self.state.upgrade().is_some()
+            }
+        };
+        let follow_up = settle_reconciliation(self.scheduler, outcome);
+        if !alive {
+            return Publication::RegistryGone;
+        }
         if !retry {
-            self.scheduler.settle_harness_reconciliation(lane);
             // A pass that ended with a copy still not in sync makes a status that waited on it
             // stale.
             self.with_registry(recount_attention_after_delivery);
@@ -381,56 +286,25 @@ impl Publisher<'_> {
         if self.scheduler.taken_names().take_changed() {
             self.with_registry(show_taken_names_again);
         }
-        publication
+        Publication::Delivered(follow_up.into_iter().collect())
     }
 
-    fn publish_reconciliation_outcome(&self, outcome: ReconciliationOutcome) -> Publication {
-        match outcome {
-            ReconciliationOutcome::Step { next } => {
-                if self.state.upgrade().is_none() {
-                    return Publication::RegistryGone;
-                }
-                if let Some(next) = next {
-                    continue_reconciliation(self.scheduler, next);
-                }
-                Publication::Delivered
+    fn publish_automatic_mutation(&self, update: &LibraryMutationUpdate) -> bool {
+        match update {
+            LibraryMutationUpdate::Completed {
+                read_model,
+                outcome,
+                ..
+            } => self.with_registry(|state, library| {
+                let read_model = Some(Arc::clone(read_model));
+                invalidate_and_deliver(state, library, read_model, |registration| {
+                    invalidate_mutation_queries(registration, outcome)
+                });
+            }),
+            LibraryMutationUpdate::Error(error) => {
+                self.publish_automatic_mutation_failure(error);
+                self.state.upgrade().is_some()
             }
-            ReconciliationOutcome::Retry { request, delay } => {
-                Publication::RetryAfter { request, delay }
-            }
-            ReconciliationOutcome::AutomaticMutation {
-                update,
-                resume,
-                target_id,
-            } => match *update {
-                LibraryMutationUpdate::Completed {
-                    read_model,
-                    outcome,
-                    ..
-                } => {
-                    let published = self.with_registry(|state, library| {
-                        invalidate_and_deliver(state, library, Some(read_model), |registration| {
-                            invalidate_mutation_queries(registration, &outcome)
-                        });
-                    });
-                    if !published {
-                        return Publication::RegistryGone;
-                    }
-                    continue_reconciliation(
-                        self.scheduler,
-                        resume.after_automatic_target(target_id),
-                    );
-                    Publication::Delivered
-                }
-                LibraryMutationUpdate::Error(error) => {
-                    self.publish_automatic_mutation_failure(&error);
-                    continue_reconciliation(
-                        self.scheduler,
-                        resume_after_automatic_failure(&error, &resume, target_id),
-                    );
-                    Publication::Delivered
-                }
-            },
         }
     }
 
@@ -440,6 +314,24 @@ impl Publisher<'_> {
                 invalidate_and_deliver(state, library, None, invalidate_resource_mutation_queries);
             });
         }
+    }
+}
+
+fn deliver_reconciled(
+    state: &mut LibraryRegistry,
+    library: &LibraryId,
+    read_model: Option<LibraryStatusUpdate>,
+    source: Option<LibrarySourceUpdate>,
+) {
+    let indexed_ready = matches!(&read_model, Some(LibraryStatusUpdate::Updated(_)));
+    if let Some(read_model) = read_model {
+        deliver_read_model(state, library, read_model);
+    }
+    if let Some(source) = source {
+        deliver_source(state, library, &source);
+    }
+    if indexed_ready {
+        let _ = admit_initial_observation(state, library);
     }
 }
 
@@ -493,7 +385,9 @@ mod tests {
                 == crate::query_state::QueryPhase::Stale
         };
         assert!(scheduler.enqueue_harness_reconciliation_request(
-            HarnessReconciliationRequest::resource(crate::test_id("resource"))
+            runtime::reconciliation_request::HarnessReconciliationRequest::resource(
+                crate::test_id("resource")
+            )
         ));
         let Some(ScheduledLibraryWork::HarnessReconciliation(step)) =
             scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance)

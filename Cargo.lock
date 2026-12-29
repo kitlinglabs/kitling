@@ -1561,6 +1561,7 @@ dependencies = [
  "proptest",
  "protocol",
  "runtime",
+ "rusqlite",
  "serde",
  "serde_json",
  "storage",

@@ -393,6 +393,29 @@ fn stop_watching(handle: &SupervisorHandle, library: &LibraryId) {
     }
 }
 
+/// Plugin records that can't be read are read again after a delay. No time passes here, so the
+/// lane serves the next job only when it doesn't wait for that itself.
+#[gpui::test]
+fn a_failed_plugin_read_does_not_hold_up_other_maintenance(cx: &mut TestAppContext) {
+    let (root, handle, subscription) = registered(cx);
+    stop_watching(&handle, &subscription.library);
+    settle(cx);
+    let scheduler = handle.state.borrow().libraries[&subscription.library]
+        .scheduler
+        .clone();
+    rusqlite::Connection::open(root.path().join("workspace.db"))
+        .and_then(|database| database.execute_batch("DROP TABLE project_trust"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(scheduler.enqueue_plugin_observation());
+    settle(cx);
+    assert_eq!(scheduler.plugin_changes().failures(), 1);
+
+    assert!(scheduler.enqueue_all_harness_reconciliation());
+    settle(cx);
+    assert!(!scheduler.harness_reconciliation_busy());
+    drop(subscription);
+}
+
 fn library_host(handle: &SupervisorHandle, root: &Path) -> Arc<runtime::host::Host> {
     handle
         .state
