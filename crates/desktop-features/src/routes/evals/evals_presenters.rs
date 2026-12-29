@@ -2326,13 +2326,17 @@ pub(super) struct PickerRow {
     pub(super) label: SharedString,
 }
 
-impl PickerRow {
-    pub(super) fn matches(&self, query: &str) -> bool {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return true;
-        }
-        self.name.to_lowercase().contains(&trimmed.to_lowercase())
+/// Which rows the picker's list shows, each a place in one of its lists.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct PickerMatches {
+    /// Suggested skills, first, and only while searching: they have cards of their own.
+    pub(super) suggested: Vec<usize>,
+    pub(super) all: Vec<usize>,
+}
+
+impl PickerMatches {
+    pub(super) const fn is_empty(&self) -> bool {
+        self.suggested.is_empty() && self.all.is_empty()
     }
 }
 
@@ -2348,16 +2352,40 @@ impl Picker {
         self.suggested.is_empty() && self.all.is_empty()
     }
 
-    pub(super) fn filtered(&self, query: &str) -> Vec<&PickerRow> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return self.all.iter().collect();
+    /// The rows for `query`, matched against names in any case; without one, every skill that
+    /// is not suggested.
+    pub(super) fn matches(&self, query: &str) -> PickerMatches {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return PickerMatches {
+                suggested: Vec::new(),
+                all: (0..self.all.len()).collect(),
+            };
         }
-        self.suggested
-            .iter()
-            .chain(self.all.iter())
-            .filter(|row| row.matches(trimmed))
-            .collect()
+        let places = |rows: &[PickerRow]| {
+            rows.iter()
+                .enumerate()
+                .filter(|(_, row)| row.name.to_lowercase().contains(&query))
+                .map(|(place, _)| place)
+                .collect()
+        };
+        PickerMatches {
+            suggested: places(&self.suggested),
+            all: places(&self.all),
+        }
+    }
+
+    /// The skill Return opens for `query`: the first that matches, else the first of all.
+    pub(super) fn first_for(&self, query: &str) -> Option<&PickerRow> {
+        if query.trim().is_empty() {
+            return self.suggested.first().or_else(|| self.all.first());
+        }
+        let matches = self.matches(query);
+        let suggested = matches
+            .suggested
+            .first()
+            .map(|place| &self.suggested[*place]);
+        suggested.or_else(|| matches.all.first().map(|place| &self.all[*place]))
     }
 }
 

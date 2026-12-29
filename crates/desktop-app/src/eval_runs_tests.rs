@@ -382,7 +382,10 @@ fn a_failed_follow_up_is_reported_not_applied(cx: &mut TestAppContext) {
 
     let events = events.borrow();
     assert!(
-        events.contains(&EvalRunsEvent::FollowUpFailed(refused)),
+        events.contains(&EvalRunsEvent::FollowUpFailed {
+            resource_id: update_check().resource_id,
+            error: refused,
+        }),
         "{events:?}"
     );
     assert!(

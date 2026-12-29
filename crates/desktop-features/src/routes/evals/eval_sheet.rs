@@ -41,6 +41,7 @@ pub(super) const PASSES_WHEN_EMPTY: &str = "Say what a good result does.";
 pub(super) const PROMPT_PLACEHOLDER: &str = "What someone would ask";
 pub(super) const PASSES_WHEN_PLACEHOLDER: &str = "One sentence a model checks the reply against";
 pub(super) const OWN_GRADERS: &str = "Uses its own graders";
+pub(super) const DISCARD_DETAIL: &str = "Cases you haven’t saved will be lost.";
 
 pub(super) const ELAPSED_AFTER: Duration = Duration::from_secs(5);
 pub(super) const USUALLY_UNDER: Duration = Duration::from_secs(60);
@@ -694,6 +695,12 @@ impl SheetModel {
         self.phase == SheetPhase::Editing
             && self.save_count() > 0
             && self.saved.as_ref() != Some(&self.cases)
+    }
+
+    /// Whether closing the sheet loses cases that were drafted, written or edited here. An added
+    /// case still without a prompt is nothing to lose.
+    pub(super) fn has_unsaved_cases(&self) -> bool {
+        self.cases.drafts() != self.saved.as_ref().map_or_default(SheetCases::drafts)
     }
 
     pub(super) fn section_label(&self, section: CaseSection) -> String {

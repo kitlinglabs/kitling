@@ -4,8 +4,8 @@
 
 use super::evals_presenters::{
     self as copy, Callout, CalloutAction, EvalRow, EvalsPage, FailureGroup, FooterLine,
-    HarnessGrid, Inspector, OverviewFilter, PickerRow, QueuedLine, ReasonGroup, SheetAction,
-    StatusKind, StoppedStrip, Tests, TryColumn, TryModel,
+    HarnessGrid, Inspector, OverviewFilter, Picker, PickerMatches, PickerRow, QueuedLine,
+    ReasonGroup, SheetAction, StatusKind, StoppedStrip, Tests, TryColumn, TryModel,
 };
 use super::evals_view::{EVALS_CONTEXT, EvalsView, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
@@ -24,11 +24,13 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line, text_line};
+use desktop_ui::primitives::windowed_rows::windowed_rows;
 use desktop_ui::tokens;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, Render, Role, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, FontWeight, IntoElement, Pixels, Render, Role, SharedString, Window,
+    div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -63,6 +65,10 @@ const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
 const PICKER_LEAD_MAX_WIDTH: f32 = 640.;
 const PICKER_SEARCH_WIDTH: f32 = 260.;
 const PICKER_USAGE_WIDTH: f32 = 180.;
+/// A list row with only its name, or its name over its usage when compact: the text, its
+/// padding and the line above it.
+const PICKER_ROW_HEIGHT: f32 = 47.5;
+const PICKER_COMPACT_ROW_HEIGHT: f32 = 69.;
 
 use super::evals_render_parts::automatic_runs;
 use super::evals_render_parts::{
@@ -254,7 +260,7 @@ impl EvalsView {
             return None;
         }
         let state = self.picker.clone()?;
-        let rows = std::rc::Rc::clone(&page.picker);
+        let rows = Rc::clone(&page.picker);
         let view = cx.weak_entity();
         let toggled = view.clone();
         let focused = state.clone();
@@ -682,16 +688,17 @@ impl EvalsView {
             .into_any_element()
     }
 
+    /// A row of the list; `height` when it is one of many drawn at one height.
     fn render_picker_list_row(
         row: &PickerRow,
         first: bool,
         compact: bool,
-        show_reason: bool,
+        height: Option<Pixels>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
         let resource_id = row.resource_id.clone();
-        let reason = show_reason.then(|| row.reason.clone()).flatten();
+        let reason = row.reason.clone();
         let base = div()
             .id(keyed_id(
                 "evals-picker-row",
@@ -701,6 +708,7 @@ impl EvalsView {
             .role(Role::Button)
             .aria_label(row.label.clone())
             .w_full()
+            .when_some(height, Styled::h)
             .px_4()
             .py_3()
             .cursor_pointer()
@@ -805,14 +813,45 @@ impl EvalsView {
             .into_any_element()
     }
 
+    /// The rows at `places` of the skills that are not suggested. None has a reason under its
+    /// name, so they share one height, and only those near what shows are drawn.
+    fn render_picker_rows(
+        picker: &Rc<Picker>,
+        places: Vec<usize>,
+        follows: bool,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let (picker, view) = (Rc::clone(picker), cx.weak_entity());
+        let height = px(if compact {
+            PICKER_COMPACT_ROW_HEIGHT
+        } else {
+            PICKER_ROW_HEIGHT
+        });
+        windowed_rows(
+            "evals-picker-rows",
+            places.len(),
+            height,
+            move |index, _, cx| {
+                let row = &picker.all[places[index]];
+                let first = index == 0 && !follows;
+                view.update(cx, |_, cx| {
+                    Self::render_picker_list_row(row, first, compact, Some(height), cx)
+                })
+                .unwrap_or_else(|_| gpui::Empty.into_any_element())
+            },
+        )
+    }
+
     fn render_picker_all_section(
-        rows: &[&PickerRow],
+        picker: &Rc<Picker>,
+        matches: PickerMatches,
         search: &gpui::Entity<gpui_component::input::InputState>,
         compact: bool,
-        searching: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
+        let nothing = matches.is_empty();
         let search_input = search_field("evals-picker-search", search, copy::SEARCH_SKILLS, cx);
         let header = if compact {
             v_flex()
@@ -852,7 +891,7 @@ impl EvalsView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.colors.list)
-            .when(!compact && !rows.is_empty(), |this| {
+            .when(!compact && !nothing, |this| {
                 this.child(
                     h_flex()
                         .w_full()
@@ -875,16 +914,24 @@ impl EvalsView {
                         .child(div().w(px(14.)).flex_none()),
                 )
             })
-            .when(rows.is_empty(), |this| {
+            .when(nothing, |this| {
                 this.child(div().px_4().py_6().child(muted_line(
                     "evals-picker-none",
                     copy::NO_MATCHING_SKILL,
                     cx,
                 )))
             })
-            .children(rows.iter().enumerate().map(|(index, row)| {
-                Self::render_picker_list_row(row, index == 0, compact, searching, cx)
-            }));
+            .children(matches.suggested.iter().enumerate().map(|(index, place)| {
+                let row = &picker.suggested[*place];
+                Self::render_picker_list_row(row, index == 0, compact, None, cx)
+            }))
+            .child(Self::render_picker_rows(
+                picker,
+                matches.all,
+                !matches.suggested.is_empty(),
+                compact,
+                cx,
+            ));
         v_flex()
             .id("evals-picker-all-section")
             .w_full()
@@ -907,7 +954,7 @@ impl EvalsView {
         let query = search.read(cx).value().to_string();
         let searching = !query.trim().is_empty();
         let show_suggested = !searching && !page.picker.suggested.is_empty();
-        let rows = page.picker.filtered(&query);
+        let matches = page.picker.matches(&query);
         let show_all_section = searching || !page.picker.all.is_empty();
 
         div()
@@ -955,7 +1002,11 @@ impl EvalsView {
                             })
                             .when(show_all_section, |this| {
                                 this.child(Self::render_picker_all_section(
-                                    &rows, search, compact, searching, cx,
+                                    &page.picker,
+                                    matches,
+                                    search,
+                                    compact,
+                                    cx,
                                 ))
                             }),
                     ),
@@ -978,7 +1029,9 @@ impl EvalsView {
             // A finished run's "Took …" is said once, in the result's metadata.
             return self
                 .notice
-                .clone()
+                .as_ref()
+                .filter(|(about, _)| *about == inspector.resource_id)
+                .map(|(_, notice)| notice.clone())
                 .filter(|notice| !(notice.took && inspector.result_label.is_some()))
                 .map(|notice| {
                     let line = self.render_notice(notice.message, cx);

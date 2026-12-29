@@ -396,10 +396,145 @@ fn cancelling_add_eval_from_the_library_goes_back(cx: &mut gpui::TestAppContext)
     });
     settle(cx);
     assert!(view.read_with(cx, |view, _| view.sheet().is_some()));
-    view.update(cx, |view, cx| assert!(view.sheet_cancelled(cx)));
+    view.update_in(cx, |view, window, cx| {
+        assert!(view.sheet_cancelled(window, cx));
+    });
     settle(cx);
     let route = shell.read_with(cx, |shell, cx| shell.shell_state().read(cx).route());
     assert_eq!(route, Route::Skills);
+}
+
+/// Escape and Cancel close a sheet that holds nothing, and ask first about cases that were
+/// written or drafted and not saved.
+#[gpui::test]
+fn escape_asks_before_dropping_unsaved_cases(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    let open = |view: &Entity<EvalsView>, cx: &VisualTestContext| {
+        view.read_with(cx, |view, _| view.sheet().cloned())
+    };
+    for written in [false, true] {
+        view.update_in(cx, |view, window, cx| {
+            view.open_sheet(&resource("gamma"), window, cx);
+        });
+        settle(cx);
+        let sheet = open(&view, cx).unwrap_or_else(|| panic!("the sheet is open"));
+        let window = crate::test_harness::topmost_sheet(cx)
+            .unwrap_or_else(|| panic!("the sheet has a window"));
+        window
+            .update(cx, |_, window, cx| {
+                sheet.update(cx, |sheet, cx| {
+                    sheet.write_own(window, cx);
+                    if written {
+                        sheet.model.cases.set_prompt(
+                            crate::routes::evals::eval_sheet::CaseSection::Should,
+                            0,
+                            "Review this change",
+                        );
+                    }
+                });
+            })
+            .unwrap_or_else(|error| panic!("{error}"));
+        settle(cx);
+        let escape = |cx: &mut VisualTestContext| {
+            cx.cx.dispatch_keystroke(
+                window,
+                gpui::Keystroke::parse("escape").unwrap_or_else(|error| panic!("{error}")),
+            );
+            settle(cx);
+        };
+        escape(cx);
+        assert_eq!(cx.has_pending_prompt(), written, "written: {written}");
+        if written {
+            assert!(open(&view, cx).is_some(), "it stays until answered");
+            cx.simulate_prompt_answer("Keep editing");
+            settle(cx);
+            assert_eq!(
+                open(&view, cx)
+                    .map(|sheet| sheet.read_with(cx, |sheet, _| sheet.model.save_count())),
+                Some(1)
+            );
+            escape(cx);
+            cx.simulate_prompt_answer("Discard changes");
+            settle(cx);
+        }
+        assert!(open(&view, cx).is_none(), "written: {written}");
+        assert!(crate::test_harness::topmost_sheet(cx).is_none());
+    }
+}
+
+fn failed_run() -> Result<EvalRunFinished, EvalRunFailure> {
+    Err(EvalRunFailure {
+        kind: EvalRunFailureKind::Plan,
+        detail: "no harness can run".to_owned(),
+    })
+}
+
+#[gpui::test]
+fn how_a_run_ended_is_said_on_its_own_skill_only(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+        view.select(resource("beta"), cx);
+        view.finished(
+            resource("alpha"),
+            domain::eval_run::EvalTrigger::Manual,
+            &failed_run(),
+            cx,
+        );
+    });
+    for (skill, says) in [("beta", false), ("alpha", true), ("gamma", false)] {
+        view.update(cx, |view, cx| view.select(resource(skill), cx));
+        settle(cx);
+        let notice = cx.update(|window, cx| {
+            _ = window.draw(cx);
+            gpui_base::test_support::find(window, &[], &"evals-run-notice".into()).is_some()
+        });
+        assert_eq!(notice, says, "{skill}");
+    }
+}
+
+/// A run that ends while Kitling is in the background selects its skill. A question still open
+/// about the skill selected before must not then be answered for this one.
+#[gpui::test]
+fn a_run_ending_in_the_background_ends_the_question_about_another_skill(
+    cx: &mut gpui::TestAppContext,
+) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    cx.deactivate_window();
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+        view.select(resource("alpha"), cx);
+        view.ask_automatic_run(CheckKind::OnSave, cx);
+        assert!(view.asking.is_some());
+        view.finished(
+            resource("beta"),
+            domain::eval_run::EvalTrigger::Manual,
+            &failed_run(),
+            cx,
+        );
+        view.receive(view.generation, 0, Ok(three_skills()), cx);
+        assert_eq!(view.selected, Some(resource("beta")));
+        view.turn_on_automatic_run(cx);
+        let on = view.overview.as_deref().map_or_default(|overview| {
+            overview
+                .skills
+                .iter()
+                .filter(|card| card.checks.on_save == CheckSwitch::On)
+                .map(|card| card.name.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(on, [] as [String; 0]);
+    });
 }
 
 #[gpui::test]
@@ -997,6 +1132,71 @@ fn empty_picker_page_filters_skills_and_opens_sheet(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn a_long_picker_draws_the_rows_near_what_shows(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    let row = |index: usize| {
+        desktop_ui::keyed_id("evals-picker-row", format!("skill-{index:03}").as_str())
+    };
+    view.update(cx, |view, cx| {
+        let mut overview = EvalOverview {
+            untested: (0..501)
+                .map(|index| untested(&format!("skill-{index:03}")))
+                .collect(),
+            ..overview_of(Vec::new())
+        };
+        overview.loads.insert(
+            resource("skill-500"),
+            engine::eval_overview::RecentLoads { week: 5, month: 5 },
+        );
+        view.show_overview_for_test(overview, 0, cx);
+    });
+    let drawn_rows = |cx: &mut VisualTestContext| {
+        settle(cx);
+        cx.update(|window, _| crate::test_harness::keyed_rows("evals-picker-row", window).len())
+    };
+    let count = drawn_rows(cx);
+    assert!(count < 100, "{count} rows drawn");
+    assert!(
+        drawn(row(0), cx) && drawn(row(499), cx),
+        "its ends are drawn"
+    );
+    assert!(!drawn(row(250), cx));
+
+    let first = cx.update(|window, _| rendered_node(window, row(0)).bounds());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: first.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), first.size.height * -250.)),
+        ..Default::default()
+    });
+    assert!(drawn_rows(cx) < 100);
+    assert_eq!(
+        cx.update(|window, _| rendered_node(window, row(250)).bounds().origin),
+        first.origin,
+        "250 rows down, row 250 is where row 0 was"
+    );
+
+    let search = view.read_with(cx, |view, _| {
+        view.picker_search
+            .clone()
+            .unwrap_or_else(|| panic!("the empty page draws the search field"))
+    });
+    cx.update(|window, cx| {
+        gpui::Focusable::focus_handle(search.read(cx), cx).focus(window, cx);
+    });
+    cx.simulate_input("SKILL-25");
+    assert_eq!(drawn_rows(cx), 10, "any case matches");
+    assert!(drawn(row(250), cx));
+    for _ in 0..2 {
+        cx.simulate_keystrokes("backspace");
+    }
+    cx.simulate_input("500");
+    assert_eq!(drawn_rows(cx), 1);
+    assert!(drawn(row(500), cx), "a search finds a suggested skill");
+}
+
+#[gpui::test]
 fn empty_picker_page_renders_suggested_cards_and_opens_sheet_on_click(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -1272,6 +1472,7 @@ fn a_change_is_sent_while_another_one_is_in_flight(cx: &mut gpui::TestAppContext
         let mutations = view.library.read(cx).mutation_state().clone();
         let _outstanding = mutations.update(cx, MutationState::begin);
         view.submit(
+            resource("resource:held"),
             LibraryMutation::UseSourceVersion {
                 resource_id: resource("resource:held"),
             },

@@ -289,7 +289,10 @@ pub enum EvalRunsEvent {
         result: Result<EvalRunFinished, EvalRunFailure>,
     },
     FollowUpApplied,
-    FollowUpFailed(LibraryMutationError),
+    FollowUpFailed {
+        resource_id: ResourceId,
+        error: LibraryMutationError,
+    },
     AgentRunEnded {
         resource_id: ResourceId,
     },
@@ -951,7 +954,7 @@ impl EvalRuns {
                 .follow_up(subject, finished.status, &run.resource_id)
         });
         match follow_up {
-            Some(mutation) => self.submit(mutation, cx),
+            Some(mutation) => self.submit(run.resource_id.clone(), mutation, cx),
             None if trigger == EvalTrigger::BeforeUpdate
                 && subject == RunSubject::IncomingUpdate =>
             {
@@ -1018,7 +1021,7 @@ impl EvalRuns {
         }
     }
 
-    fn submit(&self, mutation: LibraryMutation, cx: &Context<Self>) {
+    fn submit(&self, resource_id: ResourceId, mutation: LibraryMutation, cx: &Context<Self>) {
         let Some(answer) = self.library.submit(mutation) else {
             tracing::warn!("the Library refused a check's follow-up");
             return;
@@ -1031,7 +1034,7 @@ impl EvalRuns {
             let event = match last {
                 Some(LibraryMutationUpdate::Error(error)) => {
                     tracing::warn!(%error, "a check's follow-up failed");
-                    EvalRunsEvent::FollowUpFailed(error)
+                    EvalRunsEvent::FollowUpFailed { resource_id, error }
                 }
                 Some(LibraryMutationUpdate::Completed { .. }) | None => {
                     EvalRunsEvent::FollowUpApplied

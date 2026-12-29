@@ -559,6 +559,10 @@ impl EvalSheet {
         self.model.phase != SheetPhase::Saving
     }
 
+    pub(super) fn has_unsaved_cases(&self) -> bool {
+        self.model.has_unsaved_cases()
+    }
+
     pub(super) fn files_to_save(&self) -> Option<Result<SuiteFileBytes, String>> {
         let source = self.source.as_ref()?;
         Some(

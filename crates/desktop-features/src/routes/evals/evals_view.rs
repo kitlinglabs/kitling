@@ -14,7 +14,9 @@ use crate::busy_backoff::BusyRetry;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
-use crate::routes::resource_editor::controller::submit_resource_mutation;
+use crate::routes::resource_editor::controller::{
+    confirm_discard_changes, submit_resource_mutation,
+};
 use crate::routes::resources::version_history::{HistoryScope, VersionHistory};
 use crate::shell::desktop_shell::MutationState;
 use crate::shell::shell_state::ShellState;
@@ -43,7 +45,7 @@ use runtime::evals::{EvalHarness, EvalRunFailure, EvalRunFailureKind, EvalRunFin
 use runtime::outcomes::LibraryMutationUpdate;
 
 use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
-use super::eval_sheet::title as sheet_title;
+use super::eval_sheet::{DISCARD_DETAIL, title as sheet_title};
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
     AutomaticRunAsk, CheckKind, EvalsPage, OverviewFilter, PageRuns, RunNotice, automatic_run_ask,
@@ -126,7 +128,8 @@ pub(crate) struct EvalsView {
     checks_writing: usize,
     selected: Option<ResourceId>,
     pub(super) setup_error: Option<SharedString>,
-    pub(super) notice: Option<RunNotice>,
+    /// What the last run or change said, and the skill it is about.
+    pub(super) notice: Option<(ResourceId, RunNotice)>,
     pub(super) focus: FocusHandle,
     pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
     pub(super) overview_scroll: ScrollHandle,
@@ -189,7 +192,9 @@ impl EvalsView {
                 view.overview = None;
                 view.page = None;
                 view.read_failed = false;
-                view.selected = None;
+                view.move_selection(None);
+                view.notice = None;
+                view.refused = None;
                 cx.notify();
             }
             LibrarySessionEvent::Attached(handle) => {
@@ -320,8 +325,8 @@ impl EvalsView {
                 view.refresh(cx);
             }
             // The Library refused the check's follow-up: say so, and show what it holds now.
-            EvalRunsEvent::FollowUpFailed(error) => {
-                view.notice = Some(follow_up_failed(error).into());
+            EvalRunsEvent::FollowUpFailed { resource_id, error } => {
+                view.notice = Some((resource_id.clone(), follow_up_failed(error).into()));
                 view.refresh(cx);
             }
         });
@@ -420,19 +425,19 @@ impl EvalsView {
                 if let Some(finished) = self.notify_finished.take()
                     && self.post_finish_notification(&finished, cx)
                 {
-                    self.selected = Some(finished);
+                    self.move_selection(Some(finished));
                 }
                 // Add eval from the Library: the page behind the sheet shows that skill when it
                 // is listed (a skill without an eval is not, and keeps the selection).
-                if let Some((resource_id, _)) = &self.sheet_when_read
+                if let Some((resource_id, _)) = self.sheet_when_read.clone()
                     && self.overview.as_deref().is_some_and(|overview| {
                         overview
                             .skills
                             .iter()
-                            .any(|card| &card.resource_id == resource_id)
+                            .any(|card| card.resource_id == resource_id)
                     })
                 {
-                    self.selected = Some(resource_id.clone());
+                    self.move_selection(Some(resource_id));
                 }
                 self.derive_page(cx);
                 // Not set up yet: the sheet waits for Set up evals' Save and continue.
@@ -495,7 +500,7 @@ impl EvalsView {
             &self.setup_models,
             &runs,
         );
-        self.selected = page.selected().cloned();
+        self.move_selection(page.selected().cloned());
         self.page = Some(Rc::new(page));
         if let Some(open) = self.run_popover.take() {
             self.run_popover = self
@@ -570,13 +575,22 @@ impl EvalsView {
             && !self.attempts.read(cx).rows().is_empty()
     }
 
+    /// The one place the selected skill changes: the trials, the question and the run menu open
+    /// on the last one are about that skill only, so they end with it.
+    fn move_selection(&mut self, selected: Option<ResourceId>) -> bool {
+        if self.selected == selected {
+            return false;
+        }
+        self.viewer = None;
+        self.asking = None;
+        self.run_popover = None;
+        self.open.tests = None;
+        self.selected = selected;
+        true
+    }
+
     pub(crate) fn select(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
-        if self.selected.as_ref() != Some(&resource_id) {
-            self.viewer = None;
-            self.asking = None;
-            self.run_popover = None;
-            self.open.tests = None;
-            self.selected = Some(resource_id);
+        if self.move_selection(Some(resource_id)) {
             self.derive_page(cx);
         }
         self.inspector_scroll
@@ -585,11 +599,7 @@ impl EvalsView {
     }
 
     pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_some() {
-            self.viewer = None;
-            self.asking = None;
-            self.run_popover = None;
-            self.selected = None;
+        if self.move_selection(None) {
             self.derive_page(cx);
             cx.notify();
         }
@@ -822,10 +832,10 @@ impl EvalsView {
             _ => None,
         };
         if notifies(trigger, finished) {
-            self.notify_finished = Some(resource_id);
+            self.notify_finished = Some(resource_id.clone());
         }
         self.open.notice = false;
-        self.notice = finish_notice(finished);
+        self.notice = finish_notice(finished).map(|notice| (resource_id, notice));
         self.refresh(cx);
         self.probe_harnesses(cx);
     }
@@ -956,9 +966,9 @@ impl EvalsView {
                 let spec = spec
                     .body_view(body)
                     .footer(move |_, cx| EvalSheet::footer(&footer_body, cx))
-                    .on_cancel(move |_, cx| {
+                    .on_cancel(move |window, cx| {
                         cancel_view
-                            .update(cx, Self::sheet_cancelled)
+                            .update(cx, |view, cx| view.sheet_cancelled(window, cx))
                             .unwrap_or(true)
                     })
                     // However it closed (its window went with it), it is no longer open here.
@@ -1008,15 +1018,35 @@ impl EvalsView {
         self.sheet.as_ref().map(|(sheet, _)| sheet)
     }
 
-    /// Escape or Cancel: the sheet closes, and a draft in flight stops; not while saving.
-    pub(super) fn sheet_cancelled(&mut self, cx: &mut Context<Self>) -> bool {
-        if self
-            .sheet
-            .as_ref()
-            .is_some_and(|(sheet, _)| !sheet.read(cx).can_close())
-        {
-            return false;
+    /// Escape or Cancel: the sheet closes, and a draft in flight stops; not while saving, and
+    /// only after asking when cases would be lost.
+    fn sheet_cancelled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((sheet, _)) = &self.sheet {
+            let sheet = sheet.read(cx);
+            if !sheet.can_close() {
+                return false;
+            }
+            if sheet.has_unsaved_cases() {
+                let discard = confirm_discard_changes(DISCARD_DETAIL, window, cx);
+                cx.spawn(async move |view, cx| {
+                    if discard.await {
+                        let _ = view.update(cx, |view, cx| {
+                            if let Some(dialog) = &view.sheet_dialog {
+                                dialog.close(cx);
+                            }
+                            view.leave_sheet(cx);
+                        });
+                    }
+                })
+                .detach();
+                return false;
+            }
         }
+        self.leave_sheet(cx);
+        true
+    }
+
+    fn leave_sheet(&mut self, cx: &mut Context<Self>) {
         self.sheet = None;
         self.sheet_dialog = None;
         if std::mem::take(&mut self.sheet_from_library) {
@@ -1024,7 +1054,6 @@ impl EvalsView {
             cx.emit(EvalsViewEvent::ReturnToLibrary);
         }
         cx.notify();
-        true
     }
 
     fn sheet_saved(
@@ -1039,8 +1068,8 @@ impl EvalsView {
         }
         self.sheet = None;
         self.sheet_from_library = false;
+        self.move_selection(Some(resource_id));
         self.viewer = None;
-        self.selected = Some(resource_id);
         self.notice = None;
         self.refresh(cx);
     }
@@ -1065,21 +1094,11 @@ impl EvalsView {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => {
                     let query = state.read(cx).value().to_string();
-                    let first_match = this.page.as_ref().and_then(|page| {
-                        let trimmed = query.trim();
-                        if trimmed.is_empty() {
-                            page.picker
-                                .suggested
-                                .first()
-                                .or_else(|| page.picker.all.first())
-                                .map(|row| row.resource_id.clone())
-                        } else {
-                            page.picker
-                                .filtered(trimmed)
-                                .first()
-                                .map(|row| row.resource_id.clone())
-                        }
-                    });
+                    let first_match = this
+                        .page
+                        .as_ref()
+                        .and_then(|page| page.picker.first_for(&query))
+                        .map(|row| row.resource_id.clone());
                     if let Some(resource_id) = first_match {
                         this.open_sheet(&resource_id, window, cx);
                     }
@@ -1149,13 +1168,19 @@ impl EvalsView {
         }
     }
 
-    fn submit(&mut self, mutation: LibraryMutation, cx: &mut Context<Self>) {
+    /// Submits `mutation`, a change to the skill `resource_id`.
+    fn submit(
+        &mut self,
+        resource_id: ResourceId,
+        mutation: LibraryMutation,
+        cx: &mut Context<Self>,
+    ) {
         // Another change in flight never drops this one: the check it follows is already written.
         let mutation_state = self.library.read(cx).mutation_state().clone();
         let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
             Ok(submitted) => submitted,
             Err(error) => {
-                self.notice = Some(change_failed(error).into());
+                self.notice = Some((resource_id, change_failed(error).into()));
                 cx.notify();
                 return;
             }
@@ -1175,14 +1200,15 @@ impl EvalsView {
                 {
                     return;
                 }
-                match answer {
-                    Ok(LibraryMutationUpdate::Completed { .. }) => {}
+                let failed = match answer {
+                    Ok(LibraryMutationUpdate::Completed { .. }) => None,
                     Ok(LibraryMutationUpdate::Error(error)) => {
-                        view.notice = Some(check_failed(&error.to_string()).into());
+                        Some(check_failed(&error.to_string()))
                     }
-                    Err(_) => {
-                        view.notice = Some(check_failed("the Library stopped answering").into());
-                    }
+                    Err(_) => Some(check_failed("the Library stopped answering")),
+                };
+                if let Some(failed) = failed {
+                    view.notice = Some((resource_id, failed.into()));
                 }
                 view.refresh(cx);
             });
@@ -1246,7 +1272,7 @@ impl EvalsView {
         cx.spawn(async move |this, cx| {
             let written = write.await;
             let _ = this.update(cx, |view, cx| {
-                if !view.checks_written(written, cx) {
+                if !view.checks_written(&resource_id, written, cx) {
                     return;
                 }
                 // A check just turned on may be due now.
@@ -1257,6 +1283,7 @@ impl EvalsView {
                     && let Some(updates) = before_update_follows(on, follows)
                 {
                     view.submit(
+                        resource_id.clone(),
                         LibraryMutation::SetUpstreamUpdates {
                             resource_id,
                             updates,
@@ -1297,6 +1324,7 @@ impl EvalsView {
 
     fn checks_written(
         &mut self,
+        resource_id: &ResourceId,
         written: Result<(), SupervisorRequestError>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -1304,7 +1332,7 @@ impl EvalsView {
         match written {
             Ok(()) => true,
             Err(error) => {
-                self.notice = Some(check_failed(&error.to_string()).into());
+                self.notice = Some((resource_id.clone(), check_failed(&error.to_string()).into()));
                 self.refresh(cx);
                 false
             }
@@ -1319,12 +1347,13 @@ impl EvalsView {
         else {
             return;
         };
+        let resource_id = card.resource_id.clone();
         let mutation = LibraryMutation::RestoreRevision {
-            resource_id: card.resource_id.clone(),
+            resource_id: resource_id.clone(),
             revision_id: previous,
             expected_head_revision_id: head,
         };
-        self.submit(mutation, cx);
+        self.submit(resource_id, mutation, cx);
     }
 
     pub(super) fn keep_head(&mut self, cx: &mut Context<Self>) {
@@ -1334,13 +1363,13 @@ impl EvalsView {
         let resource_id = card.resource_id.clone();
         let mut checks = card.checks.clone();
         checks.kept_revision = card.head.as_ref().map(|(head, _)| head.clone());
-        let Some(write) = self.write_checks(resource_id, checks, cx) else {
+        let Some(write) = self.write_checks(resource_id.clone(), checks, cx) else {
             return;
         };
         cx.spawn(async move |this, cx| {
             let written = write.await;
             let _ = this.update(cx, |view, cx| {
-                if view.checks_written(written, cx) && view.checks_writing == 0 {
+                if view.checks_written(&resource_id, written, cx) && view.checks_writing == 0 {
                     view.refresh(cx);
                 }
             });
@@ -1350,10 +1379,11 @@ impl EvalsView {
 
     pub(super) fn use_update_anyway(&mut self, cx: &mut Context<Self>) {
         if let Some(card) = self.selected_card() {
+            let resource_id = card.resource_id.clone();
             let mutation = LibraryMutation::UseSourceVersion {
-                resource_id: card.resource_id.clone(),
+                resource_id: resource_id.clone(),
             };
-            self.submit(mutation, cx);
+            self.submit(resource_id, mutation, cx);
         }
     }
 
@@ -1370,6 +1400,7 @@ impl EvalsView {
             runs.update(cx, |runs, _| runs.check_again(&resource_id));
         }
         self.submit(
+            resource_id.clone(),
             LibraryMutation::SetUpstreamUpdates {
                 resource_id,
                 updates: engine::upstream::FollowUpdates::HeldForCheck,
