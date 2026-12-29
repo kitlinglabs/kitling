@@ -744,6 +744,38 @@ fn without_a_helper_harness_the_sheet_opens_on_your_own_cases(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn trying_again_still_knows_that_no_harness_can_draft(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = root_shell_window(cx);
+    let asked = install_drafter(Some(Ok(drafted())), cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![(domain::harness::HarnessId::Pi, "0.78")],
+            cx,
+        );
+    });
+    let (_, sheet) = open_sheet(&shell, source(), cx);
+    sheet.update_in(cx, |sheet, window, cx| {
+        sheet.receive_source(Err("the Library was busy".to_owned()), window, cx);
+    });
+    settle(cx);
+    crate::test_harness::click("eval-sheet-retry", cx);
+    sheet.update_in(cx, |sheet, window, cx| {
+        sheet.receive_source(Ok(source()), window, cx);
+    });
+    settle(cx);
+    assert!(asked.borrow().is_empty(), "no draft starts");
+    sheet.read_with(cx, |sheet, _| {
+        assert!(sheet.model.shows_cases());
+        assert_eq!(
+            sheet.model.cases.cases(CaseSection::Should).len(),
+            1,
+            "one empty case to write"
+        );
+        assert_eq!(sheet.model.subtitle(), Some(super::eval_sheet::NO_DRAFTER));
+    });
+}
+
+#[gpui::test]
 fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
     install_drafter(None, cx);

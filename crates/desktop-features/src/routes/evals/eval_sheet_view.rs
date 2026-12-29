@@ -408,7 +408,11 @@ impl EvalSheet {
         self.problem_details_open = false;
         match self.model.problem {
             Some(SheetProblem::Read(_)) => {
+                let draft_state = self.model.draft_state;
                 self.model = SheetModel::new(&self.target.name, self.target.head.1);
+                if draft_state == super::eval_sheet::DraftState::NoDrafter {
+                    self.model.draft_state = draft_state;
+                }
                 self.read(window, cx);
             }
             Some(SheetProblem::Draft(_)) => self.draft(window, cx),
