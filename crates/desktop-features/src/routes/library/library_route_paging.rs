@@ -13,6 +13,7 @@ use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use desktop_app::paged_collection::PrefixRevalidation;
 use domain::harness::HarnessId;
 use engine::{queries::ResourcePageRequest, read_models::ResourcePage};
+use gpui::App;
 
 impl LibraryRoute {
     pub(crate) fn start_initial_resource_page_request(
@@ -113,14 +114,17 @@ impl LibraryRoute {
     }
 
     #[cfg(test)]
-    pub(crate) fn projected_resource_page(&self) -> Option<Arc<ResourcePage>> {
-        self.projected_resource_rows().map(|(page, _)| page)
+    pub(crate) fn projected_resource_page(&self, cx: &App) -> Option<Arc<ResourcePage>> {
+        self.projected_resource_rows(cx).map(|(page, _)| page)
     }
 
-    pub(crate) fn projected_resource_rows(&self) -> Option<(Arc<ResourcePage>, Rc<ResourceRows>)> {
+    pub(crate) fn projected_resource_rows(
+        &self,
+        cx: &App,
+    ) -> Option<(Arc<ResourcePage>, Rc<ResourceRows>)> {
         let base = self.model.library_resource_page.as_ref()?;
         let lens = self.row_harness_lens();
-        let now_ms = runtime::now_ms();
+        let now_ms = crate::features::relative_time::now_ms(cx);
         let recency_minute = now_ms / 60_000;
         let mut cache = self.projected_page.borrow_mut();
         let projected = match cache.as_ref() {

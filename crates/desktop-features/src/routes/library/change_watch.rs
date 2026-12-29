@@ -81,7 +81,7 @@ impl LibrarySessionController {
             return;
         };
         let route = self.library_route.read(cx);
-        let page = route.projected_resource_rows().map(|(page, _)| page);
+        let page = route.projected_resource_rows(cx).map(|(page, _)| page);
         let sources = super::super::pending_projection::project_sources(
             self.sources.read(cx).statuses(),
             route.pending_changes(),

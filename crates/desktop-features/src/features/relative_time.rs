@@ -33,6 +33,12 @@ pub(crate) fn today(cx: &App) -> chrono::NaiveDate {
     )
 }
 
+/// The time to compare a date with, in the zone dates show in.
+pub(crate) fn local_now(cx: &App) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::from_timestamp_millis(now_ms(cx))
+        .map_or_else(chrono::Local::now, |now| now.with_timezone(&chrono::Local))
+}
+
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
 

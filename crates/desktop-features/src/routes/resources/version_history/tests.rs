@@ -211,6 +211,8 @@ fn restored_versions_name_the_day_they_came_from() {
         .unwrap_or_else(|| panic!("a valid local time"));
     assert_eq!(version_day_label(&earlier.to_rfc3339(), now), "Nov 12");
     assert_eq!(version_day_label(&now.to_rfc3339(), now), "today");
+    let tomorrow = now + chrono::Duration::days(1);
+    assert_eq!(version_day_label(&tomorrow.to_rfc3339(), now), "today");
     assert_eq!(
         version_day_label(&last_year.to_rfc3339(), now),
         "Sep 12, 2025"

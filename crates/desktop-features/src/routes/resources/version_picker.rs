@@ -269,9 +269,10 @@ impl VersionPicker {
         self.list = PickerList::Loading;
         self.list_task = Some(cx.spawn(async move |picker, cx| {
             let list = match receiver.recv().await {
-                Ok(revisions) => PickerList::Loaded(
-                    picker_versions(&revisions, &sources, count, Local::now()).into(),
-                ),
+                Ok(revisions) => {
+                    let now = cx.update(|cx| crate::features::relative_time::local_now(cx));
+                    PickerList::Loaded(picker_versions(&revisions, &sources, count, now).into())
+                }
                 Err(error) => {
                     tracing::warn!(error = %error, "could not read the versions for the picker");
                     PickerList::Failed

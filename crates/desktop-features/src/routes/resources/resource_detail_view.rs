@@ -678,8 +678,8 @@ impl ResourceDetailView {
             show_type,
             harnesses: derived.harnesses,
             run_with: derived.run_with,
-            versions: route.versions_fact(),
-            version_picker: route.version_picker_fact(),
+            versions: route.versions_fact(cx),
+            version_picker: route.version_picker_fact(cx),
             tags: resource.tags.clone().into(),
             tag_picker,
             publications: self.publication_rows(&resource.id, cx),
@@ -806,7 +806,7 @@ impl ResourceDetailView {
     ) -> Option<SourceLine> {
         let sources = self.sources.read(cx);
         if let Some(status) = sources.for_resource(&resource.id) {
-            let now_ms = chrono::Utc::now().timestamp_millis();
+            let now_ms = crate::features::relative_time::now_ms(cx);
             return Some(detail_source_line(status, sources, resource, now_ms));
         }
         match head_origin {

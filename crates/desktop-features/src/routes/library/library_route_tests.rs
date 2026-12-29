@@ -26,12 +26,12 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
         let search = cx.new(|cx| InputState::new(window, cx));
         cx.new(|cx| LibraryRoute::new(search, cx))
     });
-    route.update(cx, |route, _| {
+    route.update(cx, |route, cx| {
         let request = ResourcePageRequest::new(0, 10, "", None);
         let base = Arc::new(page(&request, &["a", "b"], 2));
         route.model.library_resource_page = Some(Arc::clone(&base));
         let projected = route
-            .projected_resource_page()
+            .projected_resource_page(cx)
             .unwrap_or_else(|| panic!("projected page"));
         assert!(Arc::ptr_eq(&projected, &base));
 
@@ -47,7 +47,7 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
             .unwrap_or_else(|error| panic!("{error}"));
         route.accept_pending_changes(changes.snapshot());
         let projected = route
-            .projected_resource_page()
+            .projected_resource_page(cx)
             .unwrap_or_else(|| panic!("projected page"));
         assert!(Arc::ptr_eq(&projected, &base));
 
@@ -60,12 +60,12 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
             .unwrap_or_else(|error| panic!("{error}"));
         route.accept_pending_changes(changes.snapshot());
         let first = route
-            .projected_resource_page()
+            .projected_resource_page(cx)
             .unwrap_or_else(|| panic!("projected page"));
         assert!(!Arc::ptr_eq(&first, &base));
         assert_eq!(first.entries.len(), 1);
         let second = route
-            .projected_resource_page()
+            .projected_resource_page(cx)
             .unwrap_or_else(|| panic!("projected page"));
         assert!(
             Arc::ptr_eq(&first, &second),
@@ -82,7 +82,7 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
         );
         route.accept_pending_changes(changes.snapshot());
         let restored = route
-            .projected_resource_page()
+            .projected_resource_page(cx)
             .unwrap_or_else(|| panic!("projected page"));
         assert!(
             !Arc::ptr_eq(&restored, &first),
@@ -102,11 +102,11 @@ fn row_labels_follow_the_harness_lens_while_reusing_the_projected_page(
         let search = cx.new(|cx| InputState::new(window, cx));
         cx.new(|cx| LibraryRoute::new(search, cx))
     });
-    route.update(cx, |route, _| {
+    route.update(cx, |route, cx| {
         let request = ResourcePageRequest::new(0, 10, "", None);
         route.model.library_resource_page = Some(Arc::new(page(&request, &["a"], 1)));
         let (library_page, library_rows) = route
-            .projected_resource_rows()
+            .projected_resource_rows(cx)
             .unwrap_or_else(|| panic!("projected rows"));
         assert_eq!(library_rows.len(), 1);
         assert_eq!(
@@ -130,7 +130,7 @@ fn row_labels_follow_the_harness_lens_while_reusing_the_projected_page(
 
         route.set_harness_filter(Some(HarnessId::Codex));
         let (lens_page, lens_rows) = route
-            .projected_resource_rows()
+            .projected_resource_rows(cx)
             .unwrap_or_else(|| panic!("projected rows"));
         assert!(
             Arc::ptr_eq(&library_page, &lens_page),

@@ -178,13 +178,16 @@ fn fits_page(harness: HarnessId, kind: Option<domain::resource::ResourceKind>) -
 
 /// Tag counts and untagged count for the current page's Filter menu, scoped to its resource
 /// kind, project, status, and other active filters.
-fn filter_tags(route: &LibraryRoute) -> (Vec<(String, usize)>, usize, Option<ResourceTagFilter>) {
+fn filter_tags(
+    route: &LibraryRoute,
+    cx: &App,
+) -> (Vec<(String, usize)>, usize, Option<ResourceTagFilter>) {
     let model = route.model();
     // On a tag's page the page names its tag; a tag chosen here leaves the page.
     let selected = (!model.tag_page)
         .then(|| model.tag_filter.clone())
         .flatten();
-    let page = route.projected_resource_rows().map(|(page, _)| page);
+    let page = route.projected_resource_rows(cx).map(|(page, _)| page);
     let (mut tags, untagged) = page.as_deref().map_or_else(
         || (Vec::new(), 0),
         |page| (page.tag_counts.clone(), page.untagged_count),
@@ -199,11 +202,11 @@ fn filter_tags(route: &LibraryRoute) -> (Vec<(String, usize)>, usize, Option<Res
 }
 
 /// Whether [`filter_tags`] gives the menu a Tag section: a tag on the page, or one chosen.
-fn offers_tags(route: &LibraryRoute) -> bool {
+fn offers_tags(route: &LibraryRoute, cx: &App) -> bool {
     let model = route.model();
     (!model.tag_page && model.tag_filter.is_some())
         || route
-            .projected_resource_rows()
+            .projected_resource_rows(cx)
             .is_some_and(|(page, _)| !page.tag_counts.is_empty())
 }
 
@@ -257,7 +260,7 @@ fn filter_menu(
                 )
             })
     };
-    let (tags, untagged, selected) = filter_tags(route);
+    let (tags, untagged, selected) = filter_tags(route, cx);
     let show_untagged = untagged > 0 || matches!(selected, Some(ResourceTagFilter::Untagged));
     if tags.is_empty() && !matches!(selected, Some(ResourceTagFilter::Untagged)) {
         return menu;
@@ -343,7 +346,7 @@ impl ResourceCollectionView {
             || (active == 0
                 && status.is_none()
                 && !offers_harnesses(route_ref, cx)
-                && !offers_tags(route_ref));
+                && !offers_tags(route_ref, cx));
         let label: SharedString = if active == 0 {
             FILTER.into()
         } else {
@@ -567,7 +570,7 @@ impl ResourceCollectionView {
         .flatten();
         let placeholder = search_placeholder(model.kind_filter);
         let search = model.search.clone();
-        let unused = nothing_used(route, selected_sort);
+        let unused = nothing_used(route, selected_sort, cx);
         // Beside the details the toolbar is one row: the On | Off choice moves into Filter, and the
         // search field is an icon until it is opened or holds a query.
         let narrow = presentation == ResourceListPresentation::MasterDetail;
@@ -915,9 +918,9 @@ fn v_flex_header(
         .into_any_element()
 }
 
-fn nothing_used(route: &LibraryRoute, sort: ResourceSort) -> bool {
+fn nothing_used(route: &LibraryRoute, sort: ResourceSort, cx: &App) -> bool {
     resource_sort_uses_activity(sort)
-        && crate::routes::library::library_route::project_library_route_resources(route)
+        && crate::routes::library::library_route::project_library_route_resources(route, cx)
             .page
             .is_some_and(|page| {
                 !page.entries.is_empty()

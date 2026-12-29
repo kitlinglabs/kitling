@@ -67,7 +67,7 @@ fn indexed_route_projection_uses_the_page(cx: &mut gpui::TestAppContext) {
         let search = cx.new(|cx| InputState::new(window, cx));
         cx.new(|cx| LibraryRoute::new(search, cx))
     });
-    route.update(cx, |route, _| {
+    route.update(cx, |route, cx| {
         let request = ResourcePageRequest::new(0, 1, "", None)
             .with_activity_window(ActivityWindow::Days30)
             .with_sort(crate::routes::library::library_route::DEFAULT_RESOURCE_SORT)
@@ -91,7 +91,7 @@ fn indexed_route_projection_uses_the_page(cx: &mut gpui::TestAppContext) {
             route.accept_library_page(std::sync::Arc::new(page)),
             crate::routes::library::library_route::ResourcePageAcceptance::Initial
         );
-        let view = project_library_route_resources(route);
+        let view = project_library_route_resources(route, cx);
         assert_eq!(
             view.page.as_ref().map(|page| &page.entries).map(Vec::len),
             Some(1)

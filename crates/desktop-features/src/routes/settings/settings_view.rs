@@ -580,7 +580,7 @@ impl SettingsView {
         self.logs = LogsSave::Saving;
         cx.notify();
         let help = desktop_app::host::Host::get(cx).help;
-        let today = chrono::Local::now().date_naive();
+        let today = crate::features::relative_time::today(cx);
         self.logs_task = Some(cx.spawn(async move |view, cx| {
             let saved = cx
                 .background_spawn(async move {

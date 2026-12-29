@@ -53,7 +53,7 @@ fn pending(
 
 fn visible_rows(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| {
-        project_library_route_resources(view.library_route.read(cx))
+        project_library_route_resources(view.library_route.read(cx), cx)
             .page
             .map_or(0, |page| page.entries.len())
     })
@@ -647,7 +647,7 @@ fn a_delete_in_flight_keeps_its_row_hidden_across_a_reopen(cx: &mut gpui::TestAp
     let _subscription = cx.update(|_, cx| {
         let route = view.read(cx).library_route.clone();
         cx.observe(&route, move |route, cx| {
-            let page = project_library_route_resources(route.read(cx)).page;
+            let page = project_library_route_resources(route.read(cx), cx).page;
             if page.is_some_and(|page| page.entries.iter().any(|entry| entry.id == observed)) {
                 seen.set(true);
             }
@@ -860,7 +860,7 @@ fn the_list_hides_a_deleted_row_before_the_write_commits(cx: &mut gpui::TestAppC
     let _subscription = cx.update(|_, cx| {
         let route = view.read(cx).library_route.clone();
         cx.observe(&route, move |route, cx| {
-            let page = project_library_route_resources(route.read(cx)).page;
+            let page = project_library_route_resources(route.read(cx), cx).page;
             if page.is_some_and(|page| page.entries.iter().any(|entry| entry.id == observed)) {
                 seen.set(true);
             }

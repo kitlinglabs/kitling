@@ -583,9 +583,9 @@ impl LibraryRoute {
     }
 }
 
-pub(crate) fn project_library_route_resources(route: &LibraryRoute) -> ResourceListView {
+pub(crate) fn project_library_route_resources(route: &LibraryRoute, cx: &App) -> ResourceListView {
     project_resource_list_view(
-        route.projected_resource_rows(),
+        route.projected_resource_rows(cx),
         route.resource_page_pending(),
         route.resource_page_matches_current_request(),
     )

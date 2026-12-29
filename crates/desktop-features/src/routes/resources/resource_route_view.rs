@@ -62,7 +62,7 @@ impl ResourceRouteView {
 
     fn render_panes(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let route = self.library_route.read(cx);
-        let view = project_library_route_resources(route);
+        let view = project_library_route_resources(route, cx);
         let collection = || {
             cached_unless_a11y(
                 self.collection.clone(),

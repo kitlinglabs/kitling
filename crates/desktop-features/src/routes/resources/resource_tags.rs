@@ -429,25 +429,28 @@ impl gpui::Render for RowTagDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let library_route = self.library_route.read(cx);
         let row_tags: Vec<String> =
-            crate::routes::library::library_route::project_library_route_resources(library_route)
-                .page
-                .as_ref()
-                .and_then(|page| {
-                    page.entries
-                        .iter()
-                        .find(|entry| entry.id == self.resource_id)
+            crate::routes::library::library_route::project_library_route_resources(
+                library_route,
+                cx,
+            )
+            .page
+            .as_ref()
+            .and_then(|page| {
+                page.entries
+                    .iter()
+                    .find(|entry| entry.id == self.resource_id)
+            })
+            .map(|entry| entry.tags.clone())
+            .or_else(|| {
+                self.route.upgrade().and_then(|route| {
+                    route
+                        .read(cx)
+                        .selected_detail()
+                        .filter(|detail| detail.resource.id == self.resource_id)
+                        .map(|detail| detail.resource.tags.clone())
                 })
-                .map(|entry| entry.tags.clone())
-                .or_else(|| {
-                    self.route.upgrade().and_then(|route| {
-                        route
-                            .read(cx)
-                            .selected_detail()
-                            .filter(|detail| detail.resource.id == self.resource_id)
-                            .map(|detail| detail.resource.tags.clone())
-                    })
-                })
-                .unwrap_or_default();
+            })
+            .unwrap_or_default();
         let counts: BTreeMap<String, usize> = row_tags.iter().map(|tag| (tag.clone(), 1)).collect();
         let mut all_tags = BTreeSet::new();
         if let Some(status) = library_route.model().library_status_read_model.as_deref() {

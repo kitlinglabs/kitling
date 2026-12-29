@@ -545,7 +545,7 @@ fn instruction_versions_fact(
     {
         return None;
     }
-    let versions = route.versions_fact()?;
+    let versions = route.versions_fact(cx)?;
     let value = if controller
         .instruction_history
         .read(cx)

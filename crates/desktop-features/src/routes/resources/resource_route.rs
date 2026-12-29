@@ -881,7 +881,7 @@ impl ResourceRoute {
         let mut revealed = None;
         let selected_resource_id = {
             let route = self.library_route.read(cx);
-            let view = project_library_route_resources(route);
+            let view = project_library_route_resources(route, cx);
             let selected_global_instruction = on_harnesses
                 && selected.as_ref().is_some_and(|selected| {
                     global_instruction_summaries_from_read_model(
@@ -940,7 +940,7 @@ impl ResourceRoute {
         // A page read again while selecting (after a Turn off, say) updates what the selection
         // bar shows of the rows it lists.
         if self.selection.read(cx).many().is_some() {
-            let shown = project_library_route_resources(self.library_route.read(cx))
+            let shown = project_library_route_resources(self.library_route.read(cx), cx)
                 .page
                 .map_or_default(|page| {
                     page.entries
@@ -1434,7 +1434,7 @@ impl ResourceRoute {
         .detach();
     }
 
-    pub(crate) fn versions_fact(&self) -> Option<String> {
+    pub(crate) fn versions_fact(&self, cx: &App) -> Option<String> {
         let Some(head) = self.workflow.shown_head_origin() else {
             let unread = self.workflow.head_origin_unread.as_ref()?;
             return self
@@ -1445,7 +1445,7 @@ impl ResourceRoute {
         let saved_copies = self
             .selected_detail()
             .map_or(0, |detail| detail.recent_saved_copies.len());
-        let now = chrono::Local::now();
+        let now = crate::features::relative_time::local_now(cx);
         let when = match &head.created_at {
             Ok(created) => super::version_history::parsed_version_date_label(*created, now),
             Err(raw) => super::version_history::version_date_label(raw, now),
@@ -1460,12 +1460,12 @@ impl ResourceRoute {
 
     /// The Versions fact as a picker, once the shown Resource has two or more published
     /// versions: it names the version in use.
-    pub(crate) fn version_picker_fact(&self) -> Option<VersionPickerFact> {
+    pub(crate) fn version_picker_fact(&self, cx: &App) -> Option<VersionPickerFact> {
         let head = self.workflow.shown_head_origin()?;
         if head.distinct < 2 {
             return None;
         }
-        let now = chrono::Local::now();
+        let now = crate::features::relative_time::local_now(cx);
         let time = match &head.in_use_created_at {
             Ok(created) => super::version_history::parsed_version_time_label(*created, now),
             Err(raw) => super::version_history::version_time_label(raw, now),

@@ -175,7 +175,7 @@ pub(crate) fn version_day_label(created_at: &str, now: DateTime<Local>) -> Strin
         return display_settings_scan_timestamp(created_at);
     };
     let created = created.with_timezone(&Local);
-    if created.date_naive() == now.date_naive() {
+    if created.date_naive() >= now.date_naive() {
         "today".to_owned()
     } else if created.format("%Y").to_string() == now.format("%Y").to_string() {
         created.format("%b %-d").to_string()
@@ -1133,8 +1133,9 @@ impl VersionHistory {
             let list = match receiver.recv().await {
                 Ok(revisions) => {
                     let comparisons = version_comparisons(&runs, &revisions);
+                    let now = cx.update(|cx| crate::features::relative_time::local_now(cx));
                     VersionListState::Loaded(
-                        project_version_history(&revisions, &sources, &comparisons, Local::now())
+                        project_version_history(&revisions, &sources, &comparisons, now)
                             .into(),
                     )
                 }

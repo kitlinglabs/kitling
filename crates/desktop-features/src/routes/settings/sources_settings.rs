@@ -613,7 +613,7 @@ impl SourcesSettingsView {
 
     fn rows(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let sources = self.sources.read(cx);
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = crate::features::relative_time::now_ms(cx);
         // A Delete in flight shows from the click: its members leave their sources' counts, and
         // a source whose last member goes leaves with it.
         let shown = self.shown_sources(cx);
@@ -829,7 +829,10 @@ impl SourcesSettingsView {
             .map(|check| check.checked_at_ms)
             .filter(|checked_at_ms| *checked_at_ms > 0)
             .max()?;
-        Some(checked_ago(newest, chrono::Utc::now().timestamp_millis()))
+        Some(checked_ago(
+            newest,
+            crate::features::relative_time::now_ms(cx),
+        ))
     }
 }
 

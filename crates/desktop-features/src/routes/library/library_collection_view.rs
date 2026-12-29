@@ -302,7 +302,7 @@ impl ResourceCollectionView {
     }
 
     fn resource_list_view(&self, cx: &App) -> ResourceListView {
-        project_library_route_resources(self.library_route.read(cx))
+        project_library_route_resources(self.library_route.read(cx), cx)
     }
 
     pub(crate) fn set_resource_sort(&self, sort: ResourceSort, cx: &mut Context<Self>) {

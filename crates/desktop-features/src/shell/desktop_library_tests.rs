@@ -2667,7 +2667,9 @@ fn the_outgoing_detail_keeps_its_versions_fact(cx: &mut gpui::TestAppContext) {
         let deploy = library.create_skill("Deploy", "# Deploy")?;
         let ship = library.create_skill("Ship", "# Ship")?;
         let versions = |view: &Entity<KitlingDesktop>, cx: &VisualTestContext| {
-            view.read_with(cx, |view, cx| view.resource_route.read(cx).versions_fact())
+            view.read_with(cx, |view, cx| {
+                view.resource_route.read(cx).versions_fact(cx)
+            })
         };
         let before = versions(&view, cx).ok_or("the Versions fact is read")?;
         fault_details(desktop_app::verify_faults::FaultAnswer::Hold, Some(1), cx);
