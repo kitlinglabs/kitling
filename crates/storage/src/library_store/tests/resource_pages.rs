@@ -409,11 +409,6 @@ fn harness_pages_include_only_resources_present_in_that_harness()
 
     let library = resource_page(&mut store, "", None, 0, 25)?;
     assert_eq!(library.total_count, 3);
-    assert_eq!(
-        library.harness_counts,
-        vec![(HarnessId::ClaudeCode, 1), (HarnessId::Codex, 2)],
-        "harnesses with nothing are omitted; a missing source does not count"
-    );
     let source_entry = library
         .entries
         .iter()
@@ -454,10 +449,6 @@ fn harness_pages_include_only_resources_present_in_that_harness()
     let claude = resource_page_for_harness(&mut store, "", None, HarnessId::ClaudeCode, 0, 25)?;
     assert_eq!(claude.total_count, 1);
     assert_eq!(claude.kind_counts, [1, 0, 0, 0]);
-    assert_eq!(
-        claude.harness_counts, library.harness_counts,
-        "harness counts ignore the selected harness filter"
-    );
     assert_eq!(claude.entries[0].id, source_resource.id);
     assert_eq!(
         claude.entries[0].harness_source_status,
@@ -492,10 +483,6 @@ fn harness_pages_include_only_resources_present_in_that_harness()
     )?;
     assert_eq!(searched.total_count, 1);
     assert_eq!(searched.entries[0].name, "Source Skill");
-    assert_eq!(
-        searched.harness_counts, library.harness_counts,
-        "harness counts describe the whole Library, not the search or kind filter"
-    );
     assert_eq!(
         resource_page_for_harness(&mut store, "", None, HarnessId::Cursor, 0, 25)?.total_count,
         0
@@ -1102,10 +1089,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     );
     let opencode = (HarnessId::OpenCode, OPENCODE_SKILL.to_owned());
     assert!(unscoped_page.entries[0].loaded_paths.contains(&opencode));
-    assert_eq!(
-        unscoped_page.harness_counts,
-        vec![(HarnessId::ClaudeCode, 1), (HarnessId::OpenCode, 1)]
-    );
 
     let active = [HarnessId::ClaudeCode];
     let scoped_model = store.read_model(&AwaitedDelivery::Nothing, Some(&active))?;
@@ -1124,7 +1107,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
         vec![HarnessId::ClaudeCode],
         "the page cache tells active-harness masks apart on one generation"
     );
-    assert_eq!(scoped_page.harness_counts, vec![(HarnessId::ClaudeCode, 1)]);
 
     let opencode_only = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None).for_harness(HarnessId::OpenCode),
@@ -1142,7 +1124,6 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
         Some(&none_active),
     )?;
     assert!(empty_page.entries[0].available_harnesses.is_empty());
-    assert!(empty_page.harness_counts.is_empty());
     Ok(())
 }
 

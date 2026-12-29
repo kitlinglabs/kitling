@@ -166,7 +166,7 @@ fn row_labels_carry_the_badge_and_one_line_description() {
         ..test_list_entry(id)
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
-    let mut page = test_resource_page(
+    let page = test_resource_page(
         &request,
         vec![
             row("gone", Vec::new()),
@@ -174,7 +174,6 @@ fn row_labels_carry_the_badge_and_one_line_description() {
             row("everywhere", vec![HarnessId::ClaudeCode, HarnessId::Codex]),
         ],
     );
-    page.harness_counts = vec![(HarnessId::ClaudeCode, 2), (HarnessId::Codex, 2)];
 
     let rows = super::resource_row_labels(&std::sync::Arc::new(page), None, 0, None);
     let labels = (0..rows.len())

@@ -128,7 +128,7 @@ fn count_item(
 fn filter_harnesses(route: &LibraryRoute, cx: &App) -> Vec<HarnessId> {
     let model = route.model();
     let kind = model.kind_filter.resource_kind();
-    let mut harnesses: Vec<HarnessId> = with_candidate_harnesses(route, cx, |candidates| {
+    let mut harnesses: Vec<HarnessId> = with_candidate_harnesses(cx, |candidates| {
         candidates
             .filter(|harness| fits_page(*harness, kind))
             .collect()
@@ -146,15 +146,13 @@ fn offers_harnesses(route: &LibraryRoute, cx: &App) -> bool {
     let model = route.model();
     let kind = model.kind_filter.resource_kind();
     model.harness_filter.is_some()
-        || with_candidate_harnesses(route, cx, |mut candidates| {
+        || with_candidate_harnesses(cx, |mut candidates| {
             Iterator::any(&mut candidates, |harness| fits_page(harness, kind))
         })
 }
 
-/// The harnesses the Filter menu can offer before the page's kind narrows them: the active
-/// ones, or without a supervisor the ones the page counts.
+/// The harnesses the Filter menu can offer before the page's kind narrows them: the active ones.
 fn with_candidate_harnesses<R>(
-    route: &LibraryRoute,
     cx: &App,
     read: impl FnOnce(&mut dyn Iterator<Item = HarnessId>) -> R,
 ) -> R {
@@ -169,14 +167,7 @@ fn with_candidate_harnesses<R>(
                 .filter(|state| state.active)
                 .map(|state| state.harness),
         ),
-        None => read(
-            &mut route
-                .model()
-                .library_resource_page
-                .as_deref()
-                .into_iter()
-                .flat_map(|page| page.harness_counts.iter().map(|(harness, _)| *harness)),
-        ),
+        None => read(&mut std::iter::empty()),
     }
 }
 

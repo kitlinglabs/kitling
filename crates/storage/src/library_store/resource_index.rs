@@ -22,7 +22,6 @@ use engine::read_models::{ListedHead, ResourceListEntry};
 use rusqlite::{Connection, Row, ToSql, params};
 use serde_json::from_str;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::OnceLock;
 
 pub(super) fn read(
     store: &mut LibraryStore,
@@ -47,7 +46,6 @@ pub(super) struct PageCache {
     generation: Option<(i64, i64)>,
     /// On and Off counts per kind; every Off filter shares them, since counts always run as All.
     counts: HashMap<FilterKey, ([usize; 4], [usize; 4])>,
-    harness_counts: HashMap<HarnessCountsKey, Vec<(HarnessId, usize)>>,
     tag_counts: HashMap<TagCountsKey, CachedTagCounts>,
     name_cursors: HashMap<(FilterKey, ResourceOffFilter), NameCursor>,
 }
@@ -57,19 +55,10 @@ impl PageCache {
         if self.generation != Some(generation) {
             self.generation = Some(generation);
             self.counts.clear();
-            self.harness_counts.clear();
             self.tag_counts.clear();
             self.name_cursors.clear();
         }
     }
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct HarnessCountsKey {
-    exclude_global_instructions: bool,
-    project_id: Option<String>,
-    project_lens: ProjectLens,
-    active_harnesses: Option<ActiveHarnessesKey>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -109,7 +98,6 @@ struct PageCounts {
     on_count: usize,
     off_count: usize,
     kind_counts: [usize; 4],
-    harness_counts: Vec<(HarnessId, usize)>,
     tag_counts: Vec<(String, usize)>,
     untagged_count: usize,
 }
@@ -287,7 +275,6 @@ impl<'a> ResourcePageQuery<'a> {
             on_count,
             off_count,
             kind_counts,
-            harness_counts,
             tag_counts,
             untagged_count,
         } = self.cached_counts(store, &key)?;
@@ -357,72 +344,10 @@ impl<'a> ResourcePageQuery<'a> {
             on_count,
             off_count,
             kind_counts,
-            harness_counts,
             tag_counts,
             untagged_count,
             entries,
         })
-    }
-
-    fn harness_counts(
-        &self,
-        store: &LibraryStore,
-    ) -> Result<Vec<(HarnessId, usize)>, LibraryError> {
-        if self.active_harnesses.is_some_and(<[HarnessId]>::is_empty) {
-            return Ok(Vec::new());
-        }
-        let sql = format!(
-            "SELECT harness.value, COUNT(*)
-             FROM json_each(?1) AS harness, resources AS resource
-             WHERE {}
-             GROUP BY harness.value",
-            resource_filters(ResourceFilterSql {
-                resource_alias: "resource",
-                kind_all_parameter: "1 = 1",
-                kind_parameter: "NULL",
-                search_parameter: "NULL",
-                name_parameter: None,
-                harness_parameter: "harness.value",
-                harness_inactive: false,
-                exclude_global_parameter: "?2",
-                project_parameter: "?3",
-                project_lens: self.project_lens,
-                global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
-                off_filter: ResourceOffFilter::All,
-                tag: None,
-                source: None,
-            })
-        );
-        let scoped_harnesses =
-            super::authority_metadata::active_harnesses_json(self.active_harnesses)?;
-        let harnesses = match scoped_harnesses.as_deref() {
-            Some(json) => json,
-            None => built_in_harnesses_json()?,
-        };
-        let mut by_wire = HashMap::new();
-        for (wire, count) in super::query_vec(
-            &store.connection,
-            &sql,
-            params![harnesses, self.exclude_global_instructions, self.project_id],
-            "count indexed harness resources",
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-        )? {
-            by_wire.insert(wire, count);
-        }
-        let mut counts = Vec::new();
-        for harness in HarnessId::BUILT_IN {
-            if self
-                .active_harnesses
-                .is_some_and(|active| !active.contains(&harness))
-            {
-                continue;
-            }
-            let count = by_wire.get(harness.wire_value()).copied().unwrap_or(0);
-            if count > 0 {
-                counts.push((harness, usize_from_i64(count, "indexed harness count")?));
-            }
-        }
-        Ok(counts)
     }
 
     /// [`Self::tag_counts`] binds no tag, so the name follows its six values and the source.
@@ -564,26 +489,6 @@ impl<'a> ResourcePageQuery<'a> {
         let on_count = self.total_count_from_kinds(on_kind_counts);
         let off_count = self.total_count_from_kinds(off_kind_counts);
         let total_count = self.total_count_from_kinds(kind_counts);
-        let harness_key = HarnessCountsKey {
-            exclude_global_instructions: self.exclude_global_instructions,
-            project_id: self.project_id.map(str::to_owned),
-            project_lens: self.project_lens,
-            active_harnesses: self.active_harnesses_key.clone(),
-        };
-        let harness_counts = if let Some(counts) = store.page_cache.harness_counts.get(&harness_key)
-        {
-            counts.clone()
-        } else {
-            let counts = self.harness_counts(store)?;
-            if store.page_cache.harness_counts.len() >= MAX_CACHED_FILTERS {
-                store.page_cache.harness_counts.clear();
-            }
-            store
-                .page_cache
-                .harness_counts
-                .insert(harness_key, counts.clone());
-            counts
-        };
         let tag_key = TagCountsKey {
             search_query: self.search_query.clone(),
             kind_wire: self.kind_wire,
@@ -623,7 +528,6 @@ impl<'a> ResourcePageQuery<'a> {
             on_count,
             off_count,
             kind_counts,
-            harness_counts,
             tag_counts,
             untagged_count,
         })
@@ -1294,23 +1198,6 @@ fn resource_harness_availability(
             .collect(),
         loaded,
     ))
-}
-
-fn built_in_harnesses_json() -> Result<&'static str, LibraryError> {
-    static JSON: OnceLock<Result<String, String>> = OnceLock::new();
-    let encoded = JSON.get_or_init(|| {
-        let wires: Vec<&str> = HarnessId::BUILT_IN
-            .iter()
-            .map(|harness| harness.wire_value())
-            .collect();
-        serde_json::to_string(&wires).map_err(|source| source.to_string())
-    });
-    match encoded {
-        Ok(json) => Ok(json.as_str()),
-        Err(error) => Err(LibraryError::Invalid(format!(
-            "could not encode harnesses: {error}"
-        ))),
-    }
 }
 
 fn resource_id_list(entries: &[ResourceListEntry]) -> Result<String, LibraryError> {

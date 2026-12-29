@@ -627,7 +627,6 @@ impl CollectionPage for ResourcePage {
             on_count: self.on_count,
             off_count: self.off_count,
             kind_counts: self.kind_counts,
-            harness_counts: self.harness_counts.clone(),
             tag_counts: self.tag_counts.clone(),
             untagged_count: self.untagged_count,
             entries,
@@ -645,7 +644,6 @@ impl CollectionPage for ResourcePage {
         self.on_count = next.on_count;
         self.off_count = next.off_count;
         self.kind_counts = next.kind_counts;
-        self.harness_counts.clone_from(&next.harness_counts);
         self.tag_counts.clone_from(&next.tag_counts);
         self.untagged_count = next.untagged_count;
     }

@@ -921,7 +921,6 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
         page.entries[0].available_harnesses,
         vec![HarnessId::ClaudeCode]
     );
-    assert_eq!(page.harness_counts, vec![(HarnessId::ClaudeCode, 1)]);
 
     let CommandResult::Resource { detail, .. } =
         coordinator.execute(LibraryCommand::ReadResourceReview {
@@ -977,10 +976,6 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
         page.entries[0].available_harnesses,
         vec![HarnessId::ClaudeCode, HarnessId::OpenCode]
     );
-    assert_eq!(
-        page.harness_counts,
-        vec![(HarnessId::ClaudeCode, 1), (HarnessId::OpenCode, 1)]
-    );
 
     let CommandResult::Resource { detail, .. } =
         coordinator.execute(LibraryCommand::ReadResourceReview {
@@ -1015,6 +1010,5 @@ fn inactive_harness_receipts_and_sources_stay_in_db_but_are_hidden_from_read_mod
         page.entries[0].available_harnesses,
         vec![HarnessId::ClaudeCode]
     );
-    assert_eq!(page.harness_counts, vec![(HarnessId::ClaudeCode, 1)]);
     Ok(())
 }

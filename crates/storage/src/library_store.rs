@@ -331,7 +331,6 @@ pub struct LibraryResourcePage {
     pub on_count: usize,
     pub off_count: usize,
     pub kind_counts: [usize; 4],
-    pub harness_counts: Vec<(domain::harness::HarnessId, usize)>,
     pub tag_counts: Vec<(String, usize)>,
     pub untagged_count: usize,
     pub entries: Vec<engine::read_models::ResourceListEntry>,

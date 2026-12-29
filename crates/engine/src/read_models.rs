@@ -309,7 +309,6 @@ pub struct ResourcePage {
     pub on_count: usize,
     pub off_count: usize,
     pub kind_counts: [usize; 4],
-    pub harness_counts: Vec<(HarnessId, usize)>,
     /// Tag counts and untagged count scoped to the query's kind, scope, status, and other
     /// active filters (ignoring the tag filter itself).
     pub tag_counts: Vec<(String, usize)>,
@@ -767,7 +766,6 @@ impl ResourcePage {
             on_count: 0,
             off_count: 0,
             kind_counts: [0; 4],
-            harness_counts: Vec::new(),
             tag_counts: Vec::new(),
             untagged_count: 0,
             entries: Vec::new(),
