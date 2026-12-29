@@ -7,13 +7,60 @@
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
+use std::ops::Range;
 
-/// Splits a leading frontmatter block into header lines and body.
+/// Where a text's leading `---` block is, in bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrontmatterSpan {
+    /// The lines between the markers, to the end of the text when the block never closes.
+    pub header: Range<usize>,
+    /// Where the text after the closing marker starts; `None` when the block never closes.
+    pub body: Option<usize>,
+}
+
+/// Finds a leading frontmatter block.
 ///
-/// It uses the lenient boundary rendering has always used (an indented or padded `---`,
-/// leading whitespace). Capability detection uses the strict `frontmatter_block` of the
-/// harnesses and treats any text the two read differently as unreadable, so the leniency never
-/// hides a permission.
+/// Rendering, discovery and the merge of a harness's edit all use this one boundary, and it is
+/// lenient: whitespace may come first, and an indented or padded `---` is a marker. Capability
+/// detection uses the strict `frontmatter_block` of the harnesses beside it and treats any text
+/// the two read differently as unreadable, so the leniency never hides a permission.
+#[must_use]
+pub fn frontmatter_span(text: &str) -> Option<FrontmatterSpan> {
+    let rest = text.trim_start_matches('\u{feff}').trim_start();
+    let mut lines = rest.split_inclusive('\n');
+    let opening = lines.next().filter(|line| line.trim() == "---")?;
+    let start = text.len() - rest.len() + opening.len();
+    let mut end = start;
+    for line in lines {
+        if line.trim() == "---" {
+            return Some(FrontmatterSpan {
+                header: start..end,
+                body: Some(end + line.len()),
+            });
+        }
+        end += line.len();
+    }
+    Some(FrontmatterSpan {
+        header: start..end,
+        body: None,
+    })
+}
+
+/// `text` after its leading whitespace and HTML comments, where discovery and native commands
+/// look for a header.
+#[must_use]
+pub fn after_leading_comments(text: &str) -> &str {
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    while let Some(comment) = rest.strip_prefix("<!--") {
+        let Some(end) = comment.find("-->") else {
+            break;
+        };
+        rest = comment[end + 3..].trim_start();
+    }
+    rest
+}
+
+/// Splits a leading frontmatter block, found by [`frontmatter_span`], into header lines and body.
 #[must_use]
 pub fn split_skill_frontmatter(content: &str) -> Option<(Vec<String>, String)> {
     let (header, body) = split_frontmatter_verbatim(content)?;
@@ -26,24 +73,16 @@ pub fn split_skill_frontmatter(content: &str) -> Option<(Vec<String>, String)> {
 }
 
 fn split_frontmatter_verbatim(content: &str) -> Option<(Vec<String>, &str)> {
-    let content = content.trim_start_matches('\u{feff}').trim_start();
-    let mut lines = content.split_inclusive('\n');
-    let opening = lines.next()?;
-    if opening.trim() != "---" {
-        return None;
-    }
-
-    let mut header = Vec::new();
-    let mut offset = opening.len();
-    for line in lines {
-        offset += line.len();
-        if line.trim() == "---" {
-            return Some((header, &content[offset..]));
-        }
-        let line = line.strip_suffix('\n').unwrap_or(line);
-        header.push(line.trim_end_matches('\r').to_owned());
-    }
-    None
+    let span = frontmatter_span(content)?;
+    let body = &content[span.body?..];
+    let header = content[span.header]
+        .split_inclusive('\n')
+        .map(|line| {
+            let line = line.strip_suffix('\n').unwrap_or(line);
+            line.trim_end_matches('\r').to_owned()
+        })
+        .collect();
+    Some((header, body))
 }
 
 #[must_use]
@@ -449,6 +488,31 @@ fn unescape_double_quoted(inner: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leading_block_is_found_at_one_boundary() {
+        for (text, expected) in [
+            ("---\na: 1\n---\nBody\n", Some(("a: 1\n", Some("Body\n")))),
+            ("\u{feff}---\na: 1\n---\n", Some(("a: 1\n", Some("")))),
+            ("\n \n---\na: 1\n---\nB", Some(("a: 1\n", Some("B")))),
+            ("--- \na: 1\n  ---\nB", Some(("a: 1\n", Some("B")))),
+            (
+                "---\r\na: 1\r\n---\r\nB\r\n",
+                Some(("a: 1\r\n", Some("B\r\n"))),
+            ),
+            ("---\n---\n", Some(("", Some("")))),
+            ("---\na: 1\n", Some(("a: 1\n", None))),
+            ("---", Some(("", None))),
+            ("----\na: 1\n----\n", None),
+            ("Body\n---\na: 1\n---\n", None),
+            ("<!-- c -->\n---\na: 1\n---\n", None),
+            ("", None),
+        ] {
+            let found = frontmatter_span(text)
+                .map(|span| (&text[span.header], span.body.map(|body| &text[body..])));
+            assert_eq!(found, expected, "{text:?}");
+        }
+    }
 
     #[test]
     fn a_boolean_is_read_in_any_case_and_before_a_comment() {

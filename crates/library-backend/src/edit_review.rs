@@ -5,6 +5,7 @@
 //! changed is taken, what it can't hold is kept.
 
 use super::{SqliteLibraryBackend, taken_instruction::CopyFiles};
+use domain::skill_frontmatter::{after_leading_comments, frontmatter_span};
 use domain::{
     discovery::DiscoveryFile,
     installation::{HarnessTarget, InstallationReceipt},
@@ -613,7 +614,7 @@ fn edit_of(base: &Files, rendered: &Rendered, copy: &Files, entrypoint: &str) ->
                     std::str::from_utf8(&kept.content).ok()?,
                     std::str::from_utf8(&delivered.content).ok()?,
                     std::str::from_utf8(&copied.content).ok()?,
-                )
+                )?
                 .into_bytes(),
                 executable: copied.executable,
                 media_type: kept.media_type.clone(),
@@ -631,22 +632,19 @@ fn edit_of(base: &Files, rendered: &Rendered, copy: &Files, entrypoint: &str) ->
     Some(edit)
 }
 
-fn split_frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
-    let rest = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let Some(after_open) = rest
-        .strip_prefix("---\n")
-        .or_else(|| rest.strip_prefix("---\r\n"))
-    else {
-        return (Vec::new(), text);
+/// The top-level entries of `text`'s header, each with all its lines, and the text after it.
+/// `None` when it has a header that can't be merged: one that never closes, or that follows a
+/// comment, and would be left beside a second one.
+fn split_frontmatter(text: &str) -> Option<(Vec<(String, String)>, &str)> {
+    let Some(span) = frontmatter_span(text) else {
+        return frontmatter_span(after_leading_comments(text))
+            .is_none()
+            .then_some((Vec::new(), text));
     };
+    let body = &text[span.body?..];
     let mut entries = Vec::<(String, String)>::new();
-    let mut offset = 0;
-    for line in after_open.split_inclusive('\n') {
-        offset += line.len();
+    for line in text[span.header].split_inclusive('\n') {
         let bare = line.trim_end_matches(['\n', '\r']);
-        if bare == "---" {
-            return (entries, &after_open[offset..]);
-        }
         let continues = bare.starts_with([' ', '\t', '-']) || bare.is_empty();
         if let (true, Some((_, entry))) = (continues, entries.last_mut()) {
             entry.push_str(line);
@@ -655,13 +653,13 @@ fn split_frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
             entries.push((key.to_owned(), line.to_owned()));
         }
     }
-    (Vec::new(), text)
+    Some((entries, body))
 }
 
-fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> String {
-    let (mut fields, library_body) = split_frontmatter(library);
-    let (rendered_fields, rendered_body) = split_frontmatter(rendered);
-    let (copy_fields, copy_body) = split_frontmatter(copy);
+fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> Option<String> {
+    let (mut fields, library_body) = split_frontmatter(library)?;
+    let (rendered_fields, rendered_body) = split_frontmatter(rendered)?;
+    let (copy_fields, copy_body) = split_frontmatter(copy)?;
     let value = |entries: &[(String, String)], key: &str| {
         entries
             .iter()
@@ -704,7 +702,7 @@ fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> String {
         format!("\n{copy_body}")
     };
     if fields.is_empty() {
-        return body;
+        return Some(body);
     }
     let mut merged = String::from("---\n");
     for (_, entry) in &fields {
@@ -715,7 +713,7 @@ fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> String {
     }
     merged.push_str("---\n");
     merged.push_str(&body);
-    merged
+    Some(merged)
 }
 
 fn merge_with_head(base: &Files, head: &Files, edit: &Files) -> Result<Files, Vec<String>> {
@@ -803,8 +801,10 @@ mod tests {
     fn a_lossy_render_keeps_what_it_left_out() {
         let library = "---\ndescription: Review a change\nargument-hint: <pr>\n---\n\nReview it.\n";
         assert_eq!(
-            merge_frontmatter(library, "Review it.\n", "Review it, then test it.\n"),
-            "---\ndescription: Review a change\nargument-hint: <pr>\n---\n\nReview it, then test it.\n"
+            merge_frontmatter(library, "Review it.\n", "Review it, then test it.\n").as_deref(),
+            Some(
+                "---\ndescription: Review a change\nargument-hint: <pr>\n---\n\nReview it, then test it.\n"
+            )
         );
     }
 
@@ -814,9 +814,29 @@ mod tests {
         let rendered = "---\nname: review\ndescription: Old\nmodel: fast\n---\n\nBody.\n";
         let copy = "---\nname: review\ndescription: New\ntags: [a]\n---\n\nBody.\r\n";
         assert_eq!(
-            merge_frontmatter(library, rendered, copy),
-            "---\nname: review\ndescription: New\nextra: kept\ntags: [a]\n---\n\nBody.\n"
+            merge_frontmatter(library, rendered, copy).as_deref(),
+            Some("---\nname: review\ndescription: New\nextra: kept\ntags: [a]\n---\n\nBody.\n")
         );
+    }
+
+    #[test]
+    fn a_header_after_blank_lines_is_merged_as_one() {
+        let library = "\n---\nname: review\ndescription: Old\n---\n\nBody.\n";
+        let rendered =
+            "---\nname: review\ndescription: Old\ndisable-model-invocation: true\n---\n\nBody.\n";
+        let copy =
+            "---\nname: review\ndescription: New\ndisable-model-invocation: true\n---\n\nBody.\n";
+        assert_eq!(
+            merge_frontmatter(library, rendered, copy).as_deref(),
+            Some("---\nname: review\ndescription: New\n---\n\nBody.\n")
+        );
+        // A header that can't be merged is never left beside a second one.
+        for unmergeable in [
+            "<!-- mine -->\n---\nname: review\ndescription: Old\n---\n\nBody.\n",
+            "---\nname: review\ndescription: Old\n\nBody.\n",
+        ] {
+            assert_eq!(merge_frontmatter(unmergeable, rendered, copy), None);
+        }
     }
 
     #[test]

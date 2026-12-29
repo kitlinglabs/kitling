@@ -12,7 +12,7 @@
 use crate::spec::policy::shared::{FrontmatterBlock, frontmatter_block};
 use crate::trust_flags::capability_keys;
 use domain::resource::ResourceKind;
-use domain::skill_frontmatter::split_skill_frontmatter;
+use domain::skill_frontmatter::{after_leading_comments, split_skill_frontmatter};
 use yaml_rust2::{
     Yaml, YamlEmitter, YamlLoader,
     parser::{Event, Parser},
@@ -122,32 +122,45 @@ fn yaml_span(text: &str, shape: YamlShape) -> Result<Option<(usize, usize)>, Str
             let start = if text.starts_with('\u{feff}') { 3 } else { 0 };
             Ok(Some((start, text.len())))
         }
-        // The strict boundary must read the text exactly as rendering's lenient one does;
-        // where they differ, a harness might see fields the reader does not.
-        YamlShape::Frontmatter => match (frontmatter_block(text), split_skill_frontmatter(text)) {
-            (FrontmatterBlock::None, None) => Ok(None),
-            (
-                FrontmatterBlock::Block {
-                    yaml_start,
-                    yaml_end,
-                    end,
-                },
-                Some((header, body)),
-            ) if text[yaml_start..yaml_end]
+        YamlShape::Frontmatter => {
+            if let Some(span) = leading_yaml_span(text)? {
+                return Ok(Some(span));
+            }
+            // Discovery reads a header after leading comments, and a native command is delivered
+            // with it there, so its permissions count too.
+            let rest = after_leading_comments(text);
+            let start = text.len() - rest.len();
+            Ok(leading_yaml_span(rest)?.map(|(from, to)| (start + from, start + to)))
+        }
+    }
+}
+
+/// The strict boundary must read the text exactly as rendering's lenient one does; where they
+/// differ, a harness might see fields the reader does not.
+fn leading_yaml_span(text: &str) -> Result<Option<(usize, usize)>, StripRefused> {
+    match (frontmatter_block(text), split_skill_frontmatter(text)) {
+        (FrontmatterBlock::None, None) => Ok(None),
+        (
+            FrontmatterBlock::Block {
+                yaml_start,
+                yaml_end,
+                end,
+            },
+            Some((header, body)),
+        ) if text[yaml_start..yaml_end]
+            .lines()
+            .map(|line| line.trim_end_matches('\r'))
+            .eq(header.iter().map(String::as_str))
+            && text[end..]
                 .lines()
                 .map(|line| line.trim_end_matches('\r'))
-                .eq(header.iter().map(String::as_str))
-                && text[end..]
-                    .lines()
-                    .map(|line| line.trim_end_matches('\r'))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    == body =>
-            {
-                Ok(Some((yaml_start, yaml_end)))
-            }
-            _ => Err(StripRefused),
-        },
+                .collect::<Vec<_>>()
+                .join("\n")
+                == body =>
+        {
+            Ok(Some((yaml_start, yaml_end)))
+        }
+        _ => Err(StripRefused),
     }
 }
 
@@ -1113,6 +1126,44 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// Discovery and native commands read a header after leading HTML comments, so its
+    /// permissions are asked about and left out there too.
+    #[test]
+    fn a_header_after_leading_comments_is_read() -> Result<(), StripRefused> {
+        for comments in [
+            "<!-- generated -->\n",
+            "\u{feff}\n<!-- a -->\n<!-- b\nc -->\n\n",
+        ] {
+            let text = format!("{comments}---\nallowed-tools: Bash\nname: x\n---\n\nBody.\n");
+            let Capabilities::Fields(fields) =
+                read_capabilities(&text, YamlShape::Frontmatter, &KEYS)
+            else {
+                panic!("not read: {text:?}");
+            };
+            assert_eq!(
+                fields.iter().map(|field| field.name).collect::<Vec<_>>(),
+                ["allowed-tools"]
+            );
+            assert_eq!(
+                strip_capabilities(&text, YamlShape::Frontmatter, &KEYS)?,
+                format!("{comments}---\nname: x\n---\n\nBody.\n")
+            );
+            let disguised = format!("{comments}--- \nallowed-tools: Bash\n---\n");
+            assert_eq!(
+                read_capabilities(&disguised, YamlShape::Frontmatter, &KEYS),
+                Capabilities::Unreadable
+            );
+        }
+        for plain in ["<!-- generated -->\n# Title\n", "<!-- never closed\n---\n"] {
+            assert_eq!(
+                read_capabilities(plain, YamlShape::Frontmatter, &KEYS),
+                Capabilities::None,
+                "{plain:?}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

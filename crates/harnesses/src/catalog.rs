@@ -621,8 +621,8 @@ fn native_command_document(resource: &Resource, harness: HarnessId) -> String {
         .collect();
     // The header is read where discovery reads it: after a BOM, whitespace and leading HTML
     // comments, which are kept as they are.
-    let header_start = document.len()
-        - crate::discovery::candidate_metadata::after_leading_comments(&document).len();
+    let header_start =
+        document.len() - domain::skill_frontmatter::after_leading_comments(&document).len();
     let (prefix, rest) = document.split_at(header_start);
     // `rest` opens with the `---` line; the closing one follows the header's lines.
     let Some((open, close)) = crate::discovery::candidate_metadata::split_frontmatter(rest)

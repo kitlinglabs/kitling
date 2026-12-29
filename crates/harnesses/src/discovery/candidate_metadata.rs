@@ -235,17 +235,6 @@ pub fn stated_invocation_policy<'a>(
     Some(metadata_for(kind, format, harness, &files, &entrypoint.content).invocation_policy)
 }
 
-pub(crate) fn after_leading_comments(text: &str) -> &str {
-    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
-    while let Some(comment) = rest.strip_prefix("<!--") {
-        let Some(end) = comment.find("-->") else {
-            break;
-        };
-        rest = comment[end + 3..].trim_start();
-    }
-    rest
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Frontmatter<'a> {
     /// The header lines between the markers (to the end of the text when it is never closed).
@@ -254,25 +243,13 @@ pub(crate) struct Frontmatter<'a> {
     pub(crate) body: Option<&'a str>,
 }
 
+/// The leading block of `text`, which may follow HTML comments.
 pub(crate) fn split_frontmatter(text: &str) -> Option<Frontmatter<'_>> {
-    let rest = after_leading_comments(text);
-    let (open, rest) = rest.split_once('\n').unwrap_or((rest, ""));
-    if open.trim() != "---" {
-        return None;
-    }
-    let mut offset = 0;
-    for line in rest.split_inclusive('\n') {
-        if line.trim() == "---" {
-            return Some(Frontmatter {
-                header: &rest[..offset],
-                body: Some(&rest[offset + line.len()..]),
-            });
-        }
-        offset += line.len();
-    }
+    let rest = domain::skill_frontmatter::after_leading_comments(text);
+    let span = domain::skill_frontmatter::frontmatter_span(rest)?;
     Some(Frontmatter {
-        header: rest,
-        body: None,
+        header: &rest[span.header],
+        body: span.body.map(|body| &rest[body..]),
     })
 }
 
