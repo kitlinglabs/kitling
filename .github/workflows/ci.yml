@@ -28,7 +28,7 @@ jobs:
   check:
     name: fmt, clippy, tests
     # Kitling is a macOS-only GPUI app; match the release runner.
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -74,9 +74,9 @@ jobs:
     name: cargo-deny
     # cargo-deny-action is a container action, so it needs a Linux runner.
     # deny.toml restricts the graph to macOS targets.
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: useblacksmith/checkout@v1 # v4.4.0
         with:
           persist-credentials: false
 
