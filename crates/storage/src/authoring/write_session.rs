@@ -612,7 +612,7 @@ impl LibraryWriteSession {
             )
             .collect::<Vec<_>>();
         commit_authority_with_removals(self, &snapshot, &bundles, &SystemDependencies, true)?;
-        prune_capsules(self)?;
+        prune_capsules(self);
         Ok(snapshot)
     }
 }
@@ -700,7 +700,7 @@ impl LibraryWriteSession {
             // Kept Resources lose the removed Project's sources: a full publication.
             commit_authority_with_removals(self, &snapshot, &removals, &SystemDependencies, false)?;
         }
-        prune_capsules(self)?;
+        prune_capsules(self);
         Ok(removed
             .into_iter()
             .map(|resource| resource.id.to_string())

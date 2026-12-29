@@ -99,6 +99,33 @@ fn capsule_dirs(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> 
     Ok(names)
 }
 
+/// Pruning follows a commit, so a leftover it can't remove waits for the next prune: the change
+/// itself is never reported as failed.
+#[test]
+fn a_capsule_that_cannot_be_removed_never_fails_the_committed_change()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempdir()?;
+    let created = author(&["resource-1", "tx-1"])
+        .create_resource(root.path(), skill_input("Deleted", "# Deleted\n"))?;
+    let capsules = root.path().join(NATIVE_CAPSULES_DIR);
+    let (stuck, leftover) = (capsules.join("a-stuck"), capsules.join("b-leftover"));
+    for capsule in [&stuck, &leftover] {
+        fs::create_dir_all(capsule)?;
+        fs::write(capsule.join("SKILL.md"), "# Old\n")?;
+    }
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o555))?;
+
+    let removed = LibraryWriteSession::acquire(root.path())?
+        .remove_canonical_resources(&[(created.id.as_str(), created.bundle_digest.as_str())]);
+
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(removed?.resources.len(), 0);
+    assert_eq!(load_authority_snapshot(root.path())?.resources.len(), 0);
+    assert_eq!(capsule_dirs(root.path())?, ["a-stuck"], "the others go");
+    Ok(())
+}
+
 fn check_an_install_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     author(&["resource-0", "tx-0"]).create_resource(root.path(), skill_input("Own", "# Own\n"))?;

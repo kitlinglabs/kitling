@@ -188,22 +188,30 @@ pub(super) fn upstream_capsule_matches(
     })
 }
 
-pub(super) fn prune_capsules(session: &mut LibraryWriteSession) -> Result<(), AuthoringError> {
+/// Removes the capsules no source member names. It follows a commit, so it fails nothing: what
+/// can't be removed waits for the next prune.
+pub(super) fn prune_capsules(session: &mut LibraryWriteSession) {
     let capsules_root = session.data_root().join(NATIVE_CAPSULES_DIR);
     let Ok(entries) = fs::read_dir(&capsules_root) else {
-        return Ok(());
+        return;
     };
-    let keep = session
-        .store()?
-        .upstream_baselines()?
+    let baselines = session
+        .store()
+        .and_then(|store| Ok(store.upstream_baselines()?));
+    let baselines = match baselines {
+        Ok(baselines) => baselines,
+        Err(error) => {
+            tracing::warn!(%error, "unused capsules were not looked for");
+            return;
+        }
+    };
+    let keep = baselines
         .into_iter()
         .map(|(source_id, resource_id, baseline_digest)| {
             upstream_baseline_capsule_id(&source_id, &resource_id, &baseline_digest)
         })
         .collect::<std::collections::HashSet<_>>();
-    for entry in entries {
-        let entry =
-            entry.map_err(|source| io_error("read capsule directory", &capsules_root, source))?;
+    for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
@@ -211,9 +219,10 @@ pub(super) fn prune_capsules(session: &mut LibraryWriteSession) -> Result<(), Au
         if name.starts_with('.') || keep.contains(name) {
             continue;
         }
-        remove_generated(&path)?;
+        if let Err(error) = remove_generated(&path) {
+            tracing::warn!(%error, "an unused capsule could not be removed");
+        }
     }
-    Ok(())
 }
 
 fn materialize_selected_manifest(
@@ -626,25 +635,27 @@ where
                 rows: vec![rows],
             },
         )?;
-        // Still under the lock: the versions the install made.
+        // Still under the lock: the versions the install made. It is committed, so one that
+        // can't be read is left out of the answer and never reported as a failed install.
         let replaced_revisions = replaced_heads
             .into_iter()
-            .map(|(resource_id, previous_revision_id)| {
-                let revision_id = current_resource_head(&mut session, resource_id.as_str())?
-                    .ok_or_else(|| {
-                        ValidationError::new("The replaced Resource has no version", "members")
+            .filter_map(|(resource_id, previous_revision_id)| {
+                let revision_id = current_resource_head(&mut session, resource_id.as_str())
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, %resource_id, "a replaced Resource's version could not be read");
+                        None
                     })?;
-                Ok(ReplacedRevision {
+                Some(ReplacedRevision {
                     resource_id,
                     previous_revision_id,
                     revision_id,
                 })
             })
-            .collect::<Result<Vec<_>, AuthoringError>>()?;
+            .collect::<Vec<_>>();
         if !replaced.is_empty() || switched_any {
             // The baselines of the moved sources, and of the members that switched to this one,
             // belong to no member now.
-            prune_capsules(&mut session)?;
+            prune_capsules(&mut session);
         }
         Ok((resources, replaced_revisions))
     }
@@ -898,7 +909,7 @@ where
                     rows: vec![rows],
                 },
             )?;
-            prune_capsules(&mut session)?;
+            prune_capsules(&mut session);
         }
         Ok(snapshot
             .resources
@@ -1251,7 +1262,7 @@ pub fn remove_upstream_source(
         )
         .into());
     };
-    prune_capsules(&mut session)?;
+    prune_capsules(&mut session);
     Ok(members)
 }
 
@@ -1310,7 +1321,8 @@ pub fn stop_upstream_updates(
         )
         .into());
     }
-    prune_capsules(&mut session)
+    prune_capsules(&mut session);
+    Ok(())
 }
 
 pub fn eval_incoming(
