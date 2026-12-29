@@ -17,7 +17,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -184,6 +184,10 @@ impl AddHarnessSheet {
         .detach();
     }
 
+    pub(crate) const fn is_saving(&self) -> bool {
+        self.saving
+    }
+
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -260,6 +264,7 @@ impl AddHarnessSheet {
             .child(
                 app_button("add-harness-cancel", ButtonRole::Neutral)
                     .label(CANCEL)
+                    .disabled(saving)
                     .on_click(|_, window, cx| {
                         window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
                     }),
