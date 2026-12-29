@@ -8,6 +8,7 @@
 use super::discover_search::{ResultFilter, directory_result_key, known_owners, owner_flags};
 use crate::routes::discover::sources::add_from_git::Recovery;
 use desktop_app::catalog::RefreshFailure;
+use desktop_ui::primitives::copy::CopiedFeedback;
 use domain::catalog::{Catalog, CatalogCategory, CatalogEntry};
 use domain::discover_link::DiscoverLink;
 use domain::harness::HarnessId;
@@ -217,7 +218,8 @@ pub(crate) struct DiscoverPicks {
     sort: PopularSort,
     extra_popular: usize,
     harnesses: Vec<HarnessId>,
-    copied: Option<String>,
+    /// The command whose Copy command button confirms the copy.
+    copied: CopiedFeedback<String>,
     seen_marketplaces: Vec<Arc<Marketplace>>,
     followed_marketplaces: Vec<Arc<Marketplace>>,
     followed_read: bool,
@@ -979,13 +981,12 @@ impl DiscoverPicks {
         }
     }
 
-    pub(crate) fn copied(&self, plugin: &str) -> bool {
-        self.copied.as_deref() == Some(plugin)
+    pub(crate) fn copied(&self, command: &String) -> bool {
+        self.copied.shows(command)
     }
 
-    pub(crate) fn mark_copied(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        self.copied = Some(plugin.to_owned());
-        cx.notify();
+    pub(crate) fn mark_copied(&mut self, command: String, cx: &mut Context<Self>) {
+        self.copied.show(command, |picks| &mut picks.copied, cx);
     }
 
     pub(crate) fn directory(&self) -> &[Arc<DirectoryEntry>] {
@@ -1117,6 +1118,27 @@ pub(crate) mod tests {
 
     pub(crate) fn name(value: &str) -> UpstreamName {
         UpstreamName::parse(value).unwrap_or_else(|error| panic!("name: {error}"))
+    }
+
+    #[gpui::test]
+    fn a_copied_command_is_confirmed_for_a_moment(cx: &mut TestAppContext) {
+        let picks = cx.new(|_| DiscoverPicks::default());
+        let [one, two] = ["one", "two"].map(|marketplace| {
+            format!("claude plugin install review --marketplace https://github.com/{marketplace}")
+        });
+        picks.update(cx, |picks, cx| picks.mark_copied(one.clone(), cx));
+        let confirmed = |cx: &TestAppContext| {
+            picks.read_with(cx, |picks, _| [picks.copied(&one), picks.copied(&two)])
+        };
+        assert_eq!(
+            confirmed(cx),
+            [true, false],
+            "another marketplace's plugin of the same name was not copied"
+        );
+        cx.executor()
+            .advance_clock(desktop_ui::primitives::copy::COPIED_DURATION);
+        cx.run_until_parked();
+        assert_eq!(confirmed(cx), [false, false]);
     }
 
     fn directory(entries: &[(&str, &str, &str, &str, u64)]) -> Vec<Arc<DirectoryEntry>> {

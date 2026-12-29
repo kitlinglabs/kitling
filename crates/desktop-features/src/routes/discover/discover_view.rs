@@ -771,8 +771,7 @@ impl DiscoverView {
             return None;
         }
         let commands = install_commands(marketplace, plugin)?;
-        let name = plugin.name.to_string();
-        let copied = picks.copied(&name);
+        let copied = picks.copied(&commands);
         let state = self.picks.clone();
         Some(
             app_button(
@@ -783,7 +782,7 @@ impl DiscoverView {
             .when(copied, |button| button.icon(IconName::Check))
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(commands.clone()));
-                state.update(cx, |picks, cx| picks.mark_copied(&name, cx));
+                state.update(cx, |picks, cx| picks.mark_copied(commands.clone(), cx));
             })
             .into_any_element(),
         )

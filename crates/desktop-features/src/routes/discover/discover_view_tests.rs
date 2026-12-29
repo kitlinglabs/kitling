@@ -224,7 +224,7 @@ fn results_are_kept_until_what_they_come_from_changes(cx: &mut TestAppContext) {
     assert!(Rc::ptr_eq(&popular, &results(cx)), "a detail opening");
     picks.update(cx, |picks, cx| {
         picks.close_detail(cx);
-        picks.mark_copied("alpha", cx);
+        picks.mark_copied("claude plugin install alpha".to_owned(), cx);
     });
     assert!(Rc::ptr_eq(&popular, &results(cx)), "a detail closing");
 
