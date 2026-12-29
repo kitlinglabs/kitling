@@ -259,7 +259,7 @@ fn reconcile_resource(
     for target in targets {
         // Another request's mutation of this Target is still queued or running: a plan made
         // now would observe the folder before that write, so the Target is left to it.
-        if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
+        if scheduler.leave_to_automatic_mutation(&detail.resource.id, target.id.as_str()) {
             continue;
         }
         let inputs = plan_inputs.digest(&target);
@@ -290,7 +290,7 @@ fn reconcile_resource(
     // or done, so the harness never goes without the Skill in between; so do copies at a Target
     // that no longer takes the Resource's kind.
     for target in kitling_copies_to_remove(&detail, request, active_harnesses) {
-        if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
+        if scheduler.leave_to_automatic_mutation(&detail.resource.id, target.id.as_str()) {
             continue;
         }
         match remove_redundant_copy(coordinator, &detail, &target, request, scheduler) {
@@ -884,6 +884,7 @@ pub(crate) fn execute_automatic_harness_mutation(
         resume,
         target_id,
         plugin_duplicate,
+        ..
     } = request;
     let update = execute_library_mutation(coordinator, mutation);
     if let (LibraryMutationUpdate::Completed { .. }, Some(installation_id)) =

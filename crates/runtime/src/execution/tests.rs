@@ -3941,6 +3941,80 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     Ok(())
 }
 
+/// The second change's pass meets the first change's install still waiting and leaves the copy
+/// to it. That install is for the older version, so the copy is looked at again after it.
+#[test]
+fn a_change_made_while_an_older_install_waits_is_delivered() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    let harness = CreateHarness::new(
+        &home,
+        &library,
+        &HarnessConfiguration::new(true, [domain::harness::HarnessId::ClaudeCode]),
+    );
+    harness.create(skill_input(domain::resource::InvocationPolicy::default()));
+    harness.runtime.run_until_idle();
+    let copy = home.join(".claude/skills/instant-skill/SKILL.md");
+    assert!(copy.is_file());
+    let resource_id = storage::library_store::LibraryStore::open(&library)?
+        .authoritative_snapshot()?
+        .resources[0]
+        .id
+        .clone();
+    let change = |content: &str| -> TestResult {
+        // Read beside the lanes: driving them would run the install that waits.
+        let CommandResult::Resource { detail, .. } =
+            harness
+                .coordinator()
+                .execute(LibraryCommand::ReadResource {
+                    generation: harness.coordinator().current_generation()?,
+                    resource_id: resource_id.clone(),
+                })?
+        else {
+            return Err("the Resource was not read".into());
+        };
+        let update = execute_library_mutation(
+            harness.coordinator(),
+            engine::mutations::LibraryMutation::UpdateResource {
+                input: domain::inputs::UpdateResourceInput::of(&detail.resource, content),
+                precondition: detail.precondition(),
+            },
+        );
+        assert!(
+            matches!(update, LibraryMutationUpdate::Completed { .. }),
+            "{update:?}"
+        );
+        Ok(())
+    };
+    let one_step = || {
+        assert!(harness.scheduler().enqueue_harness_reconciliation_request(
+            HarnessReconciliationRequest::resource(resource_id.clone())
+        ));
+        let outcome = take_and_execute(&harness, LibraryExecutionClass::Maintenance);
+        assert!(matches!(
+            outcome,
+            ExecutionOutcome::Reconciliation(ReconciliationOutcome::Step { next: None })
+        ));
+        harness
+            .scheduler()
+            .settle_harness_reconciliation(LibraryExecutionClass::Maintenance);
+    };
+    change("# First change\n")?;
+    one_step();
+    change("# Second change\n")?;
+    one_step();
+
+    harness.runtime.run_until_idle();
+
+    let delivered = std::fs::read_to_string(&copy)?;
+    assert!(delivered.contains("# Second change"), "{delivered}");
+    assert!(!harness.scheduler().harness_reconciliation_busy());
+    Ok(())
+}
+
 /// One Skill delivered to Cursor, and a lane runtime for its delivery passes.
 struct InSyncFixture {
     _root: tempfile::TempDir,
@@ -4037,7 +4111,7 @@ fn an_unchanged_target_is_not_planned_again() -> TestResult {
     let (scheduler, plans) = fixture.pass();
     assert_eq!(plans, 0, "the second pass skipped the Target");
     assert_eq!(fixture.in_sync()?, remembered);
-    assert!(!scheduler.automatic_mutation_pending(&fixture.resource_id, &target_id));
+    assert!(!scheduler.leave_to_automatic_mutation(&fixture.resource_id, &target_id));
     Ok(())
 }
 
@@ -4052,7 +4126,7 @@ fn a_copy_edited_after_a_pass_found_it_in_sync_is_planned_again_and_left_alone()
     let (scheduler, plans) = fixture.pass();
     assert!(plans > 0, "the edited copy was planned again");
     assert!(
-        !scheduler.automatic_mutation_pending(&fixture.resource_id, &target_id),
+        !scheduler.leave_to_automatic_mutation(&fixture.resource_id, &target_id),
         "nothing writes over an edit that is not saved yet"
     );
     Ok(())

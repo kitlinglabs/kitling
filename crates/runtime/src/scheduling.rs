@@ -357,6 +357,24 @@ impl LibraryRuntimeMailbox {
         )
     }
 
+    /// [`LibraryScheduler::leave_to_automatic_mutation`].
+    fn leave_to_automatic_mutation(&mut self, resource_id: &ResourceId, target_id: &str) -> bool {
+        let running = self
+            .automatic_install
+            .as_mut()
+            .filter(|running| {
+                running.target_id == target_id && running.resource_id.as_ref() == Some(resource_id)
+            })
+            .map(|running| &mut running.left_by_another_pass);
+        let left = running.or_else(|| {
+            self.automatic_mutations
+                .iter_mut()
+                .find(|queued| queued.writes(resource_id, target_id))
+                .map(|queued| &mut queued.left_by_another_pass)
+        });
+        left.map(|left| *left = true).is_some()
+    }
+
     fn admit_harness_reconciliation(&mut self, mut request: HarnessReconciliationRequest) -> bool {
         if request
             .scheduler_generation
@@ -584,6 +602,9 @@ pub struct AutomaticHarnessMutation {
     /// The receipt this removal takes away beside a harness's own plugin, recorded for the
     /// one-time cleanup notice once the removal completes.
     pub plugin_duplicate: Option<String>,
+    /// Another pass left this Target to this mutation, which was planned before what that pass
+    /// follows: the Resource is looked at again once it ends.
+    left_by_another_pass: bool,
 }
 
 impl AutomaticHarnessMutation {
@@ -607,6 +628,7 @@ struct RunningAutomaticMutation {
     scope: HarnessReconciliationScope,
     resource_id: Option<ResourceId>,
     target_id: String,
+    left_by_another_pass: bool,
 }
 
 pub enum ScheduledLibraryWork {
@@ -1005,6 +1027,7 @@ impl LibraryScheduler {
             resume,
             target_id,
             plugin_duplicate: None,
+            left_by_another_pass: false,
         })
     }
 
@@ -1023,6 +1046,7 @@ impl LibraryScheduler {
             resume,
             target_id,
             plugin_duplicate: Some(installation_id),
+            left_by_another_pass: false,
         })
     }
 
@@ -1058,16 +1082,33 @@ impl LibraryScheduler {
 
     /// Whether an automatic mutation writing `target_id` for `resource_id` is queued or running.
     /// Another reconciliation request leaves that Target to it: a plan made now would observe
-    /// the folder before the queued write and fail once that write lands.
+    /// the folder before the queued write and fail once that write lands. The mutation may be
+    /// for an earlier version, so however it ends, the Resource is then reconciled again.
     #[must_use]
-    pub fn automatic_mutation_pending(&self, resource_id: &ResourceId, target_id: &str) -> bool {
-        let mailbox = self.lock_mailbox();
-        mailbox.automatic_install.as_ref().is_some_and(|running| {
-            running.target_id == target_id && running.resource_id.as_ref() == Some(resource_id)
-        }) || mailbox
-            .automatic_mutations
-            .iter()
-            .any(|queued| queued.writes(resource_id, target_id))
+    pub fn leave_to_automatic_mutation(&self, resource_id: &ResourceId, target_id: &str) -> bool {
+        self.lock_mailbox()
+            .leave_to_automatic_mutation(resource_id, target_id)
+    }
+
+    /// Ends the running automatic mutation, and queues its Resource again when another pass left
+    /// the Target to it. Both in one step: a pass in between would leave the Target to it again.
+    fn end_automatic_mutation(&self) {
+        let _ = self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
+            let Some(resource_id) = mailbox
+                .automatic_install
+                .take()
+                .filter(|ended| ended.left_by_another_pass)
+                .and_then(|ended| ended.resource_id)
+            else {
+                return false;
+            };
+            let request = HarnessReconciliationRequest::resource(resource_id);
+            let admitted = mailbox.admit_harness_reconciliation(request);
+            if !admitted {
+                tracing::warn!("a Resource left to another pass's delivery was not queued again");
+            }
+            admitted
+        });
     }
 
     /// Records that the outcome of the Harness reconciliation work `lane` last ran (a step on
@@ -1078,6 +1119,9 @@ impl LibraryScheduler {
         &self,
         lane: LibraryExecutionClass,
     ) -> Option<ReconciliationTally> {
+        if lane == LibraryExecutionClass::SerializedWrite {
+            self.end_automatic_mutation();
+        }
         let mut mailbox = self.lock_mailbox();
         match lane {
             LibraryExecutionClass::Maintenance => mailbox.reconciliation_step = None,
@@ -1257,6 +1301,7 @@ impl LibraryScheduler {
                     scope: mutation.resume.scope.clone(),
                     resource_id: mutation.resource_id().cloned(),
                     target_id: mutation.target_id.clone(),
+                    left_by_another_pass: mutation.left_by_another_pass,
                 });
                 true
             }
