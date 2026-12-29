@@ -450,7 +450,13 @@ impl SqliteLibraryBackend {
                 &context.plan,
             );
         }
-        if context.plan.linked_alias.is_none() && context.existing_receipt.is_some() {
+        // An interrupted update still has the last version's receipt: only one that records this
+        // plan's files says the install finished.
+        if context.plan.linked_alias.is_none()
+            && context.existing_receipt.as_ref().is_some_and(|receipt| {
+                receipt.digest == harnesses::workflow::planned_target_fingerprint(&context.plan)
+            })
+        {
             return Ok(());
         }
         if !context.target.supports_kind(context.resource.kind)
@@ -510,7 +516,7 @@ impl SqliteLibraryBackend {
                 &context.files,
                 &context.target,
                 &context.plan,
-                None,
+                context.existing_receipt.as_ref(),
                 &SystemDependencies.now(),
             )?
         };

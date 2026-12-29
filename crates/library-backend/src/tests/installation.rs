@@ -960,6 +960,92 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     Ok(())
 }
 
+/// An update stopped after it wrote the copy leaves the last version's receipt behind. Closing
+/// it records what is on disk: with the old receipt, Kitling's own copy reads as edited.
+#[test]
+fn an_interrupted_update_is_closed_with_its_own_receipt() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".cursor"))?;
+    let environment = installed_home_environment(home.path());
+    let resource = ResourceAuthoring::default()
+        .create_resource(library.path(), skill_input("Updated", "# First\n"))?;
+    let mut snapshot = load_test_snapshot(library.path())?;
+    apply_harness_inventory(&mut snapshot, &environment);
+    let cursor = user_target(&snapshot.targets, HarnessId::Cursor)?;
+    LibraryStore::open(library.path())?
+        .publish_authoritative_snapshot(&snapshot, "interrupted-update-test")?;
+    let install = |failure: Option<FailurePoint>| -> Result<_, Box<dyn Error>> {
+        let backend = SqliteLibraryBackend::new(library.path(), environment.clone());
+        if let Some(failure) = failure {
+            backend.inject_failure(failure);
+        }
+        let coordinator = test_coordinator(backend);
+        let CommandResult::TargetInstallPlan { plan, .. } =
+            coordinator.execute(LibraryCommand::PrepareInstallPlan {
+                generation: coordinator.current_generation()?,
+                resource_id: resource.id.clone(),
+                target_id: cursor.id.to_string(),
+                expected_target_root: cursor
+                    .install_root(ResourceKind::Skill)
+                    .to_string_lossy()
+                    .into_owned(),
+                precondition: current_precondition(&coordinator, &resource.id)?,
+                targets: None,
+            })?
+        else {
+            return Err("no install plan".into());
+        };
+        Ok(coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        }))
+    };
+    let receipt = || -> Result<_, Box<dyn Error>> {
+        let mut receipts = load_test_snapshot(library.path())?.installation_receipts;
+        assert_eq!(receipts.len(), 1, "{receipts:?}");
+        Ok(receipts.remove(0))
+    };
+    install(None)??;
+    let first = receipt()?;
+    ResourceAuthoring::default().update_resource_at_current_head(
+        library.path(),
+        UpdateResourceInput::of(&resource, "# Second\n"),
+    )?;
+    assert_backend_refused(&install(Some(FailurePoint::TargetWritten))?, |error| {
+        injected(error, FailurePoint::TargetWritten)
+    });
+    assert_eq!(
+        receipt()?.digest,
+        first.digest,
+        "the update never got to it"
+    );
+
+    let reopened = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
+    reopened.execute(LibraryCommand::Refresh {
+        generation: reopened.request_refresh()?,
+    })?;
+
+    assert_eq!(
+        LibraryStore::open(library.path())?
+            .operations(Some(OperationLedgerState::RecoveryRequired))?,
+        [] as [storage::library_store::OperationRecord; 0]
+    );
+    let closed = receipt()?;
+    assert_eq!(closed.id, first.id);
+    for file in &closed.files {
+        assert_eq!(
+            file.digest,
+            harnesses::fingerprint::sha256(&fs::read(&file.absolute_path)?),
+            "{}",
+            file.absolute_path
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Error>> {

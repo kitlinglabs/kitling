@@ -772,7 +772,9 @@ pub fn retire_moved_artifact(target: &HarnessTarget, previous: &InstallationRece
     crate::kitling_plugin::retire_former_folder(target, artifact_root);
 }
 
-pub(crate) fn planned_target_fingerprint(plan: &InstallPlan) -> String {
+/// The digest of the receipt `plan` records once it is applied.
+#[must_use]
+pub fn planned_target_fingerprint(plan: &InstallPlan) -> String {
     if plan.changes.is_empty() {
         return plan.expected_target_fingerprint.clone();
     }
