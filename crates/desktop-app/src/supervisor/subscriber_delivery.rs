@@ -375,6 +375,13 @@ pub(super) fn invalidate_mutation_queries(
     if !deleted.is_empty() {
         evict_deleted_resource_details(registration, &deleted);
     }
+    if matches!(
+        outcome,
+        engine::mutations::MutationOutcome::PackageImported { .. }
+    ) {
+        registration.changes.library_imported();
+        post_pending_changes(registration);
+    }
     let mut keys = match &effects.resources {
         ChangedResources::None => invalidate_query_families(registration, [QueryFamily::Status]),
         ChangedResources::Lists => invalidate_query_families(

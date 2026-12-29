@@ -296,6 +296,28 @@ fn a_settled_deletion_shows_everywhere() {
 }
 
 #[test]
+fn an_import_brings_back_only_what_was_deleted_before_it() {
+    let mut changes = PendingChanges::new(8);
+    let read_before = changes.snapshot().commits();
+    let before = submitted(&mut changes, &["a"], Expected::Deleted);
+    assert_eq!(changes.committed(before, 1, &ids(&["a"])), Ok(None));
+    changes.settle(|_| true);
+    changes.library_imported();
+    let shown = changes.snapshot();
+    assert!(!shown.deleted(&id("a"), None));
+    assert!(!shown.deleted(&id("a"), Some(shown.commits())));
+    assert!(
+        shown.deleted(&id("a"), Some(read_before)),
+        "data read before the deletion still shows the old Resource"
+    );
+
+    let after = submitted(&mut changes, &["a"], Expected::Deleted);
+    assert_eq!(changes.committed(after, 1, &ids(&["a"])), Ok(None));
+    changes.settle(|_| true);
+    assert!(changes.snapshot().deleted(&id("a"), None));
+}
+
+#[test]
 fn a_partly_applied_change_releases_what_did_not_go() {
     let mut changes = PendingChanges::new(4);
     let run = submitted(&mut changes, &["a", "b", "c"], Expected::Deleted);

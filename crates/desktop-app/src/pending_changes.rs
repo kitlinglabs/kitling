@@ -139,6 +139,7 @@ pub struct PendingResource {
 pub struct PendingResources {
     revision: u64,
     commits: Commits,
+    imported_at: Option<Commits>,
     entries: HashMap<ResourceId, PendingResource>,
 }
 
@@ -169,13 +170,14 @@ impl PendingResources {
             .any(|entry| entry.committed_at.is_none())
     }
 
-    /// Shown until the change settles. Once settled, a deletion still shows everywhere (a deleted
-    /// Resource never comes back), and any other result only on data read before its commit.
+    /// Shown until the change settles. Once settled, a deletion still shows everywhere (only an
+    /// import, which keeps the ids in its file, brings a deleted Resource back), and any other
+    /// result only on data read before its commit.
     #[must_use]
     pub fn expected(&self, resource_id: &ResourceId, read_at: Option<Commits>) -> Option<Expected> {
         let entry = self.entries.get(resource_id)?;
         let shown = !entry.settled
-            || entry.expected == Expected::Deleted
+            || (entry.expected == Expected::Deleted && entry.committed_at > self.imported_at)
             || read_at
                 .zip(entry.committed_at)
                 .is_some_and(|(read, committed)| read < committed);
@@ -207,6 +209,7 @@ pub struct PendingChanges {
     changes: HashMap<ResourceMutationId, PendingChange>,
     busy: HashMap<ResourceId, ResourceMutationId>,
     commits: Commits,
+    imported_at: Option<Commits>,
     settled: HashMap<ResourceId, (Expected, Commits)>,
     snapshot: Arc<PendingResources>,
     own_writes: HashMap<ResourceId, Instant>,
@@ -220,6 +223,7 @@ impl PendingChanges {
             changes: HashMap::new(),
             busy: HashMap::new(),
             commits: Commits::default(),
+            imported_at: None,
             settled: HashMap::new(),
             snapshot: Arc::new(PendingResources::default()),
             own_writes: HashMap::new(),
@@ -390,6 +394,12 @@ impl PendingChanges {
         settled
     }
 
+    /// An import committed: what was deleted before it may be in the Library again.
+    pub fn library_imported(&mut self) {
+        self.imported_at = Some(self.commits);
+        self.publish();
+    }
+
     pub fn abandon_all(&mut self) -> Vec<ResourceMutationId> {
         let ids = self.changes.keys().copied().collect::<Vec<_>>();
         for id in &ids {
@@ -519,6 +529,7 @@ impl PendingChanges {
         self.snapshot = Arc::new(PendingResources {
             revision: self.snapshot.revision.wrapping_add(1),
             commits: self.commits,
+            imported_at: self.imported_at,
             entries,
         });
     }

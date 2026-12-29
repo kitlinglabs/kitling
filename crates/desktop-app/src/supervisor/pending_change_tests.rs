@@ -2,7 +2,8 @@
 
 use super::registry::LibraryRegistry;
 use super::subscriber_delivery::{
-    deliver_page, deliver_read_model, deliver_resource, settle_resource_change,
+    deliver_page, deliver_read_model, deliver_resource, invalidate_and_deliver,
+    invalidate_mutation_queries, settle_resource_change,
 };
 use super::subscriber_mailbox::SubscriberMailboxReceiver;
 use super::tests::{
@@ -238,6 +239,58 @@ fn a_change_to_the_shown_resource_settles_while_automatic_work_is_paused() {
         LibraryResourceUpdate::Updated(Box::new(test_resource_detail("a", "revision", "Read me"))),
     );
     assert!(!is_busy(&registry, "a"));
+}
+
+/// Importing a Library file needs an empty Library and keeps the file's Resource ids, so what a
+/// person deleted to make room comes back under the same ids.
+#[test]
+fn a_resource_imported_after_its_deletion_is_shown() {
+    for delete_settles_first in [true, false] {
+        let (mut registry, mailbox) = subscribed_delivery_registry();
+        show_page(&mut registry);
+        read_page(&mut registry, &["a"]);
+        let deletion = submit(&mut registry, &["a"], Expected::Deleted);
+        settle_resource_change(
+            &mut registry,
+            &test_library(),
+            deletion,
+            &completed(MutationOutcome::ResourcesDeleted {
+                deleted: vec![DeletedResource {
+                    resource_id: id("a"),
+                    native_artifact_count: 0,
+                }],
+                skipped: Vec::new(),
+                stopped: None,
+            }),
+        );
+        if delete_settles_first {
+            read_page(&mut registry, &[]);
+        }
+        let _ = drain(&mailbox);
+
+        invalidate_and_deliver(&mut registry, &test_library(), None, |registration| {
+            invalidate_mutation_queries(
+                registration,
+                &MutationOutcome::PackageImported {
+                    resources: 1,
+                    sources: 0,
+                },
+            )
+        });
+        read_page(&mut registry, &["a"]);
+
+        let shown = registry.libraries[&test_library()].changes.snapshot();
+        assert!(
+            !shown.deleted(&id("a"), None),
+            "delete settled first: {delete_settles_first}"
+        );
+        let posted = drain(&mailbox)
+            .into_iter()
+            .rev()
+            .find_map(|delivery| delivery.pending_changes)
+            .unwrap_or_else(|| panic!("the window was not told"));
+        assert!(!posted.deleted(&id("a"), None));
+    }
 }
 
 #[test]
