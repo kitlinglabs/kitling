@@ -783,6 +783,13 @@ fn replace_never_leaves_an_agent_half_replaced() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn Error>> {
+    for point in [FailurePoint::CopyRetired, FailurePoint::CopiesRetired] {
+        assert_a_failed_replace_puts_the_copy_back(point)?;
+    }
+    Ok(())
+}
+
+fn assert_a_failed_replace_puts_the_copy_back(point: FailurePoint) -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let existing = own_skill_id(&fixture)?;
     let before = resource(&fixture, &existing)?;
@@ -801,7 +808,7 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
     let choices = replace_every_name(&fixture, &kind, &snapshot)?;
     let reviewed = one_click_with(&fixture, &kind, &snapshot, &choices)?;
     let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
-    backend.inject_failure(FailurePoint::CopiesRetired);
+    backend.inject_failure(point);
     let failing = test_coordinator(backend);
     let failed = failing.mutate_as(
         LibraryMutation::InstallFromUpstream {
@@ -811,13 +818,11 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
         },
         engine::operation::Actor::app(),
     );
-    assert_backend_refused(&failed, |error| {
-        injected(error, FailurePoint::CopiesRetired)
-    });
+    assert_backend_refused(&failed, |error| injected(error, point));
     assert_eq!(
         fs::read_to_string(copy.join("SKILL.md"))?,
         text,
-        "the copy is back"
+        "the copy is back after {point:?}"
     );
     assert_eq!(
         resource(&fixture, &existing)?.bundle_digest,

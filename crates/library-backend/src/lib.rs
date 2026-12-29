@@ -134,6 +134,8 @@ fn physical_receipt_fingerprint(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FailurePoint {
     Applying,
+    /// A Replace fails once one copy left, before the next is read.
+    CopyRetired,
     CopiesRetired,
     InstallCommitted,
     EditLimitsRead,

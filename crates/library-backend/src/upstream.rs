@@ -717,8 +717,30 @@ impl SqliteLibraryBackend {
             self.record_edited_copies(resource_id)?;
         }
         let mut retired = Vec::new();
-        for resource_id in &with_copies {
+        match self.retire_copies(library, &with_copies, operation, &mut retired) {
+            Ok(()) => Ok(retired),
+            Err(error) => {
+                self.put_back_retired_copies(&retired);
+                Err(error)
+            }
+        }
+    }
+
+    /// Takes every harness copy of `with_copies` out of its folder. `retired` names those that
+    /// left, also when a later one can't.
+    fn retire_copies(
+        &mut self,
+        library: &engine::ids::LibraryId,
+        with_copies: &[ResourceId],
+        operation: &engine::operation::OperationContext,
+        retired: &mut Vec<RetiredCopy>,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        for resource_id in with_copies {
             loop {
+                #[cfg(test)]
+                if !retired.is_empty() {
+                    self.maybe_inject_failure(crate::FailurePoint::CopyRetired)?;
+                }
                 let resource = self
                     .with_index_store(|store| store.resource(resource_id.as_str()))?
                     .ok_or_else(|| invalid("the replaced Resource was not found", "members"))?;
@@ -764,21 +786,16 @@ impl SqliteLibraryBackend {
                     )),
                     (Err(error), _) => Err(error),
                 };
-                match removed {
-                    Ok((engine::applications::OperationResult::Cancelled, _)) => {
-                        // The install sees the same cancellation and does not run; the caller
-                        // puts back what left.
-                        return Ok(retired);
-                    }
-                    Ok((_, copy)) => retired.push(copy),
-                    Err(error) => {
-                        self.put_back_retired_copies(&retired);
-                        return Err(error);
-                    }
+                let (result, copy) = removed?;
+                if matches!(result, engine::applications::OperationResult::Cancelled) {
+                    // The install sees the same cancellation and does not run; the caller
+                    // puts back what left.
+                    return Ok(());
                 }
+                retired.push(copy);
             }
         }
-        Ok(retired)
+        Ok(())
     }
 
     /// The first harness copy of `resource_id` that cannot leave its folder for a Replace with
