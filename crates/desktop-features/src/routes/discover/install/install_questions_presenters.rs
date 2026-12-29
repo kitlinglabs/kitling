@@ -688,7 +688,7 @@ impl BatchAnswers {
     }
 }
 
-use crate::presenters::{counted, join_names};
+use crate::presenters::{capitalised, counted, join_names};
 
 fn plural_of(mut kinds: impl Iterator<Item = ResourceKind>) -> &'static str {
     let Some(first) = kinds.next() else {
@@ -704,13 +704,7 @@ fn plural_of(mut kinds: impl Iterator<Item = ResourceKind>) -> &'static str {
 fn members(kinds: &[ResourceKind]) -> String {
     match kinds {
         [] => "Its members".to_owned(),
-        [kind] => {
-            let words = with_article(*kind);
-            let mut chars = words.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().collect::<String>() + chars.as_str()
-            })
-        }
+        [kind] => capitalised(&with_article(*kind)),
         _ => format!("{} {}", kinds.len(), plural_of(kinds.iter().copied())),
     }
 }

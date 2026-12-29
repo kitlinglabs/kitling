@@ -2,7 +2,7 @@
 //! sentence that names where a delete removes from, the folders behind it, why a copy stops it,
 //! and its button. Pure functions of the members and their deletion plans.
 
-use crate::presenters::join_names;
+use crate::presenters::{capitalised, counted, join_names};
 use crate::routes::discover::install::install_questions_presenters::kind_words;
 use crate::routes::resources::resource_presenters::home_shortened;
 use domain::harness::HarnessId;
@@ -469,13 +469,6 @@ fn lower_first(text: &str) -> String {
     })
 }
 
-fn upper_first(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + chars.as_str()
-    })
-}
-
 /// What stops the delete of `plan`, after "Can't delete it yet: ".
 fn blocked_clause(plan: &ResourceDeletionPlan) -> String {
     let blocking = plan
@@ -597,7 +590,7 @@ fn removes_sentence(plans: &[&ResourceDeletionPlan], projects: &[Project], them:
         |copies| {
             format!(
                 "{} to the Trash; the rest can’t be undone.",
-                upper_first(&copies)
+                capitalised(&copies)
             )
         },
     );

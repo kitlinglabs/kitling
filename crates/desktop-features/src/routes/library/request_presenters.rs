@@ -3,6 +3,7 @@
 //! Every name an agent or a source chose is shown through the sanitiser.
 
 use super::library_requests::{LibraryRequests, RequestKey};
+use crate::presenters::capitalised;
 use crate::routes::discover::install::install_sheet_presenters::permission_sentence;
 use domain::{
     content_proposal::{ContentProposal, ProposedChange},
@@ -22,11 +23,7 @@ pub(crate) fn requester(actor: &str) -> String {
         .strip_prefix("agent:")
         .or_else(|| actor.strip_prefix("cli:"))
         .unwrap_or(actor);
-    let name = domain::revision::agent_display_name(name);
-    let mut characters = name.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
+    capitalised(&domain::revision::agent_display_name(name))
 }
 
 pub(crate) fn source_request_line(request: &ContentProposal) -> String {

@@ -30,6 +30,14 @@ pub(crate) fn counted(
     format!("{count} {}", if singular { one } else { many })
 }
 
+/// `text` starting with a capital, for a phrase that opens a line.
+pub(crate) fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 pub(crate) const fn submission_error_message(
     error: desktop_app::library_session::LibraryMutationSubmissionError,
 ) -> &'static str {

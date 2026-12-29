@@ -4,6 +4,7 @@
 //! result page's stale line estimate the run the popover opens with, so every estimate on the
 //! page counts what Run N trials would start.
 
+use crate::presenters::capitalised;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -22,7 +23,6 @@ use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
 use super::eval_setup::ModelPick;
-use super::eval_sheet::capitalised;
 use super::evals_presenters::{about_duration, token_range, trials};
 use super::model_picker::{ModelCatalog, ModelCatalogs, ModelValue, with_effort};
 

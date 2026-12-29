@@ -5,7 +5,7 @@
 
 use crate::features::relative_time::{AgoStyle, ago};
 use crate::features::resource_components::kind_label;
-use crate::presenters::{grouped_count as grouped, join_names};
+use crate::presenters::{capitalised, grouped_count as grouped, join_names};
 use crate::routes::resources::resource_presenters::turn_off_label;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
@@ -679,13 +679,6 @@ fn most_offered(row: &UsageRow) -> Option<u64> {
             HarnessReport::Unreported => None,
         })
         .max()
-}
-
-fn capitalised(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
 }
 
 fn times_used(loads: u64) -> String {

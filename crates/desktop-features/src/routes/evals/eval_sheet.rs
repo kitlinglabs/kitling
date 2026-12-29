@@ -5,6 +5,7 @@
 //! mode), each kept with its id so Save leaves its files as they are and replaces only an
 //! edited prompt (`domain::eval_suite_reader::suite_files`).
 
+use crate::presenters::capitalised;
 use std::time::Duration;
 
 use domain::eval_suite::{CaseFixture, CaseKind, EvalSuite, Grader, TriggerExpectation};
@@ -130,13 +131,6 @@ fn case_name(section: CaseSection, position: usize) -> String {
         CaseSection::ShouldNot => format!("shouldn't-load case {number}"),
         CaseSection::Tasks => format!("task {number}"),
     }
-}
-
-pub(super) fn capitalised(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
 }
 
 pub(super) fn passes_when_label(position: usize) -> String {

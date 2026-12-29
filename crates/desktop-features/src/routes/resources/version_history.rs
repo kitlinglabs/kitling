@@ -17,7 +17,7 @@
 //! against, ungrouped and never marked current; Use this version restores one as a new head.
 
 use crate::busy_backoff::BusyRetry;
-use crate::presenters::{display_settings_scan_timestamp, request_error_message};
+use crate::presenters::{capitalised, display_settings_scan_timestamp, request_error_message};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resources::resource_presenters::lone_harness_reading;
 use crate::routes::resources::version_history_view::{DiffListing, DiffRows};
@@ -234,10 +234,7 @@ pub(crate) enum HistoryScope {
 }
 
 pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) -> String {
-    let mut letters = agent.chars();
-    let agent = letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect::<String>()
-    });
+    let agent = capitalised(agent);
     let count = verdicts.len();
     let tried = if count == 1 {
         format!("{agent} tried 1 version")

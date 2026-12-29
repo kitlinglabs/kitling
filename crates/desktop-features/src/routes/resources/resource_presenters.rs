@@ -1,7 +1,7 @@
 //! Presentation recipes for Resources and their detail views.
 
 use crate::features::resource_components::kind_label;
-use crate::presenters::join_names;
+use crate::presenters::{capitalised, join_names};
 use crate::routes::resources::resource_route::turn_off::Switch;
 use desktop_app::resource_edit_session::ResourceEditStatus;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
@@ -76,10 +76,7 @@ pub(crate) fn resource_description_summary(description: &str) -> String {
     if summary.is_empty() || (led_in.is_none() && summary.len() == collapsed.len()) {
         return collapsed;
     }
-    let mut characters = summary.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
+    capitalised(summary)
 }
 
 fn after_kind_lead_in(summary: &str) -> Option<&str> {

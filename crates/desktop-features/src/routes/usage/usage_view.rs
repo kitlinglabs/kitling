@@ -724,16 +724,13 @@ impl UsageView {
             for id in &trashed {
                 view.selected.remove(id);
             }
-            let name_of = |id: &ResourceId| {
-                names
-                    .iter()
-                    .find(|(named, _)| named == id)
-                    .map_or("", |(_, name)| name.as_str())
-            };
-            let trashed_names = trashed.iter().map(name_of).collect::<Vec<_>>();
+            let trashed_names = trashed
+                .iter()
+                .map(|id| named(&names, id))
+                .collect::<Vec<_>>();
             let refused_names = refused
                 .iter()
-                .map(|refused| name_of(&refused.resource_id))
+                .map(|refused| named(&names, &refused.resource_id))
                 .collect::<Vec<_>>();
             let message =
                 super::usage_presenters::trash_off_copies_notice(&trashed_names, &refused_names);
@@ -782,16 +779,10 @@ impl UsageView {
             for id in &kept {
                 view.selected.remove(id);
             }
-            let name_of = |id: &ResourceId| {
-                names
-                    .iter()
-                    .find(|(named, _)| named == id)
-                    .map_or("", |(_, name)| name.as_str())
-            };
-            let kept_names = kept.iter().map(name_of).collect::<Vec<_>>();
+            let kept_names = kept.iter().map(|id| named(&names, id)).collect::<Vec<_>>();
             let refused_names = refused
                 .iter()
-                .map(|refused| name_of(&refused.resource_id))
+                .map(|refused| named(&names, &refused.resource_id))
                 .collect::<Vec<_>>();
             Self::notify_kept(kept, &kept_names, &refused_names, window, cx);
         });

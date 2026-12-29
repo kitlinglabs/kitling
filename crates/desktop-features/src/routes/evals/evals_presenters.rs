@@ -6,7 +6,7 @@
 //! under How this was measured; color never carries a meaning alone.
 
 use crate::features::relative_time::{AgoStyle, ago};
-use crate::presenters::{counted, join_names};
+use crate::presenters::{capitalised, counted, join_names};
 use desktop_app::eval_runs::{EvalRun, TrialProgress};
 use desktop_app::library_session::LibraryMutationSubmissionError;
 use domain::eval_result::{CaseCounts, TrialOutcome};
@@ -387,11 +387,7 @@ fn quick_check_counts(card: &EvalSkillCard) -> String {
         .filter(|(_, (_, tries))| *tries > 0)
         .map(|(name, (passes, tries))| format!("{name} {passes} of {tries}"))
         .collect();
-    let line = parts.join(", ");
-    let mut chars = line.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
+    capitalised(&parts.join(", "))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1301,10 +1297,7 @@ pub(super) fn failure_reason(outcome: &domain::eval_result::TrialOutcome) -> Str
 }
 
 fn sentence(text: &str) -> String {
-    let mut characters = text.chars();
-    let mut sentence: String = characters
-        .next()
-        .map_or_default(|first| first.to_uppercase().chain(characters).collect());
+    let mut sentence = capitalised(text);
     if !sentence.ends_with('.') {
         sentence.push('.');
     }
