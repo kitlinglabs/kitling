@@ -38,6 +38,7 @@ impl KitlingSkillView {
             LibrarySessionEvent::Detached => {
                 this.state = None;
                 this.requested = None;
+                this.error = None;
                 this.read_task = None;
                 this.change_task = None;
                 cx.notify();
@@ -128,5 +129,24 @@ impl Render for KitlingSkillView {
                     .clone()
                     .map(|error| settings_error("kitling-skill-error", error)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_harness::{settle, shell_window};
+
+    #[gpui::test]
+    fn an_error_does_not_follow_the_window_to_another_library(cx: &mut gpui::TestAppContext) {
+        let (shell, cx) = shell_window(cx);
+        let library = shell.read_with(cx, |shell, _| shell.library.clone());
+        let view = cx.update(|_, cx| cx.new(|cx| KitlingSkillView::new(library.clone(), cx)));
+        view.update(cx, |view, _| {
+            view.error = Some("that name is in use".into());
+        });
+        library.update(cx, |_, cx| cx.emit(LibrarySessionEvent::Detached));
+        settle(cx);
+        assert_eq!(view.read_with(cx, |view, _| view.error.clone()), None);
     }
 }
