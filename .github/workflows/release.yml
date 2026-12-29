@@ -31,7 +31,7 @@ jobs:
   macos:
     name: macOS release
     needs: ci
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-26
     permissions:
       contents: write
 
