@@ -206,7 +206,12 @@ pub struct Git {
 impl Git {
     pub fn locate() -> Result<Self, GitError> {
         Ok(Self {
-            program: process::GitProgram::locate(std::env::vars_os(), None, false)?,
+            program: process::GitProgram::locate(
+                std::env::vars_os(),
+                None,
+                &harnesses::process::GIT_FALLBACK_BIN_DIRS,
+                false,
+            )?,
             limits: GitLimits::STANDARD,
         })
     }
@@ -219,7 +224,7 @@ impl Git {
         limits: GitLimits,
     ) -> Result<Self, GitError> {
         Ok(Self {
-            program: process::GitProgram::locate(parent, ssh, allow_file)?,
+            program: process::GitProgram::locate(parent, ssh, &[], allow_file)?,
             limits,
         })
     }

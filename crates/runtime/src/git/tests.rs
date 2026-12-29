@@ -1093,6 +1093,24 @@ fn a_missing_or_too_old_git_is_a_typed_error() -> TestResult {
     ));
 
     let current = fake_git(&temp.path().join("current"), "2.50.1", "exit 0")?;
+    // The Dock's `PATH` has only Apple's git; a newer one is where Homebrew puts it.
+    let locate = |path: &Path| {
+        super::process::GitProgram::locate(
+            [("PATH".into(), path.as_os_str().to_owned())],
+            None,
+            &[current.to_str().unwrap_or_default()],
+            false,
+        )
+        .map(|program| program.path)
+    };
+    assert_eq!(locate(&old), Ok(current.join("git")));
+    assert_eq!(locate(&empty), Ok(current.join("git")));
+    let recent = fake_git(&temp.path().join("recent"), "2.49.0", "exit 0")?;
+    assert_eq!(
+        locate(&recent),
+        Ok(recent.join("git")),
+        "`PATH` comes first"
+    );
     let git = fake_fetcher(&current, &home, GitLimits::STANDARD)?;
     assert_eq!(
         git.program.path,
@@ -1339,6 +1357,7 @@ fn production_commands_pin_the_file_protocol_and_ssh() -> TestResult {
     let without_ssh = process::GitProgram::locate(
         vec![("PATH".into(), bin.clone().into_os_string())],
         None,
+        &[],
         false,
     )?;
     let listed = arguments(&without_ssh);
@@ -1350,6 +1369,7 @@ fn production_commands_pin_the_file_protocol_and_ssh() -> TestResult {
     let with_ssh = process::GitProgram::locate(
         vec![("PATH".into(), bin.clone().into_os_string())],
         None,
+        &[],
         false,
     )?;
     let ssh = arguments(&with_ssh)
@@ -1392,6 +1412,7 @@ fn an_anonymous_command_drops_the_users_authority() -> TestResult {
             ("HOME".into(), home.clone().into_os_string()),
         ],
         None,
+        &[],
         false,
     )?
     .anonymous(&empty_home);

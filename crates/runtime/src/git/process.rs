@@ -2,7 +2,7 @@
 //! configuration, no terminal, its own process group, and a watchdog that kills the whole group
 //! on a timeout, a cancellation, or a byte cap.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -180,9 +180,12 @@ pub(super) struct Finished<T> {
 }
 
 impl GitProgram {
+    /// The first `git` in `PATH`, then in `fallbacks`, that is new enough. When none is, the
+    /// error is about the first one too old.
     pub(super) fn locate(
         parent: impl IntoIterator<Item = (OsString, OsString)>,
         ssh_program: Option<PathBuf>,
+        fallbacks: &[&str],
         allow_file_protocol: bool,
     ) -> Result<Self, GitError> {
         let environment = parent
@@ -193,10 +196,9 @@ impl GitProgram {
             .iter()
             .find(|(name, _)| name == "PATH")
             .map_or_default(|(_, value)| value.clone());
-        let path = find_program(&search, "git").ok_or(GitError::Missing)?;
         // The ssh path goes into a shell command line, so only plain path characters pass.
         let ssh = ssh_program
-            .or_else(|| find_program(&search, "ssh"))
+            .or_else(|| harnesses::process::find_program_in_path(Some(&search), "ssh", &[]))
             .and_then(|ssh| ssh.to_str().map(str::to_owned))
             .filter(|ssh| {
                 ssh.bytes().all(|byte| {
@@ -204,7 +206,7 @@ impl GitProgram {
                 })
             });
         let mut program = Self {
-            path,
+            path: PathBuf::new(),
             version: MIN_GIT_VERSION,
             environment,
             ssh_command: ssh
@@ -214,8 +216,24 @@ impl GitProgram {
             #[cfg(test)]
             allow_http: false,
         };
+        let mut refused = GitError::Missing;
+        for path in harnesses::process::programs_in_path(Some(&search), "git", fallbacks) {
+            program.path = path;
+            match program.read_version() {
+                Ok(version) => {
+                    program.version = version;
+                    return Ok(program);
+                }
+                Err(error) if refused == GitError::Missing => refused = error,
+                Err(_) => {}
+            }
+        }
+        Err(refused)
+    }
+
+    fn read_version(&self) -> Result<GitVersion, GitError> {
         let never = AtomicBool::new(false);
-        let mut command = program.command(None);
+        let mut command = self.command(None);
         command.arg("--version").stdout(Stdio::piped());
         let guard = Guard {
             timeout: VERSION_TIMEOUT,
@@ -228,10 +246,7 @@ impl GitProgram {
         .map_err(|_| GitError::Missing)?;
         let output = String::from_utf8_lossy(&finished.value).into_owned();
         match GitVersion::parse(&output) {
-            Some(version) if finished.status.success() && version >= MIN_GIT_VERSION => {
-                program.version = version;
-                Ok(program)
-            }
+            Some(version) if finished.status.success() && version >= MIN_GIT_VERSION => Ok(version),
             _ => Err(GitError::TooOld {
                 found: remote_text(output.trim()),
                 minimum: MIN_GIT_VERSION,
@@ -452,10 +467,6 @@ pub(super) fn run<T>(
         })?,
         stderr,
     })
-}
-
-fn find_program(search: &OsStr, name: &str) -> Option<PathBuf> {
-    harnesses::process::find_program_in_path(Some(search), name, &[])
 }
 
 /// What a failed command's stderr says, classified, with a sanitised excerpt.

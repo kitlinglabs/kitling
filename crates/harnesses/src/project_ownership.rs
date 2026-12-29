@@ -18,7 +18,9 @@ use domain::library::{ProjectChange, ProjectChangeKind};
 use domain::resource::{Resource, Scope, SourceOwnership};
 
 use crate::error::{HarnessError, Result};
-use crate::process::{BoundedError, find_program_in_path, run_with_deadline};
+use crate::process::{
+    BoundedError, GIT_FALLBACK_BIN_DIRS, find_program_in_path, run_with_deadline,
+};
 
 const READ_ONLY_CONFIGURATION: [&str; 10] = [
     "core.fsmonitor=false",
@@ -32,8 +34,6 @@ const READ_ONLY_CONFIGURATION: [&str; 10] = [
     "gc.auto=0",
     "maintenance.auto=false",
 ];
-
-const GIT_FALLBACK_BIN_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 
 /// Maximum bytes read from a single read-only git query (`ls-files`, `status`, `config`).
 const MAX_GIT_OUTPUT_BYTES: usize = 8 * 1024 * 1024;

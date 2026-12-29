@@ -295,29 +295,42 @@ pub fn run_with_deadline(
     })
 }
 
-/// Resolves executable `name` from absolute `PATH` entries and `fallbacks`.
-///
-/// Relative or empty `PATH` entries are ignored so untrusted working directories cannot hijack
-/// command resolution.
+/// Where a `git` newer than the system's is found when `PATH` is the short one of an app started
+/// from the Dock.
+pub const GIT_FALLBACK_BIN_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
+
+/// The first of [`programs_in_path`].
 #[must_use]
 pub fn find_program_in_path(
     search: Option<&OsStr>,
     name: &str,
     fallbacks: &[&str],
 ) -> Option<PathBuf> {
-    let from_path = search.into_iter().flat_map(|value| {
+    programs_in_path(search, name, fallbacks).next()
+}
+
+/// Every executable `name` in absolute `PATH` entries, then in `fallbacks`.
+///
+/// Relative or empty `PATH` entries are ignored so untrusted working directories cannot hijack
+/// command resolution.
+pub fn programs_in_path(
+    search: Option<&OsStr>,
+    name: &str,
+    fallbacks: &[&str],
+) -> impl Iterator<Item = PathBuf> {
+    let from_path = search.into_iter().flat_map(move |value| {
         std::env::split_paths(value)
             .filter(|directory| directory.is_absolute())
-            .map(|directory| directory.join(name))
+            .map(move |directory| directory.join(name))
     });
     let from_fallbacks = fallbacks
         .iter()
         .map(Path::new)
         .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(name));
+        .map(move |directory| directory.join(name));
     from_path
         .chain(from_fallbacks)
-        .find(|candidate| crate::command_path::is_executable(candidate))
+        .filter(|candidate| crate::command_path::is_executable(candidate))
 }
 
 #[cfg(test)]
