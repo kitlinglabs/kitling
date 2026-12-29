@@ -297,13 +297,16 @@ fn installed_accounts(answer: Installations) -> Vec<String> {
 struct GraphAnswer {
     #[serde(default)]
     data: Option<GraphData>,
-    /// Partial failures, such as a repository the token can't read: logged, not fatal.
+    /// Fatal only without `data`; beside it, partial failures, such as a repository the token
+    /// can't read.
     #[serde(default)]
     errors: Vec<GraphError>,
 }
 
 #[derive(Deserialize)]
 struct GraphError {
+    #[serde(default, rename = "type")]
+    kind: String,
     #[serde(default)]
     message: String,
 }
@@ -347,6 +350,27 @@ struct GraphRepository {
     skills: Option<serde_json::Value>,
     #[serde(flatten)]
     objects: BTreeMap<String, Option<serde_json::Value>>,
+}
+
+/// One page of `organization`'s repositories; `None` when the token can't see the organization.
+fn repository_page(
+    answer: GraphAnswer,
+    organization: &str,
+) -> Result<Option<GraphRepositories>, GitHubError> {
+    for error in &answer.errors {
+        tracing::warn!(organization, message = %error.message, "GitHub's repository list reported a problem");
+    }
+    // GraphQL answers its rate limit with status 200, so `checked` can't tell.
+    let limited = answer
+        .errors
+        .iter()
+        .any(|error| error.kind == "RATE_LIMITED");
+    match answer.data.map(|data| data.repository_owner) {
+        Some(Some(owner)) => Ok(Some(owner.repositories)),
+        _ if limited => Err(GitHubError::RateLimited),
+        Some(None) => Ok(None),
+        None => Err(GitHubError::InvalidResponse),
+    }
 }
 
 #[derive(Deserialize)]
@@ -443,14 +467,7 @@ impl GitHubClient for HttpGitHubClient {
                 access,
                 &serde_json::json!({ "login": organization, "cursor": cursor }),
             )?)?;
-            for error in &answer.errors {
-                tracing::warn!(organization, message = %error.message, "GitHub's repository list reported a problem");
-            }
-            let Some(repositories) = answer
-                .data
-                .and_then(|data| data.repository_owner)
-                .map(|owner| owner.repositories)
-            else {
+            let Some(repositories) = repository_page(answer, organization)? else {
                 break;
             };
             found.extend(
@@ -625,10 +642,9 @@ mod tests {
             ],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        let repositories = page
-            .data
-            .and_then(|data| data.repository_owner)
-            .map_or_else(|| panic!("a page"), |owner| owner.repositories);
+        let repositories = repository_page(page, "acme")
+            .unwrap_or_else(|error| panic!("{error}"))
+            .unwrap_or_else(|| panic!("a page"));
         let found: Vec<_> = repositories
             .nodes
             .into_iter()
@@ -637,6 +653,38 @@ mod tests {
             .collect();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].identity(), "github.com/acme/agent-plugins");
+    }
+
+    /// GraphQL answers its own failures with status 200.
+    #[test]
+    fn a_graphql_answer_without_repositories_says_why() {
+        let page = |json: &str| {
+            let answer = serde_json::from_str(json).unwrap_or_else(|error| panic!("{error}"));
+            repository_page(answer, "acme").map(|page| page.is_some())
+        };
+        assert_eq!(
+            page(r#"{"data":null,"errors":[{"type":"RATE_LIMITED","message":"slow down"}]}"#),
+            Err(GitHubError::RateLimited)
+        );
+        assert_eq!(
+            page(r#"{"errors":[{"message":"Something went wrong"}]}"#),
+            Err(GitHubError::InvalidResponse)
+        );
+        assert_eq!(
+            page(
+                r#"{"data":{"repositoryOwner":null},"errors":[{"type":"NOT_FOUND","message":"gone"}]}"#
+            ),
+            Ok(false),
+            "an organization the token can't see has no repositories to suggest"
+        );
+        assert_eq!(
+            page(
+                r#"{"data":{"repositoryOwner":{"repositories":{"nodes":[],"pageInfo":{"hasNextPage":false}}}},
+                    "errors":[{"type":"FORBIDDEN","message":"one repository"}]}"#
+            ),
+            Ok(true),
+            "what came with a partial failure is kept"
+        );
     }
 
     #[test]
