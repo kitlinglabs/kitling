@@ -229,19 +229,39 @@ where
 
 /// Whether the scalar `text`, which starts with `quote`, also holds the quote that ends it.
 fn closes_quote(text: &str, quote: char) -> bool {
-    let mut characters = text.chars().skip(1).peekable();
-    while let Some(character) = characters.next() {
+    after_quoted(text, quote).is_some()
+}
+
+/// What follows the quote that ends the scalar `text`, which starts with `quote`.
+fn after_quoted(text: &str, quote: char) -> Option<&str> {
+    let mut characters = text.char_indices().skip(1).peekable();
+    while let Some((index, character)) = characters.next() {
         if quote == '"' && character == '\\' {
             characters.next();
         } else if character == quote {
-            if quote == '\'' && characters.peek() == Some(&quote) {
+            if quote == '\'' && characters.peek().is_some_and(|(_, next)| *next == quote) {
                 characters.next();
             } else {
-                return true;
+                return Some(&text[index + quote.len_utf8()..]);
             }
         }
     }
-    false
+    None
+}
+
+/// The comment ending the one-line `value`, with the space before it; empty without one.
+fn trailing_comment(value: &str) -> &str {
+    let text = value.trim_start();
+    let rest = match text.chars().next() {
+        Some(quote @ ('"' | '\'')) => after_quoted(text, quote).unwrap_or(""),
+        _ => value,
+    };
+    let (before, comment) = split_yaml_comment(rest);
+    if comment.is_empty() {
+        ""
+    } else {
+        &rest[before.trim_end().len()..]
+    }
 }
 
 /// The lines of `header` that hold the top-level `field`: its key and the lines its value
@@ -277,10 +297,16 @@ pub fn frontmatter_field_present(header: &[String], field: &str) -> bool {
 }
 
 /// Sets the top-level `field` in place, or takes it out, with every line of its old value. A
-/// new field goes last.
+/// comment after a value on one line stays with the key. A new field goes last.
 pub fn set_frontmatter_field(header: &mut Vec<String>, field: &str, value: Option<&str>) {
-    let line = value.map(|value| format!("{field}: {value}"));
-    match top_level_field(header, field) {
+    let old = top_level_field(header, field);
+    let comment = old
+        .as_ref()
+        .filter(|lines| lines.len() == 1)
+        .and_then(|lines| header[lines.start].split_once(':'))
+        .map_or("", |(_, value)| trailing_comment(value));
+    let line = value.map(|value| format!("{field}: {value}{comment}"));
+    match old {
         Some(lines) => {
             header.splice(lines, line);
         }
@@ -311,7 +337,8 @@ pub fn editable_entrypoint(resource: &crate::resource::Resource) -> String {
 /// shows only the body, a body alone; then `previous` (the entrypoint being replaced) gives the
 /// frontmatter and the blank lines that separated it from its body, and the body ends with one
 /// newline. A top-level key's indented continuation lines go with it. Every other key keeps its
-/// line, order, and quoting, and content whose two keys already match is returned unchanged.
+/// line, order, and quoting, a whole entrypoint keeps its line endings and what comes before its
+/// header, and content whose two keys already match is returned unchanged.
 /// Content with no frontmatter of its own or in `previous` stays as it is; delivery frames it.
 #[must_use]
 pub fn with_skill_identity(
@@ -320,8 +347,14 @@ pub fn with_skill_identity(
     slug: &str,
     description: &str,
 ) -> String {
-    let (header, tail, whole) = match split_frontmatter_verbatim(content) {
-        Some((header, body)) => (header, Cow::Borrowed(body), true),
+    let whole = split_frontmatter_verbatim(content);
+    let (before, line_end) = whole
+        .as_ref()
+        .and_then(|_| opening_marker(content))
+        .unwrap_or(("", "\n"));
+    let is_whole = whole.is_some();
+    let (header, tail) = match whole {
+        Some((header, body)) => (header, Cow::Borrowed(body)),
         None => match previous.and_then(split_frontmatter_verbatim) {
             Some((header, previous_body)) => {
                 let body = content.trim_start_matches(['\n', '\r']).trim_end();
@@ -329,10 +362,12 @@ pub fn with_skill_identity(
                     Cow::Borrowed("")
                 } else {
                     let rest = previous_body.trim_start_matches(['\n', '\r']);
-                    let separator = &previous_body[..previous_body.len() - rest.len()];
+                    // An editor's text ends its lines in `\n`, so the whole file does.
+                    let separator =
+                        previous_body[..previous_body.len() - rest.len()].replace('\r', "");
                     Cow::Owned(format!("{separator}{body}\n"))
                 };
-                (header, tail, false)
+                (header, tail)
             }
             None => return content.to_owned(),
         },
@@ -340,10 +375,22 @@ pub fn with_skill_identity(
     let mut rebuilt = header.clone();
     set_frontmatter_field(&mut rebuilt, "name", Some(&yaml_scalar(slug)));
     set_frontmatter_field(&mut rebuilt, "description", Some(&yaml_scalar(description)));
-    if whole && rebuilt == header {
+    if is_whole && rebuilt == header {
         return content.to_owned();
     }
-    format!("---\n{}\n---\n{tail}", rebuilt.join("\n"))
+    let header = rebuilt.join(line_end);
+    format!("{before}---{line_end}{header}{line_end}---{line_end}{tail}")
+}
+
+/// What comes before the header's opening marker, and how its line ends.
+fn opening_marker(content: &str) -> Option<(&str, &'static str)> {
+    let opened = &content[..frontmatter_span(content)?.header.start];
+    let line_end = if opened.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    Some((&opened[..opened.rfind("---")?], line_end))
 }
 
 /// Renders `value` as a single-line YAML scalar that is safe to interpolate after `key: `.
@@ -578,6 +625,47 @@ mod tests {
         assert_eq!(
             with_skill_identity("", Some(previous), "review", "New"),
             "---\nname: review\ndescription: New\n---\n"
+        );
+    }
+
+    #[test]
+    fn rebuilding_keeps_line_endings_the_mark_before_the_header_and_comments() {
+        assert_eq!(
+            with_skill_identity(
+                "\u{feff}---\r\nname: old\r\ndescription: Old\r\n---\r\n# Review\r\n",
+                None,
+                "review",
+                "New"
+            ),
+            "\u{feff}---\r\nname: review\r\ndescription: New\r\n---\r\n# Review\r\n"
+        );
+        let commented = |name: &str, description: &str| {
+            format!(
+                "---\nname: {name} # the folder's name\ndescription: {description}  # short\n---\n"
+            )
+        };
+        assert_eq!(
+            with_skill_identity(&commented("old", "\"Old: # one\""), None, "review", "New"),
+            commented("review", "New")
+        );
+        assert_eq!(
+            with_skill_identity(&commented("review", "New"), None, "review", "New"),
+            commented("review", "New"),
+            "a comment is no reason to rewrite a matching key"
+        );
+    }
+
+    /// The editor writes `\n`, so a body from it doesn't join a header that ends in `\r\n`.
+    #[test]
+    fn a_body_from_the_editor_makes_the_whole_file_end_lines_one_way() {
+        assert_eq!(
+            with_skill_identity(
+                "# New\nText",
+                Some("---\r\nname: review\r\ndescription: Old\r\n---\r\n\r\n# Old\r\n"),
+                "review",
+                "New"
+            ),
+            "---\nname: review\ndescription: New\n---\n\n# New\nText\n"
         );
     }
 
