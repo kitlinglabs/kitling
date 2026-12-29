@@ -631,6 +631,9 @@ impl LibraryRegistry {
     }
 
     /// Roots follow the Library's own Project catalog, never a window's view of it.
+    ///
+    /// Asked after every job, not only when a Project changed: some roots exist only once a
+    /// folder does, and a delivery can be what makes that folder.
     pub(super) fn sync_project_source_roots(
         &mut self,
         handle: &SupervisorHandle,
