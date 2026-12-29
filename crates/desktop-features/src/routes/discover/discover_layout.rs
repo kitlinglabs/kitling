@@ -4,6 +4,7 @@ use super::discover_presenters::{CardNumber, DISCOVER, Stat, crumb_label, monogr
 use super::discover_view::{DETAIL_WIDTH, DiscoverView, SourceAddress};
 use desktop_ui::primitives::button::{DOWNLOAD_ICON_PATH, toolbar_button};
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::selectable_surface::focus_band;
 use desktop_ui::primitives::status::muted_line;
 use desktop_ui::tokens::PAGE_GUTTER;
 use gpui::{AnyElement, App, Context, FontWeight, Role, SharedString, Window, div, prelude::*, px};
@@ -401,15 +402,7 @@ impl DiscoverView {
             .when(!first, |this| this.border_t_1().border_color(theme.border))
             .cursor_pointer()
             .hover(|style| style.bg(theme.list_hover))
-            .focus(|style| {
-                style.bg(theme.list_active).shadow(vec![gpui::BoxShadow {
-                    color: theme.ring,
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(1.5),
-                    inset: true,
-                }])
-            })
+            .focus(|style| style.bg(theme.list_active).shadow(focus_band(cx)))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .child(
                 v_flex()

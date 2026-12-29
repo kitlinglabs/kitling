@@ -7,7 +7,7 @@
 //! in place and never blocks the window.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::busy_backoff::BusyRetry;
@@ -49,10 +49,12 @@ use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
 use super::eval_sheet::{DISCARD_DETAIL, title as sheet_title};
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
-    AutomaticRunAsk, CheckKind, EvalsPage, OverviewFilter, PageRuns, RunNotice, automatic_run_ask,
-    change_failed, check_failed, evals_page, finish_notice, finish_notification, follow_up_failed,
+    AutomaticRunAsk, CheckKind, EvalsPage, OverviewFilter, PageRuns, automatic_run_ask, evals_page,
 };
 use super::model_picker::ModelValue;
+use super::run_notices::{
+    RunNotice, change_failed, check_failed, finish_notice, finish_notification, follow_up_failed,
+};
 use super::run_popover::{
     PopoverAction, QueueAhead, RunChoices, RunPopover, RunSetup, run_popover,
 };
@@ -132,6 +134,8 @@ pub(crate) struct EvalsView {
     /// What the last run or change said, and the skill it is about.
     pub(super) notice: Option<(ResourceId, RunNotice)>,
     pub(super) focus: FocusHandle,
+    /// Each skill the page lists, so Tab reaches its row or card.
+    pub(super) row_focus: HashMap<ResourceId, FocusHandle>,
     pub(super) window_drag: desktop_ui::primitives::window_drag::WindowDrag,
     pub(super) overview_scroll: ScrollHandle,
     pub(super) overview_filter: OverviewFilter,
@@ -236,6 +240,7 @@ impl EvalsView {
             setup_error: crate::presenters::eval_setup_error(cx),
             notice: None,
             focus: cx.focus_handle(),
+            row_focus: HashMap::new(),
             window_drag: desktop_ui::primitives::window_drag::WindowDrag::default(),
             overview_scroll: ScrollHandle::new(),
             overview_filter: OverviewFilter::All,
@@ -502,6 +507,19 @@ impl EvalsView {
             &runs,
         );
         self.move_selection(page.selected().cloned());
+        let mut row_focus = std::mem::take(&mut self.row_focus);
+        let picker = page.picker.suggested.iter().chain(&page.picker.all);
+        self.row_focus = page
+            .rows()
+            .map(|row| &row.resource_id)
+            .chain(picker.map(|row| &row.resource_id))
+            .map(|id| {
+                let focus = row_focus
+                    .remove(id)
+                    .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                (id.clone(), focus)
+            })
+            .collect();
         self.page = Some(Rc::new(page));
         if let Some(open) = self.run_popover.take() {
             self.run_popover = self
@@ -1091,9 +1109,8 @@ impl EvalsView {
         if self.picker_search.is_some() {
             return;
         }
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(super::evals_presenters::SEARCH_SKILLS)
-        });
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(super::skill_picker::SEARCH_SKILLS));
         let sub = cx.subscribe_in(
             &search,
             window,

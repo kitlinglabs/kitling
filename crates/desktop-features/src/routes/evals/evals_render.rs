@@ -4,16 +4,12 @@
 
 use super::evals_presenters::{
     self as copy, Callout, CalloutAction, EvalRow, EvalsPage, FailureGroup, FooterLine,
-    HarnessGrid, Inspector, OverviewFilter, Picker, PickerMatches, PickerRow, QueuedLine,
-    ReasonGroup, SheetAction, StatusKind, StoppedStrip, Tests, TryColumn, TryModel,
+    HarnessGrid, Inspector, OverviewFilter, QueuedLine, ReasonGroup, SheetAction, StatusKind,
+    StoppedStrip, Tests,
 };
-use super::evals_view::{EVALS_CONTEXT, EvalsView, TRY_VIEWER_CONTEXT};
+use super::evals_view::{EVALS_CONTEXT, EvalsView};
 use super::run_strip::{self, RunningStrip};
-use crate::actions::{
-    CloseTry, NextTry, OpenTry, PreviousTry, RunEvals, SelectNextResource, SelectPreviousResource,
-    StopEvals,
-};
-use crate::features::collection_route::search_field;
+use crate::actions::{OpenTry, RunEvals, SelectNextResource, SelectPreviousResource, StopEvals};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::paged_query_collection::REFRESH_FAILED;
 use crate::routes::settings::settings_view::settings_error;
@@ -22,15 +18,14 @@ use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, icon_button, toolbar_button,
 };
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::selectable_surface::focus_band;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line, text_line};
-use desktop_ui::primitives::windowed_rows::windowed_rows;
 use desktop_ui::tokens;
-use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, Pixels, Render, Role, SharedString, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, FontWeight, IntoElement, Render, Role, SharedString, Window, div,
+    prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -40,7 +35,6 @@ use gpui_component::{
     popover::Popover,
     progress::Progress,
     scroll::ScrollableElement as _,
-    skeleton::Skeleton,
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -51,30 +45,20 @@ const TWO_COLUMNS_FROM: f32 = 640.;
 const HOW_WIDTH: f32 = 340.;
 const LONG_REASON: usize = 160;
 const CASE_ROW_HEIGHT: f32 = 32.;
-const INSPECTOR_MAX_WIDTH: f32 = 1160.;
+pub(super) const INSPECTOR_MAX_WIDTH: f32 = 1160.;
 const DETAIL_SIDEBAR_WIDTH: f32 = 280.;
 /// Window width at which the detail workspace has room for a main column and a right rail
 /// alongside the app sidebar without cramping case prompts or wrapping the stat bar.
 const DETAIL_TWO_COLUMNS_FROM: f32 = 1140.;
-const OVERVIEW_STATUS_WIDTH: f32 = 190.;
-const OVERVIEW_RESULT_WIDTH: f32 = 156.;
-const OVERVIEW_LAST_RUN_WIDTH: f32 = 104.;
+pub(super) const OVERVIEW_STATUS_WIDTH: f32 = 190.;
+pub(super) const OVERVIEW_RESULT_WIDTH: f32 = 156.;
+pub(super) const OVERVIEW_LAST_RUN_WIDTH: f32 = 104.;
 const GRID_CELL_WIDTH: f32 = 96.;
-const PICKER_WIDTH: f32 = 400.;
-const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
-const PICKER_LEAD_MAX_WIDTH: f32 = 640.;
-const PICKER_SEARCH_WIDTH: f32 = 260.;
-const PICKER_USAGE_WIDTH: f32 = 180.;
-/// A list row with only its name, or its name over its usage when compact: the text, its
-/// padding and the line above it.
-const PICKER_ROW_HEIGHT: f32 = 47.5;
-const PICKER_COMPACT_ROW_HEIGHT: f32 = 69.;
-
 use super::evals_render_parts::automatic_runs;
 use super::evals_render_parts::{
     TileSize, disclosure, harness_name, kind_status_line, overview_row_status, pass_icon,
-    pause_mark, picker, render_step, score_pill, score_tile, section, small_harness_icon,
-    stat_item, stat_value, status_icon, strip_line, tag,
+    pause_mark, score_pill, score_tile, section, small_harness_icon, stat_item, stat_value,
+    status_icon, strip_line, tag,
 };
 
 impl EvalsView {
@@ -133,6 +117,7 @@ impl EvalsView {
     }
 
     fn render_list_row(
+        &self,
         row: &EvalRow,
         first: bool,
         compact: bool,
@@ -158,11 +143,15 @@ impl EvalsView {
             .test_support()
             .role(Role::Link)
             .aria_label(row.label.clone())
+            .when_some(self.row_focus.get(&row.resource_id), |this, focus| {
+                this.track_focus(focus)
+            })
             .w_full()
             .px_4()
             .py_3()
             .cursor_pointer()
             .when(!first, |this| this.border_t_1().border_color(theme.border))
+            .focus_visible(|style| style.shadow(focus_band(cx)))
             .hover(|style| style.bg(theme.list_hover))
             .active(|style| style.bg(theme.secondary_active))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -253,58 +242,6 @@ impl EvalsView {
                     ),
             )
             .into_any_element()
-    }
-
-    fn render_add_eval(&self, page: &EvalsPage, cx: &Context<Self>) -> Option<AnyElement> {
-        if page.picker.is_empty() {
-            return None;
-        }
-        let state = self.picker.clone()?;
-        let rows = Rc::clone(&page.picker);
-        let view = cx.weak_entity();
-        let toggled = view.clone();
-        let focused = state.clone();
-        Some(
-            Popover::new("evals-add-eval-picker")
-                .open(self.picker_open)
-                .on_open_change(move |open, window, cx| {
-                    let _ = toggled.update(cx, |view, cx| view.set_picker_open(*open, cx));
-                    // Opened, the search takes the keys: type to narrow, arrows and Return to
-                    // choose.
-                    if *open {
-                        gpui::Focusable::focus_handle(focused.read(cx), cx).focus(window, cx);
-                    }
-                })
-                .trigger(
-                    app_button("evals-add-eval", ButtonRole::Neutral)
-                        .label(copy::ADD_EVAL)
-                        .icon(IconName::Plus),
-                )
-                .content(move |_, _, cx| {
-                    v_flex()
-                        .id("evals-picker-popover")
-                        .test_support()
-                        .role(Role::Group)
-                        .aria_label(copy::PICKER_LABEL)
-                        .w(px(PICKER_WIDTH))
-                        .gap_2()
-                        .child(picker(
-                            "evals-picker",
-                            &rows,
-                            &state,
-                            px(PICKER_LIST_MAX_HEIGHT),
-                            false,
-                            &view,
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(copy::PICKER_NOTE),
-                        )
-                })
-                .into_any_element(),
-        )
     }
 
     fn render_title_toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -445,7 +382,7 @@ impl EvalsView {
                 filtered
                     .iter()
                     .enumerate()
-                    .map(|(index, row)| Self::render_list_row(row, index == 0, compact, cx)),
+                    .map(|(index, row)| self.render_list_row(row, index == 0, compact, cx)),
             );
         v_flex()
             .id("evals-overview")
@@ -571,447 +508,6 @@ impl EvalsView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_sheet(&resource_id, window, cx);
             }))
-            .into_any_element()
-    }
-
-    fn render_picker_suggested_card(row: &PickerRow, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let resource_id = row.resource_id.clone();
-        div()
-            .id(keyed_id(
-                "evals-picker-suggested",
-                resource_id.as_str().to_owned(),
-            ))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(row.label.clone())
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap_3()
-            .p_4()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.colors.list)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.list_hover))
-            .active(|style| style.bg(theme.secondary_active))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_sheet(&resource_id, window, cx);
-            }))
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.name.clone()),
-                            )
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .size_3p5()
-                                    .flex_none()
-                                    .text_color(theme.muted_foreground),
-                            ),
-                    )
-                    .when_some(row.reason.clone(), |this, reason| {
-                        this.child(div().text_xs().text_color(theme.foreground).child(reason))
-                    }),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(row.usage.clone()),
-            )
-            .into_any_element()
-    }
-
-    fn render_picker_list_row_compact(
-        row: &PickerRow,
-        reason: Option<SharedString>,
-        cx: &App,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(row.name.clone()),
-                    )
-                    .when_some(reason, |this, reason| {
-                        this.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(theme.foreground)
-                                .child(reason),
-                        )
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(row.usage.clone()),
-                    ),
-            )
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .size_3p5()
-                    .flex_none()
-                    .text_color(theme.muted_foreground),
-            )
-            .into_any_element()
-    }
-
-    /// A row of the list; `height` when it is one of many drawn at one height.
-    fn render_picker_list_row(
-        row: &PickerRow,
-        first: bool,
-        compact: bool,
-        height: Option<Pixels>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let resource_id = row.resource_id.clone();
-        let reason = row.reason.clone();
-        let base = div()
-            .id(keyed_id(
-                "evals-picker-row",
-                resource_id.as_str().to_owned(),
-            ))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(row.label.clone())
-            .w_full()
-            .when_some(height, Styled::h)
-            .px_4()
-            .py_3()
-            .cursor_pointer()
-            .when(!first, |this| this.border_t_1().border_color(theme.border))
-            .hover(|style| style.bg(theme.list_hover))
-            .active(|style| style.bg(theme.secondary_active))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_sheet(&resource_id, window, cx);
-            }));
-        if compact {
-            return base
-                .child(Self::render_picker_list_row_compact(row, reason, cx))
-                .into_any_element();
-        }
-        base.child(
-            h_flex()
-                .w_full()
-                .gap_4()
-                .items_center()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(row.name.clone()),
-                        )
-                        .when_some(reason, |this, reason| {
-                            this.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(reason),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .w(px(PICKER_USAGE_WIDTH))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .truncate()
-                        .child(row.usage.clone()),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size_3p5()
-                        .flex_none()
-                        .text_color(theme.muted_foreground),
-                ),
-        )
-        .into_any_element()
-    }
-
-    fn render_picker_suggested_section(
-        suggested: &[PickerRow],
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let cards = if compact {
-            v_flex()
-                .w_full()
-                .gap_2()
-                .children(
-                    suggested
-                        .iter()
-                        .map(|row| Self::render_picker_suggested_card(row, cx)),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .w_full()
-                .grid()
-                .grid_cols(3)
-                .gap_3()
-                .children(
-                    suggested
-                        .iter()
-                        .map(|row| Self::render_picker_suggested_card(row, cx)),
-                )
-                .into_any_element()
-        };
-        v_flex()
-            .id("evals-picker-suggested-section")
-            .w_full()
-            .gap_2p5()
-            .child(
-                heading("evals-picker-suggested-heading", copy::PICKER_SUGGESTED, 3)
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.muted_foreground),
-            )
-            .child(cards)
-            .into_any_element()
-    }
-
-    /// The rows at `places` of the skills that are not suggested. None has a reason under its
-    /// name, so they share one height, and only those near what shows are drawn.
-    fn render_picker_rows(
-        picker: &Rc<Picker>,
-        places: Vec<usize>,
-        follows: bool,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let (picker, view) = (Rc::clone(picker), cx.weak_entity());
-        let height = px(if compact {
-            PICKER_COMPACT_ROW_HEIGHT
-        } else {
-            PICKER_ROW_HEIGHT
-        });
-        windowed_rows(
-            "evals-picker-rows",
-            places.len(),
-            height,
-            move |index, _, cx| {
-                let row = &picker.all[places[index]];
-                let first = index == 0 && !follows;
-                view.update(cx, |_, cx| {
-                    Self::render_picker_list_row(row, first, compact, Some(height), cx)
-                })
-                .unwrap_or_else(|_| gpui::Empty.into_any_element())
-            },
-        )
-    }
-
-    fn render_picker_all_section(
-        picker: &Rc<Picker>,
-        matches: PickerMatches,
-        search: &gpui::Entity<gpui_component::input::InputState>,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let nothing = matches.is_empty();
-        let search_input = search_field("evals-picker-search", search, copy::SEARCH_SKILLS, cx);
-        let header = if compact {
-            v_flex()
-                .w_full()
-                .gap_2()
-                .child(
-                    heading("evals-picker-all-heading", copy::PICKER_ALL, 3)
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground),
-                )
-                .child(search_input.w_full())
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    heading("evals-picker-all-heading", copy::PICKER_ALL, 3)
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground),
-                )
-                .child(search_input.w(px(PICKER_SEARCH_WIDTH)))
-                .into_any_element()
-        };
-        let list = v_flex()
-            .id("evals-picker-list")
-            .test_support()
-            .role(Role::List)
-            .aria_label(copy::PICKER_ALL)
-            .w_full()
-            .overflow_hidden()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.colors.list)
-            .when(!compact && !nothing, |this| {
-                this.child(
-                    h_flex()
-                        .w_full()
-                        .gap_4()
-                        .px_4()
-                        .py_2()
-                        .items_center()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.muted_foreground)
-                        .child(div().flex_1().min_w_0().child(copy::OVERVIEW_COL_SKILL))
-                        .child(
-                            div()
-                                .w(px(PICKER_USAGE_WIDTH))
-                                .flex_none()
-                                .child(copy::PICKER_COL_USAGE),
-                        )
-                        .child(div().w(px(14.)).flex_none()),
-                )
-            })
-            .when(nothing, |this| {
-                this.child(div().px_4().py_6().child(muted_line(
-                    "evals-picker-none",
-                    copy::NO_MATCHING_SKILL,
-                    cx,
-                )))
-            })
-            .children(matches.suggested.iter().enumerate().map(|(index, place)| {
-                let row = &picker.suggested[*place];
-                Self::render_picker_list_row(row, index == 0, compact, None, cx)
-            }))
-            .child(Self::render_picker_rows(
-                picker,
-                matches.all,
-                !matches.suggested.is_empty(),
-                compact,
-                cx,
-            ));
-        v_flex()
-            .id("evals-picker-all-section")
-            .w_full()
-            .gap_2p5()
-            .child(header)
-            .child(list)
-            .into_any_element()
-    }
-
-    fn render_picker_page(
-        &self,
-        page: &EvalsPage,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let Some(search) = &self.picker_search else {
-            return div().into_any_element();
-        };
-        let theme = cx.theme();
-        let query = search.read(cx).value().to_string();
-        let searching = !query.trim().is_empty();
-        let show_suggested = !searching && !page.picker.suggested.is_empty();
-        let matches = page.picker.matches(&query);
-        let show_all_section = searching || !page.picker.all.is_empty();
-
-        div()
-            .id("evals-picker-page")
-            .relative()
-            .size_full()
-            .min_h_0()
-            .child(
-                div()
-                    .id("evals-picker-body")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.picker_scroll)
-                    .child(
-                        v_flex()
-                            .id("evals-picker-panel")
-                            .test_support()
-                            .role(Role::Region)
-                            .aria_label(copy::EMPTY_TITLE)
-                            .w_full()
-                            .max_w(px(INSPECTOR_MAX_WIDTH))
-                            .px(px(tokens::PAGE_GUTTER))
-                            .py_6()
-                            .gap_6()
-                            .child(
-                                v_flex()
-                                    .gap_2()
-                                    .child(
-                                        heading("evals-picker-title", copy::EMPTY_TITLE, 2)
-                                            .text_2xl()
-                                            .font_weight(FontWeight::SEMIBOLD),
-                                    )
-                                    .child(
-                                        text_line("evals-picker-lead", page.picker.lead.clone())
-                                            .max_w(px(PICKER_LEAD_MAX_WIDTH))
-                                            .text_color(theme.muted_foreground),
-                                    ),
-                            )
-                            .when(show_suggested, |this| {
-                                this.child(Self::render_picker_suggested_section(
-                                    &page.picker.suggested,
-                                    compact,
-                                    cx,
-                                ))
-                            })
-                            .when(show_all_section, |this| {
-                                this.child(Self::render_picker_all_section(
-                                    &page.picker,
-                                    matches,
-                                    search,
-                                    compact,
-                                    cx,
-                                ))
-                            }),
-                    ),
-            )
-            .vertical_scrollbar(&self.picker_scroll)
             .into_any_element()
     }
 
@@ -2408,219 +1904,6 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_try_column(
-        id: &'static str,
-        heading: SharedString,
-        column: Option<&TryColumn>,
-        cx: &App,
-    ) -> AnyElement {
-        let body: Vec<AnyElement> = column.map_or_else(
-            || {
-                vec![
-                    muted_line(
-                        SharedString::from(format!("{id}-none")),
-                        copy::NO_BASELINE_TRY,
-                        cx,
-                    )
-                    .into_any_element(),
-                ]
-            },
-            |column| {
-                let (icon, tone) = pass_icon(column.passed);
-                let mut lines = vec![
-                    status_line(
-                        SharedString::from(format!("{id}-outcome")),
-                        column.outcome.clone(),
-                        tone,
-                        icon,
-                        cx,
-                    )
-                    .into_any_element(),
-                ];
-                if column.steps.is_empty() {
-                    lines.push(
-                        muted_line(
-                            SharedString::from(format!("{id}-no-steps")),
-                            copy::NO_STEPS,
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
-                lines.extend(
-                    column
-                        .steps
-                        .iter()
-                        .enumerate()
-                        .map(|(index, step)| render_step(id, index, step, cx)),
-                );
-                lines
-            },
-        );
-        v_flex()
-            .id(id)
-            .test_support()
-            .role(Role::Group)
-            .aria_label(heading.clone())
-            .flex_1()
-            .min_w_0()
-            .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
-            .children(body)
-            .into_any_element()
-    }
-
-    fn render_try_toolbar(&self, tries: &TryModel, index: usize, cx: &Context<Self>) -> AnyElement {
-        let total = tries.current.len();
-        self.window_drag
-            .apply(h_flex().id("evals-try-toolbar"))
-            .h(px(tokens::WINDOW_TOOLBAR_HEIGHT))
-            .flex_none()
-            .px(px(tokens::PAGE_GUTTER))
-            .gap_2()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                heading("evals-try-title", tries.title.clone(), 2)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .when(total > 1, |this| {
-                this.child(
-                    app_button("evals-try-previous", ButtonRole::Neutral)
-                        .icon(IconName::ChevronLeft)
-                        .accessibility_label(copy::PREVIOUS_TRY)
-                        .disabled(index == 0)
-                        .on_click(cx.listener(|this, _, _, cx| this.move_try(-1, cx))),
-                )
-                .child(div().text_sm().child(copy::try_position(index, total)))
-                .child(
-                    app_button("evals-try-next", ButtonRole::Neutral)
-                        .icon(IconName::ChevronRight)
-                        .accessibility_label(copy::NEXT_TRY)
-                        .disabled(index + 1 >= total)
-                        .on_click(cx.listener(|this, _, _, cx| this.move_try(1, cx))),
-                )
-            })
-            .child(
-                app_button("evals-try-close", ButtonRole::Neutral)
-                    .label(copy::CLOSE)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_try(window, cx))),
-            )
-            .into_any_element()
-    }
-
-    fn render_try_body(
-        inspector: &Inspector,
-        tries: &TryModel,
-        index: usize,
-        cx: &App,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let prompt = tries.prompt.clone().map(|prompt| {
-            v_flex()
-                .id("evals-try-case")
-                .test_support()
-                .role(Role::Group)
-                .aria_label(copy::PROMPT)
-                .gap_1()
-                .child(muted_line(
-                    ("evals-try-prompt-label", index),
-                    copy::PROMPT,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .id("evals-try-prompt")
-                        .test_support()
-                        .role(Role::Label)
-                        .aria_label(prompt.clone())
-                        .p_3()
-                        .rounded(theme.radius)
-                        .bg(theme.secondary)
-                        .child(prompt),
-                )
-                .children(
-                    tries
-                        .criterion
-                        .clone()
-                        .map(|criterion| muted_line("evals-try-criterion", criterion, cx)),
-                )
-        });
-        let columns = h_flex()
-            .items_start()
-            .gap_6()
-            .child(Self::render_try_column(
-                "evals-try-current",
-                inspector.this_version.clone(),
-                tries.current.get(index),
-                cx,
-            ))
-            .when(!tries.baseline.is_empty(), |this| {
-                this.child(Self::render_try_column(
-                    "evals-try-baseline",
-                    inspector.baseline.clone(),
-                    tries.baseline.get(index),
-                    cx,
-                ))
-            });
-        div()
-            .id("evals-try-body")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                v_flex()
-                    .px(px(tokens::PAGE_GUTTER))
-                    .py_5()
-                    .gap_5()
-                    .children(prompt)
-                    .child(columns),
-            )
-            .into_any_element()
-    }
-
-    fn render_try_viewer(&self, inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
-        let viewer = self.viewer?;
-        let tries = inspector.tries.get(viewer.comparison)?;
-        let theme = cx.theme();
-        Some(
-            v_flex()
-                .id("evals-try-viewer")
-                .test_support()
-                .role(Role::Dialog)
-                .aria_label(tries.title.clone())
-                .key_context(TRY_VIEWER_CONTEXT)
-                .track_focus(&self.viewer_focus)
-                .on_action(cx.listener(|this, _: &PreviousTry, _, cx| this.move_try(-1, cx)))
-                .on_action(cx.listener(|this, _: &NextTry, _, cx| this.move_try(1, cx)))
-                .on_action(cx.listener(|this, _: &CloseTry, window, cx| {
-                    this.close_try(window, cx);
-                }))
-                .absolute()
-                .inset_0()
-                .bg(theme.background)
-                .child(self.render_try_toolbar(tries, viewer.index, cx))
-                .child(Self::render_try_body(inspector, tries, viewer.index, cx))
-                .child(
-                    div()
-                        .px(px(tokens::PAGE_GUTTER))
-                        .py_2()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(muted_line(
-                            "evals-transcripts-note",
-                            copy::TRANSCRIPTS_NOTE,
-                            cx,
-                        )),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// The inspector's main and side sections, answer first. While a run goes, the run progress
     /// card leads above the cases list, while SKILL.md lint, automation, and metadata live in
     /// the right rail (or stack below on compact widths).
@@ -2801,127 +2084,6 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_loading_row(index: usize, width: f32, compact: bool, cx: &App) -> AnyElement {
-        let base = div().w_full().px_4().py_3().when(index > 0, |this| {
-            this.border_t_1().border_color(cx.theme().border)
-        });
-        if compact {
-            return base
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(Skeleton::new().w(px(width)).h_4())
-                        .child(Skeleton::new().secondary().w(px(120.)).h_3p5()),
-                )
-                .into_any_element();
-        }
-        base.child(
-            h_flex()
-                .w_full()
-                .gap_4()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Skeleton::new().w(px(width)).h_4()),
-                )
-                .child(
-                    div()
-                        .w(px(OVERVIEW_STATUS_WIDTH))
-                        .flex_none()
-                        .child(Skeleton::new().secondary().w(px(108.)).h_4()),
-                )
-                .child(
-                    div()
-                        .w(px(OVERVIEW_RESULT_WIDTH))
-                        .flex_none()
-                        .child(Skeleton::new().secondary().w(px(64.)).h_4()),
-                )
-                .child(
-                    div()
-                        .w(px(OVERVIEW_LAST_RUN_WIDTH))
-                        .flex_none()
-                        .child(Skeleton::new().secondary().w(px(68.)).h_3p5()),
-                ),
-        )
-        .into_any_element()
-    }
-
-    fn render_loading(compact: bool, cx: &App) -> AnyElement {
-        const ROW_NAME_WIDTHS: [f32; 5] = [148., 116., 172., 132., 160.];
-        let rows = ROW_NAME_WIDTHS
-            .into_iter()
-            .enumerate()
-            .map(|(index, width)| Self::render_loading_row(index, width, compact, cx));
-        v_flex()
-            .id("evals-loading")
-            .test_support()
-            .role(Role::Status)
-            .aria_label(copy::LOADING)
-            .w_full()
-            .max_w(px(INSPECTOR_MAX_WIDTH))
-            .px(px(tokens::PAGE_GUTTER))
-            .py_6()
-            .gap_4()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .children([64., 124., 82.].into_iter().map(|width| {
-                        Skeleton::new()
-                            .secondary()
-                            .w(px(width))
-                            .h(px(28.))
-                            .rounded(cx.theme().radius_lg)
-                    })),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .rounded(cx.theme().radius_lg)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().colors.list)
-                    .when(!compact, |this| {
-                        this.child(
-                            h_flex()
-                                .w_full()
-                                .gap_4()
-                                .px_4()
-                                .py_2p5()
-                                .border_b_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .child(Skeleton::new().secondary().w(px(36.)).h_3()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(OVERVIEW_STATUS_WIDTH))
-                                        .flex_none()
-                                        .child(Skeleton::new().secondary().w(px(44.)).h_3()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(OVERVIEW_RESULT_WIDTH))
-                                        .flex_none()
-                                        .child(Skeleton::new().secondary().w(px(44.)).h_3()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(OVERVIEW_LAST_RUN_WIDTH))
-                                        .flex_none()
-                                        .child(Skeleton::new().secondary().w(px(52.)).h_3()),
-                                ),
-                        )
-                    })
-                    .children(rows),
-            )
-            .into_any_element()
-    }
-
     fn render_body(
         &self,
         compact: bool,
@@ -3027,7 +2189,14 @@ impl Render for EvalsView {
             .on_action(cx.listener(|this, _: &SelectNextResource, _, cx| this.select_by(1, cx)))
             .on_action(cx.listener(|this, _: &RunEvals, _, cx| this.run_selected(cx)))
             .on_action(cx.listener(|this, _: &StopEvals, _, cx| this.stop(cx)))
-            .on_action(cx.listener(|this, _: &OpenTry, window, cx| this.open_try(0, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenTry, window, cx| {
+                // Space on a focused control presses that control.
+                if this.focus.is_focused(window) {
+                    this.open_try(0, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             .size_full()
             .text_sm()
             .bg(cx.theme().background)

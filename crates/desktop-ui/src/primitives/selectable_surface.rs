@@ -1,5 +1,18 @@
-use gpui::{App, StatefulInteractiveElement, Styled, prelude::FluentBuilder};
+use gpui::{App, BoxShadow, StatefulInteractiveElement, Styled, point, prelude::FluentBuilder, px};
 use gpui_component::ActiveTheme as _;
+
+/// The band inside a surface or list row that marks keyboard focus. Inset, so it is not cut by
+/// the list around it, and a translucent fill never shows a shadow through it.
+#[must_use]
+pub fn focus_band(cx: &App) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: cx.theme().ring,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(1.5),
+        inset: true,
+    }]
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SurfaceFill {
@@ -34,17 +47,8 @@ pub trait SelectableSurface: StatefulInteractiveElement + Styled + FluentBuilder
                     .active(|style| style.bg(theme.secondary_active))
             })
             // A band inside the ring border: a selected surface's border can be the color of
-            // `ring`, and focus must still read apart from selection. Inset, so a translucent
-            // selection tint never shows a shadow through it.
-            .focus_visible(|style| {
-                style.border_color(theme.ring).shadow(vec![gpui::BoxShadow {
-                    color: theme.ring,
-                    offset: gpui::point(gpui::px(0.), gpui::px(0.)),
-                    blur_radius: gpui::px(0.),
-                    spread_radius: gpui::px(1.5),
-                    inset: true,
-                }])
-            })
+            // `ring`, and focus must still read apart from selection.
+            .focus_visible(|style| style.border_color(theme.ring).shadow(focus_band(cx)))
     }
 }
 

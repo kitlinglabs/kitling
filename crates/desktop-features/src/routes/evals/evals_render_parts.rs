@@ -1,6 +1,6 @@
 use super::evals_presenters::{
-    self as copy, CheckKind, EvalGroup, EvalRow, Picker, PickerRow, RowRunMark, ScoreTile,
-    SheetAction, Stat, StatusKind, StepLine, StepStyle,
+    self as copy, CheckKind, EvalGroup, EvalRow, RowRunMark, ScoreTile, SheetAction, Stat,
+    StatusKind, StepLine, StepStyle,
 };
 use super::evals_view::EvalsView;
 use crate::features::harness_icons::icon_with_size;
@@ -10,19 +10,14 @@ use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line, status
 use engine::eval_records::CheckSwitch;
 use engine::eval_scoring::ScoreBand;
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, IntoElement, Pixels, Role, SharedString,
-    WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, FontWeight, Hsla, IntoElement, Role, SharedString, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::Sizable as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName,
-    checkbox::Checkbox,
-    collapsible::Collapsible,
-    command::{Command, CommandGroup, CommandItem, CommandState},
-    h_flex,
-    popover::Popover,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, checkbox::Checkbox,
+    collapsible::Collapsible, h_flex, popover::Popover, v_flex,
 };
 use runtime::harness_catalog::display_name;
 
@@ -579,94 +574,4 @@ pub(super) fn harness_name(harness: domain::harness::HarnessId, cx: &App) -> gpu
         .gap_1()
         .child(small_harness_icon(harness, cx))
         .child(display_name(harness))
-}
-
-/// The picker: Kit's command palette over the skills an eval can be added to, in its Suggested
-/// and All skills groups, each row the skill's name over its usage line. The search matches
-/// names; choosing a row (a click, or Return on the highlighted one) opens its sheet. The list
-/// scrolls past `max_list_height`. Typing redraws only the palette, never the page.
-pub(super) fn picker(
-    id: &'static str,
-    picker: &Picker,
-    state: &Entity<CommandState>,
-    max_list_height: Pixels,
-    bordered: bool,
-    view: &WeakEntity<EvalsView>,
-) -> AnyElement {
-    let groups = [
-        (copy::PICKER_SUGGESTED, &picker.suggested),
-        (copy::PICKER_ALL, &picker.all),
-    ]
-    .into_iter()
-    .filter(|(_, rows)| !rows.is_empty())
-    .collect::<Vec<_>>();
-    // A confirmed row's place, its group then its row, names its skill.
-    let skills = groups
-        .iter()
-        .map(|(_, rows)| {
-            rows.iter()
-                .map(|row| row.resource_id.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let view = view.clone();
-    groups
-        .into_iter()
-        .fold(Command::new(state), |command, (title, rows)| {
-            command.group(
-                CommandGroup::new()
-                    .label(title)
-                    .items(rows.iter().map(picker_item)),
-            )
-        })
-        .placeholder(copy::SEARCH_SKILLS)
-        .max_h(max_list_height)
-        .bordered(bordered)
-        .empty(move |_, _, cx| {
-            div().p_2().child(muted_line(
-                SharedString::from(format!("{id}-none")),
-                copy::NO_MATCHING_SKILL,
-                cx,
-            ))
-        })
-        .on_confirm(move |at, window, cx| {
-            let Some(resource_id) = skills
-                .get(at.section)
-                .and_then(|rows| rows.get(at.row))
-                .cloned()
-            else {
-                return;
-            };
-            let _ = view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
-        })
-        .into_any_element()
-}
-
-fn picker_item(row: &PickerRow) -> CommandItem {
-    let (name, line) = (row.name.clone(), row.line.clone());
-    CommandItem::new()
-        .label(row.name.clone())
-        .child(move |_, cx| {
-            let muted = cx.theme().muted_foreground;
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .justify_between()
-                .gap_2()
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .items_start()
-                        .child(div().min_w_0().truncate().child(name.clone()))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(line.clone()),
-                        ),
-                )
-                .child(Icon::new(IconName::ChevronRight).text_color(muted))
-        })
 }

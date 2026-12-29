@@ -5,25 +5,25 @@
 //! doing, and did my change make it worse?". Ranges, try counts and harness versions appear only
 //! under How this was measured; color never carries a meaning alone.
 
+use super::skill_picker::{Picker, picker_of};
 use crate::features::relative_time::{AgoStyle, ago};
 use crate::presenters::{capitalised, counted, join_names};
 use desktop_app::eval_runs::{EvalRun, TrialProgress};
-use desktop_app::library_session::LibraryMutationSubmissionError;
 use domain::eval_result::{CaseCounts, TrialOutcome};
-use domain::eval_run::{EvalRunStatus, TryStepKind};
+use domain::eval_run::TryStepKind;
 use domain::eval_suite::{CaseId, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use engine::eval_checks::{HowUnfinished, UnfinishedTrials, finish_run};
 use engine::eval_estimate::{self, CaseShape, PlannedWork, RunArms, TrialStats, WithoutSkill};
 use engine::eval_overview::{
-    EvalOverview, EvalSkillCard, LatestRunState, RecentLoads, RunTook, TryComparison, TryView,
+    EvalOverview, EvalSkillCard, LatestRunState, RunTook, TryComparison, TryView,
 };
 use engine::eval_run::RunDepth;
 use engine::eval_scoring::{
-    MAX_IDLE_TOKENS, MAX_SKILL_LINES, QualityCheck, QualityResult, SCORE_BAND_GOOD,
-    SCORE_BAND_GREAT, SCORE_BAND_NEEDS_WORK, ScoreBand, ScoreFrom, SecurityLevel, TASK_WEIGHT,
-    TRIGGERS_WEIGHT, Uplift,
+    MAX_IDLE_TOKENS, MAX_SKILL_LINES, QualityCheck, SCORE_BAND_GOOD, SCORE_BAND_GREAT,
+    SCORE_BAND_NEEDS_WORK, ScoreBand, ScoreFrom, SecurityLevel, TASK_WEIGHT, TRIGGERS_WEIGHT,
+    Uplift,
 };
 use engine::eval_statistics::{
     CaseChange, ChangeVerdict, Interval, Measure, MeasureChange, NotComparable, wilson,
@@ -33,10 +33,9 @@ use gpui::SharedString;
 use runtime::evals::plan::SkippedHarness;
 
 use super::model_picker::ModelCatalogs;
-use super::run_popover::{self, RunSetup, model_refused};
+use super::run_popover::{self, RunSetup};
 use super::run_strip::{self, RunningStrip};
 use runtime::harness_catalog::display_name;
-use runtime::outcomes::LibraryMutationError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -45,13 +44,6 @@ use std::time::Duration;
 pub(super) const PAGE_TITLE: &str = "Evals";
 pub(super) const BACK_TO_EVALS: &str = "Back to Evals";
 pub(super) const EMPTY_TITLE: &str = "No skills have evals yet";
-pub(super) const SEARCH_SKILLS: &str = "Search skills";
-pub(super) const PICKER_LABEL: &str = "Skills without an eval";
-pub(super) const PICKER_SUGGESTED: &str = "Suggested";
-pub(super) const PICKER_ALL: &str = "All skills";
-pub(super) const NO_MATCHING_SKILL: &str = "No skill without an eval matches.";
-pub(super) const PICKER_NOTE: &str =
-    "Skills with cases aren't listed. Open one and choose Edit eval.";
 pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
 pub(super) const LOADING: &str = "Reading eval results";
@@ -105,7 +97,6 @@ pub(super) const OVERVIEW_COL_SKILL: &str = "Skill";
 pub(super) const OVERVIEW_COL_STATUS: &str = "Status";
 pub(super) const OVERVIEW_COL_RESULT: &str = "Result";
 pub(super) const OVERVIEW_COL_LAST_RUN: &str = "Last run";
-pub(super) const PICKER_COL_USAGE: &str = "Recent usage";
 pub(super) const FILTER_EMPTY: &str = "No skills match this filter.";
 pub(super) const QUALITY: &str = "Quality";
 pub(super) const TRIGGERS: &str = "Triggers";
@@ -351,7 +342,7 @@ pub(super) fn group_of(card: &EvalSkillCard) -> EvalGroup {
 
 /// Whether the head's result is a quick check: one trial per case, finished, so it shows its
 /// counts and never a score.
-fn is_quick_check(card: &EvalSkillCard) -> bool {
+pub(super) fn is_quick_check(card: &EvalSkillCard) -> bool {
     card.summary.quick_check && card.suite_error.is_none() && stopped_run(card).is_none()
 }
 
@@ -380,7 +371,7 @@ fn measure_counts(card: &EvalSkillCard, measure: Measure) -> Option<(u32, u32)> 
     }
 }
 
-fn quick_check_counts(card: &EvalSkillCard) -> String {
+pub(super) fn quick_check_counts(card: &EvalSkillCard) -> String {
     let [triggers, task] = kind_counts(card).map(Option::unwrap_or_default);
     let parts: Vec<String> = [("triggers", triggers), ("task", task)]
         .into_iter()
@@ -1052,7 +1043,7 @@ pub(super) fn took(took: RunTook) -> String {
     )
 }
 
-fn took_time(took: RunTook) -> String {
+pub(super) fn took_time(took: RunTook) -> String {
     let seconds = took.duration_ms / 1_000;
     if seconds < 60 {
         return format!("{seconds} s");
@@ -1499,161 +1490,6 @@ pub(super) fn harness_grid(card: &EvalSkillCard) -> Option<HarnessGrid> {
         rows,
         disagree,
     })
-}
-
-pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
-    match card.update_waiting {
-        Some(engine::upstream::PauseReason::Regressed) => {
-            return (
-                format!("{}: the update didn't apply", card.name),
-                update_regressed(
-                    card.head.as_ref().map_or(0, |(_, number)| *number),
-                    card.update_check_failing,
-                ),
-            );
-        }
-        Some(engine::upstream::PauseReason::TooClose) => {
-            return (
-                format!("{}: the update didn't apply", card.name),
-                format!("Too close to call. {}", too_close_cases(card)),
-            );
-        }
-        _ => {}
-    }
-    let on = card
-        .head
-        .as_ref()
-        .map_or_default(|(_, number)| format!(" on v{number}"));
-    let took = card
-        .took
-        .map_or_default(|run_took| format!(" Took {}.", took_time(run_took)));
-    if is_quick_check(card) {
-        let counts = quick_check_counts(card);
-        let mut chars = counts.chars();
-        let counts: String = chars.next().map_or_else(String::new, |first| {
-            first.to_lowercase().chain(chars).collect()
-        });
-        return (
-            format!("{}: {counts}", card.name),
-            format!("Quick run{on}.{took}"),
-        );
-    }
-    let title = match score_tile(card) {
-        Some((score, band)) => format!("{}: {score}, {band}. {}.", card.name, status(card)),
-        None => format!("{}: no score. {}.", card.name, status(card)),
-    };
-    (title, format!("Standard{on}.{took}"))
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct RunNotice {
-    pub(super) message: SharedString,
-    pub(super) detail: Option<SharedString>,
-    pub(super) took: bool,
-}
-
-impl From<String> for RunNotice {
-    fn from(message: String) -> Self {
-        Self {
-            message: message.into(),
-            detail: None,
-            took: false,
-        }
-    }
-}
-
-impl RunNotice {
-    fn with_detail(message: &str, detail: &str) -> Self {
-        Self {
-            message: message.to_owned().into(),
-            detail: Some(detail.to_owned().into()),
-            took: false,
-        }
-    }
-}
-
-fn no_harness(reasons: &[String]) -> String {
-    if reasons.is_empty() {
-        return "No AI harness can run this eval.".to_owned();
-    }
-    let mut reasons: Vec<&str> = reasons.iter().map(String::as_str).collect();
-    let last = reasons.pop().unwrap_or_default();
-    let listed = if reasons.is_empty() {
-        last.to_owned()
-    } else {
-        format!("{}, and {last}", reasons.join(", "))
-    };
-    format!("No AI harness can run this eval: {listed}.")
-}
-
-pub(super) fn finish_notice(
-    finished: &Result<EvalRunFinished, EvalRunFailure>,
-) -> Option<RunNotice> {
-    let notice = match finished {
-        Ok(EvalRunFinished {
-            status: EvalRunStatus::Done,
-            took: run_took,
-            ..
-        }) => RunNotice {
-            took: true,
-            ..took(*run_took).into()
-        },
-        // A run's end is never `Running` or `Interrupted` (storage refuses them); were one
-        // reported, it stopped like a cancelled run.
-        Ok(EvalRunFinished {
-            status: EvalRunStatus::Cancelled | EvalRunStatus::Interrupted | EvalRunStatus::Running,
-            ..
-        }) => return None,
-        Ok(EvalRunFinished {
-            status: EvalRunStatus::Failed,
-            ..
-        }) => "No trial could finish. See why below.".to_owned().into(),
-        Err(EvalRunFailure { kind, detail }) => match kind {
-            // The run strip offers Change model beside it.
-            EvalRunFailureKind::ModelRefused(refusal) => model_refused(refusal).into(),
-            // The page read before the last results landed: say so, not that it failed.
-            EvalRunFailureKind::UpToDate => "Up to date: every case already ran on this version."
-                .to_owned()
-                .into(),
-            EvalRunFailureKind::NoHarness { reasons } => no_harness(reasons).into(),
-            // What can't run is already said in words ("this version has no cases: …").
-            EvalRunFailureKind::Plan => format!("The run couldn't start: {detail}.").into(),
-            EvalRunFailureKind::NotSaved => RunNotice::with_detail(
-                "The run stopped: Kitling couldn't save its results.",
-                detail,
-            ),
-            EvalRunFailureKind::Skill => {
-                RunNotice::with_detail("Kitling can't read this eval.", detail)
-            }
-            EvalRunFailureKind::Library => RunNotice::with_detail(
-                "The run couldn't start: Kitling couldn't read this skill from your Library.",
-                detail,
-            ),
-            EvalRunFailureKind::Busy => RunNotice::with_detail(
-                "The run didn't start: your Library is busy or closing.",
-                detail,
-            ),
-            EvalRunFailureKind::Stopped => {
-                RunNotice::with_detail("The run stopped before it finished.", detail)
-            }
-        },
-    };
-    Some(notice)
-}
-
-pub(super) fn follow_up_failed(error: &LibraryMutationError) -> String {
-    format!("Kitling couldn't act on the check's result: {error}")
-}
-
-pub(super) fn change_failed(error: LibraryMutationSubmissionError) -> String {
-    format!(
-        "Kitling couldn't make that change. {}",
-        crate::presenters::submission_error_message(error)
-    )
-}
-
-pub(super) fn check_failed(error: &str) -> String {
-    format!("Kitling couldn't save that: {error}")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2304,254 +2140,6 @@ pub(super) const fn sheet_action(card: &EvalSkillCard) -> Option<SheetAction> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PickerRow {
-    pub(super) resource_id: ResourceId,
-    pub(super) name: SharedString,
-    /// Usage summary: "Used 41 times this week" or "Not used this month".
-    pub(super) usage: SharedString,
-    /// On a suggested row with a failing quality check, why it is suggested:
-    /// "No worked example", "Idle cost is over 150 tokens".
-    pub(super) reason: Option<SharedString>,
-    /// Under the name in the compact Add eval popover: "Used 41 times this week", and on a
-    /// suggested row why it is suggested: "Used 41 times this week. Doesn't say when to use it".
-    pub(super) line: SharedString,
-    /// Accessible name for the full-page picker card or row.
-    pub(super) label: SharedString,
-}
-
-/// Which rows the picker's list shows, each a place in one of its lists.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct PickerMatches {
-    /// Suggested skills, first, and only while searching: they have cards of their own.
-    pub(super) suggested: Vec<usize>,
-    pub(super) all: Vec<usize>,
-}
-
-impl PickerMatches {
-    pub(super) const fn is_empty(&self) -> bool {
-        self.suggested.is_empty() && self.all.is_empty()
-    }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct Picker {
-    pub(super) lead: SharedString,
-    pub(super) suggested: Vec<PickerRow>,
-    pub(super) all: Vec<PickerRow>,
-}
-
-impl Picker {
-    pub(super) const fn is_empty(&self) -> bool {
-        self.suggested.is_empty() && self.all.is_empty()
-    }
-
-    /// The rows for `query`, matched against names in any case; without one, every skill that
-    /// is not suggested.
-    pub(super) fn matches(&self, query: &str) -> PickerMatches {
-        let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return PickerMatches {
-                suggested: Vec::new(),
-                all: (0..self.all.len()).collect(),
-            };
-        }
-        let places = |rows: &[PickerRow]| {
-            rows.iter()
-                .enumerate()
-                .filter(|(_, row)| row.name.to_lowercase().contains(&query))
-                .map(|(place, _)| place)
-                .collect()
-        };
-        PickerMatches {
-            suggested: places(&self.suggested),
-            all: places(&self.all),
-        }
-    }
-
-    /// The skill Return opens for `query`: the first that matches, else the first of all.
-    pub(super) fn first_for(&self, query: &str) -> Option<&PickerRow> {
-        if query.trim().is_empty() {
-            return self.suggested.first().or_else(|| self.all.first());
-        }
-        let matches = self.matches(query);
-        let suggested = matches
-            .suggested
-            .first()
-            .map(|place| &self.suggested[*place]);
-        suggested.or_else(|| matches.all.first().map(|place| &self.all[*place]))
-    }
-}
-
-pub(super) const MAX_SUGGESTED: usize = 3;
-
-const DRAFTED_CASES: [(TrialKind, usize, u32); 3] = [
-    (TrialKind::ShouldLoad, 5, 0),
-    (TrialKind::ShouldNotLoad, 5, 0),
-    (TrialKind::Task, 3, 1),
-];
-
-pub(super) fn picker_lead(
-    setup: &RunSetup,
-    stats: &TrialStats,
-    resource_id: &ResourceId,
-) -> String {
-    const LEAD: &str = "Pick a skill. Kitling drafts its cases, you check them, and a quick \
-                        check gives a first result";
-    if setup.models.is_empty() {
-        return format!("{LEAD}.");
-    }
-    let cases: Vec<CaseShape> = DRAFTED_CASES
-        .iter()
-        .flat_map(|&(kind, count, judge_calls)| std::iter::repeat_n((kind, judge_calls), count))
-        .enumerate()
-        .filter_map(|(index, (kind, judge_calls))| {
-            Some(CaseShape {
-                id: CaseId::try_new(format!("case-{}", index + 1)).ok()?,
-                kind,
-                judge_calls,
-            })
-        })
-        .collect();
-    let harnesses: Vec<(HarnessId, Option<String>)> = setup
-        .models
-        .iter()
-        .map(|(harness, model)| (*harness, Some(model.as_str().to_owned())))
-        .collect();
-    let work = PlannedWork::new(
-        &harnesses,
-        RunArms {
-            versions: 1,
-            without_skill: WithoutSkill::Skipped,
-        },
-        &cases,
-        RunDepth::QuickCheck,
-    );
-    let estimate = eval_estimate::estimate(&work, stats, resource_id, setup.parallelism);
-    let middle = (estimate.duration.low + estimate.duration.high) / 2;
-    let minutes = ((middle.as_secs() + 30) / 60).max(1);
-    let minutes = if minutes >= 10 {
-        (minutes + 2) / 5 * 5
-    } else {
-        minutes
-    };
-    if minutes == 1 {
-        format!("{LEAD} in about 1 minute.")
-    } else {
-        format!("{LEAD} in about {minutes} minutes.")
-    }
-}
-
-pub(super) fn usage_line(loads: RecentLoads) -> String {
-    match loads {
-        RecentLoads { week: 1, .. } => "Used once this week".to_owned(),
-        RecentLoads { week: 2.., .. } => format!("Used {} times this week", loads.week),
-        RecentLoads { month: 0, .. } => "Not used this month".to_owned(),
-        RecentLoads { month: 1, .. } => "Used once this month".to_owned(),
-        RecentLoads { month, .. } => format!("Used {month} times this month"),
-    }
-}
-
-struct PickerSkill<'a> {
-    resource_id: &'a ResourceId,
-    name: &'a str,
-    loads: RecentLoads,
-    failing: Option<QualityCheck>,
-}
-
-impl PickerSkill<'_> {
-    fn row(&self, reason: Option<QualityCheck>) -> PickerRow {
-        let usage = usage_line(self.loads);
-        let reason_text = reason.map(check_failure);
-        let line = reason_text
-            .as_deref()
-            .map_or_else(|| usage.clone(), |reason| format!("{usage}. {reason}"));
-        let label = reason_text.as_deref().map_or_else(
-            || format!("{}, {usage}", self.name),
-            |reason| format!("{}, {reason}, {usage}", self.name),
-        );
-        PickerRow {
-            resource_id: self.resource_id.clone(),
-            name: self.name.to_owned().into(),
-            usage: usage.into(),
-            reason: reason_text.map(SharedString::from),
-            line: line.into(),
-            label: label.into(),
-        }
-    }
-}
-
-fn first_failed(quality: &[QualityResult]) -> Option<QualityCheck> {
-    QualityCheck::ALL.into_iter().find(|check| {
-        quality
-            .iter()
-            .any(|result| result.check == *check && !result.passed)
-    })
-}
-
-fn picker_of(overview: &EvalOverview, setup: &RunSetup) -> Picker {
-    let loads =
-        |resource_id: &ResourceId| overview.loads.get(resource_id).copied().unwrap_or_default();
-    let mut skills: Vec<PickerSkill<'_>> = overview
-        .untested
-        .iter()
-        .filter(|skill| skill.head.is_some())
-        .map(|skill| PickerSkill {
-            resource_id: &skill.resource_id,
-            name: &skill.name,
-            loads: loads(&skill.resource_id),
-            failing: first_failed(&skill.quality),
-        })
-        .chain(
-            overview
-                .skills
-                .iter()
-                .filter(|card| sheet_action(card) == Some(SheetAction::Add))
-                .map(|card| PickerSkill {
-                    resource_id: &card.resource_id,
-                    name: &card.name,
-                    loads: loads(&card.resource_id),
-                    failing: first_failed(&card.quality),
-                }),
-        )
-        .collect();
-    let Some(first) = skills.first() else {
-        return Picker::default();
-    };
-    let lead = picker_lead(setup, &overview.trial_stats, first.resource_id).into();
-    skills.sort_by_cached_key(|skill| {
-        (
-            std::cmp::Reverse(skill.loads.week),
-            std::cmp::Reverse(skill.loads.month),
-            skill.name.to_lowercase(),
-        )
-    });
-    let used = || skills.iter().filter(|skill| skill.loads.month > 0);
-    let mut chosen: Vec<&ResourceId> = used()
-        .filter(|skill| skill.failing.is_some())
-        .take(MAX_SUGGESTED)
-        .map(|skill| skill.resource_id)
-        .collect();
-    let room = MAX_SUGGESTED - chosen.len();
-    let fill: Vec<&ResourceId> = used()
-        .filter(|skill| skill.failing.is_none())
-        .take(room)
-        .map(|skill| skill.resource_id)
-        .collect();
-    chosen.extend(fill);
-    let (suggested, rest): (Vec<&PickerSkill<'_>>, Vec<&PickerSkill<'_>>) = skills
-        .iter()
-        .partition(|skill| chosen.contains(&skill.resource_id));
-    Picker {
-        lead,
-        suggested: suggested
-            .into_iter()
-            .map(|skill| skill.row(skill.failing))
-            .collect(),
-        all: rest.into_iter().map(|skill| skill.row(None)).collect(),
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct QueuedLine {
     pub(super) line: SharedString,
     pub(super) cancel: SharedString,
@@ -2667,7 +2255,7 @@ fn row_concise_status(card: &EvalSkillCard) -> String {
     status(card)
 }
 
-fn row(
+pub(super) fn row(
     card: &EvalSkillCard,
     group: EvalGroup,
     now_ms: i64,

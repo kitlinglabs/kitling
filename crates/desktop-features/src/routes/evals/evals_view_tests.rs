@@ -1196,6 +1196,83 @@ fn a_long_picker_draws_the_rows_near_what_shows(cx: &mut gpui::TestAppContext) {
     assert!(drawn(row(500), cx), "a search finds a suggested skill");
 }
 
+/// The keys, among `ids`, of the elements Tab reaches from here, each seen whole on the page.
+fn tabbed_through(
+    ids: &[gpui::ElementId],
+    scroll: &gpui::ScrollHandle,
+    cx: &mut VisualTestContext,
+) -> Vec<gpui::ElementId> {
+    let mut reached: Vec<gpui::ElementId> = Vec::new();
+    for _ in 0..ids.len() + 40 {
+        desktop_ui::press(cx, "tab");
+        settle(cx);
+        settle(cx);
+        let page = scroll.bounds();
+        let focused = cx.update(|window, _| {
+            ids.iter()
+                .filter_map(|id| Some((id, gpui_base::test_support::find(window, &[], id)?)))
+                .find(|(_, node)| node.focused() == Some(true))
+                .map(|(id, node)| (id.clone(), node.bounds()))
+        });
+        if let Some((id, bounds)) = focused {
+            assert!(
+                bounds.top() >= page.top() && bounds.bottom() <= page.bottom(),
+                "{id:?} at {bounds:?} is outside {page:?}"
+            );
+            reached.push(id);
+        }
+        if reached.len() == ids.len() {
+            break;
+        }
+    }
+    reached
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_every_skill_of_the_picker_and_opens_it(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        let mut overview = EvalOverview {
+            untested: (0..101)
+                .map(|index| untested(&format!("skill-{index:03}")))
+                .collect(),
+            ..overview_of(Vec::new())
+        };
+        overview.loads.insert(
+            resource("skill-100"),
+            engine::eval_overview::RecentLoads { week: 5, month: 5 },
+        );
+        view.show_overview_for_test(overview, 0, cx);
+    });
+    settle(cx);
+    cx.update(|window, cx| view.read(cx).focus.clone().focus(window, cx));
+    let skills = std::iter::once(desktop_ui::keyed_id("evals-picker-suggested", "skill-100"))
+        .chain((0..100).map(|index| {
+            desktop_ui::keyed_id("evals-picker-row", format!("skill-{index:03}").as_str())
+        }))
+        .collect::<Vec<_>>();
+    let scroll = view.read_with(cx, |view, _| view.picker_scroll.clone());
+    assert_eq!(tabbed_through(&skills, &scroll, cx), skills);
+
+    let opened = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.sheet.is_some());
+    for key in ["enter", "space"] {
+        assert!(!opened(cx));
+        desktop_ui::press(cx, key);
+        settle(cx);
+        assert!(opened(cx), "{key} opens the last skill's sheet");
+        view.update(cx, |view, cx| {
+            if let Some(dialog) = view.sheet_dialog.take() {
+                dialog.close(cx);
+            }
+            view.sheet = None;
+            view.close_detail(cx);
+        });
+        settle(cx);
+    }
+}
+
 #[gpui::test]
 fn empty_picker_page_renders_suggested_cards_and_opens_sheet_on_click(
     cx: &mut gpui::TestAppContext,
@@ -1255,6 +1332,41 @@ fn overview_cards_open_detail_and_back_returns_to_overview(cx: &mut gpui::TestAp
     click("evals-back", cx);
     settle(cx);
     assert_eq!(selected(&view, cx), None, "back returns to overview");
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_every_skill_with_evals_and_opens_it(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    settle(cx);
+    cx.update(|window, cx| view.read(cx).focus.clone().focus(window, cx));
+    let rows = cx.update(|window, _| crate::test_harness::keyed_rows("evals-row", window));
+    assert_eq!(rows.len(), 3);
+    let mut reached = Vec::new();
+    for _ in 0..40 {
+        desktop_ui::press(cx, "tab");
+        settle(cx);
+        reached.extend(cx.update(|window, _| {
+            rows.iter()
+                .find(|row| rendered_node(window, (*row).clone()).focused() == Some(true))
+                .cloned()
+        }));
+        if reached.len() == rows.len() {
+            break;
+        }
+    }
+    assert_eq!(reached, rows);
+    desktop_ui::press(cx, "space");
+    settle(cx);
+    let opened = selected(&view, cx).unwrap_or_else(|| panic!("Space opens the last row"));
+    assert_eq!(
+        rows.last(),
+        Some(&desktop_ui::keyed_id("evals-row", opened))
+    );
 }
 
 /// A busy Library is asked again quietly: the page goes on loading, then shows what it read.

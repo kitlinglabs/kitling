@@ -6,8 +6,8 @@
 use super::eval_sheet::{
     self as copy, CaseSection, PassesWhen, SheetCase, SheetModel, SheetPhase, SheetProblem,
 };
-use super::evals_presenters::change_failed;
 use super::model_picker::ModelCatalogs;
+use super::run_notices::change_failed;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use desktop_app::eval_drafts::{DraftCancel, DraftResult, DraftTarget, EvalDrafts};

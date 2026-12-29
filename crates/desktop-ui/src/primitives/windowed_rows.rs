@@ -6,7 +6,8 @@
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FocusHandle, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Style, Window, point, px, relative, size,
+    InspectorElementId, IntoElement, LayoutId, Pixels, ScrollHandle, Style, Window, point, px,
+    relative, size,
 };
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -18,14 +19,17 @@ const OVERDRAW: usize = 8;
 
 type RenderRow = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
-/// `count` rows, each `row_height` tall. `row` must draw a row of that height.
+/// `count` rows, each `row_height` tall, on the page `scroll` scrolls. `row` must draw a row of
+/// that height.
 ///
 /// The keyboard reaches every row: the first, the last, and those beside the focused one are
-/// always drawn, so Tab and Shift-Tab always have the next row to move to.
+/// always drawn, so Tab and Shift-Tab always have the next row to move to, and the page scrolls
+/// to the one they land on.
 pub struct WindowedRows {
     id: ElementId,
     count: usize,
     row_height: Pixels,
+    scroll: ScrollHandle,
     row: RenderRow,
 }
 
@@ -33,19 +37,35 @@ pub fn windowed_rows(
     id: impl Into<ElementId>,
     count: usize,
     row_height: Pixels,
+    scroll: &ScrollHandle,
     row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> WindowedRows {
     WindowedRows {
         id: id.into(),
         count,
         row_height,
+        scroll: scroll.clone(),
         row: Box::new(row),
     }
 }
 
 /// The rows drawn in the last frame, each with the handle that tells whether it holds focus.
 #[derive(Default)]
-struct DrawnRows(Vec<(usize, FocusHandle)>);
+struct DrawnRows {
+    rows: Vec<(usize, FocusHandle)>,
+    focused: Option<usize>,
+}
+
+/// How far to move a page showing `page` so that all of `row` shows, both in window pixels.
+fn distance_into_view(row: Range<Pixels>, page: Range<Pixels>) -> Pixels {
+    if row.start < page.start {
+        page.start - row.start
+    } else if row.end > page.end {
+        page.end - row.end
+    } else {
+        px(0.)
+    }
+}
 
 /// The rows whose place is within `visible`, in pixels from the top of the first.
 #[expect(
@@ -115,15 +135,31 @@ impl Element for WindowedRows {
         window.with_element_state(id, |last: Option<DrawnRows>, window| {
             let last = last.unwrap_or_default();
             let focused = last
-                .0
+                .rows
                 .iter()
                 .find(|(_, focus)| focus.contains_focused(window, cx))
                 .map(|(row, _)| *row);
+            // Only when the keyboard moved focus: a click must not move the row under the
+            // pointer, and a page scrolled away from the focused row stays where it was put.
+            if let Some(row) = focused
+                && last.focused != focused
+                && window.last_input_was_keyboard()
+            {
+                let top = bounds.top() + self.row_height * row;
+                let page = self.scroll.bounds();
+                let distance =
+                    distance_into_view(top..top + self.row_height, page.top()..page.bottom());
+                if distance != px(0.) {
+                    self.scroll
+                        .set_offset(self.scroll.offset() + point(px(0.), distance));
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            }
             let mut rows = Vec::new();
             let mut drawn = Vec::new();
             for row in rows_to_draw(shown, focused, self.count) {
                 let focus = last
-                    .0
+                    .rows
                     .iter()
                     .find(|(last, _)| *last == row)
                     .map_or_else(|| cx.focus_handle(), |(_, focus)| focus.clone());
@@ -148,7 +184,13 @@ impl Element for WindowedRows {
                 rows.push(element);
                 drawn.push((row, focus));
             }
-            (rows, DrawnRows(drawn))
+            (
+                rows,
+                DrawnRows {
+                    rows: drawn,
+                    focused,
+                },
+            )
         })
     }
 

@@ -139,6 +139,7 @@ impl UsageView {
     /// The rows at `places` of one of `page`'s lists, each drawn by `row`; `actions` go below
     /// the row whose place among `places` they come with.
     fn windowed(
+        &self,
         slug: &str,
         page: &Rc<UsagePage>,
         places: Vec<usize>,
@@ -149,6 +150,7 @@ impl UsageView {
         let places = Rc::<[usize]>::from(places);
         let row = Rc::new(row);
         let view = cx.weak_entity();
+        let scroll = &self.scroll;
         let rows = |part: &str, range: std::ops::Range<usize>| {
             let (page, places, row, view) = (
                 Rc::clone(page),
@@ -161,6 +163,7 @@ impl UsageView {
                 SharedString::from(format!("usage-rows-{slug}-{part}")),
                 range.len(),
                 px(LOAD_ROW_HEIGHT),
+                scroll,
                 move |index, _, cx| {
                     let place = places[first + index];
                     view.update(cx, |view, cx| row(view, &page, place, cx))
@@ -860,7 +863,7 @@ impl UsageView {
                     .position(|row| row.resource_id == *open)?;
                 Some((at, Self::load_row_actions(&group.rows[at], cx)))
             });
-            Self::windowed(
+            self.windowed(
                 slug,
                 page,
                 places,
@@ -1551,7 +1554,7 @@ impl UsageView {
             let load = earning?.rows.get(used.rows[places[at]].earning?)?;
             Some((at, Self::load_row_actions(load, cx)))
         });
-        let rows = Self::windowed(
+        let rows = self.windowed(
             "used",
             page,
             places,
