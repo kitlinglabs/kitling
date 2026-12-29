@@ -445,6 +445,15 @@ pub(crate) fn uninstall_notice(offer: &UninstallOffer, failure: Option<&str>) ->
     }
 }
 
+/// Said once a Resource is deleted; `copies` is how many left the harnesses' folders with it.
+pub(crate) fn deleted_notice(name: &str, copies: usize) -> String {
+    if copies == 0 {
+        return format!("Deleted {name}");
+    }
+    let copies = counted(copies, "copy", "copies");
+    format!("Deleted {name} and {copies} in your AI harnesses")
+}
+
 fn row_reason(artifact: &DeletionArtifactPlan) -> String {
     match artifact.reason {
         Some(DeletionBlock::ChangedInHarness) => format!(
@@ -477,11 +486,7 @@ fn blocked_clause(plan: &ResourceDeletionPlan) -> String {
         .filter(|artifact| is_problem(artifact))
         .collect::<Vec<_>>();
     let count = blocking.len();
-    let copies = if count == 1 {
-        "1 copy".to_owned()
-    } else {
-        format!("{count} copies")
-    };
+    let copies = counted(count, "copy", "copies");
     let (is, its) = if count == 1 {
         ("is", "its")
     } else {

@@ -8,7 +8,7 @@ use crate::presenters::{LIBRARY_BUSY, user_operation_error};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::delete_sheet_presenters::{
-    COULDNT_CHECK, MemberReview, SheetAction, SheetMember, skill_switches,
+    COULDNT_CHECK, MemberReview, SheetAction, SheetMember, deleted_notice, skill_switches,
 };
 use crate::routes::resources::delete_sheet_view::DeleteSheetView;
 use crate::routes::resources::resource_presenters::{
@@ -859,8 +859,9 @@ impl ResourceRoute {
                             }
                             crate::shell::native_sheet::push_host_notification(
                                 window,
-                                Notification::success(format!(
-                                    "Deleted {resource_name} and {native_artifact_count} native locations"
+                                Notification::success(deleted_notice(
+                                    &resource_name,
+                                    native_artifact_count,
                                 )),
                                 cx,
                             );

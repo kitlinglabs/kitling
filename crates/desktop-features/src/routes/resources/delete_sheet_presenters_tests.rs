@@ -73,6 +73,18 @@ fn sentence(body: &SheetBody) -> &str {
 }
 
 #[test]
+fn a_delete_says_how_many_copies_went_with_it() {
+    assert_eq!(
+        [0, 1, 2].map(|copies| deleted_notice("Review", copies)),
+        [
+            "Deleted Review",
+            "Deleted Review and 1 copy in your AI harnesses",
+            "Deleted Review and 2 copies in your AI harnesses",
+        ]
+    );
+}
+
+#[test]
 fn installed_nowhere_removes_it_from_the_library_alone() {
     let members = [skill("Code Review", Vec::new())];
     let body = sheet_body(&members, &[], HOME);

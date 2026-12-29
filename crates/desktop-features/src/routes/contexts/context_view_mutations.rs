@@ -3,7 +3,7 @@
 
 use super::{ContextView, Copied, load_words};
 use crate::features::collection_route::StackedPane;
-use crate::presenters::user_operation_error;
+use crate::presenters::{counted, user_operation_error};
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use domain::content_proposal::ContextSave;
@@ -635,30 +635,33 @@ impl ContextView {
         let size = crate::routes::usage::usage_presenters::tokens_label(import.token_count);
         let skipped = import_skip_summary(&import);
         let large = import.token_count > LARGE_IMPORT_TOKENS;
-        let (question, buttons): (String, Vec<gpui::PromptButton>) = match &project {
-            Some(project) => (
-                format!(
-                    "“{title}” is in the {} project. Reference its {} files so the context always reads them as they are now, or copy them in as notes?",
-                    project.name,
-                    import.notes.len()
-                ),
-                vec![
-                    gpui::PromptButton::cancel("Cancel"),
-                    gpui::PromptButton::new("Copy as notes"),
-                    gpui::PromptButton::ok("Reference files"),
-                ],
-            ),
-            None => (
-                format!(
-                    "Copy {} files ({size}) from “{title}” into a new context?",
-                    import.notes.len()
-                ),
-                vec![
-                    gpui::PromptButton::cancel("Cancel"),
-                    gpui::PromptButton::ok("Import"),
-                ],
-            ),
-        };
+        let count = import.notes.len();
+        let (question, buttons) = project.as_ref().map_or_else(
+            || {
+                (
+                    copy_question(&title, count, &size),
+                    vec![
+                        gpui::PromptButton::cancel("Cancel"),
+                        gpui::PromptButton::ok("Import"),
+                    ],
+                )
+            },
+            |project| {
+                let (copy, reference) = if count == 1 {
+                    ("Copy as a note", "Reference file")
+                } else {
+                    ("Copy as notes", "Reference files")
+                };
+                (
+                    reference_question(&title, &project.name, count),
+                    vec![
+                        gpui::PromptButton::cancel("Cancel"),
+                        gpui::PromptButton::new(copy),
+                        gpui::PromptButton::ok(reference),
+                    ],
+                )
+            },
+        );
         if project.is_none() && !large && skipped.is_none() {
             self.save_import(title, import, None, None, window, cx);
             return;
@@ -762,6 +765,23 @@ fn split_inside(root: &Path, paths: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
     (inside, outside)
 }
 
+fn reference_question(title: &str, project: &str, count: usize) -> String {
+    let files = counted(count, "file", "files");
+    let (reads, copies) = if count == 1 {
+        ("it as it is now", "it in as a note")
+    } else {
+        ("them as they are now", "them in as notes")
+    };
+    format!(
+        "“{title}” is in the {project} project. Reference its {files} so the context always reads {reads}, or copy {copies}?"
+    )
+}
+
+fn copy_question(title: &str, count: usize, size: &str) -> String {
+    let files = counted(count, "file", "files");
+    format!("Copy {files} ({size}) from “{title}” into a new context?")
+}
+
 fn import_skip_summary(import: &FolderImport) -> Option<String> {
     if import.skipped.is_empty() && import.ignored_count == 0 {
         return None;
@@ -777,11 +797,8 @@ fn import_skip_summary(import: &FolderImport) -> Option<String> {
             .map(|(reason, count)| format!("{count} {reason}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let count = import.skipped.len();
-        parts.push(format!(
-            "{count} {} ({reasons})",
-            if count == 1 { "file" } else { "files" }
-        ));
+        let files = counted(import.skipped.len(), "file", "files");
+        parts.push(format!("{files} ({reasons})"));
     }
     if import.ignored_count > 0 {
         parts.push(format!("{} hidden or ignored", import.ignored_count));
@@ -793,6 +810,24 @@ fn import_skip_summary(import: &FolderImport) -> Option<String> {
 mod tests {
     use super::*;
     use engine::context_import::SkipReason;
+
+    #[test]
+    fn an_import_asks_about_one_file_or_many() {
+        assert_eq!(
+            [1, 2].map(|count| copy_question("notes", count, "3k tokens")),
+            [
+                "Copy 1 file (3k tokens) from “notes” into a new context?",
+                "Copy 2 files (3k tokens) from “notes” into a new context?",
+            ]
+        );
+        assert_eq!(
+            [1, 2].map(|count| reference_question("notes", "api", count)),
+            [
+                "“notes” is in the api project. Reference its 1 file so the context always reads it as it is now, or copy it in as a note?",
+                "“notes” is in the api project. Reference its 2 files so the context always reads them as they are now, or copy them in as notes?",
+            ]
+        );
+    }
 
     #[test]
     fn the_skip_summary_counts_reasons() {
