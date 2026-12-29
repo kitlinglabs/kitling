@@ -1072,6 +1072,24 @@ fn a_harness_says_whether_it_is_signed_in_by_its_check() -> TestResult {
     Ok(())
 }
 
+/// A check that never answered says nothing about the login: one that hung, and one whose
+/// interpreter (`env node`) isn't there.
+#[test]
+fn a_sign_in_check_that_does_not_answer_is_not_a_sign_out() -> TestResult {
+    use super::probe::{SignIn, signed_in, signed_in_within};
+    let fixture = skill()?;
+    let hung = fake_harness(fixture.folder.path(), "exec sleep 60")?;
+    assert_eq!(
+        signed_in_within(&hung, &lookup, Duration::from_millis(200)),
+        SignIn::Unknown
+    );
+    for status in [126, 127] {
+        let unrunnable = fake_harness(fixture.folder.path(), &format!("exit {status}"))?;
+        assert_eq!(signed_in(&unrunnable, &lookup), SignIn::Unknown, "{status}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_question_answered_without_end_is_stopped() -> TestResult {
     let folder = TempDir::new()?;

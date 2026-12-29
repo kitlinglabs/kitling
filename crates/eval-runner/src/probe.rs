@@ -14,7 +14,7 @@ use harnesses::spec::display_name;
 use harnesses::trial::{Env, Next};
 
 use super::environment::{command_path, login_environment};
-use super::process::{self, Stdin};
+use super::process::{self, Ending, Stdin};
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -130,6 +130,14 @@ pub enum SignIn {
 
 #[must_use]
 pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
+    signed_in_within(setup, env, LOGIN_CHECK_TIMEOUT)
+}
+
+pub(super) fn signed_in_within(
+    setup: &HarnessSetup,
+    env: Env<'_>,
+    check_timeout: Duration,
+) -> SignIn {
     if setup.spec.login_check_args.is_empty() {
         return SignIn::Unknown;
     }
@@ -141,12 +149,19 @@ pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
     match process::run(
         &mut check,
         Stdin::Null,
-        LOGIN_CHECK_TIMEOUT,
+        check_timeout,
         &AtomicBool::new(false),
         |_| Next::Continue,
     ) {
-        Ok(finished) if finished.status.is_some_and(|status| status.success()) => SignIn::SignedIn,
-        Ok(finished) if finished.status.is_some() => SignIn::SignedOut,
+        // A check stopped at its timeout has a status too, but never answered.
+        Ok(finished) if finished.ending == Ending::Exited => {
+            match finished.status.and_then(|status| status.code()) {
+                Some(0) => SignIn::SignedIn,
+                // The command, or the interpreter it names, couldn't be run.
+                Some(126 | 127) | None => SignIn::Unknown,
+                Some(_) => SignIn::SignedOut,
+            }
+        }
         Ok(_) | Err(_) => SignIn::Unknown,
     }
 }
