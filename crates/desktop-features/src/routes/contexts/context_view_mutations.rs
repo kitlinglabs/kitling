@@ -1,7 +1,7 @@
 //! Context changes requested from the Contexts route: naming, describing, deleting, files,
 //! importing a folder, copying, and submitting.
 
-use super::{ContextView, Copied, load_words};
+use super::{COPY, ContextView, Copied, load_words};
 use crate::features::collection_route::StackedPane;
 use crate::presenters::{counted, user_operation_error};
 use desktop_app::workspace_selection::WorkspaceSelection;
@@ -514,17 +514,14 @@ impl ContextView {
         let Some(id) = self.selected_collection_id.clone() else {
             return;
         };
-        let Some(handle) = self.collections.request_handle().cloned() else {
+        if self.collections.request_handle().is_none() {
             self.error = Some(crate::presenters::LIBRARY_REOPENING.into());
             cx.notify();
             return;
-        };
+        }
         // Files may have changed since the last render, so render again and copy that.
         self.pending_copy = true;
-        self.copy_busy.reset();
-        if !handle.request_context_render(id) {
-            self.copy_busy_or_fail(cx);
-        }
+        COPY.start(self, &id, cx);
     }
 
     pub(super) fn copy_load_words(&mut self, cx: &mut Context<Self>) {

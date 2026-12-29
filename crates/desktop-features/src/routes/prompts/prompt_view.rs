@@ -12,7 +12,7 @@ use gpui_component::{
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::busy_backoff::BusyRetry;
+use crate::busy_backoff::{BusyRetry, RetriedRead};
 use crate::features::collection_route::{
     AuthoredNoun, ListMove, PaneLayout, StackedPane, authoring_completion_message, move_list_focus,
 };
@@ -187,6 +187,28 @@ pub struct PromptView {
 
 impl EventEmitter<PromptViewEvent> for PromptView {}
 
+static DETAIL: RetriedRead<PromptView, PromptId> = RetriedRead {
+    what: "the chosen prompt",
+    retries: |view| &mut view.detail_busy,
+    ask: |view, id| {
+        let handle = view.prompts.request_handle()?;
+        view.shows_prompt(id)
+            .then(|| handle.request_prompt_detail(id))
+    },
+    fail: |view, id| view.fail_detail(id.clone()),
+};
+
+/// A row's Copy, which reads the prompt first.
+static COPY: RetriedRead<PromptView, PromptId> = RetriedRead {
+    what: "a prompt to copy",
+    retries: |view| &mut view.copy_busy,
+    ask: |view, id| {
+        let handle = view.prompts.request_handle()?;
+        (view.pending_copy.as_ref() == Some(id)).then(|| handle.request_prompt_detail(id))
+    },
+    fail: |view, _| view.fail_copy(),
+};
+
 impl PromptView {
     fn receive_prompt_query(
         &mut self,
@@ -212,20 +234,17 @@ impl PromptView {
             && let Some(snapshot) = handle.snapshot::<Prompt>(key)
         {
             match observe(snapshot) {
-                Observed::Busy { .. } => self.copy_busy_or_fail(cx),
+                Observed::Busy { .. } => COPY.busy(self, &copy_id, cx),
                 Observed::Failed { error, .. } => {
                     tracing::warn!(%error, "a copied prompt could not be read");
-                    self.fail_copy(cx);
+                    self.fail_copy();
+                    cx.notify();
                 }
                 Observed::Ready(prompt) => {
                     self.pending_copy = None;
                     copy_prompt_from_list(&prompt, window, cx);
                 }
-                Observed::NeedsRead(_) => {
-                    if !handle.request_prompt_detail(&copy_id) {
-                        self.copy_busy_or_fail(cx);
-                    }
-                }
+                Observed::NeedsRead(_) => COPY.request(self, &copy_id, cx),
                 Observed::Waiting(_) => {}
             }
         }
@@ -243,10 +262,7 @@ impl PromptView {
                 return;
             };
             match observe(snapshot) {
-                Observed::Busy { .. } => {
-                    self.detail_busy(&id, cx);
-                    cx.notify();
-                }
+                Observed::Busy { .. } => DETAIL.busy(self, &id, cx),
                 Observed::Failed { error, .. } => {
                     if matches!(error.failure_class(), FailureClass::NotFound) {
                         // Deleted elsewhere, so this page never saw it go: it closes as a delete
@@ -264,7 +280,7 @@ impl PromptView {
                     self.accept_prompt(Arc::unwrap_or_clone(prompt), window, cx);
                     cx.notify();
                 }
-                Observed::NeedsRead(_) => self.request_detail(&id, &handle, cx),
+                Observed::NeedsRead(_) => DETAIL.request(self, &id, cx),
                 Observed::Waiting(_) => {}
             }
         }
@@ -407,11 +423,8 @@ impl PromptView {
                 if let Ok(prompt_id) = PromptId::try_new(prompt_id) {
                     // Still open from before, it is read again: it may have been deleted
                     // elsewhere since, which only its read can tell.
-                    if self.shows_prompt(&prompt_id)
-                        && let Some(handle) = self.prompts.request_handle().cloned()
-                    {
-                        self.detail_busy.reset();
-                        self.request_detail(&prompt_id, &handle, cx);
+                    if self.shows_prompt(&prompt_id) {
+                        DETAIL.start(self, &prompt_id, cx);
                     }
                     self.edit_prompt(&prompt_id, window, cx);
                 }
@@ -545,45 +558,19 @@ impl PromptView {
         request_handle: Option<LibraryRequestHandle>,
         cx: &mut Context<Self>,
     ) {
-        self.prompts.set_request_handle(request_handle.clone());
+        self.prompts.set_request_handle(request_handle);
         // A row's copy waiting on its read: the read went with the old subscription, so the
         // attach reads it again and the copy still happens.
-        if let (Some(id), Some(handle)) = (self.pending_copy.clone(), &request_handle)
-            && !handle.request_prompt_detail(&id)
-        {
-            self.copy_busy_or_fail(cx);
+        if let Some(id) = self.pending_copy.clone() {
+            COPY.request(self, &id, cx);
         }
         // A read in flight went with the old subscription. Its row is selected, so a click would
         // do nothing: the pane reads it again.
-        if let PromptPane::Loading(load) = &self.pane
-            && let Some(handle) = request_handle
-        {
+        if let PromptPane::Loading(load) = &self.pane {
             let id = load.id.clone();
-            self.request_detail(&id, &handle, cx);
+            DETAIL.request(self, &id, cx);
         }
         cx.notify();
-    }
-
-    fn request_detail(&mut self, id: &PromptId, handle: &LibraryRequestHandle, cx: &Context<Self>) {
-        if !handle.request_prompt_detail(id) {
-            self.detail_busy(id, cx);
-        }
-    }
-
-    fn detail_busy(&mut self, id: &PromptId, cx: &Context<Self>) {
-        let retry = id.clone();
-        let retried = self.detail_busy.schedule(cx, move |view, cx| {
-            if view.shows_prompt(&retry)
-                && let Some(handle) = view.prompts.request_handle().cloned()
-            {
-                view.request_detail(&retry, &handle, cx);
-                cx.notify();
-            }
-        });
-        if !retried {
-            tracing::warn!("the chosen prompt stayed busy past every retry");
-            self.fail_detail(id.clone());
-        }
     }
 
     fn fail_detail(&mut self, id: PromptId) {
@@ -591,32 +578,9 @@ impl PromptView {
         self.pane.fail(id);
     }
 
-    fn copy_busy_or_fail(&mut self, cx: &mut Context<Self>) {
-        if self.pending_copy.is_none() {
-            return;
-        }
-        let retried = self.copy_busy.schedule(cx, |view, cx| {
-            let Some(id) = view.pending_copy.clone() else {
-                return;
-            };
-            let requested = view
-                .prompts
-                .request_handle()
-                .is_some_and(|handle| handle.request_prompt_detail(&id));
-            if !requested {
-                view.copy_busy_or_fail(cx);
-            }
-        });
-        if !retried {
-            tracing::warn!("a copied prompt stayed busy past every retry");
-            self.fail_copy(cx);
-        }
-    }
-
-    fn fail_copy(&mut self, cx: &mut Context<Self>) {
+    fn fail_copy(&mut self) {
         self.pending_copy = None;
         self.error = Some(PROMPT_COPY_FAILED.into());
-        cx.notify();
     }
 
     fn shows_prompt(&self, id: &PromptId) -> bool {
@@ -663,8 +627,7 @@ impl PromptView {
             self.accept_prompt(Arc::unwrap_or_clone(prompt), window, cx);
         }
         if !can_reuse_clean_cache {
-            self.detail_busy.reset();
-            self.request_detail(id, &request_handle, cx);
+            DETAIL.start(self, id, cx);
         }
         cx.notify();
     }
@@ -682,10 +645,7 @@ impl PromptView {
             return;
         }
         self.pending_copy = Some(id.clone());
-        self.copy_busy.reset();
-        if !request_handle.request_prompt_detail(id) {
-            self.copy_busy_or_fail(cx);
-        }
+        COPY.start(self, id, cx);
     }
 
     pub(crate) fn lifecycle_saving(&self) -> bool {

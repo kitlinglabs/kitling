@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::busy_backoff::BusyRetry;
+use crate::busy_backoff::{BusyRetry, RetriedRead};
 use crate::features::collection_route::{
     AuthoredNoun, PaneLayout, StackedPane, authoring_completion_message,
 };
@@ -150,6 +150,40 @@ pub struct ContextView {
     _subscriptions: Vec<Subscription>,
 }
 
+static DETAIL: RetriedRead<ContextView, str> = RetriedRead {
+    what: "the chosen Context",
+    retries: |view| &mut view.detail_busy,
+    ask: |view, id| {
+        let handle = view.collections.request_handle()?;
+        (view.selected_collection_id.as_deref() == Some(id))
+            .then(|| handle.request_context_collection(id.to_owned()))
+    },
+    fail: |view, _| view.fail_detail(),
+};
+
+static DOCUMENT: RetriedRead<ContextView, str> = RetriedRead {
+    what: "the chosen note",
+    retries: |view| &mut view.document_busy,
+    ask: |view, id| {
+        let handle = view.collections.request_handle()?;
+        (view.selected_document_id.as_deref() == Some(id))
+            .then(|| handle.request_context_document(id.to_owned()))
+    },
+    fail: ContextView::fail_document,
+};
+
+/// Copy, which renders the Context first.
+pub(super) static COPY: RetriedRead<ContextView, str> = RetriedRead {
+    what: "the Context to copy",
+    retries: |view| &mut view.copy_busy,
+    ask: |view, id| {
+        let handle = view.collections.request_handle()?;
+        (view.pending_copy && view.selected_collection_id.as_deref() == Some(id))
+            .then(|| handle.request_context_render(id.to_owned()))
+    },
+    fail: |view, _| view.fail_copy(),
+};
+
 impl ContextView {
     fn receive_context_query(
         &mut self,
@@ -167,14 +201,14 @@ impl ContextView {
                 if self.selected_collection_id.as_deref() == Some(id.as_str()) =>
             {
                 if let Some(snapshot) = handle.snapshot::<ContextCollection>(key) {
-                    self.receive_collection_detail_snapshot(id, &handle, snapshot, cx);
+                    self.receive_collection_detail_snapshot(id, snapshot, cx);
                 }
             }
             LibraryQueryKey::ContextRendered(id)
                 if self.selected_collection_id.as_deref() == Some(id.as_str()) =>
             {
                 if let Some(snapshot) = handle.snapshot::<RenderedContext>(key) {
-                    self.receive_rendered_snapshot(id, &handle, snapshot, cx);
+                    self.receive_rendered_snapshot(id, snapshot, cx);
                 }
             }
             LibraryQueryKey::ContextDocument(id)
@@ -193,13 +227,12 @@ impl ContextView {
     fn receive_collection_detail_snapshot(
         &mut self,
         id: &str,
-        handle: &LibraryRequestHandle,
         snapshot: QuerySnapshot<Arc<ContextCollection>>,
         cx: &mut Context<Self>,
     ) {
         let shown = match observe(snapshot) {
             Observed::Busy { .. } => {
-                self.detail_busy(id, cx);
+                DETAIL.busy(self, id, cx);
                 None
             }
             Observed::Failed { error, .. } => {
@@ -219,7 +252,7 @@ impl ContextView {
             Observed::Ready(detail) => Some(detail),
             Observed::Waiting(retained) => retained,
             Observed::NeedsRead(retained) => {
-                self.read_detail(id, handle, cx);
+                DETAIL.request(self, id, cx);
                 retained
             }
         };
@@ -234,7 +267,6 @@ impl ContextView {
     fn receive_rendered_snapshot(
         &mut self,
         id: &str,
-        handle: &LibraryRequestHandle,
         snapshot: QuerySnapshot<Arc<RenderedContext>>,
         cx: &mut Context<Self>,
     ) {
@@ -242,14 +274,14 @@ impl ContextView {
             // A copy whose render failed ends here, so no later render copies unasked.
             Observed::Busy { retained, .. } => {
                 if self.pending_copy {
-                    self.copy_busy_or_fail(cx);
+                    COPY.busy(self, id, cx);
                 }
                 retained
             }
             Observed::Failed { retained, error } => {
                 if self.pending_copy {
                     tracing::warn!(%error, "the Context could not be rendered to copy");
-                    self.fail_copy(cx);
+                    self.fail_copy();
                 }
                 retained
             }
@@ -262,9 +294,7 @@ impl ContextView {
             }
             Observed::Waiting(retained) => retained,
             Observed::NeedsRead(retained) => {
-                if !handle.request_context_render(id.to_owned()) {
-                    self.copy_busy_or_fail(cx);
-                }
+                self.read_render(id, cx);
                 retained
             }
         };
@@ -282,10 +312,7 @@ impl ContextView {
         cx: &mut Context<Self>,
     ) {
         match observe(snapshot) {
-            Observed::Busy { .. } => {
-                self.document_busy(id, cx);
-                cx.notify();
-            }
+            Observed::Busy { .. } => DOCUMENT.busy(self, id, cx),
             Observed::Failed { error, .. } => {
                 tracing::warn!(%error, "the chosen note could not be read");
                 self.fail_document(id);
@@ -295,7 +322,7 @@ impl ContextView {
                 self.accept_document(Arc::unwrap_or_clone(document), window, cx);
                 cx.notify();
             }
-            Observed::NeedsRead(_) => self.read_document(id, cx),
+            Observed::NeedsRead(_) => DOCUMENT.request(self, id, cx),
             Observed::Waiting(_) => {}
         }
     }
@@ -456,7 +483,7 @@ impl ContextView {
         });
         if let Some(id) = unread {
             self.document_key = Some(LibraryQueryKey::ContextDocument(id.clone()));
-            self.read_document(&id, cx);
+            DOCUMENT.request(self, &id, cx);
         }
         cx.notify();
     }
@@ -556,54 +583,6 @@ impl ContextView {
         });
     }
 
-    fn read_detail(&mut self, id: &str, handle: &LibraryRequestHandle, cx: &Context<Self>) {
-        if !handle.request_context_collection(id.to_owned()) {
-            self.detail_busy(id, cx);
-        }
-    }
-
-    fn detail_busy(&mut self, id: &str, cx: &Context<Self>) {
-        let id = id.to_owned();
-        let retried = self.detail_busy.schedule(cx, move |view, cx| {
-            if view.selected_collection_id.as_deref() == Some(id.as_str())
-                && let Some(handle) = view.collections.request_handle().cloned()
-            {
-                view.read_detail(&id, &handle, cx);
-                cx.notify();
-            }
-        });
-        if !retried {
-            tracing::warn!("the chosen Context stayed busy past every retry");
-            self.fail_detail();
-        }
-    }
-
-    fn read_document(&mut self, id: &str, cx: &Context<Self>) {
-        let Some(handle) = self.collections.request_handle() else {
-            return;
-        };
-        if !handle.request_context_document(id.to_owned()) {
-            self.document_busy(id, cx);
-        }
-    }
-
-    fn document_busy(&mut self, id: &str, cx: &Context<Self>) {
-        let id = id.to_owned();
-        let retried = self.document_busy.schedule(cx, {
-            let id = id.clone();
-            move |view, cx| {
-                if view.selected_document_id.as_deref() == Some(id.as_str()) {
-                    view.read_document(&id, cx);
-                    cx.notify();
-                }
-            }
-        });
-        if !retried {
-            tracing::warn!("the chosen note stayed busy past every retry");
-            self.fail_document(&id);
-        }
-    }
-
     fn fail_document(&mut self, id: &str) {
         let open = self
             .authoring
@@ -619,35 +598,9 @@ impl ContextView {
         );
     }
 
-    pub(super) fn copy_busy_or_fail(&mut self, cx: &mut Context<Self>) {
-        if !self.pending_copy {
-            return;
-        }
-        let retried = self.copy_busy.schedule(cx, |view, cx| {
-            if !view.pending_copy {
-                return;
-            }
-            let requested = match (
-                view.selected_collection_id.clone(),
-                view.collections.request_handle(),
-            ) {
-                (Some(id), Some(handle)) => handle.request_context_render(id),
-                _ => false,
-            };
-            if !requested {
-                view.copy_busy_or_fail(cx);
-            }
-        });
-        if !retried {
-            tracing::warn!("Copy's render stayed busy past every retry");
-            self.fail_copy(cx);
-        }
-    }
-
-    fn fail_copy(&mut self, cx: &mut Context<Self>) {
+    fn fail_copy(&mut self) {
         self.pending_copy = false;
         self.error = Some(CONTEXT_COPY_FAILED.into());
-        cx.notify();
     }
 
     fn collections_changed(&mut self, update: PageUpdate, window: &Window, cx: &mut Context<Self>) {
@@ -752,12 +705,18 @@ impl ContextView {
     }
 
     fn request_detail(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(handle) = self.collections.request_handle().cloned() else {
-            return;
-        };
-        self.read_detail(id, &handle, cx);
-        if !handle.request_context_render(id.to_owned()) {
-            self.copy_busy_or_fail(cx);
+        DETAIL.request(self, id, cx);
+        self.read_render(id, cx);
+    }
+
+    /// Reads the text the page shows, which a Copy may be waiting for.
+    fn read_render(&mut self, id: &str, cx: &mut Context<Self>) {
+        let refused = self
+            .collections
+            .request_handle()
+            .is_some_and(|handle| !handle.request_context_render(id.to_owned()));
+        if refused && self.pending_copy {
+            COPY.busy(self, id, cx);
         }
     }
 
@@ -861,8 +820,7 @@ impl ContextView {
             cx.notify();
             return;
         }
-        self.document_busy.reset();
-        self.read_document(id, cx);
+        DOCUMENT.start(self, id, cx);
         cx.notify();
     }
 

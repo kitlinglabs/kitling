@@ -66,6 +66,47 @@ impl BusyRetry {
     }
 }
 
+/// One read a view waits on, with what every such read does alike: one the Library can't take, or
+/// answers busy, is asked again after each pause while the view still wants it, and one busy past
+/// the last pause has failed.
+pub(crate) struct RetriedRead<T, I: ?Sized> {
+    /// Names the read in the log: "the chosen prompt".
+    pub(crate) what: &'static str,
+    pub(crate) retries: fn(&mut T) -> &mut BusyRetry,
+    /// Asks for the read, and says whether the Library took it. `None` when the view no longer
+    /// wants it, or has no Library to ask: attaching one asks again.
+    pub(crate) ask: fn(&T, &I) -> Option<bool>,
+    pub(crate) fail: fn(&mut T, &I),
+}
+
+impl<T: 'static, I: ?Sized + ToOwned<Owned: 'static> + 'static> RetriedRead<T, I> {
+    /// Asks for a read just chosen, with every pause ahead of it.
+    pub(crate) fn start(&'static self, view: &mut T, id: &I, cx: &mut Context<T>) {
+        (self.retries)(view).reset();
+        self.request(view, id, cx);
+    }
+
+    pub(crate) fn request(&'static self, view: &mut T, id: &I, cx: &mut Context<T>) {
+        if (self.ask)(view, id) == Some(false) {
+            self.busy(view, id, cx);
+        }
+    }
+
+    /// The Library was busy: asks again after the next pause, or fails the read past the last.
+    pub(crate) fn busy(&'static self, view: &mut T, id: &I, cx: &mut Context<T>) {
+        let again = id.to_owned();
+        let scheduled = (self.retries)(view).schedule(cx, move |view, cx| {
+            self.request(view, std::borrow::Borrow::borrow(&again), cx);
+            cx.notify();
+        });
+        if !scheduled {
+            tracing::warn!("{} stayed busy past every retry", self.what);
+            (self.fail)(view, id);
+        }
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
