@@ -366,6 +366,41 @@ fn a_refresh_closes_interrupted_library_changes_and_leaves_harness_changes_for_r
     Ok(())
 }
 
+/// However many wait for the person, an older one with nothing to decide still closes.
+#[test]
+fn operations_waiting_for_review_do_not_hide_an_older_one_that_can_close()
+-> Result<(), Box<dyn Error>> {
+    let root = tempdir()?;
+    for index in 0..40 {
+        interrupted_row(
+            root.path(),
+            &format!("review-{index}"),
+            "made-by-a-newer-kitling",
+            "{}",
+        )?;
+    }
+    interrupted_row(
+        root.path(),
+        "older",
+        "tag-resources",
+        r#"{"mutation":"rename-tag"}"#,
+    )?;
+    rusqlite::Connection::open(LibraryStore::database_path(root.path()))?.execute(
+        "UPDATE operations SET created_at_ms = 1, updated_at_ms = 1 WHERE operation_id = 'older'",
+        [],
+    )?;
+    let coordinator = test_coordinator(recovery_backend(root.path()));
+    let CommandResult::Completed { read_model, .. } =
+        coordinator.execute(LibraryCommand::Refresh {
+            generation: coordinator.request_refresh()?,
+        })?
+    else {
+        return Err("refresh did not complete".into());
+    };
+    assert_eq!(read_model.attention_count, 40);
+    Ok(())
+}
+
 fn recovery_backend(root: &Path) -> SqliteLibraryBackend {
     SqliteLibraryBackend::new(root, installed_home_environment(root.join("home")))
 }

@@ -24,15 +24,20 @@ use storage::{
 impl SqliteLibraryBackend {
     /// Closes the interrupted operations a person has nothing to decide about: those whose
     /// inspection proves they finished or changed nothing, and those that change only the
-    /// Library. The rest stay for review. Returns whether any was closed.
+    /// Library. The rest stay for review. Returns whether any was closed. One pass closes a few
+    /// at most, and looks past those that wait for review, however many there are.
     pub(super) fn settle_interrupted_operations(&self) -> bool {
+        const CLOSED_PER_PASS: usize = 32;
         let Ok(records) = self.with_index_store(|store| {
             store.operations(Some(OperationLedgerState::RecoveryRequired))
         }) else {
             return false;
         };
-        let mut settled = false;
-        for record in records.into_iter().take(32) {
+        let mut closed = 0;
+        for record in records {
+            if closed == CLOSED_PER_PASS {
+                break;
+            }
             let recommendation = self
                 .inspect_operation(&record)
                 .map_or(RecoveryRecommendation::Review, |inspection| {
@@ -54,14 +59,14 @@ impl SqliteLibraryBackend {
                 RecoveryRecommendation::Review => continue,
             };
             match self.resolve_recovery(&record.operation_id, resolution, reason) {
-                Ok(_) => settled = true,
+                Ok(_) => closed += 1,
                 Err(error) => {
                     tracing::warn!(operation_id = %record.operation_id, error = %error,
                         "an interrupted operation was not closed; it waits for review");
                 }
             }
         }
-        settled
+        closed > 0
     }
 
     #[allow(clippy::too_many_lines)]
