@@ -207,12 +207,18 @@ fn unchanged_publication_reuses_verification_records_until_a_file_changes()
     let mut tampered = original.clone();
     tampered[0] ^= 1;
     fs::write(&canonical, &tampered)?;
-    assert!(matches!(
-        store.publish_authoritative_snapshot(&snapshot, "verify-2"),
-        Err(LibraryError::DigestMismatch { .. })
-    ));
+    for operation_id in ["verify-2", "verify-3"] {
+        let verified = store.verify_resource_files_cached(&snapshot.resources);
+        assert!(
+            matches!(verified, Err(LibraryError::DigestMismatch { .. })),
+            "before {operation_id}: {verified:?}"
+        );
+        // The Resource's version stays, so the publication goes through; it must not record the
+        // changed file as verified.
+        store.publish_authoritative_snapshot(&snapshot, operation_id)?;
+    }
     fs::write(&canonical, &original)?;
-    store.publish_authoritative_snapshot(&snapshot, "verify-3")?;
+    store.verify_resource_files_cached(&snapshot.resources)?;
     Ok(())
 }
 

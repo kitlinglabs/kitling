@@ -331,6 +331,10 @@ impl LibraryStore {
 
     /// Verifies the canonical files of `resources` and the pinned files of `prepared` before
     /// they are published. Returns the files read and verified for the first time.
+    ///
+    /// A Resource whose version stays publishes no bytes, so damage to its files refuses nothing:
+    /// missing ones come back from the pinned version, and changed ones are left for the person
+    /// to decide about. An import's versions are all new to this Library.
     fn verify_publication<'a>(
         &self,
         resources: impl IntoIterator<Item = &'a Resource>,
@@ -361,12 +365,19 @@ impl LibraryStore {
                         &mut verified,
                     )
                 };
-                // A file missing from another Resource must not refuse this change.
-                if let Err(error) = verify() {
-                    if !self.fill_from_pinned_head(resource)? {
+                if let Err(damage) = verify()
+                    && let Err(error) = self
+                        .fill_from_pinned_head(resource)
+                        .and_then(|filled| if filled { verify() } else { Err(damage) })
+                {
+                    if prepared.imported.is_some() {
                         return Err(error);
                     }
-                    verify()?;
+                    tracing::warn!(
+                        resource_id = %resource.id,
+                        %error,
+                        "a Resource with damaged Library files keeps its version"
+                    );
                 }
             }
         }

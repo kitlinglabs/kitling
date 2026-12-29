@@ -434,16 +434,10 @@ fn a_missing_file_comes_back_from_the_current_version_before_another_change()
         "the pinned bytes are back"
     );
 
-    // A file that is there but differs is the person's to decide about.
+    // A file that is there but differs is the person's to decide about: it stays as it is, and
+    // holds back no change that leaves this Resource's version alone.
     fs::write(&entrypoint, "# Changed outside Kitling\n")?;
-    let refused = commit();
-    assert!(
-        matches!(
-            &refused,
-            Err(AuthoringError::Library(LibraryError::SizeMismatch { .. }))
-        ),
-        "{refused:?}"
-    );
+    commit()?;
     assert_eq!(
         fs::read_to_string(&entrypoint)?,
         "# Changed outside Kitling\n"
