@@ -23,7 +23,10 @@ pub fn save(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Puts an exact copy of `saved` at `path`, in place of what is there. Stopped at any point, a
 /// second call finishes: the copy is made beside `path` first, then takes its place.
-pub fn put_back(saved: &Path, path: &Path) -> io::Result<()> {
+///
+/// Writing the copy takes time, so `unchanged` looks at the item at `path` again after it: when
+/// it changed, it stays, and the answer is `false`.
+pub fn put_back(saved: &Path, path: &Path, unchanged: impl FnOnce() -> bool) -> io::Result<bool> {
     let folder = parent(path)?;
     fs::create_dir_all(folder)?;
     let fresh = beside(path, "kitling-undo")?;
@@ -32,6 +35,10 @@ pub fn put_back(saved: &Path, path: &Path) -> io::Result<()> {
     copy(saved, &fresh, true)?;
     match fs::symlink_metadata(path) {
         Ok(current) => {
+            if !unchanged() {
+                remove(&fresh)?;
+                return Ok(false);
+            }
             let both_files = !current.is_dir() && !fs::symlink_metadata(&fresh)?.is_dir();
             if !both_files {
                 remove(&aside)?;
@@ -43,7 +50,8 @@ pub fn put_back(saved: &Path, path: &Path) -> io::Result<()> {
     }
     fs::rename(&fresh, path)?;
     remove(&aside)?;
-    sync_directory(folder)
+    sync_directory(folder)?;
+    Ok(true)
 }
 
 /// Moves the item at `from` to `to`, where nothing may be yet, on the same volume.
@@ -197,12 +205,45 @@ mod tests {
         fs::set_permissions(path.join("SKILL.md"), fs::Permissions::from_mode(0o644))?;
         assert!(!same(&path, &saved)?, "a changed mode is a change");
         fs::write(path.join("added"), "")?;
-        put_back(&saved, &path)?;
+        assert!(put_back(&saved, &path, || true)?);
         assert!(same(&path, &saved)?);
         assert_eq!(
             names(root.path())?,
             ["deploy", "kept"],
             "nothing is left beside it"
+        );
+        Ok(())
+    }
+
+    /// The copy that takes its place takes time to write: the item is looked at again after it.
+    #[test]
+    fn an_item_edited_while_its_original_is_copied_stays() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        for (name, is_folder) in [("deploy", true), ("deploy.md", false)] {
+            let (path, saved) = (root.path().join(name), root.path().join("kept").join(name));
+            let text = if is_folder {
+                skill(&path)?;
+                path.join("SKILL.md")
+            } else {
+                fs::write(&path, "original")?;
+                path.clone()
+            };
+            save(&path, &saved)?;
+            fs::write(&text, "written by Kitling")?;
+            let put_back = put_back(&saved, &path, || {
+                assert!(
+                    beside(&path, "kitling-undo").is_ok_and(|fresh| fresh.exists()),
+                    "the copy is whole by now"
+                );
+                fs::write(&text, "the person's edit").is_err()
+            })?;
+            assert!(!put_back, "{name}");
+            assert_eq!(fs::read_to_string(&text)?, "the person's edit");
+        }
+        assert_eq!(
+            names(root.path())?,
+            ["deploy", "deploy.md", "kept"],
+            "nothing is left beside them"
         );
         Ok(())
     }
@@ -215,7 +256,7 @@ mod tests {
         save(&path, &saved)?;
         fs::rename(&path, beside(&path, "kitling-undone")?)?;
         fs::create_dir(beside(&path, "kitling-undo")?)?;
-        put_back(&saved, &path)?;
+        assert!(put_back(&saved, &path, || true)?);
         assert!(same(&path, &saved)?);
         assert_eq!(names(root.path())?, ["deploy", "kept"]);
         Ok(())
@@ -230,7 +271,7 @@ mod tests {
         save(&path, &saved)?;
         fs::rename(&path, &other)?;
         std::os::unix::fs::symlink(&other, &path)?;
-        put_back(&saved, &path)?;
+        assert!(put_back(&saved, &path, || true)?);
         assert!(same(&path, &saved)? && !fs::symlink_metadata(&path)?.is_symlink());
         assert!(other.join("SKILL.md").exists(), "what the link named stays");
         Ok(())

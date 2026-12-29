@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::taken_instruction::same_path;
+use super::copy_files::same_path;
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::installation::{HarnessTarget, InstallPlan, InstallationReceipt};
 use domain::library::LibrarySnapshot;
@@ -135,10 +135,15 @@ impl SqliteLibraryBackend {
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         for path in replaced {
+            let item = Path::new(&path);
             let is_kept = record.found[&path].original.is_some();
-            if !is_kept && self.is_unedited_source(Path::new(&path), &snapshot, &record)? {
-                undone.restored += usize::from(self.restore_item(Path::new(&path))?);
-            } else {
+            let restored = !is_kept
+                && self.is_unedited_source(item, &snapshot, &record)?
+                && self.restore_item(item, &mut undone, || {
+                    self.is_unedited_source(item, &snapshot, &record)
+                        .unwrap_or(false)
+                })?;
+            if !restored {
                 self.keep(&path, &mut record, &mut undone)?;
             }
         }
@@ -222,7 +227,9 @@ impl SqliteLibraryBackend {
             return Ok(());
         };
         if replaced {
-            undone.restored += usize::from(self.restore_item(path)?);
+            if !self.restore_item(path, undone, || is_as_written(receipt, &target))? {
+                self.keep(&receipt.artifact_root, record, undone)?;
+            }
             record.found.remove(&receipt.artifact_root);
             return Ok(());
         }
@@ -299,14 +306,22 @@ impl SqliteLibraryBackend {
         place.to_string_lossy().into_owned()
     }
 
-    /// Returns whether anything was put back: not when the original is there already.
-    fn restore_item(&self, path: &Path) -> Result<bool, SqliteLibraryBackendError> {
+    /// Puts the original of `path` back unless it is there already. Returns whether it is there
+    /// now: an item no longer `unedited` once the original is ready stays.
+    fn restore_item(
+        &self,
+        path: &Path,
+        undone: &mut SetupUndone,
+        unedited: impl FnOnce() -> bool,
+    ) -> Result<bool, SqliteLibraryBackendError> {
         let saved = self.saved_item(path);
         if storage::item_copy::same(&saved, path).map_err(|error| write_error(path, error))? {
-            return Ok(false);
+            return Ok(true);
         }
-        storage::item_copy::put_back(&saved, path).map_err(|error| write_error(path, error))?;
-        Ok(true)
+        let put_back = storage::item_copy::put_back(&saved, path, unedited)
+            .map_err(|error| write_error(path, error))?;
+        undone.restored += usize::from(put_back);
+        Ok(put_back)
     }
 
     /// Whether the person's own file at `path`, which Kitling changed, holds nothing they wrote
