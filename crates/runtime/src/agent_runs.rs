@@ -4,7 +4,7 @@
 //! process: an MCP client may restart its server between calls. So the run lives here, in the
 //! host serving the Library (the Kitling app), never in the process that asked for it. Each run
 //! keeps who started it, the skill, and what its events said so far; a thread per run reads its
-//! progress channel ([`crate::evals::EvalRunHandle::events`]) into that state and wakes every
+//! progress channel ([`crate::evals::run::EvalRunHandle::events`]) into that state and wakes every
 //! waiter, so `eval_status` can long-poll without polling.
 //!
 //! Finished runs stay listed (the newest [`MAX_KEPT_RUNS`]) so a late `eval_status` still
@@ -20,7 +20,9 @@ use domain::harness::HarnessId;
 use domain::identifiers::RevisionId;
 use engine::operation::Actor;
 
-use crate::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished, EvalRunHandle, FinishedTrial};
+use crate::evals::run::{
+    EvalRunEvent, EvalRunFailure, EvalRunFinished, EvalRunHandle, FinishedTrial,
+};
 use crate::ipc::{CLIENT_GONE_POLL, ClientGone};
 
 pub const MAX_KEPT_RUNS: usize = 64;

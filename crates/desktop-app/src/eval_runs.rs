@@ -24,11 +24,12 @@ use engine::ids::LibraryId;
 use engine::mutations::LibraryMutation;
 use engine::upstream::PauseReason;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
-use runtime::evals::run_models;
-use runtime::evals::waits::RunBudget;
-use runtime::evals::{
-    EvalRunEvent, EvalRunFailure, EvalRunFinished, FinishedTrial, PlannedPass, SkippedHarness,
+use runtime::evals::plan::SkippedHarness;
+use runtime::evals::plan::run_models;
+use runtime::evals::run::{
+    EvalRunEvent, EvalRunFailure, EvalRunFinished, FinishedTrial, PlannedPass,
 };
+use runtime::evals::waits::RunBudget;
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use runtime::scheduling::eval_lane::RunningRun;
@@ -263,7 +264,7 @@ impl WaitingUpdate {
             because,
             head: card.head.as_ref().map_or(0, |(_, number)| *number),
             cases: card.head_regression_cases.len(),
-            runs_on: runtime::evals::chosen_models(&run_models(
+            runs_on: runtime::evals::plan::chosen_models(&run_models(
                 &card.models,
                 &harnesses,
                 models,

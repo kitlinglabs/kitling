@@ -114,8 +114,8 @@ impl EvalDrafter for HarnessDrafter {
         let started = std::thread::Builder::new()
             .name("kitling-eval-draft".to_owned())
             .spawn(move || {
-                let environment = runtime::evals::EvalEnvironment::of_process();
-                let drafted = runtime::evals::draft_cases(
+                let environment = runtime::evals::environment::EvalEnvironment::of_process();
+                let drafted = runtime::evals::drafting::draft_cases(
                     &environment,
                     harness,
                     &model,

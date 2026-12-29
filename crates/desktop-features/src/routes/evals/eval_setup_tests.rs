@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use domain::harness::HarnessId::{self, ClaudeCode, Codex};
-use runtime::evals::EvalHarness;
+use runtime::evals::environment::EvalHarness;
 use runtime::preferences::eval_setup::EvalModelError;
 
 use super::*;
@@ -212,7 +212,7 @@ fn other_model_id_takes_what_was_typed() {
 #[test]
 fn setup_names_the_harnesses_and_what_is_missing() {
     let no_harness = no_harness();
-    for harness in runtime::evals::headless_harnesses() {
+    for harness in runtime::evals::environment::headless_harnesses() {
         assert!(
             no_harness.contains(runtime::harness_catalog::display_name(harness)),
             "{no_harness} names {harness:?}"

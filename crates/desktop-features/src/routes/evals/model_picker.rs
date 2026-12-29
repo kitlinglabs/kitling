@@ -20,7 +20,7 @@ use gpui_component::{
     popover::Popover,
     v_flex,
 };
-use runtime::evals::EvalHarness;
+use runtime::evals::environment::EvalHarness;
 use runtime::harness_catalog::display_name;
 
 use super::eval_setup::{CHOOSE_MODEL, ModelPick, ModelSlot, OTHER_MODEL, model_menu_label};

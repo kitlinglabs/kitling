@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use domain::harness::HarnessId;
 use gpui::{App, Task, TestAppContext};
-use runtime::evals::EvalHarness;
+use runtime::evals::environment::EvalHarness;
 
 use super::{EvalHarnesses, HarnessProbe, PROBE_FRESH_FOR, fixed_harnesses};
 

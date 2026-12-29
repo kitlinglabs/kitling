@@ -424,7 +424,7 @@ pub struct Host {
     /// `git` for source previews and checks, found only when one runs.
     git: Arc<crate::git::sources::GitSources>,
     cancel: Arc<std::sync::atomic::AtomicBool>,
-    eval_environment: Option<crate::evals::EvalEnvironment>,
+    eval_environment: Option<crate::evals::environment::EvalEnvironment>,
     agent_runs: crate::agent_runs::AgentRuns,
     clock: Clock,
 }
@@ -541,14 +541,17 @@ impl Host {
             git: Arc::new(crate::git::sources::GitSources::new(None)),
             cancel: Arc::default(),
             eval_environment: (driver == LaneDriver::External && !cfg!(test))
-                .then(crate::evals::EvalEnvironment::of_process),
+                .then(crate::evals::environment::EvalEnvironment::of_process),
             agent_runs: crate::agent_runs::AgentRuns::default(),
             clock: Arc::new(|| chrono::Local::now().fixed_offset()),
         }
     }
 
     #[must_use]
-    pub fn with_eval_environment(mut self, environment: crate::evals::EvalEnvironment) -> Self {
+    pub fn with_eval_environment(
+        mut self,
+        environment: crate::evals::environment::EvalEnvironment,
+    ) -> Self {
         self.eval_environment = Some(environment);
         self
     }

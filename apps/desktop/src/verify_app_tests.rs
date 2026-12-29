@@ -93,7 +93,7 @@ fn author_fixture_library(library: &Path) -> Result<(), Box<dyn std::error::Erro
     let mut store = storage::library_store::LibraryStore::open(library)?;
     for (index, run) in manifest.eval_runs.iter().enumerate() {
         store.record_fixture_eval_run(index, run, &|revision| {
-            runtime::evals::loaded_head(revision).ok()
+            runtime::evals::overview::loaded_head(revision).ok()
         })?;
     }
     Ok(())

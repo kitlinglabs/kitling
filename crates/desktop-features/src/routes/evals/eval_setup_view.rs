@@ -117,13 +117,13 @@ impl EvalSetupView {
 
     fn page_of(
         &self,
-        harnesses: &[runtime::evals::EvalHarness],
+        harnesses: &[runtime::evals::environment::EvalHarness],
         most_used: Option<HarnessId>,
         cx: &App,
     ) -> SetupPage {
         // Only a harness that is turned on is offered: one installed but off is not.
         let turned_on = preference_writer::turned_on_harnesses(cx);
-        let harnesses: Vec<runtime::evals::EvalHarness> = harnesses
+        let harnesses: Vec<runtime::evals::environment::EvalHarness> = harnesses
             .iter()
             .filter(|harness| turned_on.contains(&harness.harness))
             .cloned()

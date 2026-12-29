@@ -71,7 +71,8 @@ use serde_json::{Value, json};
 use super::{Access, Handled, Host, HostError, admit};
 use crate::agent_runs::{AgentRun, RunProgress};
 use crate::agent_spend::{self, SpendEstimate};
-use crate::evals::{EvalError, EvalRunPlan, SkippedHarness};
+use crate::evals::EvalError;
+use crate::evals::plan::{EvalRunPlan, SkippedHarness};
 use crate::harness_catalog::join_names;
 use crate::ipc::{CLIENT_GONE_POLL, ClientGone};
 use crate::preferences::eval_setup::EvalSetup;
@@ -490,7 +491,7 @@ impl Host {
         Ok((data, None))
     }
 
-    fn environment(&self) -> Handled<&crate::evals::EvalEnvironment> {
+    fn environment(&self) -> Handled<&crate::evals::environment::EvalEnvironment> {
         self.eval_environment.as_ref().ok_or_else(|| {
             failed(
                 ErrorCode::AppUnavailable,
@@ -671,7 +672,7 @@ impl Host {
             models: domain::eval_suite::ModelPins::default(),
             stored: engine::eval_checks::StoredResults::Reuse,
         };
-        let mut plan = match crate::evals::plan_library_with_suite_of(
+        let mut plan = match crate::evals::plan::plan_library_with_suite_of(
             &self.runtime,
             &start,
             &published,
@@ -788,11 +789,11 @@ impl Host {
         let plan = self.plan_data(&planned)?;
         let budget_usd = planned.plan.request.run_budget_usd_micros.map(usd_text);
         let environment = self.environment()?.clone();
-        let handle = crate::evals::start(
+        let handle = crate::evals::run::start(
             Arc::clone(&self.runtime),
             planned.plan,
             environment,
-            crate::evals::WhenBusy::Refuse,
+            crate::evals::run::WhenBusy::Refuse,
         )
         .map_err(|error| match error {
             EvalError::Lane(EvalLaneRefusal::Busy { running }) => busy(&running, actor),
@@ -921,7 +922,7 @@ impl Host {
                 format!("no eval run {run_id} is going"),
             ));
         }
-        let cancelling = crate::evals::cancel(&self.runtime, run_id);
+        let cancelling = crate::evals::run::cancel(&self.runtime, run_id);
         Ok(json!({
             "run_id": run_id.as_str(),
             "cancelling": cancelling,
@@ -1769,7 +1770,7 @@ impl Host {
             }
         }
         let drafted = until_gone(gone, |cancel| {
-            crate::evals::draft_cases(
+            crate::evals::drafting::draft_cases(
                 environment,
                 setup.drafting_harness(),
                 setup.drafting_model(),

@@ -85,7 +85,7 @@ pub struct LibraryRuntime {
     source_references: Arc<crate::sources::SourceReferences>,
     plugins: library_backend::plugin_cache::PluginCache,
     /// The Evals overview's loaded heads, so a refresh doesn't read an unchanged head again.
-    eval_heads: crate::evals::HeadCache,
+    eval_heads: crate::evals::overview::HeadCache,
     /// Exclusive ownership of the Library, released only when the last reference to this
     /// runtime drops, so a socket session still using it keeps the Library owned. Declared last
     /// so it outlives the backends above.
@@ -180,7 +180,7 @@ impl LibraryRuntime {
             harness_environment,
             source_references,
             plugins,
-            eval_heads: crate::evals::HeadCache::default(),
+            eval_heads: crate::evals::overview::HeadCache::default(),
             owner: None,
         })
     }
@@ -216,7 +216,7 @@ impl LibraryRuntime {
         &self.scheduler
     }
 
-    pub(crate) const fn eval_heads(&self) -> &crate::evals::HeadCache {
+    pub(crate) const fn eval_heads(&self) -> &crate::evals::overview::HeadCache {
         &self.eval_heads
     }
 

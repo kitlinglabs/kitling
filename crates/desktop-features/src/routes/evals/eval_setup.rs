@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use domain::eval_suite::EvalEffort;
 use domain::harness::HarnessId;
-use runtime::evals::EvalHarness;
+use runtime::evals::environment::EvalHarness;
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::{EvalModel, EvalModelError, EvalSetup};
 
@@ -28,7 +28,7 @@ pub(crate) const CHOOSE_MODEL: &str = "Choose a model";
 pub(crate) const OTHER_MODEL: &str = "Other model ID";
 /// Names every harness evals can run in, from their specs, so a new one is named here too.
 pub(crate) fn no_harness() -> String {
-    let names: Vec<_> = runtime::evals::headless_harnesses()
+    let names: Vec<_> = runtime::evals::environment::headless_harnesses()
         .map(runtime::harness_catalog::display_name)
         .collect();
     format!(

@@ -41,7 +41,8 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Task, Window, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use runtime::evals::{EvalHarness, EvalRunFailure, EvalRunFailureKind, EvalRunFinished};
+use runtime::evals::environment::EvalHarness;
+use runtime::evals::run::{EvalRunFailure, EvalRunFailureKind, EvalRunFinished};
 use runtime::outcomes::LibraryMutationUpdate;
 
 use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
@@ -392,7 +393,7 @@ impl EvalsView {
         self.generation = self.generation.wrapping_add(1);
         let setup = preference_writer::current_eval_setup(cx).0;
         self.setup_models = RunSetup::of(setup.as_ref(), &self.probed);
-        let context = runtime::evals::run_context(setup.as_ref(), &self.probed);
+        let context = runtime::evals::overview::run_context(setup.as_ref(), &self.probed);
         let generation = self.generation;
         let now_ms = crate::features::relative_time::now_ms(cx);
         let read = handle.read_eval_overview(context, now_ms, cx);

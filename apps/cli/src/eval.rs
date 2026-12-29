@@ -27,7 +27,9 @@ use eval_runner::arm::{SkillUnderEval, from_folder, revision_facts};
 use eval_runner::probe::HarnessSetup;
 use eval_runner::runner::{EvalProgress, EvalRunRequest};
 use eval_runner::trial::ArmInput;
-use runtime::evals::{EvalEnvironment, EvalError, EvalRunOptions, EvalRunPlan};
+use runtime::evals::EvalError;
+use runtime::evals::environment::EvalEnvironment;
+use runtime::evals::plan::{EvalRunOptions, EvalRunPlan};
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
 use crate::args::EvalArgs;
@@ -76,7 +78,7 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
         Err(refusal) => return fail(refusal),
     };
     let environment = EvalEnvironment::of_process();
-    let plan = match runtime::evals::plan_folder(
+    let plan = match runtime::evals::plan::plan_folder(
         &current,
         baseline.as_ref(),
         arguments.uplift,
@@ -97,7 +99,7 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     print_running(&plan.request);
     let cancel = interrupt_flag();
     // Nobody may be there to sign a harness back in: a sign-out keeps its trial instead.
-    let outcome = runtime::evals::run(
+    let outcome = runtime::evals::run::run(
         &plan,
         &environment,
         runtime::evals::waits::SignedOutRuns::KeepTrial,
@@ -110,7 +112,7 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     print_ending(outcome.status, report);
     // Results of an earlier whole run aren't replaced by part of one.
     if arguments.write_results && outcome.status == EvalRunStatus::Done {
-        match runtime::evals::write_results(arguments.folder(), &plan, report) {
+        match runtime::evals::record::write_results(arguments.folder(), &plan, report) {
             Ok(written) => {
                 for path in written {
                     eprintln!("Wrote {}", path.display());
@@ -186,7 +188,7 @@ fn print_running(request: &EvalRunRequest) {
     );
 }
 
-fn print_skipped(skipped: &[runtime::evals::SkippedHarness]) {
+fn print_skipped(skipped: &[runtime::evals::plan::SkippedHarness]) {
     for skipped in skipped {
         eprintln!(
             "kitling: skipping {}: {}",

@@ -21,11 +21,11 @@ use engine::eval_records::{EvalRevision, EvalRunRecord};
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Task};
 use runtime::errors::CommandFailure;
+use runtime::evals::EvalError;
+use runtime::evals::environment::EvalEnvironment;
+use runtime::evals::plan::SkippedHarness;
+use runtime::evals::run::{EvalRunEvent, EvalRunFailure, EvalRunFailureKind, WhenBusy};
 use runtime::evals::waits::RunBudget;
-use runtime::evals::{
-    EvalEnvironment, EvalError, EvalRunEvent, EvalRunFailure, EvalRunFailureKind, SkippedHarness,
-    WhenBusy,
-};
 use runtime::outcomes::LibraryMutationUpdate;
 use runtime::preferences::eval_setup::EvalSetup;
 use runtime::scheduling::eval_lane::RunningRun;
@@ -69,7 +69,8 @@ impl LibraryRequestHandle {
             {
                 return Err(read_error(answer.failure().await.into()));
             }
-            runtime::evals::read_overview(&reads.runtime, &context, now_ms).map_err(read_error)
+            runtime::evals::overview::read_overview(&reads.runtime, &context, now_ms)
+                .map_err(read_error)
         })
     }
 
@@ -104,10 +105,10 @@ impl LibraryRequestHandle {
         };
         cx.background_spawn(async move {
             let environment = EvalEnvironment::of_process().with_run_budget(budget);
-            let plan = runtime::evals::plan_library(&runtime, &start, &setup, &environment)?;
+            let plan = runtime::evals::plan::plan_library(&runtime, &start, &setup, &environment)?;
             let skipped = plan.skipped.clone();
             let first_pass = plan.work.clone();
-            let handle = runtime::evals::start(runtime, plan, environment, WhenBusy::Queue)?;
+            let handle = runtime::evals::run::start(runtime, plan, environment, WhenBusy::Queue)?;
             Ok(StartedEvalRun {
                 run_id: handle.run_id,
                 skipped,
@@ -122,7 +123,7 @@ impl LibraryRequestHandle {
     pub fn cancel_eval_run(&self, run_id: &EvalRunId) -> bool {
         self.handle
             .registered_runtime(&self.library)
-            .is_some_and(|runtime| runtime::evals::cancel(&runtime, run_id))
+            .is_some_and(|runtime| runtime::evals::run::cancel(&runtime, run_id))
     }
 
     #[must_use]

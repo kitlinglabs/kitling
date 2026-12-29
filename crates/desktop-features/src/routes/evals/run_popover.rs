@@ -16,7 +16,8 @@ use engine::eval_overview::EvalSkillCard;
 use engine::eval_reuse::cells_to_run;
 use engine::eval_run::{EvalCell, ModelRefusal, RunDepth};
 use gpui::SharedString;
-use runtime::evals::{EvalHarness, run_models};
+use runtime::evals::environment::EvalHarness;
+use runtime::evals::plan::run_models;
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
@@ -265,7 +266,7 @@ pub(super) fn plan(
     let work = PlannedWork::reusing(
         &start,
         &card.cases,
-        &runtime::evals::chosen_models(&models),
+        &runtime::evals::plan::chosen_models(&models),
         &to_run,
     );
     let estimate = eval_estimate::estimate(&work, stats, &card.resource_id, setup.parallelism);

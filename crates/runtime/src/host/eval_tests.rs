@@ -23,7 +23,7 @@ use crate::eval_test_support::{
     Fixture, INIT, LOAD, RESULT, eval_setup, execute, fake_claude, generation, library, pipe,
     printing, save_suite,
 };
-use crate::evals::EvalEnvironment;
+use crate::evals::environment::EvalEnvironment;
 use crate::preferences::{
     AgentEvalBudget, AgentEvalPolicy, AgentEvalSettings, AgentTranscriptPolicy, AgentWritePolicy,
     SpendLimit,
@@ -196,7 +196,7 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     assert_eq!(plan["estimate"]["tokens"], 4 * 30_000);
     assert_eq!(plan["fits_budget"], true);
     // The desktop counts the same start from the overview card alone, without probing.
-    let overview = crate::evals::read_overview(
+    let overview = crate::evals::overview::read_overview(
         &fixture.runtime,
         &engine::eval_reuse::RunContext::default(),
         0,

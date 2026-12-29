@@ -2,26 +2,51 @@
 //! or wall-clock wait. A run that must still be going when the test acts blocks its fake
 //! harness on a named pipe the test opens.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use domain::eval_run::{EvalRunStatus, EvalTrigger};
-use domain::eval_suite::CaseId;
+use domain::eval_result::{Arm, TrialOutcome};
+use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
+use domain::eval_suite::{CaseId, EvalEffort, ModelChoice, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::RevisionId;
 use domain::inputs::CreateResourceInput;
 use domain::resource::{InvocationPolicy, ResourceKind};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject};
-use engine::eval_records::EvalRunRecord;
+use engine::eval_overview::RunTook;
+use engine::eval_records::{
+    EvalArmKey, EvalRunBegin, EvalRunRecord, EvalTrialRecord, EvalTrialWrite, Transcript,
+};
+use engine::eval_reuse::RunContext;
+use engine::eval_run::RunPause;
 use engine::mutations::{LibraryMutation, MutationOutcome};
+use eval_runner::arm::from_revision;
+use eval_runner::probe::{HarnessSetup, ProbeError};
+use harnesses::trial::Env;
 use tempfile::TempDir;
 
+use super::drafting::draft_cases;
+use super::environment::{EvalEnvironment, EvalHarness, PROBE_FRESH_FOR, ProbeCache};
+use super::overview::{HeadCache, committed_results, read_overview, run_context, suite_error};
+use super::plan::{
+    EvalRunPlan, chosen_models, judge, own_cases, plan_arms, plan_library, run_models, run_options,
+    update_check,
+};
+use super::run::{
+    EvalRunEvent, EvalRunFailure, EvalRunFailureKind, EvalRunFinished, EvalRunHandle,
+    FinishedTrial, PlannedPass, WhenBusy, cancel, run, start,
+};
+use super::waits::SignedOutRuns;
 use super::*;
 use crate::eval_test_support::{
     self, Fixture, INIT, LOAD, RESULT, eval_setup, execute, fake_claude, generation, model, pipe,
     printing,
 };
+use crate::preferences::eval_setup::EvalSetup;
+use crate::scheduling::eval_lane::RunLabel;
 use crate::test_support::TestResult;
 
 /// The haiku-writer skill with one case, `asks`.

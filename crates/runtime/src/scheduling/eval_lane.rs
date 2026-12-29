@@ -3,7 +3,7 @@
 //!
 //! A run takes minutes and spawns harness processes, so it never runs on the coordinator's
 //! interactive, write or maintenance lanes: it runs on a thread of its own
-//! (`crate::evals::start`), its trials on threads of their own (every harness side by side, each
+//! (`crate::evals::run::start`), its trials on threads of their own (every harness side by side, each
 //! with Set up evals' trials at once), and only its storage reads and writes go through Library
 //! commands. This lane is its admission: a run either is refused while another goes
 //! ([`EvalLane::admit`], an agent's run), or waits its turn in a first-in, first-out queue

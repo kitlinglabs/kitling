@@ -2611,10 +2611,12 @@ fn eval_app(fixture: &Fixture, claude: &str) -> Result<EvalApp, Box<dyn std::err
                 )
                 .ok()
             })
-            .with_eval_environment(runtime::evals::EvalEnvironment::with_harnesses(
-                vec![setup],
-                fixture.home.root().join("scratch"),
-            )),
+            .with_eval_environment(
+                runtime::evals::environment::EvalEnvironment::with_harnesses(
+                    vec![setup],
+                    fixture.home.root().join("scratch"),
+                ),
+            ),
     ));
     Ok(EvalApp {
         server: IpcServer::start(ServerConfig::new(fixture.home.socket()), hosts)?,

@@ -20,7 +20,7 @@ use engine::eval_estimate::TimeLeft;
 use engine::eval_overview::{EvalSkillCard, TryView};
 use engine::eval_run::{RunDepth, RunPass, RunPause};
 use gpui::SharedString;
-use runtime::evals::FinishedTrial;
+use runtime::evals::run::FinishedTrial;
 use runtime::harness_catalog::display_name;
 
 use super::evals_presenters::{

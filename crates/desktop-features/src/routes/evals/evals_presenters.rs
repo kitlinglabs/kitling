@@ -30,7 +30,7 @@ use engine::eval_statistics::{
 };
 use engine::eval_summary::{Comparison, Rating, SummaryStatus};
 use gpui::SharedString;
-use runtime::evals::{EvalRunFailure, EvalRunFailureKind, EvalRunFinished, SkippedHarness};
+use runtime::evals::plan::SkippedHarness;
 
 use super::model_picker::ModelCatalogs;
 use super::run_popover::{self, RunSetup, model_refused};
@@ -2165,7 +2165,7 @@ pub(super) fn automatic_run_ask(
     } else {
         format!("the cases {version} passed every time")
     };
-    let models = runtime::evals::chosen_models(&runtime::evals::run_models(
+    let models = runtime::evals::plan::chosen_models(&runtime::evals::plan::run_models(
         &card.models,
         &setup.harnesses(),
         &setup.models,

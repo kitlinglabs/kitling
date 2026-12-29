@@ -14,8 +14,8 @@ use engine::eval_overview::{EvalOverview, RunTook, build_overview};
 use engine::eval_records::{CheckSwitch, EvalChecks, EvalSkill, EvalVersion};
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Entity, Task, TestAppContext};
+use runtime::evals::run::{EvalRunEvent, EvalRunFailure, EvalRunFinished};
 use runtime::evals::waits::RunBudget;
-use runtime::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use runtime::scheduling::eval_lane::{RunLabel, RunningRun};
@@ -400,7 +400,7 @@ fn a_running_run_counts_its_trials_once_and_says_what_is_left(cx: &mut TestAppCo
     use domain::eval_suite::{CaseId, TrialKind};
     use engine::eval_estimate::{PlannedGroup, PlannedWork, TimeLeft};
     use engine::eval_run::RunPass;
-    use runtime::evals::{FinishedTrial, PlannedPass};
+    use runtime::evals::run::{FinishedTrial, PlannedPass};
 
     let library = Rc::new(FakeLibrary::default());
     *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));

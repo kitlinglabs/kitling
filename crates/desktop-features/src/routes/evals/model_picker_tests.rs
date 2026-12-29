@@ -1,6 +1,7 @@
 use domain::eval_suite::EvalEffort;
 use domain::harness::HarnessId::{ClaudeCode, Cursor};
-use runtime::evals::{CatalogModel, EvalHarness};
+use runtime::evals::CatalogModel;
+use runtime::evals::environment::EvalHarness;
 
 use super::*;
 

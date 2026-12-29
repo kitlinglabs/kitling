@@ -41,7 +41,8 @@ use engine::eval_estimate::{
 use engine::eval_records::{AgentEvalSpendEntry, EvalSpend, MICROS_PER_CENT, usd_text};
 use engine::operation::Actor;
 
-use crate::evals::{EvalError, execute, read_trial_stats, unexpected};
+use crate::evals::overview::read_trial_stats;
+use crate::evals::{EvalError, execute, unexpected};
 use crate::library::LibraryRuntime;
 use crate::preferences::{AgentEvalBudget, SpendLimit};
 

@@ -159,7 +159,7 @@ impl EvalSheet {
         target: SheetTarget,
         library: Entity<LibrarySessionController>,
         request_handle: Option<LibraryRequestHandle>,
-        probed: &[runtime::evals::EvalHarness],
+        probed: &[runtime::evals::environment::EvalHarness],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

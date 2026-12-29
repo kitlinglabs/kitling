@@ -14,8 +14,8 @@ use domain::harness::HarnessId;
 use futures::FutureExt as _;
 use futures::future::Shared;
 use gpui::{App, AppContext as _, Global, Task};
-use runtime::evals::EvalHarness;
-pub use runtime::evals::PROBE_FRESH_FOR;
+use runtime::evals::environment::EvalHarness;
+pub use runtime::evals::environment::PROBE_FRESH_FOR;
 
 pub trait HarnessProbe {
     fn probe(&self, cx: &App) -> Task<Vec<EvalHarness>>;
@@ -143,8 +143,9 @@ impl HarnessProbe for ProcessProbe {
         let started = std::thread::Builder::new()
             .name("kitling-eval-harnesses".to_owned())
             .spawn(move || {
-                let environment = runtime::evals::EvalEnvironment::of_process();
-                let _ = answer.send_blocking(runtime::evals::eval_harnesses(&environment));
+                let environment = runtime::evals::environment::EvalEnvironment::of_process();
+                let _ =
+                    answer.send_blocking(runtime::evals::environment::eval_harnesses(&environment));
             });
         if let Err(error) = started {
             tracing::warn!(%error, "the harness probe couldn't start");
@@ -154,7 +155,7 @@ impl HarnessProbe for ProcessProbe {
     }
 
     fn forget(&self) {
-        runtime::evals::forget_harness_probes();
+        runtime::evals::environment::forget_harness_probes();
     }
 }
 
@@ -171,7 +172,7 @@ impl HarnessProbe for FixedProbe {
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn fixed_harnesses(installed: &[(HarnessId, &'static str)]) -> Vec<EvalHarness> {
-    runtime::evals::headless_harnesses()
+    runtime::evals::environment::headless_harnesses()
         .map(|harness| {
             let version = installed
                 .iter()

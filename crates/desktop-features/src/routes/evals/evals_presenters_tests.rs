@@ -4,6 +4,7 @@ use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_overview::{EvalRanOn, EvalSkillCard};
 use engine::eval_scoring::QualityResult;
 use engine::eval_summary::{CaseSummary, Comparison, EvalSummary, Scored};
+use runtime::evals::run::{EvalRunFailure, EvalRunFinished};
 
 // Test ids and fixtures shared by the Evals and evals-settings tests.
 
@@ -1875,7 +1876,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     assert_eq!(finish_notice(&finished(EvalRunStatus::Cancelled, 7)), None);
     assert_eq!(
         said(&Err(EvalRunFailure {
-            kind: runtime::evals::EvalRunFailureKind::Plan,
+            kind: runtime::evals::run::EvalRunFailureKind::Plan,
             detail: "this version has no cases: add them under evals/".to_owned(),
         })),
         plain("The run couldn't start: this version has no cases: add them under evals/.")
@@ -1883,7 +1884,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     // No harness names why each can't run.
     assert_eq!(
         said(&Err(EvalRunFailure {
-            kind: runtime::evals::EvalRunFailureKind::NoHarness {
+            kind: runtime::evals::run::EvalRunFailureKind::NoHarness {
                 reasons: vec![
                     "Codex isn't installed".to_owned(),
                     "Claude Code 2.0.1 is older than 2.1.0, the oldest version it runs on"
@@ -1901,7 +1902,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     // start; the Library's own words stay under Details.
     assert_eq!(
         said(&Err(EvalRunFailure {
-            kind: runtime::evals::EvalRunFailureKind::NotSaved,
+            kind: runtime::evals::run::EvalRunFailureKind::NotSaved,
             detail: "the run's results couldn't be saved: eval run 3f2 is interrupted".to_owned(),
         })),
         Some((
@@ -1911,7 +1912,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     );
     assert_eq!(
         said(&Err(EvalRunFailure {
-            kind: runtime::evals::EvalRunFailureKind::Skill,
+            kind: runtime::evals::run::EvalRunFailureKind::Skill,
             detail: "evals/asks/prompt.md is empty".to_owned(),
         }))
         .map(|(message, _)| message),
@@ -1919,7 +1920,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     );
     assert_eq!(
         said(&Err(EvalRunFailure {
-            kind: runtime::evals::EvalRunFailureKind::ModelRefused(
+            kind: runtime::evals::run::EvalRunFailureKind::ModelRefused(
                 engine::eval_run::ModelRefusal {
                     harness: HarnessId::ClaudeCode,
                     model: "sonet".to_owned(),
@@ -1931,7 +1932,7 @@ fn a_run_s_end_and_a_failed_change_read_as_notices() {
     );
     assert_eq!(
         said(&Err(EvalRunFailure {
-            kind: runtime::evals::EvalRunFailureKind::UpToDate,
+            kind: runtime::evals::run::EvalRunFailureKind::UpToDate,
             detail: "up to date: every case already ran on this version".to_owned(),
         })),
         plain("Up to date: every case already ran on this version.")
