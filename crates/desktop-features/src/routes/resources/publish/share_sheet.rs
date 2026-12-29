@@ -344,24 +344,39 @@ impl ShareSheet {
         }
         self.candidates_request = None;
         let step = self.marketplace_mut()?;
-        match result {
-            Ok(candidates) => {
-                step.candidates = Candidates::Ready(
-                    candidates
-                        .into_iter()
-                        .map(MarketplaceRow::from_candidate)
-                        .collect(),
-                );
-            }
-            Err(error) => {
-                tracing::info!(%error, "could not list marketplace candidates");
-                step.candidates = Candidates::Failed;
-                cx.notify();
-                return None;
-            }
-        }
-        let first = step.rows().iter().position(MarketplaceRow::enabled);
         cx.notify();
+        let listed = result.map(|candidates| {
+            candidates
+                .into_iter()
+                .map(MarketplaceRow::from_candidate)
+                .collect::<Vec<_>>()
+        });
+        if let Err(error) = &listed {
+            tracing::info!(%error, "could not list marketplace candidates");
+        }
+        // Folders chosen while the list was read stay in it, and so does the selection: Publish
+        // writes to the row selected.
+        if let Candidates::Ready(chosen) = &mut step.candidates {
+            let selected = step
+                .selected
+                .and_then(|index| chosen.get(index))
+                .map(|row| row.path.clone());
+            let mut rows = listed.unwrap_or_default();
+            for row in std::mem::take(chosen) {
+                if !rows.iter().any(|listed| listed.path == row.path) {
+                    rows.push(row);
+                }
+            }
+            step.selected = selected.and_then(|path| rows.iter().position(|row| row.path == path));
+            *chosen = rows;
+            return None;
+        }
+        let Ok(rows) = listed else {
+            step.candidates = Candidates::Failed;
+            return None;
+        };
+        let first = rows.iter().position(MarketplaceRow::enabled);
+        step.candidates = Candidates::Ready(rows);
         first.and_then(|index| self.select(index, cx))
     }
 

@@ -169,6 +169,52 @@ fn a_chosen_folder_joins_the_list_once(cx: &mut TestAppContext) {
     });
 }
 
+/// The folder picker can answer before the list does: the folder chosen there stays listed and
+/// selected, so Publish never writes to another marketplace.
+#[gpui::test]
+fn a_folder_chosen_while_the_list_loads_stays_selected(cx: &mut TestAppContext) {
+    let chosen = PathBuf::from("/work/new-plugins");
+    let listed = || candidate("team-plugins", CandidateStatus::Marketplace);
+    let also_chosen = || candidate("new-plugins", CandidateStatus::Marketplace);
+    for (answer, rows) in [
+        (Ok(vec![listed()]), vec!["team-plugins", "new-plugins"]),
+        (
+            Ok(vec![listed(), also_chosen()]),
+            vec!["team-plugins", "new-plugins"],
+        ),
+        (Err("disk".to_owned()), vec!["new-plugins"]),
+    ] {
+        let sheet = cx.new(|_| ShareSheet::default());
+        sheet.update(cx, |sheet, cx| {
+            let request = sheet.open_marketplace(skill(), cx);
+            let preview = sheet.add_chosen(chosen.clone(), CandidateStatus::Marketplace, cx);
+            assert_eq!(
+                sheet.receive_candidates(request, answer, cx),
+                None,
+                "the chosen folder's preview is already read"
+            );
+            let step = sheet.marketplace().cloned().unwrap_or_default();
+            assert_eq!(
+                step.rows()
+                    .iter()
+                    .map(|row| row.name.as_str())
+                    .collect::<Vec<_>>(),
+                rows
+            );
+            assert_eq!(
+                step.selected_row().map(|row| row.path.clone()),
+                Some(chosen.clone())
+            );
+            let (preview, _) = preview.unwrap_or_else(|| panic!("the folder can be chosen"));
+            sheet.receive_preview(preview, Ok(vec!["SKILL.md".into()]), cx);
+            assert_eq!(
+                sheet.marketplace().map(|step| step.files.clone()),
+                Some(FilesPreview::Ready(vec!["SKILL.md".into()]))
+            );
+        });
+    }
+}
+
 #[gpui::test]
 fn a_publish_ends_on_done_or_says_why_in_the_sheet(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| ShareSheet::default());
