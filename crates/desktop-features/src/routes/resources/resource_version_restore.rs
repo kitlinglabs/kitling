@@ -553,37 +553,27 @@ impl ResourceRoute {
             }
             Some(_) => AfterRestore::ResumeUpdates,
         };
-        let (admission, receiver) =
-            match submit_resource_mutation(&self.library, request.mutation(), cx) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    self.fail_restore_in(
-                        from,
-                        &request,
-                        submission_error_message(error),
-                        false,
-                        window,
-                        cx,
-                    );
-                    return;
-                }
-            };
+        let operation = match submit_resource_mutation(&self.library, request.mutation(), cx) {
+            Ok(operation) => operation,
+            Err(error) => {
+                self.fail_restore_in(
+                    from,
+                    &request,
+                    submission_error_message(error),
+                    false,
+                    window,
+                    cx,
+                );
+                return;
+            }
+        };
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |route, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let result = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
-                if route
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                if let Some(result) = route.library.read(cx).session().read(cx).accept(result) {
                     route.settle_restore(from, &request, after, result, window, cx);
                 }
             });
@@ -840,8 +830,8 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
-            Ok(parts) => parts,
+        let operation = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a change to a skill's updates");
                 say_follow_failure(failed, false, window, cx);
@@ -851,18 +841,12 @@ impl ResourceRoute {
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |route, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
-                if !route
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = route.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,

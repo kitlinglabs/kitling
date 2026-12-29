@@ -762,13 +762,12 @@ impl InstallFlow {
             }
         };
         let handle = self.link.request_handle(cx);
-        let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.link.session().read(cx).same_library(admission) {
+                let Some(result) = this.link.session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 if kind.git {
                     // Records the new URL as this Library's at once, or lets an unused fetch go.
                     this.link.collect_git_cache(cx);
@@ -947,13 +946,12 @@ impl InstallFlow {
                 return;
             }
         };
-        let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.link.session().read(cx).same_library(admission) {
+                let Some(result) = this.link.session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
                         this.link.accept_status(read_model, cx);

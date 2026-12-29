@@ -88,14 +88,13 @@ impl LibrarySessionController {
             }
         };
         requests.update(cx, |requests, cx| requests.begin_answer(key.clone(), cx));
-        let (admission, receiver) = operation.into_parts();
         cx.spawn(async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update(cx, |this, cx| {
                 // A switch watches the new Library; this answer is not its.
-                if !this.session.read(cx).same_library(admission) {
+                let Some(result) = this.session.read(cx).accept(result) else {
                     return;
-                }
+                };
                 let failed = match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
                         LibraryRoute::mutate(&this.library_route, cx, |route| {

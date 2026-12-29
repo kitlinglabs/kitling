@@ -81,8 +81,8 @@ impl ResourceRoute {
             Switch::Off => LibraryMutation::TurnOff { resource_ids },
             Switch::On => LibraryMutation::TurnOn { resource_ids },
         };
-        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
-            Ok(submitted) => submitted,
+        let operation = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a Turn off");
                 window.push_notification(
@@ -98,12 +98,12 @@ impl ResourceRoute {
         };
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = cx.update(|window, cx| {
                 // The window moved to another Library: its answer ends without a word.
-                if !library.read(cx).session().read(cx).same_library(admission) {
+                let Some(result) = library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 let notification = match result {
                     Ok(LibraryMutationUpdate::Completed { outcome, .. }) => {
                         // A harness that can turn one plugin skill off or on (Codex) is asked

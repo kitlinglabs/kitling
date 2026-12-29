@@ -191,22 +191,21 @@ impl ResourceEditorController {
     }
 
     fn submit_save(&self, save: AdmittedSave, window: &Window, cx: &mut Context<Self>) {
-        let (admission, receiver) =
-            match submit_resource_mutation(&self.library, save.mutation.clone(), cx) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    let message = submission_error_message(error);
-                    self.state.update(cx, |route, cx| {
-                        let outcome = AuthoringSaveOutcome::Failed {
-                            message: message.into(),
-                        };
-                        let _ = route.complete_save(save.request, outcome, cx);
-                        route.set_error(message);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
+        let operation = match submit_resource_mutation(&self.library, save.mutation.clone(), cx) {
+            Ok(operation) => operation,
+            Err(error) => {
+                let message = submission_error_message(error);
+                self.state.update(cx, |route, cx| {
+                    let outcome = AuthoringSaveOutcome::Failed {
+                        message: message.into(),
+                    };
+                    let _ = route.complete_save(save.request, outcome, cx);
+                    route.set_error(message);
+                    cx.notify();
+                });
+                return;
+            }
+        };
         self.update_state(cx, ResourceEditorState::clear_error);
         let ticket = self.begin_mutation(cx);
         // A re-open may leave the window detached when the answer arrives; this handle still
@@ -214,23 +213,14 @@ impl ResourceEditorController {
         let draft_handle = self.library.read(cx).request_handle(cx);
 
         crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
-            let same_library = view
-                .update(cx, |this, cx| {
-                    this.library
-                        .read(cx)
-                        .session()
-                        .read(cx)
-                        .same_library(admission)
-                })
-                .unwrap_or(false);
-            if !same_library {
+            let result = operation.answer().await;
+            let result = view.update(cx, |this, cx| {
+                this.library.read(cx).session().read(cx).accept(result)
+            });
+            let Ok(Some(result)) = result else {
                 let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
                 return;
-            }
+            };
             let completion_admission = view
                 .update(cx, |this, cx| {
                     this.state.read(cx).admit_save_completion(&save.request)

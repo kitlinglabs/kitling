@@ -537,14 +537,13 @@ impl InstallFlow {
             }
         };
         let handle = self.link.request_handle(cx);
-        let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // The switch closed this decision's sheet. A sheet open now is the new Library's.
-                if !this.link.session().read(cx).same_library(admission) {
+                let Some(result) = this.link.session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,
@@ -648,18 +647,21 @@ impl InstallFlow {
                 return;
             }
         };
-        let (_, receiver) = operation.into_parts();
         let link = self.link.clone();
         cx.spawn_in(window, async move |_, cx| {
-            if let Ok(LibraryMutationUpdate::Error(error)) = receiver.recv().await {
+            let answer = operation.answer().await;
+            let _ = cx.update(|window, cx| {
+                let Some(Ok(LibraryMutationUpdate::Error(error))) =
+                    link.session().read(cx).accept(answer)
+                else {
+                    return;
+                };
                 tracing::warn!(%error, "a delivery choice changed nothing");
                 let message = crate::routes::resources::resource_presenters::delivery_choice_failed(
                     &mutation, &error,
                 );
-                let _ = cx.update(|window, cx| {
-                    link.show_delivery_error(message, window, cx);
-                });
-            }
+                link.show_delivery_error(message, window, cx);
+            });
         })
         .detach();
     }

@@ -3,6 +3,7 @@ use crate::routes::discover::sources::source_folder::SourceTarget;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, dialog_layers, open_library, settle_library};
 use domain::identifiers::ResourceId;
+use futures::FutureExt as _;
 use gpui::{AppContext as _, Entity, VisualTestContext};
 
 #[gpui::test]
@@ -433,18 +434,28 @@ fn submit_from_window(
     cx: &mut VisualTestContext,
 ) {
     let library = view.read_with(cx, |view, _| view.library.clone());
-    let (_, receiver) = cx
+    let operation = cx
         .update(|_, cx| {
             crate::routes::resource_editor::controller::submit_resource_mutation(
                 &library, mutation, cx,
             )
         })
         .unwrap_or_else(|error| panic!("the mutation was not submitted: {error:?}"));
+    let answer = cx.spawn(async move |_| operation.answer().await);
     settle_library(cx);
-    match receiver.try_recv() {
-        Ok(runtime::outcomes::LibraryMutationUpdate::Completed { .. }) => {}
-        other => panic!("the mutation did not commit: {other:?}"),
-    }
+    let answer = answer
+        .now_or_never()
+        .unwrap_or_else(|| panic!("the mutation did not end"));
+    let result = library.read_with(cx, |library, cx| library.session().read(cx).accept(answer));
+    assert!(
+        matches!(
+            result,
+            Some(Ok(
+                runtime::outcomes::LibraryMutationUpdate::Completed { .. }
+            ))
+        ),
+        "the mutation did not commit"
+    );
     settle_library(cx);
 }
 

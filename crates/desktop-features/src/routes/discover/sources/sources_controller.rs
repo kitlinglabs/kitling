@@ -458,22 +458,28 @@ impl DiscoverFlow {
         failure: SourceActionFailure,
         cx: &Context<Self>,
     ) {
-        let receiver = match self.link.session().read(cx).submit_mutation(mutation) {
-            Ok(operation) => Some(operation.into_parts().1),
+        let operation = match self.link.session().read(cx).submit_mutation(mutation) {
+            Ok(operation) => Some(operation),
             Err(error) => {
                 tracing::warn!(?error, "could not change a source");
                 None
             }
         };
         cx.spawn(async move |this, cx| {
-            let completed = match receiver {
-                Some(receiver) => matches!(
-                    receiver.recv().await,
-                    Ok(LibraryMutationUpdate::Completed { .. })
-                ),
-                None => false,
+            let answer = match operation {
+                Some(operation) => Some(operation.answer().await),
+                None => None,
             };
             let _ = this.update(cx, |this, cx| {
+                let completed = match answer {
+                    Some(answer) => {
+                        let Some(result) = this.link.session().read(cx).accept(answer) else {
+                            return;
+                        };
+                        matches!(result, Ok(LibraryMutationUpdate::Completed { .. }))
+                    }
+                    None => false,
+                };
                 this.sources.update(cx, |sources, cx| {
                     sources.action_ended(source_id, (!completed).then_some(failure), cx);
                 });
@@ -542,7 +548,7 @@ impl DiscoverFlow {
             let submitted = this.update(cx, |this, cx| match prepared {
                 Ok(Some(runtime::sources::UpdateApply::Ready { mutation, .. })) => {
                     match this.link.session().read(cx).submit_mutation(*mutation) {
-                        Ok(operation) => Some(operation.into_parts()),
+                        Ok(operation) => Some(operation),
                         Err(error) => {
                             tracing::warn!(?error, "could not submit an update");
                             this.finish_update(source_id.clone(), true, cx);
@@ -560,14 +566,14 @@ impl DiscoverFlow {
                     None
                 }
             });
-            let Ok(Some((admission, receiver))) = submitted else {
+            let Ok(Some(operation)) = submitted else {
                 return;
             };
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.link.session().read(cx).same_library(admission) {
+                let Some(result) = this.link.session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 let failed = match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
                         this.link.accept_status(read_model, cx);
@@ -1209,7 +1215,7 @@ impl DiscoverFlow {
                         .map_err(|error| format!("{error:?}"))
                 });
                 match operation {
-                    Ok(operation) => Some(operation.into_parts()),
+                    Ok(operation) => Some(operation),
                     Err(error) => {
                         tracing::warn!(%error, "could not change a source's folder");
                         failed(this, cx);
@@ -1217,14 +1223,14 @@ impl DiscoverFlow {
                     }
                 }
             });
-            let Ok(Some((admission, receiver))) = submitted else {
+            let Ok(Some(operation)) = submitted else {
                 return;
             };
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.link.session().read(cx).same_library(admission) {
+                let Some(result) = this.link.session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
                         this.link.accept_status(read_model, cx);

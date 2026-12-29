@@ -279,19 +279,20 @@ impl ResourceRoute {
             &mut Context<Self>,
         ) + 'static,
     ) -> Result<(), &'static str> {
-        let (_, receiver) =
+        let operation =
             submit_resource_mutation(&self.library, mutation, cx).map_err(submission_refused)?;
         let context = context.clone();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| "This action was cancelled".to_owned());
+            let result = operation.answer().await;
             let _ = view.update_in(cx, |this, window, cx| {
+                let session = this.library.read(cx).session().read(cx);
+                let Some(result) = session.accept(result) else {
+                    return;
+                };
                 if !context.session_matches(this, cx) {
                     return;
                 }
-                on_result(this, result, window, cx);
+                on_result(this, result.map_err(|error| error.to_string()), window, cx);
             });
         });
         Ok(())

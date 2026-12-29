@@ -291,29 +291,19 @@ impl LibraryFileView {
             cx.notify();
             return;
         };
-        let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         let mutation_state = self.mutation_state.downgrade();
         self.status = TransferStatus::Working(transfer);
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let result = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = view.update_in(cx, |this, _, cx| {
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     this.status = TransferStatus::Idle;
                     cx.notify();
                     return;
-                }
+                };
                 this.status = match result {
                     Ok(LibraryMutationUpdate::Completed {
                         outcome: MutationOutcome::PackageExported { destination },

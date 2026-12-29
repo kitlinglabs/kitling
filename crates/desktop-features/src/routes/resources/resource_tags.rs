@@ -345,14 +345,14 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let receiver = match submit_resource_mutation(
+        let operation = match submit_resource_mutation(
             &self.library,
             LibraryMutation::ChangeTags {
                 change: change.clone(),
             },
             cx,
         ) {
-            Ok((_, receiver)) => receiver,
+            Ok(operation) => operation,
             Err(error) => {
                 crate::shell::native_sheet::push_host_notification(
                     window,
@@ -363,10 +363,14 @@ impl ResourceRoute {
             }
         };
         crate::shell::native_sheet::detach_in_host(window, cx, async move |route, cx| {
-            let reason = match receiver.recv().await {
-                Ok(LibraryMutationUpdate::Completed { .. }) => return,
-                Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
-                Err(_) => String::new(),
+            let answer = operation.answer().await;
+            let accepted = route.update(cx, |route, cx| {
+                route.library.read(cx).session().read(cx).accept(answer)
+            });
+            let reason = match accepted {
+                Ok(Some(Ok(LibraryMutationUpdate::Error(error)))) => error.to_string(),
+                Ok(Some(Err(_))) => String::new(),
+                Ok(Some(Ok(LibraryMutationUpdate::Completed { .. })) | None) | Err(_) => return,
             };
             let _ = route.update(cx, |route, _| route.tag_change_refused(&change));
             let _ = cx.update(|window, cx| {

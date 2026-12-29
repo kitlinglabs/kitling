@@ -21,7 +21,7 @@ use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::read_models::{RevisionFileContent, RevisionFiles};
 use gpui::{Context, Focusable as _, SharedString, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
-use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+use runtime::outcomes::LibraryMutationUpdate;
 
 const UNDO_FAILED: &str = "Couldn’t undo. Try again.";
 
@@ -82,34 +82,24 @@ impl ResourceEditorController {
         let Ok(request) = request else {
             return;
         };
-        let (admission, receiver) =
-            match submit_resource_mutation(&self.library, request.mutation(), cx) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    self.instruction_history.update(cx, |history, cx| {
-                        history.fail_restore(&request, submission_error_message(error), false);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
+        let operation = match submit_resource_mutation(&self.library, request.mutation(), cx) {
+            Ok(operation) => operation,
+            Err(error) => {
+                self.instruction_history.update(cx, |history, cx| {
+                    history.fail_restore(&request, submission_error_message(error), false);
+                    cx.notify();
+                });
+                return;
+            }
+        };
         let ticket = self.begin_mutation(cx);
         crate::shell::native_sheet::detach_in_host(window, cx, async move |editor, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let result = operation.answer().await;
             let _ = editor.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 let (message, stale) = match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,
@@ -202,26 +192,19 @@ impl ResourceEditorController {
             revision_id: change.previous_head.clone(),
             expected_head_revision_id: change.new_head.clone(),
         };
-        let Ok((admission, receiver)) = submit_resource_mutation(&self.library, mutation, cx)
-        else {
+        let Ok(operation) = submit_resource_mutation(&self.library, mutation, cx) else {
             window.push_notification(Notification::error(UNDO_FAILED), cx);
             return;
         };
         let resource_id = change.resource_id.clone();
         let ticket = self.begin_mutation(cx);
         cx.spawn_in(window, async move |editor, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = editor.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,

@@ -1152,6 +1152,36 @@ fn only_when_i_ask_leaves_it_to_be_called_by_name_and_undo_reverts_it(
     );
 }
 
+/// A copy of the Library holds the same Resources, so an edit meant for the first would be made
+/// in the second.
+#[gpui::test]
+fn only_when_i_ask_does_not_reach_a_library_switched_to_meanwhile(cx: &mut gpui::TestAppContext) {
+    let (library, ids, shell, view, cx) = usage_over_candidates(cx, &["Review", "Lint"]);
+    let all = BTreeSet::from([ids[0].clone(), ids[1].clone()]);
+    view.update_in(cx, |view, window, cx| {
+        view.set_automatic_invocation(&all, true, window, cx);
+    });
+    settle_library(cx);
+    let twin = library.twin().unwrap_or_else(|error| panic!("{error}"));
+    view.update_in(cx, |view, window, cx| {
+        view.set_automatic_invocation(&all, false, window, cx);
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell.switch_to_library(twin.path(), window, cx);
+    });
+    settle_library(cx);
+    let store = storage::library_store::LibraryStore::open(twin.path())
+        .unwrap_or_else(|error| panic!("{error}"));
+    for id in &ids {
+        let (resource, _) = store
+            .resource_with_files(id.as_str())
+            .unwrap_or_else(|error| panic!("{error}"))
+            .unwrap_or_else(|| panic!("the copy has {id}"));
+        assert!(resource.invocation_policy.allow_model_invocation, "{id}");
+    }
+    assert_eq!(notice_count(cx), 0);
+}
+
 #[gpui::test]
 fn only_when_i_ask_of_some_rows_offers_to_undo_what_it_changed(cx: &mut gpui::TestAppContext) {
     let (library, ids, _shell, view, cx) = usage_over_candidates(cx, &["Review", "Lint"]);

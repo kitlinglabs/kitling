@@ -34,7 +34,9 @@ use engine::insights::activity::ActivityWindow;
 use engine::insights::usage_overview::{HarnessReport, UsageRow, not_picked_up};
 use engine::insights::usage_overview::{UsageOverview, UsageOverviewRequest};
 use engine::mutations::{KeptResource, LibraryMutation, MutationOutcome};
-use gpui::{Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui::{
+    App, Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Task, Window,
+};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::errors::CommandFailure;
 use runtime::outcomes::LibraryMutationUpdate;
@@ -252,6 +254,14 @@ pub(crate) struct UsageView {
 }
 
 impl EventEmitter<UsageViewEvent> for UsageView {}
+
+/// The name of `id` among the rows a change was sent for.
+fn named<'a>(names: &'a [(ResourceId, String)], id: &ResourceId) -> &'a str {
+    names
+        .iter()
+        .find(|(named, _)| named == id)
+        .map_or("", |(_, name)| name.as_str())
+}
 
 impl UsageView {
     pub(crate) fn new(
@@ -845,6 +855,7 @@ impl UsageView {
                 )
             })
             .collect::<Vec<_>>();
+        let started = self.library.read(cx).session().read(cx).begin_operation();
         cx.spawn_in(window, async move |view, cx| {
             let mut ended = InvocationChange::default();
             for (name, read) in reads {
@@ -871,19 +882,35 @@ impl UsageView {
                     },
                     precondition: Precondition::Head(detail.head_revision_id.clone()),
                 };
-                let Ok(Ok((_, receiver))) = view.update(cx, |view, cx| {
-                    submit_resource_mutation(&view.library, mutation, cx)
-                }) else {
-                    ended.failed.push(name);
-                    continue;
+                let submitted = view.update(cx, |view, cx| {
+                    view.shows(started, cx)
+                        .then(|| submit_resource_mutation(&view.library, mutation, cx))
+                });
+                let operation = match submitted {
+                    Ok(Some(Ok(operation))) => operation,
+                    Ok(Some(Err(_))) => {
+                        ended.failed.push(name);
+                        continue;
+                    }
+                    // The rest are Resources of a Library this window no longer shows.
+                    Ok(None) | Err(_) => return,
                 };
-                if let Ok(LibraryMutationUpdate::Completed { .. }) = receiver.recv().await {
-                    ended.changed.push((resource.id.clone(), name));
-                } else {
-                    ended.failed.push(name);
+                let answer = operation.answer().await;
+                let accepted = view.update(cx, |view, cx| {
+                    view.library.read(cx).session().read(cx).accept(answer)
+                });
+                match accepted {
+                    Ok(Some(Ok(LibraryMutationUpdate::Completed { .. }))) => {
+                        ended.changed.push((resource.id.clone(), name));
+                    }
+                    Ok(Some(_)) => ended.failed.push(name),
+                    Ok(None) | Err(_) => return,
                 }
             }
             let _ = view.update_in(cx, |view, window, cx| {
+                if !view.shows(started, cx) {
+                    return;
+                }
                 for (id, _) in ended.changed.iter().chain(&ended.unchanged) {
                     view.selected.remove(id);
                 }
@@ -896,6 +923,16 @@ impl UsageView {
             });
         })
         .detach();
+    }
+
+    /// Whether this window still shows the Library `operation` began in.
+    fn shows(
+        &self,
+        operation: desktop_app::library_session::LibraryOperationAdmission,
+        cx: &App,
+    ) -> bool {
+        let session = self.library.read(cx).session().read(cx);
+        session.same_library(operation)
     }
 
     /// Undo takes back only what this changed.
@@ -969,8 +1006,8 @@ impl UsageView {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Option<MutationOutcome>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
-            Ok(submitted) => submitted,
+        let operation = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "a Usage change could not be submitted");
                 then(self, None, window, cx);
@@ -978,24 +1015,18 @@ impl UsageView {
             }
         };
         cx.spawn_in(window, async move |view, cx| {
-            let outcome = match receiver.recv().await {
-                Ok(LibraryMutationUpdate::Completed { outcome, .. }) => Some(outcome),
-                Ok(LibraryMutationUpdate::Error(error)) => {
-                    tracing::warn!(%error, "a Usage change changed nothing");
-                    None
-                }
-                Err(_) => None,
-            };
+            let answer = operation.answer().await;
             let _ = view.update_in(cx, |view, window, cx| {
-                if !view
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(answer) = view.library.read(cx).session().read(cx).accept(answer) else {
                     return;
-                }
+                };
+                let outcome = match answer {
+                    Ok(LibraryMutationUpdate::Completed { outcome, .. }) => Some(outcome),
+                    Ok(LibraryMutationUpdate::Error(error)) | Err(error) => {
+                        tracing::warn!(%error, "a Usage change changed nothing");
+                        None
+                    }
+                };
                 then(view, outcome, window, cx);
                 view.refresh(cx);
             });

@@ -16,7 +16,7 @@ use engine::insights::deletion::ResourceDeletionPlan;
 use engine::mutations::{DeletionSkip, LibraryMutation, MutationOutcome};
 use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
-use runtime::outcomes::LibraryMutationUpdate;
+use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 
 const UNEXPECTED_RESULT: &str =
     "The Library returned an unexpected deletion result. Refresh and check the item.";
@@ -50,12 +50,11 @@ impl ResourceRoute {
                 .filter(|(context, _, _)| !route.resource_mutation_pending(&context.resource_id))
                 .collect::<Vec<_>>()
         };
-        let Some((first, _, _)) = queue.first() else {
+        if queue.is_empty() {
             self.end_selecting(cx);
             cx.emit(ResourceRouteEvent::DeletionsEnded);
             return;
-        };
-        let context = first.clone();
+        }
         let mut names = Vec::with_capacity(queue.len());
         let mut resource_ids = Vec::with_capacity(queue.len());
         let mut plans = Vec::with_capacity(queue.len());
@@ -69,7 +68,7 @@ impl ResourceRoute {
             LibraryMutation::DeleteResources { plans },
             cx,
         );
-        let Ok((_, receiver)) = submitted else {
+        let Ok(operation) = submitted else {
             let report = deletion_report(&[], &[], &names, Some(LIBRARY_BUSY));
             crate::shell::native_sheet::push_host_notification(
                 window,
@@ -83,13 +82,13 @@ impl ResourceRoute {
         // Its rows leave the list from the next frame, so nothing stays selected.
         self.end_selecting(cx);
         crate::shell::native_sheet::detach_in_host(window, cx, async move |view, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = view.update_in(cx, |this, window, cx| {
                 // The window moved to another Library: the run ends without a word, as every
                 // answer of the old Library does.
-                if !context.session_matches(this, cx) {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 let end = this.run_end(result, &resource_ids, cx);
                 this.finish_deletion_run(&resource_ids, names, &end, window, cx);
             });
@@ -98,7 +97,7 @@ impl ResourceRoute {
 
     fn run_end(
         &self,
-        result: Result<LibraryMutationUpdate, async_channel::RecvError>,
+        result: Result<LibraryMutationUpdate, LibraryMutationError>,
         resource_ids: &[ResourceId],
         cx: &mut Context<Self>,
     ) -> RunEnd {

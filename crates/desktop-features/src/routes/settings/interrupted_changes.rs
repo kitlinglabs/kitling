@@ -24,7 +24,7 @@ use gpui::{
     Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div, prelude::*,
 };
 use gpui_component::{Disableable as _, h_flex, separator::Separator, v_flex};
-use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+use runtime::outcomes::LibraryMutationUpdate;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -235,27 +235,17 @@ impl InterruptedChangesView {
             cx.notify();
             return;
         };
-        let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         let mutation_state = self.mutation_state.downgrade();
         self.ending = Some(operation_id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let result = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = this.update(cx, |this, cx| {
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 this.ending = None;
                 match result {
                     Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {

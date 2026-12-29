@@ -17,7 +17,7 @@ use crate::routes::resource_editor::{
 };
 use crate::routes::settings::settings_route::HeldNavigation;
 use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet, push_host_notification};
-use desktop_app::library_session::{LibraryMutationSubmissionError, LibraryOperationAdmission};
+use desktop_app::library_session::{AdmittedLibraryMutation, LibraryMutationSubmissionError};
 use desktop_app::navigation::Route;
 use desktop_app::resource_edit_session::ResourceEditStatus;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
@@ -44,7 +44,7 @@ use gpui_component::{
     scroll::{ScrollableElement as _, Scrollbar},
     v_flex,
 };
-use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+use runtime::outcomes::LibraryMutationUpdate;
 use std::path::Path;
 
 const RESOURCE_EDITOR_SHEET_WIDTH: f32 = 660.;
@@ -175,18 +175,10 @@ pub(crate) fn submit_resource_mutation(
     library: &Entity<LibrarySessionController>,
     mutation: LibraryMutation,
     cx: &mut App,
-) -> Result<
-    (
-        LibraryOperationAdmission,
-        async_channel::Receiver<LibraryMutationUpdate>,
-    ),
-    LibraryMutationSubmissionError,
-> {
-    Ok(library
-        .update(cx, |library, cx| {
-            library.submit_resource_change(mutation, cx)
-        })?
-        .into_parts())
+) -> Result<AdmittedLibraryMutation, LibraryMutationSubmissionError> {
+    library.update(cx, |library, cx| {
+        library.submit_resource_change(mutation, cx)
+    })
 }
 
 impl ResourceEditorController {
@@ -1065,24 +1057,14 @@ impl ResourceEditorController {
                 return;
             }
         };
-        let (admission, receiver) = operation.into_parts();
         let ticket = self.begin_mutation(cx);
         cx.spawn_in(window, async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let result = operation.answer().await;
             let _ = view.update_in(cx, |this, window, cx| {
                 this.finish_mutation(ticket, cx);
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,

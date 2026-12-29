@@ -6,7 +6,7 @@ use crate::supervisor::subscriber_mailbox::SubscriberMailboxReceiver;
 use crate::supervisor::{LibraryRegistrationHandle, LibrarySubscription};
 use engine::mutations::LibraryMutation;
 use runtime::errors::SupervisorError;
-use runtime::outcomes::LibraryMutationUpdate;
+use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LibrarySessionEpoch(u64);
@@ -22,10 +22,25 @@ pub struct AdmittedLibraryMutation {
 }
 
 impl AdmittedLibraryMutation {
-    #[must_use]
-    pub fn into_parts(self) -> (LibraryOperationAdmission, Receiver<LibraryMutationUpdate>) {
-        (self.admission, self.receiver)
+    /// Waits for the change to end.
+    pub async fn answer(self) -> LibraryAnswer {
+        LibraryAnswer {
+            sent_to: self.admission,
+            result: self
+                .receiver
+                .recv()
+                .await
+                .map_err(|_| LibraryMutationError::rejected("This action was cancelled")),
+        }
     }
+}
+
+/// How a change ended. Only [`LibrarySession::accept`] opens it, so no caller can apply an answer
+/// from one Library to a window that has moved to another.
+#[must_use]
+pub struct LibraryAnswer {
+    sent_to: LibraryOperationAdmission,
+    result: Result<LibraryMutationUpdate, LibraryMutationError>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -384,6 +399,16 @@ impl LibrarySession {
     #[must_use]
     pub const fn same_library(&self, operation: LibraryOperationAdmission) -> bool {
         self.library == operation.library
+    }
+
+    /// How a change ended, or `None` when the window shows another Library than the one it was
+    /// sent to.
+    #[must_use]
+    pub fn accept(
+        &self,
+        answer: LibraryAnswer,
+    ) -> Option<Result<LibraryMutationUpdate, LibraryMutationError>> {
+        self.same_library(answer.sent_to).then_some(answer.result)
     }
 
     pub fn submit_mutation(

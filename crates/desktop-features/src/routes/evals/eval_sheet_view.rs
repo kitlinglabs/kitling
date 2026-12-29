@@ -116,6 +116,8 @@ pub(super) enum EvalSheetEvent {
         version: u32,
         cases: usize,
     },
+    /// The save ended after the window moved to another Library.
+    SavedElsewhere,
 }
 
 struct CaseFields {
@@ -595,8 +597,8 @@ impl EvalSheet {
             files,
             expected_head_revision_id: self.target.head.0.clone(),
         };
-        let receiver = match submit_resource_mutation(&self.library, mutation, cx) {
-            Ok((_, receiver)) => receiver,
+        let operation = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(operation) => operation,
             Err(error) => {
                 self.model.save_failed(change_failed(error));
                 cx.notify();
@@ -606,24 +608,30 @@ impl EvalSheet {
         self.model.saving();
         let (version, cases) = (self.model.next_version, self.model.save_count());
         self.task = Some(cx.spawn(async move |this, cx| {
-            let answer = receiver.recv().await;
-            let _ = this.update(cx, |sheet, cx| match answer {
-                Ok(LibraryMutationUpdate::Completed { .. }) => cx.emit(EvalSheetEvent::Saved {
-                    resource_id,
-                    version,
-                    cases,
-                }),
-                Ok(LibraryMutationUpdate::Error(error)) => {
-                    sheet
-                        .model
-                        .save_failed(copy::save_failed(&error.to_string()));
-                    cx.notify();
-                }
-                Err(_) => {
-                    sheet
-                        .model
-                        .save_failed(copy::save_failed("the Library stopped answering"));
-                    cx.notify();
+            let answer = operation.answer().await;
+            let _ = this.update(cx, |sheet, cx| {
+                let session = sheet.library.read(cx).session().read(cx);
+                match session.accept(answer) {
+                    None => cx.emit(EvalSheetEvent::SavedElsewhere),
+                    Some(Ok(LibraryMutationUpdate::Completed { .. })) => {
+                        cx.emit(EvalSheetEvent::Saved {
+                            resource_id,
+                            version,
+                            cases,
+                        });
+                    }
+                    Some(Ok(LibraryMutationUpdate::Error(error))) => {
+                        sheet
+                            .model
+                            .save_failed(copy::save_failed(&error.to_string()));
+                        cx.notify();
+                    }
+                    Some(Err(_)) => {
+                        sheet
+                            .model
+                            .save_failed(copy::save_failed("the Library stopped answering"));
+                        cx.notify();
+                    }
                 }
             });
         }));

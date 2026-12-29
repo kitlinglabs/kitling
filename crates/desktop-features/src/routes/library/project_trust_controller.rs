@@ -193,14 +193,13 @@ impl LibrarySessionController {
                 return;
             }
         };
-        let (admission, receiver) = operation.into_parts();
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // The switch closed this grant's sheet. A sheet open now is the new Library's.
-                if !this.session.read(cx).same_library(admission) {
+                let Some(result) = this.session.read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,
@@ -357,13 +356,12 @@ impl LibrarySessionController {
         LibraryRoute::mutate(&self.library_route, cx, |route| {
             route.set_auto_trust(&project_id, AutoTrust::Submitting);
         });
-        let (admission, receiver) = operation.into_parts();
         cx.spawn(async move |this, cx| {
-            let answer = receiver.recv().await;
+            let answer = operation.answer().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.read(cx).same_library(admission) {
+                let Some(answer) = this.session.read(cx).accept(answer) else {
                     return;
-                }
+                };
                 LibraryRoute::mutate(&this.library_route, cx, |route| {
                     if let Ok(LibraryMutationUpdate::Completed {
                         read_model,

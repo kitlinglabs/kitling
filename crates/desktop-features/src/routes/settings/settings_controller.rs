@@ -7,7 +7,7 @@ use crate::shell::desktop_shell::MutationState;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{Context, PromptButton, PromptLevel, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
-use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+use runtime::outcomes::LibraryMutationUpdate;
 
 const USAGE_HISTORY_CLEAR_CONFIRMATION: &str =
     "Library sorting and usage summaries start fresh. No skills or harness files are removed.";
@@ -75,25 +75,15 @@ impl SettingsView {
             );
             return;
         };
-        let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let result = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = view.update_in(cx, |this, window, cx| {
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,

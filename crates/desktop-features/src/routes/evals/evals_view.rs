@@ -993,6 +993,7 @@ impl EvalsView {
                     version,
                     cases,
                 } => view.sheet_saved(resource_id.clone(), (*version, *cases), window, cx),
+                EvalSheetEvent::SavedElsewhere => view.close_sheet(cx),
             });
         self.picker_open = false;
         self.select(resource_id.clone(), cx);
@@ -1057,6 +1058,15 @@ impl EvalsView {
         cx.notify();
     }
 
+    fn close_sheet(&mut self, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.sheet_dialog.take() {
+            dialog.close(cx);
+        }
+        self.sheet = None;
+        self.sheet_from_library = false;
+        cx.notify();
+    }
+
     fn sheet_saved(
         &mut self,
         resource_id: ResourceId,
@@ -1064,11 +1074,7 @@ impl EvalsView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(dialog) = self.sheet_dialog.take() {
-            dialog.close(cx);
-        }
-        self.sheet = None;
-        self.sheet_from_library = false;
+        self.close_sheet(cx);
         self.move_selection(Some(resource_id));
         self.viewer = None;
         self.notice = None;
@@ -1178,8 +1184,8 @@ impl EvalsView {
     ) {
         // Another change in flight never drops this one: the check it follows is already written.
         let mutation_state = self.library.read(cx).mutation_state().clone();
-        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
-            Ok(submitted) => submitted,
+        let operation = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(operation) => operation,
             Err(error) => {
                 self.notice = Some((resource_id, change_failed(error).into()));
                 cx.notify();
@@ -1189,18 +1195,12 @@ impl EvalsView {
         let ticket = mutation_state.update(cx, MutationState::begin);
         let mutation_state = mutation_state.downgrade();
         cx.spawn(async move |this, cx| {
-            let answer = receiver.recv().await;
+            let answer = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = this.update(cx, |view, cx| {
-                if !view
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(answer) = view.library.read(cx).session().read(cx).accept(answer) else {
                     return;
-                }
+                };
                 let failed = match answer {
                     Ok(LibraryMutationUpdate::Completed { .. }) => None,
                     Ok(LibraryMutationUpdate::Error(error)) => {

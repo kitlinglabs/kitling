@@ -63,13 +63,12 @@ impl LibrarySessionController {
                 return;
             }
         };
-        let (admission, receiver) = operation.into_parts();
         cx.spawn_in(window, async move |this, cx| {
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.read(cx).same_library(admission) {
+                let Some(result) = this.session.read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,

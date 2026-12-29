@@ -646,21 +646,20 @@ impl ResourceRoute {
                 request.expected_head_revision_id().clone(),
             ),
         };
-        let (admission, receiver) =
-            match crate::routes::resource_editor::controller::submit_resource_mutation(
-                &self.library,
-                mutation,
-                cx,
-            ) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    let outcome = SaveOutcome::Failed {
-                        message: submission_error_message(error).into(),
-                    };
-                    self.complete_resource_edit_save(request, draft_id, outcome, None, None, cx);
-                    return;
-                }
-            };
+        let operation = match crate::routes::resource_editor::controller::submit_resource_mutation(
+            &self.library,
+            mutation,
+            cx,
+        ) {
+            Ok(operation) => operation,
+            Err(error) => {
+                let outcome = SaveOutcome::Failed {
+                    message: submission_error_message(error).into(),
+                };
+                self.complete_resource_edit_save(request, draft_id, outcome, None, None, cx);
+                return;
+            }
+        };
         // A re-open may leave the window detached when the answer arrives; this handle still
         // reaches the save's Library, and cannot reach another.
         let draft_handle = self.library.read(cx).request_handle(cx);
@@ -670,20 +669,11 @@ impl ResourceRoute {
             .filter(|detail| &detail.resource.id == request.resource_id())
             .map(|detail| detail.resource.kind);
         cx.spawn(async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This save was cancelled"));
+            let result = operation.answer().await;
             let _ = view.update(cx, |this, cx| {
-                if !this
-                    .library
-                    .read(cx)
-                    .session()
-                    .read(cx)
-                    .same_library(admission)
-                {
+                let Some(result) = this.library.read(cx).session().read(cx).accept(result) else {
                     return;
-                }
+                };
                 let outcome = inspector_save_outcome(&result, kind, request.snapshot().name());
                 let notice = inspector_save_notice(&result);
                 if let (

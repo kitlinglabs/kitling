@@ -80,19 +80,15 @@ impl LibrarySessionController {
                 return;
             }
         };
-        let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |this, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| "This action was cancelled".to_owned());
+            let result = operation.answer().await;
             let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.read(cx).same_library(admission) {
+                let Some(result) = this.session.read(cx).accept(result) else {
                     return;
-                }
+                };
                 match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,
@@ -128,11 +124,7 @@ impl LibrarySessionController {
                         );
                         window.push_notification(Notification::error(message), cx);
                     }
-                    Ok(LibraryMutationUpdate::Error(error)) => {
-                        let message = user_operation_error("add this project", &error);
-                        window.push_notification(Notification::error(message), cx);
-                    }
-                    Err(error) => {
+                    Ok(LibraryMutationUpdate::Error(error)) | Err(error) => {
                         let message = user_operation_error("add this project", &error);
                         window.push_notification(Notification::error(message), cx);
                     }
@@ -334,12 +326,11 @@ impl LibrarySessionController {
                     _ => return,
                 }
             };
-            let (admission, receiver) = operation.into_parts();
-            let result = receiver.recv().await;
+            let result = operation.answer().await;
             let _ = this.update(cx, |this, cx| {
-                if !this.session.read(cx).same_library(admission) {
+                let Some(result) = this.session.read(cx).accept(result) else {
                     return;
-                }
+                };
                 let outcome = match result {
                     Ok(LibraryMutationUpdate::Completed {
                         read_model,
