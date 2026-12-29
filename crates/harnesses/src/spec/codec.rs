@@ -199,24 +199,65 @@ impl FormatCodec for Toml {
     }
 
     fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> Option<String> {
-        let mut lines = existing.lines().map(ToOwned::to_owned).collect::<Vec<_>>();
+        let mut merged = existing.to_owned();
         for field in fields {
-            let position = lines.iter().position(|line| {
-                line.split_once('=')
-                    .is_some_and(|(key, _)| key.trim() == field.key)
-            });
-            match (position, toml_value(field)) {
-                (Some(index), Some(value)) => lines[index] = format!("{} = {value}", field.key),
-                (Some(index), None) => {
-                    lines.remove(index);
-                }
-                (None, Some(value)) => lines.push(format!("{} = {value}", field.key)),
-                (None, None) => {}
+            merged = set_toml_key(&merged, field.key, toml_value(field).as_deref())?;
+        }
+        Some(merged)
+    }
+}
+
+/// Sets or removes the top-level `key` by one line, keeping comments, order and every other key.
+///
+/// The line is found by its text, so each way of placing it is read back, and `None` is the
+/// answer when none leaves exactly the wanted document: a harness ignores a whole file it can't
+/// parse, so none is ever written.
+fn set_toml_key(content: &str, key: &str, value: Option<&str>) -> Option<String> {
+    let before = toml_document(content)?;
+    let line = value.map(|value| format!("{key} = {value}"));
+    let mut wanted = before.clone();
+    match &line {
+        Some(line) => overlay_toml(&mut wanted, toml_document(line)?),
+        None => {
+            wanted.remove(key);
+        }
+    }
+    if wanted == before {
+        return Some(content.to_owned());
+    }
+    let lines = content.lines().collect::<Vec<_>>();
+    let places = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.split_once('=')
+                .is_some_and(|(name, _)| name.trim() == key)
+        })
+        .map(|(index, _)| index..index + 1)
+        // A new key goes last, or above the first table.
+        .chain([lines.len()..lines.len(), 0..0]);
+    places
+        .map(|place| {
+            let mut lines = lines.clone();
+            lines.splice(place, line.as_deref());
+            let mut merged = lines.join("\n");
+            merged.push('\n');
+            merged
+        })
+        .find(|merged| toml_document(merged).as_ref() == Some(&wanted))
+}
+
+/// Puts the keys of `wanted` into `document`; a dotted key reaches into its tables.
+fn overlay_toml(document: &mut toml::Table, wanted: toml::Table) {
+    for (key, value) in wanted {
+        match (document.get_mut(&key), value) {
+            (Some(toml::Value::Table(table)), toml::Value::Table(wanted)) => {
+                overlay_toml(table, wanted);
+            }
+            (_, value) => {
+                document.insert(key, value);
             }
         }
-        let mut merged = lines.join("\n");
-        merged.push('\n');
-        Some(merged)
     }
 }
 
@@ -559,6 +600,57 @@ mod tests {
             merged.as_deref(),
             Some("# comment\nname = \"new\"\nextra = 1\n")
         );
+    }
+
+    /// A harness ignores a whole file it can't parse, so a merge changes the key it names and
+    /// nothing else, or gives up.
+    #[test]
+    fn a_toml_merge_sets_top_level_keys_only() {
+        let merge =
+            |existing: &str, field: Field<'_>| Toml.merge_preserving_unknown(existing, &[field]);
+        assert_eq!(
+            merge("[t]\na = 1\n", field("name", "x", false)).as_deref(),
+            Some("name = \"x\"\n[t]\na = 1\n"),
+            "a new key goes above the first table"
+        );
+        assert_eq!(
+            merge("a = 1\n", field("name", "x", false)).as_deref(),
+            Some("a = 1\nname = \"x\"\n")
+        );
+        assert_eq!(
+            merge("[t]\nname = \"theirs\"\n", field("name", "x", false)).as_deref(),
+            Some("name = \"x\"\n[t]\nname = \"theirs\"\n"),
+            "a table's key of the same name is another key"
+        );
+        assert_eq!(
+            merge(
+                "text = \"\"\"\nname = 1\n\"\"\"\nname = \"old\"\n",
+                field("name", "x", false)
+            )
+            .as_deref(),
+            Some("text = \"\"\"\nname = 1\n\"\"\"\nname = \"x\"\n"),
+            "text that looks like the key is not it"
+        );
+        let removed = Field {
+            key: "name",
+            value: None,
+            raw: false,
+        };
+        assert_eq!(
+            merge("name = \"old\"\n[t]\nname = 1\n", removed).as_deref(),
+            Some("[t]\nname = 1\n")
+        );
+        assert_eq!(
+            merge("name = \"x\" # theirs\n", field("name", "x", false)).as_deref(),
+            Some("name = \"x\" # theirs\n"),
+            "a value already there keeps its line"
+        );
+        assert_eq!(
+            merge("name = \"\"\"\nold\n\"\"\"\n", field("name", "x", false)),
+            None,
+            "a value over several lines is not replaced"
+        );
+        assert_eq!(merge("not toml = =\n", field("name", "x", false)), None);
     }
 
     #[test]
