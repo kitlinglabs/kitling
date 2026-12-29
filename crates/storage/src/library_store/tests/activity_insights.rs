@@ -943,9 +943,12 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
         Some(born - 60 * DAY_MS),
         "the earliest session that offered it moves first-seen earlier"
     );
-    let availability = |store: &LibraryStore| -> Result<_, Box<dyn std::error::Error>> {
+    let availability = |store: &LibraryStore,
+                        window: ActivityWindow,
+                        now: i64|
+     -> Result<_, Box<dyn std::error::Error>> {
         Ok(store
-            .usage_evidence(ActivityWindow::Days30, now)?
+            .usage_evidence(window, now)?
             .resources
             .into_iter()
             .find(|resource| resource.resource_id == skill.id)
@@ -953,11 +956,20 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
             .availability)
     };
     assert_eq!(
-        availability(&store)?,
+        availability(&store, ActivityWindow::Days30, now)?,
         [HarnessAvailability {
             harness: HarnessId::ClaudeCode,
             // `c` is outside the 30-day window.
             offered_sessions: 2,
+            exposed_sessions: Some(3),
+        }]
+    );
+    assert_eq!(
+        availability(&store, ActivityWindow::Lifetime, born - 5 * DAY_MS)?,
+        [HarnessAvailability {
+            harness: HarnessId::ClaudeCode,
+            // `c` started when the skill was first seen and `b` starts now; `d` is still to come.
+            offered_sessions: 3,
             exposed_sessions: Some(3),
         }]
     );

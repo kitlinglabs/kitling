@@ -2,7 +2,7 @@
 //! classifies (`engine::insights::usage_overview`).
 
 use super::SqliteResultExt as _;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 
 use domain::{
     harness::HarnessId,
@@ -773,55 +773,86 @@ impl LibraryStore {
             .context("read first-seen time")
     }
 
+    /// When each session of `harness` in the window started, earliest first.
+    fn session_starts_ms(
+        &self,
+        harness: &str,
+        cutoff_ms: Option<i64>,
+        now_ms: i64,
+    ) -> Result<Vec<i64>, LibraryError> {
+        super::query_vec(
+            &self.connection,
+            "SELECT started_at_ms FROM usage_sessions
+             WHERE harness = ?1 AND started_at_ms >= COALESCE(?2, 0) AND started_at_ms <= ?3
+             ORDER BY started_at_ms",
+            params![harness, cutoff_ms, now_ms],
+            "query session starts",
+            |row| row.get(0),
+        )
+    }
+
+    /// A Resource was exposed to every session since it was first seen, whichever Resources that
+    /// session offered. Those are counted from one read per harness: counting in SQL walks the
+    /// harness's sessions again for every Resource.
     fn attach_usage_availability(
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
         window: ActivityWindow,
         now_ms: i64,
     ) -> Result<(), LibraryError> {
-        for (resource_id, harness, offered_sessions, exposed, seen) in super::query_vec(
+        let cutoff_ms = window.cutoff_ms(now_ms);
+        let mut starts_ms = BTreeMap::<String, Vec<i64>>::new();
+        for (resource_id, harness, offered_sessions, first_seen_ms) in super::query_vec(
             &self.connection,
-            "SELECT resource_id, harness, SUM(offered), SUM(exposed), SUM(seen)
+            "SELECT resource_id, harness, SUM(offered), MAX(first_seen_ms)
              FROM (
                  SELECT offer.resource_id AS resource_id, session.harness AS harness,
-                        COUNT(*) AS offered, 0 AS exposed, 0 AS seen
+                        COUNT(*) AS offered, NULL AS first_seen_ms
                  FROM usage_session_offers AS offer
                  JOIN usage_sessions AS session ON session.session_key = offer.session_key
                  WHERE (?1 IS NULL OR session.started_at_ms >= ?1)
                    AND session.started_at_ms <= ?2
                  GROUP BY offer.resource_id, session.harness
                  UNION ALL
-                 SELECT seen.resource_id, seen.harness, 0,
-                        (SELECT COUNT(*) FROM usage_sessions AS session
-                         WHERE session.harness = seen.harness
-                           AND session.started_at_ms
-                               >= MAX(seen.first_seen_ms, COALESCE(?1, seen.first_seen_ms))
-                           AND session.started_at_ms <= ?2),
-                        1
-                 FROM usage_first_seen AS seen
-                 WHERE seen.scope = ?3
+                 SELECT resource_id, harness, 0, first_seen_ms
+                 FROM usage_first_seen
+                 WHERE scope = ?3
              )
              GROUP BY resource_id, harness
              ORDER BY resource_id, harness",
-            params![window.cutoff_ms(now_ms), now_ms, Scope::User.wire_value()],
+            params![cutoff_ms, now_ms, Scope::User.wire_value()],
             "query usage availability",
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     u64_from_i64_sql(row.get(2)?, 2)?,
-                    u64_from_i64_sql(row.get(3)?, 3)?,
-                    row.get::<_, i64>(4)? > 0,
+                    row.get::<_, Option<i64>>(3)?,
                 ))
             },
         )? {
             let Some(resource) = resources.get_mut(&resource_id) else {
                 continue;
             };
+            let stored = stored_harness(&harness)?;
+            let exposed_sessions = match first_seen_ms {
+                None => None,
+                Some(first_seen_ms) => {
+                    let starts_ms = match starts_ms.entry(harness) {
+                        Entry::Occupied(known) => known.into_mut(),
+                        Entry::Vacant(unread) => {
+                            let read = self.session_starts_ms(unread.key(), cutoff_ms, now_ms)?;
+                            unread.insert(read)
+                        }
+                    };
+                    let before = starts_ms.partition_point(|start| *start < first_seen_ms);
+                    Some((starts_ms.len() - before) as u64)
+                }
+            };
             resource.availability.push(HarnessAvailability {
-                harness: stored_harness(&harness)?,
+                harness: stored,
                 offered_sessions,
-                exposed_sessions: seen.then_some(exposed),
+                exposed_sessions,
             });
         }
         Ok(())
