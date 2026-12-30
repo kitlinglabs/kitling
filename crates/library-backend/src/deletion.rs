@@ -123,7 +123,9 @@ use sources::{
     add_compatible_artifact_harnesses, alias_path, remove_source_aliases,
     reviewed_source_alias_removal,
 };
-pub(super) use sources::{rendered_copy_digest, source_deletion_view, tracked_source_alias};
+pub(super) use sources::{
+    holds_rendered_copy, rendered_copy_digest, source_deletion_view, tracked_source_alias,
+};
 
 type ResourceDeletionMetadata = (
     domain::resource::Resource,

@@ -32,6 +32,26 @@ pub(crate) fn without(
         .collect()
 }
 
+/// What `receipt` records of its copy once [`clear_copy`] has run: a Library item taken in with
+/// leftovers is delivered with them.
+#[must_use]
+pub fn receipt_without(
+    receipt: &domain::installation::InstallationReceipt,
+) -> domain::installation::InstallationReceipt {
+    let artifact = Path::new(&receipt.artifact_root);
+    let mut receipt = receipt.clone();
+    let files = std::mem::take(&mut receipt.files);
+    receipt.files = files
+        .into_iter()
+        .filter(|file| {
+            Path::new(&file.absolute_path)
+                .strip_prefix(artifact)
+                .map_or(true, |relative| !is_leftover(relative))
+        })
+        .collect();
+    receipt
+}
+
 /// Deletes the leftovers in the copy at `artifact` of `target` before its verified removal.
 pub fn clear_copy(target: &domain::installation::HarnessTarget, artifact: &Path) {
     if let Some(root) = target.confinement_root_for(artifact) {

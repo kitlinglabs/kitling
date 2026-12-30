@@ -760,6 +760,7 @@ impl SqliteLibraryBackend {
                             // Kitling's receipts for the copy leave with it, and come back
                             // with it.
                             Ok((_, _, _, installations)) => {
+                                self.record_before_removal(source, &installations)?;
                                 let receipts = installations
                                     .into_iter()
                                     .filter(|receipt| {

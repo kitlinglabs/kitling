@@ -973,6 +973,17 @@ impl SqliteLibraryBackend {
                 ),
             }
         }
+        // A plugin's copies an earlier Library delivered, taken in after the plugin was.
+        if matches!(mutation, LibraryMutation::AdoptNativeResources { .. }) {
+            match self.remove_earlier_copies(library, None, operation) {
+                Ok(true) => indexed_model = self.indexed_read_model()?,
+                Ok(false) => {}
+                Err(error) => tracing::warn!(
+                    %error,
+                    "could not review copies an earlier Library delivered"
+                ),
+            }
+        }
         let read_model = resource_queries::compact_read_model(
             library,
             operation.generation(),

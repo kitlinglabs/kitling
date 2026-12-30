@@ -78,7 +78,7 @@ impl SqliteLibraryBackend {
             if operation.is_cancelled() {
                 return;
             }
-            match self.retire_former_copy(library, operation, &resource_id, &source.id) {
+            match self.retire_former_copy(library, operation, &resource_id, &source) {
                 Ok(true) => {
                     let moved_from = Path::new(&source.logical_path);
                     if let Some(target) = snapshot.targets.iter().find(|target| {
@@ -106,12 +106,14 @@ impl SqliteLibraryBackend {
         library: &LibraryId,
         operation: &OperationContext,
         resource_id: &ResourceId,
-        source_id: &str,
+        source: &NativeSourceRef,
     ) -> Result<bool, SqliteLibraryBackendError> {
-        let Some(plan) = self.native_copy_removal(resource_id, source_id)? else {
+        let Some(plan) = self.native_copy_removal(resource_id, &source.id)? else {
             // Edited since Kitling adopted it, or already gone.
             return Ok(false);
         };
+        let (_, _, _, installations) = self.load_resource_deletion_metadata(resource_id)?;
+        self.record_before_removal(source, &installations)?;
         let mutation = LibraryMutation::RemoveAvailability {
             plan: Box::new(plan),
         };

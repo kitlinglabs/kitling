@@ -20,22 +20,8 @@ pub(crate) fn rendered_copy_digest(
     bundle: &engine::canonical_bundle::CanonicalBundle,
     source: &NativeSourceRef,
 ) -> Option<String> {
-    let copy = Path::new(&source.real_path);
-    // Rendered as Kitling delivers it where it owns the folder: not in place of this copy.
-    let mut delivered = resource.clone();
-    delivered.replace_sources(Vec::new()).ok()?;
-    let target = HarnessTarget {
-        id: domain::identifiers::TargetId::try_new(format!("source:{}", source.id)).ok()?,
-        harness: source.harness,
-        scope: source.scope,
-        label: source.logical_path.clone(),
-        root_path: copy.parent()?.to_string_lossy().into_owned(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: source.project_id.clone(),
-        available: true,
-    };
-    let artifact = harnesses::catalog::render(&delivered, bundle, &target).ok()?;
-    let copy_name = copy.file_name()?.to_str()?;
+    let artifact = rendered_copy(resource, bundle, source)?;
+    let copy_name = Path::new(&source.real_path).file_name()?.to_str()?;
     let files = artifact
         .files
         .iter()
@@ -51,8 +37,58 @@ pub(crate) fn rendered_copy_digest(
             executable: file.executable,
         })
         .collect::<Vec<_>>();
-    (artifact.directory || files.len() == 1)
-        .then(|| domain::identifiers::BundleDigest::of_manifest(&files).to_string())
+    Some(domain::identifiers::BundleDigest::of_manifest(&files).to_string())
+}
+
+/// Whether the copy `source` names holds, byte for byte, what delivery writes there for
+/// `resource`, whose own text is loaded.
+pub(crate) fn holds_rendered_copy(
+    resource: &domain::resource::Resource,
+    bundle: &engine::canonical_bundle::CanonicalBundle,
+    source: &NativeSourceRef,
+) -> bool {
+    let Some(artifact) = rendered_copy(resource, bundle, source) else {
+        return false;
+    };
+    let copy = Path::new(&source.real_path);
+    if !artifact.directory {
+        return fs::read(copy).is_ok_and(|held| held == artifact.files[0].content);
+    }
+    let Ok(folder) = harnesses::folder_import::read_folder(copy) else {
+        return false;
+    };
+    folder.skipped.is_empty()
+        && folder.files.len() == artifact.files.len()
+        && folder.files.iter().all(|held| {
+            artifact.files.iter().any(|written| {
+                written.target_relative_path == held.manifest.relative_path
+                    && written.content == held.content
+            })
+        })
+}
+
+/// What delivery writes for `resource` where `source` is: a folder's files, or one file.
+fn rendered_copy(
+    resource: &domain::resource::Resource,
+    bundle: &engine::canonical_bundle::CanonicalBundle,
+    source: &NativeSourceRef,
+) -> Option<harnesses::catalog::TargetArtifact> {
+    let copy = Path::new(&source.real_path);
+    // Rendered as Kitling delivers it where it owns the folder: not in place of this copy.
+    let mut delivered = resource.clone();
+    delivered.replace_sources(Vec::new()).ok()?;
+    let target = HarnessTarget {
+        id: domain::identifiers::TargetId::try_new(format!("source:{}", source.id)).ok()?,
+        harness: source.harness,
+        scope: source.scope,
+        label: source.logical_path.clone(),
+        root_path: copy.parent()?.to_string_lossy().into_owned(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: source.project_id.clone(),
+        available: true,
+    };
+    let artifact = harnesses::catalog::render(&delivered, bundle, &target).ok()?;
+    (artifact.directory || artifact.files.len() == 1).then_some(artifact)
 }
 
 pub(crate) struct SourceDeletionView {

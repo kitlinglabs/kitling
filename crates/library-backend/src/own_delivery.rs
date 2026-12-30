@@ -84,6 +84,39 @@ fn command_slugs(resources: &[Resource]) -> HashSet<String> {
         .collect()
 }
 
+/// Adopted items named as an earlier Kitling delivered a plugin's item (`<plugin>-<item>`, or
+/// `<plugin>_<item>` in an agent's own file), each with that item. Kitling installed again finds
+/// the copies its earlier Library delivered, and has no receipt for them.
+fn earlier_copies(resources: &[Resource]) -> Vec<(&Resource, &Resource)> {
+    let members = resources
+        .iter()
+        .filter_map(|member| {
+            engine::plugin_name::plugin_item_name(member).map(|name| ((member.kind, name), member))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    if members.is_empty() {
+        return Vec::new();
+    }
+    resources
+        .iter()
+        .filter(|resource| {
+            resource.origin == ResourceOrigin::AdoptedFromHarness
+                && resource.plugin().is_none()
+                && !resource.sources.is_empty()
+                && resource
+                    .sources
+                    .iter()
+                    .all(|source| source.scope == Scope::User)
+        })
+        .filter_map(|resource| {
+            members
+                .get(&(resource.kind, resource.slug.as_str().replace('_', "-")))
+                .filter(|member| member.id != resource.id)
+                .map(|member| (resource, *member))
+        })
+        .collect()
+}
+
 /// Where a Skill that could echo a same-named Command lies: the harness that takes Commands as
 /// Skills in the folder holding it (`None` when none does), and its other locations, each a folder an
 /// earlier Kitling wrote the Command into as a skill (`~/.agents/skills/<slug>`), which must
@@ -258,6 +291,13 @@ impl SqliteLibraryBackend {
         let snapshot = self.with_authoritative_index_store_locked(|store| {
             store.authoritative_metadata_snapshot()
         })?;
+        if let Some((_, member)) = earlier_copies(&snapshot.resources)
+            .into_iter()
+            .find(|(copy, _)| copy.id == resource.id)
+            && self.holds_only_copies_of(resource, member)?
+        {
+            return Ok(true);
+        }
         let receipt_echo = echo_shape(
             resource,
             &snapshot.installation_receipts,
@@ -330,6 +370,39 @@ impl SqliteLibraryBackend {
         })
     }
 
+    /// Stops tracking the plugin copies an earlier Library delivered ([`earlier_copies`]) as items
+    /// of the person's own. The copies stay where they are: they are what delivery writes there.
+    /// `known` is the Library as it is now, when the caller has it.
+    pub(super) fn remove_earlier_copies(
+        &mut self,
+        library: &LibraryId,
+        known: Option<&LibrarySnapshot>,
+        operation: &OperationContext,
+    ) -> Result<bool, SqliteLibraryBackendError> {
+        let read;
+        let snapshot = if let Some(known) = known {
+            known
+        } else {
+            read = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+            &read
+        };
+        let mut removed = false;
+        for (resource, member) in earlier_copies(&snapshot.resources) {
+            if !self.holds_only_copies_of(resource, member)? {
+                continue;
+            }
+            let Some(plan) = self.echo_deletion_plan(resource, true)? else {
+                continue;
+            };
+            match self.remove_echo(library, resource, plan, operation) {
+                Some(true) => removed = true,
+                Some(false) => {}
+                None => return Ok(removed),
+            }
+        }
+        Ok(removed)
+    }
+
     /// `known` is the Library as it is now, when the caller has it.
     pub(super) fn remove_delivery_echoes(
         &mut self,
@@ -344,7 +417,7 @@ impl SqliteLibraryBackend {
             read = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
             &read
         };
-        let mut removed = false;
+        let mut removed = self.remove_earlier_copies(library, Some(snapshot), operation)?;
         let command_slugs = command_slugs(&snapshot.resources);
         let candidates = snapshot
             .resources
@@ -393,27 +466,77 @@ impl SqliteLibraryBackend {
             let Some(plan) = self.echo_deletion_plan(resource, keep_sources)? else {
                 continue;
             };
-            let deletion = LibraryMutation::DeleteResource {
-                plan: Box::new(plan),
-            };
-            match self.execute_mutation(library, &deletion, &operation.ledger_step()) {
-                Ok(OperationResult::Completed(_)) => {
-                    tracing::info!(
-                        resource_id = %resource.id,
-                        slug = %resource.slug,
-                        "removed a Resource adopted from Kitling's own delivered copy"
-                    );
-                    removed = true;
+            if !keep_sources {
+                for source in &resource.sources {
+                    self.record_before_removal(source, &snapshot.installation_receipts)?;
                 }
-                Ok(OperationResult::Cancelled) => return Ok(removed),
-                Err(error) => tracing::warn!(
-                    resource_id = %resource.id,
-                    error = %error,
-                    "could not remove a Resource adopted from Kitling's own delivered copy"
-                ),
+            }
+            match self.remove_echo(library, resource, plan, operation) {
+                Some(true) => removed = true,
+                Some(false) => {}
+                None => return Ok(removed),
             }
         }
         Ok(removed)
+    }
+
+    /// Whether the echo `resource` left; `None` once the operation is cancelled.
+    fn remove_echo(
+        &mut self,
+        library: &LibraryId,
+        resource: &Resource,
+        plan: ResourceDeletionPlan,
+        operation: &OperationContext,
+    ) -> Option<bool> {
+        let deletion = LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        };
+        match self.execute_mutation(library, &deletion, &operation.ledger_step()) {
+            Ok(OperationResult::Completed(_)) => {
+                tracing::info!(
+                    resource_id = %resource.id,
+                    slug = %resource.slug,
+                    "removed a Resource adopted from Kitling's own delivered copy"
+                );
+                Some(true)
+            }
+            Ok(OperationResult::Cancelled) => None,
+            Err(error) => {
+                tracing::warn!(
+                    resource_id = %resource.id,
+                    error = %error,
+                    "could not remove a Resource adopted from Kitling's own delivered copy"
+                );
+                Some(false)
+            }
+        }
+    }
+
+    /// Whether every copy of `resource` on disk is, byte for byte, what delivery writes there for
+    /// the plugin item `member`, and nobody changed `resource` since it was adopted.
+    fn holds_only_copies_of(
+        &self,
+        resource: &Resource,
+        member: &Resource,
+    ) -> Result<bool, SqliteLibraryBackendError> {
+        let digests =
+            self.with_index_store(|store| store.recoverable_bundle_digests(&resource.id))?;
+        if !digests
+            .iter()
+            .all(|digest| digest == resource.bundle_digest.as_str())
+        {
+            return Ok(false);
+        }
+        let Some(member) = self.hydrate_entrypoint(member) else {
+            return Ok(false);
+        };
+        let Ok(bundle) = storage::load_resource_files(&self.data_root, &member) else {
+            return Ok(false);
+        };
+        Ok(resource
+            .sources
+            .iter()
+            .all(|source| crate::deletion::holds_rendered_copy(&member, &bundle, source)))
     }
 
     /// With `keep_sources`, another Resource owns the source path, so only the echo's own

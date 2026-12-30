@@ -43,7 +43,7 @@ use engine::plugin_provision::{
     PluginAdoptionPass, PluginInventory, ProjectPlugin, UnfollowablePlugin, UnfollowableReason,
     UserPlugin, project_plugins, user_plugins,
 };
-use engine::upstream::{InstallOrigin, ReviewedUpstream, UpdateCheckWrite};
+use engine::upstream::{InstallOrigin, MemberChoice, ReviewedUpstream, UpdateCheckWrite};
 use storage::library_store::LibraryStore;
 use storage::library_store::harness_plugin_adoptions::{
     FollowedPlugin, HarnessPluginAdoption, ProjectPluginAdoption,
@@ -502,7 +502,23 @@ impl SqliteLibraryBackend {
             ..InstallChoices::default()
         };
         let members = match one_click_members(&preview, &choices) {
-            Ok(members) => members,
+            Ok(mut members) => {
+                // A preview moves no file, so an item the plugin takes over is shown as it is.
+                if self.preview {
+                    for member in &mut members {
+                        if matches!(member.choice, MemberChoice::Replace(_)) {
+                            member.choice = MemberChoice::Skip;
+                        }
+                    }
+                    if members
+                        .iter()
+                        .all(|member| member.choice == MemberChoice::Skip)
+                    {
+                        return Ok(None);
+                    }
+                }
+                members
+            }
             Err(refusal) => {
                 tracing::info!(
                     %refusal,

@@ -81,6 +81,42 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
+    /// Copies the person's own file or folder `source` names, before Kitling takes it away on its
+    /// own (a plugin takes the item over, or a copy in a former folder retires). Undoing Setup
+    /// puts it back, also where Kitling delivers to that place later and finds nothing there.
+    pub(super) fn record_before_removal(
+        &self,
+        source: &NativeSourceRef,
+        installations: &[InstallationReceipt],
+    ) -> Result<(), SqliteLibraryBackendError> {
+        if source.scope != Scope::User {
+            return Ok(());
+        }
+        let key = crate::artifact_path(&source.logical_path);
+        let path = Path::new(&key);
+        if std::fs::symlink_metadata(path).is_err() {
+            return Ok(());
+        }
+        let mut record = self.with_index_store(|store| store.setup_record())?;
+        // Kitling's own copy, at a place that held nothing before it.
+        if !record.found.contains_key(&key)
+            && installations
+                .iter()
+                .any(|receipt| same_path(Path::new(&receipt.artifact_root), path))
+        {
+            return Ok(());
+        }
+        let found = record.found.entry(key.clone()).or_default();
+        if found.saved {
+            return Ok(());
+        }
+        storage::item_copy::save(path, &self.saved_item(path))
+            .map_err(|error| write_error(path, error))?;
+        found.saved = true;
+        self.with_index_store(|store| store.record_setup(&record))?;
+        Ok(())
+    }
+
     /// Records that the copy at `path` holds the person's own edit, now in the Library too:
     /// undoing Setup leaves it.
     pub(super) fn record_edited_copy(&self, path: &str) -> Result<(), SqliteLibraryBackendError> {
@@ -210,6 +246,8 @@ impl SqliteLibraryBackend {
                 crate::target_of(&current.targets, receipt),
             )
         });
+        // The leftovers a copy came with go first, so the rest is judged and removed without them.
+        let receipt = &harnesses::leftovers::receipt_without(receipt);
         let unedited = !settled
             && !record.edited.contains(&receipt.artifact_root)
             && target.as_ref().is_some_and(|target| {
