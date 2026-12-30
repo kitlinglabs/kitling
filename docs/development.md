@@ -125,7 +125,7 @@ cargo xtask skills
 cargo nextest run --workspace --locked   # or: cargo test --workspace --locked
 ```
 
-CI ([ci.yml](../.github/workflows/ci.yml)) runs formatting, clippy, repository checks, docs link checks, and `cargo nextest` on macOS (under a throwaway `HOME`), plus `cargo deny check` on Linux. Visual verification (`cargo xtask verify`) runs locally only; see [agent-verification.md](./agent-verification.md).
+CI ([ci.yml](../.github/workflows/ci.yml)) runs formatting, clippy, repository checks, docs link checks, and `cargo nextest` on macOS (under a throwaway `HOME`), plus `cargo deny check` on Linux. It runs only when started by hand or by the release workflow, never on a push or pull request. Visual verification (`cargo xtask verify`) runs locally only; see [agent-verification.md](./agent-verification.md).
 
 ## Build cache
 

@@ -1,15 +1,9 @@
 name: CI
 
 # Visual verification (`cargo xtask verify`) runs locally only. CI runs fast formatting, lint,
-# repository checks, unit/integration tests, and `cargo-deny`. The release workflow calls it
-# before building.
+# repository checks, unit/integration tests, and `cargo-deny`. It never runs on a push or pull
+# request: start it by hand, or let the release workflow call it before building.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
   workflow_call:
   workflow_dispatch:
 
@@ -17,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
