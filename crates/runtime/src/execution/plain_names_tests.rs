@@ -923,7 +923,17 @@ fn undo_after_a_plugin_took_a_copy_over(plugin: &str, delivered: &str) -> TestRe
     bring_in_plugins(&home.home, true)?;
     let before = contents(&home)?;
     adopt_then_bring_plugins_in(&home)?;
+    assert_eq!(
+        contents(&home)?,
+        before,
+        "the harness has the skill until the plugin's is delivered"
+    );
     home.settle()?;
+    assert_eq!(
+        home.home.join(".agents/skills/deploy").exists(),
+        delivered.ends_with("/deploy"),
+        "a copy under another name leaves once the plugin's is there"
+    );
     let sources =
         storage::library_store::LibraryStore::open(home.library())?.upstream_sources(10, 0)?;
     assert_eq!(sources.len(), 1, "the plugin was brought in");
@@ -933,6 +943,24 @@ fn undo_after_a_plugin_took_a_copy_over(plugin: &str, delivered: &str) -> TestRe
         "the plugin took the person's skill over"
     );
     assert!(home.home.join(delivered).join("SKILL.md").is_file());
+    home.close_harnesses();
+
+    assert_eq!(home.undo()?, Vec::<String>::new());
+    assert_eq!(contents(&home)?, before);
+    Ok(())
+}
+
+/// Setup writes for a while, and Undo can come in between.
+#[test]
+fn undoing_setup_before_a_taken_over_copy_is_delivered_keeps_it() -> TestResult {
+    let mut home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        bring_in_plugins(home, false)?;
+        write_deploy_plugin(home, "ops")?;
+        write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    bring_in_plugins(&home.home, true)?;
+    let before = contents(&home)?;
+    adopt_then_bring_plugins_in(&home)?;
     home.close_harnesses();
 
     assert_eq!(home.undo()?, Vec::<String>::new());

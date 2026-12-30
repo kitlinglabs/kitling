@@ -735,6 +735,10 @@ impl SqliteLibraryBackend {
         operation: &engine::operation::OperationContext,
         retired: &mut Vec<RetiredCopy>,
     ) -> Result<(), SqliteLibraryBackendError> {
+        let mut discovered =
+            self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+        self.apply_inventory(&mut discovered);
+        let targets = discovered.targets;
         for resource_id in with_copies {
             loop {
                 #[cfg(test)]
@@ -761,6 +765,7 @@ impl SqliteLibraryBackend {
                             // with it.
                             Ok((_, _, _, installations)) => {
                                 self.record_before_removal(source, &installations)?;
+                                let until_delivered = self.held_copy(&resource, source, &targets);
                                 let receipts = installations
                                     .into_iter()
                                     .filter(|receipt| {
@@ -775,7 +780,14 @@ impl SqliteLibraryBackend {
                                         plan: Box::new(plan),
                                     };
                                 self.execute_mutation(library, &removal, &operation.ledger_step())
-                                    .map(|result| (result, RetiredCopy { receipts, ..copy }))
+                                    .map(|result| {
+                                        let copy = RetiredCopy {
+                                            receipts,
+                                            until_delivered,
+                                            ..copy
+                                        };
+                                        (result, copy)
+                                    })
                             }
                             Err(error) => Err(error),
                         }
@@ -1278,6 +1290,13 @@ fn copy_changed(
     )
 }
 
+/// A receipt for a copy, and where it is: discovered now, so the Library may not have it yet.
+#[derive(Debug)]
+struct HeldCopy {
+    receipt: domain::installation::InstallationReceipt,
+    target: domain::installation::HarnessTarget,
+}
+
 /// A harness copy a Replace took out of its folder, held so it can be put back as it was
 /// should the install not go through.
 #[derive(Debug)]
@@ -1285,6 +1304,8 @@ pub(super) struct RetiredCopy {
     root: std::path::PathBuf,
     files: Vec<(std::path::PathBuf, Vec<u8>, std::fs::Permissions)>,
     receipts: Vec<domain::installation::InstallationReceipt>,
+    /// Says the person's own copy is Kitling's, once their Replace went through.
+    until_delivered: Option<HeldCopy>,
 }
 
 impl RetiredCopy {
@@ -1300,6 +1321,7 @@ impl RetiredCopy {
             root: root.to_path_buf(),
             files,
             receipts: Vec::new(),
+            until_delivered: None,
         })
     }
 
@@ -1349,6 +1371,206 @@ fn collect_copy_files(
 }
 
 impl SqliteLibraryBackend {
+    /// What makes `source`, the person's own copy of `resource`, a copy Kitling may move, as
+    /// [`Self::hold_until_delivered`] needs it. `None` where nothing will be delivered in its
+    /// place, or where the person's own link leads to it.
+    fn held_copy(
+        &self,
+        resource: &domain::resource::Resource,
+        source: &domain::resource::NativeSourceRef,
+        targets: &[domain::installation::HarnessTarget],
+    ) -> Option<HeldCopy> {
+        let logical = super::source_reconciliation::logical_artifact_path(&source.logical_path);
+        let found = std::path::Path::new(&logical);
+        if std::fs::symlink_metadata(found)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+        let resolved = found.canonicalize().ok()?;
+        // The copy as its Target spells it, whose own path may lead through a link.
+        let (target, root) = targets
+            .iter()
+            .filter(|target| {
+                target.harness == source.harness
+                    && target.scope == source.scope
+                    && target.project_id == source.project_id
+            })
+            .find_map(|target| {
+                let folder = target.install_root(resource.kind);
+                let within = resolved.strip_prefix(folder.canonicalize().ok()?).ok()?;
+                Some((target, folder.join(within)))
+            })?;
+        if !self
+            .harness_configuration
+            .is_active(target.harness, &self.harness_environment)
+        {
+            return None;
+        }
+        let single_file = root.is_file();
+        let files = harnesses::folder_import::read_copy(&root)
+            .ok()?
+            .into_iter()
+            .filter(|file| {
+                !harnesses::leftovers::is_leftover(std::path::Path::new(
+                    &file.manifest.relative_path,
+                ))
+            })
+            .map(|file| {
+                let path = if single_file {
+                    root.clone()
+                } else {
+                    root.join(&file.manifest.relative_path)
+                };
+                domain::installation::ReceiptFile {
+                    relative_path: file.manifest.relative_path,
+                    absolute_path: path.to_string_lossy().into_owned(),
+                    digest: file.manifest.digest,
+                    executable: file.manifest.executable,
+                }
+            })
+            .collect::<Vec<_>>();
+        let absolute_path = files
+            .iter()
+            .find(|file| file.relative_path.ends_with("SKILL.md"))
+            .or_else(|| files.first())?
+            .absolute_path
+            .clone();
+        let receipt = domain::installation::InstallationReceipt {
+            id: domain::identifiers::InstallationId::try_new(uuid::Uuid::new_v4().to_string())
+                .ok()?,
+            resource_id: resource.id.clone(),
+            target_id: target.id.clone(),
+            harness: target.harness,
+            scope: target.scope,
+            target_label: target.label.clone(),
+            absolute_path,
+            artifact_root: root.to_string_lossy().into_owned(),
+            digest: super::former_copies::receipt_digest(&files),
+            files,
+            installed_at: chrono::Utc::now().to_rfc3339(),
+            status: domain::installation::InstallationStatus::InSync,
+            shared_skill_harnesses: Vec::new(),
+            linked_alias: None,
+        };
+        Some(HeldCopy {
+            receipt,
+            target: target.clone(),
+        })
+    }
+
+    /// Puts each replaced copy back as Kitling's own. Its delivery writes what replaces it and
+    /// checks that before the old copy leaves, so a harness is never without the item while the
+    /// delivery waits its turn. A copy with nothing to replace it stays out.
+    pub(super) fn hold_until_delivered(
+        &self,
+        library: &engine::ids::LibraryId,
+        retired: Vec<RetiredCopy>,
+        operation: &engine::operation::OperationContext,
+    ) {
+        let (own, theirs): (Vec<_>, Vec<_>) = retired
+            .into_iter()
+            .filter(|copy| {
+                copy.receipts
+                    .iter()
+                    .all(|receipt| receipt.linked_alias.is_none())
+            })
+            .partition(|copy| !copy.receipts.is_empty());
+        self.put_back_retired_copies(&own);
+        for mut copy in theirs {
+            let Some(held) = copy.until_delivered.take() else {
+                continue;
+            };
+            copy.files.retain(|(path, _, _)| {
+                path.strip_prefix(&copy.root)
+                    .is_ok_and(|path| !harnesses::leftovers::is_leftover(path))
+            });
+            let result = self
+                .will_deliver(library, &held, operation)
+                .and_then(|will_deliver| {
+                    if will_deliver {
+                        self.hold_copy(&copy, held)
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Err(error) = result {
+                tracing::warn!(%error, "a replaced harness copy could not be held until its delivery");
+            }
+        }
+    }
+
+    /// Whether the next delivery writes the item where `held` is, by the rule a pass goes by.
+    fn will_deliver(
+        &self,
+        library: &engine::ids::LibraryId,
+        held: &HeldCopy,
+        operation: &engine::operation::OperationContext,
+    ) -> Result<bool, SqliteLibraryBackendError> {
+        use engine::applications::OperationResult;
+        let OperationResult::Completed(detail) =
+            self.read_reviewed_detail(library, &held.receipt.resource_id, operation)?
+        else {
+            return Ok(false);
+        };
+        let Some(target) = detail
+            .targets
+            .iter()
+            .find(|target| target.id == held.target.id)
+        else {
+            return Ok(false);
+        };
+        Ok(
+            engine::target_application::automatic_target_is_eligible(&detail, target)
+                && !engine::target_application::served_through_a_reader(
+                    &detail,
+                    target,
+                    &self.active_harnesses(),
+                    harnesses::inventory::skill_folder_readers,
+                ),
+        )
+    }
+
+    fn hold_copy(
+        &self,
+        copy: &RetiredCopy,
+        HeldCopy { receipt, target }: HeldCopy,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let _session = LibraryWriteSession::acquire(&self.data_root)?;
+        self.with_authoritative_index_store_locked(|store| {
+            let snapshot = store.authoritative_metadata_snapshot()?;
+            // Another of the item's copies is there already.
+            if snapshot.installation_receipts.iter().any(|current| {
+                current.resource_id == receipt.resource_id && current.target_id == receipt.target_id
+            }) {
+                return Ok(());
+            }
+            let Some(resource) = snapshot
+                .resources
+                .iter()
+                .find(|resource| resource.id == receipt.resource_id)
+            else {
+                return Ok(());
+            };
+            copy.put_back().map_err(|source| LibraryError::Write {
+                path: copy.root.clone(),
+                source,
+            })?;
+            store
+                .record_installation_authoritative(
+                    receipt,
+                    &target,
+                    &storage::authoring::InstallationPrecondition {
+                        expected_bundle_digest: resource.bundle_digest.to_string(),
+                        expected_target_root: target.root_path.clone(),
+                    },
+                )
+                .map(drop)
+        })
+    }
+
     /// Puts back each copy whose place is still free, with its receipts. The write session is held
     /// throughout, so no other writer's change is undone. What cannot be put back is logged.
     pub(super) fn put_back_retired_copies(&self, copies: &[RetiredCopy]) {

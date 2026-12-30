@@ -929,7 +929,9 @@ impl SqliteLibraryBackend {
         let retired = self.retire_replaced_copies(library, mutation, operation)?;
         let mut committed = false;
         let result = self.execute_admitted_mutation(library, mutation, operation, &mut committed);
-        if !committed {
+        if committed {
+            self.hold_until_delivered(library, retired, operation);
+        } else {
             self.put_back_retired_copies(&retired);
         }
         result

@@ -171,18 +171,7 @@ impl SqliteLibraryBackend {
                 }
             })
             .collect::<Vec<_>>();
-        let digest = target_fingerprint(
-            &files
-                .iter()
-                .map(|file| TargetArtifactEntry {
-                    path: file.absolute_path.clone(),
-                    digest: file.digest.clone(),
-                    executable: file.executable,
-                    kind: TargetEntryKind::File,
-                    size: 0,
-                })
-                .collect::<Vec<_>>(),
-        );
+        let digest = receipt_digest(&files);
         self.with_authoritative_index_store(|store| {
             let mut snapshot = store.authoritative_metadata_snapshot()?;
             if let Some(stored) = snapshot
@@ -201,6 +190,22 @@ impl SqliteLibraryBackend {
         })
         .map(drop)
     }
+}
+
+/// The digest a receipt of a copy holding `files` records.
+pub(super) fn receipt_digest(files: &[ReceiptFile]) -> String {
+    target_fingerprint(
+        &files
+            .iter()
+            .map(|file| TargetArtifactEntry {
+                path: file.absolute_path.clone(),
+                digest: file.digest.clone(),
+                executable: file.executable,
+                kind: TargetEntryKind::File,
+                size: 0,
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// Whether `source` is a real copy in Kitling's former plugin folder whose item the harness has
