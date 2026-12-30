@@ -180,6 +180,27 @@ fn a_plugin_root_created_after_arming_is_watched_after_its_rearm() -> TestResult
     Ok(())
 }
 
+/// Returns once macOS has reported everything already done under `base`. It numbers file events in
+/// order and a new watcher starts after the latest number, so one started now sees none of it.
+#[cfg(target_os = "macos")]
+fn wait_for_earlier_events(base: &Path) -> TestResult {
+    use notify::Watcher as _;
+
+    let probe = base.join("probe");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut watcher = notify::recommended_watcher(sender)?;
+    watcher.watch(base, RecursiveMode::Recursive)?;
+    std::fs::write(&probe, "probe")?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let event: Event =
+            receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))??;
+        if event.paths.contains(&probe) {
+            return Ok(());
+        }
+    }
+}
+
 fn plugin_change() -> WatchInvalidation {
     WatchInvalidation {
         plugins: true,
@@ -202,6 +223,8 @@ fn a_watched_file_saved_over_stays_watched_without_a_rearm() -> TestResult {
     let settings = claude.join("settings.json");
     std::fs::write(&instruction, "# Notes")?;
     std::fs::write(&settings, "{}")?;
+    // A late report of the folders being created would look like the watched roots being replaced.
+    wait_for_earlier_events(&base)?;
     let runtime = start_with_sources_activity_and_detection(
         &library,
         WatchedRoots {
