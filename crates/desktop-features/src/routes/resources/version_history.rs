@@ -1354,9 +1354,9 @@ impl VersionHistory {
             };
             let diff = cx
                 .background_executor()
-                .spawn(
-                    async move { changes.map(|changes| DiffRows::build(&changes, &not_allowed)) },
-                )
+                .spawn(async move {
+                    changes.map(|changes| DiffRows::build(&changes, &not_allowed).under_file_list())
+                })
                 .await;
             let _ = history.update(cx, |history, cx| {
                 history.complete_diff_request(&completion, Ok(diff));

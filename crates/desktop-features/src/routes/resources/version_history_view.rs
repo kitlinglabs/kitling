@@ -150,6 +150,18 @@ impl DiffRows {
     }
 }
 
+impl DiffRows {
+    /// For a diff shown under the list of its files: a single file is named there, right above
+    /// its lines, so the diff does not name it again.
+    pub(crate) fn under_file_list(mut self) -> Self {
+        if self.files.len() == 1 {
+            self.rows.remove(0);
+            self.preview_rows -= 1;
+        }
+        self
+    }
+}
+
 fn push_file(
     files: &mut Vec<FileSummary>,
     rows: &mut Vec<DiffRow>,
@@ -849,7 +861,7 @@ fn render_preview(listing: &DiffListing, cx: &App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-fn render_file_header(index: usize, path: &SharedString) -> impl IntoElement {
+fn render_file_header(index: usize, path: &SharedString, cx: &App) -> impl IntoElement {
     div()
         .id(("version-history-diff-file", index))
         .test_support()
@@ -860,6 +872,7 @@ fn render_file_header(index: usize, path: &SharedString) -> impl IntoElement {
         .truncate()
         .pt_3()
         .pb_1()
+        .font_family(cx.theme().mono_font_family.clone())
         .text_sm()
         .font_medium()
         .child(path.clone())
@@ -911,7 +924,9 @@ pub(crate) fn render_all_changes(listing: &DiffListing) -> gpui::AnyElement {
 
 fn render_diff_row(index: usize, row: &DiffRow, close: bool, cx: &App) -> gpui::AnyElement {
     match row {
-        DiffRow::File { index: file, path } => render_file_header(*file, path).into_any_element(),
+        DiffRow::File { index: file, path } => {
+            render_file_header(*file, path, cx).into_any_element()
+        }
         DiffRow::Line {
             label,
             text,
@@ -1140,6 +1155,34 @@ mod tests {
             &[],
         ));
         assert!(same.unchanged());
+    }
+
+    #[test]
+    fn a_diff_under_its_file_list_names_its_files_only_when_there_are_several() {
+        let under_list = |paths: &[&str]| {
+            let files = paths
+                .iter()
+                .map(|path| {
+                    file(
+                        path,
+                        FilePresence::Kept,
+                        text(1, 0, vec![ChangedLine::Added("new".into())], false),
+                    )
+                })
+                .collect();
+            let rows = DiffRows::build(&changes(Some("sha256:old"), files), &[]);
+            DiffListing::new(rows.under_file_list())
+        };
+        let one = under_list(&["SKILL.md"]);
+        assert_eq!(row_texts(&one, one.preview_rows), ["+ new"]);
+        assert!(!one.has_more());
+        let two = under_list(&["SKILL.md", "notes.md"]);
+        assert_eq!(
+            row_texts(&two, two.preview_rows),
+            ["[SKILL.md]", "+ new", "[notes.md]", "+ new"]
+        );
+        let none = under_list(&[]);
+        assert!(none.unchanged());
     }
 
     #[test]
