@@ -304,6 +304,12 @@ impl LibraryRuntime {
         result
     }
 
+    /// Whether automatic delivery to the harnesses is queued or running.
+    #[must_use]
+    pub fn is_delivering(&self) -> bool {
+        self.scheduler.harness_reconciliation_busy()
+    }
+
     /// Runs a non-mutation command on the calling thread without driving any lane. Safe while
     /// another host drives the lanes. Interactive reads run on the interactive backend without
     /// the writer gate, so they never wait behind a write or a long scan; anything else (a

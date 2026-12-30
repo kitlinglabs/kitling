@@ -8,7 +8,7 @@
 //! it, so third-party text never reaches an agent through Kitling (Decisions, "Discovery is
 //! app-only"). Search is local: nothing a person types leaves the Mac.
 
-use crate::catalog::{CatalogTransport, FetchError, FetchLimits};
+use crate::catalog::{CatalogTransport, FetchError, FetchLimits, read_capped};
 use chrono::NaiveDate;
 use domain::discover_link::DiscoverLink;
 use domain::trust::visible_text;
@@ -29,6 +29,12 @@ const INSTRUCTIONS_LIMITS: FetchLimits = FetchLimits {
     bytes: MAX_INSTRUCTIONS_BYTES + 1,
     body_timeout: Duration::from_secs(30),
 };
+
+const CONTENTS_LIMITS: FetchLimits = FetchLimits {
+    bytes: 8 * 1024 * 1024,
+    body_timeout: Duration::from_secs(30),
+};
+const MAX_SKILLS_LISTED: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instructions {
@@ -266,10 +272,108 @@ pub fn instructions_url(entry: &DirectoryEntry) -> Option<String> {
     ))
 }
 
+/// Where a listed repository's file list can be read without fetching the repository, so its
+/// page can name its skills. Only a repository on GitHub.
+#[must_use]
+pub fn contents_url(entry: &DirectoryEntry) -> Option<String> {
+    if entry.kind == EntryKind::Skill || !entry.source.url.host().eq_ignore_ascii_case("github.com")
+    {
+        return None;
+    }
+    let page = entry.source.url.web_page();
+    let repository = page.get("https://github.com/".len()..)?;
+    Some(format!(
+        "https://api.github.com/repos/{repository}/git/trees/HEAD?recursive=1"
+    ))
+}
+
+#[derive(Deserialize)]
+struct RepositoryTree {
+    tree: Vec<TreeEntry>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+#[derive(Deserialize)]
+struct TreeEntry {
+    path: String,
+}
+
+/// The skills of a repository as a Markdown list, each linked to its `SKILL.md`. Folders of the
+/// repository's own tests and examples count too: Install offers them as well.
+fn list_skills(tree: &RepositoryTree, entry: &DirectoryEntry) -> Instructions {
+    let page = entry.source.url.web_page();
+    let within = entry
+        .source
+        .path
+        .as_ref()
+        .map(domain::upstream::UpstreamPath::as_str);
+    let mut skills = tree
+        .tree
+        .iter()
+        .filter_map(|file| {
+            let folder = match file.path.rsplit_once('/') {
+                Some((folder, "SKILL.md")) => folder,
+                None if file.path == "SKILL.md" => "",
+                _ => return None,
+            };
+            if within.is_some_and(|within| {
+                folder != within
+                    && folder
+                        .strip_prefix(within)
+                        .is_none_or(|rest| !rest.starts_with('/'))
+            }) || !folder
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || "-_./ ".contains(ch))
+            {
+                return None;
+            }
+            let name = folder.rsplit('/').next().filter(|name| !name.is_empty());
+            Some((name.unwrap_or(&entry.name), file.path.replace(' ', "%20")))
+        })
+        .collect::<Vec<_>>();
+    skills.sort_unstable();
+    let shortened = tree.truncated || skills.len() > MAX_SKILLS_LISTED;
+    skills.truncate(MAX_SKILLS_LISTED);
+    Instructions {
+        text: skills
+            .iter()
+            .map(|(name, path)| format!("- [{name}]({page}/blob/HEAD/{path})"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        shortened,
+    }
+}
+
+fn read_contents(
+    entry: &DirectoryEntry,
+    url: &str,
+    transport: &dyn CatalogTransport,
+) -> Result<Instructions, FetchError> {
+    let bytes = transport.open(url, CONTENTS_LIMITS).and_then(|reader| {
+        read_capped(reader, CONTENTS_LIMITS.bytes)
+            .map_err(|error| FetchError::Offline(error.to_string()))
+    })?;
+    let tree = serde_json::from_slice::<RepositoryTree>(&bytes)
+        .map_err(|error| FetchError::Offline(error.to_string()))?;
+    let listed = list_skills(&tree, entry);
+    if listed.text.is_empty() {
+        return Err(FetchError::Offline(
+            "the repository lists no skills".to_owned(),
+        ));
+    }
+    Ok(listed)
+}
+
+/// What to read of `entry` before installing it: a skill's instructions, or a repository's list
+/// of skills.
 pub fn read_instructions(
     entry: &DirectoryEntry,
     transport: &dyn CatalogTransport,
 ) -> Option<Result<Instructions, FetchError>> {
+    if let Some(url) = contents_url(entry) {
+        return Some(read_contents(entry, &url, transport));
+    }
     let url = instructions_url(entry)?;
     Some(
         transport
@@ -506,6 +610,32 @@ mod tests {
         let mut marketplace = skill_at("https://github.com/acme/kit", "skills/tdd");
         marketplace.kind = EntryKind::Marketplace;
         assert_eq!(instructions_url(&marketplace), None, "not one skill");
+    }
+
+    #[test]
+    fn a_repositorys_page_lists_its_skills() -> Result<(), serde_json::Error> {
+        let mut kit = skill_at("https://github.com/acme/kit", "skills");
+        assert_eq!(contents_url(&kit), None, "a skill shows its instructions");
+        kit.kind = EntryKind::Repository;
+        assert_eq!(
+            contents_url(&kit).as_deref(),
+            Some("https://api.github.com/repos/acme/kit/git/trees/HEAD?recursive=1")
+        );
+        let tree = serde_json::from_str(
+            r#"{"sha": "1", "tree": [
+                {"path": "SKILL.md"}, {"path": "skills/web/SKILL.md"},
+                {"path": "skills/api/SKILL.md"}, {"path": "skills/api/notes.md"},
+                {"path": "skills-old/x/SKILL.md"}, {"path": "skills/a](b/SKILL.md"}
+            ]}"#,
+        )?;
+        let listed = list_skills(&tree, &kit);
+        assert_eq!(
+            listed.text,
+            "- [api](https://github.com/acme/kit/blob/HEAD/skills/api/SKILL.md)\n\
+             - [web](https://github.com/acme/kit/blob/HEAD/skills/web/SKILL.md)"
+        );
+        assert!(!listed.shortened);
+        Ok(())
     }
 
     #[test]

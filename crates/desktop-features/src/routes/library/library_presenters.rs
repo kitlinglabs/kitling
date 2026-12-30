@@ -7,7 +7,6 @@ use crate::routes::resources::resource_presenters::{
 };
 use desktop_app::preferences::LibraryLayout;
 use desktop_app::setup_stage::SetupStage;
-use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use engine::{
@@ -48,8 +47,8 @@ pub(crate) enum GridNavigation {
     Down,
 }
 
-pub(crate) const fn resource_grid_row_count(item_count: usize) -> usize {
-    item_count.div_ceil(RESOURCE_GRID_COLUMNS)
+pub(crate) const fn resource_grid_row_count(item_count: usize, columns: usize) -> usize {
+    item_count.div_ceil(columns)
 }
 
 pub(crate) fn grid_navigation_index(

@@ -35,7 +35,7 @@ use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button, keyshortcut};
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_GRID_COLUMNS, SIDEBAR_MEASUREMENTS};
+use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_GRID_COLUMNS_U16, SIDEBAR_MEASUREMENTS};
 use domain::identifiers::ResourceId;
 use domain::{harness::HarnessId, resource::ResourceKind};
 use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
@@ -215,6 +215,9 @@ pub(crate) fn retry_refresh_button(
     .into_any_element()
 }
 
+/// The narrowest page whose cards still fit their source tags three to a row.
+const THREE_COLUMNS_FROM: f32 = 760.;
+
 pub(crate) struct ResourceCollectionView {
     library_route: Entity<LibraryRoute>,
     library: Entity<LibrarySessionController>,
@@ -225,6 +228,8 @@ pub(crate) struct ResourceCollectionView {
     banner_inputs: (Option<LibraryDataErrorKind>, bool),
     presentation: ResourceListPresentation,
     search_open: bool,
+    /// How many cards a grid row holds at the page's width.
+    grid_columns: u16,
     unreadable_folders_open: bool,
     window_drag: WindowDrag,
     /// Where Setup is, for what an empty page says.
@@ -278,6 +283,7 @@ impl ResourceCollectionView {
             banner_inputs: (None, false),
             presentation: ResourceListPresentation::FullCanvas,
             search_open: false,
+            grid_columns: RESOURCE_GRID_COLUMNS_U16,
             unreadable_folders_open: false,
             window_drag: WindowDrag::default(),
             setup_stage,
@@ -366,7 +372,7 @@ impl ResourceCollectionView {
             only_off,
             view.off_count,
         );
-        let resource_grid_rows = resource_grid_row_count(visible_count);
+        let resource_grid_rows = resource_grid_row_count(visible_count, self.grid_columns.into());
         let list_label = harness.map_or_else(
             || resource_list_label("Library", visible_count),
             |harness| {
@@ -509,6 +515,15 @@ impl ResourceCollectionView {
             .when(only_off && rows_shown, |this| {
                 this.child(Self::render_off_banner(cx))
             })
+            // Beside the details the On | Off choice is inside Filter, so the list says what
+            // it leaves out.
+            .when(
+                presentation == ResourceListPresentation::MasterDetail
+                    && !only_off
+                    && rows_shown
+                    && view.off_count > 0,
+                |this| this.child(Self::render_left_out_line(view.off_count, cx)),
+            )
             .child(
                 div()
                     .id("resource-list")
@@ -523,7 +538,7 @@ impl ResourceCollectionView {
                         this.role(Role::Grid)
                             .key_context(RESOURCE_GRID_CONTEXT)
                             .aria_row_count(resource_grid_rows)
-                            .aria_column_count(RESOURCE_GRID_COLUMNS)
+                            .aria_column_count(self.grid_columns.into())
                     })
                     .on_action(cx.listener(Self::select_previous))
                     .on_action(cx.listener(Self::select_next))
@@ -669,6 +684,11 @@ impl Render for ResourceCollectionView {
         // The page's width beside the sidebar, which the toolbar fits its words to.
         let page_width = window.viewport_size().width
             - SIDEBAR_MEASUREMENTS.width(self.shell_state.read(cx).sidebar_collapsed());
+        self.grid_columns = if page_width >= px(THREE_COLUMNS_FROM) {
+            RESOURCE_GRID_COLUMNS_U16
+        } else {
+            2
+        };
         self.render_collection(presentation, page_width, &view, cx)
     }
 }

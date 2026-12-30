@@ -27,8 +27,8 @@ use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::tokens::{
-    PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT, RESOURCE_GRID_CARD_HEIGHT, RESOURCE_GRID_COLUMNS,
-    RESOURCE_GRID_COLUMNS_U16, RESOURCE_GRID_ROW_HEIGHT, RESOURCE_ROW_HEIGHT,
+    PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT, RESOURCE_GRID_CARD_HEIGHT, RESOURCE_GRID_ROW_HEIGHT,
+    RESOURCE_ROW_HEIGHT,
 };
 use domain::resource::ResourceKind;
 use engine::insights::activity::ResourceInsightSummary;
@@ -222,6 +222,7 @@ impl ResourceCollectionView {
     ) -> gpui::AnyElement {
         let page_entries = view.page.clone();
         let rows = Rc::clone(&view.rows);
+        let columns = usize::from(self.grid_columns);
         let scroll = self
             .library_route
             .read(cx)
@@ -233,16 +234,15 @@ impl ResourceCollectionView {
             .child(
                 uniform_list(
                     "resource-grid-rows",
-                    resource_grid_row_count(visible_count),
+                    resource_grid_row_count(visible_count, columns),
                     cx.processor(move |this, range: Range<usize>, window, cx| {
                         let focus_ring = this.focus_ring(window, cx);
                         let display = this.row_display(false, cx);
                         range
                             .map(|row_index| {
-                                let cards = (0..RESOURCE_GRID_COLUMNS)
+                                let cards = (0..columns)
                                     .map(|column_index| {
-                                        let index =
-                                            row_index * RESOURCE_GRID_COLUMNS + column_index;
+                                        let index = row_index * columns + column_index;
                                         if index >= visible_count {
                                             return div()
                                                 .h(px(RESOURCE_GRID_CARD_HEIGHT))
@@ -270,7 +270,7 @@ impl ResourceCollectionView {
                                     .role(Role::Row)
                                     .aria_row_index(row_index + 1)
                                     .grid()
-                                    .grid_cols(RESOURCE_GRID_COLUMNS_U16)
+                                    .grid_cols(this.grid_columns)
                                     .gap_3()
                                     .w_full()
                                     .h(px(RESOURCE_GRID_ROW_HEIGHT))

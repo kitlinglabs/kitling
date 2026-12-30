@@ -3,13 +3,13 @@
 use super::discover_layout::{DetailPage, RowParts, Trust};
 use super::discover_picks::{InstructionsState, ResultInstall};
 use super::discover_presenters::{
-    CHECK_PLUGINS, CLEAR_SEARCH, COULDNT_LOAD_INSTRUCTIONS, INSTRUCTIONS, INSTRUCTIONS_SHORTENED,
-    KITLING_PICKS, LOADING_INSTRUCTIONS, NO_MATCHES_HINT, NOT_REVIEWED_BY_KITLING,
-    READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_PLUGINS, bundle_number, bundle_preview,
-    collection_line, detail_facts, entry_kind_line, install_entry_text, install_result_label,
-    instructions_link, marketplace_address, no_matches_title, plugin_collection_line, plugin_fit,
-    plugin_page, popular_label, popular_title, result_label, results_heading, show_plugins_label,
-    sort_number, source_page,
+    CHECK_BEFORE_INSTALL_ALL, CHECK_PLUGINS, CLEAR_SEARCH, COULDNT_LOAD_INSTRUCTIONS,
+    COULDNT_LOAD_SKILLS, INSTRUCTIONS, INSTRUCTIONS_SHORTENED, KITLING_PICKS, LOADING_INSTRUCTIONS,
+    NO_MATCHES_HINT, NOT_REVIEWED_BY_KITLING, READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_PLUGINS,
+    SKILLS_INSIDE, bundle_number, bundle_preview, collection_line, detail_facts, entry_kind_line,
+    install_entry_text, install_result_label, instructions_link, marketplace_address,
+    no_matches_title, plugin_collection_line, plugin_fit, plugin_kind, plugin_page, popular_label,
+    popular_title, result_label, results_heading, show_plugins_label, sort_number, source_page,
 };
 use super::discover_search::{
     DiscoverResult, Follows, ResultFilter, ResultKind, follows_repository, pick_in_library,
@@ -28,6 +28,7 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, muted_line, status_line};
 use domain::trust::visible_text;
+use engine::marketplace::CatalogPlugin;
 use gpui::{AnyElement, Context, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -36,13 +37,39 @@ use gpui_component::{
     tab::{Tab, TabBar},
     v_flex,
 };
-use runtime::discovery::{DirectoryEntry, EntryKind, PopularSort, instructions_url};
+use runtime::discovery::{DirectoryEntry, EntryKind, PopularSort, contents_url, instructions_url};
+use runtime::sources::Marketplace;
 use std::rc::Rc;
 use std::sync::Arc;
 
 type OpenResult = Rc<dyn Fn(&mut DiscoverView, &mut Window, &mut Context<DiscoverView>)>;
 
 type DetailParts = (AnyElement, Option<SourceAddress>);
+
+/// What heads the panel under a result, and the page its links start from: a skill's own
+/// instructions, or a repository's skills.
+fn contents_heading(kind: &ResultKind) -> (&'static str, Option<String>) {
+    match kind {
+        ResultKind::Repository(repository) => (
+            if repository.kind == EntryKind::Skill {
+                INSTRUCTIONS
+            } else {
+                SKILLS_INSIDE
+            },
+            Some(source_page(&repository.source)),
+        ),
+        _ => (INSTRUCTIONS, None),
+    }
+}
+
+const fn repository_trust(kind: EntryKind) -> Trust {
+    match kind {
+        EntryKind::Skill => Trust::Unreviewed(READ_BEFORE_INSTALL),
+        EntryKind::Marketplace | EntryKind::Repository => {
+            Trust::Unreviewed(CHECK_BEFORE_INSTALL_ALL)
+        }
+    }
+}
 
 const fn repository_detail_install_role(instructions: Option<&InstructionsState>) -> ButtonRole {
     match instructions {
@@ -659,7 +686,7 @@ impl DiscoverView {
         else {
             return;
         };
-        if instructions_url(&entry).is_some()
+        if (instructions_url(&entry).is_some() || contents_url(&entry).is_some())
             && self
                 .picks
                 .update(cx, |picks, cx| picks.begin_instructions(key, cx))
@@ -674,6 +701,7 @@ impl DiscoverView {
     fn instructions_section(
         &self,
         key: &str,
+        title: &'static str,
         folder: Option<String>,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -697,7 +725,11 @@ impl DiscoverView {
                     .items_center()
                     .child(status_line(
                         "discover-instructions-failed",
-                        COULDNT_LOAD_INSTRUCTIONS,
+                        if title == SKILLS_INSIDE {
+                            COULDNT_LOAD_SKILLS
+                        } else {
+                            COULDNT_LOAD_INSTRUCTIONS
+                        },
                         Tone::Warning,
                         IconName::TriangleAlert,
                         cx,
@@ -746,14 +778,14 @@ impl DiscoverView {
                 .id("discover-instructions")
                 .test_support()
                 .role(Role::Group)
-                .aria_label(INSTRUCTIONS)
+                .aria_label(title)
                 .w_full()
                 .rounded(theme.radius)
                 .border_1()
                 .border_color(theme.border)
                 .overflow_hidden()
                 .child(
-                    heading("discover-instructions-label", INSTRUCTIONS, 2)
+                    heading("discover-instructions-label", title, 2)
                         .px_4()
                         .py_2()
                         .border_b_1()
@@ -768,6 +800,18 @@ impl DiscoverView {
         )
     }
 
+    /// The advice to read a plugin first, until it is installed.
+    pub(super) fn plugin_trust(
+        &self,
+        marketplace: &Marketplace,
+        plugin: &CatalogPlugin,
+        cx: &Context<Self>,
+    ) -> Option<Trust> {
+        let installed = plugin_kind(marketplace, plugin)
+            .is_some_and(|kind| self.sources.read(cx).has_plugin(&kind));
+        (!installed).then_some(Trust::Unreviewed(CHECK_PLUGINS))
+    }
+
     pub(super) fn result_detail(
         &self,
         result: &DiscoverResult,
@@ -779,73 +823,77 @@ impl DiscoverView {
         let mut added = false;
         let mut named = false;
         let mut by = (!result.identity.is_empty()).then(|| result.identity.clone());
-        let (control, address, trust): (AnyElement, Option<SourceAddress>, Trust) = match &result
-            .kind
-        {
-            ResultKind::Pick(entry) => {
-                added = self.sources.read(cx).has_pick(&entry.id);
-                named = pick_in_library(self.sources.read(cx), entry).is_some();
-                by = Some(visible_text(entry.source.owner()));
-                facts = vec![
-                    ("Licence", visible_text(&entry.licence)),
-                    ("Reviewed", visible_text(&entry.reviewed)),
-                ];
-                (
-                    self.pick_control(entry, id, ButtonRole::Primary, cx),
-                    Some(Self::pick_address(entry)),
-                    Trust::Reviewed,
-                )
-            }
-            ResultKind::Plugin(plugin) => {
-                let Some(entry) = plugin.marketplace.catalog.plugin(&plugin.plugin) else {
-                    return Vec::new();
-                };
-                status.extend(Self::fit_line(&plugin.marketplace, entry, id, cx));
-                status.extend(Self::fit_reason(&plugin.marketplace, entry, id, cx));
-                (
-                    self.plugin_control(
-                        &plugin.marketplace,
-                        entry,
-                        result.flags.clone(),
-                        id,
-                        ButtonRole::Primary,
-                        cx,
-                    ),
-                    Some(SourceAddress {
-                        text: result.identity.clone(),
-                        page: Some(plugin_page(&plugin.marketplace, entry)),
-                    }),
-                    Trust::Unreviewed(CHECK_PLUGINS),
-                )
-            }
-            ResultKind::Marketplace(marketplace) => {
-                added = true;
-                let (control, address) = Self::marketplace_parts(result, marketplace, cx);
-                (control, address, Trust::Unreviewed(CHECK_PLUGINS))
-            }
-            ResultKind::Member => {
-                added = true;
-                (
-                    Self::added(id),
-                    Some(SourceAddress {
-                        text: result.identity.clone(),
-                        page: None,
-                    }),
-                    Trust::Unreviewed(READ_BEFORE_INSTALL),
-                )
-            }
-            ResultKind::Repository(repository) => {
-                let follow = self.repository_follow(repository, cx);
-                added = follow == Follows::Added;
-                named = skill_in_library(self.sources.read(cx), repository).is_some();
-                by = Some(visible_text(&repository.owner));
-                facts = detail_facts(repository);
-                status.extend(self.install_failure(&repository_install(result, repository), cx));
-                let (control, address) = self.repository_parts(result, repository, follow, cx);
-                (control, address, Trust::Unreviewed(READ_BEFORE_INSTALL))
-            }
-            ResultKind::Bundle(_) => return Vec::new(),
-        };
+        let (control, address, trust): (AnyElement, Option<SourceAddress>, Option<Trust>) =
+            match &result.kind {
+                ResultKind::Pick(entry) => {
+                    added = self.sources.read(cx).has_pick(&entry.id);
+                    named = pick_in_library(self.sources.read(cx), entry).is_some();
+                    by = Some(visible_text(entry.source.owner()));
+                    facts = vec![
+                        ("Licence", visible_text(&entry.licence)),
+                        ("Reviewed", visible_text(&entry.reviewed)),
+                    ];
+                    (
+                        self.pick_control(entry, id, ButtonRole::Primary, cx),
+                        Some(Self::pick_address(entry)),
+                        Some(Trust::Reviewed),
+                    )
+                }
+                ResultKind::Plugin(plugin) => {
+                    let Some(entry) = plugin.marketplace.catalog.plugin(&plugin.plugin) else {
+                        return Vec::new();
+                    };
+                    status.extend(Self::fit_line(&plugin.marketplace, entry, id, cx));
+                    status.extend(Self::fit_reason(&plugin.marketplace, entry, id, cx));
+                    (
+                        self.plugin_control(
+                            &plugin.marketplace,
+                            entry,
+                            result.flags.clone(),
+                            id,
+                            ButtonRole::Primary,
+                            cx,
+                        ),
+                        Some(SourceAddress {
+                            text: result.identity.clone(),
+                            page: Some(plugin_page(&plugin.marketplace, entry)),
+                        }),
+                        self.plugin_trust(&plugin.marketplace, entry, cx),
+                    )
+                }
+                ResultKind::Marketplace(marketplace) => {
+                    added = true;
+                    let (control, address) = Self::marketplace_parts(result, marketplace, cx);
+                    (control, address, Some(Trust::Unreviewed(CHECK_PLUGINS)))
+                }
+                ResultKind::Member => {
+                    added = true;
+                    (
+                        Self::added(id),
+                        Some(SourceAddress {
+                            text: result.identity.clone(),
+                            page: None,
+                        }),
+                        None,
+                    )
+                }
+                ResultKind::Repository(repository) => {
+                    let follow = self.repository_follow(repository, cx);
+                    added = follow == Follows::Added;
+                    named = skill_in_library(self.sources.read(cx), repository).is_some();
+                    by = Some(visible_text(&repository.owner));
+                    facts = detail_facts(repository);
+                    status
+                        .extend(self.install_failure(&repository_install(result, repository), cx));
+                    let (control, address) = self.repository_parts(result, repository, follow, cx);
+                    (
+                        control,
+                        address,
+                        (!added).then(|| repository_trust(repository.kind)),
+                    )
+                }
+                ResultKind::Bundle(_) => return Vec::new(),
+            };
         let control = h_flex()
             .gap(px(8.))
             .items_center()
@@ -853,10 +901,7 @@ impl DiscoverView {
             .children(flag_pills(id, &result.flags))
             .child(control)
             .into_any_element();
-        let folder = match &result.kind {
-            ResultKind::Repository(repository) => Some(source_page(&repository.source)),
-            _ => None,
-        };
+        let (title, folder) = contents_heading(&result.kind);
         Self::detail(
             DetailPage {
                 name: Self::result_name(result),
@@ -868,7 +913,7 @@ impl DiscoverView {
                 trust,
                 facts,
                 status,
-                body: self.instructions_section(&result.key, folder, cx),
+                body: self.instructions_section(&result.key, title, folder, cx),
             },
             cx,
         )

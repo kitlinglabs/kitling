@@ -8,7 +8,7 @@ use domain::harness::HarnessId;
 use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
 use gpui::{Context, Pixels, Point};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ResourceScrollOffsets {
     pub(crate) list: Point<Pixels>,
     pub(crate) grid: Point<Pixels>,
@@ -116,6 +116,11 @@ impl LibraryRoute {
                 .base_handle
                 .offset(),
         }
+    }
+
+    /// Starts another list at its top, rather than where the one before it was.
+    pub(crate) fn start_resource_scroll(&self) {
+        self.restore_resource_scroll(ResourceScrollOffsets::default());
     }
 
     fn restore_resource_scroll(&self, offsets: ResourceScrollOffsets) {

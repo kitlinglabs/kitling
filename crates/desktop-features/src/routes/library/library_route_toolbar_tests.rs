@@ -64,7 +64,7 @@ fn collection_only_layouts_honor_the_chosen_layout_while_the_split_forces_list()
 #[test]
 fn grid_virtualization_counts_only_real_rows() {
     assert_eq!(
-        [0, 1, 3, 4, 6, 7].map(resource_grid_row_count),
+        [0, 1, 3, 4, 6, 7].map(|count| resource_grid_row_count(count, 3)),
         [0, 1, 1, 2, 2, 3]
     );
 }

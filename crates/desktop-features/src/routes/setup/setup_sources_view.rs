@@ -375,12 +375,15 @@ impl SetupSourcesView {
         let view = cx.weak_entity();
         let identity = identity.to_owned();
         Box::new(move |ends, cx| {
-            let _ = view.update(cx, |this, cx| {
-                let Some(index) = this.index_of(&identity) else {
-                    return;
-                };
-                this.rows[index].state = state_after(ends, before);
-                cx.notify();
+            // An install that ends at once does so while this view is still starting it.
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let Some(index) = this.index_of(&identity) else {
+                        return;
+                    };
+                    this.rows[index].state = state_after(ends, before);
+                    cx.notify();
+                });
             });
         })
     }
@@ -479,6 +482,25 @@ impl SetupSourcesView {
         {
             *shown += PLUGIN_ROWS;
             cx.notify();
+        }
+    }
+
+    /// How many plugins are ticked and not added yet.
+    pub(crate) fn chosen_plugins(&self) -> usize {
+        self.rows
+            .iter()
+            .map(|row| match &row.state {
+                SourceState::Marketplace { chosen, .. } => chosen.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// Adds every ticked plugin, as leaving the step does: a tick is a choice made, with or
+    /// without its marketplace's own Add button.
+    pub(crate) fn install_every_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for index in 0..self.rows.len() {
+            self.install_chosen(index, window, cx);
         }
     }
 
@@ -699,7 +721,11 @@ impl SetupSourcesView {
             .child(
                 h_flex().justify_end().child(
                     app_button(("setup-source-add-plugins", index), ButtonRole::Primary)
-                        .label(add_plugins_label(chosen.len()))
+                        .label(if chosen.is_empty() {
+                            "Add plugins".to_owned()
+                        } else {
+                            add_plugins_label(chosen.len())
+                        })
                         .disabled(chosen.is_empty())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.install_chosen(index, window, cx);

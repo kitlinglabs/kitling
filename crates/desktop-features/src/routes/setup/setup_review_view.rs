@@ -6,13 +6,18 @@ use crate::features::retry::load_failed;
 use crate::features::setup_undo::from_home;
 use crate::routes::discover::discover_presenters::harness_names;
 use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::resources::version_history_view::{
+    DiffListing, DiffRows, render_changes_to_fit,
+};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::disclosure_button;
-use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::controls::indicated_choice;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use domain::harness::HarnessId;
+use domain::identifiers::ResourceSlug;
+use domain::resource::ResourceKind;
 use engine::setup::{
     SetupChoice, SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupSkipped,
 };
@@ -37,14 +42,27 @@ const LOAD_FAILED: &str = "Couldn’t check what will change";
 pub(crate) const SAME_NAME: &str = "Same name, different content";
 const SAME_NAME_DETAIL: &str =
     "Choose the version every harness gets. The others are saved in Version history.";
+const SEE_DIFFERENCES: &str = "See what differs";
 const FILE_ROW: f32 = 30.;
 const FILES_SHOWN: usize = 12;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Answer {
-    #[default]
-    Picked,
     Version(usize),
+    KeepAll,
+}
+
+impl Default for Answer {
+    fn default() -> Self {
+        Self::Version(0)
+    }
+}
+
+/// An answer by the places it is about, so it is found again when the check runs once more.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Remembered {
+    /// The places of the version to use.
+    Version(Vec<String>),
     KeepAll,
 }
 
@@ -58,6 +76,17 @@ struct Shown {
     questions: Vec<SetupQuestion>,
     summary: Vec<(Option<HarnessId>, SharedString)>,
     files: Vec<FileRow>,
+    /// What each question's versions are called, beside `questions`.
+    versions: Vec<Vec<VersionLabel>>,
+    /// What each question's other versions change in its first one, titled.
+    changes: Vec<Vec<(SharedString, DiffListing)>>,
+}
+
+/// How one version is told from the others: where it is, then which harnesses have it and when it
+/// was last edited.
+struct VersionLabel {
+    place: SharedString,
+    detail: SharedString,
 }
 
 struct FileRow {
@@ -82,7 +111,6 @@ impl Shown {
         };
         let stays = match answers.get(question).copied().unwrap_or_default() {
             Answer::KeepAll => true,
-            Answer::Picked => version == 0,
             Answer::Version(chosen) => version == chosen,
         };
         if stays { "Stays" } else { "Replaced" }
@@ -93,6 +121,10 @@ pub(crate) struct SetupReviewView {
     library: Entity<LibrarySessionController>,
     state: State,
     answers: Vec<Answer>,
+    /// The answers given before the check ran again, by item.
+    remembered: Vec<(ResourceKind, ResourceSlug, Remembered)>,
+    /// The questions whose differences show.
+    compared: BTreeSet<usize>,
     files_open: bool,
     files_scroll: UniformListScrollHandle,
     chosen: Vec<HarnessId>,
@@ -105,6 +137,8 @@ impl SetupReviewView {
             library,
             state: State::Loading,
             answers: Vec::new(),
+            remembered: Vec::new(),
+            compared: BTreeSet::new(),
             files_open: false,
             files_scroll: UniformListScrollHandle::new(),
             chosen: Vec::new(),
@@ -115,7 +149,9 @@ impl SetupReviewView {
     /// Works out what turning `chosen` on would do now.
     pub(crate) fn load(&mut self, chosen: Vec<HarnessId>, cx: &mut Context<Self>) {
         self.chosen.clone_from(&chosen);
+        self.remember_answers();
         self.state = State::Loading;
+        self.compared.clear();
         self.answers.clear();
         cx.notify();
         let library = self.library.read(cx).library_id(cx);
@@ -132,7 +168,11 @@ impl SetupReviewView {
             let preview = preview.await;
             let _ = this.update(cx, |this, cx| {
                 match preview {
-                    Ok(preview) => this.show(preview, home.as_deref()),
+                    Ok(preview) => this.show(
+                        preview,
+                        home.as_deref(),
+                        crate::features::relative_time::local_now(cx),
+                    ),
                     Err(error) => {
                         tracing::warn!(%error, "couldn't work out what Setup will do");
                         this.state = State::Failed;
@@ -143,9 +183,62 @@ impl SetupReviewView {
         }));
     }
 
-    pub(crate) fn show(&mut self, preview: SetupPreview, home: Option<&Path>) {
-        self.answers = vec![Answer::Picked; preview.questions.len()];
-        let mut summary = summary(&preview.files);
+    /// Keeps the answers shown now, so going Back and on again asks nothing twice.
+    fn remember_answers(&mut self) {
+        let State::Ready(shown) = &self.state else {
+            return;
+        };
+        self.remembered = shown
+            .questions
+            .iter()
+            .zip(&self.answers)
+            .map(|(question, answer)| {
+                let remembered = match answer {
+                    Answer::KeepAll => Remembered::KeepAll,
+                    Answer::Version(version) => Remembered::Version(
+                        question
+                            .versions
+                            .get(*version)
+                            .map_or_default(|version| version.paths.clone()),
+                    ),
+                };
+                (question.kind, question.slug.clone(), remembered)
+            })
+            .collect();
+    }
+
+    /// The answer given to `question` before, while the version it chose is still offered;
+    /// otherwise the suggested one.
+    fn answer_to(&self, question: &SetupQuestion) -> Answer {
+        self.remembered
+            .iter()
+            .find(|(kind, slug, _)| *kind == question.kind && *slug == question.slug)
+            .and_then(|(_, _, remembered)| match remembered {
+                Remembered::KeepAll => Some(Answer::KeepAll),
+                Remembered::Version(paths) => question
+                    .versions
+                    .iter()
+                    .position(|version| {
+                        version.paths == *paths
+                            || version.paths.iter().any(|path| paths.contains(path))
+                    })
+                    .map(Answer::Version),
+            })
+            .unwrap_or(Answer::Version(question.suggested))
+    }
+
+    pub(crate) fn show(
+        &mut self,
+        preview: SetupPreview,
+        home: Option<&Path>,
+        now: chrono::DateTime<chrono::Local>,
+    ) {
+        self.answers = preview
+            .questions
+            .iter()
+            .map(|question| self.answer_to(question))
+            .collect();
+        let mut summary = summary(&preview.files, preview.library_items);
         summary.extend(skipped_lines(&preview.skipped));
         let mut files = preview.files;
         // What may be replaced first, then what is added, then what stays.
@@ -171,7 +264,22 @@ impl SetupReviewView {
                 raw: file.path,
             })
             .collect();
+        // A version's paths are resolved, so a home behind a symbolic link is resolved as well.
+        let resolved = home.map(|home| home.canonicalize().unwrap_or_else(|_| home.to_path_buf()));
+        let versions = preview
+            .questions
+            .iter()
+            .map(|question| version_labels(question, resolved.as_deref(), now))
+            .collect::<Vec<_>>();
+        let changes = preview
+            .questions
+            .iter()
+            .zip(&versions)
+            .map(|(question, labels)| compared_versions(question, labels))
+            .collect();
         self.state = State::Ready(Rc::new(Shown {
+            versions,
+            changes,
             questions: preview.questions,
             summary,
             files,
@@ -202,7 +310,6 @@ impl SetupReviewView {
             .iter()
             .zip(&self.answers)
             .filter_map(|(question, answer)| match answer {
-                Answer::Picked => question.use_version(0),
                 Answer::Version(version) => question.use_version(*version),
                 Answer::KeepAll => Some(question.keep_all()),
             })
@@ -262,7 +369,7 @@ impl SetupReviewView {
                     .border_color(cx.theme().border)
                     .rounded(cx.theme().radius_lg)
                     .children(shown.questions.iter().enumerate().map(|(index, question)| {
-                        self.render_question(index, question, cx)
+                        self.render_question(index, question, shown, cx)
                             .when(index > 0, |this| {
                                 this.border_t_1().border_color(cx.theme().border)
                             })
@@ -275,40 +382,47 @@ impl SetupReviewView {
         &self,
         index: usize,
         question: &SetupQuestion,
+        shown: &Shown,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let answer = match self.answers.get(index).copied().unwrap_or_default() {
-            Answer::Picked => Answer::Version(0),
-            answer => answer,
-        };
-        let options = question
-            .versions
+        let answer = self.answers.get(index).copied().unwrap_or_default();
+        let labels = shown.versions.get(index).map_or(&[][..], Vec::as_slice);
+        let options = labels
             .iter()
             .enumerate()
-            .map(|(version, shown)| {
+            .map(|(version, label)| {
                 (
                     Answer::Version(version),
-                    SharedString::from(version_label(&shown.harnesses)),
+                    label.place.clone(),
+                    Some(label.detail.clone()),
                 )
             })
             .chain([(
                 Answer::KeepAll,
                 keep_all_label(question.versions.len()).into(),
+                None,
             )]);
-        let radios = options.enumerate().map(|(option, (value, label))| {
-            choice(
+        let radios = options.enumerate().map(|(option, (value, title, detail))| {
+            let label = detail.as_ref().map_or_else(
+                || title.clone(),
+                |detail| SharedString::from(format!("{title}, {detail}")),
+            );
+            indicated_choice(
                 SharedString::from(format!("setup-review-version-{index}-{option}")),
-                label.clone(),
+                label,
                 value == answer,
                 false,
                 cx,
             )
-            .min_h(px(30.))
+            .w_full()
+            .min_h(px(36.))
             .px_3()
+            .py_1p5()
             .flex()
             .items_center()
+            .gap_3()
             .text_sm()
-            .child(label)
+            .child(render_option_text(title, detail, cx))
             .on_change({
                 let view = cx.weak_entity();
                 move |_, _, _, cx| {
@@ -324,41 +438,81 @@ impl SetupReviewView {
         let name = question.slug.to_string();
         v_flex()
             .w_full()
-            .gap_1p5()
+            .gap_2()
             .px_4()
             .py_3()
             .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap_x_4()
-                    .gap_y_2()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .min_w(px(120.))
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(name.clone()),
-                    )
-                    .child(
-                        RadioGroup::new(("setup-review-question", index))
-                            .aria_label(name)
-                            .axis(Axis::Horizontal)
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .children(radios),
-                    ),
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name.clone()),
+            )
+            .child(
+                RadioGroup::new(("setup-review-question", index))
+                    .aria_label(name.clone())
+                    .axis(Axis::Vertical)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(radios),
             )
             .when(answer == Answer::KeepAll, |this| {
                 this.child(muted_line(
                     ("setup-review-new-names", index),
-                    new_names(question),
+                    new_names(question, labels),
                     cx,
                 ))
             })
+            .children(self.render_compare(index, &name, shown, cx))
+    }
+
+    /// "See what differs", and once open what each other version changes in the first one.
+    fn render_compare(
+        &self,
+        index: usize,
+        name: &str,
+        shown: &Shown,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        let listings = shown
+            .changes
+            .get(index)
+            .filter(|listings| !listings.is_empty())?;
+        let open = self.compared.contains(&index);
+        Some(
+            v_flex()
+                .w_full()
+                .gap_2()
+                .child(
+                    h_flex().child(
+                        disclosure_button(
+                            ("setup-review-compare", index),
+                            SEE_DIFFERENCES,
+                            open,
+                            cx,
+                        )
+                        .accessibility_label(format!("{SEE_DIFFERENCES} in {name}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.compared.remove(&index) {
+                                this.compared.insert(index);
+                            }
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .when(open, |this| {
+                    this.children(listings.iter().enumerate().map(|(at, (title, listing))| {
+                        v_flex()
+                            .id(SharedString::from(format!(
+                                "setup-review-changes-{index}-{at}"
+                            )))
+                            .w_full()
+                            .gap_2()
+                            .child(muted_line("setup-review-compared", title.clone(), cx))
+                            .child(render_changes_to_fit(listing, cx))
+                    }))
+                }),
+        )
     }
 
     fn render_files(&self, shown: &Rc<Shown>, cx: &Context<Self>) -> AnyElement {
@@ -531,8 +685,27 @@ fn items(count: usize) -> String {
     }
 }
 
-/// What stays, then what each harness gets.
-fn summary(files: &[SetupFile]) -> Vec<(Option<HarnessId>, SharedString)> {
+fn render_option_text(
+    title: SharedString,
+    detail: Option<SharedString>,
+    cx: &gpui::App,
+) -> gpui::Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(title))
+        .children(detail.map(|detail| {
+            div()
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(cx.theme().muted_foreground)
+                .child(detail)
+        }))
+}
+
+/// What the Library will hold, what stays, then what each harness gets.
+fn summary(files: &[SetupFile], library_items: usize) -> Vec<(Option<HarnessId>, SharedString)> {
     let kept = files
         .iter()
         .filter(|file| file.outcome != SetupOutcome::Added)
@@ -540,6 +713,12 @@ fn summary(files: &[SetupFile]) -> Vec<(Option<HarnessId>, SharedString)> {
         .collect::<BTreeSet<_>>()
         .len();
     let mut lines = Vec::new();
+    if library_items > kept {
+        lines.push((
+            None,
+            format!("Your Library will have {} in all", items(library_items)).into(),
+        ));
+    }
     if kept > 0 {
         let line = if kept == 1 {
             "1 item keeps its name and place".to_owned()
@@ -582,12 +761,107 @@ fn summary(files: &[SetupFile]) -> Vec<(Option<HarnessId>, SharedString)> {
     lines
 }
 
-fn version_label(harnesses: &[HarnessId]) -> String {
-    if harnesses.is_empty() {
-        "Use your Library’s version".to_owned()
-    } else {
-        format!("Use {}’s version", harness_names(harnesses))
+/// One label for each version of `question`: no two can read the same, since no two are in one
+/// place. A harness that loads more than one of them says nothing about which is which, so it is
+/// left out.
+fn version_labels(
+    question: &SetupQuestion,
+    home: Option<&Path>,
+    now: chrono::DateTime<chrono::Local>,
+) -> Vec<VersionLabel> {
+    let newest = question
+        .versions
+        .iter()
+        .filter_map(|version| version.edited_at_ms)
+        .max()
+        .filter(|newest| {
+            question
+                .versions
+                .iter()
+                .filter(|version| version.edited_at_ms == Some(*newest))
+                .count()
+                == 1
+        });
+    question
+        .versions
+        .iter()
+        .enumerate()
+        .map(|(index, version)| {
+            let only_here = version
+                .harnesses
+                .iter()
+                .copied()
+                .filter(|harness| {
+                    question
+                        .versions
+                        .iter()
+                        .enumerate()
+                        .all(|(other, version)| {
+                            other == index || !version.harnesses.contains(harness)
+                        })
+                })
+                .collect::<Vec<_>>();
+            let mut details = Vec::new();
+            if !only_here.is_empty() {
+                details.push(harness_names(&only_here));
+            }
+            if let Some(edited) = version
+                .edited_at_ms
+                .and_then(chrono::DateTime::from_timestamp_millis)
+            {
+                details.push(format!(
+                    "edited {}",
+                    crate::routes::resources::version_history::parsed_version_date_label(
+                        edited.fixed_offset(),
+                        now
+                    )
+                ));
+                if version.edited_at_ms == newest {
+                    details.push("newest".to_owned());
+                }
+            }
+            VersionLabel {
+                place: place_label(&version.paths, home).into(),
+                detail: details.join(" · ").into(),
+            }
+        })
+        .collect()
+}
+
+/// "~/.agents/skills/review and 2 more places".
+fn place_label(paths: &[String], home: Option<&Path>) -> String {
+    match paths {
+        [] => "In your Library".to_owned(),
+        [path] => from_home(path, home),
+        [path, others @ ..] => format!(
+            "{} and {} more {}",
+            from_home(path, home),
+            others.len(),
+            if others.len() == 1 { "place" } else { "places" }
+        ),
     }
+}
+
+/// What each other version of `question` changes in the first one, under a line naming both.
+fn compared_versions(
+    question: &SetupQuestion,
+    labels: &[VersionLabel],
+) -> Vec<(SharedString, DiffListing)> {
+    let Some(first) = labels.first() else {
+        return Vec::new();
+    };
+    question
+        .versions
+        .iter()
+        .zip(labels)
+        .filter_map(|(version, label)| {
+            let changes = version.changes.as_ref()?;
+            Some((
+                format!("{} compared with {}", label.place, first.place).into(),
+                DiffListing::new(DiffRows::build(changes, &[])),
+            ))
+        })
+        .collect()
 }
 
 const fn keep_all_label(versions: usize) -> &'static str {
@@ -598,16 +872,16 @@ const fn keep_all_label(versions: usize) -> &'static str {
     }
 }
 
-fn new_names(question: &SetupQuestion) -> String {
+fn new_names(question: &SetupQuestion, labels: &[VersionLabel]) -> String {
     question
         .versions
         .iter()
+        .zip(labels)
         .skip(1)
-        .map(|version| {
+        .map(|(version, label)| {
             format!(
-                "{}’s version becomes {} and is added to your other harnesses.",
-                harness_names(&version.harnesses),
-                version.slug
+                "The one in {} becomes {} and is added to your other harnesses.",
+                label.place, version.slug
             )
         })
         .collect::<Vec<_>>()
@@ -617,7 +891,7 @@ fn new_names(question: &SetupQuestion) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use HarnessId::{Amp, ClaudeCode, Codex};
+    use HarnessId::{Amp, ClaudeCode, Codex, Cursor};
     use domain::resource::ResourceKind::Skill;
     use engine::setup::{SetupChosen, SetupVersion};
 
@@ -662,7 +936,7 @@ mod tests {
             file("deploy", "/h/a/deploy", Codex, SetupOutcome::Added),
             file("deploy", "/h/b/deploy", Codex, SetupOutcome::Added),
         ];
-        assert_eq!(summary(&files)[0].1.as_ref(), "Codex gets 1 item");
+        assert_eq!(summary(&files, 0)[0].1.as_ref(), "Codex gets 1 item");
         assert_eq!(locations_label(files.len()), "See all 2 locations");
     }
 
@@ -698,7 +972,7 @@ mod tests {
                 SetupOutcome::Added,
             ),
         ];
-        let lines = summary(&files)
+        let lines = summary(&files, 2)
             .into_iter()
             .map(|(_, line)| line.to_string())
             .collect::<Vec<_>>();
@@ -706,7 +980,7 @@ mod tests {
             lines,
             ["2 items keep their names and places", "Codex gets 1 item"]
         );
-        let lines = summary(&files[..1])
+        let lines = summary(&files[..1], 1)
             .into_iter()
             .map(|(_, line)| line.to_string())
             .collect::<Vec<_>>();
@@ -720,30 +994,84 @@ mod tests {
     }
 
     #[test]
-    fn a_question_names_its_versions_and_the_new_name() {
-        let question = SetupQuestion {
+    fn the_library_total_counts_what_plugins_add() {
+        let files = [file(
+            "deploy",
+            "/h/.claude/skills/deploy",
+            ClaudeCode,
+            SetupOutcome::Kept,
+        )];
+        assert_eq!(
+            summary(&files, 5)[0].1.as_ref(),
+            "Your Library will have 5 items in all"
+        );
+    }
+
+    fn version(
+        harnesses: &[HarnessId],
+        paths: &[&str],
+        name: &str,
+        edited_at_ms: Option<i64>,
+    ) -> SetupVersion {
+        SetupVersion {
+            harnesses: harnesses.to_vec(),
+            paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+            slug: slug(name),
+            edited_at_ms,
+            changes: None,
+        }
+    }
+
+    /// `review` in Claude Code's folder and, edited later, in the shared one.
+    fn review_question() -> SetupQuestion {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+        SetupQuestion {
             kind: Skill,
             slug: slug("review"),
             versions: vec![
-                SetupVersion {
-                    harnesses: vec![ClaudeCode],
-                    paths: vec!["/h/.claude/skills/review".into()],
-                    slug: slug("review"),
-                },
-                SetupVersion {
-                    harnesses: vec![Codex, Amp],
-                    paths: vec!["/h/.agents/skills/review".into()],
-                    slug: slug("review-codex"),
-                },
+                version(
+                    &[ClaudeCode, Cursor],
+                    &["/h/.claude/skills/review"],
+                    "review",
+                    Some(0),
+                ),
+                version(
+                    &[Codex, Amp, Cursor],
+                    &["/h/.agents/skills/review", "/h/.config/amp/skills/review"],
+                    "review-codex",
+                    Some(40 * DAY_MS),
+                ),
             ],
-        };
+            suggested: 1,
+        }
+    }
+
+    #[test]
+    fn versions_are_told_apart_by_place_and_a_harness_that_loads_both_is_left_out() {
+        let now = chrono::DateTime::from_timestamp_millis(100 * 24 * 60 * 60 * 1_000)
+            .unwrap_or_default()
+            .with_timezone(&chrono::Local);
+        let question = review_question();
+        let labels = version_labels(&question, Some(Path::new("/h")), now);
+        let places = labels
+            .iter()
+            .map(|label| label.place.as_ref())
+            .collect::<Vec<_>>();
         assert_eq!(
-            version_label(&question.versions[1].harnesses),
-            "Use Codex and Amp’s version"
+            places,
+            [
+                "~/.claude/skills/review",
+                "~/.agents/skills/review and 1 more place"
+            ]
         );
+        assert!(labels[0].detail.starts_with("Claude Code · edited "));
+        assert!(!labels[0].detail.contains("newest"));
+        assert!(labels[1].detail.starts_with("Codex and Amp · edited "));
+        assert!(labels[1].detail.ends_with(" · newest"));
         assert_eq!(
-            new_names(&question),
-            "Codex and Amp’s version becomes review-codex and is added to your other harnesses."
+            new_names(&question, &labels),
+            "The one in ~/.agents/skills/review and 1 more place becomes review-codex and is \
+             added to your other harnesses."
         );
         let Some(SetupChoice {
             chosen: SetupChosen::Use { path, replaces },
@@ -771,39 +1099,30 @@ mod tests {
     }
 
     impl Page {
+        fn show(review: &mut SetupReviewView) {
+            review.show(
+                SetupPreview {
+                    files: vec![file(
+                        "review",
+                        "/h/.agents/skills/review",
+                        Codex,
+                        SetupOutcome::Waits,
+                    )],
+                    questions: vec![review_question()],
+                    ..SetupPreview::default()
+                },
+                Some(Path::new("/h")),
+                chrono::Local::now(),
+            );
+        }
+
         fn new(
             shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
             cx: &mut Context<Self>,
         ) -> Self {
             let library = shell.read(cx).library.clone();
             let review = cx.new(|_| SetupReviewView::new(library));
-            let version = |harness, path: &str, name| SetupVersion {
-                harnesses: vec![harness],
-                paths: vec![path.to_owned()],
-                slug: slug(name),
-            };
-            review.update(cx, |review, _| {
-                review.show(
-                    SetupPreview {
-                        skipped: Vec::new(),
-                        files: vec![file(
-                            "review",
-                            "/h/.agents/skills/review",
-                            Codex,
-                            SetupOutcome::Waits,
-                        )],
-                        questions: vec![SetupQuestion {
-                            kind: Skill,
-                            slug: slug("review"),
-                            versions: vec![
-                                version(ClaudeCode, "/h/.claude/skills/review", "review"),
-                                version(Codex, "/h/.agents/skills/review", "review-codex"),
-                            ],
-                        }],
-                    },
-                    Some(Path::new("/h")),
-                );
-            });
+            review.update(cx, |review, _| Self::show(review));
             Self { review }
         }
     }
@@ -835,16 +1154,32 @@ mod tests {
                 .map(|choice| choice.chosen)
         };
         let Some(SetupChosen::Use { path, .. }) = chosen(cx) else {
-            panic!("the first version is picked");
+            panic!("the suggested version is picked");
         };
-        assert_eq!(path.as_deref(), Some("/h/.claude/skills/review"));
+        assert_eq!(path.as_deref(), Some("/h/.agents/skills/review"));
 
-        click("setup-review-version-0-1", cx);
+        click("setup-review-version-0-0", cx);
         settle(cx);
         let Some(SetupChosen::Use { path, .. }) = chosen(cx) else {
             panic!("another version is used");
         };
-        assert_eq!(path.as_deref(), Some("/h/.agents/skills/review"));
+        assert_eq!(path.as_deref(), Some("/h/.claude/skills/review"));
+        // Back, then on again: the check runs once more.
+        let again = |cx: &mut gpui::VisualTestContext| {
+            page.update(cx, |page, cx| {
+                page.review.update(cx, |review, cx| {
+                    review.load(Vec::new(), cx);
+                    Page::show(review);
+                    cx.notify();
+                });
+            });
+            settle(cx);
+        };
+        again(cx);
+        let Some(SetupChosen::Use { path, .. }) = chosen(cx) else {
+            panic!("the chosen version is still used");
+        };
+        assert_eq!(path.as_deref(), Some("/h/.claude/skills/review"));
 
         click("setup-review-version-0-2", cx);
         settle(cx);
@@ -852,6 +1187,11 @@ mod tests {
             panic!("both are kept");
         };
         assert_eq!(others[0].slug.as_str(), "review-codex");
+        again(cx);
+        assert!(
+            matches!(chosen(cx), Some(SetupChosen::KeepAll { .. })),
+            "both are still kept"
+        );
 
         click("setup-review-every-file", cx);
         settle(cx);

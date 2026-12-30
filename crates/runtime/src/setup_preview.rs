@@ -16,6 +16,7 @@ use engine::commands::{CommandResult, LibraryCommand};
 use engine::coordinator::LibraryCoordinator;
 use engine::mutations::LibraryMutation;
 use engine::read_models::{ResourceDetail, TakenCopyReason};
+use engine::revision_changes::{compare_revisions, upstream_revision_files};
 use engine::setup::{
     SetupFile, SetupOutcome, SetupPreview, SetupQuestion, SetupSkipped, SetupVersion,
 };
@@ -67,6 +68,7 @@ pub fn preview_setup(
             engine::config::CoordinatorConfig::default(),
         ),
         active,
+        environment: environment.clone(),
     };
     let candidates = preview.adopt(environment)?;
     preview.deliver(&found_copies(&candidates, environment, &preview.active))
@@ -75,6 +77,7 @@ pub fn preview_setup(
 struct Preview {
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
     active: Vec<HarnessId>,
+    environment: HarnessEnvironment,
 }
 
 impl Preview {
@@ -168,7 +171,13 @@ impl Preview {
         let mut skipped = Vec::new();
         for detail in &details {
             let held = self.plan(detail, &mut files)?;
-            questions.extend(question(detail, &held, found, &mut names));
+            questions.extend(question(
+                detail,
+                &held,
+                found,
+                &mut names,
+                &self.environment,
+            ));
             skipped.extend(self.skipped(detail, &files));
         }
         questions.sort_by(|left, right| left.slug.cmp(&right.slug));
@@ -183,6 +192,7 @@ impl Preview {
             files: files.into_values().collect(),
             questions,
             skipped,
+            library_items: details.iter().filter(|detail| is_listed(detail)).count(),
         })
     }
 
@@ -430,6 +440,7 @@ fn question(
     held: &[String],
     found: &BTreeMap<String, FoundCopy>,
     names: &mut BTreeSet<String>,
+    environment: &HarnessEnvironment,
 ) -> Option<SetupQuestion> {
     let resource = &detail.resource;
     if resource.kind == ResourceKind::Instruction {
@@ -454,6 +465,8 @@ fn question(
             harnesses: Vec::new(),
             paths: Vec::new(),
             slug,
+            edited_at_ms: None,
+            changes: None,
         };
         version.add(path, copy);
         others.insert(&copy.fingerprint, version);
@@ -465,6 +478,8 @@ fn question(
         harnesses: Vec::new(),
         paths: Vec::new(),
         slug: resource.slug.clone(),
+        edited_at_ms: None,
+        changes: None,
     };
     for (path, copy) in found
         .iter()
@@ -476,11 +491,115 @@ fn question(
     let mut others = others.into_values().collect::<Vec<_>>();
     others.sort_by(|left, right| left.paths.cmp(&right.paths));
     versions.extend(others);
+    let first = versions[0].paths.first().and_then(|path| copy_files(path));
+    for (index, version) in versions.iter_mut().enumerate() {
+        version.edited_at_ms = version
+            .paths
+            .iter()
+            .filter_map(|path| edited_at(path))
+            .max();
+        if index > 0
+            && let Some(first) = &first
+            && let Some(files) = version.paths.first().and_then(|path| copy_files(path))
+            && let Ok(resource_id) = ResourceId::try_new(resource.id.to_string())
+        {
+            version.changes = Some(compare_revisions(
+                resource_id,
+                None,
+                None,
+                first,
+                &files,
+                None,
+            ));
+        }
+    }
+    let suggested = suggested(&versions, |version| {
+        !version.paths.is_empty()
+            && version.paths.iter().all(|path| {
+                harnesses::kitling_plugin::is_in_kitling_folder(environment, Path::new(path))
+            })
+    });
     Some(SetupQuestion {
         kind: resource.kind,
         slug: resource.slug.clone(),
         versions,
+        suggested,
     })
+}
+
+/// Whether the Library counts `detail` among its items. Instructions that hold in every project
+/// have their own page, and Setup adds the ones without a project everywhere.
+fn is_listed(detail: &ResourceDetail) -> bool {
+    detail.resource.kind != ResourceKind::Instruction
+        || (!detail.resource.sources.is_empty()
+            && detail
+                .resource
+                .sources
+                .iter()
+                .all(|source| source.scope == Scope::Project))
+}
+
+/// The version edited last; the first of those with the same time, or with none known. One only
+/// an earlier Kitling's folder has (`is_kitlings`) comes last: that Kitling wrote it, and the
+/// person's harnesses have had newer ones since.
+fn suggested(versions: &[SetupVersion], is_kitlings: impl Fn(&SetupVersion) -> bool) -> usize {
+    versions
+        .iter()
+        .enumerate()
+        .max_by_key(|(index, version)| {
+            (
+                !is_kitlings(version),
+                version.edited_at_ms,
+                std::cmp::Reverse(*index),
+            )
+        })
+        .map_or(0, |(index, _)| index)
+}
+
+/// The files of the copy at `path` to compare. One file has one name, whatever each harness
+/// calls it.
+fn copy_files(path: &str) -> Option<Vec<engine::read_models::RevisionFile>> {
+    let path = Path::new(path);
+    let single = path.is_file();
+    let files = harnesses::folder_import::read_copy(path)
+        .ok()?
+        .into_iter()
+        .filter(|file| !harnesses::leftovers::is_leftover(Path::new(&file.manifest.relative_path)))
+        .map(|file| domain::upstream::UpstreamFile {
+            path: if single {
+                "Instructions".to_owned()
+            } else {
+                file.manifest.relative_path
+            },
+            content: file.content,
+            executable: file.manifest.executable,
+        })
+        .collect();
+    Some(upstream_revision_files(files))
+}
+
+/// When a file of the copy at `path` was last changed.
+fn edited_at(path: &str) -> Option<i64> {
+    let copy = Path::new(path);
+    let modified = |file: &Path| {
+        let since = std::fs::metadata(file)
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        i64::try_from(since.as_millis()).ok()
+    };
+    if copy.is_file() {
+        return modified(copy);
+    }
+    harnesses::folder_import::read_copy(copy)
+        .ok()?
+        .iter()
+        .map(|file| Path::new(&file.manifest.relative_path))
+        .filter(|relative| !harnesses::leftovers::is_leftover(relative))
+        .filter_map(|relative| modified(&copy.join(relative)))
+        .max()
 }
 
 trait AddCopy {

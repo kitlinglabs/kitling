@@ -1065,7 +1065,7 @@ impl DiscoverView {
                 address: Some(Self::pick_address(entry)),
                 control: self.pick_control(entry, "discover-detail", ButtonRole::Primary, cx),
                 caption: Some(self.install_caption(added, named, cx)),
-                trust: Trust::Reviewed,
+                trust: Some(Trust::Reviewed),
                 facts: vec![
                     ("Licence", visible_text(&entry.licence)),
                     ("Reviewed", visible_text(&entry.reviewed)),
@@ -1156,7 +1156,7 @@ impl DiscoverView {
                     ))
                     .into_any_element(),
                 caption: Some(self.install_caption(added, false, cx)),
-                trust: Trust::Unreviewed(CHECK_PLUGINS),
+                trust: self.plugin_trust(marketplace, plugin, cx),
                 facts: Vec::new(),
                 status: Self::fit_line(marketplace, plugin, "discover-detail", cx)
                     .into_iter()

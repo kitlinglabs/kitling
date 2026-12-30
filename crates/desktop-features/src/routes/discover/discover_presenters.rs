@@ -53,6 +53,9 @@ pub(crate) const NOTHING_HERE: &str = "Nothing here yet";
 pub(crate) const LOADING_PICKS: &str = "Loading picks";
 pub(crate) const REFRESHING_PICKS: &str = "Refreshing picks";
 pub(crate) const INSTRUCTIONS: &str = "Instructions";
+/// Heads the list of a repository's skills, where a skill's page has its instructions.
+pub(crate) const SKILLS_INSIDE: &str = "Skills inside";
+pub(crate) const COULDNT_LOAD_SKILLS: &str = "Couldn’t load the list of skills";
 pub(crate) const LOADING_INSTRUCTIONS: &str = "Loading instructions";
 pub(crate) const COULDNT_LOAD_INSTRUCTIONS: &str = "Couldn’t load the instructions";
 pub(crate) const INSTRUCTIONS_SHORTENED: &str = "Shortened here. The source has the rest.";

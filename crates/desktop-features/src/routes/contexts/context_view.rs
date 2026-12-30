@@ -337,7 +337,7 @@ impl ContextView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search contexts"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let document_body = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(18)

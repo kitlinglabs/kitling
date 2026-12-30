@@ -195,9 +195,16 @@ impl KitlingDesktop {
         if current == previous {
             return;
         }
+        let another_list = current.route.is_library()
+            && (current.route != previous.route
+                || current.library.kind != previous.library.kind
+                || current.library.workspace != previous.library.workspace);
         self.shell_state().update(cx, |state, cx| {
             state.record_navigation(previous, current, cx);
         });
+        if another_list {
+            self.library_route.read(cx).start_resource_scroll();
+        }
         self.remember_current_resource_scroll(cx);
     }
 
@@ -208,7 +215,6 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remember_current_resource_scroll(cx);
         // The period is restored before the route, whose visit reads it.
         if location.route == Route::Usage || self.usage_view.is_some() {
             self.usage_view(window, cx)
@@ -375,6 +381,7 @@ impl KitlingDesktop {
         if self.settle_instruction_editor(held, window, cx) {
             return;
         }
+        self.remember_current_resource_scroll(cx);
         let location = self.shell_state().update(cx, step);
         if let Some(location) = location {
             self.restore_navigation_location(&location, window, cx);
@@ -825,6 +832,7 @@ impl KitlingDesktop {
     pub(crate) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate_held(HeldNavigation::Leave, window, cx, |this, window, cx| {
             let return_location = this.settings_route.read(cx).return_location();
+            this.remember_current_resource_scroll(cx);
             this.apply_navigation_location(&return_location, false, window, cx);
         });
     }
@@ -989,6 +997,7 @@ impl KitlingDesktop {
                 cx,
             ));
         }
+        self.remember_current_resource_scroll(cx);
         match self
             .shell_state()
             .update(cx, ShellState::discard_current_and_go_back)

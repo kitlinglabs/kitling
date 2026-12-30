@@ -291,7 +291,7 @@ impl PromptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search prompts"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Prompt name"));
         let description = cx.new(|cx| InputState::new(window, cx).placeholder("Add a description"));
         let body = cx.new(|cx| {

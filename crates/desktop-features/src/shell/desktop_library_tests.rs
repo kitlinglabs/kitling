@@ -637,6 +637,45 @@ fn escape_asks_about_typed_or_unrecorded_text_and_discard_restores_it(
     })());
 }
 
+/// A version goes to the person's harnesses at once, so only Save makes one.
+#[gpui::test]
+fn moving_on_from_an_edit_keeps_a_draft_and_saves_nothing(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
+        type_into(&view, Field::Description, "Checks diffs", cx);
+        view.update_in(cx, |view, window, cx| {
+            view.activate_filter(
+                crate::routes::library::library_projection::KindFilter::Agent,
+                window,
+                cx,
+            );
+        });
+        pause(cx);
+        assert_eq!(library.revision_count(&resource_id)?, 1);
+        assert!(stored_draft(&view, &resource_id, cx)?.is_some());
+
+        view.update_in(cx, |view, window, cx| {
+            view.activate_filter(
+                crate::routes::library::library_projection::KindFilter::Skill,
+                window,
+                cx,
+            );
+        });
+        settle_library(cx);
+        select(&view, &resource_id, cx);
+        assert!(cx.has_pending_prompt(), "the draft is offered");
+        cx.simulate_prompt_answer("Restore draft");
+        settle_library(cx);
+        assert!(editing(&view, cx), "a restored edit is there to finish");
+        assert_eq!(
+            inspector_text(&view, Field::Description, cx),
+            "Checks diffs"
+        );
+        assert_eq!(library.revision_count(&resource_id)?, 1);
+        Ok(())
+    })());
+}
+
 #[gpui::test]
 fn an_unfinished_edit_is_kept_as_a_recoverable_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -660,6 +699,7 @@ fn an_unfinished_edit_is_kept_as_a_recoverable_draft(cx: &mut gpui::TestAppConte
         );
         cx.simulate_prompt_answer("Restore draft");
         settle_library(cx);
+        assert!(editing(&view, cx), "a restored edit is there to finish");
         assert_eq!(
             inspector_text(&view, Field::Description, cx),
             "Checks diffs"
@@ -670,15 +710,15 @@ fn an_unfinished_edit_is_kept_as_a_recoverable_draft(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn choosing_another_resource_commits_the_edit(cx: &mut gpui::TestAppContext) {
+fn choosing_another_resource_keeps_the_edit_as_a_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
         type_into(&view, Field::Content, "Local ", cx);
         pause(cx);
         select(&view, &other, cx);
-        assert_eq!(library.revision_count(&resource_id)?, 2);
-        assert_eq!(stored_draft(&view, &resource_id, cx)?, None);
+        assert_eq!(library.revision_count(&resource_id)?, 1);
+        assert!(stored_draft(&view, &resource_id, cx)?.is_some());
         Ok(())
     })());
 }
@@ -1193,11 +1233,8 @@ fn version_history_opens_in_the_inspector(cx: &mut gpui::TestAppContext) {
         let title =
             cx.update(|window, _| desktop_ui::rendered_node(window, "version-history-title"));
         assert_eq!(title.role(), Some(gpui::Role::Heading));
-        assert_eq!(title.label(), Some("Review"), "the name is the title");
-        let section =
-            cx.update(|window, _| desktop_ui::rendered_node(window, "version-history-label"));
-        assert_eq!(section.role(), Some(gpui::Role::Heading));
-        assert_eq!(section.label(), Some("Version history"));
+        assert_eq!(title.label(), Some("Version history"));
+        assert_eq!(rendered_label("version-history-name", cx), "Review");
         let current = version_row(0, cx);
         assert!(
             current
@@ -1323,24 +1360,24 @@ fn the_open_version_shows_what_it_changed_from_the_version_before(cx: &mut gpui:
         desktop_ui::press(cx, "enter");
         settle_library(cx);
         assert_eq!(version_row(1, cx).expanded(), Some(false));
-        assert!(!rendered("version-history-expanded-heading", cx));
+        assert!(!rendered("version-history-files", cx));
         cx.simulate_keystrokes("up");
         settle_library(cx);
         desktop_ui::press(cx, "space");
         settle_library(cx);
         assert_eq!(version_row(0, cx).expanded(), Some(true));
         assert_eq!(
-            rendered_label("version-history-expanded-heading", cx),
-            crate::routes::resources::version_history::CHANGED_FROM_BEFORE
+            rendered_label("version-history-files", cx),
+            crate::routes::resources::version_history::FILES_CHANGED_FROM_BEFORE
         );
         assert_eq!(
             rendered_label(("version-history-file", 0_usize), cx),
-            "Description, +0 −1",
+            "Description, 1 line removed",
             "the description is version metadata, not a file; its change leads the files'"
         );
         assert_eq!(
             rendered_label(("version-history-file", 1_usize), cx),
-            "SKILL.md, +1 −1"
+            "SKILL.md, 1 line added, 1 line removed"
         );
         let lines = diff_line_labels(cx);
         assert!(
@@ -1404,15 +1441,15 @@ fn a_single_version_shows_just_its_row(cx: &mut gpui::TestAppContext) {
                 .label()
                 .is_some_and(|label| label.ends_with(", current version"))
         );
-        assert!(!rendered("version-history-expanded-heading", cx));
+        assert!(!rendered("version-history-files", cx));
         assert!(!rendered("use-this-version", cx));
         assert!(
             !rendered("version-history-empty", cx),
             "no \"No earlier versions\""
         );
-        assert_eq!(
-            rendered_label(("version-history-current-badge", 0_usize), cx),
-            "Current"
+        assert!(
+            !rendered(("version-history-current-badge", 0_usize), cx),
+            "the only version needs no badge"
         );
         assert!(!rendered("version-history-single-note", cx));
         Ok(())
@@ -1435,11 +1472,10 @@ fn version_history_keeps_the_details_header(cx: &mut gpui::TestAppContext) {
         let history_header = cx
             .debug_bounds("version-history-header")
             .ok_or("the history header is shown")?;
-        let (title, section, row) = cx.update(|window, _| {
+        let (title, row) = cx.update(|window, _| {
             let node = |id: gpui::ElementId| desktop_ui::rendered_node(window, id).bounds();
             (
                 node("version-history-title".into()),
-                node("version-history-label".into()),
                 node(("version-history-row", 0_usize).into()),
             )
         });
@@ -1449,10 +1485,9 @@ fn version_history_keeps_the_details_header(cx: &mut gpui::TestAppContext) {
             title.size.height, details_title.size.height,
             "same title size"
         );
-        assert_eq!(section.origin.x, description_label.origin.x);
         assert!(
-            (row.origin.x + gpui::px(12.) - section.origin.x).abs() <= gpui::px(1.),
-            "a row's text starts on the content's left edge: {row:?} {section:?}"
+            (row.origin.x + gpui::px(12.) - description_label.origin.x).abs() <= gpui::px(1.),
+            "a row's chevron starts on the content's left edge: {row:?} {description_label:?}"
         );
         Ok(())
     })());
@@ -1487,10 +1522,14 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
         assert_eq!(history.0, details.0, "the back line is in the same place");
         assert_eq!(history.1, details.1, "the name row is in the same place");
         assert_eq!(history.2, details.2, "back is in the same place");
-        assert_eq!(history.3, details.3, "the name is in the same place");
+        assert_eq!(
+            (history.3.origin, history.3.size.height),
+            (details.3.origin, details.3.size.height),
+            "the title is where the name was"
+        );
         assert!(history.2.origin.y + history.2.size.height <= history.3.origin.y);
         // Just under the breakpoint, beside the sidebar (a narrow window hides it until shown),
-        // the label and the rows keep the stacked header's left edge.
+        // the rows keep the stacked header's left edge.
         cx.simulate_resize(gpui::size(gpui::px(750.), gpui::px(900.)));
         settle_library(cx);
         view.update(cx, |view, cx| {
@@ -1498,16 +1537,14 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
                 .update(cx, crate::shell::shell_state::ShellState::toggle_sidebar);
         });
         settle_library(cx);
-        let (back, label, row) = cx.update(|window, _| {
+        let (back, row) = cx.update(|window, _| {
             let node = |id: gpui::ElementId| desktop_ui::rendered_node(window, id).bounds();
             (
                 node("version-history-back".into()),
-                node("version-history-label".into()),
                 node(("version-history-row", 0_usize).into()),
             )
         });
-        assert_eq!(label.origin.x, back.origin.x, "{label:?} {back:?}");
-        assert!((row.origin.x + gpui::px(12.) - label.origin.x).abs() <= gpui::px(1.));
+        assert!((row.origin.x + gpui::px(12.) - back.origin.x).abs() <= gpui::px(1.));
         Ok(())
     })());
 }
@@ -1573,8 +1610,8 @@ fn view_change_opens_the_history_on_what_the_change_did(cx: &mut gpui::TestAppCo
         );
         assert_eq!(version_row(0, cx).expanded(), Some(true));
         assert_eq!(
-            rendered_label("version-history-expanded-heading", cx),
-            crate::routes::resources::version_history::CHANGED_FROM_BEFORE
+            rendered_label("version-history-files", cx),
+            crate::routes::resources::version_history::FILES_CHANGED_FROM_BEFORE
         );
         assert!(
             !rendered("use-this-version", cx),
@@ -2044,6 +2081,32 @@ fn a_created_resource_is_selected_shown_and_in_view(cx: &mut gpui::TestAppContex
             scrolled < gpui::px(0.0),
             "the list scrolls the created row into view (offset {scrolled:?})"
         );
+
+        let offset = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.library_route
+                    .read(cx)
+                    .model()
+                    .resource_list_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .offset()
+                    .y
+            })
+        };
+        view.update_in(cx, |view, window, cx| {
+            view.activate_filter(
+                crate::routes::library::library_projection::KindFilter::Agent,
+                window,
+                cx,
+            );
+        });
+        assert_eq!(offset(cx), gpui::px(0.), "another list starts at its top");
+        view.update_in(cx, |view, window, cx| {
+            view.navigate_back(&crate::actions::NavigateBack, window, cx);
+        });
+        assert_eq!(offset(cx), scrolled, "Back returns to the place left");
         Ok(())
     })());
 }

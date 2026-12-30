@@ -29,6 +29,13 @@ impl SupervisorHandle {
         })
     }
 
+    /// Whether Kitling is writing copies to the harnesses, or has some waiting.
+    #[must_use]
+    pub fn is_delivering(&self, library: &LibraryId) -> bool {
+        self.registered_runtime(library)
+            .is_some_and(|runtime| runtime.is_delivering())
+    }
+
     pub fn record_setup_choices(
         &self,
         library: &LibraryId,

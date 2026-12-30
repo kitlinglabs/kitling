@@ -877,10 +877,10 @@ fn render_stand_in(panel: impl IntoElement) -> AnyElement {
 
 impl ResourceDetailView {
     /// Version history in place of the details. It keeps the details' header (wide: back where
-    /// the kind tile sits, the Resource's name as the title, close; narrow: back on its own line
-    /// above the kind tile and the name), so moving between them does not shift the panel, then
-    /// labels the versions the way the details label their sections. Escape anywhere in it
-    /// returns to the details.
+    /// the kind tile sits, the title, close; narrow: back on its own line above the kind tile
+    /// and the title), so moving between them does not shift the panel. "Version history" is the
+    /// title; the Resource's name follows it, muted, and is cut short first. Escape anywhere in
+    /// it returns to the details.
     fn render_version_history(
         &self,
         name: &str,
@@ -901,7 +901,31 @@ impl ResourceDetailView {
             ResourceDetailEvent::LeaveVersionHistory,
         ))
         .into_any_element();
-        let title = header::panel_title("version-history-title", name.clone()).into_any_element();
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .items_end()
+            .gap_2()
+            .child(
+                header::panel_title("version-history-title", VERSION_HISTORY_LABEL.into())
+                    .flex_none()
+                    .w_auto(),
+            )
+            .child(
+                div()
+                    .id("version-history-name")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(name.clone())
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    // Bottom to bottom, this height puts it on the larger title's baseline.
+                    .line_height(gpui::rems(1.625))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(name.clone()),
+            )
+            .into_any_element();
         let header = if compact {
             header::compact_panel_header("version-history", back, None, kind, title, cx)
         } else {
@@ -927,15 +951,12 @@ impl ResourceDetailView {
             .overflow_hidden()
             .bg(cx.theme().colors.list)
             .child(header)
-            .child(div().flex_none().w_full().px(px(PAGE_GUTTER)).child(
-                description::section_label("version-history-label", VERSION_HISTORY_LABEL, cx),
-            ))
             .child(self.version_history.clone())
             .into_any_element()
     }
 }
 
-/// Labels the versions under the header, like the details' "When agents use this".
+/// The title of the version history, and what the ways into it are called.
 pub(super) const VERSION_HISTORY_LABEL: &str = "Version history";
 
 /// The key context of the details while Edit is on, where Escape cancels the edit.

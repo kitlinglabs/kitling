@@ -1,5 +1,6 @@
 //! What Setup shows before it delivers, the choices made there, and undoing it.
 
+use crate::revision_changes::RevisionChanges;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceSlug;
 use domain::resource::ResourceKind;
@@ -14,6 +15,8 @@ pub struct SetupPreview {
     pub questions: Vec<SetupQuestion>,
     /// What a chosen harness has no place for, by harness.
     pub skipped: Vec<SetupSkipped>,
+    /// How many items the Library lists once Setup is done, as `resource_count` counts them.
+    pub library_items: usize,
 }
 
 /// An item `harness` won't get, because it takes none of its kind.
@@ -52,6 +55,9 @@ pub struct SetupQuestion {
     /// The versions, the one adoption picks first. That one has no place when only the Library
     /// holds it.
     pub versions: Vec<SetupVersion>,
+    /// The version used unless the person chooses another: the one edited last, never one only
+    /// an earlier Kitling's own folder has while there is another.
+    pub suggested: usize,
 }
 
 /// One version of a name: the places that hold it.
@@ -61,6 +67,10 @@ pub struct SetupVersion {
     pub paths: Vec<String>,
     /// The name this version takes when both are kept; the first keeps its own.
     pub slug: ResourceSlug,
+    /// When a file of it was last changed, in milliseconds since the epoch.
+    pub edited_at_ms: Option<i64>,
+    /// What differs from the first version; `None` for that one, and when a side can't be read.
+    pub changes: Option<RevisionChanges>,
 }
 
 impl SetupQuestion {

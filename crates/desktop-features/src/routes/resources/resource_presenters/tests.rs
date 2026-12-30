@@ -18,7 +18,11 @@ fn row_summaries_drop_model_trigger_boilerplate() {
     let cases = [
         (
             "This skill should be used when the user asks to \"design me a logo\", \"create an SVG logo\".",
-            "\"design me a logo\", \"create an SVG logo\".",
+            "Design me a logo, create an SVG logo.",
+        ),
+        (
+            "Review schemas and plan their evolution.. Use when designing tables.",
+            "Review schemas and plan their evolution.",
         ),
         (
             "CRITICAL: Use for ALL Rust questions including errors, design, and coding.",

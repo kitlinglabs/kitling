@@ -66,6 +66,12 @@ pub(crate) fn resource_description_summary(description: &str) -> String {
         .find_map(|lead_in| strip_prefix_ignore_case(summary, lead_in))
         .or_else(|| after_kind_lead_in(summary));
     summary = led_in.unwrap_or(summary);
+    // A list of the words a person might say reads as a list without its quotation marks.
+    let unquoted;
+    if led_in.is_some() && summary.starts_with('"') {
+        unquoted = summary.replace('"', "");
+        summary = &unquoted;
+    }
     let lowercase = summary.to_ascii_lowercase();
     let end = MODEL_TRIGGER_SENTENCES
         .iter()
@@ -73,6 +79,10 @@ pub(crate) fn resource_description_summary(description: &str) -> String {
         .min()
         .map_or(summary.len(), |index| index + 1);
     let summary = summary[..end].trim();
+    let summary = match summary.strip_suffix("..") {
+        Some(sentence) if !sentence.ends_with('.') => &summary[..=sentence.len()],
+        _ => summary,
+    };
     if summary.is_empty() || (led_in.is_none() && summary.len() == collapsed.len()) {
         return collapsed;
     }

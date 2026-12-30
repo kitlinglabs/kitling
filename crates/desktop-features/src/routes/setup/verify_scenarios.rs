@@ -8,7 +8,7 @@ use crate::routes::settings::harness_presenters::SKILLS_ONLY;
 use crate::routes::setup::setup_review_view::SAME_NAME;
 use crate::routes::setup::setup_sources::FIELD_LABEL;
 use crate::routes::setup::setup_view::{
-    CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NONE_FOUND_HEADING, SET_UP, SKIP_FOR_NOW,
+    CHOICES_SAVED, CONTINUE_WITHOUT_ONE, DELIVERING, NONE_FOUND_HEADING, SET_UP, SKIP_FOR_NOW,
 };
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use domain::harness::HarnessId;
@@ -57,36 +57,11 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button(SKIP_FOR_NOW)))
         .expect(Expectation::Absent(Query::name(CHOICES_SAVED)));
 
-    // One name with other content in two harnesses is asked about.
-    let review_choice = Scenario::new(
-        ScenarioRoute::Setup,
-        "review-choice",
-        Seed::SameNameInTwoHarnesses,
-    )?
-    .act(Act::Click(
-        Query::role(RoleName::Button).with_id("setup-continue"),
-    ))
-    .act(Act::Click(
-        Query::role(RoleName::Radio).named("Use Codex’s version"),
-    ))
-    .act(Act::Click(Query::id("setup-review-every-file")))
-    .expect(Expectation::Present(Query::heading(SAME_NAME)))
-    .expect(Expectation::Present(Query::name(
-        "Codex doesn’t take commands, so Fix Lint and Summarize Diff aren’t added there",
-    )))
-    .expect(Expectation::Present(
-        Query::role(RoleName::Radio).named("Keep both"),
-    ))
-    .expect(Expectation::Present(
-        Query::role(RoleName::Native(gpui::Role::List)).with_id("setup-review-files"),
-    ));
+    let [review_choice, review_compare] = review_questions()?;
 
-    // The fixture Library has copies in a harness, so Ready offers to undo Setup.
-    let ready = Scenario::new(ScenarioRoute::Setup, "ready", Seed::ClaudeCodeInstalled)?
-        .act(Act::Click(
-            Query::role(RoleName::Button).with_id("setup-continue"),
-        ))
-        .act(Act::Click(Query::button(SET_UP)))
+    // The fixture Library has copies in a harness, so Ready offers to undo Setup. It opens after
+    // the copies were written: until then Ready says they are on their way.
+    let ready = Scenario::new(ScenarioRoute::Setup, "ready", Seed::SetupLeftOnSources)?
         .act(Act::Click(
             Query::role(RoleName::Button).with_id("setup-continue"),
         ))
@@ -101,7 +76,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Focused(
             Query::role(RoleName::Textbox).named(FIELD_LABEL),
         ))
-        .expect(Expectation::Present(Query::name(CHOICES_SAVED)))
+        .expect(Expectation::Present(Query::name(DELIVERING)))
         .expect(Expectation::Present(Query::button("Back")))
         .expect(Expectation::Absent(Query::button(SKIP_FOR_NOW)));
 
@@ -121,8 +96,50 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         first_run,
         review,
         review_choice,
+        review_compare,
         ready,
         sources,
         resume_sources,
     ])
+}
+
+fn review_questions() -> Result<[Scenario; 2], InvalidScenarioId> {
+    // One name with other content in two harnesses is asked about; the one edited last is chosen.
+    let review_choice = Scenario::new(
+        ScenarioRoute::Setup,
+        "review-choice",
+        Seed::SameNameInTwoHarnesses,
+    )?
+    .act(Act::Click(
+        Query::role(RoleName::Button).with_id("setup-continue"),
+    ))
+    .expect(Expectation::Present(Query::heading(SAME_NAME)))
+    .expect(Expectation::Present(Query::name(
+        "Codex doesn’t take commands, so Fix Lint and Summarize Diff aren’t added there",
+    )))
+    .expect(Expectation::Present(Query::role(RoleName::Radio).named(
+        "~/.agents/skills/release-check, Codex · edited May 6, 2025 · newest",
+    )));
+
+    // The versions can be compared before choosing.
+    let compare = || Query::button("See what differs in release-check");
+    let review_compare = Scenario::new(
+        ScenarioRoute::Setup,
+        "review-compare",
+        Seed::SameNameInTwoHarnesses,
+    )?
+    .act(Act::Click(
+        Query::role(RoleName::Button).with_id("setup-continue"),
+    ))
+    .act(Act::ScrollTo(compare()))
+    .act(Act::Click(compare()))
+    .act(Act::ScrollTo(Query::id("setup-review-every-file")))
+    .expect(Expectation::Present(
+        Query::role(RoleName::Radio).named("Keep both"),
+    ))
+    .expect(Expectation::Present(Query::name(
+        "Added in SKILL.md: Tag, then run the tests.",
+    )));
+
+    Ok([review_choice, review_compare])
 }

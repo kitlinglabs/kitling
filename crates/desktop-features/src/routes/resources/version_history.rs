@@ -553,8 +553,9 @@ pub(crate) enum VersionListState {
     Error(SharedString),
 }
 
-pub(crate) const CHANGED_FROM_BEFORE: &str = "Changed from the version before";
-pub(crate) const FIRST_VERSION_FILES: &str = "Its files";
+pub(crate) const FIRST_VERSION_FILES: &str = "Files";
+pub(crate) const FILES_CHANGED_FROM_BEFORE: &str = "Files changed from the version before";
+pub(crate) const FILES_CHANGED_BY_UPDATE: &str = "Files the update changes";
 pub(crate) const CHANGED_FROM_CURRENT: &str = "What the update changes";
 pub(crate) const WAITING_UPDATE_ROW: &str = "Update waiting, not used yet";
 pub(crate) const NO_CHANGES: &str = "Nothing changed in its files.";
@@ -564,27 +565,59 @@ pub(crate) const NOT_ALLOWED_YET: &str = "not allowed yet";
 pub(crate) const PREVIEW_DIFF_LINES: usize = 200;
 pub(crate) const DESCRIPTION_PATH: &str = "Description";
 
-pub(crate) fn file_change_summary(file: &FileChanges, not_allowed: bool) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    match (file.presence, &file.content) {
-        (FilePresence::Added, _) => parts.push("new".to_owned()),
-        (FilePresence::Removed, _) => parts.push("removed".to_owned()),
-        (FilePresence::Kept, ContentChanges::Text(text)) => {
-            parts.push(format!("+{} −{}", text.added, text.removed));
+/// What a version did to one file, beside its path: words, then lines added and removed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct FileChangeSummary {
+    /// "new", "runs code": what the line counts do not say.
+    pub(crate) words: Vec<&'static str>,
+    pub(crate) added: usize,
+    pub(crate) removed: usize,
+}
+
+impl FileChangeSummary {
+    /// Every file of a first version is new, so its line count alone says so.
+    pub(crate) fn of(file: &FileChanges, first_version: bool, not_allowed: bool) -> Self {
+        let (added, removed) = match &file.content {
+            ContentChanges::Text(text) => (text.added, text.removed),
+            ContentChanges::Binary | ContentChanges::Same => (0, 0),
+        };
+        let counted = added + removed > 0;
+        let presence = match (file.presence, &file.content) {
+            (FilePresence::Added, _) => (!(first_version && counted)).then_some("new"),
+            (FilePresence::Removed, _) => Some("removed"),
+            (FilePresence::Kept, ContentChanges::Same) => None,
+            (FilePresence::Kept, _) => (!counted).then_some("changed"),
+        };
+        let program = match file.executable_change {
+            ExecutableChange::Became => Some("now runs as a program"),
+            ExecutableChange::NoLonger => Some("no longer runs as a program"),
+            ExecutableChange::Unchanged => file.runs_code.then_some(RUNS_CODE),
+        };
+        Self {
+            words: [presence, program, not_allowed.then_some(NOT_ALLOWED_YET)]
+                .into_iter()
+                .flatten()
+                .collect(),
+            added,
+            removed,
         }
-        (FilePresence::Kept, ContentChanges::Binary) => parts.push("changed".to_owned()),
-        (FilePresence::Kept, ContentChanges::Same) => {}
     }
-    match file.executable_change {
-        ExecutableChange::Became => parts.push("now runs as a program".to_owned()),
-        ExecutableChange::NoLonger => parts.push("no longer runs as a program".to_owned()),
-        ExecutableChange::Unchanged if file.runs_code => parts.push(RUNS_CODE.to_owned()),
-        ExecutableChange::Unchanged => {}
+
+    /// The summary read aloud, where `+` and `−` and their colors say nothing.
+    pub(crate) fn spoken(&self) -> String {
+        let lines = |count: usize, change: &str| match count {
+            0 => None,
+            1 => Some(format!("1 line {change}")),
+            count => Some(format!("{count} lines {change}")),
+        };
+        self.words
+            .iter()
+            .map(|word| (*word).to_owned())
+            .chain(lines(self.added, "added"))
+            .chain(lines(self.removed, "removed"))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
-    if not_allowed {
-        parts.push(NOT_ALLOWED_YET.to_owned());
-    }
-    parts.join(", ")
 }
 
 pub(crate) fn binary_file_line(path: &str, presence: FilePresence) -> String {

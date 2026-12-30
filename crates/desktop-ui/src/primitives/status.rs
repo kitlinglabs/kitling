@@ -6,7 +6,7 @@
 //! pills; a settings row says its status in its description line with [`status_line`] (or
 //! [`busy_line`] while work is in flight), and keeps its trailing side for actions.
 
-use gpui::{App, ElementId, Role, SharedString, div, prelude::*};
+use gpui::{App, ElementId, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
@@ -220,8 +220,7 @@ pub fn badge(
     label: impl Into<SharedString>,
     tone: Tone,
 ) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
-    let label = label.into();
-    pill(id, label.clone(), tag(tone).child(label))
+    pill(id, label.into(), tone, None)
 }
 
 pub fn icon_badge(
@@ -230,37 +229,51 @@ pub fn icon_badge(
     tone: Tone,
     icon: IconName,
 ) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
-    let label = label.into();
-    pill(
-        id,
-        label.clone(),
-        tag(tone).child(Icon::new(icon).xsmall()).child(label),
-    )
+    pill(id, label.into(), tone, Some(icon))
 }
 
 fn pill(
     id: impl Into<ElementId>,
     label: SharedString,
-    tag: Tag,
+    tone: Tone,
+    icon: Option<IconName>,
 ) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .test_support()
         .role(Role::Label)
-        .aria_label(label)
+        .aria_label(label.clone())
         .flex()
         .flex_none()
-        .child(tag)
+        .child(Pill { label, tone, icon })
 }
 
-fn tag(tone: Tone) -> Tag {
-    Tag::new()
-        .with_variant(tone.tag_variant())
-        .outline()
-        .small()
-        .rounded_full()
-        .gap_1()
-        .flex_none()
+/// How every pill looks. The Kit's small tag is 10px text, and its neutral outline is the
+/// hairline border, which all but disappears on the dark theme.
+#[derive(IntoElement)]
+struct Pill {
+    label: SharedString,
+    tone: Tone,
+    icon: Option<IconName>,
+}
+
+impl RenderOnce for Pill {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        Tag::new()
+            .with_variant(self.tone.tag_variant())
+            .outline()
+            .small()
+            .rounded_full()
+            .gap_1()
+            .flex_none()
+            .text_xs()
+            .py(px(1.))
+            .when(self.tone == Tone::Neutral, |this| {
+                this.border_color(cx.theme().muted_foreground.opacity(0.5))
+            })
+            .children(self.icon.map(|icon| Icon::new(icon).xsmall()))
+            .child(self.label)
+    }
 }
 
 #[cfg(test)]

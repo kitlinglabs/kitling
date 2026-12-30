@@ -2,33 +2,34 @@
 //!
 //! A version expands in place to show what it changed from the version before it: each changed
 //! file with its +/− counts, then the unified diff, its first lines and all of them on request.
-//! The detail pane draws the header and the Version history label above it.
+//! The detail pane draws the header, titled Version history, above it.
 
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::version_history::{
-    CHANGED_FROM_BEFORE, CHANGED_FROM_CURRENT, DESCRIPTION_PATH, FIRST_VERSION_FILES, FocusRow,
-    HistoryScope, LINES_CUT_SHORT, NO_CHANGES, NO_WAITING_UPDATE, OTHER_FORMAT, PREVIEW_DIFF_LINES,
-    RestoreState, TRIED_ON_EARLIER, VERSION_DIFF_LOAD_FAILED, VERSION_DIFF_LOAD_FAILED_DESCRIPTION,
-    VersionDiffState, VersionHistory, VersionHistoryEvent, VersionHistoryItem, VersionListState,
-    VersionUse, WAITING_UPDATE_ROW, binary_file_line, current_attempts_summary, diff_line_text,
-    file_change_summary, same_text_line, version_accessible_name,
+    CHANGED_FROM_CURRENT, DESCRIPTION_PATH, FILES_CHANGED_BY_UPDATE, FILES_CHANGED_FROM_BEFORE,
+    FIRST_VERSION_FILES, FileChangeSummary, FocusRow, HistoryScope, LINES_CUT_SHORT, NO_CHANGES,
+    NO_WAITING_UPDATE, OTHER_FORMAT, PREVIEW_DIFF_LINES, RestoreState, TRIED_ON_EARLIER,
+    VERSION_DIFF_LOAD_FAILED, VERSION_DIFF_LOAD_FAILED_DESCRIPTION, VersionDiffState,
+    VersionHistory, VersionHistoryEvent, VersionHistoryItem, VersionListState, VersionUse,
+    WAITING_UPDATE_ROW, binary_file_line, current_attempts_summary, diff_line_text, same_text_line,
+    version_accessible_name,
 };
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, quiet_open_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::roving_focus::RovingFocus;
-use desktop_ui::primitives::status::{Tone, plain_status_line};
+use desktop_ui::primitives::status::{Tone, badge, plain_status_line};
 use engine::revision_changes::{
     ChangedLine, ContentChanges, FileChanges, RevisionChanges, TextChanges,
 };
 use gpui::{
     App, Axis, Context, IntoElement, ListAlignment, ListState, Render, Role, SharedString, Window,
-    div, list, prelude::*, px,
+    div, list, prelude::*, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt, alert::Alert, h_flex,
-    scroll::ScrollableElement as _, spinner::Spinner, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt, alert::Alert,
+    h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex,
 };
 use std::rc::Rc;
 
@@ -80,7 +81,7 @@ impl DiffLineKind {
 
 pub(crate) struct FileSummary {
     pub(crate) path: SharedString,
-    pub(crate) summary: String,
+    pub(crate) summary: FileChangeSummary,
     pub(crate) allow: bool,
 }
 
@@ -104,11 +105,16 @@ pub(crate) struct DiffRows {
 
 impl DiffRows {
     pub(crate) fn build(changes: &RevisionChanges, not_allowed: &[String]) -> Self {
+        let first_version = changes.revision_id.is_some() && changes.base.is_none();
         let mut files = Vec::new();
         let mut rows = Vec::new();
         if let Some(description) = &changes.description {
             let path: SharedString = DESCRIPTION_PATH.into();
-            let summary = format!("+{} −{}", description.added, description.removed);
+            let summary = FileChangeSummary {
+                words: Vec::new(),
+                added: description.added,
+                removed: description.removed,
+            };
             push_file(&mut files, &mut rows, path, summary, false);
             push_lines(&mut rows, DESCRIPTION_PATH, description);
         }
@@ -119,7 +125,7 @@ impl DiffRows {
                 &mut files,
                 &mut rows,
                 path,
-                file_change_summary(file, allow),
+                FileChangeSummary::of(file, first_version, allow),
                 allow,
             );
             push_file_body(&mut rows, file);
@@ -139,7 +145,7 @@ impl DiffRows {
             files,
             rows,
             preview_rows,
-            first_version: changes.revision_id.is_some() && changes.base.is_none(),
+            first_version,
         }
     }
 }
@@ -148,7 +154,7 @@ fn push_file(
     files: &mut Vec<FileSummary>,
     rows: &mut Vec<DiffRow>,
     path: SharedString,
-    summary: String,
+    summary: FileChangeSummary,
     allow: bool,
 ) {
     rows.push(DiffRow::File {
@@ -283,6 +289,8 @@ impl VersionHistory {
             cx,
         );
         let tab_stop = roving.tab_stop(expanded_row);
+        // A version on its own is plainly the current one; its accessible name still says so.
+        let marks_current = rows.len() > 1 || self.shows_waiting_update();
         self.move_focus(&items, &rows, expanded_row, &roving, window, cx);
         let elements = rows
             .iter()
@@ -312,7 +320,7 @@ impl VersionHistory {
                     .child(render_row_text(
                         &item.label,
                         &item.when,
-                        item.is_current.then_some(*index),
+                        (marks_current && item.is_current).then_some(*index),
                         is_expanded,
                         cx,
                     ))
@@ -335,7 +343,7 @@ impl VersionHistory {
             .role(Role::List)
             .aria_label("Versions, newest first")
             .w_full()
-            // Row text lines up with the pane's text; a row's own padding is 12px. Evals lines
+            // A row's chevron lines up with the pane's text; its own padding is 12px. Evals lines
             // its attempts up itself.
             .when(published, |this| {
                 this.px(px(desktop_ui::tokens::PAGE_GUTTER - 12.))
@@ -465,19 +473,21 @@ impl VersionHistory {
         let evaluated = self.scope() == HistoryScope::Published
             && !self.waiting_update_open()
             && self.selected_item().is_some_and(|item| item.evaluated);
-        let title = self.expanded_heading();
         v_flex()
             .id("version-history-selection")
             .w_full()
             .gap_3()
             .px_3()
             .pb_3()
-            // Under the panel's "Version history" (level 3).
-            .child(
-                heading("version-history-expanded-heading", title, 4)
-                    .text_sm()
-                    .font_semibold(),
-            )
+            // A version shows what it changed, as a history does. A waiting update is measured
+            // from the version in use instead, so it says so, under the panel's title (level 2).
+            .when(self.waiting_update_open(), |this| {
+                this.child(
+                    heading("version-history-expanded-heading", CHANGED_FROM_CURRENT, 3)
+                        .text_sm()
+                        .font_semibold(),
+                )
+            })
             .children(self.render_restore_notes(cx))
             .child(self.render_diff_state(cx))
             .when(evaluated, |this| {
@@ -619,7 +629,7 @@ impl VersionHistory {
                 Some(listing) => v_flex()
                     .w_full()
                     .gap_3()
-                    .child(Self::render_file_list(listing, cx))
+                    .child(self.render_file_list(listing, cx))
                     .child(if self.shows_all_changes() {
                         render_all_changes(listing)
                     } else {
@@ -630,12 +640,19 @@ impl VersionHistory {
         }
     }
 
-    fn render_file_list(listing: &DiffListing, cx: &Context<Self>) -> gpui::AnyElement {
+    fn render_file_list(&self, listing: &DiffListing, cx: &Context<Self>) -> gpui::AnyElement {
+        let label = if self.waiting_update_open() {
+            FILES_CHANGED_BY_UPDATE
+        } else if listing.first_version() {
+            FIRST_VERSION_FILES
+        } else {
+            FILES_CHANGED_FROM_BEFORE
+        };
         v_flex()
             .id("version-history-files")
             .test_support()
             .role(Role::List)
-            .aria_label("Changed files")
+            .aria_label(label)
             .w_full()
             .gap_1()
             .children(listing.files().iter().enumerate().map(|(index, file)| {
@@ -643,7 +660,7 @@ impl VersionHistory {
                     .id(("version-history-file", index))
                     .test_support()
                     .role(Role::ListItem)
-                    .aria_label(format!("{}, {}", file.path, file.summary))
+                    .aria_label(format!("{}, {}", file.path, file.summary.spoken()))
                     .w_full()
                     .gap_3()
                     .items_center()
@@ -661,11 +678,27 @@ impl VersionHistory {
                             .flex_none()
                             .gap_2()
                             .items_center()
-                            .child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(file.summary.clone()),
-                            )
+                            .when(!file.summary.words.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(file.summary.words.join(", ")),
+                                )
+                            })
+                            .when(file.summary.added > 0, |this| {
+                                this.child(
+                                    div()
+                                        .text_color(cx.theme().success)
+                                        .child(format!("+{}", file.summary.added)),
+                                )
+                            })
+                            .when(file.summary.removed > 0, |this| {
+                                this.child(
+                                    div()
+                                        .text_color(cx.theme().danger)
+                                        .child(format!("−{}", file.summary.removed)),
+                                )
+                            })
                             .when(file.allow, |this| {
                                 this.child(
                                     app_button(
@@ -685,20 +718,11 @@ impl VersionHistory {
             }))
             .into_any_element()
     }
-
-    const fn expanded_heading(&self) -> &'static str {
-        if self.waiting_update_open() {
-            return CHANGED_FROM_CURRENT;
-        }
-        match (self.diff(), self.diff_listing.as_ref()) {
-            (VersionDiffState::Loaded, Some(listing)) if listing.first_version() => {
-                FIRST_VERSION_FILES
-            }
-            _ => CHANGED_FROM_BEFORE,
-        }
-    }
 }
 
+/// A version row: a leading chevron, as on every control that expands in place, then the label
+/// over its date. A button sets its text solid, which cuts descenders off, so each line has its
+/// own height; the chevron and the badge are centered on the label's.
 fn render_row_text(
     label: &str,
     when: &str,
@@ -708,17 +732,29 @@ fn render_row_text(
 ) -> gpui::Div {
     h_flex()
         .w_full()
-        .gap_3()
-        .items_center()
-        .justify_between()
+        .gap_2()
+        .items_start()
+        .child(
+            h_flex().flex_none().h_5().child(
+                Icon::new(if expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .xsmall()
+                .text_color(cx.theme().muted_foreground),
+            ),
+        )
         .child(
             v_flex()
+                .flex_1()
                 .min_w_0()
                 .child(
                     div()
                         .min_w_0()
                         .truncate()
                         .text_sm()
+                        .line_height(rems(1.25))
                         .font_medium()
                         .text_color(cx.theme().foreground)
                         .child(label.to_owned()),
@@ -727,39 +763,19 @@ fn render_row_text(
                     this.child(
                         div()
                             .text_xs()
+                            .line_height(rems(1.))
                             .text_color(cx.theme().muted_foreground)
                             .child(when.to_owned()),
                     )
                 }),
         )
-        .child(
-            h_flex()
-                .flex_none()
-                .gap_2()
-                .items_center()
-                .when_some(current, |this, index| {
-                    this.child(
-                        div()
-                            .id(("version-history-current-badge", index))
-                            .test_support()
-                            .role(Role::Label)
-                            .aria_label("Current")
-                            .px_2()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(cx.theme().muted_foreground)
-                            .text_xs()
-                            .font_medium()
-                            .child("Current"),
-                    )
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(if expanded { "▾" } else { "▸" }),
-                ),
-        )
+        .when_some(current, |this, index| {
+            this.child(h_flex().flex_none().h_5().child(badge(
+                ("version-history-current-badge", index),
+                "Current",
+                Tone::Neutral,
+            )))
+        })
 }
 
 fn expanded_frame(row: gpui::Stateful<gpui::Div>, cx: &App) -> gpui::Stateful<gpui::Div> {
@@ -847,6 +863,28 @@ fn render_file_header(index: usize, path: &SharedString) -> impl IntoElement {
         .text_sm()
         .font_medium()
         .child(path.clone())
+}
+
+/// [`render_all_changes`], as tall as its lines while they are few.
+pub(crate) fn render_changes_to_fit(listing: &DiffListing, cx: &App) -> gpui::AnyElement {
+    const FEW: usize = 16;
+    if listing.rows.len() > FEW {
+        return render_all_changes(listing);
+    }
+    v_flex()
+        .id("version-history-all-changes")
+        .test_support()
+        .role(Role::Region)
+        .aria_label("Changed lines")
+        .w_full()
+        .children(
+            listing
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| render_diff_row(index, row, false, cx)),
+        )
+        .into_any_element()
 }
 
 pub(crate) fn render_all_changes(listing: &DiffListing) -> gpui::AnyElement {
@@ -1031,17 +1069,21 @@ mod tests {
             ),
             &["scripts/check.sh".to_owned()],
         ));
-        let summaries: Vec<(&str, &str, bool)> = listing
+        let summaries: Vec<(&str, String, bool)> = listing
             .files()
             .iter()
-            .map(|file| (file.path.as_ref(), file.summary.as_str(), file.allow))
+            .map(|file| (file.path.as_ref(), file.summary.spoken(), file.allow))
             .collect();
         assert_eq!(
             summaries,
             [
-                ("SKILL.md", "+1 −1", false),
-                ("image.png", "changed", false),
-                ("scripts/check.sh", "new, runs code, not allowed yet", true),
+                ("SKILL.md", "1 line added, 1 line removed".to_owned(), false),
+                ("image.png", "changed".to_owned(), false),
+                (
+                    "scripts/check.sh",
+                    "new, runs code, not allowed yet, 1 line added".to_owned(),
+                    true
+                ),
             ]
         );
         assert!(!listing.has_more());
@@ -1078,7 +1120,11 @@ mod tests {
             ),
             &[],
         ));
-        assert_eq!(listing.files()[0].summary, "new");
+        assert_eq!(
+            listing.files()[0].summary.spoken(),
+            "900 lines added",
+            "every file of a first version is new"
+        );
         assert!(listing.first_version());
         assert!(listing.has_more());
         assert_eq!(listing.preview_rows, 201, "the header and 200 lines");

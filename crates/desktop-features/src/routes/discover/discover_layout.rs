@@ -33,7 +33,8 @@ pub(super) struct DetailPage {
     pub(super) address: Option<SourceAddress>,
     pub(super) control: AnyElement,
     pub(super) caption: Option<String>,
-    pub(super) trust: Trust,
+    /// `None` once it is installed: the advice is about installing.
+    pub(super) trust: Option<Trust>,
     pub(super) facts: Vec<(&'static str, String)>,
     pub(super) status: Vec<AnyElement>,
     pub(super) body: Option<AnyElement>,
@@ -285,7 +286,7 @@ impl DiscoverView {
             .child(v_flex().gap_2().items_start().child(control).children(
                 caption.map(|caption| muted_line("discover-install-target", caption, cx)),
             ))
-            .child(Self::trust_note(&trust, cx))
+            .children(trust.map(|trust| Self::trust_note(&trust, cx)))
             .when(!fact_rows.is_empty(), |this| {
                 this.child(
                     v_flex()

@@ -240,8 +240,14 @@ enum UpdateProblem {
 impl UpdateProblem {
     fn from_error(error: &str) -> Self {
         let status = error
-            .strip_prefix("http error: GET ")
-            .and_then(|request| request.rsplit_once(" -> "))
+            .strip_prefix("http error: ")
+            .and_then(|request| {
+                request
+                    .strip_prefix("GET ")
+                    .and_then(|request| request.rsplit_once(" -> "))
+                    // The updater's HTTP client names the answer itself.
+                    .or_else(|| request.rsplit_once(": http status: "))
+            })
             .and_then(|(url, code)| Some((url, code.parse::<u16>().ok()?)));
         match status {
             Some((_, 403 | 429)) => Self::RateLimited,
@@ -1801,6 +1807,10 @@ mod tests {
         let cases = [
             (
                 format!("http error: GET {FEED} -> 404"),
+                "Updates will be available after the first release.",
+            ),
+            (
+                format!("http error: {FEED}: http status: 404"),
                 "Updates will be available after the first release.",
             ),
             (

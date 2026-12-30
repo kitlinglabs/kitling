@@ -40,6 +40,9 @@ use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 /// One notice at a time, however often the person saves.
 struct OtherVersionNotice;
 
+/// Moving on from an unsaved edit: one notice, however many edits are left.
+struct KeptDraftNotice;
+
 #[derive(Clone, Debug)]
 pub(crate) struct ResourceEditIdentity {
     resource_id: ResourceId,
@@ -160,9 +163,9 @@ impl ResourceRoute {
         cx.notify();
     }
 
-    /// Commits a finished inspector edit as a new version: a field lost focus or took
-    /// Cmd-Return, Edit was left, Cmd-S was pressed, or the person moved on. Typing alone never
-    /// commits; the recovery draft keeps unfinished text. A rename that changes the name AI
+    /// Commits a finished inspector edit as a new version: a field took Cmd-Return, Save was
+    /// pressed, or Cmd-S was. Neither typing nor moving on commits; the recovery draft keeps
+    /// unfinished text. A rename that changes the name AI
     /// harnesses invoke the Resource by asks first. The task resolves `false` when the person
     /// declines the rename, and `true` otherwise.
     pub(crate) fn commit_resource_edit(&mut self, cx: &mut Context<Self>) -> Task<bool> {
@@ -284,9 +287,9 @@ impl ResourceRoute {
     }
 
     /// Leaves the edit as the inspector moves on: its recovery draft is written now rather than
-    /// after the typing pause, so a save that then fails loses nothing, and the edit is
-    /// committed. An edit the person chose to discard is neither written nor committed, and one
-    /// Use this version is still asking about is written but not committed.
+    /// after the typing pause, and is offered when the item opens again. Only a save already
+    /// asked for is committed: every version goes to the person's harnesses. An edit the person
+    /// chose to discard is not written either.
     pub(crate) fn leave_resource_edit(&mut self, cx: &mut Context<Self>) {
         let edit = &mut self.workflow.edit;
         edit.draft_write.cancel();
@@ -302,7 +305,21 @@ impl ResourceRoute {
                 session.session_id(),
                 session.edit_generation(),
             );
+            let name = session.base_snapshot().name().to_owned();
             self.persist_resource_edit_draft(resource_id, session_id, edit_generation, cx);
+            if !commit && let Some(window) = self.workflow.edit.notice_window {
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.push_notification(
+                            Notification::info(format!(
+                                "Your changes to {name} aren’t saved. Open it again to restore them."
+                            ))
+                            .id::<KeptDraftNotice>(),
+                            cx,
+                        );
+                    });
+                });
+            }
         }
         if commit {
             self.commit_resource_edit(cx).detach();
@@ -547,7 +564,9 @@ impl ResourceRoute {
         let Some(draft_id) = self.workflow.edit.draft_id.clone() else {
             return;
         };
-        let Some(detail) = self.selected_detail() else {
+        let edited = &self.workflow.edit;
+        let Some((kind, base_bundle_digest)) = edited.kind.zip(edited.base_bundle_digest.clone())
+        else {
             return;
         };
         // The version the edit started from: the shown detail may already be a newer one it
@@ -572,18 +591,12 @@ impl ResourceRoute {
         else {
             return;
         };
-        let base_bundle_digest = self
-            .workflow
-            .edit
-            .base_bundle_digest
-            .clone()
-            .unwrap_or_else(|| detail.resource.bundle_digest.to_string());
         let draft = build_resource_draft(
             draft_id,
             edit.resource_id.clone(),
             base_revision_id,
             base_bundle_digest,
-            detail.resource.kind,
+            kind,
             &snapshot,
             edit_generation,
         )
@@ -1001,7 +1014,10 @@ impl ResourceDraftHost for ResourceRoute {
         cx.notify();
         self.update_resource_inspector(cx, |inspector, cx| {
             inspector.replace_edit_snapshot(&snapshot, window, cx);
+            // Back where it was left, with Save and Cancel.
+            inspector.start_editing(window, cx);
         });
+        window.remove_notification::<KeptDraftNotice>(cx);
         self.resource_edit_state_changed(true, cx);
     }
 

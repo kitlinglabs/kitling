@@ -815,6 +815,209 @@ fn undoing_setup_gives_every_folder_back_as_it_was() -> TestResult {
     Ok(())
 }
 
+/// The Claude Code plugin `plugin`, from a git marketplace, that gives the skill `deploy` as
+/// [`DEPLOY`].
+fn write_deploy_plugin(home: &Path, plugin: &str) -> std::io::Result<()> {
+    const COMMIT: &str = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
+    let claude = home.join(".claude");
+    let folder = claude
+        .join("plugins/cache/acme")
+        .join(plugin)
+        .join("f8c5e7a");
+    let clone = claude.join("plugins/marketplaces/acme");
+    write(
+        &folder.join(".claude-plugin/plugin.json"),
+        &serde_json::json!({ "name": plugin }).to_string(),
+    )?;
+    write(&folder.join("skills/deploy/SKILL.md"), DEPLOY)?;
+    write(
+        &clone.join(".claude-plugin/marketplace.json"),
+        &serde_json::json!({ "name": "acme", "plugins": [{
+            "name": plugin,
+            "source": format!("./plugins/{plugin}"),
+        }] })
+        .to_string(),
+    )?;
+    write(
+        &claude.join("plugins/installed_plugins.json"),
+        &serde_json::json!({ "version": 2, "plugins": { format!("{plugin}@acme"): [{
+            "scope": "user",
+            "installPath": folder,
+            "version": "f8c5e7a",
+            "gitCommitSha": COMMIT,
+        }] } })
+        .to_string(),
+    )?;
+    write(
+        &claude.join("plugins/known_marketplaces.json"),
+        &serde_json::json!({ "acme": {
+            "source": { "source": "github", "repo": "acme/tools" },
+            "installLocation": clone,
+        } })
+        .to_string(),
+    )?;
+    write(
+        &claude.join("settings.json"),
+        &serde_json::json!({ "enabledPlugins": { format!("{plugin}@acme"): true } }).to_string(),
+    )
+}
+
+/// Whether Kitling brings in the plugins harnesses have.
+fn bring_in_plugins(home: &Path, adopt: bool) -> std::io::Result<()> {
+    write(
+        &crate::preferences::preference_file_path_in(home),
+        &format!(
+            "version=11\nlifecycle=complete\nautomatic_source_checks=true\nlaunch_at_login=false\n\
+             harness_configuration_confirmed=true\nenabled_harnesses_mask=3\n\
+             adopt_harness_plugins={adopt}\ndismissed_announcement_id=0\n"
+        ),
+    )
+}
+
+/// Takes in what the harnesses have, then their plugins, with no delivery pass in between: with
+/// many skills waiting, a plugin comes in before the pass reaches the one it gives. Goes straight
+/// to the coordinator, since the runtime would deliver after each step.
+fn adopt_then_bring_plugins_in(home: &PlainHome) -> TestResult {
+    bring_in_plugins(&home.home, true)?;
+    let coordinator = home.harness.coordinator();
+    let CommandResult::SourceRefresh { result, .. } =
+        coordinator.execute(LibraryCommand::ObserveSources {
+            generation: coordinator.current_generation()?,
+            request: SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("source observation returned another result".into());
+    };
+    let candidates = result
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.candidate)
+        .collect::<Vec<_>>();
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: engine::mutations::LibraryMutation::AdoptNativeResources {
+            candidates: candidates.into_boxed_slice(),
+        },
+    })?;
+    let CommandResult::PluginsAdopted { pass } =
+        coordinator.execute(LibraryCommand::AdoptHarnessPlugins {
+            generation: coordinator.current_generation()?,
+            update: true,
+        })?
+    else {
+        return Err("plugin adoption returned another result".into());
+    };
+    assert_eq!(pass.adopted, 1);
+    Ok(())
+}
+
+/// The person had the plugin's skill in Codex's folder, and the Library has it, before the
+/// plugin is brought in. That takes their copy over: it leaves its folder before Kitling writes
+/// the plugin's at `delivered`.
+fn undo_after_a_plugin_took_a_copy_over(plugin: &str, delivered: &str) -> TestResult {
+    let mut home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        bring_in_plugins(home, false)?;
+        write_deploy_plugin(home, plugin)?;
+        write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    bring_in_plugins(&home.home, true)?;
+    let before = contents(&home)?;
+    adopt_then_bring_plugins_in(&home)?;
+    home.settle()?;
+    let sources =
+        storage::library_store::LibraryStore::open(home.library())?.upstream_sources(10, 0)?;
+    assert_eq!(sources.len(), 1, "the plugin was brought in");
+    assert_eq!(
+        home.snapshot()?.resources.len(),
+        1,
+        "the plugin took the person's skill over"
+    );
+    assert!(home.home.join(delivered).join("SKILL.md").is_file());
+    home.close_harnesses();
+
+    assert_eq!(home.undo()?, Vec::<String>::new());
+    assert_eq!(contents(&home)?, before);
+    Ok(())
+}
+
+#[test]
+fn undoing_setup_gives_back_a_copy_a_plugin_took_over_in_its_own_folder() -> TestResult {
+    undo_after_a_plugin_took_a_copy_over("deploy", ".agents/skills/deploy")
+}
+
+#[test]
+fn undoing_setup_gives_back_a_copy_a_plugin_took_over_under_another_name() -> TestResult {
+    undo_after_a_plugin_took_a_copy_over("ops", ".agents/skills/ops-deploy")
+}
+
+/// Kitling's data deleted and Setup run again: what the earlier Library delivered for a plugin is
+/// on disk with no receipt, and is that plugin's items, not the person's own.
+#[test]
+fn a_plugins_copies_from_an_earlier_library_are_not_taken_in_again() -> TestResult {
+    const REVIEWER: &str = "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it.\n";
+    const SHIP: &str = "---\ndescription: Ship the release\n---\n\nShip it.\n";
+    let enabled = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
+    let mut home = PlainHome::new(&enabled, |home| {
+        bring_in_plugins(home, true)?;
+        write_deploy_plugin(home, "ops")?;
+        let plugin = home.join(".claude/plugins/cache/acme/ops/f8c5e7a");
+        write(&plugin.join("agents/reviewer.md"), REVIEWER)?;
+        write(&plugin.join("commands/ship.md"), SHIP)
+    })?;
+    home.settle()?;
+    let names = |home: &PlainHome| -> TestResult<Vec<String>> {
+        let mut names = home
+            .snapshot()?
+            .resources
+            .into_iter()
+            .map(|resource| format!("{} {}", resource.kind.wire_value(), resource.slug))
+            .collect::<Vec<_>>();
+        names.sort();
+        Ok(names)
+    };
+    assert_eq!(
+        names(&home)?,
+        ["agent reviewer", "command ship", "skill deploy"]
+    );
+    let delivered = contents(&home)?;
+    assert!(home.home.join(".codex/agents/ops-reviewer.toml").is_file());
+
+    home.harness.runtime.close();
+    std::fs::remove_dir_all(home.library())?;
+    std::fs::create_dir_all(home.library())?;
+    bring_in_plugins(&home.home, false)?;
+    home.harness = open(&home.home, home.root.path(), &enabled);
+    adopt_then_bring_plugins_in(&home)?;
+    home.settle()?;
+
+    assert_eq!(
+        names(&home)?,
+        ["agent reviewer", "command ship", "skill deploy"]
+    );
+    assert_eq!(contents(&home)?, delivered, "the copies there are kept");
+    Ok(())
+}
+
+/// Python and Finder leave files in a skill's folder, and the Library takes the folder in whole.
+#[test]
+fn undoing_setup_takes_away_an_unedited_copy_holding_leftovers() -> TestResult {
+    let mut home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        let deploy = home.join(".claude/skills/deploy");
+        write(&deploy.join("SKILL.md"), DEPLOY)?;
+        write(&deploy.join(".DS_Store"), "finder\n")?;
+        write(&deploy.join("scripts/run.py"), "print()\n")?;
+        write(&deploy.join("scripts/__pycache__/run.pyc"), "cache\n")
+    })?;
+    let before = contents(&home)?;
+    home.settle()?;
+    assert!(home.home.join(".agents/skills/deploy/SKILL.md").exists());
+    home.close_harnesses();
+
+    assert_eq!(home.undo()?, Vec::<String>::new(), "nothing was edited");
+    assert_eq!(contents(&home)?, before);
+    Ok(())
+}
+
 #[test]
 fn undoing_setup_leaves_and_names_a_copy_edited_since() -> TestResult {
     let (home, mut before) = set_up_home()?;
@@ -1013,6 +1216,93 @@ fn a_preview_says_what_stays_what_is_added_and_what_to_choose() -> TestResult {
         })
         .collect::<Vec<_>>();
     assert_eq!(versions, [(true, "review"), (false, "review-codex")]);
+    Ok(())
+}
+
+/// The preview takes a plugin in as Setup does, also one that gives a skill the person has, so
+/// the total it shows is the one Setup ends with.
+#[test]
+fn a_preview_counts_what_the_library_then_holds() -> TestResult {
+    let enabled = [HarnessId::ClaudeCode, HarnessId::Codex];
+    let mut home = PlainHome::new(&enabled, |home| {
+        bring_in_plugins(home, false)?;
+        write_deploy_plugin(home, "ops")?;
+        let plugin = home.join(".claude/plugins/cache/acme/ops/f8c5e7a");
+        write(&plugin.join("commands/ship.md"), "Ship it.\n")?;
+        write(&home.join(".claude/CLAUDE.md"), "Prefer small commits.\n")?;
+        write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    home.close_harnesses();
+    bring_in_plugins(&home.home, true)?;
+    let before = tree(&home.home)?;
+    let preview = crate::setup_preview::preview_setup(
+        &home.library(),
+        &harnesses::inventory::HarnessEnvironment::for_home(&home.home),
+        &enabled,
+    )?;
+    assert_eq!(tree(&home.home)?, before, "a preview writes nothing");
+    assert_eq!(preview.questions, [], "the same content is no question");
+
+    home.harness.runtime.close();
+    bring_in_plugins(&home.home, false)?;
+    home.harness = open(&home.home, home.root.path(), &enabled);
+    adopt_then_bring_plugins_in(&home)?;
+    home.settle()?;
+    let listed = home.harness.coordinator().read_model()?.resource_count;
+    assert_eq!(listed, 2, "the skill and the command, not the instructions");
+    assert_eq!(preview.library_items, listed);
+    Ok(())
+}
+
+#[test]
+fn a_preview_suggests_the_version_edited_last_and_says_what_differs() -> TestResult {
+    let chosen = [HarnessId::ClaudeCode, HarnessId::Codex];
+    for (newest, folder) in [(".claude", 0), (".agents", 1)] {
+        let mut home = PlainHome::new(&chosen, |home| {
+            write(&home.join(".claude/skills/review/SKILL.md"), MY_REVIEW)?;
+            write(&home.join(".agents/skills/review/SKILL.md"), OTHER_REVIEW)?;
+            for (at, folder) in [".claude", ".agents"].iter().enumerate() {
+                let days = if *folder == newest {
+                    40
+                } else {
+                    10 + at as u64
+                };
+                std::fs::File::options()
+                    .write(true)
+                    .open(home.join(folder).join("skills/review/SKILL.md"))?
+                    .set_modified(
+                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(days * 86_400),
+                    )?;
+            }
+            Ok(())
+        })?;
+        home.close_harnesses();
+        std::fs::remove_dir_all(home.library())?;
+        std::fs::create_dir_all(home.library())?;
+        home.harness.runtime.close();
+        home.harness = open(&home.home, home.root.path(), &[]);
+        let preview = crate::setup_preview::preview_setup(
+            &home.library(),
+            &harnesses::inventory::HarnessEnvironment::for_home(&home.home),
+            &chosen,
+        )?;
+        let [question] = preview.questions.as_slice() else {
+            return Err(format!("{:?}", preview.questions).into());
+        };
+        let suggested = &question.versions[question.suggested];
+        assert!(
+            suggested.paths[0].contains(newest),
+            "{folder}: {:?}",
+            suggested.paths
+        );
+        assert_eq!(suggested.edited_at_ms, Some(40 * 86_400_000));
+        assert!(question.versions[0].changes.is_none());
+        let changes = question.versions[1]
+            .changes
+            .as_ref()
+            .ok_or("no differences")?;
+        assert_eq!(changes.files.len(), 1);
+    }
     Ok(())
 }
 

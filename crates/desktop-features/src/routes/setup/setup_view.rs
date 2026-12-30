@@ -22,6 +22,7 @@ use crate::routes::setup::setup_presenters::{
 };
 use crate::routes::setup::setup_review_view::SetupReviewView;
 use crate::routes::setup::setup_route::{SetupRoute, SetupStep, StepPlan, ToolChoices};
+use crate::routes::setup::setup_sources::add_plugins_label;
 use crate::routes::setup::setup_sources_view::SetupSourcesView;
 use desktop_app::agent_setup::McpClient;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
@@ -29,7 +30,9 @@ use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as ap
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::announce;
-use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line, status_line, text_line};
+use desktop_ui::primitives::status::{
+    Tone, busy_line, muted_line, plain_status_line, status_line, text_line,
+};
 use desktop_ui::tokens::PAGE_COMPACT_WIDTH;
 use domain::harness::HarnessId;
 use gpui::{
@@ -55,6 +58,10 @@ const HARNESSES_PLACE: &str = "Settings → Harnesses";
 /// The Tools step's note on a first run, before anything has been chosen.
 const NOTHING_CHANGES_YET: &str =
     "You see what will change before Kitling touches any harness folder.";
+/// The Tools step's note while no harness is ticked.
+pub(crate) const NONE_CHOSEN: &str = "With none chosen, your Library stays in Kitling and nothing \
+                                      is added to a harness. Turn one on any time in Settings → \
+                                      Harnesses.";
 pub(crate) const SET_UP: &str = "Set up";
 pub(crate) const NONE_FOUND_HEADING: &str = "No AI harness on this Mac yet";
 const NONE_FOUND_DETAIL: &str =
@@ -107,6 +114,9 @@ pub(crate) struct SetupView {
     installable: Vec<(HarnessId, Option<&'static str>)>,
     found_none: Option<bool>,
     found_announcement: Option<SharedString>,
+    /// Copies are being written to the harnesses, or some wait.
+    delivering: bool,
+    delivery_watch: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -172,6 +182,8 @@ impl SetupView {
                 .collect(),
             found_none: None,
             found_announcement: None,
+            delivering: false,
+            delivery_watch: None,
             _subscriptions: subscriptions,
         };
         view.notice_found_harnesses(cx);
@@ -204,6 +216,34 @@ impl SetupView {
         if applicable != step {
             self.set_step(applicable, cx);
         }
+    }
+
+    /// Follows the delivery Set up started until it ends, so what the steps after it say about the
+    /// person's harnesses is true. It counts as over once several looks in a row find nothing:
+    /// plugins come in a few at a time, with a delivery after each few.
+    fn watch_delivery(&mut self, cx: &Context<Self>) {
+        self.delivering = true;
+        self.delivery_watch = Some(cx.spawn(async move |this, cx| {
+            let mut quiet = 0;
+            while quiet < QUIET_LOOKS {
+                cx.background_executor().timer(DELIVERY_LOOK).await;
+                let Ok(delivering) = this.update(cx, |this, cx| {
+                    let library = this.library.read(cx).library_id(cx);
+                    cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+                        .zip(library)
+                        .is_some_and(|(supervisor, library)| {
+                            supervisor.handle().is_delivering(&library)
+                        })
+                }) else {
+                    return;
+                };
+                quiet = if delivering { 0 } else { quiet + 1 };
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.delivering = false;
+                cx.notify();
+            });
+        }));
     }
 
     fn detection_landed(cx: &App) -> bool {
@@ -295,7 +335,11 @@ impl SetupView {
     #[cfg(test)]
     pub(crate) fn show_review_for_test(&self, cx: &mut Context<Self>) {
         self.review.update(cx, |review, cx| {
-            review.show(engine::setup::SetupPreview::default(), None);
+            review.show(
+                engine::setup::SetupPreview::default(),
+                None,
+                chrono::Local::now(),
+            );
             cx.notify();
         });
     }
@@ -325,12 +369,16 @@ impl SetupView {
         }
     }
 
-    pub(crate) fn advance(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving.is_some() || !self.knows_what_to_save(cx) {
             return;
         }
         let plan = self.plan(cx);
         let step = self.step(cx);
+        if step == SetupStep::Sources {
+            self.sources
+                .update(cx, |sources, cx| sources.install_every_chosen(window, cx));
+        }
         match step {
             step if step == plan.saving_step() => self.save_choices(window, cx),
             step @ (SetupStep::Tools
@@ -393,6 +441,7 @@ impl SetupView {
                             );
                         });
                         cx.emit(SetupEvent::ChoicesConfirmed);
+                        this.watch_delivery(cx);
                         let plan = this.plan(cx);
                         this.set_step(plan.next(plan.saving_step()), cx);
                     }
@@ -500,18 +549,23 @@ impl SetupView {
             // With no harness there is nothing to change yet. On a first run nothing has been
             // chosen, so it says nothing changes until then.
             .when(!finds_none, |this| {
-                this.child(if first_run {
-                    note_line(
-                        "setup-tools-note",
-                        IconName::Info,
-                        NOTHING_CHANGES_YET.into(),
-                        cx,
-                    )
-                    .into_any_element()
-                } else {
-                    setup_note("setup-tools-note", IconName::Info, "", HARNESSES_PLACE, cx)
+                this.child(
+                    if choices.chosen.is_empty() && !choices.detected.is_empty() {
+                        note_line("setup-tools-note", IconName::Info, NONE_CHOSEN.into(), cx)
+                            .into_any_element()
+                    } else if first_run {
+                        note_line(
+                            "setup-tools-note",
+                            IconName::Info,
+                            NOTHING_CHANGES_YET.into(),
+                            cx,
+                        )
                         .into_any_element()
-                })
+                    } else {
+                        setup_note("setup-tools-note", IconName::Info, "", HARNESSES_PLACE, cx)
+                            .into_any_element()
+                    },
+                )
             })
             .into_any_element()
     }
@@ -742,6 +796,13 @@ impl SetupView {
                     }),
             )
             .children(progress.map(|bar| div().mt_6().child(bar)))
+            .when(complete && self.delivering, |this| {
+                this.child(
+                    div()
+                        .mt_6()
+                        .child(busy_line("setup-delivering", DELIVERING_DETAIL, cx)),
+                )
+            })
             .children(try_it.map(|card| div().mt_8().child(card)))
             .when(no_harness, |this| {
                 // Nothing reaches a harness yet; what is added stays in the Library.
@@ -764,7 +825,8 @@ impl SetupView {
                         .child(line),
                 )
             })
-            .when(self.undo.read(cx).shows(), |this| {
+            // Undo gives back what is there once every copy is written.
+            .when(!self.delivering && self.undo.read(cx).shows(), |this| {
                 this.child(div().mt_8().w_full().child(self.undo.clone()))
             })
             .into_any_element()
@@ -794,11 +856,18 @@ impl SetupView {
         finds_none: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let adding = (step == SetupStep::Sources)
+            .then(|| self.sources.read(cx).chosen_plugins())
+            .filter(|count| *count > 0);
         let session = self.route.read(cx).session();
         let primary = session.primary_action();
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
         let os = cx.platform_info().os;
-        let (label, enabled) = footer_primary(step, primary, finds_none);
+        let (label, enabled) = footer_primary(step, primary, finds_none || !plan.review);
+        let label = adding.map_or_else(
+            || SharedString::from(label),
+            |count| format!("{} and continue", add_plugins_label(count)).into(),
+        );
         let enabled = enabled && self.knows_what_to_save(cx);
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
@@ -823,11 +892,13 @@ impl SetupView {
                     .gap_3()
                     .children(exit.map(|exit| self.exit_button(exit, cx)))
                     // With no harness on this Mac there were no harnesses to save.
-                    .children(
-                        saved_note(step)
-                            .filter(|_| !finds_none)
-                            .map(|note| muted_line("setup-saved-note", note, cx)),
-                    ),
+                    .children(saved_note(step).filter(|_| !finds_none).map(|note| {
+                        if self.delivering {
+                            busy_line("setup-saved-note", DELIVERING, cx).into_any_element()
+                        } else {
+                            muted_line("setup-saved-note", note, cx).into_any_element()
+                        }
+                    })),
             )
             .child(
                 h_flex()
@@ -884,13 +955,13 @@ impl SetupView {
 fn footer_primary(
     step: SetupStep,
     primary: Option<SetupAction>,
-    finds_none: bool,
+    without_harness: bool,
 ) -> (&'static str, bool) {
     match step {
         SetupStep::Ready => primary.map_or(("Open Library", false), |action| {
             (setup_action_label(action), true)
         }),
-        SetupStep::Tools if finds_none => (CONTINUE_WITHOUT_ONE, true),
+        SetupStep::Tools if without_harness => (CONTINUE_WITHOUT_ONE, true),
         SetupStep::Review => (SET_UP, true),
         _ => ("Continue", true),
     }
@@ -962,6 +1033,9 @@ impl Render for SetupView {
                         div()
                             .id("setup-step-content")
                             .test_support()
+                            // A scroll area, so verification knows what its bottom edge cuts is
+                            // reached by scrolling.
+                            .role(Role::ScrollView)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -994,7 +1068,13 @@ const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<Foo
 const REVIEW_WITH_CHOICES: &str = "Nothing has changed yet. Only the versions you don’t use are \
                                    replaced, and you can undo Setup later.";
 const COULDNT_SAVE_ANSWERS: &str = "Couldn’t save the versions you chose. Try again.";
-pub(crate) const CHOICES_SAVED: &str = "Your harnesses are saved.";
+pub(crate) const CHOICES_SAVED: &str = "Your harnesses are set up.";
+/// While copies are still being written.
+pub(crate) const DELIVERING: &str = "Adding your items to your harnesses";
+const DELIVERING_DETAIL: &str =
+    "Kitling is still adding your items to your harnesses. You can go on meanwhile.";
+const DELIVERY_LOOK: std::time::Duration = std::time::Duration::from_millis(500);
+const QUIET_LOOKS: usize = 4;
 
 const fn saved_note(step: SetupStep) -> Option<&'static str> {
     match step {

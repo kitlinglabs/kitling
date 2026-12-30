@@ -39,7 +39,9 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::feedback::busy_indicator;
 use desktop_ui::primitives::notice::Notice;
-use desktop_ui::primitives::status::{Tone, announce, badge as status_badge, status_line};
+use desktop_ui::primitives::status::{
+    Tone, announce, badge as status_badge, muted_line, status_line,
+};
 use domain::{harness::HarnessId, resource::ResourceKind};
 use gpui::{
     AnyElement, App, Entity, Pixels, Role, SharedString, WeakEntity, Window, div, prelude::*, px,
@@ -215,20 +217,21 @@ impl RenderOnce for FactsStrip {
                     )
                 });
                 if let Some(run_with) = run_with {
-                    let harnesses_row = (!delivered_nowhere)
-                        .then(|| harnesses_row(HarnessesDisplay::Present(harnesses), labels));
+                    let harnesses_row = (!delivered_nowhere).then(|| {
+                        harnesses_row(HarnessesDisplay::present(&harnesses, cx), labels, cx)
+                    });
                     let copied = inspector.read(cx);
                     let run_with_row = run_with_row(&run_with, set_up, labels, &view, copied, cx);
                     return this.children(harnesses_row).child(run_with_row);
                 }
                 let display = if !harnesses.is_empty() {
-                    HarnessesDisplay::Present(harnesses)
+                    HarnessesDisplay::present(&harnesses, cx)
                 } else if installed_nowhere {
                     HarnessesDisplay::InstalledNowhere { set_up }
                 } else {
                     HarnessesDisplay::None
                 };
-                this.child(harnesses_row(display, labels))
+                this.child(harnesses_row(display, labels, cx))
             })
             .when_some(source_line, |this, line| {
                 this.child(fact_row(
@@ -1103,7 +1106,11 @@ fn type_row(kind: ResourceKind, labels: Pixels, cx: &App) -> impl IntoElement {
 }
 
 enum HarnessesDisplay {
-    Present(Arc<[HarnessId]>),
+    Present {
+        harnesses: Arc<[HarnessId]>,
+        /// Turned off in Kitling, yet they load a copy another harness's folder holds.
+        turned_off: Vec<HarnessId>,
+    },
     InstalledNowhere {
         set_up: Option<(
             WeakEntity<ResourceDetailView>,
@@ -1111,6 +1118,42 @@ enum HarnessesDisplay {
         )>,
     },
     None,
+}
+
+impl HarnessesDisplay {
+    fn present(harnesses: &[HarnessId], cx: &App) -> Self {
+        let turned_on = desktop_app::preference_writer::turned_on_harnesses(cx);
+        let (on, off) = split_turned_off(harnesses, &turned_on);
+        Self::Present {
+            harnesses: on.into(),
+            turned_off: off,
+        }
+    }
+}
+
+/// The harnesses the person turned on, and the others. With none of them on (before Setup, or a
+/// project's own), no harness is singled out.
+fn split_turned_off(
+    harnesses: &[HarnessId],
+    turned_on: &[HarnessId],
+) -> (Vec<HarnessId>, Vec<HarnessId>) {
+    let (on, off) = harnesses
+        .iter()
+        .copied()
+        .partition::<Vec<_>, _>(|harness| turned_on.contains(harness));
+    if on.is_empty() { (off, on) } else { (on, off) }
+}
+
+fn turned_off_line(turned_off: &[HarnessId]) -> String {
+    let names = turned_off
+        .iter()
+        .map(|harness| runtime::harness_catalog::display_name(*harness))
+        .collect::<Vec<_>>();
+    format!(
+        "{} {} it too, though off in Kitling",
+        crate::presenters::join_names(&names),
+        if names.len() == 1 { "loads" } else { "load" }
+    )
 }
 
 /// The installed-nowhere line's way on: before Setup is confirmed, Finish setup opens Setup;
@@ -1127,11 +1170,27 @@ pub(crate) const fn set_up_action(stage: SetupStage) -> (&'static str, ResourceD
 /// The Harnesses row: an overlapping stack of harness brand marks when installed, or "None"
 /// (with Finish setup or Choose harnesses when the detail pane owns the empty-harness recovery
 /// action).
-fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement {
+fn harnesses_row(display: HarnessesDisplay, labels: Pixels, cx: &App) -> impl IntoElement {
     let value = match display {
-        HarnessesDisplay::Present(harnesses) => {
-            HarnessAvatarStack::new("resource-harnesses-stack", harnesses).into_any_element()
-        }
+        HarnessesDisplay::Present {
+            harnesses,
+            turned_off,
+        } => h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .child(HarnessAvatarStack::new(
+                "resource-harnesses-stack",
+                harnesses,
+            ))
+            .when(!turned_off.is_empty(), |this| {
+                this.child(muted_line(
+                    "resource-harnesses-turned-off",
+                    turned_off_line(&turned_off),
+                    cx,
+                ))
+            })
+            .into_any_element(),
         HarnessesDisplay::InstalledNowhere { set_up } => h_flex()
             .flex_wrap()
             .items_center()
@@ -1166,7 +1225,7 @@ fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement 
     fact_row("resource-harnesses-fact-value", "Harnesses", labels, value)
 }
 
-/// The source line: "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills:
+/// The source line: "acme/skills" with Up to date on its tooltip, "acme/skills:
 /// Update available" with Update as the page's primary, "⚑ acme/skills: Unavailable" with Try
 /// again, "⚑ …: Folder moved" with Change source folder, "…: Offline, checked 2h ago", or "…:
 /// Checking".
@@ -1186,7 +1245,7 @@ fn source_status_line(
     let status = line.status.clone();
     let failure = line.failure;
     let note = line.note;
-    // Up to date is the usual state: a ✓ before the name says it, its tooltip in words.
+    // Up to date is the usual state: only the name shows, its tooltip and spoken label say it.
     let up_to_date = line.mark == "✓ ";
     // The mark (✓, ⚑, ‖) is decoration: the words already say what it stands for.
     let spoken = line
@@ -1218,25 +1277,16 @@ fn source_status_line(
                 gpui_component::spinner::Spinner::new().xsmall(),
             ))
         })
-        .when(up_to_date, |this| {
-            this.child(
-                div()
-                    .id("resource-source-up-to-date")
-                    .flex_none()
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(up_to_date_tooltip.clone()).build(window, cx)
-                    })
-                    .child(
-                        Icon::new(IconName::Check)
-                            .xsmall()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
-            )
-        })
         .child(
             div()
+                .id("resource-source-name")
                 .min_w_0()
                 .truncate()
+                .when(up_to_date, |this| {
+                    this.tooltip(move |window, cx| {
+                        Tooltip::new(up_to_date_tooltip.clone()).build(window, cx)
+                    })
+                })
                 .when(line.flagged, |this| {
                     this.font_medium().text_color(cx.theme().warning)
                 })
@@ -1870,4 +1920,30 @@ fn exception_line(
                     }),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{split_turned_off, turned_off_line};
+
+    /// A turned-off harness that reads the shared folder does load the skill: it is named, apart from
+    /// the ones the person turned on.
+    #[test]
+    fn a_turned_off_harness_that_loads_a_copy_is_named_apart() {
+        use domain::harness::HarnessId::{Codex, Cursor, Gemini};
+
+        assert_eq!(
+            split_turned_off(&[Codex, Cursor, Gemini], &[Codex]),
+            (vec![Codex], vec![Cursor, Gemini])
+        );
+        assert_eq!(
+            turned_off_line(&[Cursor, Gemini]),
+            "Cursor and Gemini CLI load it too, though off in Kitling"
+        );
+        assert_eq!(
+            split_turned_off(&[Codex, Cursor], &[]),
+            (vec![Codex, Cursor], Vec::new()),
+            "before Setup none is singled out"
+        );
+    }
 }

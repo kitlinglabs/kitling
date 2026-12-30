@@ -9,7 +9,7 @@ use crate::actions::{
 use crate::routes::library::library_presenters::{GridNavigation, grid_navigation_index};
 use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
 use desktop_app::preferences::LibraryLayout;
-use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, RESOURCE_GRID_COLUMNS};
+use desktop_ui::tokens::LIBRARY_COMPACT_WIDTH;
 use domain::identifiers::ResourceId;
 use engine::read_models::ResourcePage;
 use gpui::{App, Context, Focusable as _, ScrollStrategy, Window, px};
@@ -27,7 +27,10 @@ fn list_step(offset: isize) -> impl FnOnce(Option<usize>, usize) -> usize {
     }
 }
 
-fn grid_step(direction: GridNavigation) -> impl FnOnce(Option<usize>, usize) -> usize {
+fn grid_step(
+    direction: GridNavigation,
+    columns: usize,
+) -> impl FnOnce(Option<usize>, usize) -> usize {
     move |current, count| {
         current.map_or_else(
             || {
@@ -37,7 +40,7 @@ fn grid_step(direction: GridNavigation) -> impl FnOnce(Option<usize>, usize) -> 
                     0
                 }
             },
-            |index| grid_navigation_index(index, count, RESOURCE_GRID_COLUMNS, direction),
+            |index| grid_navigation_index(index, count, columns, direction),
         )
     }
 }
@@ -123,10 +126,10 @@ impl ResourceCollectionView {
             .model()
             .resource_list_scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
-        route
-            .model()
-            .resource_grid_scroll
-            .scroll_to_item(index / RESOURCE_GRID_COLUMNS, ScrollStrategy::Nearest);
+        route.model().resource_grid_scroll.scroll_to_item(
+            index / usize::from(self.grid_columns),
+            ScrollStrategy::Nearest,
+        );
         cx.notify();
     }
 
@@ -306,7 +309,7 @@ impl ResourceCollectionView {
             } else {
                 GridNavigation::Up
             };
-            self.navigation_target(cx, grid_step(direction))
+            self.navigation_target(cx, grid_step(direction, self.grid_columns.into()))
         } else {
             self.navigation_target(cx, list_step(if down { 1 } else { -1 }))
         };
@@ -388,7 +391,7 @@ impl ResourceCollectionView {
     }
 
     fn select_in_grid(&self, direction: GridNavigation, cx: &mut Context<Self>) {
-        let target = self.navigation_target(cx, grid_step(direction));
+        let target = self.navigation_target(cx, grid_step(direction, self.grid_columns.into()));
         self.navigate(target, false, cx);
     }
 

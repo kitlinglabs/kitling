@@ -15,7 +15,7 @@ use desktop_app::help::{
 use desktop_app::host::Host;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
-use desktop_ui::primitives::status::{Tone, text_line, warning_line};
+use desktop_ui::primitives::status::{Tone, icon_badge, text_line, warning_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use engine::read_models::{HarnessVersionSummary, LibraryStatusReadModel};
 use gpui::{
@@ -354,29 +354,15 @@ impl ReportProblemSheet {
     }
 }
 
-fn trigger_pill(trigger: &ReportTrigger, cx: &App) -> AnyElement {
-    let label = trigger.label();
-    h_flex()
-        .id("report-trigger")
-        .test_support()
-        .role(Role::Label)
-        .aria_label(label)
-        .self_start()
-        .items_center()
-        .gap_1()
-        .px_2()
-        .py_0p5()
-        .rounded_full()
-        .bg(cx.theme().muted)
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(
-            Icon::new(IconName::TriangleAlert)
-                .xsmall()
-                .text_color(cx.theme().warning),
-        )
-        .child(label)
-        .into_any_element()
+fn trigger_pill(trigger: &ReportTrigger) -> AnyElement {
+    icon_badge(
+        "report-trigger",
+        trigger.label(),
+        Tone::Warning,
+        IconName::TriangleAlert,
+    )
+    .self_start()
+    .into_any_element()
 }
 
 fn diagnostics(status: Option<&LibraryStatusReadModel>, cx: &App) -> Diagnostics {
@@ -437,11 +423,7 @@ impl gpui::Render for ReportProblemSheet {
                     cx,
                 ))
             })
-            .children(
-                self.trigger
-                    .as_ref()
-                    .map(|trigger| trigger_pill(trigger, cx)),
-            )
+            .children(self.trigger.as_ref().map(trigger_pill))
             .child(
                 Textarea::new(&self.description)
                     .aria_label(DESCRIPTION_LABEL)

@@ -406,24 +406,49 @@ fn file_summaries_say_what_changed_in_words() {
         })
     };
     let summary = |presence, content, exec, runs, not_allowed| {
-        file_change_summary(&changed_file(presence, content, exec, runs), not_allowed)
+        FileChangeSummary::of(
+            &changed_file(presence, content, exec, runs),
+            false,
+            not_allowed,
+        )
+        .spoken()
+    };
+    let in_first_version = |content| {
+        FileChangeSummary::of(
+            &changed_file(
+                FilePresence::Added,
+                content,
+                ExecutableChange::Unchanged,
+                true,
+            ),
+            true,
+            false,
+        )
+        .spoken()
     };
     let unchanged = ExecutableChange::Unchanged;
     assert_eq!(
         summary(FilePresence::Kept, text(3, 1), unchanged, false, false),
-        "+3 −1"
+        "3 lines added, 1 line removed"
+    );
+    assert_eq!(in_first_version(text(2, 0)), "runs code, 2 lines added");
+    assert_eq!(in_first_version(text(0, 0)), "new, runs code");
+    assert_eq!(
+        in_first_version(ContentChanges::Binary),
+        "new, runs code",
+        "with no lines to count, the word says it"
     );
     assert_eq!(
         summary(FilePresence::Added, text(2, 0), unchanged, true, true),
-        "new, runs code, not allowed yet"
+        "new, runs code, not allowed yet, 2 lines added"
     );
     assert_eq!(
         summary(FilePresence::Added, text(2, 0), unchanged, false, false),
-        "new"
+        "new, 2 lines added"
     );
     assert_eq!(
         summary(FilePresence::Removed, text(0, 2), unchanged, false, false),
-        "removed"
+        "removed, 2 lines removed"
     );
     assert_eq!(
         summary(

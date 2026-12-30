@@ -119,6 +119,8 @@ struct ResourceInspectorEditRoute {
     session: Option<ResourceEditSession>,
     draft_id: Option<DraftId>,
     base_bundle_digest: Option<String>,
+    /// Kept beside the digest: a page change clears the shown detail before the edit is left.
+    kind: Option<domain::resource::ResourceKind>,
     drafts: DraftTracker,
     hold: CommitHold,
     left: Vec<LeftEdit>,
@@ -151,13 +153,20 @@ impl ResourceInspectorEditRoute {
         )
     }
 
-    const fn leaving_keeps(&self) -> (bool, bool) {
+    fn leaving_keeps(&self) -> (bool, bool) {
         match self.hold {
             CommitHold::Discarding { .. } => (false, false),
+            // Moving on is not Save: the edit waits as a draft, offered when the item opens again.
+            CommitHold::None => (
+                true,
+                // Typed while a save was running: it goes with that save, whose draft is cleared.
+                self.session
+                    .as_ref()
+                    .is_some_and(ResourceEditSession::is_saving),
+            ),
             CommitHold::ConfirmingDiscard { .. } => (true, false),
-            CommitHold::None | CommitHold::AwaitingRename { .. } | CommitHold::Queued => {
-                (true, true)
-            }
+            // Save was pressed and is not done.
+            CommitHold::AwaitingRename { .. } | CommitHold::Queued => (true, true),
         }
     }
 
@@ -272,6 +281,7 @@ impl ResourceInspectorEditRoute {
         self.session = None;
         self.draft_id = None;
         self.base_bundle_digest = None;
+        self.kind = None;
         self.drafts = DraftTracker::default();
         self.hold = CommitHold::None;
         self.draft_write.cancel();
@@ -352,6 +362,7 @@ impl InspectorWorkflow {
         };
         if sync_inputs {
             self.edit.base_bundle_digest = Some(detail.resource.bundle_digest.to_string());
+            self.edit.kind = Some(detail.resource.kind);
         }
         (sync_inputs, should_restore_draft)
     }

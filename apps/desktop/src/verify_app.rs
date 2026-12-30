@@ -415,16 +415,22 @@ fn seed_same_name(codex_skills: Option<&str>, cx: &App) -> Result<(), HookError>
         home.join(".codex/config.toml"),
         "[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\"]\n",
     )?;
-    for (folder, body) in [
-        (".claude/skills", "Run the tests, then tag."),
-        (codex_skills, "Tag, then run the tests."),
+    // Setup shows when each was edited, so the days are fixed: 2025-03-04 and 2025-05-06.
+    for (folder, body, edited) in [
+        (".claude/skills", "Run the tests, then tag.", 1_741_089_600),
+        (codex_skills, "Tag, then run the tests.", 1_746_532_800),
     ] {
         let skill = home.join(folder).join("release-check");
         std::fs::create_dir_all(&skill)?;
+        let path = skill.join("SKILL.md");
         std::fs::write(
-            skill.join("SKILL.md"),
+            &path,
             format!("---\nname: release-check\ndescription: Check a release.\n---\n\n{body}\n"),
         )?;
+        std::fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(edited))?;
     }
     Ok(())
 }

@@ -12,7 +12,7 @@ use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
-use desktop_ui::primitives::status::{Tone, busy_line, status_line};
+use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, Role,
     SharedString, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
@@ -47,6 +47,23 @@ pub(super) const USAGE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 pub(crate) enum EvalSetupEvent {
     Saved,
     Changed,
+}
+
+/// Names the harnesses that are turned on but have no row, so none looks forgotten.
+fn cannot_run_line(cx: &App) -> Option<String> {
+    let without = preference_writer::turned_on_harnesses(cx)
+        .into_iter()
+        .filter(|harness| {
+            !runtime::evals::environment::headless_harnesses().any(|runs| runs == *harness)
+        })
+        .map(display_name)
+        .collect::<Vec<_>>();
+    (!without.is_empty()).then(|| {
+        format!(
+            "Evals can’t run in {} yet.",
+            crate::presenters::join_names(&without)
+        )
+    })
 }
 
 pub(crate) struct EvalSetupView {
@@ -358,6 +375,9 @@ impl EvalSetupView {
             }))
             .when_some(problem_for(None), |this, message| {
                 this.child(problem_line("eval-setup-problem-harnesses", message, cx))
+            })
+            .when_some(cannot_run_line(cx), |this, line| {
+                this.child(muted_line("eval-setup-cannot-run", line, cx).px_4().py_3())
             });
         let drafting = form.has_ticked_harness().then(|| {
             self.render_drafting_panel(

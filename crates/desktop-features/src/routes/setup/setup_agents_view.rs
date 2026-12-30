@@ -9,11 +9,13 @@ use crate::features::agent_facts::{
     AgentActions, cli_install_button, cli_status_line, connect_client_button, mcp_snippet_box,
 };
 use crate::features::harness_icons::icon as harness_icon;
+use crate::routes::discover::discover_presenters::harness_names;
 use crate::routes::settings::agents_settings;
 use crate::routes::setup::setup_route::{SetupRoute, ToolChoices};
 use crate::routes::setup::setup_view::setup_item_row;
 use desktop_app::agent_setup::{CliInstall, McpClient, McpConnection};
-use desktop_ui::primitives::status::{Tone, status_line};
+use desktop_ui::primitives::status::{Tone, muted_line, status_line};
+use domain::harness::HarnessId;
 use gpui::{
     AnyElement, Context, Entity, IntoElement, Render, Role, SharedString, Window, div, prelude::*,
 };
@@ -41,6 +43,19 @@ fn client_status(cli: &CliInstall, client: McpClient, connection: McpConnection)
 
 const fn can_connect(cli: Option<&CliInstall>) -> bool {
     !matches!(cli, Some(CliInstall::Unavailable))
+}
+
+/// Why a chosen harness has no row here.
+fn cannot_connect_line(harnesses: &[HarnessId]) -> String {
+    let (verb, pronoun) = if harnesses.len() == 1 {
+        ("gets", "It")
+    } else {
+        ("get", "They")
+    };
+    format!(
+        "Kitling can’t connect {} yet. {pronoun} still {verb} your skills.",
+        harness_names(harnesses)
+    )
 }
 
 pub(crate) struct SetupAgentsView {
@@ -106,6 +121,9 @@ impl SetupAgentsView {
             action,
             cx,
         )
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label("Command-line tool")
     }
 
     fn render_client_row(&self, client: McpClient, cx: &Context<Self>) -> impl IntoElement {
@@ -144,24 +162,33 @@ impl SetupAgentsView {
             cx.listener(move |this, _, _, cx| this.connect(client, cx)),
         )
         .map(IntoElement::into_any_element);
+        let said = match (facts, connection) {
+            (Some(facts), Some(connection)) => client_status(&facts.cli, client, connection).0,
+            _ => "Checking".to_owned(),
+        };
         let failed = self.actions.connect_error(client);
         v_flex()
             .w_full()
-            .child(setup_item_row(
-                SharedString::from(format!(
-                    "setup-client-row-{}",
-                    client.harness().wire_value()
-                )),
-                harness_icon(harness, cx.theme().mode.is_dark()),
-                cx.theme().secondary,
-                div()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(client.label()),
-                status,
-                action,
-                cx,
-            ))
+            .child(
+                setup_item_row(
+                    SharedString::from(format!(
+                        "setup-client-row-{}",
+                        client.harness().wire_value()
+                    )),
+                    harness_icon(harness, cx.theme().mode.is_dark()),
+                    cx.theme().secondary,
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(client.label()),
+                    status,
+                    action,
+                    cx,
+                )
+                .test_support()
+                .role(Role::ListItem)
+                .aria_label(format!("{}, {said}", client.label())),
+            )
             .when_some(failed, |this, error| {
                 let path = facts.and_then(|facts| facts.settings_path(client));
                 this.child(Self::render_fallback(client, path, error, cx))
@@ -228,6 +255,12 @@ impl Render for SetupAgentsView {
         let clients = McpClient::all()
             .into_iter()
             .filter(|client| choices.chosen.contains(&client.harness()));
+        let without_connection = choices
+            .chosen
+            .iter()
+            .copied()
+            .filter(|harness| McpClient::for_harness(*harness).is_none())
+            .collect::<Vec<_>>();
         let mut rows: Vec<AnyElement> = vec![self.render_cli_row(cx).into_any_element()];
         for client in clients {
             rows.push(Separator::horizontal().into_any_element());
@@ -240,7 +273,7 @@ impl Render for SetupAgentsView {
             .child(
                 v_flex()
                     .id("setup-agent-rows")
-                    .role(Role::Group)
+                    .role(Role::List)
                     .aria_label("Agent connections")
                     .w_full()
                     .rounded(cx.theme().radius_lg)
@@ -249,6 +282,13 @@ impl Render for SetupAgentsView {
                     .bg(cx.theme().secondary)
                     .children(rows),
             )
+            .when(!without_connection.is_empty(), |this| {
+                this.child(muted_line(
+                    "setup-agents-without-connection",
+                    cannot_connect_line(&without_connection),
+                    cx,
+                ))
+            })
             .when_some(self.actions.install_error().cloned(), |this, error| {
                 this.child(status_line(
                     "setup-cli-install-error",

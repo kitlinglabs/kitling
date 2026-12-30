@@ -163,6 +163,23 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
+    pub(super) fn render_left_out_line(off_count: usize, cx: &Context<Self>) -> gpui::AnyElement {
+        let line = format!("{off_count} turned off");
+        Self::notice_slot("resource-left-out", cx)
+            .aria_label(line.clone())
+            .child(off_icon().size_3p5().flex_none())
+            .child(div().flex_1().min_w_0().child(line))
+            .child(
+                app_button("resource-show-left-out", ButtonRole::Neutral)
+                    .label("Show")
+                    .accessibility_label("Show what is turned off")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ResourceCollectionEvent::OffFilter(true));
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn render_add_resource_button(
         id: &'static str,
         page_kind: Option<ResourceKind>,

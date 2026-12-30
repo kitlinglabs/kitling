@@ -976,6 +976,9 @@ impl KitlingDesktop {
                         .update(cx, |library, cx| library.retry_setup(window, cx));
                 }
                 SetupEvent::ReturnToLibrary => {
+                    // Setup just ended: the first look at the Library is not a list of an
+                    // earlier Kitling's mistakes. The review waits for the next launch.
+                    this.numbered_copies_read = this.library.read(cx).library_id(cx);
                     this.return_to_library(&ReturnToLibrary, window, cx);
                 }
                 SetupEvent::ChoicesConfirmed => {

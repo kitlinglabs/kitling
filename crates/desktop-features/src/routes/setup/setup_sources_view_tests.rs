@@ -101,6 +101,42 @@ fn suggestions_that_could_not_be_read_are_tried_again_on_the_next_visit(cx: &mut
     );
 }
 
+/// Continue is as clear a yes as the marketplace's own Add: a ticked plugin is not dropped.
+#[gpui::test]
+fn leaving_the_step_adds_every_ticked_plugin(cx: &mut TestAppContext) {
+    use crate::routes::discover::discover_picks::tests::marketplace;
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let library = LibrarySessionController::unattached(window, cx);
+        SetupSourcesView::new(library, cx)
+    });
+    let marketplace = marketplace(3);
+    let ticked = marketplace.catalog.plugins[1].name.clone();
+    view.update_in(cx, |view, window, cx| {
+        for chosen in [vec![ticked], Vec::new()] {
+            let mut row = SourceRow::new(marketplace.source.clone(), SourceOrigin::Typed);
+            row.state = SourceState::Marketplace {
+                marketplace: marketplace.clone(),
+                chosen,
+                choosing: true,
+                shown: PLUGIN_ROWS,
+            };
+            view.rows.push(row);
+        }
+        assert_eq!(view.chosen_plugins(), 1);
+        view.install_every_chosen(window, cx);
+        assert!(matches!(
+            view.rows[0].state,
+            SourceState::Installing(Adding::Plugins(1))
+        ));
+        assert!(
+            matches!(view.rows[1].state, SourceState::Marketplace { .. }),
+            "nothing ticked, nothing added"
+        );
+        assert_eq!(view.chosen_plugins(), 0);
+    });
+}
+
 #[gpui::test]
 fn a_large_marketplace_lists_a_page_of_plugins_at_a_time(cx: &mut TestAppContext) {
     use crate::routes::discover::discover_picks::tests::marketplace;
