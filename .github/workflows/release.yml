@@ -241,7 +241,10 @@ jobs:
           minisign -V -P "$minisign_pub" -m "$versioned_dmg" -x "${versioned_dmg}.minisig"
           minisign -V -P "$minisign_pub" -m "release-assets/SHA256SUMS" -x "release-assets/SHA256SUMS.minisig"
 
+      # Publishing sends the files straight from this machine, so a full artifact quota must not
+      # stop it. A dry run still fails: its artifact is the only copy.
       - name: Upload release assets
+        continue-on-error: ${{ github.event_name == 'push' || inputs.publish_release == true }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kitling-release-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
@@ -251,6 +254,7 @@ jobs:
       # Debug symbols stay out of the release so the updater's SHA256SUMS and
       # asset list are unchanged; keep them long enough to symbolicate reports.
       - name: Upload debug symbols
+        continue-on-error: ${{ github.event_name == 'push' || inputs.publish_release == true }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kitling-dsym-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
