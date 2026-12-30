@@ -706,26 +706,25 @@ fn render_option_text(
 
 /// What the Library will hold, what stays, then what each harness gets.
 fn summary(files: &[SetupFile], library_items: usize) -> Vec<(Option<HarnessId>, SharedString)> {
-    let kept = files
-        .iter()
-        .filter(|file| file.outcome != SetupOutcome::Added)
-        .map(|file| (file.kind.wire_value(), file.name.as_str()))
-        .collect::<BTreeSet<_>>()
-        .len();
+    let kept = Counted::of(
+        files
+            .iter()
+            .filter(|file| file.outcome != SetupOutcome::Added),
+    );
     let mut lines = Vec::new();
-    if library_items > kept {
+    if library_items > kept.items {
         lines.push((
             None,
             format!("Your Library will have {} in all", items(library_items)).into(),
         ));
     }
-    if kept > 0 {
-        let line = if kept == 1 {
-            "1 item keeps its name and place".to_owned()
+    if let Some(label) = kept.label() {
+        let line = if kept.is_one() {
+            format!("{label} keeps its name and place")
         } else {
-            format!("{kept} items keep their names and places")
+            format!("{label} keep their names and places")
         };
-        lines.push((None, line.into()));
+        lines.push((None, capitalized(&line).into()));
     }
     let harnesses = files
         .iter()
@@ -734,24 +733,17 @@ fn summary(files: &[SetupFile], library_items: usize) -> Vec<(Option<HarnessId>,
     let added = harnesses
         .into_iter()
         .filter_map(|harness| {
-            let count = files
-                .iter()
-                .filter(|file| {
-                    file.outcome == SetupOutcome::Added && file.harnesses.contains(&harness)
-                })
-                .map(|file| (file.kind.wire_value(), file.name.as_str()))
-                .collect::<BTreeSet<_>>()
-                .len();
-            (count > 0).then(|| {
-                (
-                    Some(harness),
-                    SharedString::from(format!(
-                        "{} gets {}",
-                        runtime::harness_catalog::display_name(harness),
-                        items(count)
-                    )),
-                )
-            })
+            let label = Counted::of(files.iter().filter(|file| {
+                file.outcome == SetupOutcome::Added && file.harnesses.contains(&harness)
+            }))
+            .label()?;
+            Some((
+                Some(harness),
+                SharedString::from(format!(
+                    "{} gets {label}",
+                    runtime::harness_catalog::display_name(harness),
+                )),
+            ))
         })
         .collect::<Vec<_>>();
     if added.is_empty() {
@@ -759,6 +751,51 @@ fn summary(files: &[SetupFile], library_items: usize) -> Vec<(Option<HarnessId>,
     }
     lines.extend(added);
     lines
+}
+
+/// Files as the Library counts them: global instructions have a page of their own, so they are
+/// named apart from the items, each of which counts once however many places have it.
+struct Counted {
+    items: usize,
+    instructions: bool,
+}
+
+impl Counted {
+    fn of<'a>(files: impl Iterator<Item = &'a SetupFile>) -> Self {
+        let (instructions, items) = files
+            .map(|file| (file.kind, file.name.as_str()))
+            .partition::<Vec<_>, _>(|(kind, _)| *kind == ResourceKind::Instruction);
+        Self {
+            items: items
+                .into_iter()
+                .map(|(kind, name)| (kind.wire_value(), name))
+                .collect::<BTreeSet<_>>()
+                .len(),
+            instructions: !instructions.is_empty(),
+        }
+    }
+
+    const fn is_one(&self) -> bool {
+        self.items == 1 && !self.instructions
+    }
+
+    /// "10 items and your global instructions"; `None` for nothing.
+    fn label(&self) -> Option<String> {
+        const INSTRUCTIONS: &str = "your global instructions";
+        match (self.items, self.instructions) {
+            (0, false) => None,
+            (0, true) => Some(INSTRUCTIONS.to_owned()),
+            (count, false) => Some(items(count)),
+            (count, true) => Some(format!("{} and {INSTRUCTIONS}", items(count))),
+        }
+    }
+}
+
+fn capitalized(line: &str) -> String {
+    let mut chars = line.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// One label for each version of `question`: no two can read the same, since no two are in one
@@ -988,6 +1025,49 @@ mod tests {
             lines,
             [
                 "1 item keeps its name and place",
+                "Nothing new is added to your harnesses"
+            ]
+        );
+    }
+
+    /// The Library's total leaves them out, so a harness's count does too.
+    #[test]
+    fn global_instructions_are_named_apart_from_the_items() {
+        let at = |name: &str, kind, outcome| SetupFile {
+            kind,
+            ..file(name, &format!("/h/{name}"), ClaudeCode, outcome)
+        };
+        let lines = |files: &[SetupFile], total| {
+            summary(files, total)
+                .into_iter()
+                .map(|(_, line)| line.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines(
+                &[
+                    at("review", Skill, SetupOutcome::Added),
+                    at("deploy", Skill, SetupOutcome::Added),
+                    at("CLAUDE.md", ResourceKind::Instruction, SetupOutcome::Added),
+                ],
+                2
+            ),
+            [
+                "Your Library will have 2 items in all",
+                "Claude Code gets 2 items and your global instructions"
+            ]
+        );
+        assert_eq!(
+            lines(
+                &[at(
+                    "CLAUDE.md",
+                    ResourceKind::Instruction,
+                    SetupOutcome::Kept
+                )],
+                0
+            ),
+            [
+                "Your global instructions keep their names and places",
                 "Nothing new is added to your harnesses"
             ]
         );
