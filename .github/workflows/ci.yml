@@ -70,7 +70,7 @@ jobs:
     # deny.toml restricts the graph to macOS targets.
     runs-on: blacksmith-2vcpu-ubuntu-2604
     steps:
-      - uses: useblacksmith/checkout@v1 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 

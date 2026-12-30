@@ -25,7 +25,7 @@ open -n target/Kitling.app --args --data-dir /tmp/kitling-library
 
 ## Cutting a GitHub Release
 
-[release.yml](../.github/workflows/release.yml) first runs the CI workflow, then builds on `macos-latest` (Apple Silicon / ARM64 only; no Intel builds):
+[release.yml](../.github/workflows/release.yml) first runs the CI workflow, then builds on a Blacksmith macOS runner (Apple Silicon / ARM64 only; no Intel builds):
 
 1. Signs `Kitling.app`, its bundled `kitling` helper, and the DMG with a Developer ID Application certificate (`KITLING_BUNDLE_IDENTITY=production` + `KITLING_SIGNING_IDENTITY`).
 2. Notarizes and staples the DMG with `xcrun notarytool` / `xcrun stapler`, then verifies it with `spctl`.
