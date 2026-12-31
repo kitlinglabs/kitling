@@ -228,6 +228,44 @@ fn cancel_discards_the_edit_without_asking(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn cancel_asks_before_dropping_a_new_prompt_with_text(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let library = crate::routes::library::library_session_controller::LibrarySessionController::unattached(window, cx);
+        PromptView::new(&library, window, cx)
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.data_root = Some(std::path::PathBuf::from("/tmp/kitling-test"));
+        view.new_prompt(window, cx);
+    });
+    let body = view.read_with(cx, |view, _| view.body.clone());
+    body.update_in(cx, |body, window, cx| {
+        body.set_value("Some text", window, cx);
+        cx.emit(InputEvent::Change);
+    });
+    cx.run_until_parked();
+    let writing =
+        |cx: &mut gpui::VisualTestContext| view.read_with(cx, |view, _| view.authoring.is_dirty());
+    for (answer, kept) in [("Keep editing", true), ("Discard changes", false)] {
+        crate::test_harness::click("cancel-prompt-changes", cx);
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt(), "nothing else holds the text");
+        assert!(writing(cx));
+        cx.simulate_prompt_answer(answer);
+        cx.run_until_parked();
+        assert_eq!(writing(cx), kept, "{answer}");
+    }
+    // One with nothing written closes at once.
+    view.update_in(cx, |view, window, cx| {
+        view.new_prompt(window, cx);
+        view.leave_editor(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert!(!view.read_with(cx, |view, _| view.pane.is_editing()));
+}
+
+#[gpui::test]
 fn a_disabled_save_explains_the_missing_name_and_shows_its_shortcut(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {

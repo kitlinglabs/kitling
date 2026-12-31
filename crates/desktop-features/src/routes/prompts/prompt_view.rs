@@ -838,8 +838,14 @@ impl PromptView {
         self.show_list(window, cx);
     }
 
+    /// Cancel: a saved prompt goes back to its saved text at once; a new one is asked about, as
+    /// nothing else holds what it says.
     pub(super) fn cancel_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_busy() || !self.authoring.is_dirty() {
+            return;
+        }
+        if self.authoring.baseline().is_none() {
+            self.discard_changes(window, cx);
             return;
         }
         self.discard_confirmed(window, cx);
@@ -850,8 +856,7 @@ impl PromptView {
         }
     }
 
-    /// Escape on unsaved edits: asks first, then throws them away as Cancel does and shows and
-    /// focuses the list.
+    /// Asks first, then throws the unsaved edits away and shows and focuses the list.
     fn discard_changes(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_busy() || !self.authoring.is_dirty() {
             return;
