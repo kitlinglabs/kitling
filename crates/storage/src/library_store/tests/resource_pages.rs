@@ -683,6 +683,80 @@ fn the_source_filter_lists_one_sources_members() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn not_synced_counts_and_lists_what_is_on_with_every_other_filter()
+-> Result<(), Box<dyn std::error::Error>> {
+    use engine::queries::{ResourceOffFilter, ResourceScope, ResourceTagFilter};
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let tagged = |name: &str, tags: &[&str]| CreateResourceInput {
+        tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        ..skill_input(name, &format!("# {name}"))
+    };
+    let learner = authoring.create_resource(root.path(), tagged("Rust Learner", &["rust"]))?;
+    let checker = authoring.create_resource(root.path(), tagged("Unsafe Checker", &[]))?;
+    let off = authoring.create_resource(root.path(), tagged("Rust Notes", &["rust"]))?;
+    authoring.create_resource(root.path(), tagged("Rust Style", &["rust"]))?;
+    let mut store = LibraryStore::open(root.path())?;
+    store.connection.execute(
+        "INSERT INTO resource_off (resource_id) VALUES (?1)",
+        params![off.id.as_str()],
+    )?;
+    let taken = [&learner.id, &checker.id, &off.id].map(ToString::to_string);
+
+    let mut page = |request: &ResourcePageRequest,
+                    taken: &[String]|
+     -> Result<(usize, usize, Vec<String>), LibraryError> {
+        let page = store.indexed_resource_page_with_names_taken(request, None, taken)?;
+        Ok((
+            page.not_synced_count,
+            page.total_count,
+            page.entries.into_iter().map(|entry| entry.name).collect(),
+        ))
+    };
+    let all = || {
+        ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+            .with_off_filter(ResourceOffFilter::OnlyOn)
+    };
+    let rust = Some(ResourceTagFilter::Tag("rust".into()));
+    let searched = |query: &str| ResourcePageRequest {
+        query: query.into(),
+        ..all()
+    };
+    for (request, names) in [
+        (all(), vec!["Rust Learner", "Unsafe Checker"]),
+        (all().with_tag(rust.clone()), vec!["Rust Learner"]),
+        (searched("rust"), vec!["Rust Learner"]),
+        (searched("rust").with_tag(rust), vec!["Rust Learner"]),
+        (
+            all().with_off_filter(ResourceOffFilter::All),
+            vec!["Rust Learner", "Unsafe Checker"],
+        ),
+        (all().with_off_filter(ResourceOffFilter::OnlyOff), vec![]),
+        (all().with_scope(ResourceScope::project_only("p")), vec![]),
+    ] {
+        assert_eq!(page(&request, &taken)?.0, names.len(), "{request:?}");
+        assert_eq!(
+            page(&request.clone().with_not_synced(true), &taken)?,
+            (
+                names.len(),
+                names.len(),
+                names.iter().map(|name| (*name).to_owned()).collect()
+            ),
+            "{request:?}"
+        );
+    }
+    let filtered = all().with_not_synced(true);
+    assert_eq!(page(&all(), &[])?.0, 0);
+    assert_eq!(page(&filtered, &[])?, (0, 0, Vec::new()));
+    assert_eq!(
+        page(&filtered, &taken[..1])?.2,
+        ["Rust Learner"],
+        "what is taken changes without a change to the database"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_marketplace_members_row_names_its_plugin() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let authoring = ResourceAuthoring::default();

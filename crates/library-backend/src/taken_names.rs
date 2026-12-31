@@ -48,6 +48,18 @@ impl TakenNames {
         self.changed.swap(false, Ordering::AcqRel)
     }
 
+    /// The Resources [`Self::of`] names a harness for, in order.
+    pub(crate) fn resource_ids(&self, active: &[HarnessId]) -> Vec<String> {
+        let mut ids = self
+            .lock()
+            .iter()
+            .filter(|(_, taken)| taken.values().any(|harness| active.contains(harness)))
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    }
+
     pub(crate) fn of(&self, resource_id: &str, active: &[HarnessId]) -> Vec<HarnessId> {
         let mut harnesses = self
             .lock()

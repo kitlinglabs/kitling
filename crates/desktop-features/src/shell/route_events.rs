@@ -142,6 +142,7 @@ impl KitlingDesktop {
             | ResourceCollectionEvent::TurnOffSelected
             | ResourceCollectionEvent::TagFilter(_)
             | ResourceCollectionEvent::RemoveSourceFilter
+            | ResourceCollectionEvent::NotSyncedFilter(_)
             | ResourceCollectionEvent::TagSelected { .. } => {}
         }
     }
@@ -175,11 +176,11 @@ impl KitlingDesktop {
                         }
                     },
                 );
+                self.set_route(route, window, cx);
                 let search = self.library_route.read(cx).model().search.clone();
                 search.update(cx, |state, cx| {
                     state.set_value("", window, cx);
                 });
-                self.set_route(route, window, cx);
                 self.library
                     .update(cx, LibrarySessionController::request_library_resource_page);
                 self.resource_route.update(cx, |route, cx| {
@@ -233,6 +234,8 @@ impl KitlingDesktop {
         search.update(cx, |state, cx| {
             state.set_value("", window, cx);
         });
+        self.library
+            .update(cx, LibrarySessionController::request_library_resource_page);
         self.record_navigation(previous, cx);
     }
 

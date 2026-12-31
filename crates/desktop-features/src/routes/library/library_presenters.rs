@@ -135,16 +135,21 @@ pub(crate) fn resource_count_label(count: usize) -> String {
     crate::presenters::counted(count, "resource", "resources")
 }
 
-/// A count in the page's own noun: "128 skills" on Skills, "128 resources" on a page of several
-/// kinds.
-pub(crate) fn kind_count_label(kind: KindFilter, count: usize) -> String {
-    let (one, many) = match kind {
+/// What the page lists, one and several: "skill" and "skills" on Skills, "resource" and
+/// "resources" on a page of several kinds.
+pub(crate) const fn kind_nouns(kind: KindFilter) -> (&'static str, &'static str) {
+    match kind {
         KindFilter::Skill => ("skill", "skills"),
         KindFilter::Agent => ("agent", "agents"),
         KindFilter::Command => ("command", "commands"),
         KindFilter::Instruction => ("instruction", "instructions"),
         KindFilter::All => ("resource", "resources"),
-    };
+    }
+}
+
+/// A count in the page's own noun: "128 skills" on Skills.
+pub(crate) fn kind_count_label(kind: KindFilter, count: usize) -> String {
+    let (one, many) = kind_nouns(kind);
     crate::presenters::counted(count, one, many)
 }
 
@@ -280,11 +285,14 @@ pub struct ResourceRowLabels {
     pub found_by_full_name: bool,
 }
 
+/// What the Filter menu calls the rows [`name_taken_problem`] says something about.
+pub(crate) const NOT_SYNCED: &str = "Not synced";
+
 /// "Not synced to Cursor", for harnesses something else has the row's name in.
 fn name_taken_problem(row: &ResourceListEntry) -> Option<SharedString> {
     (!row.off && !row.name_taken_in.is_empty()).then(|| {
         format!(
-            "Not synced to {}",
+            "{NOT_SYNCED} to {}",
             crate::routes::discover::discover_presenters::harness_names(&row.name_taken_in)
         )
         .into()

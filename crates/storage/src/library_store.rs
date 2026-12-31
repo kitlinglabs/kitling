@@ -334,6 +334,7 @@ pub struct LibraryResourcePage {
     pub kind_counts: [usize; 4],
     pub tag_counts: Vec<(String, usize)>,
     pub untagged_count: usize,
+    pub not_synced_count: usize,
     pub entries: Vec<engine::read_models::ResourceListEntry>,
 }
 

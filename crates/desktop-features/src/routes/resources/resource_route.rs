@@ -651,6 +651,10 @@ impl ResourceRoute {
                 self.set_source_filter(None, cx);
                 self.focus_collection(window, cx);
             }
+            ResourceCollectionEvent::NotSyncedFilter(only) => {
+                self.set_not_synced(*only, cx);
+                self.focus_collection(window, cx);
+            }
             ResourceCollectionEvent::TagSelected { tag, add } => {
                 self.tag_selected(tag, *add, window, cx);
             }
@@ -853,12 +857,26 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
+    fn set_not_synced(&mut self, value: bool, cx: &mut Context<Self>) {
+        if self.library_route.read(cx).model().not_synced == value {
+            return;
+        }
+        LibraryRoute::mutate(&self.library_route, cx, |route| {
+            route.set_not_synced(value);
+        });
+        self.reset_query(cx);
+    }
+
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (unchanged, search) = {
             let model = self.library_route.read(cx).model();
             // The kind is the page (or a Project's tab), not a filter: it stays.
             (
-                model.harness_filter.is_none() && !model.only_off && model.source_filter.is_none(),
+                model.harness_filter.is_none()
+                    && !model.only_off
+                    && model.tag_filter.is_none()
+                    && model.source_filter.is_none()
+                    && !model.not_synced,
                 model.search.clone(),
             )
         };
@@ -867,7 +885,9 @@ impl ResourceRoute {
             LibraryRoute::mutate(&self.library_route, cx, |route| {
                 route.set_harness_filter(None);
                 route.set_only_off(false);
+                route.set_tag_filter(None);
                 route.set_source_filter(None);
+                route.set_not_synced(false);
             });
         }
         search.update(cx, |state, cx| {

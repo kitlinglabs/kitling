@@ -8,7 +8,7 @@ use crate::features::menu::{checked_items, sort_button, sort_label};
 use crate::features::resource_components::{off_icon, tag_icon};
 use crate::routes::library::library_presenters::selection_bar_labels;
 use crate::routes::library::library_presenters::{
-    ResourceListPresentation, activity_window_label, kind_count_label, new_kind_label,
+    NOT_SYNCED, ResourceListPresentation, activity_window_label, kind_count_label, new_kind_label,
     resource_count_label, resource_sort_label, resource_sort_uses_activity,
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
@@ -112,10 +112,25 @@ pub(crate) fn search_placeholder(kind: KindFilter) -> SharedString {
     )
 }
 
-/// Whether a harness, a tag, or a source narrows the page, which the strip of chips says.
-const fn has_filter_chips(route: &LibraryRoute) -> bool {
+/// Whether a harness, a tag, a source, or Not synced narrows the page, which the strip of chips says.
+pub(super) fn has_filter_chips(route: &LibraryRoute) -> bool {
     let model = route.model();
-    model.harness_filter.is_some() || model.tag_filter.is_some() || model.source_filter.is_some()
+    model.harness_filter.is_some()
+        || model.tag_filter.is_some()
+        || model.source_filter.is_some()
+        || model.lists_not_synced()
+}
+
+/// How many the search and the other filters leave that aren't synced, on the Library's pages
+/// while there are any, or while the page lists only those.
+fn not_synced_choice(route: &LibraryRoute, cx: &App) -> Option<usize> {
+    let model = route.model();
+    let on_library_page =
+        model.workspace_selection.project_id().is_none() && page_title(model.kind_filter).is_some();
+    let count = route
+        .projected_resource_rows(cx)
+        .map_or(0, |(page, _)| page.not_synced_count);
+    (on_library_page && (count > 0 || model.not_synced)).then_some(count)
 }
 
 fn count_item(
@@ -230,8 +245,8 @@ fn offers_tags(route: &LibraryRoute, cx: &App) -> bool {
             .is_some_and(|(page, _)| !page.tag_counts.is_empty())
 }
 
-/// One flat menu, every choice visible at once: Harness, then Tag. `status` (how many are on, and
-/// off) leads it beside the details, where the toolbar has no room for its On | Off choice.
+/// One flat menu, every choice visible at once: Status, Harness, then Tag. `status` (how many are
+/// on, and off) is there beside the details, where the toolbar has no room for its On | Off choice.
 fn filter_menu(
     menu: PopupMenu,
     route: &LibraryRoute,
@@ -254,6 +269,18 @@ fn filter_menu(
         menu.label("Status")
             .item(item(ON, on, false))
             .item(item(OFF, off, true))
+    });
+    let menu = menu.when_some(not_synced_choice(route, cx), |menu, count| {
+        let menu = if std::mem::replace(&mut has_section, true) {
+            menu
+        } else {
+            menu.label("Status")
+        };
+        let emit = emit.clone();
+        let only = model.not_synced;
+        menu.item(count_item(NOT_SYNCED, count, only, move |_, _, cx| {
+            emit.emit(ResourceCollectionEvent::NotSyncedFilter(!only), cx);
+        }))
     });
     let harnesses = filter_harnesses(route, cx);
     let menu = if harnesses.is_empty() {
@@ -364,6 +391,7 @@ impl ResourceCollectionView {
         let disabled = disabled
             || (!has_filter_chips(route_ref)
                 && status.is_none()
+                && not_synced_choice(route_ref, cx).is_none()
                 && !offers_harnesses(route_ref, cx)
                 && !offers_tags(route_ref, cx));
         // It never says what is filtered: the chips under the toolbar, or the Off banner, do.
@@ -377,11 +405,13 @@ impl ResourceCollectionView {
             .icon(Icon::empty().path(FILTER_ICON_PATH))
             .disabled(disabled)
             .accessibility_label(FILTER)
-            .tooltip(if status.is_some() {
-                "Filter by status, harness, or tag"
-            } else {
-                "Filter by harness or tag"
-            })
+            .tooltip(
+                if status.is_some() || not_synced_choice(route_ref, cx).is_some() {
+                    "Filter by status, harness, or tag"
+                } else {
+                    "Filter by harness or tag"
+                },
+            )
             .dropdown_menu(move |menu, _, cx| {
                 let Some(route) = route.upgrade() else {
                     return menu;
@@ -437,6 +467,7 @@ impl ResourceCollectionView {
             .source_filter
             .as_ref()
             .map(|filter| filter.name.clone());
+        let not_synced = model.lists_not_synced();
         let dark = cx.theme().mode.is_dark();
         Some(
             h_flex()
@@ -448,6 +479,19 @@ impl ResourceCollectionView {
                 .gap_1()
                 .px(px(PAGE_GUTTER))
                 .py_1p5()
+                .when(not_synced, |strip| {
+                    strip.child(Self::render_chip(
+                        "resource-not-synced-filter-chip",
+                        NOT_SYNCED.into(),
+                        None,
+                        (
+                            "remove-not-synced-filter",
+                            "Remove Not synced filter".into(),
+                            ResourceCollectionEvent::NotSyncedFilter(false),
+                        ),
+                        cx,
+                    ))
+                })
                 .when_some(harness, |strip, harness| {
                     strip.child(Self::render_chip(
                         "resource-harness-filter-chip",

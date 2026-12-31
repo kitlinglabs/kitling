@@ -243,6 +243,17 @@ impl LibraryStore {
         request: &ResourcePageRequest,
         active_harnesses: Option<&[HarnessId]>,
     ) -> Result<LibraryResourcePage, LibraryError> {
-        resource_index::read(self, request, active_harnesses)
+        self.indexed_resource_page_with_names_taken(request, active_harnesses, &[])
+    }
+
+    /// [`Self::indexed_resource_page`], counting and filtering by `names_taken`: the ids of the
+    /// Resources a harness has something else in the place of, which no table holds.
+    pub fn indexed_resource_page_with_names_taken(
+        &mut self,
+        request: &ResourcePageRequest,
+        active_harnesses: Option<&[HarnessId]>,
+        names_taken: &[String],
+    ) -> Result<LibraryResourcePage, LibraryError> {
+        resource_index::read(self, request, active_harnesses, names_taken)
     }
 }

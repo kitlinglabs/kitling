@@ -126,6 +126,7 @@ pub(crate) enum ResourceCollectionEvent {
     TurnOffSelected,
     TagFilter(Option<engine::queries::ResourceTagFilter>),
     RemoveSourceFilter,
+    NotSyncedFilter(bool),
     TagSelected {
         tag: String,
         add: bool,
@@ -247,7 +248,8 @@ fn nothing_on_page(route: &LibraryRoute, view: &ResourceListView, cx: &App) -> b
         model.harness_filter.is_some()
             || model.only_off
             || model.tag_filter.is_some()
-            || model.source_filter.is_some(),
+            || model.source_filter.is_some()
+            || model.lists_not_synced(),
         model.search.read(cx).value().as_ref(),
     )
 }
@@ -394,9 +396,10 @@ impl ResourceCollectionView {
         let collection_view = presentation.collection_view(route.model().preferred_collection_view);
         let harness = route.model().harness_filter;
         let only_off = route.model().only_off;
-        let tag_chip = route.model().tag_filter.is_some() || route.model().source_filter.is_some();
+        let kind = route.model().kind_filter;
+        let chips = toolbar::has_filter_chips(route);
         let library_is_empty = self.nothing_here(view, cx);
-        let other_filters = harness.is_some() || tag_chip;
+        let other_filters = chips;
         let no_results_criteria = NoResultsCriteria::new(
             route.model().search.read(cx).value().as_ref(),
             other_filters,
@@ -479,14 +482,15 @@ impl ResourceCollectionView {
             .as_ref()
             .map(|page| &page.entries)
             .map_or(0, Vec::len);
+        let page_name = toolbar::page_title(kind).unwrap_or("Resources");
         let page_has_more = loaded_page_count < view.total_count;
         div()
             .id("resource-library")
             .role(Role::Main)
-            .aria_label("Resources")
+            .aria_label(page_name)
             // A Project's page is headed by its name; the Library by a hidden heading.
             .when(!on_project_page, |this| {
-                this.child(hidden_page_heading("resources-page-heading", "Resources"))
+                this.child(hidden_page_heading("resources-page-heading", page_name))
             })
             .flex()
             .flex_col()
@@ -618,6 +622,7 @@ impl ResourceCollectionView {
                         |this| {
                             this.child(Self::render_empty_state(
                                 page_kind,
+                                kind,
                                 library_is_empty,
                                 on_project_page,
                                 other_filters,

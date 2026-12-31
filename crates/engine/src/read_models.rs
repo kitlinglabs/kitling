@@ -292,6 +292,7 @@ pub struct ResourcePage {
     pub off_filter: ResourceOffFilter,
     pub tag: Option<ResourceTagFilter>,
     pub source: Option<domain::identifiers::UpstreamSourceId>,
+    pub not_synced: bool,
     pub offset: usize,
     pub limit: usize,
     pub total_count: usize,
@@ -303,6 +304,9 @@ pub struct ResourcePage {
     /// active filters (ignoring the tag filter itself).
     pub tag_counts: Vec<(String, usize)>,
     pub untagged_count: usize,
+    /// How many of the query's matches a harness has something else in the place of, whether or
+    /// not `not_synced` lists only those.
+    pub not_synced_count: usize,
     pub entries: Vec<ResourceListEntry>,
 }
 
@@ -322,6 +326,8 @@ impl ResourcePage {
             && self.instruction_filter == request.instruction_filter
             && self.off_filter == request.off_filter
             && self.tag == request.tag
+            && self.source == request.source
+            && self.not_synced == request.not_synced
     }
 }
 
@@ -767,6 +773,7 @@ impl ResourcePage {
             off_filter: request.off_filter,
             tag: request.tag.clone(),
             source: request.source.clone(),
+            not_synced: request.not_synced,
             offset: request.offset,
             limit: request.limit,
             total_count: 0,
@@ -775,6 +782,7 @@ impl ResourcePage {
             kind_counts: [0; 4],
             tag_counts: Vec::new(),
             untagged_count: 0,
+            not_synced_count: 0,
             entries: Vec::new(),
         }
     }

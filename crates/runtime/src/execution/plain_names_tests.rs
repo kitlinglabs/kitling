@@ -185,6 +185,11 @@ impl PlainHome {
         let [row] = page.entries.as_slice() else {
             return Err(format!("one {kind:?} expected: {:?}", page.entries).into());
         };
+        assert_eq!(
+            page.not_synced_count,
+            usize::from(!row.off && !row.name_taken_in.is_empty()),
+            "the count follows the row's label"
+        );
         Ok(row.name_taken_in.clone())
     }
 

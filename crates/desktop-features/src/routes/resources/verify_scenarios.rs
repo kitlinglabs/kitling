@@ -250,6 +250,20 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::button("Review")))
             .expect(Expectation::Present(Query::button("Edit")))
             .expect(Expectation::Absent(Query::id("saved-review-other-version"))),
+        // Filter counts what isn't synced, and lists only that.
+        after_a_refresh(ScenarioRoute::Skills, "not-synced")?
+            .act(Act::Click(Query::button("Filter")))
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::MenuItem)).named("Not synced, 1 resource"),
+            ))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Present(Query::id(
+                "resource-not-synced-filter-chip",
+            )))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 1,
+            }),
         // The harnesses chip lists each harness with its own command to copy.
         opened("harnesses-list")?
             .act(Act::Click(Query::id("resource-harnesses-chip")))

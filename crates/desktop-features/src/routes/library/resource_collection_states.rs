@@ -7,9 +7,9 @@ use crate::features::resource_components::{off_icon, resource_kind_icon};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::presenters::FINISH_SETUP;
 use crate::routes::library::library_presenters::{
-    SetupEmptyState, new_kind_label, setup_empty_state,
+    SetupEmptyState, kind_count_label, kind_nouns, new_kind_label, setup_empty_state,
 };
-use crate::routes::library::library_projection::ResourceListView;
+use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_status::RefreshFailureCopy;
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::setup_stage::SetupStage;
@@ -52,7 +52,6 @@ pub(super) enum NoResultsCriteria {
 const NOTHING_OFF_TITLE: &str = "Nothing is off";
 const NOTHING_OFF_DESCRIPTION: &str =
     "A skill, agent or command you turn off stays here, and no AI harness loads it.";
-const NO_RESULTS_TITLE: &str = "No resources found";
 const ALL_OFF_TITLE: &str = "Everything is turned off";
 const SHOW_OFF: &str = "Show off";
 const SHOW_ON: &str = "Show on";
@@ -62,12 +61,17 @@ const CLEAR_SEARCH_AND_FILTERS: &str = "Clear search and filters";
 const OFF_BANNER: &str =
     "Stored in your Library with history, evals, and tags. Not delivered to any AI harness.";
 
-fn all_off_description(count: usize) -> String {
+fn all_off_description(count: usize, kind: KindFilter) -> String {
+    let counted = kind_count_label(kind, count);
     if count == 1 {
-        "1 resource stays in your Library and isn’t delivered to any AI harness.".to_owned()
+        format!("{counted} stays in your Library and isn’t delivered to any AI harness.")
     } else {
-        format!("{count} resources stay in your Library and aren’t delivered to any AI harness.")
+        format!("{counted} stay in your Library and aren’t delivered to any AI harness.")
     }
+}
+
+fn no_results_title(kind: KindFilter) -> String {
+    format!("No {} found", kind_nouns(kind).1)
 }
 
 impl NoResultsCriteria {
@@ -86,15 +90,14 @@ impl NoResultsCriteria {
         }
     }
 
-    fn copy(&self) -> (String, &'static str) {
+    /// What a page of `kind` says, and its button.
+    fn copy(&self, kind: KindFilter) -> (String, &'static str) {
+        let (_, nouns) = kind_nouns(kind);
         match self {
-            Self::Search(query) => (format!("No resources match “{query}”."), CLEAR_SEARCH),
-            Self::Filters => (
-                "No resources match these filters.".to_owned(),
-                CLEAR_FILTERS,
-            ),
+            Self::Search(query) => (format!("No {nouns} match “{query}”."), CLEAR_SEARCH),
+            Self::Filters => (format!("No {nouns} match these filters."), CLEAR_FILTERS),
             Self::NothingOff => (NOTHING_OFF_DESCRIPTION.to_owned(), SHOW_ON),
-            Self::AllOff(count) => (all_off_description(*count), SHOW_OFF),
+            Self::AllOff(count) => (all_off_description(*count, kind), SHOW_OFF),
             Self::OffMatches(query, count) => (
                 format!(
                     "No matches for “{query}” are on. {count} {} off.",
@@ -103,7 +106,7 @@ impl NoResultsCriteria {
                 SHOW_OFF,
             ),
             Self::SearchAndFilters(query) => (
-                format!("No resources match “{query}” with these filters."),
+                format!("No {nouns} match “{query}” with these filters."),
                 CLEAR_SEARCH_AND_FILTERS,
             ),
         }
@@ -391,6 +394,7 @@ impl ResourceCollectionView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_empty_state(
         page_kind: Option<ResourceKind>,
+        kind: KindFilter,
         library_is_empty: bool,
         on_project_page: bool,
         other_filters: bool,
@@ -403,7 +407,7 @@ impl ResourceCollectionView {
         {
             return Self::render_setup_empty_state(state, cx);
         }
-        let (description, clear_label) = criteria.copy();
+        let (description, clear_label) = criteria.copy(kind);
         // A Project page with nothing of its own: its header already says everything in Resources
         // works there, so the empty state says only where its own files come from.
         if on_project_page && library_is_empty {
@@ -416,13 +420,13 @@ impl ResourceCollectionView {
         }
         let nothing_off = *criteria == NoResultsCriteria::NothingOff;
         let title_over_off = match criteria {
-            NoResultsCriteria::AllOff(_) => Some(ALL_OFF_TITLE),
-            NoResultsCriteria::OffMatches(..) => Some(NO_RESULTS_TITLE),
+            NoResultsCriteria::AllOff(_) => Some(ALL_OFF_TITLE.to_owned()),
+            NoResultsCriteria::OffMatches(..) => Some(no_results_title(kind)),
             _ => None,
         };
         let only_off_match = title_over_off.is_some();
         let (empty_title, empty_description) = if let Some(title) = title_over_off {
-            (title.to_owned(), description)
+            (title, description)
         } else {
             match harness {
                 Some(harness) => (
@@ -451,7 +455,7 @@ impl ResourceCollectionView {
                     },
                 ),
                 None if nothing_off => (NOTHING_OFF_TITLE.to_owned(), description),
-                None => (NO_RESULTS_TITLE.to_owned(), description),
+                None => (no_results_title(kind), description),
             }
         };
         let mut actions = h_flex().gap_2();
@@ -521,25 +525,22 @@ mod tests {
     #[test]
     fn no_results_copy_names_only_the_active_criteria() {
         assert_eq!(
-            NoResultsCriteria::new(" zzz ", false, false, 0).copy(),
-            ("No resources match “zzz”.".to_owned(), "Clear search")
+            NoResultsCriteria::new(" zzz ", false, false, 0).copy(KindFilter::Skill),
+            ("No skills match “zzz”.".to_owned(), "Clear search")
         );
         assert_eq!(
-            NoResultsCriteria::new("", true, false, 0).copy(),
-            (
-                "No resources match these filters.".to_owned(),
-                "Clear filters"
-            )
+            NoResultsCriteria::new("", true, false, 0).copy(KindFilter::Skill),
+            ("No skills match these filters.".to_owned(), "Clear filters")
         );
         assert_eq!(
-            NoResultsCriteria::new("zzz", true, false, 0).copy(),
+            NoResultsCriteria::new("zzz", true, false, 0).copy(KindFilter::Skill),
             (
-                "No resources match “zzz” with these filters.".to_owned(),
+                "No skills match “zzz” with these filters.".to_owned(),
                 "Clear search and filters"
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("", false, true, 0).copy(),
+            NoResultsCriteria::new("", false, true, 0).copy(KindFilter::Skill),
             (
                 "A skill, agent or command you turn off stays here, and no AI harness loads it."
                     .to_owned(),
@@ -547,7 +548,7 @@ mod tests {
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("zzz", true, false, 2).copy(),
+            NoResultsCriteria::new("zzz", true, false, 2).copy(KindFilter::Skill),
             (
                 "No matches for “zzz” are on. 2 are off.".to_owned(),
                 SHOW_OFF
@@ -559,21 +560,29 @@ mod tests {
             "a search with the Off filter names the search"
         );
         assert_eq!(
-            NoResultsCriteria::new("", false, false, 1).copy(),
+            NoResultsCriteria::new("", false, false, 1).copy(KindFilter::Skill),
             (
-                "1 resource stays in your Library and isn’t delivered to any AI harness."
-                    .to_owned(),
+                "1 skill stays in your Library and isn’t delivered to any AI harness.".to_owned(),
                 SHOW_OFF
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("", false, false, 3).copy(),
+            NoResultsCriteria::new("", false, false, 3).copy(KindFilter::Skill),
             (
-                "3 resources stay in your Library and aren’t delivered to any AI harness."
-                    .to_owned(),
+                "3 skills stay in your Library and aren’t delivered to any AI harness.".to_owned(),
                 SHOW_OFF
             )
         );
+        assert_eq!(
+            [KindFilter::Agent, KindFilter::Command, KindFilter::All]
+                .map(|kind| NoResultsCriteria::new("x", false, false, 0).copy(kind).0),
+            [
+                "No agents match “x”.",
+                "No commands match “x”.",
+                "No resources match “x”."
+            ]
+        );
+        assert_eq!(no_results_title(KindFilter::Agent), "No agents found");
         assert_eq!(
             NoResultsCriteria::new("", true, true, 2),
             NoResultsCriteria::Filters,

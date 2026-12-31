@@ -85,6 +85,9 @@ pub enum MutationOutcome {
     },
     ResourceDeleted {
         resource_id: ResourceId,
+        /// How many places it left ([`ResourceDeletionPlan::location_count`]).
+        ///
+        /// [`ResourceDeletionPlan::location_count`]: crate::insights::deletion::ResourceDeletionPlan::location_count
         native_artifact_count: usize,
     },
     ResourcesDeleted {

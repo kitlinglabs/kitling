@@ -163,6 +163,7 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
             off_filter: engine::queries::ResourceOffFilter::All,
             tag: None,
             source: None,
+            not_synced: false,
         },
     })?;
     let CommandResult::Page { page, .. } = page else {
@@ -222,6 +223,7 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         off_filter: engine::queries::ResourceOffFilter::All,
         tag: None,
         source: None,
+        not_synced: false,
     };
     let first_page = coordinator.execute(LibraryCommand::ReadResourcePage {
         generation: coordinator.current_generation()?,

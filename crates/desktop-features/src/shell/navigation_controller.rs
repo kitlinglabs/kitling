@@ -4,6 +4,7 @@
 
 use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::library::library_projection::KindFilter;
+use crate::routes::library::library_route::navigation::SearchPage;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::settings::settings_route::HeldNavigation;
 use crate::routes::usage::usage_view::UsageView;
@@ -103,6 +104,11 @@ impl KitlingDesktop {
         }
         self.shell_state()
             .update(cx, |state, cx| state.set_route(route, cx));
+        if let Some(kind) = page_kind(route) {
+            self.library_route.update(cx, |library_route, cx| {
+                library_route.show_search_of(SearchPage::Kind(kind), window, cx);
+            });
+        }
         self.resource_route.update(cx, |resource_route, cx| {
             resource_route.set_active_route(route, resource_files_scope_changed, cx);
             if let Some(kind) = page_kind(route) {
@@ -553,6 +559,9 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         self.enter_route(Route::Project, window, cx, |this, window, cx| {
+            this.library_route.update(cx, |route, cx| {
+                route.show_search_of(SearchPage::Project(project_id.clone()), window, cx);
+            });
             this.resource_route.update(cx, |route, cx| {
                 route.select_workspace(WorkspaceSelection::Project(project_id), cx);
                 // A Project opens on every kind it adds; its tabs narrow it.

@@ -1107,3 +1107,91 @@ fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
         "tags with zero matches on Skills must not appear: {menu_labels:?}"
     );
 }
+
+/// The Filter menu's items as announced.
+fn menu_labels(cx: &mut gpui::VisualTestContext) -> Vec<String> {
+    cx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| node.role() == Some(gpui::Role::MenuItem))
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn not_synced_is_a_filter_while_something_is_not(cx: &mut gpui::TestAppContext) {
+    use crate::routes::library::library_presenters::{NOT_SYNCED, resource_count_label};
+    let (view, _, cx) = mount(cx, Route::Agents, 0, ShellFrame::uncached);
+    let accept = |not_synced: usize, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.library_route.update(cx, |route, cx| {
+                let request = route.start_initial_resource_page_request(route.page_request(cx));
+                let entry = desktop_app::resource_test_support::test_list_entry("reviewer");
+                let mut page =
+                    desktop_app::resource_test_support::test_resource_page(&request, vec![entry]);
+                (page.total_count, page.on_count) = (1, 1);
+                page.not_synced_count = not_synced;
+                page.tag_counts = vec![("imported".into(), 1)];
+                route.accept_library_page(std::sync::Arc::new(page));
+                cx.notify();
+            });
+        });
+        settle(cx);
+    };
+    let not_synced = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.library_route.read(cx).page_request(cx).not_synced
+        })
+    };
+    accept(0, cx);
+    click_rendered_id("resource-filter", cx);
+    let labels = menu_labels(cx);
+    assert!(
+        !labels.iter().any(|label| label.starts_with(NOT_SYNCED)),
+        "{labels:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    accept(3, cx);
+    click_rendered_id("resource-filter", cx);
+    let item = format!("{NOT_SYNCED}, {}", resource_count_label(3));
+    let center = cx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .find(|node| node.label() == Some(item.as_str()))
+            .unwrap_or_else(|| panic!("no {item}"))
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(center, gpui::Modifiers::none());
+    settle(cx);
+    assert!(not_synced(cx), "the page is asked for only those");
+    assert!(crate::test_harness::drawn(
+        "resource-not-synced-filter-chip",
+        cx
+    ));
+    click_rendered_id("remove-not-synced-filter", cx);
+    assert!(!not_synced(cx));
+}
+
+#[gpui::test]
+fn a_kinds_page_is_headed_by_its_own_name(cx: &mut gpui::TestAppContext) {
+    use crate::routes::library::library_projection::KindFilter;
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    for (kind, name) in [
+        (KindFilter::Skill, "Skills"),
+        (KindFilter::Agent, "Agents"),
+        (KindFilter::Command, "Commands"),
+    ] {
+        view.update_in(cx, |view, window, cx| {
+            view.activate_filter(kind, window, cx);
+        });
+        settle(cx);
+        assert_eq!(
+            crate::test_harness::label_of("resources-page-heading", cx).as_deref(),
+            Some(name)
+        );
+    }
+}

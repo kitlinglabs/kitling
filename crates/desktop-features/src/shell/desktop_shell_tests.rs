@@ -827,6 +827,59 @@ fn kind_filter_changes_restore_with_back_and_forward(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn each_page_keeps_its_own_search_text(cx: &mut gpui::TestAppContext) {
+    use crate::actions::{NavigateBack, NavigateForward, ShowAgents, ShowUsage};
+    let (view, cx) = shell_window(cx);
+    let search = |view: &KitlingDesktop, cx: &gpui::App| {
+        let route = view.library_route.read(cx);
+        let text = route.model().search.read(cx).value().to_string();
+        assert_eq!(
+            route.page_request(cx).query,
+            text,
+            "it asks for what it shows"
+        );
+        text
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let write = |view: &KitlingDesktop, text: &str, window: &mut Window, cx: &mut App| {
+                let search = view.library_route.read(cx).model().search.clone();
+                search.update(cx, |search, cx| search.set_value(text, window, cx));
+            };
+            view.show_skills(&ShowSkills, window, cx);
+            write(view, "review", window, cx);
+            view.show_agents(&ShowAgents, window, cx);
+            assert_eq!(search(view, cx), "", "Agents has a search of its own");
+            write(view, "tidy", window, cx);
+            view.show_project("storefront".into(), window, cx);
+            assert_eq!(search(view, cx), "");
+            write(view, "checkout", window, cx);
+            view.show_usage(&ShowUsage, window, cx);
+            view.show_skills(&ShowSkills, window, cx);
+            assert_eq!(search(view, cx), "review");
+            view.show_project("storefront".into(), window, cx);
+            assert_eq!(search(view, cx), "checkout");
+
+            let mut step = |back: bool| {
+                if back {
+                    view.navigate_back(&NavigateBack, window, cx);
+                } else {
+                    view.navigate_forward(&NavigateForward, window, cx);
+                }
+                search(view, cx)
+            };
+            assert_eq!(step(true), "review", "back on Skills");
+            step(true);
+            assert_eq!(step(true), "checkout", "back on the Project");
+            assert_eq!(step(true), "tidy", "back on Agents");
+            assert_eq!(step(false), "checkout", "forward again");
+            view.show_agents(&ShowAgents, window, cx);
+            assert_eq!(search(view, cx), "tidy");
+        });
+    });
+}
+
+#[gpui::test]
 fn all_resources_keeps_the_harness_filter(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;
     let (view, cx) = shell_window(cx);
@@ -3544,6 +3597,81 @@ fn a_harness_installed_during_setup_replaces_the_install_list(cx: &mut gpui::Tes
         assert_eq!(found.role(), Some(gpui::Role::Status));
         assert_eq!(found.label(), Some("Claude Code found"));
     });
+}
+
+/// Setup's first step over a Mac [`harness_appears_later`] describes.
+fn show_setup_tools(shell: &Entity<KitlingDesktop>, cx: &mut gpui::VisualTestContext) {
+    use crate::routes::setup::setup_route::SetupStep;
+    shell.update_in(cx, |view, window, cx| {
+        view.setup_route.update(cx, |route, cx| {
+            route.update_session(SetupSession::retry, cx);
+            route.update_session(SetupSession::await_choices, cx);
+            route.set_step(SetupStep::Tools, cx);
+        });
+        view.set_route(Route::Setup, window, cx);
+    });
+    settle(cx);
+}
+
+#[gpui::test]
+fn setups_first_step_finds_a_harness_within_seconds_and_only_while_it_shows(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::routes::setup::setup_view::HARNESS_LOOK;
+    use std::sync::atomic::Ordering;
+    let (installed, _) = harness_appears_later(cx);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
+    show_setup_tools(&shell, cx);
+    let look = |found: bool, cx: &mut gpui::VisualTestContext| {
+        installed.store(found, Ordering::SeqCst);
+        cx.executor().advance_clock(HARNESS_LOOK);
+        settle(cx);
+        drawn("setup-tool-claude-code", cx)
+    };
+    assert!(!drawn("setup-tool-claude-code", cx));
+    assert!(look(true, cx), "installed while the step shows");
+    // The person leaves it out; it goes and comes back.
+    click_rendered(&["setup-tool-claude-code"], cx);
+    settle(cx);
+    assert!(!look(false, cx), "removed while the step shows");
+    assert!(look(true, cx));
+    let chosen = shell.read_with(cx, |view, cx| {
+        view.setup_route
+            .read(cx)
+            .chosen_harnesses()
+            .map(<[_]>::to_vec)
+    });
+    assert_eq!(chosen, Some(Vec::new()), "the person's choice stays");
+
+    shell.update_in(cx, |view, window, cx| {
+        view.set_route(Route::Skills, window, cx);
+    });
+    settle(cx);
+    let detected = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
+                .harness_availability()
+                .read(cx)
+                .read_model()
+                .harnesses[0]
+                .detected
+        })
+    };
+    look(false, cx);
+    assert!(detected(cx), "no other page looks every two seconds");
+}
+
+#[gpui::test]
+fn setups_first_step_looks_again_when_the_window_becomes_active(cx: &mut gpui::TestAppContext) {
+    let (installed, _) = harness_appears_later(cx);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
+    show_setup_tools(&shell, cx);
+    cx.deactivate_window();
+    settle(cx);
+    installed.store(true, std::sync::atomic::Ordering::SeqCst);
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    assert!(drawn("setup-tool-claude-code", cx));
 }
 
 /// While assistive technology is active the shell draws its panes uncached

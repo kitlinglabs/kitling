@@ -22,6 +22,9 @@ pub struct ResourcePageRequest {
     pub off_filter: ResourceOffFilter,
     pub tag: Option<ResourceTagFilter>,
     pub source: Option<domain::identifiers::UpstreamSourceId>,
+    /// Only Resources that are on and whose name something else has in an active harness, as
+    /// `ResourceListEntry::name_taken_in` says.
+    pub not_synced: bool,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -127,6 +130,7 @@ impl ResourcePageRequest {
             off_filter: ResourceOffFilter::All,
             tag: None,
             source: None,
+            not_synced: false,
         }
     }
 
@@ -188,6 +192,12 @@ impl ResourcePageRequest {
     #[must_use]
     pub fn with_source(mut self, source: Option<domain::identifiers::UpstreamSourceId>) -> Self {
         self.source = source;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_not_synced(mut self, not_synced: bool) -> Self {
+        self.not_synced = not_synced;
         self
     }
 }

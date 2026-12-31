@@ -32,6 +32,7 @@ pub struct ResourceCollectionKey {
     pub(crate) off_filter: engine::queries::ResourceOffFilter,
     pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
     pub(crate) source: Option<domain::identifiers::UpstreamSourceId>,
+    pub(crate) not_synced: bool,
 }
 
 impl ResourceCollectionKey {
@@ -48,6 +49,7 @@ impl ResourceCollectionKey {
             off_filter: request.off_filter,
             tag: request.tag.clone(),
             source: request.source.clone(),
+            not_synced: request.not_synced,
         }
     }
 
@@ -64,6 +66,7 @@ impl ResourceCollectionKey {
             off_filter: page.off_filter,
             tag: page.tag.clone(),
             source: page.source.clone(),
+            not_synced: page.not_synced,
         }
     }
 
@@ -76,7 +79,8 @@ impl ResourceCollectionKey {
             .with_instruction_filter(self.instruction_filter)
             .with_off_filter(self.off_filter)
             .with_tag(self.tag.clone())
-            .with_source(self.source.clone());
+            .with_source(self.source.clone())
+            .with_not_synced(self.not_synced);
         if let Some(harness) = self.harness {
             request.for_harness(harness)
         } else {
@@ -621,6 +625,7 @@ impl CollectionPage for ResourcePage {
             off_filter: self.off_filter,
             tag: self.tag.clone(),
             source: self.source.clone(),
+            not_synced: self.not_synced,
             offset,
             limit,
             total_count: self.total_count,
@@ -629,6 +634,7 @@ impl CollectionPage for ResourcePage {
             kind_counts: self.kind_counts,
             tag_counts: self.tag_counts.clone(),
             untagged_count: self.untagged_count,
+            not_synced_count: self.not_synced_count,
             entries,
         }
     }
@@ -646,6 +652,7 @@ impl CollectionPage for ResourcePage {
         self.kind_counts = next.kind_counts;
         self.tag_counts.clone_from(&next.tag_counts);
         self.untagged_count = next.untagged_count;
+        self.not_synced_count = next.not_synced_count;
     }
 }
 

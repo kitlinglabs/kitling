@@ -27,8 +27,9 @@ pub(super) fn read(
     store: &mut LibraryStore,
     request: &ResourcePageRequest,
     active_harnesses: Option<&[HarnessId]>,
+    names_taken: &[String],
 ) -> Result<LibraryResourcePage, LibraryError> {
-    let query = ResourcePageQuery::from_request(request, active_harnesses);
+    let query = ResourcePageQuery::from_request(request, active_harnesses, names_taken)?;
     query.execute(store)
 }
 
@@ -68,6 +69,7 @@ struct TagCountsKey {
     harness_wire: Option<&'static str>,
     exclude_global_instructions: bool,
     source: Option<String>,
+    not_synced: Option<String>,
     project_id: Option<String>,
     project_lens: ProjectLens,
     active_harnesses: Option<ActiveHarnessesKey>,
@@ -88,6 +90,7 @@ struct FilterKey {
     exclude_global_instructions: bool,
     tag: Option<ResourceTagFilter>,
     source: Option<String>,
+    not_synced: Option<String>,
     project_id: Option<String>,
     project_lens: ProjectLens,
     active_harnesses: Option<ActiveHarnessesKey>,
@@ -100,6 +103,7 @@ struct PageCounts {
     kind_counts: [usize; 4],
     tag_counts: Vec<(String, usize)>,
     untagged_count: usize,
+    not_synced_count: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -161,18 +165,27 @@ struct ResourcePageQuery<'a> {
     activity_cutoff: Option<i64>,
     tag_value: Option<String>,
     source_value: Option<String>,
+    /// The ids of the Resources whose name is taken, as a JSON array; `None` when there are none.
+    names_taken: Option<String>,
+    /// Those ids while the request lists only them, "[]" when there are none.
+    not_synced_value: Option<String>,
 }
 
 impl<'a> ResourcePageQuery<'a> {
     fn from_request(
         request: &'a ResourcePageRequest,
         active_harnesses: Option<&'a [HarnessId]>,
-    ) -> Self {
+        names_taken: &[String],
+    ) -> Result<Self, LibraryError> {
         let activity_now_ms = Utc::now().timestamp_millis();
         let harness_inactive = request.harness.is_some_and(|harness| {
             active_harnesses.is_some_and(|active| !active.contains(&harness))
         });
-        Self {
+        let names_taken = (!names_taken.is_empty())
+            .then(|| serde_json::to_string(names_taken))
+            .transpose()
+            .map_err(|error| LibraryError::Invalid(error.to_string()))?;
+        Ok(Self {
             request,
             active_harnesses,
             active_harnesses_key: active_harnesses.map(ActiveHarnessesKey::of),
@@ -192,7 +205,11 @@ impl<'a> ResourcePageQuery<'a> {
                 Some(ResourceTagFilter::Untagged) | None => None,
             },
             source_value: request.source.as_ref().map(ToString::to_string),
-        }
+            not_synced_value: request
+                .not_synced
+                .then(|| names_taken.clone().unwrap_or_else(|| "[]".to_owned())),
+            names_taken,
+        })
     }
 
     fn filter_key(&self) -> FilterKey {
@@ -203,6 +220,7 @@ impl<'a> ResourcePageQuery<'a> {
             exclude_global_instructions: self.exclude_global_instructions,
             tag: self.request.tag.clone(),
             source: self.source_value.clone(),
+            not_synced: self.not_synced_value.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
             active_harnesses: self.active_harnesses_key.clone(),
@@ -229,6 +247,16 @@ impl<'a> ResourcePageQuery<'a> {
             .map(|_| format!("?{}", after + 1))
     }
 
+    fn not_synced_parameter(&self, bound: usize) -> Option<String> {
+        let after = bound
+            + usize::from(self.tag_value.is_some())
+            + usize::from(self.source_value.is_some())
+            + usize::from(self.searched_name.is_some());
+        self.not_synced_value
+            .as_ref()
+            .map(|_| format!("?{}", after + 1))
+    }
+
     fn push_filter_values<'v>(&'v self, values: &mut Vec<&'v dyn ToSql>) {
         if self.tag_value.is_some() {
             values.push(&self.tag_value);
@@ -238,6 +266,9 @@ impl<'a> ResourcePageQuery<'a> {
         }
         if self.searched_name.is_some() {
             values.push(&self.searched_name);
+        }
+        if self.not_synced_value.is_some() {
+            values.push(&self.not_synced_value);
         }
     }
 
@@ -277,6 +308,7 @@ impl<'a> ResourcePageQuery<'a> {
             kind_counts,
             tag_counts,
             untagged_count,
+            not_synced_count,
         } = self.cached_counts(store, &key)?;
         let name_sort = self.request.sort == ResourceSort::Name;
         let seeks_by_name = name_sort && !self.ranks_by_relevance();
@@ -346,6 +378,7 @@ impl<'a> ResourcePageQuery<'a> {
             kind_counts,
             tag_counts,
             untagged_count,
+            not_synced_count,
             entries,
         })
     }
@@ -361,11 +394,22 @@ impl<'a> ResourcePageQuery<'a> {
         })
     }
 
+    /// Last, after the name.
+    fn tag_counts_not_synced_parameter(&self) -> Option<String> {
+        let bound = 6
+            + usize::from(self.source_value.is_some())
+            + usize::from(self.searched_name.is_some());
+        self.not_synced_value
+            .as_ref()
+            .map(|_| format!("?{}", bound + 1))
+    }
+
     /// On and Off counts per tag, plus untagged On and Off counts, under every active page
     /// filter except the tag filter itself.
     fn tag_counts(&self, store: &LibraryStore) -> Result<CachedTagCounts, LibraryError> {
         let source_parameter = self.source_value.as_ref().map(|_| "?7");
         let name_parameter = self.tag_counts_name_parameter();
+        let not_synced_parameter = self.tag_counts_not_synced_parameter();
         let filter_sql = resource_filters(ResourceFilterSql {
             resource_alias: "resource",
             kind_all_parameter: "?1 = 1",
@@ -381,6 +425,7 @@ impl<'a> ResourcePageQuery<'a> {
             off_filter: ResourceOffFilter::All,
             tag: None,
             source: source_parameter,
+            not_synced: not_synced_parameter.as_deref(),
         });
         let kind_all = self.kind_wire.is_none();
         let mut values: Vec<&dyn ToSql> = vec![
@@ -396,6 +441,9 @@ impl<'a> ResourcePageQuery<'a> {
         }
         if self.searched_name.is_some() {
             values.push(&self.searched_name);
+        }
+        if self.not_synced_value.is_some() {
+            values.push(&self.not_synced_value);
         }
         let tagged_sql = format!(
             "SELECT tag.value,
@@ -433,29 +481,7 @@ impl<'a> ResourcePageQuery<'a> {
                 tags.push((tag, count, 0));
             }
         }
-        let untagged_sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
-                    COUNT(*)
-             FROM resources AS resource
-             WHERE json_array_length(resource.tags_json) = 0
-               AND {filter_sql}
-             GROUP BY is_off"
-        );
-        let (mut untagged_on, mut untagged_off) = (0_usize, 0_usize);
-        for (is_off, count) in super::query_vec(
-            &store.connection,
-            &untagged_sql,
-            values.as_slice(),
-            "query indexed untagged counts",
-            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?)),
-        )? {
-            let count = usize_from_i64(count, "indexed untagged count")?;
-            if is_off {
-                untagged_off = count;
-            } else {
-                untagged_on = count;
-            }
-        }
+        let (untagged_on, untagged_off) = untagged_counts(store, &filter_sql, &values)?;
         Ok(CachedTagCounts {
             tags,
             untagged_on,
@@ -495,6 +521,7 @@ impl<'a> ResourcePageQuery<'a> {
             harness_wire: self.harness_wire,
             exclude_global_instructions: self.exclude_global_instructions,
             source: self.source_value.clone(),
+            not_synced: self.not_synced_value.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
             active_harnesses: self.active_harnesses_key.clone(),
@@ -530,7 +557,63 @@ impl<'a> ResourcePageQuery<'a> {
             kind_counts,
             tag_counts,
             untagged_count,
+            not_synced_count: self.not_synced_count(store, on_count)?,
         })
+    }
+
+    /// How many matches a harness has something else in the place of; one that is off counts
+    /// nowhere. Not cached: it is asked only while a name is taken.
+    fn not_synced_count(
+        &self,
+        store: &LibraryStore,
+        on_count: usize,
+    ) -> Result<usize, LibraryError> {
+        if self.names_taken.is_none() || self.request.off_filter == ResourceOffFilter::OnlyOff {
+            return Ok(0);
+        }
+        if self.request.not_synced {
+            return Ok(on_count);
+        }
+        let tag_parameter = self.tag_parameter(6);
+        let source_parameter = self.source_parameter(6);
+        let name_parameter = self.name_parameter(6);
+        let sql = format!(
+            "SELECT COUNT(*) FROM resources AS resource WHERE {}",
+            resource_filters(ResourceFilterSql {
+                resource_alias: "resource",
+                kind_all_parameter: "?5 IS NULL",
+                kind_parameter: "?5",
+                search_parameter: "?1",
+                name_parameter: name_parameter.as_deref(),
+                harness_parameter: "?2",
+                harness_inactive: self.harness_inactive,
+                exclude_global_parameter: "?3",
+                project_parameter: "?4",
+                project_lens: self.project_lens,
+                global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
+                off_filter: ResourceOffFilter::All,
+                tag: self.tag_filter(tag_parameter.as_deref()),
+                source: source_parameter.as_deref(),
+                not_synced: Some("?6"),
+            })
+        );
+        let mut values: Vec<&dyn ToSql> = vec![
+            &self.search_query,
+            &self.harness_wire,
+            &self.exclude_global_instructions,
+            &self.project_id,
+            &self.kind_wire,
+            &self.names_taken,
+        ];
+        self.push_filter_values(&mut values);
+        let count = store
+            .connection
+            .prepare_cached(&sql)
+            .and_then(|mut statement| {
+                statement.query_row(values.as_slice(), |row| row.get::<_, i64>(0))
+            })
+            .context("count the Resources a harness has something else in the place of")?;
+        usize_from_i64(count, "indexed not synced count")
     }
 
     fn total_count_from_kinds(&self, kind_counts: [usize; 4]) -> usize {
@@ -544,6 +627,7 @@ impl<'a> ResourcePageQuery<'a> {
         let tag_parameter = self.tag_parameter(4);
         let source_parameter = self.source_parameter(4);
         let name_parameter = self.name_parameter(4);
+        let not_synced_parameter = self.not_synced_parameter(4);
         let sql = format!(
             "SELECT resource.kind,
                     EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
@@ -566,6 +650,7 @@ impl<'a> ResourcePageQuery<'a> {
                 off_filter: ResourceOffFilter::All,
                 tag: self.tag_filter(tag_parameter.as_deref()),
                 source: source_parameter.as_deref(),
+                not_synced: not_synced_parameter.as_deref(),
             })
         );
         let mut values: Vec<&dyn ToSql> = vec![
@@ -658,6 +743,7 @@ impl<'a> ResourcePageQuery<'a> {
         let tag_parameter = self.tag_parameter(self.entries_parameter_count());
         let source_parameter = self.source_parameter(self.entries_parameter_count());
         let name_parameter = self.name_parameter(self.entries_parameter_count());
+        let not_synced_parameter = self.not_synced_parameter(self.entries_parameter_count());
         let filter = resource_filters(ResourceFilterSql {
             resource_alias: "resource",
             kind_all_parameter: "?4 = 1",
@@ -673,6 +759,7 @@ impl<'a> ResourcePageQuery<'a> {
             off_filter: self.request.off_filter,
             tag: self.tag_filter(tag_parameter.as_deref()),
             source: source_parameter.as_deref(),
+            not_synced: not_synced_parameter.as_deref(),
         });
         let (filtered, selected, order_by) = self.page_ctes(&filter);
         let selected_join = if self.request.sort == ResourceSort::Name {
@@ -830,6 +917,38 @@ impl<'a> ResourcePageQuery<'a> {
     }
 }
 
+/// How many of the Resources `filter_sql` keeps have no tag: on, then off.
+fn untagged_counts(
+    store: &LibraryStore,
+    filter_sql: &str,
+    values: &[&dyn ToSql],
+) -> Result<(usize, usize), LibraryError> {
+    let untagged_sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
+                COUNT(*)
+         FROM resources AS resource
+         WHERE json_array_length(resource.tags_json) = 0
+           AND {filter_sql}
+         GROUP BY is_off"
+    );
+    let (mut untagged_on, mut untagged_off) = (0_usize, 0_usize);
+    for (is_off, count) in super::query_vec(
+        &store.connection,
+        &untagged_sql,
+        values,
+        "query indexed untagged counts",
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?)),
+    )? {
+        let count = usize_from_i64(count, "indexed untagged count")?;
+        if is_off {
+            untagged_off = count;
+        } else {
+            untagged_on = count;
+        }
+    }
+    Ok((untagged_on, untagged_off))
+}
+
 #[derive(Clone, Copy)]
 struct ResourceFilterSql<'a> {
     resource_alias: &'a str,
@@ -847,6 +966,8 @@ struct ResourceFilterSql<'a> {
     off_filter: ResourceOffFilter,
     tag: Option<TagFilterSql<'a>>,
     source: Option<&'a str>,
+    /// The parameter with the ids to keep, as a JSON array. One that is off is never kept.
+    not_synced: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -887,6 +1008,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         off_filter,
         tag,
         source,
+        not_synced,
     } = filter;
     let global_instruction_sql =
         global_instruction_sql.replace("resources.", &format!("{resource_alias}."));
@@ -921,6 +1043,15 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
             )
         },
     );
+    let not_synced_filter = not_synced.map_or_else(
+        || "1 = 1".to_owned(),
+        |parameter| {
+            format!(
+                "{resource_alias}.id IN (SELECT value FROM json_each({parameter}))
+                 AND {resource_alias}.id NOT IN (SELECT resource_id FROM resource_off)"
+            )
+        },
+    );
     let harness_filter = if harness_inactive {
         format!("({harness_parameter} IS NULL)")
     } else {
@@ -948,6 +1079,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
          AND {off_filter}
          AND {tag_filter}
          AND {source_filter}
+         AND {not_synced_filter}
          AND ({exclude_global_parameter} = 0
               OR {resource_alias}.kind != 'instruction'
               OR NOT {global_instruction_sql})",

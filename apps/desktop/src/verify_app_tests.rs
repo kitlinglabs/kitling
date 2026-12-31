@@ -234,7 +234,7 @@ macro_rules! route_scenario_tests {
 route_scenario_tests! {
     without scenarios: ;
     Instructions in 1: instructions_scenarios = 0;
-    Skills in 1: skills_scenarios = 0;
+    Skills in 3: skills_scenarios = 0, skills_scenarios_2 = 1, skills_scenarios_3 = 2;
     Agents in 1: agents_scenarios = 0;
     Commands in 1: commands_scenarios = 0;
     Prompts in 1: prompts_scenarios = 0;

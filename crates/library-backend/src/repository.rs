@@ -215,8 +215,13 @@ impl SqliteLibraryBackend {
         }
 
         let active_harnesses = self.active_harnesses();
+        let names_taken = self.taken_names.resource_ids(&active_harnesses);
         let indexed_page = self.with_index_store(|store| {
-            store.indexed_resource_page(request, Some(&active_harnesses))
+            store.indexed_resource_page_with_names_taken(
+                request,
+                Some(&active_harnesses),
+                &names_taken,
+            )
         })?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
@@ -280,6 +285,7 @@ impl SqliteLibraryBackend {
             off_filter: request.off_filter,
             tag: request.tag.clone(),
             source: request.source.clone(),
+            not_synced: request.not_synced,
             offset: request.offset,
             limit: request.limit,
             total_count: indexed_page.total_count,
@@ -288,6 +294,7 @@ impl SqliteLibraryBackend {
             kind_counts: indexed_page.kind_counts,
             tag_counts: indexed_page.tag_counts,
             untagged_count: indexed_page.untagged_count,
+            not_synced_count: indexed_page.not_synced_count,
             entries,
         }))
     }

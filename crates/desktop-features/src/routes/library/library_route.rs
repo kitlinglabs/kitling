@@ -81,6 +81,8 @@ pub(crate) struct LibraryViewState {
     pub(crate) only_off: bool,
     pub(crate) tag_filter: Option<engine::queries::ResourceTagFilter>,
     pub(crate) source_filter: Option<SourceFilter>,
+    /// Only what a harness has something else in the place of; see [`Self::lists_not_synced`].
+    pub(crate) not_synced: bool,
     pub(crate) search: Entity<InputState>,
     pub(crate) activity_window: ActivityWindow,
     pub(crate) resource_sort: ResourceSort,
@@ -92,6 +94,14 @@ pub(crate) struct LibraryViewState {
     pub(crate) library_status_read_model: Option<Arc<LibraryStatusReadModel>>,
     pub(crate) library_resource_page: Option<Arc<ResourcePage>>,
     pub(crate) activity_coverage_unavailable: bool,
+}
+
+impl LibraryViewState {
+    /// Whether the page lists only what isn't synced: a filter of the Library's pages, not of a
+    /// Project's.
+    pub(crate) fn lists_not_synced(&self) -> bool {
+        self.not_synced && self.workspace_selection.project_id().is_none()
+    }
 }
 
 /// Render-time memo of the shown page and its row labels, keyed by the accepted page's identity,
@@ -117,6 +127,7 @@ pub struct LibraryRoute {
     status: Entity<crate::shell::library_link::LibraryStatusState>,
     pending_state: Entity<crate::shell::library_link::PendingChangesState>,
     model: LibraryViewState,
+    searches: navigation::PageSearches,
     navigation_scroll: HashMap<usize, navigation::ResourceScrollOffsets>,
     page_request: page_transitions::PageRequest,
     pending_changes: Arc<PendingResources>,
@@ -259,6 +270,10 @@ impl LibraryRoute {
         self.model.source_filter = filter;
     }
 
+    pub(crate) const fn set_not_synced(&mut self, value: bool) {
+        self.model.not_synced = value;
+    }
+
     /// The tag the list is filtered by.
     pub(crate) fn filtered_tag(&self) -> Option<&str> {
         match &self.model.tag_filter {
@@ -305,7 +320,8 @@ impl LibraryRoute {
                 .source_filter
                 .as_ref()
                 .map(|filter| filter.source_id.clone()),
-        );
+        )
+        .with_not_synced(self.model.lists_not_synced());
         let request = match &self.model.workspace_selection {
             WorkspaceSelection::GlobalVault => request,
             // A Project's page lists what the repository adds, not the whole Library again.
@@ -342,6 +358,7 @@ impl LibraryRoute {
             panel_sizes: cx.new(|_| gpui_component::resizable::ResizableState::default()),
             status: cx.new(|_| crate::shell::library_link::LibraryStatusState::default()),
             pending_state: cx.new(|_| crate::shell::library_link::PendingChangesState::default()),
+            searches: navigation::PageSearches::default(),
             navigation_scroll: HashMap::new(),
             model: LibraryViewState {
                 projects: Vec::new(),
@@ -352,6 +369,7 @@ impl LibraryRoute {
                 only_off: false,
                 tag_filter: None,
                 source_filter: None,
+                not_synced: false,
                 search,
                 activity_window: ActivityWindow::Days30,
                 resource_sort: DEFAULT_RESOURCE_SORT,
