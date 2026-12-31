@@ -341,10 +341,13 @@ impl SqliteLibraryBackend {
                 },
             );
             if let Some((source, files)) = review.adopt.take() {
+                let links = std::mem::take(&mut review.links);
+                let is_link =
+                    |receipt: &InstallationReceipt| links.iter().any(|link| link.id == receipt.id);
                 let taken = receipts
                     .iter()
                     .copied()
-                    .filter(|receipt| review.hold(receipt).is_none())
+                    .filter(|receipt| review.hold(receipt).is_none() && !is_link(receipt))
                     .collect::<Vec<_>>();
                 match self
                     .adopt_edit(
@@ -371,6 +374,25 @@ impl SqliteLibraryBackend {
                             .forget(taken.iter().map(|receipt| &receipt.id));
                         pass.adopted = true;
                         self.adopted_edits.record(resource.id.clone());
+                        self.edit_flow.forget(links.iter().map(|link| &link.id));
+                        for link in &links {
+                            if let Err(error) = self.record_link_to_head(
+                                library,
+                                &resource.id,
+                                link,
+                                &snapshot,
+                                operation,
+                            ) {
+                                tracing::warn!(
+                                    resource_id = %resource.id,
+                                    target_id = %link.target_id,
+                                    error = %error,
+                                    "could not record a link to the copy an edit was taken in from"
+                                );
+                                continue;
+                            }
+                            pass.synced_receipts.push(link.id.clone());
+                        }
                     }
                     Err(error) => tracing::warn!(
                         resource_id = %resource.id,

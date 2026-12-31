@@ -2918,11 +2918,15 @@ fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
         .map(|receipt| (receipt.harness, receipt.status))
         .collect::<Vec<_>>();
     assert!(
-        statuses.iter().any(
-            |(harness, status)| *harness == domain::harness::HarnessId::Codex
-                && *status == domain::installation::InstallationStatus::InSync
-        ),
-        "the edited Codex copy reads in sync: {statuses:?}"
+        std::fs::symlink_metadata(home.join(".claude/skills/instant-skill"))?.is_symlink(),
+        "Claude Code reads the same copy through a link"
+    );
+    assert_eq!(statuses.len(), 2, "{statuses:?}");
+    assert!(
+        statuses
+            .iter()
+            .all(|(_, status)| *status == domain::installation::InstallationStatus::InSync),
+        "both hold the new version: {statuses:?}"
     );
     Ok(())
 }

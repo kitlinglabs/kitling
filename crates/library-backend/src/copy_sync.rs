@@ -801,6 +801,30 @@ impl SqliteLibraryBackend {
         Ok(raw.target_fingerprint(path))
     }
 
+    /// Records that `link`, which leads to the copy the head was just taken from, holds the head.
+    /// Writes the link alone, never what it leads to; anything else found there stays.
+    pub(super) fn record_link_to_head(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        link: &InstallationReceipt,
+        snapshot: &LibrarySnapshot,
+        operation: &OperationContext,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let target = crate::target_of(&snapshot.targets, link).ok_or_else(|| {
+            SqliteLibraryBackendError::conflict("the AI harness is no longer available")
+        })?;
+        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
+        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
+        if plan.plan.linked_alias.is_none() || plan.replaces_unverified_files() {
+            return Err(SqliteLibraryBackendError::conflict(
+                "the link to the copy changed since its edit was taken in",
+            ));
+        }
+        self.apply_planned_install(library, &resource, plan, operation)?;
+        Ok(())
+    }
+
     /// [`Self::install_current`] over a copy read as `read`: one that changed since then holds
     /// bytes the Library doesn't have, and stays.
     pub(super) fn install_over_read_copy(

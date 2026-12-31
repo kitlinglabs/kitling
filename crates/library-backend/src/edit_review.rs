@@ -43,6 +43,8 @@ pub(super) enum EditHold {
 pub(super) struct EditReview {
     pub(super) adopt: Option<(InstallationReceipt, CopyFiles)>,
     pub(super) holds: Vec<(InstallationReceipt, EditHold)>,
+    /// The links to the copy `adopt` takes the edit from.
+    pub(super) links: Vec<InstallationReceipt>,
 }
 
 impl EditReview {
@@ -112,6 +114,24 @@ impl SqliteLibraryBackend {
             .iter()
             .all(|(_, other)| other.kept_digest == edit.kept_digest)
         {
+            // A link to the adopted copy holds the edit itself: there is nothing to settle there.
+            let is_a_link_to_it = |receipt: &InstallationReceipt, hold: &EditHold| {
+                matches!(hold, EditHold::AutoSync)
+                    && receipt.linked_alias.is_some()
+                    && !context
+                        .plugin_provided
+                        .iter()
+                        .any(|provided| provided.target_id == receipt.target_id)
+                    && super::copy_files::same_path(
+                        Path::new(&receipt.artifact_root),
+                        Path::new(&first.artifact_root),
+                    )
+            };
+            let (links, holds) = std::mem::take(&mut review.holds)
+                .into_iter()
+                .partition(|(receipt, hold)| is_a_link_to_it(receipt, hold));
+            review.holds = holds;
+            review.links = links.into_iter().map(|(receipt, _)| receipt).collect();
             review.adopt = Some(((*first).clone(), (*edit).clone()));
             return review;
         }
