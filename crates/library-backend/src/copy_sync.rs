@@ -403,6 +403,11 @@ impl SqliteLibraryBackend {
         self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         {
             let mut session = storage::authoring::LibraryWriteSession::acquire(&self.data_root)?;
+            let installations =
+                self.with_index_store(|store| store.installations_for_resource(resource_id))?;
+            self.record_before_take_over(source, &installations)?;
+            #[cfg(test)]
+            self.run_copy_sync_hook(CopySyncHookPoint::OriginalRecorded);
             if saved.is_none() || read_raw_copy(folder)?.target_fingerprint(folder) != saved {
                 return Err(SqliteLibraryBackendError::conflict(
                     "the copy changed before it could be replaced",
@@ -413,6 +418,7 @@ impl SqliteLibraryBackend {
                     "the copy couldn't be moved to the Trash: {error}"
                 ))
             })?;
+            self.record_taken_over(source)?;
             session.record_copies_trashed(&[(
                 resource_id.as_str(),
                 std::slice::from_ref(&source.real_path),

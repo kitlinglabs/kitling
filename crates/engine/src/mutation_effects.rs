@@ -71,6 +71,17 @@ pub enum SettledApprovals {
 }
 
 impl MutationOutcome {
+    /// Leaves `removed` out of what an adoption brought in: the same mutation took them out of
+    /// the Library again, so nothing may read or deliver them.
+    pub fn forget_resources(&mut self, removed: &[ResourceId]) {
+        if let Self::Adoption { resource_ids, .. } = self {
+            *resource_ids = std::mem::take(resource_ids)
+                .into_iter()
+                .filter(|resource_id| !removed.contains(resource_id))
+                .collect();
+        }
+    }
+
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "one arm per outcome, by design")]
     pub fn effects(&self) -> MutationEffects {

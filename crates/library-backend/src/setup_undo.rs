@@ -89,24 +89,84 @@ impl SqliteLibraryBackend {
         source: &NativeSourceRef,
         installations: &[InstallationReceipt],
     ) -> Result<(), SqliteLibraryBackendError> {
-        if source.scope != Scope::User {
+        self.record_original(
+            source,
+            &crate::artifact_path(&source.logical_path),
+            installations,
+        )
+    }
+
+    /// [`Self::record_before_removal`] for the person's folder `source` names, which a
+    /// replacement is about to move to the Trash. When an earlier try recorded it and stopped
+    /// before the move, the folder is still theirs, so what it holds now is what counts.
+    pub(super) fn record_before_take_over(
+        &self,
+        source: &NativeSourceRef,
+        installations: &[InstallationReceipt],
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let key = crate::artifact_path(&source.real_path);
+        let path = Path::new(&key);
+        let mut record = self.with_index_store(|store| store.setup_record())?;
+        let is_edited = record.edited.contains(&key);
+        if let Some(found) = record.found.get_mut(&key)
+            && found.saved
+            && !found.moved
+            && !is_edited
+            && source.delivered_bundle_digest.is_none()
+            && !storage::item_copy::same(&self.saved_item(path), path)
+                .map_err(|error| write_error(path, error))?
+        {
+            // Said first, so a stop while the copy is replaced never leaves the record naming one
+            // that is not there.
+            found.saved = false;
+            self.with_index_store(|store| store.record_setup(&record))?;
+        }
+        self.record_original(source, &key, installations)
+    }
+
+    /// Records that the folder [`Self::record_before_take_over`] copied is in the Trash.
+    pub(super) fn record_taken_over(
+        &self,
+        source: &NativeSourceRef,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_index_store(|store| {
+            let mut record = store.setup_record()?;
+            if let Some(found) = record
+                .found
+                .get_mut(&crate::artifact_path(&source.real_path))
+                && !found.moved
+            {
+                found.moved = true;
+                store.record_setup(&record)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn record_original(
+        &self,
+        source: &NativeSourceRef,
+        key: &str,
+        installations: &[InstallationReceipt],
+    ) -> Result<(), SqliteLibraryBackendError> {
+        // A preview takes nothing away.
+        if source.scope != Scope::User || self.preview {
             return Ok(());
         }
-        let key = crate::artifact_path(&source.logical_path);
-        let path = Path::new(&key);
+        let path = Path::new(key);
         if std::fs::symlink_metadata(path).is_err() {
             return Ok(());
         }
         let mut record = self.with_index_store(|store| store.setup_record())?;
         // Kitling's own copy, at a place that held nothing before it.
-        if !record.found.contains_key(&key)
+        if !record.found.contains_key(key)
             && installations
                 .iter()
                 .any(|receipt| same_path(Path::new(&receipt.artifact_root), path))
         {
             return Ok(());
         }
-        let found = record.found.entry(key.clone()).or_default();
+        let found = record.found.entry(key.to_owned()).or_default();
         if found.saved {
             return Ok(());
         }
@@ -193,6 +253,8 @@ impl SqliteLibraryBackend {
         self.with_index_store(|store| {
             store.forget_all_delivery_in_sync()?;
             store.record_setup_choices(&[])?;
+            store.record_refused_setup_choices(&[])?;
+            store.record_kept_versions(&[])?;
             store.record_setup(&SetupRecord::default())
         })?;
         let saved = self.data_root.join(SAVED_FOLDER);

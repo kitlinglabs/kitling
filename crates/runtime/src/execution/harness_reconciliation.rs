@@ -15,7 +15,7 @@ use domain::{harness::HarnessId, installation::HarnessTarget};
 use engine::{
     commands::{CommandResult, LibraryCommand},
     coordinator::LibraryCoordinator,
-    errors::{CoordinatorError, RequestError},
+    errors::{CoordinatorError, FailureClass, RequestError},
     mutations::MutationOutcome,
     read_models::ResourceDetail,
 };
@@ -677,9 +677,14 @@ pub(crate) fn reconciliation_resource_detail(
             resource_id,
         },
     };
-    let result = coordinator
-        .execute_maintenance(command)
-        .map_err(|error| RequestError::from_coordinator(&error))?;
+    let result = match coordinator.execute_maintenance(command) {
+        Ok(result) => result,
+        // It left the Library since the pass began: there is nothing to deliver, or to try again.
+        Err(error) if FailureClass::from_coordinator(&error) == FailureClass::NotFound => {
+            return Ok(ReadAnswer::Current(None));
+        }
+        Err(error) => return Err(RequestError::from_coordinator(&error)),
+    };
     ReadAnswer::from_command(result, |result| match result {
         CommandResult::Resource { detail, .. } => Ok(Some(*detail)),
         _ => Ok(None),

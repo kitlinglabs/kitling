@@ -19,7 +19,7 @@ use crate::routes::settings::harness_presenters::SKILLS_ONLY;
 use crate::routes::setup::setup_agents_view::SetupAgentsView;
 use crate::routes::setup::setup_presenters::{
     TryIt, adoption_progress_label, adoption_progress_percent, library_size_label,
-    ready_summary_label, setup_action_label, try_it,
+    ready_summary_label, setup_action_label, try_it, unsettled_label,
 };
 use crate::routes::setup::setup_review_view::SetupReviewView;
 use crate::routes::setup::setup_route::{SetupRoute, SetupStep, StepPlan, ToolChoices};
@@ -123,6 +123,9 @@ pub(crate) struct SetupView {
     /// Copies are being written to the harnesses, or some wait.
     delivering: bool,
     delivery_watch: Option<Task<()>>,
+    /// The versions chosen in Review that are not in place; `None` until that is known.
+    unsettled: Option<Vec<engine::setup::UnsettledChoice>>,
+    unsettled_read: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -150,7 +153,13 @@ impl SetupView {
             }));
         }
         let library_status = library.read(cx).library_route().read(cx).status().clone();
-        subscriptions.push(cx.observe(&library_status, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&library_status, |view, _, cx| {
+            // One that waited may be in place now.
+            if !view.delivering && view.unsettled.as_ref().is_none_or(|left| !left.is_empty()) {
+                view.check_choices(cx);
+            }
+            cx.notify();
+        }));
         let agents = cx.new(|cx| SetupAgentsView::new(route.clone(), cx));
         // Skip Agents automatically if the background CLI check reports it unavailable.
         subscriptions.push(cx.observe(&agents, |view, _, cx| {
@@ -191,10 +200,13 @@ impl SetupView {
             found_announcement: None,
             delivering: false,
             delivery_watch: None,
+            unsettled: None,
+            unsettled_read: None,
             _subscriptions: subscriptions,
         };
         view.notice_found_harnesses(cx);
         view.fall_forward(cx);
+        view.check_choices(cx);
         view
     }
 
@@ -230,6 +242,8 @@ impl SetupView {
     /// plugins come in a few at a time, with a delivery after each few.
     fn watch_delivery(&mut self, cx: &Context<Self>) {
         self.delivering = true;
+        self.unsettled = None;
+        self.unsettled_read = None;
         self.delivery_watch = Some(cx.spawn(async move |this, cx| {
             let mut quiet = 0;
             while quiet < QUIET_LOOKS {
@@ -248,9 +262,50 @@ impl SetupView {
             }
             let _ = this.update(cx, |this, cx| {
                 this.delivering = false;
+                this.check_choices(cx);
                 cx.notify();
             });
         }));
+    }
+
+    /// Finds which versions chosen in Review are not in place. Until it is known, and when it
+    /// can't be, nothing says the harnesses are set up.
+    fn check_choices(&mut self, cx: &Context<Self>) {
+        let library = self.library.read(cx).library_id(cx);
+        let Some((supervisor, library)) = cx
+            .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .zip(library)
+        else {
+            return;
+        };
+        let read = supervisor.handle().unsettled_choices(&library, cx);
+        self.unsettled_read = Some(cx.spawn(async move |this, cx| {
+            let unsettled = read
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "couldn't read whether Setup's choices are in place");
+                })
+                .ok();
+            let _ = this.update(cx, |this, cx| {
+                if this.unsettled != unsettled {
+                    this.unsettled = unsettled;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// What is said of the versions chosen in Review that are not in place.
+    fn unsettled_line(&self) -> Option<SharedString> {
+        let unsettled = self.unsettled.as_deref().filter(|_| !self.delivering)?;
+        let named = |refused: bool| {
+            unsettled
+                .iter()
+                .filter(|choice| choice.refused == refused)
+                .map(|choice| choice.slug.as_str())
+                .collect::<Vec<_>>()
+        };
+        unsettled_label(&named(true), &named(false)).map(SharedString::from)
     }
 
     fn detection_landed(cx: &App) -> bool {
@@ -797,6 +852,20 @@ impl SetupView {
                         .child(busy_line("setup-delivering", DELIVERING_DETAIL, cx)),
                 )
             })
+            .children(self.unsettled_line().map(|line| {
+                div().mt_6().child(
+                    h_flex()
+                        .id("setup-unsettled")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(line.clone())
+                        .gap_2()
+                        .items_start()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(gpui_component::Icon::new(IconName::Info).size_4().mt_0p5())
+                        .child(div().flex_1().min_w_0().child(line)),
+                )
+            }))
             .children(try_it.map(|card| div().mt_8().child(card)))
             .when(no_harness, |this| {
                 // Nothing reaches a harness yet; what is added stays in the Library.
@@ -840,6 +909,21 @@ impl SetupView {
                 FooterExit::SkipForNow => setup_focus.dispatch_action(&SkipSetup, window, cx),
                 FooterExit::Cancel | FooterExit::Done => this.leave(cx),
             }))
+    }
+
+    /// What the steps after saving say of the harnesses: set up only once every version chosen is
+    /// in place.
+    fn footer_note(&self, step: SetupStep, finds_none: bool, cx: &App) -> Option<AnyElement> {
+        // With no harness on this Mac there were no harnesses to save.
+        let note = saved_note(step).filter(|_| !finds_none)?;
+        if self.delivering {
+            return Some(busy_line("setup-saved-note", DELIVERING, cx).into_any_element());
+        }
+        self.unsettled.as_ref()?;
+        let line = self
+            .unsettled_line()
+            .unwrap_or_else(|| SharedString::from(note));
+        Some(muted_line("setup-saved-note", line, cx).into_any_element())
     }
 
     fn render_footer(
@@ -890,14 +974,7 @@ impl SetupView {
                     .gap_3()
                     .children(exit.map(|exit| self.exit_button(exit, cx)))
                     .children(undo.map(Styled::ml_neg_2p5))
-                    // With no harness on this Mac there were no harnesses to save.
-                    .children(saved_note(step).filter(|_| !finds_none).map(|note| {
-                        if self.delivering {
-                            busy_line("setup-saved-note", DELIVERING, cx).into_any_element()
-                        } else {
-                            muted_line("setup-saved-note", note, cx).into_any_element()
-                        }
-                    })),
+                    .children(self.footer_note(step, finds_none, cx)),
             )
             .child(
                 h_flex()

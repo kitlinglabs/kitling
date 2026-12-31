@@ -8,12 +8,13 @@ use std::path::Path;
 use super::copy_files::read_copy_files;
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, artifact_path};
 use domain::installation::HarnessTarget;
-use domain::resource::{NativeSourceRef, Resource, Scope, SourceStatus};
+use domain::library::LibrarySnapshot;
+use domain::resource::{NativeSourceRef, Resource, ResourceKind, Scope, SourceStatus};
 use engine::applications::OperationResult;
 use engine::ids::LibraryId;
 use engine::operation::OperationContext;
 use engine::read_models::{ResourceDetail, TakenCopyReason};
-use engine::setup::{KeptVersion, SetupChoice, SetupChosen};
+use engine::setup::{KeptVersion, SetupChoice, SetupChosen, UnsettledChoice};
 use storage::LibraryError;
 use storage::authoring::{AdoptedResourceInput, CopyOrigin};
 
@@ -25,7 +26,12 @@ impl SqliteLibraryBackend {
         choices: &[SetupChoice],
         operation: &OperationContext,
     ) -> Result<(), SqliteLibraryBackendError> {
-        self.with_index_store(|store| store.record_setup_choices(choices))?;
+        self.with_index_store(|store| {
+            // First, so a kept version is never without its protection.
+            store.record_kept_versions(&kept_versions(store.kept_versions()?, choices))?;
+            store.record_refused_setup_choices(&[])?;
+            store.record_setup_choices(choices)
+        })?;
         let kept = kept_paths(choices);
         if kept.is_empty() {
             return Ok(());
@@ -110,6 +116,10 @@ impl SqliteLibraryBackend {
         library: &LibraryId,
         operation: &OperationContext,
     ) -> bool {
+        // Carrying one out writes to harness folders.
+        if self.preview {
+            return false;
+        }
         let choices = match self.with_index_store(|store| store.setup_choices()) {
             Ok(choices) if choices.is_empty() => return false,
             Ok(choices) => choices,
@@ -119,10 +129,19 @@ impl SqliteLibraryBackend {
             }
         };
         let mut waiting = Vec::new();
+        let mut refused = Vec::new();
         for choice in &choices {
             match self.settle_choice(library, choice, operation) {
-                Ok(true) => {}
-                Ok(false) => waiting.push(choice.clone()),
+                Ok(Settled::Done) => {}
+                Ok(Settled::Waits) => waiting.push(choice.clone()),
+                Ok(Settled::Refused) => {
+                    tracing::warn!(
+                        kind = choice.kind.wire_value(),
+                        slug = %choice.slug,
+                        "a choice made in Setup is about a folder another item has"
+                    );
+                    refused.push(choice.clone());
+                }
                 Err(error) => {
                     tracing::warn!(%error, slug = %choice.slug, "could not carry out a choice made in Setup");
                     waiting.push(choice.clone());
@@ -130,36 +149,62 @@ impl SqliteLibraryBackend {
             }
         }
         if waiting.len() < choices.len()
-            && let Err(error) = self.with_index_store(|store| store.record_setup_choices(&waiting))
+            && let Err(error) = self.with_index_store(|store| {
+                if !refused.is_empty() {
+                    let mut known = store.refused_setup_choices()?;
+                    refused.retain(|choice| !known.contains(choice));
+                    known.append(&mut refused);
+                    store.record_refused_setup_choices(&known)?;
+                }
+                store.record_setup_choices(&waiting)
+            })
         {
             tracing::warn!(%error, "could not record that the choices made in Setup are done");
         }
         true
     }
 
-    /// Returns whether nothing is left to do for `choice`.
+    pub(super) fn unsettled_choices(
+        &self,
+    ) -> Result<Vec<UnsettledChoice>, SqliteLibraryBackendError> {
+        self.with_index_store(|store| {
+            let unsettled = |refused: bool| {
+                move |choice: SetupChoice| UnsettledChoice {
+                    kind: choice.kind,
+                    slug: choice.slug,
+                    refused,
+                }
+            };
+            Ok(store
+                .refused_setup_choices()?
+                .into_iter()
+                .map(unsettled(true))
+                .chain(store.setup_choices()?.into_iter().map(unsettled(false)))
+                .collect())
+        })
+    }
+
     fn settle_choice(
         &mut self,
         library: &LibraryId,
         choice: &SetupChoice,
         operation: &OperationContext,
-    ) -> Result<bool, SqliteLibraryBackendError> {
-        let resource = self.with_index_store(|store| {
-            Ok(store
-                .authoritative_metadata_snapshot()?
-                .resources
-                .into_iter()
-                .find(|resource| resource.kind == choice.kind && resource.slug == choice.slug))
-        })?;
-        let Some(resource) = resource else {
-            return Ok(false);
+    ) -> Result<Settled, SqliteLibraryBackendError> {
+        let snapshot = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+        let Some(resource) = snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.kind == choice.kind && resource.slug == choice.slug)
+        else {
+            return Ok(Settled::Waits);
         };
         match &choice.chosen {
             SetupChosen::Use { path, replaces } => {
-                self.use_version(library, &resource, path.as_deref(), replaces, operation)
+                let version = (path.as_deref(), replaces.as_slice());
+                self.use_version(library, &snapshot, resource, version, operation)
             }
             SetupChosen::KeepAll { others } => {
-                self.keep_versions(library, &resource, others, operation)
+                self.keep_versions(library, &snapshot, resource, others, operation)
             }
         }
     }
@@ -167,27 +212,37 @@ impl SqliteLibraryBackend {
     fn use_version(
         &mut self,
         library: &LibraryId,
+        snapshot: &LibrarySnapshot,
         resource: &Resource,
-        path: Option<&str>,
-        replaces: &[String],
+        (path, replaces): (Option<&str>, &[String]),
         operation: &OperationContext,
-    ) -> Result<bool, SqliteLibraryBackendError> {
+    ) -> Result<Settled, SqliteLibraryBackendError> {
         if let Some(path) = path.filter(|path| Path::new(path).exists()) {
-            let Some(source) = source_at(resource, path) else {
-                return Ok(false);
+            let Some(source) = tracked_source(resource, path) else {
+                return Ok(if other_owner(snapshot, resource, path).is_some() {
+                    Settled::Refused
+                } else {
+                    Settled::Waits
+                });
             };
             let files = read_copy_files(Path::new(path), resource)?;
             self.use_copy_as_head(resource, files, (source, CopyOrigin::Adopted))?;
         }
         let Some(detail) = self.reviewed(library, resource, operation)? else {
-            return Ok(false);
+            return Ok(Settled::Waits);
         };
         let mut held = BTreeSet::new();
+        // Another item's folder stays; the rest is carried out all the same.
+        let mut settled = Settled::Done;
         for path in replaces.iter().filter(|path| Path::new(path).exists()) {
+            if other_owner(snapshot, resource, path).is_some() {
+                settled = Settled::Refused;
+                continue;
+            }
             let targets = self.targets_at(&detail, path);
             if targets.is_empty() {
                 // Its harness is not on yet.
-                return Ok(false);
+                return Ok(Settled::Waits);
             }
             held.extend(
                 detail
@@ -200,13 +255,15 @@ impl SqliteLibraryBackend {
             );
         }
         if held.is_empty() {
-            return Ok(true);
+            return Ok(settled);
         }
         let targets = held.into_iter().collect::<Vec<_>>();
-        Ok(matches!(
-            self.sync_copies(library, &resource.id, &targets, operation)?,
-            OperationResult::Completed(_)
-        ))
+        Ok(
+            match self.sync_copies(library, &resource.id, &targets, operation)? {
+                OperationResult::Completed(_) => settled,
+                OperationResult::Cancelled => Settled::Waits,
+            },
+        )
     }
 
     /// The first version is not delivered over the others: it is taken off the harnesses that
@@ -214,34 +271,32 @@ impl SqliteLibraryBackend {
     fn keep_versions(
         &self,
         library: &LibraryId,
+        snapshot: &LibrarySnapshot,
         resource: &Resource,
         others: &[KeptVersion],
         operation: &OperationContext,
-    ) -> Result<bool, SqliteLibraryBackendError> {
+    ) -> Result<Settled, SqliteLibraryBackendError> {
         let paths = others
             .iter()
             .flat_map(|version| &version.paths)
             .filter(|path| Path::new(path).exists())
             .collect::<Vec<_>>();
-        let adopted = self.with_index_store(|store| {
-            let resources = store.authoritative_metadata_snapshot()?.resources;
-            Ok(paths.iter().all(|path| {
-                resources
-                    .iter()
-                    .any(|other| other.id != resource.id && source_at(other, path).is_some())
-            }))
-        })?;
-        if !adopted {
-            return Ok(false);
+        for path in &paths {
+            match other_owner(snapshot, resource, path) {
+                // The version, an item of its own now.
+                Some(other) if other.kind == resource.kind => {}
+                Some(_) => return Ok(Settled::Refused),
+                None => return Ok(Settled::Waits),
+            }
         }
         let Some(detail) = self.reviewed(library, resource, operation)? else {
-            return Ok(false);
+            return Ok(Settled::Waits);
         };
         let mut taken = BTreeSet::new();
         for path in paths {
             let targets = self.targets_at(&detail, path);
             if targets.is_empty() {
-                return Ok(false);
+                return Ok(Settled::Waits);
             }
             taken.extend(targets);
         }
@@ -249,7 +304,7 @@ impl SqliteLibraryBackend {
         self.with_index_store(|store| {
             store.exclude_delivery_targets(resource.id.as_str(), &taken)
         })?;
-        Ok(true)
+        Ok(Settled::Done)
     }
 
     fn reviewed(
@@ -289,12 +344,73 @@ impl SqliteLibraryBackend {
     }
 }
 
-fn source_at<'a>(resource: &'a Resource, path: &str) -> Option<&'a NativeSourceRef> {
+/// What became of a choice.
+enum Settled {
+    /// Nothing is left to do for it.
+    Done,
+    /// Something it needs is not there yet.
+    Waits,
+    /// Another item has a folder it is about, so it can't be carried out.
+    Refused,
+}
+
+/// The source of `resource` in the person's folder or file at `path` ([`artifact_path`]).
+///
+/// Adoption's tracking says whose a folder is: a version of an item is a source of it, and a
+/// folder that reads the same but is another item's is not.
+#[must_use]
+pub fn tracked_source<'a>(resource: &'a Resource, path: &str) -> Option<&'a NativeSourceRef> {
     resource.sources.iter().find(|source| {
         source.scope == Scope::User
             && source.status != SourceStatus::Missing
             && artifact_path(&source.logical_path) == path
     })
+}
+
+/// The item other than `resource` that has the folder or file at `path`: adopted from there, or
+/// delivered there. `None` while `resource` itself is tracked there.
+fn other_owner<'a>(
+    snapshot: &'a LibrarySnapshot,
+    resource: &Resource,
+    path: &str,
+) -> Option<&'a Resource> {
+    if tracked_source(resource, path).is_some() {
+        return None;
+    }
+    snapshot.resources.iter().find(|other| {
+        other.id != resource.id
+            && (tracked_source(other, path).is_some()
+                || snapshot.installation_receipts.iter().any(|receipt| {
+                    receipt.resource_id == other.id
+                        && receipt.scope == Scope::User
+                        && artifact_path(&receipt.artifact_root) == path
+                }))
+    })
+}
+
+/// `known` with what `choices` keep added, and without what they answer anew.
+fn kept_versions(
+    mut known: Vec<(ResourceKind, KeptVersion)>,
+    choices: &[SetupChoice],
+) -> Vec<(ResourceKind, KeptVersion)> {
+    let answered = choices
+        .iter()
+        .flat_map(|choice| match &choice.chosen {
+            SetupChosen::Use { path, replaces } => path.iter().chain(replaces).collect::<Vec<_>>(),
+            SetupChosen::KeepAll { others } => {
+                others.iter().flat_map(|version| &version.paths).collect()
+            }
+        })
+        .collect::<BTreeSet<_>>();
+    known.retain(|(_, version)| !version.paths.iter().any(|path| answered.contains(path)));
+    known.extend(choices.iter().flat_map(|choice| {
+        let others = match &choice.chosen {
+            SetupChosen::KeepAll { others } => others.as_slice(),
+            SetupChosen::Use { .. } => &[],
+        };
+        others.iter().map(|version| (choice.kind, version.clone()))
+    }));
+    known
 }
 
 fn kept_paths(choices: &[SetupChoice]) -> BTreeSet<String> {

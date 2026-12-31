@@ -2,11 +2,14 @@
 //! person chose in Setup before anything was written. Machine-local, never exported.
 
 use super::{LibraryError, LibraryStore, SqliteResultExt as _, meta_get, meta_set};
-use engine::setup::SetupChoice;
+use domain::resource::ResourceKind;
+use engine::setup::{KeptVersion, SetupChoice};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SETUP_RECORD_KEY: &str = "setup_record";
 const SETUP_CHOICES_KEY: &str = "setup_choices";
+const REFUSED_CHOICES_KEY: &str = "setup_choices_refused";
+const KEPT_VERSIONS_KEY: &str = "setup_kept_versions";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct SetupRecord {
@@ -22,6 +25,10 @@ pub struct SetupRecord {
 pub struct FoundItem {
     /// Whether an exact copy is kept: made before Kitling first changes the item.
     pub saved: bool,
+    /// Whether Kitling moved the item away since: what is at its path now came later, and the
+    /// copy kept is still the original.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
     /// Where undoing keeps that copy for good, since what replaced the item was edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
@@ -42,6 +49,30 @@ impl LibraryStore {
 
     pub fn record_setup_choices(&self, choices: &[SetupChoice]) -> Result<(), LibraryError> {
         self.set_setup_value(SETUP_CHOICES_KEY, choices)
+    }
+
+    /// The choices that can't be carried out: another item has a folder they are about.
+    pub fn refused_setup_choices(&self) -> Result<Vec<SetupChoice>, LibraryError> {
+        self.setup_value(REFUSED_CHOICES_KEY)
+    }
+
+    pub fn record_refused_setup_choices(
+        &self,
+        choices: &[SetupChoice],
+    ) -> Result<(), LibraryError> {
+        self.set_setup_value(REFUSED_CHOICES_KEY, choices)
+    }
+
+    /// The versions the person kept as items of their own, which stay theirs whatever they hold.
+    pub fn kept_versions(&self) -> Result<Vec<(ResourceKind, KeptVersion)>, LibraryError> {
+        self.setup_value(KEPT_VERSIONS_KEY)
+    }
+
+    pub fn record_kept_versions(
+        &self,
+        kept: &[(ResourceKind, KeptVersion)],
+    ) -> Result<(), LibraryError> {
+        self.set_setup_value(KEPT_VERSIONS_KEY, kept)
     }
 
     /// An unreadable record is an error, never an empty one: what it keeps can't be found again.

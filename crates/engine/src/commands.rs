@@ -302,6 +302,8 @@ library_commands! {
         DismissPluginDuplicateCleanup {} => SerializedWrite, PluginDuplicateCleanupDismissed;
         /// Whether undoing Setup would change anything.
         ReadSetupUndo {} => InteractiveRead, SetupUndo;
+        /// The choices made in Setup that are not carried out.
+        ReadUnsettledChoices {} => InteractiveRead, UnsettledChoices;
         /// Gives the harness folders back as they were before Kitling, but for copies edited
         /// since.
         UndoSetup {} => SerializedWrite, SetupUndone;
@@ -408,6 +410,7 @@ library_commands! {
         PluginDuplicateCleanup { cleanup: Option<crate::read_models::PluginDuplicateCleanup> };
         PluginDuplicateCleanupDismissed {};
         SetupUndo { available: bool };
+        UnsettledChoices { choices: Vec<crate::setup::UnsettledChoice> };
         SetupUndone { undone: crate::setup::SetupUndone };
         SetupChoicesRecorded {};
         PublicationRecorded {};
@@ -812,6 +815,11 @@ fn execute_application<B: LibraryBackend>(
                 ExecutionResult::SetupUndo { available }
             })
         }
+        LibraryCommand::ReadUnsettledChoices { .. } => {
+            completed(backend.read_unsettled_choices(operation), |choices| {
+                ExecutionResult::UnsettledChoices { choices }
+            })
+        }
         LibraryCommand::UndoSetup { .. } => completed(backend.undo_setup(operation), |undone| {
             ExecutionResult::SetupUndone { undone }
         }),
@@ -1163,6 +1171,7 @@ mod tests {
         OperationKind::ReadNumberedCopies,
         OperationKind::ReadPluginDuplicateCleanup,
         OperationKind::ReadSetupUndo,
+        OperationKind::ReadUnsettledChoices,
         OperationKind::ReadUpstream,
         OperationKind::ReadEvalRuns,
         OperationKind::ReadEvalLatestResults,

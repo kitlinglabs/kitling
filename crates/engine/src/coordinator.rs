@@ -335,7 +335,19 @@ where
                 self.finish_execution(active.id, execution)
             }
             Err(commands::ExecutionError::Backend(source)) => {
-                tracing::warn!(error = %source, "library operation failed");
+                // A delivery pass says itself what it makes of a Resource it couldn't read; one
+                // that has left the Library is no failure.
+                if execution_class == OperationExecutionClass::Maintenance
+                    && matches!(
+                        kind,
+                        commands::OperationKind::ReadResource
+                            | commands::OperationKind::ReadResourceForDelivery
+                    )
+                {
+                    tracing::debug!(error = %source, "a delivery pass could not read a Resource");
+                } else {
+                    tracing::warn!(error = %source, "library operation failed");
+                }
                 slot.fail(CoordinatorError::Backend {
                     operation_id: active.id,
                     source,

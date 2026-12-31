@@ -7,7 +7,7 @@ use domain::harness::HarnessId;
 use engine::{
     commands::{CommandResult, LibraryCommand},
     ids::LibraryId,
-    setup::{SetupChoice, SetupPreview, SetupUndone},
+    setup::{SetupChoice, SetupPreview, SetupUndone, UnsettledChoice},
 };
 use gpui::{App, AppContext as _, Task};
 
@@ -54,6 +54,28 @@ impl SupervisorHandle {
             .map_err(SupervisorRequestError::Command)?
             {
                 CommandResult::SetupChoicesRecorded {} => Ok(()),
+                _ => Err(SupervisorRequestError::Mismatched("the Setup choices")),
+            }
+        })
+    }
+
+    /// The choices made in Setup that are not carried out.
+    pub fn unsettled_choices(
+        &self,
+        library: &LibraryId,
+        cx: &App,
+    ) -> Task<Result<Vec<UnsettledChoice>, SupervisorRequestError>> {
+        let Some(reads) = self.direct_reads(library, cx) else {
+            return SupervisorRequestError::not_open();
+        };
+        cx.background_spawn(async move {
+            match execute_direct(&reads, |generation| LibraryCommand::ReadUnsettledChoices {
+                generation,
+            })
+            .await
+            .map_err(SupervisorRequestError::Command)?
+            {
+                CommandResult::UnsettledChoices { choices } => Ok(choices),
                 _ => Err(SupervisorRequestError::Mismatched("the Setup choices")),
             }
         })

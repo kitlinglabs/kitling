@@ -974,3 +974,27 @@ fn a_user_skill_with_a_commands_body_but_no_invocation_markers_is_kept()
     assert!(trashed_names(&fixture).is_empty());
     Ok(())
 }
+
+#[test]
+fn a_version_the_person_kept_is_never_removed_as_kitlings_copy() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let (_, plugin_copy, _) = seed_plugin_command_echo(&fixture, true)?;
+    let kept = tree(&plugin_copy)?;
+    storage::library_store::LibraryStore::open(fixture.library.path())?.record_kept_versions(&[
+        (
+            ResourceKind::Skill,
+            engine::setup::KeptVersion {
+                paths: vec![plugin_copy.to_string_lossy().into_owned()],
+                slug: domain::resource::slugify("revise-claude-md"),
+            },
+        ),
+    ])?;
+
+    observe(&fixture)?;
+    observe(&fixture)?;
+
+    assert_eq!(resources(&fixture)?.len(), 2, "the kept skill stays");
+    assert_eq!(tree(&plugin_copy)?, kept);
+    assert_eq!(trashed_names(&fixture), Vec::<String>::new());
+    Ok(())
+}

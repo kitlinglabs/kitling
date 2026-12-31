@@ -139,6 +139,15 @@ pub struct KeptVersion {
     pub slug: ResourceSlug,
 }
 
+/// A choice that is not carried out.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnsettledChoice {
+    pub kind: ResourceKind,
+    pub slug: ResourceSlug,
+    /// It can't be: another item has a folder it is about. Any other is tried again.
+    pub refused: bool,
+}
+
 /// What undoing Setup did.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SetupUndone {

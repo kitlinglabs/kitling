@@ -1322,8 +1322,19 @@ fn clashing_home() -> TestResult<(PlainHome, engine::setup::SetupPreview)> {
 }
 
 impl PlainHome {
-    /// Answers `choice` and turns the harnesses on, as finishing Setup does.
     fn set_up(&mut self, choice: engine::setup::SetupChoice) -> TestResult {
+        self.set_up_on(
+            &[HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp],
+            choice,
+        )
+    }
+
+    /// Answers `choice` and turns the harnesses on, as finishing Setup does.
+    fn set_up_on(
+        &mut self,
+        enabled: &[HarnessId],
+        choice: engine::setup::SetupChoice,
+    ) -> TestResult {
         match self
             .harness
             .runtime
@@ -1336,7 +1347,7 @@ impl PlainHome {
             Err(failure) => return Err(failure.detail.into()),
         }
         self.harness.runtime.close();
-        self.enabled = vec![HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Amp];
+        self.enabled = enabled.to_vec();
         self.harness = open(&self.home, self.root.path(), &self.enabled);
         for _ in 0..2 {
             self.settle()?;
@@ -1967,6 +1978,348 @@ fn undoing_a_library_from_an_earlier_kitling_only_takes_its_copies_away() -> Tes
     assert!(!home.home.join(".claude/skills/deploy").exists());
     assert_eq!(home.snapshot()?.resources.len(), 1, "the item stays");
     assert!(home.versions("deploy")?[0].contains("Run the script."));
+    Ok(())
+}
+
+const DEPLOY_COMMAND: &str = "---\ndescription: Ships it.\n---\nShip the release.\n";
+const ONE_NAME: [HarnessId; 3] = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
+
+/// What Kitling writes for Claude Code when Cursor has the command `name`: a skill.
+fn command_as_claude_code_gets_it(name: &str, command: &str) -> TestResult<String> {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Cursor], |home| {
+        write(&home.join(format!(".cursor/commands/{name}.md")), command)
+    })?;
+    home.settle()?;
+    Ok(std::fs::read_to_string(
+        home.home.join(format!(".claude/skills/{name}/SKILL.md")),
+    )?)
+}
+
+/// A skill and a command both named `deploy`, and in `~/.claude/skills/deploy` the command as an
+/// earlier Library wrote it.
+fn home_with_a_skill_and_a_command_of_one_name() -> TestResult<PlainHome> {
+    let rendered = command_as_claude_code_gets_it("deploy", DEPLOY_COMMAND)?;
+    let mut home = PlainHome::new(&ONE_NAME, |home| {
+        write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".cursor/commands/deploy.md"), DEPLOY_COMMAND)?;
+        write(&home.join(".claude/skills/deploy/SKILL.md"), &rendered)
+    })?;
+    home.close_harnesses();
+    Ok(home)
+}
+
+impl PlainHome {
+    fn preview(&self, chosen: &[HarnessId]) -> TestResult<engine::setup::SetupPreview> {
+        Ok(crate::setup_preview::preview_setup(
+            &self.library(),
+            &harnesses::inventory::HarnessEnvironment::for_home(&self.home),
+            chosen,
+        )?)
+    }
+
+    fn path(&self, relative: &str) -> String {
+        self.home.join(relative).to_string_lossy().into_owned()
+    }
+
+    fn unsettled(&self) -> TestResult<Vec<engine::setup::UnsettledChoice>> {
+        match self
+            .harness
+            .runtime
+            .execute(LibraryCommand::ReadUnsettledChoices {
+                generation: self.harness.coordinator().current_generation()?,
+            }) {
+            Ok(CommandResult::UnsettledChoices { choices }) => Ok(choices),
+            Ok(_) => Err("read returned another result".into()),
+            Err(failure) => Err(failure.detail.into()),
+        }
+    }
+
+    /// Every item as `kind slug`, with the folders and files it was found in.
+    fn items(&self) -> TestResult<BTreeMap<String, Vec<String>>> {
+        Ok(self
+            .snapshot()?
+            .resources
+            .into_iter()
+            .map(|resource| {
+                let mut places = resource
+                    .sources
+                    .iter()
+                    .filter_map(|source| {
+                        Path::new(&source.logical_path)
+                            .strip_prefix(&self.home)
+                            .ok()
+                            .map(|path| path.to_string_lossy().into_owned())
+                    })
+                    .collect::<Vec<_>>();
+                places.sort();
+                places.dedup();
+                (
+                    format!("{} {}", resource.kind.wire_value(), resource.slug),
+                    places,
+                )
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_preview_offers_no_folder_another_item_has_as_a_version() -> TestResult {
+    let home = home_with_a_skill_and_a_command_of_one_name()?;
+    let before = tree(&home.home)?;
+    let preview = home.preview(&ONE_NAME)?;
+    assert_eq!(preview.questions, [], "the folder is the command's");
+    assert_eq!(tree(&home.home)?, before, "a preview writes nothing");
+    Ok(())
+}
+
+/// An answer recorded by an earlier Kitling, whose Review offered the command's folder.
+#[test]
+fn a_version_another_item_has_is_refused_and_said_so() -> TestResult {
+    let mut home = home_with_a_skill_and_a_command_of_one_name()?;
+    let commands = home.home.join(".claude/skills/deploy/SKILL.md");
+    let rendered = std::fs::read_to_string(&commands)?;
+    home.set_up_on(
+        &ONE_NAME,
+        engine::setup::SetupChoice {
+            kind: ResourceKind::Skill,
+            slug: domain::resource::slugify("deploy"),
+            chosen: engine::setup::SetupChosen::Use {
+                path: Some(home.path(".claude/skills/deploy")),
+                replaces: vec![home.path(".agents/skills/deploy")],
+            },
+        },
+    )?;
+    assert_eq!(
+        home.unsettled()?,
+        [engine::setup::UnsettledChoice {
+            kind: ResourceKind::Skill,
+            slug: domain::resource::slugify("deploy"),
+            refused: true,
+        }],
+        "{:?}",
+        home.items()?
+    );
+    let store = storage::library_store::LibraryStore::open(home.library())?;
+    assert_eq!(store.setup_choices()?, [], "it is not tried forever");
+    assert_eq!(std::fs::read_to_string(&commands)?, rendered);
+    assert_eq!(
+        std::fs::read_to_string(home.home.join(".agents/skills/deploy/SKILL.md"))?,
+        DEPLOY
+    );
+    Ok(())
+}
+
+#[test]
+fn a_kept_version_that_reads_as_a_commands_copy_stays_the_persons() -> TestResult {
+    let mut home = home_with_a_skill_and_a_command_of_one_name()?;
+    let kept = home.home.join(".claude/skills/deploy");
+    let before = files_in(&kept)?;
+    home.set_up_on(
+        &ONE_NAME,
+        engine::setup::SetupChoice {
+            kind: ResourceKind::Skill,
+            slug: domain::resource::slugify("deploy"),
+            chosen: engine::setup::SetupChosen::KeepAll {
+                others: vec![engine::setup::KeptVersion {
+                    paths: vec![home.path(".claude/skills/deploy")],
+                    slug: domain::resource::slugify("deploy-claude-code"),
+                }],
+            },
+        },
+    )?;
+    for _ in 0..2 {
+        home.settle()?;
+    }
+    assert_eq!(
+        home.items()?.get("skill deploy-claude-code"),
+        Some(&vec![".claude/skills/deploy".to_owned()]),
+        "{:?}",
+        home.items()?
+    );
+    assert_eq!(files_in(&kept)?, before);
+    let command = home
+        .snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.kind == ResourceKind::Command)
+        .ok_or("no command")?;
+    assert!(
+        home.snapshot()?
+            .installation_receipts
+            .iter()
+            .all(|receipt| receipt.resource_id != command.id
+                || Path::new(&receipt.artifact_root) != kept),
+        "the command is not delivered over the kept skill"
+    );
+    assert_eq!(home.unsettled()?, []);
+    Ok(())
+}
+
+#[test]
+fn undoing_setup_gives_back_an_original_that_went_to_the_trash() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut home = home_with_another_version_in_codexs_own_folder()?;
+    home.close_harnesses();
+    let codexs = home.home.join(".codex/skills/deploy");
+    write(&codexs.join(".private"), "never adopted\n")?;
+    std::fs::set_permissions(
+        codexs.join("SKILL.md"),
+        std::fs::Permissions::from_mode(0o600),
+    )?;
+    let outside_trash = |home: &PlainHome| -> TestResult<BTreeMap<PathBuf, Entry>> {
+        let mut entries = contents(home)?;
+        entries.retain(|path, _| !path.starts_with(".Trash"));
+        Ok(entries)
+    };
+    let before = outside_trash(&home)?;
+    let preview = home.preview(&[HarnessId::ClaudeCode, HarnessId::Codex])?;
+    home.set_up(preview.questions[0].use_version(0).ok_or("a version")?)?;
+    assert!(!codexs.exists(), "the choice replaced it");
+    home.close_harnesses();
+    assert_eq!(home.undo()?, Vec::<String>::new());
+    assert_eq!(outside_trash(&home)?, before);
+    Ok(())
+}
+
+/// Copies an earlier Library delivered for a plugin, one of them in the folder an earlier Kitling
+/// used for a command, leave the Library in the preview as they do in Setup.
+#[test]
+fn a_preview_counts_without_the_copies_setup_recognises_as_kitlings() -> TestResult {
+    const SHIP: &str = "---\ndescription: Ship the release\n---\n\nShip it.\n";
+    let enabled = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
+    let mut home = PlainHome::new(&enabled, |home| {
+        bring_in_plugins(home, true)?;
+        write_deploy_plugin(home, "ops")?;
+        write(
+            &home.join(".claude/plugins/cache/acme/ops/f8c5e7a/commands/ship.md"),
+            SHIP,
+        )
+    })?;
+    home.settle()?;
+    let marked = command_as_claude_code_gets_it("ship", SHIP)?.replacen(
+        "---\n",
+        "---\ndisable-model-invocation: true\n",
+        1,
+    );
+    let loose = home.home.join(".agents/skills/ship");
+    write(&loose.join("SKILL.md"), &marked)?;
+    write(
+        &loose.join("agents/openai.yaml"),
+        "policy:\n  allow_implicit_invocation: false\n",
+    )?;
+
+    home.harness.runtime.close();
+    std::fs::remove_dir_all(home.library())?;
+    std::fs::create_dir_all(home.library())?;
+    home.harness = open(&home.home, home.root.path(), &[]);
+    let before = tree(&home.home)?;
+    let preview = home.preview(&enabled)?;
+    assert_eq!(tree(&home.home)?, before, "a preview writes nothing");
+
+    home.harness.runtime.close();
+    bring_in_plugins(&home.home, false)?;
+    home.harness = open(&home.home, home.root.path(), &enabled);
+    adopt_then_bring_plugins_in(&home)?;
+    home.settle()?;
+    assert!(!loose.exists(), "Setup moves the old copy away");
+    let listed = home.harness.coordinator().read_model()?.resource_count;
+    assert_eq!(listed, 2, "{:?}", home.items()?);
+    assert_eq!(preview.library_items, listed);
+    Ok(())
+}
+
+/// The folder an earlier Kitling wrote the person's command into, for Codex, with no plugin
+/// coming in.
+#[test]
+fn a_preview_counts_a_command_and_its_old_copy_as_one_item() -> TestResult {
+    let marked = command_as_claude_code_gets_it("deploy", DEPLOY_COMMAND)?.replacen(
+        "---\n",
+        "---\ndisable-model-invocation: true\n",
+        1,
+    );
+    let mut home = PlainHome::new(&ONE_NAME, |home| {
+        write(&home.join(".cursor/commands/deploy.md"), DEPLOY_COMMAND)?;
+        write(&home.join(".agents/skills/deploy/SKILL.md"), &marked)?;
+        write(
+            &home.join(".agents/skills/deploy/agents/openai.yaml"),
+            "policy:\n  allow_implicit_invocation: false\n",
+        )
+    })?;
+    home.close_harnesses();
+    let before = tree(&home.home)?;
+    let preview = home.preview(&ONE_NAME)?;
+    assert_eq!(tree(&home.home)?, before, "a preview writes nothing");
+
+    home.harness.runtime.close();
+    home.harness = open(&home.home, home.root.path(), &ONE_NAME);
+    for _ in 0..2 {
+        home.settle()?;
+    }
+    let listed = home.harness.coordinator().read_model()?.resource_count;
+    assert_eq!(listed, 1, "{:?}", home.items()?);
+    assert_eq!(preview.library_items, listed);
+    let copy = home.home.join(".agents/skills/deploy");
+    home.close_harnesses();
+    home.undo()?;
+    assert!(
+        copy.join("agents/openai.yaml").is_file(),
+        "Undo gives it back"
+    );
+    Ok(())
+}
+
+/// The plugin is in the Library already when copies an earlier Library delivered for it turn up.
+#[test]
+fn adoption_names_no_item_it_removed_again() -> TestResult {
+    let enabled = [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor];
+    let mut home = PlainHome::new(&enabled, |home| {
+        bring_in_plugins(home, true)?;
+        write_deploy_plugin(home, "ops")?;
+        write(
+            &home.join(".claude/plugins/cache/acme/ops/f8c5e7a/commands/ship.md"),
+            "---\ndescription: Ship it\nallowed-tools: Bash\n---\n\nShip it.\n",
+        )
+    })?;
+    home.settle()?;
+    assert!(home.home.join(".cursor/commands/ops-ship.md").is_file());
+    home.reopen(|_, snapshot| {
+        snapshot.installation_receipts.clear();
+        Ok(())
+    })?;
+    let coordinator = home.harness.coordinator();
+    let CommandResult::SourceRefresh { result, .. } =
+        coordinator.execute(LibraryCommand::ObserveSources {
+            generation: coordinator.current_generation()?,
+            request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("source observation returned another result".into());
+    };
+    let candidates = result
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.candidate)
+        .collect::<Vec<_>>();
+    let outcome = mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::AdoptNativeResources {
+            candidates: candidates.into_boxed_slice(),
+        },
+    )?;
+    let engine::mutations::MutationOutcome::Adoption { resource_ids, .. } = outcome else {
+        return Err("adoption returned another outcome".into());
+    };
+    let kept = home
+        .snapshot()?
+        .resources
+        .into_iter()
+        .map(|resource| resource.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(kept.len(), 2, "the copies are the plugin's");
+    assert!(
+        resource_ids.iter().all(|id| kept.contains(id)),
+        "{resource_ids:?} are not all in {kept:?}"
+    );
     Ok(())
 }
 

@@ -174,6 +174,12 @@ pub trait LibraryObservationPort: LibraryBackendError {
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::setup::SetupUndone>, Self::Error>;
 
+    /// The choices made in Setup that are not carried out.
+    fn read_unsettled_choices(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<crate::setup::UnsettledChoice>>, Self::Error>;
+
     fn record_setup_choices(
         &mut self,
         choices: &[crate::setup::SetupChoice],

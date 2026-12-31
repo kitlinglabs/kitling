@@ -16,6 +16,8 @@ pub(crate) enum Trash {
     /// is none on other platforms, so a move there fails and the copy stays.
     System,
     Folder(PathBuf),
+    /// Setup's preview, which moves nothing of the person's.
+    Refused,
 }
 
 impl Trash {
@@ -31,6 +33,7 @@ impl Trash {
         match self {
             Self::System => cfg!(target_os = "macos"),
             Self::Folder(_) => true,
+            Self::Refused => false,
         }
     }
 
@@ -38,6 +41,10 @@ impl Trash {
         match self {
             Self::System => move_to_system_trash(path),
             Self::Folder(folder) => move_into_folder(folder, path),
+            Self::Refused => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "a preview moves nothing to the Trash",
+            )),
         }
     }
 }

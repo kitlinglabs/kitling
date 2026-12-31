@@ -4299,3 +4299,31 @@ fn a_freshly_written_copy_is_not_remembered_in_sync() -> TestResult {
     assert!(plans > 0, "the next pass plans it again");
     Ok(())
 }
+
+#[test]
+fn a_pass_goes_on_past_a_resource_that_is_gone_without_reading_it_again() -> TestResult {
+    let fixture = InSyncFixture::new(super::in_sync_memo::RACY_WINDOW)?;
+    let gone = domain::identifiers::ResourceId::try_new(
+        "00000000-0000-4000-8000-000000000000".to_owned(),
+    )?;
+    let request = HarnessReconciliationRequest::resources(vec![gone, fixture.resource_id.clone()])
+        .ok_or("a request")?;
+    let (scheduler, _, _, _) = crate::scheduling::LibraryScheduler::new();
+    let outcome = super::harness_reconciliation::execute_harness_reconciliation(
+        &fixture.coordinator,
+        &request,
+        &scheduler,
+        &fixture.lane_runtime,
+    );
+    let ExecutionOutcome::Reconciliation(ReconciliationOutcome::Step { next: Some(next) }) =
+        outcome
+    else {
+        return Err("the pass did not go on to the next Resource".into());
+    };
+    assert_eq!(
+        next.pending_resource_ids.iter().collect::<Vec<_>>(),
+        [&fixture.resource_id]
+    );
+    assert_eq!(next.transient_failures, 0);
+    Ok(())
+}

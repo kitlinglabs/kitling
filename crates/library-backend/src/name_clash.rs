@@ -31,7 +31,11 @@ impl SqliteLibraryBackend {
             .iter()
             .any(|change| change.before_digest != change.after_digest);
         if !changes_bytes {
-            return Ok(None);
+            // The same bytes, but another item's own folder: a receipt would make it Kitling's.
+            return Ok((!plan.plan.changes.is_empty()
+                && resource.kind != ResourceKind::Instruction
+                && self.is_anothers_source(resource, &plan.plan.changes)?)
+            .then_some(DeliveryHold::OtherResource));
         }
         let snapshot = self.plan_snapshot(&resource.id, targets)?;
         let target = snapshot
@@ -61,6 +65,36 @@ impl SqliteLibraryBackend {
         Ok(self
             .persons_copy_in_the_way(resource, target, &snapshot.installation_receipts)
             .map(|_| DeliveryHold::PersonsCopy))
+    }
+
+    /// Whether `changes` write into a folder or file another item was adopted from, and
+    /// `resource` was not.
+    fn is_anothers_source(
+        &self,
+        resource: &Resource,
+        changes: &[domain::installation::FileChange],
+    ) -> Result<bool, SqliteLibraryBackendError> {
+        let holds = |other: &Resource| {
+            other.sources.iter().any(|source| {
+                source.status != SourceStatus::Missing
+                    && [&source.logical_path, &source.real_path]
+                        .into_iter()
+                        .any(|root| {
+                            changes
+                                .iter()
+                                .any(|change| Path::new(&change.path).starts_with(root))
+                        })
+            })
+        };
+        if holds(resource) {
+            return Ok(false);
+        }
+        let snapshot =
+            self.with_projection_index_store(LibraryStore::authoritative_metadata_snapshot)?;
+        Ok(snapshot
+            .resources
+            .iter()
+            .any(|other| other.id != resource.id && holds(other)))
     }
 
     /// Whether the copy delivered to `target` differs from its receipt, whatever status the

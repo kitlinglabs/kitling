@@ -92,6 +92,8 @@ mod turn_off;
 mod upstream;
 mod usage;
 
+pub use setup_choices::tracked_source;
+
 /// `path`, a folder or file of an item, as one path however its folder is reached; a link there is
 /// not followed.
 #[must_use]
@@ -163,6 +165,8 @@ enum CopySyncHookPoint {
     /// A removed Project's copies are gone, its receipts are not.
     ProjectCopiesRemoved,
     AfterSave,
+    /// The original a replacement takes away is recorded for Undo setup, and still there.
+    OriginalRecorded,
     /// A Delete run's copies are quarantined and their folders flushed, before the second
     /// checks.
     RunFlushed,
@@ -408,8 +412,9 @@ impl SqliteLibraryBackend {
     /// Works out what Setup would do, on a copy of the Library: every write to a harness folder is
     /// refused.
     #[must_use]
-    pub const fn for_preview(mut self) -> Self {
+    pub fn for_preview(mut self) -> Self {
         self.preview = true;
+        self.trash = trash::Trash::Refused;
         self
     }
 
@@ -915,7 +920,7 @@ impl SqliteLibraryBackend {
                 "native delivery is disabled for this Harness".to_owned(),
             )));
         }
-        if self.preview && self.harness_folders_written_by(mutation).is_some() {
+        if self.preview && self.writes_harness_folders(mutation) {
             return Err(SqliteLibraryBackendError::invalid(
                 "a preview writes to no harness folder",
             ));
@@ -945,7 +950,7 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
         committed: &mut bool,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
-        let (admission, outcome) =
+        let (admission, mut outcome) =
             match self.apply_admitted_mutation(mutation, operation, committed)? {
                 OperationResult::Completed(applied) => applied,
                 OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
@@ -978,8 +983,11 @@ impl SqliteLibraryBackend {
         // A plugin's copies an earlier Library delivered, taken in after the plugin was.
         if matches!(mutation, LibraryMutation::AdoptNativeResources { .. }) {
             match self.remove_earlier_copies(library, None, operation) {
-                Ok(true) => indexed_model = self.indexed_read_model()?,
-                Ok(false) => {}
+                Ok(removed) if removed.is_empty() => {}
+                Ok(removed) => {
+                    outcome.forget_resources(&removed);
+                    indexed_model = self.indexed_read_model()?;
+                }
                 Err(error) => tracing::warn!(
                     %error,
                     "could not review copies an earlier Library delivered"
@@ -1138,6 +1146,18 @@ impl SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
+    /// Whether `mutation` changes a harness folder: every delivery does, a deletion only when it
+    /// has copies there.
+    fn writes_harness_folders(&self, mutation: &LibraryMutation) -> bool {
+        match mutation.planned_folders() {
+            PlannedFolders::None => false,
+            PlannedFolders::Copies { .. } => true,
+            PlannedFolders::Deletions(plans) => plans
+                .iter()
+                .any(|plan| !self.harness_folders_deleted_by(plan).is_empty()),
+        }
+    }
+
     /// The harness folders [`LibraryMutation::planned_folders`] names. Read before and after the
     /// mutation applies, so copies it removes and copies it creates both count.
     fn harness_folders_written_by(&self, mutation: &LibraryMutation) -> Option<Vec<PathBuf>> {

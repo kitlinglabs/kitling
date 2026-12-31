@@ -3700,3 +3700,77 @@ fn setting_up_without_questions_forgets_the_answers_of_an_earlier_try(
     let waiting = store().setup_choices().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(waiting, []);
 }
+
+/// The note under Setup's Sources step, with `refused` the choices that can't be carried out, and
+/// whether its last step names them.
+fn setup_note_with_refused_choices(
+    refused: &[&str],
+    cx: &mut gpui::TestAppContext,
+) -> (Option<String>, bool) {
+    use crate::routes::setup::setup_route::SetupStep;
+    use crate::test_harness::{
+        TempLibrary, drawn, install_harness_stub, label_of, open_library_at_home, settle_library,
+    };
+    use engine::setup::{SetupChoice, SetupChosen};
+    let library = TempLibrary::new().unwrap_or_else(|e| panic!("{e}"));
+    let root = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let home = root.path().canonicalize().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(home.join(".claude/skills")).unwrap_or_else(|e| panic!("{e}"));
+    install_harness_stub(&home, "claude");
+    let choices = refused
+        .iter()
+        .map(|slug| SetupChoice {
+            kind: domain::resource::ResourceKind::Skill,
+            slug: domain::resource::slugify(slug),
+            chosen: SetupChosen::Use {
+                path: None,
+                replaces: Vec::new(),
+            },
+        })
+        .collect::<Vec<_>>();
+    storage::library_store::LibraryStore::open(library.path())
+        .and_then(|store| store.record_refused_setup_choices(&choices))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let (view, cx) = open_library_at_home(
+        cx,
+        &library,
+        &home,
+        [domain::harness::HarnessId::ClaudeCode],
+    );
+    view.update_in(cx, |view, window, cx| {
+        view.show_setup(&crate::actions::ShowSetup, window, cx);
+    });
+    settle_library(cx);
+    let show = |step: SetupStep, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, _, cx| {
+            view.setup_route
+                .update(cx, |route, cx| route.set_step(step, cx));
+        });
+        settle_library(cx);
+    };
+    show(SetupStep::Sources, cx);
+    let note = label_of("setup-saved-note", cx);
+    show(SetupStep::Ready, cx);
+    (note, drawn("setup-unsettled", cx))
+}
+
+#[gpui::test]
+fn setup_names_a_chosen_version_that_is_not_in_place(cx: &mut gpui::TestAppContext) {
+    use crate::routes::setup::setup_presenters::unsettled_label;
+    assert_eq!(
+        setup_note_with_refused_choices(&["deploy"], cx),
+        (unsettled_label(&["deploy"], &[]), true)
+    );
+}
+
+#[gpui::test]
+fn setup_says_the_harnesses_are_set_up_once_every_choice_is_in_place(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::routes::setup::setup_view::CHOICES_SAVED;
+    assert_eq!(
+        setup_note_with_refused_choices(&[], cx),
+        (Some(CHOICES_SAVED.to_owned()), false)
+    );
+}

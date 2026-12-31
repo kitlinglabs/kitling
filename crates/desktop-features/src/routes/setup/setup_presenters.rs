@@ -49,6 +49,37 @@ pub(crate) fn ready_summary_label(count: usize, shared_with: &[&str]) -> String 
     }
 }
 
+/// What Setup says about the versions chosen in Review that are not in place: `refused` for those
+/// that can't be, `waiting` for those tried again.
+pub(crate) fn unsettled_label(refused: &[&str], waiting: &[&str]) -> Option<String> {
+    let versions = |names: &[&str]| {
+        if names.len() == 1 {
+            format!("the version you chose for {}", names[0])
+        } else {
+            format!(
+                "the versions you chose for {}",
+                crate::presenters::join_names(names)
+            )
+        }
+    };
+    let refused = (!refused.is_empty()).then(|| {
+        format!(
+            "Kitling couldn’t use {}: another item already has that folder.",
+            versions(refused)
+        )
+    });
+    let waiting = (!waiting.is_empty()).then(|| {
+        format!(
+            "Kitling hasn’t put {} in place yet. It keeps trying.",
+            versions(waiting)
+        )
+    });
+    match (refused, waiting) {
+        (Some(refused), Some(waiting)) => Some(format!("{refused} {waiting}")),
+        (refused, waiting) => refused.or(waiting),
+    }
+}
+
 /// What Setup's "Try it" card asks the person to do with `skill`, in the first harness sharing
 /// the Library that runs a Skill by name; with none that does, in the first harness, by asking.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,6 +148,26 @@ mod tests {
         );
         assert_eq!(percent(1, 4), Some(25.));
         assert_eq!(percent(9, 4), Some(100.));
+    }
+
+    #[test]
+    fn versions_that_are_not_in_place_are_named() {
+        assert_eq!(unsettled_label(&[], &[]), None);
+        assert_eq!(
+            unsettled_label(&["deploy"], &[]).as_deref(),
+            Some(
+                "Kitling couldn’t use the version you chose for deploy: another item already has \
+                 that folder."
+            )
+        );
+        assert_eq!(
+            unsettled_label(&["deploy"], &["review", "ship"]).as_deref(),
+            Some(
+                "Kitling couldn’t use the version you chose for deploy: another item already has \
+                 that folder. Kitling hasn’t put the versions you chose for review and ship in \
+                 place yet. It keeps trying."
+            )
+        );
     }
 
     #[test]

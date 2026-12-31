@@ -140,6 +140,12 @@ impl Preview {
                 && pass.remaining
             {}
         }
+        // The next check finds which of the items just taken in are Kitling's own copies, and
+        // they leave the Library. Nothing is scanned again.
+        self.execute(|generation| LibraryCommand::ObserveSources {
+            generation,
+            request: engine::library_runtime::SourceRefreshRequest::default(),
+        })?;
         Ok(candidates)
     }
 
@@ -433,8 +439,9 @@ fn found_copies(
     found
 }
 
-/// The question `held` raises: the person's files of the item's name with other content than
-/// the version adoption picked.
+/// The question `held` raises: the person's files the item was adopted from, with other content
+/// than the version adoption picked. A folder of the same name that is another item's (a command
+/// in the shape of a skill) is no version of this one.
 fn question(
     detail: &ResourceDetail,
     held: &[String],
@@ -446,11 +453,14 @@ fn question(
     if resource.kind == ResourceKind::Instruction {
         return None;
     }
-    let same_name =
-        |copy: &FoundCopy| copy.kind == resource.kind && copy.slug == resource.slug.as_str();
+    let is_version = |path: &str, copy: &FoundCopy| {
+        copy.kind == resource.kind
+            && copy.slug == resource.slug.as_str()
+            && library_backend::tracked_source(resource, path).is_some()
+    };
     let mut others = BTreeMap::<&str, SetupVersion>::new();
     for path in held {
-        let Some(copy) = found.get(path).filter(|copy| same_name(copy)) else {
+        let Some(copy) = found.get(path).filter(|copy| is_version(path, copy)) else {
             continue;
         };
         if let Some(version) = others.get_mut(copy.fingerprint.as_str()) {
@@ -481,10 +491,9 @@ fn question(
         edited_at_ms: None,
         changes: None,
     };
-    for (path, copy) in found
-        .iter()
-        .filter(|(_, copy)| same_name(copy) && !others.contains_key(copy.fingerprint.as_str()))
-    {
+    for (path, copy) in found.iter().filter(|(path, copy)| {
+        is_version(path, copy) && !others.contains_key(copy.fingerprint.as_str())
+    }) {
         picked.add(path, copy);
     }
     let mut versions = vec![picked];

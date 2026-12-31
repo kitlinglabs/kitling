@@ -8,6 +8,7 @@ use std::path::Path;
 
 use domain::{
     harness::HarnessId,
+    identifiers::ResourceId,
     installation::InstallationReceipt,
     library::LibrarySnapshot,
     reconciliation::receipt_holds_manifest,
@@ -16,7 +17,7 @@ use domain::{
 use engine::{
     applications::OperationResult, ids::LibraryId, insights::deletion::DeletionArtifactState,
     insights::deletion::ResourceDeletionPlan, mutations::LibraryMutation,
-    operation::OperationContext,
+    operation::OperationContext, setup::KeptVersion,
 };
 use harnesses::{
     catalog::{commands_as_skills_harness, holds_delivered_command, holds_rendered_command_skill},
@@ -188,6 +189,18 @@ fn borrowed(files: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
         .collect()
 }
 
+/// Whether the person chose in Setup to keep `resource` as an item of its own. It stays theirs,
+/// also when it reads as something Kitling delivers.
+fn is_kept_version(resource: &Resource, kept: &[(ResourceKind, KeptVersion)]) -> bool {
+    kept.iter().any(|(kind, version)| {
+        *kind == resource.kind
+            && version
+                .paths
+                .iter()
+                .any(|path| super::tracked_source(resource, path).is_some())
+    })
+}
+
 fn source_paths(source: &NativeSourceRef) -> [String; 2] {
     [
         source_reconciliation::logical_artifact_path(&source.logical_path),
@@ -356,6 +369,9 @@ impl SqliteLibraryBackend {
             if !still_marked {
                 return false;
             }
+            if self.preview {
+                return true;
+            }
             match self.trash.move_item(folder) {
                 Ok(()) => true,
                 Err(error) => {
@@ -378,7 +394,7 @@ impl SqliteLibraryBackend {
         library: &LibraryId,
         known: Option<&LibrarySnapshot>,
         operation: &OperationContext,
-    ) -> Result<bool, SqliteLibraryBackendError> {
+    ) -> Result<Vec<ResourceId>, SqliteLibraryBackendError> {
         let read;
         let snapshot = if let Some(known) = known {
             known
@@ -386,16 +402,17 @@ impl SqliteLibraryBackend {
             read = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
             &read
         };
-        let mut removed = false;
+        let mut removed = Vec::new();
+        let kept = self.with_index_store(|store| store.kept_versions())?;
         for (resource, member) in earlier_copies(&snapshot.resources) {
-            if !self.holds_only_copies_of(resource, member)? {
+            if is_kept_version(resource, &kept) || !self.holds_only_copies_of(resource, member)? {
                 continue;
             }
             let Some(plan) = self.echo_deletion_plan(resource, true)? else {
                 continue;
             };
             match self.remove_echo(library, resource, plan, operation) {
-                Some(true) => removed = true,
+                Some(true) => removed.push(resource.id.clone()),
                 Some(false) => {}
                 None => return Ok(removed),
             }
@@ -417,11 +434,15 @@ impl SqliteLibraryBackend {
             read = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
             &read
         };
-        let mut removed = self.remove_earlier_copies(library, Some(snapshot), operation)?;
+        let mut removed = !self
+            .remove_earlier_copies(library, Some(snapshot), operation)?
+            .is_empty();
+        let kept = self.with_index_store(|store| store.kept_versions())?;
         let command_slugs = command_slugs(&snapshot.resources);
         let candidates = snapshot
             .resources
             .iter()
+            .filter(|resource| !is_kept_version(resource, &kept))
             .filter_map(|resource| {
                 if echo_shape(
                     resource,
@@ -457,10 +478,18 @@ impl SqliteLibraryBackend {
             }
             // An earlier Kitling's marked copies outside that harness's folder go to the Trash, each
             // checked again right before it moves; one that fails to move keeps the echo.
-            if let Some(echo) = &command_echo
-                && !self.trash_echo_folders(resource, &snapshot.resources, echo)
-            {
-                continue;
+            if let Some(echo) = &command_echo {
+                for source in &resource.sources {
+                    if echo
+                        .loose
+                        .contains(&crate::artifact_path(&source.logical_path).into())
+                    {
+                        self.record_before_removal(source, &snapshot.installation_receipts)?;
+                    }
+                }
+                if !self.trash_echo_folders(resource, &snapshot.resources, echo) {
+                    continue;
+                }
             }
             let keep_sources = other_resource_owns_source(resource, snapshot);
             let Some(plan) = self.echo_deletion_plan(resource, keep_sources)? else {
@@ -488,10 +517,23 @@ impl SqliteLibraryBackend {
         plan: ResourceDeletionPlan,
         operation: &OperationContext,
     ) -> Option<bool> {
-        let deletion = LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
+        let plan = if self.preview {
+            self.library_only_deletion(resource, operation)
+        } else {
+            Ok(Some(plan))
         };
-        match self.execute_mutation(library, &deletion, &operation.ledger_step()) {
+        let deleted = match plan {
+            Ok(Some(plan)) => self.execute_mutation(
+                library,
+                &LibraryMutation::DeleteResource {
+                    plan: Box::new(plan),
+                },
+                &operation.ledger_step(),
+            ),
+            Ok(None) => return Some(false),
+            Err(error) => Err(error),
+        };
+        match deleted {
             Ok(OperationResult::Completed(_)) => {
                 tracing::info!(
                     resource_id = %resource.id,
@@ -510,6 +552,30 @@ impl SqliteLibraryBackend {
                 Some(false)
             }
         }
+    }
+
+    /// What a preview deletes of the echo `resource`: only what its copy of the Library has of it,
+    /// so the Library ends as Setup would leave it and no copy on disk is touched.
+    fn library_only_deletion(
+        &self,
+        resource: &Resource,
+        operation: &OperationContext,
+    ) -> Result<Option<ResourceDeletionPlan>, SqliteLibraryBackendError> {
+        self.with_authoritative_index_store(|store| {
+            let mut snapshot = store.authoritative_metadata_snapshot()?;
+            let receipts = snapshot.installation_receipts.len();
+            snapshot
+                .installation_receipts
+                .retain(|receipt| receipt.resource_id != resource.id);
+            if snapshot.installation_receipts.len() != receipts {
+                store.publish_authoritative_receipts(
+                    &snapshot,
+                    &format!("preview-echo-{}-{}", resource.id, operation.ledger_id()),
+                )?;
+            }
+            Ok(())
+        })?;
+        self.echo_deletion_plan(resource, true)
     }
 
     /// Whether every copy of `resource` on disk is, byte for byte, what delivery writes there for

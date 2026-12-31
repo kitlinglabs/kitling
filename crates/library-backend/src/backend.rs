@@ -944,6 +944,16 @@ impl LibraryObservationPort for SqliteLibraryBackend {
         self.has_setup_to_undo().map(OperationResult::Completed)
     }
 
+    fn read_unsettled_choices(
+        &mut self,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<engine::setup::UnsettledChoice>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.unsettled_choices().map(OperationResult::Completed)
+    }
+
     fn undo_setup(
         &mut self,
         operation: &OperationContext,

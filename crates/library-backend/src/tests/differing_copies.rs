@@ -819,3 +819,62 @@ fn adopt_fix_lint_copies(
     };
     Ok((command.clone(), coordinator.review(&command.id)?))
 }
+
+/// A replacement stops after the original is recorded for Undo setup and before the folder moves,
+/// and the person goes on editing their folder meanwhile. Undo gives back what the retry replaced.
+#[cfg(unix)]
+#[test]
+fn undo_gives_back_an_original_whose_replacement_first_stopped_before_the_move()
+-> Result<(), Box<dyn Error>> {
+    const LATER: &str =
+        "---\nname: code-review\ndescription: My own review\n---\n\n# Edited meanwhile\n";
+    for stopped_only in [true, false] {
+        let library = tempdir()?;
+        let home = tempdir()?;
+        for (root, content) in [(".claude", LIBRARY_SKILL), (".codex", USER_SKILL)] {
+            let folder = home.path().join(root).join("skills/code-review");
+            fs::create_dir_all(&folder)?;
+            fs::write(folder.join("SKILL.md"), content)?;
+        }
+        let environment = installed_home_environment(home.path().canonicalize()?);
+        let backend = SqliteLibraryBackend::new(library.path(), environment.clone());
+        let fixture = CopyFixture {
+            coordinator: test_coordinator(backend.clone()),
+            library,
+            home,
+            environment,
+        };
+        fixture.scan_and_adopt()?;
+        let resource_id = fixture.resource()?.id.clone();
+        let codex = fixture.codex_user_target()?;
+        let skill = fixture
+            .home
+            .path()
+            .join(".codex/skills/code-review/SKILL.md");
+        let edited = skill.clone();
+        backend.on_copy_sync(CopySyncHookPoint::OriginalRecorded, move || {
+            fs::write(&edited, LATER).unwrap_or_else(|error| panic!("{error}"));
+        });
+        let replace = || {
+            fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+                resource_id: resource_id.clone(),
+                target_ids: vec![codex.clone()],
+            })
+        };
+        let stopped = replace();
+        assert!(
+            matches!(&stopped, Err(error) if error.to_string().contains("the copy changed")),
+            "{stopped:?}"
+        );
+        assert_eq!(fs::read_to_string(&skill)?, LATER, "nothing moved");
+        if !stopped_only {
+            replace()?;
+            assert!(!skill.exists(), "the retry replaced it");
+        }
+        fixture.coordinator.execute(LibraryCommand::UndoSetup {
+            generation: fixture.coordinator.current_generation()?,
+        })?;
+        assert_eq!(fs::read_to_string(&skill)?, LATER);
+    }
+    Ok(())
+}
