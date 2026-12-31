@@ -41,6 +41,7 @@ pub mod harness_plugin_adoptions;
 mod index_validation;
 mod installation_history;
 mod installations;
+mod instruction_files;
 mod migrations;
 mod native_sources;
 mod open;

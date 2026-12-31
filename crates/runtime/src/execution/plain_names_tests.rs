@@ -72,6 +72,8 @@ impl PlainHome {
                 HarnessId::Cursor => ".cursor",
                 HarnessId::Amp => ".config/amp",
                 HarnessId::OpenCode => ".config/opencode",
+                HarnessId::Omp => ".omp/agent",
+                HarnessId::Antigravity => ".gemini/config",
                 other => return Err(format!("no folder known for {other:?}").into()),
             };
             std::fs::create_dir_all(home.join(folder))?;
@@ -2319,6 +2321,99 @@ fn adoption_names_no_item_it_removed_again() -> TestResult {
     assert!(
         resource_ids.iter().all(|id| kept.contains(id)),
         "{resource_ids:?} are not all in {kept:?}"
+    );
+    Ok(())
+}
+
+/// Antigravity's own AGENTS.md, over which Claude Code's CLAUDE.md was then put: both items have
+/// a record of the one file.
+fn home_with_one_file_under_two_instructions() -> TestResult<PlainHome> {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |home| {
+        write(&home.join(".claude/CLAUDE.md"), "# Team rules\n")?;
+        write(&home.join(".gemini/config/AGENTS.md"), "# My notes\n")
+    })?;
+    home.settle()?;
+    let claudes = home.instruction_from(".claude/CLAUDE.md")?;
+    mutate(
+        &home.harness,
+        engine::mutations::LibraryMutation::ReplaceInstructionFile {
+            resource_id: claudes,
+            target_id: "antigravity:user:user".to_owned(),
+        },
+    )?;
+    Ok(home)
+}
+
+impl PlainHome {
+    /// The Instruction Kitling found at `path`.
+    fn instruction_from(&self, path: &str) -> TestResult<domain::identifiers::ResourceId> {
+        let path = self.home.join(path);
+        Ok(self
+            .snapshot()?
+            .resources
+            .into_iter()
+            .find(|resource| {
+                resource.kind == ResourceKind::Instruction
+                    && resource.sources.iter().any(|source| {
+                        source.status != domain::resource::SourceStatus::Missing
+                            && Path::new(&source.real_path) == path
+                    })
+            })
+            .ok_or_else(|| format!("no Instruction found at {}", path.display()))?
+            .id
+            .clone())
+    }
+
+    /// The Instructions the status and Usage list under `harness`.
+    fn instructions_in(&self, harness: HarnessId) -> TestResult<(Vec<String>, Vec<String>)> {
+        let mut store = storage::library_store::LibraryStore::open(self.library())?;
+        let listed = store
+            .read_model(&storage::library_store::AwaitedDelivery::default(), None)?
+            .global_instructions
+            .iter()
+            .filter(|entry| entry.harnesses.contains(&harness))
+            .map(|entry| entry.id.clone())
+            .collect();
+        let used = store
+            .usage_evidence(
+                engine::insights::activity::ActivityWindow::Days30,
+                1_800_000_000_000,
+            )?
+            .resources
+            .iter()
+            .filter(|resource| {
+                resource
+                    .deliveries
+                    .iter()
+                    .any(|delivery| delivery.harness == harness)
+            })
+            .map(|resource| resource.resource_id.to_string())
+            .collect();
+        Ok((listed, used))
+    }
+}
+
+#[test]
+fn one_file_under_two_instructions_counts_once_for_the_one_it_holds() -> TestResult {
+    let home = home_with_one_file_under_two_instructions()?;
+    let file = home.home.join(".gemini/config/AGENTS.md");
+    let claudes = home.instruction_from(".claude/CLAUDE.md")?.to_string();
+    let antigravitys = home
+        .instruction_from(".gemini/config/AGENTS.md")?
+        .to_string();
+    assert_ne!(claudes, antigravitys, "both have a record of the file");
+    let only = |id: &String| (vec![id.clone()], vec![id.clone()]);
+
+    assert_eq!(
+        home.instructions_in(HarnessId::Antigravity)?,
+        only(&claudes)
+    );
+
+    // Whatever was recorded last, the file says whose it is.
+    std::fs::write(&file, "# My notes\n")?;
+    assert_eq!(
+        home.instructions_in(HarnessId::Antigravity)?,
+        only(&antigravitys)
     );
     Ok(())
 }

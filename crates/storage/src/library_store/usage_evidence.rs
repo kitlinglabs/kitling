@@ -551,6 +551,7 @@ impl LibraryStore {
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
     ) -> Result<(), LibraryError> {
+        let superseded = self.superseded_instruction_files()?;
         let mut copies = Vec::new();
         for (resource_id, harness, scope, path, is_install) in super::query_vec(
             &self.connection,
@@ -584,6 +585,13 @@ impl LibraryStore {
             };
             let harness = stored_harness(&harness)?;
             let scope = stored_scope(&scope)?;
+            // The harness loads that file once, as the Instruction whose content it has.
+            if path
+                .as_deref()
+                .is_some_and(|path| superseded.holds(&resource_id, harness, scope, path))
+            {
+                continue;
+            }
             if resource.off {
                 let origin = if is_install {
                     OffCopyOrigin::ModifiedCopy

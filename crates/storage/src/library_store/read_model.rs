@@ -2,6 +2,7 @@
 
 use super::SqliteResultExt as _;
 use super::authority_metadata::{installation_attention, installed_target_count};
+use super::instruction_files::SupersededInstructionFiles;
 use super::operations::{operation_count, running_operations};
 use super::{
     AwaitedDelivery, GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryAttention, LibraryReadModel,
@@ -10,7 +11,10 @@ use super::{
     usize_from_i64,
 };
 use crate::LibraryError;
-use domain::{harness::HarnessId, resource::SourceStatus};
+use domain::{
+    harness::HarnessId,
+    resource::{Scope, SourceStatus},
+};
 use engine::{
     queries::ResourcePageRequest,
     read_models::{MAX_PROJECT_SUMMARIES, ProjectSummary},
@@ -121,6 +125,7 @@ impl LibraryStore {
     fn global_instruction_entries(
         &self,
     ) -> Result<Vec<engine::read_models::GlobalInstructionEntry>, LibraryError> {
+        let superseded = self.superseded_instruction_files()?;
         super::query_vec(
             &self.connection,
             &format!(
@@ -142,8 +147,9 @@ impl LibraryStore {
                 .sources
                 .iter()
                 .filter(|source| {
-                    source.scope == domain::resource::Scope::User
+                    source.scope == Scope::User
                         && source.status != SourceStatus::Missing
+                        && !superseded.holds(&id, source.harness, Scope::User, &source.real_path)
                 })
                 .collect::<Vec<_>>();
             let mut harnesses = Vec::new();
@@ -180,7 +186,7 @@ impl LibraryStore {
             {
                 harnesses.push(harness);
             }
-            let delivered_as = self.delivered_file_names(&id)?;
+            let delivered_as = self.delivered_file_names(&id, &superseded)?;
             for (harness, _) in &delivered_as {
                 if !harnesses.contains(harness) {
                     harnesses.push(*harness);
@@ -202,8 +208,9 @@ impl LibraryStore {
     fn delivered_file_names(
         &self,
         resource_id: &str,
+        superseded: &SupersededInstructionFiles,
     ) -> Result<Vec<(HarnessId, String)>, LibraryError> {
-        super::query_vec(
+        let delivered = super::query_vec(
             &self.connection,
             "SELECT harness, artifact_root FROM installations
              WHERE resource_id = ?1 AND scope = 'user'
@@ -212,15 +219,19 @@ impl LibraryStore {
             params![resource_id],
             "query harnesses an instruction is delivered to",
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )?
-        .into_iter()
-        .map(|(harness, path)| {
+        )?;
+        let mut names = Vec::with_capacity(delivered.len());
+        for (harness, path) in delivered {
+            let harness = super::stored_harness(&harness)?;
+            if superseded.holds(resource_id, harness, Scope::User, &path) {
+                continue;
+            }
             let name = Path::new(&path)
                 .file_name()
                 .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-            Ok((super::stored_harness(&harness)?, name))
-        })
-        .collect()
+            names.push((harness, name));
+        }
+        Ok(names)
     }
 
     /// Executes the indexed collection request used by the engine Interface.
