@@ -451,6 +451,23 @@ pub struct TakenCopy {
     pub target_ids: Vec<String>,
     pub path: String,
     pub reason: TakenCopyReason,
+    /// What the copy holds, for a [`TakenCopyReason::NameTaken`]. Copies in several folders that
+    /// hold the same files are one entry, whose `path` is the first of them.
+    pub version: Option<CopyVersion>,
+}
+
+/// The person's own version of a Resource, as its copies in harness folders hold it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyVersion {
+    /// Of its files: what [`crate::mutations::LibraryMutation::UseHarnessCopy`] takes.
+    pub digest: String,
+    /// When the newest file of any of its copies was last changed.
+    pub edited_at_ms: Option<i64>,
+    /// When the Library's version it differs from was made.
+    pub library_changed_at_ms: Option<i64>,
+    /// Whether it can become the Library's version: not when the harness writes this kind in
+    /// another file format than the Library's file.
+    pub can_use: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

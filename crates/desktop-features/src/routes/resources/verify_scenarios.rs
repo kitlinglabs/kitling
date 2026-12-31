@@ -232,7 +232,10 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::name("− Your Library")))
             .expect(Expectation::Present(Query::name("+ Codex")))
             .expect(Expectation::Present(Query::button("Keep both")))
-            .expect(Expectation::Present(Query::button("Use Library version"))),
+            .expect(Expectation::Present(Query::button("Use Library version")))
+            .expect(Expectation::Present(Query::button(
+                "Use version from Codex",
+            ))),
         // After a save, the open details still say which harness kept its own version and offer
         // the review, so no notification repeats it.
         opened("other-version-saved")?
@@ -260,6 +263,15 @@ fn other_version() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::Click(Query::button("Review")))
             .act(Act::WaitMs(1_000))
             .act(Act::Click(Query::button("Use Library version")))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Absent(line.clone()))
+            .expect(Expectation::Absent(Query::name(
+                "release-check, Skill in the Library, Not synced to Codex",
+            ))),
+        opened("other-version-used")?
+            .act(Act::Click(Query::button("Review")))
+            .act(Act::WaitMs(1_000))
+            .act(Act::Click(Query::button("Use version from Codex")))
             .act(Act::WaitMs(4_000))
             .expect(Expectation::Absent(line.clone()))
             .expect(Expectation::Absent(Query::name(

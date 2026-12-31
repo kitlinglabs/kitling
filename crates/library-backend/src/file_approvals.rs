@@ -88,14 +88,16 @@ impl SqliteLibraryBackend {
         mutation: &LibraryMutation,
         operation: &OperationContext,
     ) -> Option<Capabilities> {
-        let LibraryMutation::UpdateResource { input, .. } = mutation else {
-            return None;
+        let resource_id = match mutation {
+            LibraryMutation::UpdateResource { input, .. } => &input.id,
+            LibraryMutation::UseHarnessCopy { resource_id, .. } => resource_id,
+            _ => return None,
         };
         if operation.actor().kind() == ActorKind::Cli {
             return None;
         }
         self.with_projection_index_store(|store| {
-            let Some((resource, bundle)) = store.resource_with_files(input.id.as_str())? else {
+            let Some((resource, bundle)) = store.resource_with_files(resource_id.as_str())? else {
                 return Ok(None);
             };
             let Some(manifest) = resource

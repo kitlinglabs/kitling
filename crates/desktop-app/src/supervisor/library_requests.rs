@@ -202,6 +202,7 @@ fn pending_change(mutation: &LibraryMutation) -> Option<(Vec<ResourceId>, Expect
         | LibraryMutation::ExcludeTarget { .. }
         | LibraryMutation::ReplaceInstructionFile { .. }
         | LibraryMutation::SyncCopies { .. }
+        | LibraryMutation::UseHarnessCopy { .. }
         | LibraryMutation::InstallFromUpstream { .. }
         | LibraryMutation::ResolveUpstream { .. }
         | LibraryMutation::AddUpstreamMembers { .. }

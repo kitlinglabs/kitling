@@ -897,6 +897,87 @@ pub(crate) fn taken_copy_replace_mutation(
     })
 }
 
+/// Use version from …: the person's own copy at `index` becomes the Library's version. `None`
+/// unless that line is a name taken by a version the Library can hold.
+pub(crate) fn taken_copy_use_mutation(
+    detail: &engine::read_models::ResourceDetail,
+    index: usize,
+) -> Option<engine::mutations::LibraryMutation> {
+    let copy = detail.taken_copies.get(index)?;
+    let version = copy.version.as_ref().filter(|version| version.can_use)?;
+    Some(engine::mutations::LibraryMutation::UseHarnessCopy {
+        resource_id: detail.resource.id.clone(),
+        target_id: copy.target_ids.first()?.clone(),
+        digest: version.digest.clone(),
+        expected_head_revision_id: detail.head_revision_id.clone(),
+    })
+}
+
+/// "Use version from Codex and Cursor".
+pub(super) fn use_harness_version(harnesses: &str) -> String {
+    format!("Use version from {harnesses}")
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum VersionSide {
+    Library,
+    Harness,
+}
+
+/// How far apart two versions were last changed before one is called the newer.
+const CLEARLY_NEWER_MS: i64 = 60_000;
+
+/// The side that was changed last, when that is clear. The Library's version of an item it took
+/// from a harness is only known to be as old as that, so it is never the newer one.
+pub(super) fn newer_side(
+    version: &engine::read_models::CopyVersion,
+    head_origin: Option<&domain::revision::RevisionOrigin>,
+) -> Option<VersionSide> {
+    let ahead = version
+        .edited_at_ms?
+        .checked_sub(version.library_changed_at_ms?)?;
+    if ahead >= CLEARLY_NEWER_MS {
+        Some(VersionSide::Harness)
+    } else if ahead <= -CLEARLY_NEWER_MS && !was_taken_in(head_origin) {
+        Some(VersionSide::Library)
+    } else {
+        None
+    }
+}
+
+const fn was_taken_in(origin: Option<&domain::revision::RevisionOrigin>) -> bool {
+    matches!(
+        origin,
+        Some(domain::revision::RevisionOrigin::AdoptedFromSource { .. })
+    )
+}
+
+/// "changed Dec 31, 14:02" for the Library's version and the harness's; "added …" for a Library
+/// version taken from a harness then. `None` for a time that isn't known; one ahead of the clock
+/// reads as now.
+pub(super) fn version_dates(
+    version: &engine::read_models::CopyVersion,
+    head_origin: Option<&domain::revision::RevisionOrigin>,
+    now: chrono::DateTime<chrono::Local>,
+) -> [Option<String>; 2] {
+    let date = |at_ms: Option<i64>, did: &str| {
+        let at = chrono::DateTime::from_timestamp_millis(at_ms?)?.min(now.to_utc());
+        Some(format!(
+            "{did} {}",
+            super::version_history::parsed_version_time_label(at.fixed_offset(), now)
+        ))
+    };
+    let library = if was_taken_in(head_origin) {
+        "added"
+    } else {
+        "changed"
+    };
+    [
+        date(version.library_changed_at_ms, library),
+        date(version.edited_at_ms, "changed"),
+    ]
+}
+
 /// "Cursor also loads this from Claude Code": where the person turned the Resource off and the
 /// harness has it all the same.
 pub(crate) fn also_loaded_lines(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
@@ -1090,6 +1171,7 @@ pub(crate) fn delivery_choice_failed(
     use engine::mutations::LibraryMutation;
     let action = match mutation {
         LibraryMutation::SyncCopies { .. } => "Couldn’t sync the copy",
+        LibraryMutation::UseHarnessCopy { .. } => "Couldn’t use that version",
         LibraryMutation::ExcludeTarget { .. } => "Couldn’t keep their copy",
         LibraryMutation::ReplaceInstructionFile { .. } => "Couldn’t replace the file",
         LibraryMutation::IncludeTarget { .. } => "Couldn’t send it there",

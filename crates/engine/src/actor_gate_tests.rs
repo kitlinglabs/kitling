@@ -180,7 +180,13 @@ fn only_the_app_makes_the_users_other_decisions() -> Result<(), Box<dyn Error>> 
         },
         LibraryMutation::SyncCopies {
             resource_id: resource(),
-            target_ids: vec![target_id],
+            target_ids: vec![target_id.clone()],
+        },
+        LibraryMutation::UseHarnessCopy {
+            resource_id: resource(),
+            target_id,
+            digest: "digest".to_owned(),
+            expected_head_revision_id: test_id("revision"),
         },
         LibraryMutation::DeclineFiles {
             resource_id: resource(),

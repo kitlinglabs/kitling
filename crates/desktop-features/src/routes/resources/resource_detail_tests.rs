@@ -207,6 +207,7 @@ fn with_edited_copy(
         reason: engine::read_models::TakenCopyReason::Unreadable(
             "its frontmatter isn't valid".into(),
         ),
+        version: None,
     }];
     detail
 }

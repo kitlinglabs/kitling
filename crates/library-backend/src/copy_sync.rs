@@ -24,7 +24,7 @@ use domain::{
 use engine::{
     applications::{MutationExecution, OperationResult},
     ids::LibraryId,
-    mutations::LibraryMutation,
+    mutations::{LibraryMutation, MutationOutcome},
     operation::OperationContext,
     read_models::{OtherResource, ResourceDetail, TakenCopyReason},
     target_application::{TargetApplicationError, TargetInstallPlan},
@@ -62,22 +62,171 @@ impl SqliteLibraryBackend {
         let mut last = None;
         for copy in copies {
             if let Some(result) = self.take_over_copy(library, &detail, copy, operation)? {
-                if matches!(result, OperationResult::Completed(_)) {
-                    // The lists are read again before anything plans or reviews these Targets.
-                    for target in matching_syncable_targets(&detail, copy) {
-                        self.taken_names.planned(
-                            detail.resource.id.as_str(),
-                            (target.id.as_str(), target.harness, target.scope),
-                            false,
-                        );
-                    }
-                }
                 last = Some(result);
             }
         }
+        // The lists are read again before anything else looks at these Targets.
+        self.read_reviewed_detail(library, resource_id, operation)?;
         last.ok_or_else(|| {
             SqliteLibraryBackendError::conflict("the copy already holds Kitling's version")
         })
+    }
+
+    /// Use the harness's version: its content becomes the Library's, then each folder the copies
+    /// hold it in is brought to what Kitling keeps there, as [`Self::sync_copies`] does.
+    pub(super) fn use_harness_copy(
+        &mut self,
+        library: &LibraryId,
+        mutation: &LibraryMutation,
+        (resource_id, digest): (&ResourceId, &str),
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        let OperationResult::Completed(mut taken) =
+            self.execute_mutation(library, mutation, operation)?
+        else {
+            return Ok(OperationResult::Cancelled);
+        };
+        // The version is in the Library whatever happens here: a copy left differing keeps its
+        // line, and the person can settle it there.
+        match self.settle_copies_holding(library, resource_id, digest, operation) {
+            Ok(Some(settled)) => taken.read_model = settled.read_model,
+            Ok(None) => {}
+            Err(error) => tracing::warn!(
+                resource_id = %resource_id,
+                %error,
+                "could not settle a harness copy whose version the Library took"
+            ),
+        }
+        Ok(OperationResult::Completed(taken))
+    }
+
+    fn settle_copies_holding(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        digest: &str,
+        operation: &OperationContext,
+    ) -> Result<Option<MutationExecution>, SqliteLibraryBackendError> {
+        let step = operation.ledger_step();
+        let OperationResult::Completed(detail) =
+            self.read_reviewed_detail(library, resource_id, &step)?
+        else {
+            return Ok(None);
+        };
+        let Some(copy) = detail.taken_copies.iter().find(|copy| {
+            copy.version
+                .as_ref()
+                .is_some_and(|version| version.digest == digest)
+        }) else {
+            return Ok(None);
+        };
+        Ok(
+            match self.sync_copies(library, resource_id, &copy.target_ids, &step)? {
+                OperationResult::Completed(settled) => Some(settled),
+                OperationResult::Cancelled => None,
+            },
+        )
+    }
+
+    /// Records the person's own copy at `target_id` as the Library's new version.
+    pub(super) fn take_harness_copy(
+        &self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        (target_id, digest): (&str, &str),
+        expected_head: &RevisionId,
+        operation: &OperationContext,
+    ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
+        let OperationResult::Completed(detail) =
+            self.read_reviewed_detail(library, resource_id, operation)?
+        else {
+            return Err(SqliteLibraryBackendError::conflict(
+                "the Library closed before the copy was read",
+            ));
+        };
+        if detail.head_revision_id != *expected_head {
+            return Err(SqliteLibraryBackendError::conflict(
+                "the Library has a newer version than the one compared",
+            ));
+        }
+        let changed =
+            || SqliteLibraryBackendError::conflict("the copy changed since it was compared");
+        let copy = detail
+            .taken_copies
+            .iter()
+            .find(|copy| copy.target_ids.iter().any(|id| id == target_id))
+            .ok_or_else(changed)?;
+        let version = copy.version.as_ref().ok_or_else(changed)?;
+        if version.digest != digest {
+            return Err(changed());
+        }
+        if !version.can_use {
+            return Err(SqliteLibraryBackendError::conflict(
+                "the harness keeps it in another file format",
+            ));
+        }
+        let resource = &detail.resource;
+        let target = detail
+            .targets
+            .iter()
+            .find(|target| target.id.as_str() == target_id)
+            .ok_or_else(changed)?;
+        let path = Path::new(&copy.path);
+        let raw = read_readable_copy(path, resource)?;
+        if harnesses::fingerprint::bundle_fingerprint(&raw.manifest(resource)) != digest {
+            return Err(changed());
+        }
+        let files = self
+            .library_form_of_copy(resource, target, &raw.files, raw.single_file)
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::conflict(
+                    "the copy can't be compared with the Library's version",
+                )
+            })?;
+        let sources = matching_sources(resource, path);
+        let origin = sources
+            .first()
+            .cloned()
+            .unwrap_or_else(|| target_copy_origin(path, target, resource, &files.copy_digest));
+        self.use_copy_as_head(resource, files, (&origin, CopyOrigin::EditedInHarness))?;
+        #[cfg(test)]
+        self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
+        let head = self.current_resource(resource_id)?;
+        self.record_sources_holding(&head, digest)?;
+        self.committed_resource_outcome(&head)
+    }
+
+    /// Every tracked copy that holds `digest` now has the bytes read there as its baseline: what
+    /// it holds is in the Library.
+    fn record_sources_holding(
+        &self,
+        resource: &Resource,
+        digest: &str,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let mut settled = Vec::<&str>::new();
+        for source in &resource.sources {
+            if source.status == SourceStatus::Missing
+                || settled.contains(&source.real_path.as_str())
+            {
+                continue;
+            }
+            settled.push(&source.real_path);
+            let path = Path::new(&source.real_path);
+            let Ok(raw) = read_raw_copy(path) else {
+                continue;
+            };
+            if harnesses::fingerprint::bundle_fingerprint(&raw.manifest(resource)) != digest {
+                continue;
+            }
+            let copy_digest = raw.into_copy_files(resource).copy_digest;
+            self.record_sources_taken_over(
+                &resource.id,
+                resource.bundle_digest.as_str(),
+                &matching_sources(resource, path),
+                &copy_digest,
+            )?;
+        }
+        Ok(())
     }
 
     /// Refuses automatic sync for any copy that must never be backed up or overwritten.
@@ -358,9 +507,12 @@ impl SqliteLibraryBackend {
                 .ok_or_else(|| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
             let artifact_root = plan_artifact_root(&plan, &rendered_root);
             let raw = read_verified_copy(&artifact_root, &plan, &resource)?;
+            let is_kitlings = self.is_a_rendering(&resource, first, &raw.manifest(&resource));
             let files = raw.into_copy_files(&resource);
             let origin = target_copy_origin(&artifact_root, first, &resource, &files.copy_digest);
-            self.save_copy_version(resource_id, &head, &origin, first.harness, files)?;
+            if !is_kitlings {
+                self.save_copy_version(resource_id, &head, &origin, first.harness, files)?;
+            }
             #[cfg(test)]
             self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         }
@@ -467,14 +619,20 @@ impl SqliteLibraryBackend {
             .iter()
             .find(|source| source.harness == first.harness)
             .unwrap_or(source);
+        #[cfg(test)]
+        self.run_copy_sync_hook(CopySyncHookPoint::BeforePlan);
         let plan = match self.plain_install_plan(resource_id, resource.kind, first, &precondition) {
             Ok(plan) => {
                 #[cfg(test)]
                 self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
                 let raw = read_verified_copy(Path::new(&source.real_path), &plan, &resource)?;
+                // Bytes Kitling wrote hold nothing of the person's to keep.
+                let is_kitlings = self.is_a_rendering(&resource, first, &raw.manifest(&resource));
                 let files = raw.into_copy_files(&resource);
                 let copy_digest = files.copy_digest.clone();
-                self.save_copy_version(resource_id, &head, source, source.harness, files)?;
+                if !is_kitlings {
+                    self.save_copy_version(resource_id, &head, source, source.harness, files)?;
+                }
                 self.record_sources_taken_over(
                     resource_id,
                     resource.bundle_digest.as_str(),
@@ -489,9 +647,12 @@ impl SqliteLibraryBackend {
             Err(error) if changed_copy(&error).is_some() => {
                 let raw = read_readable_copy(Path::new(&source.real_path), &resource)?;
                 let snapshot = raw.fingerprint_snapshot();
+                let is_kitlings = self.is_a_rendering(&resource, first, &raw.manifest(&resource));
                 let files = raw.into_copy_files(&resource);
                 let copy_digest = files.copy_digest.clone();
-                self.save_copy_version(resource_id, &head, source, source.harness, files)?;
+                if !is_kitlings {
+                    self.save_copy_version(resource_id, &head, source, source.harness, files)?;
+                }
                 self.record_sources_taken_over(
                     resource_id,
                     resource.bundle_digest.as_str(),

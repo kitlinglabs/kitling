@@ -81,6 +81,7 @@ operation_kinds! {
     evidence {
         pub(crate) CREATE_HARNESS_INSTRUCTION = "create-harness-instruction" => CREATE_RESOURCE,
         pub(crate) SAVE_EVAL_SUITE = "save-eval-suite" => UPDATE_RESOURCE,
+        pub(crate) USE_HARNESS_COPY = "use-harness-copy" => UPDATE_RESOURCE,
         pub(crate) REPLACE_WITH_FOLDER = "replace-with-folder" => IMPORT_FOLDER,
         pub(crate) EXCLUDE_TARGET = "exclude-target" => INCLUDE_TARGET,
         /// Remove link and Replace link with Kitling's copy: a delivery choice for one Target.

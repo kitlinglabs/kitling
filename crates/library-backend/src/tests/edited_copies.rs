@@ -1989,3 +1989,118 @@ fn a_damaged_resource_still_opens_and_its_files_can_be_restored() -> Result<(), 
     assert_eq!(delivered.detail()?.shown_files, ShownFiles::Own);
     Ok(())
 }
+
+const OWN_HEADING: &str = "# My way to review\n\nRead it.\n";
+
+/// [`OWN_HEADING`] as an earlier Kitling delivered it, with the name as another heading.
+fn delivered_with_an_added_heading() -> Result<Delivered, Box<dyn Error>> {
+    let fixture = Delivered::with_resource(|library| {
+        ResourceAuthoring::default()
+            .create_resource(library, skill_input("code-review", OWN_HEADING))?;
+        Ok(())
+    })?;
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let mut snapshot = store.authoritative_metadata_snapshot()?;
+    for receipt in &mut snapshot.installation_receipts {
+        for file in &mut receipt.files {
+            if file.relative_path != "SKILL.md" {
+                continue;
+            }
+            let delivered = fs::read_to_string(&file.absolute_path)?;
+            if !delivered.contains("# code-review\n") {
+                fs::write(
+                    &file.absolute_path,
+                    delivered.replace("# My way", "# code-review\n\n# My way"),
+                )?;
+            }
+            file.digest = harnesses::fingerprint::sha256(fs::read(&file.absolute_path)?);
+        }
+        receipt.digest = harnesses::fingerprint::target_fingerprint(
+            &receipt
+                .files
+                .iter()
+                .map(|file| harnesses::fingerprint::TargetArtifactEntry {
+                    path: file.absolute_path.clone(),
+                    digest: file.digest.clone(),
+                    executable: file.executable,
+                    kind: harnesses::fingerprint::TargetEntryKind::File,
+                    size: 0,
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    store.publish_authoritative_snapshot(&snapshot, "an-earlier-kitling")?;
+    drop(store);
+    Ok(fixture)
+}
+
+#[test]
+fn an_edit_to_a_copy_with_an_added_heading_leaves_that_heading_out() -> Result<(), Box<dyn Error>> {
+    let fixture = delivered_with_an_added_heading()?;
+    let versions = fixture.version_count()?;
+    fixture.observe_after_quiet()?;
+    assert_eq!(fixture.version_count()?, versions, "nothing was edited");
+
+    let old = fixture.copy_text(HarnessId::ClaudeCode)?;
+    assert!(old.contains("# code-review\n\n# My way"), "{old}");
+    fixture.edit_copy(
+        HarnessId::ClaudeCode,
+        &old.replace("Read it.", "Read it twice."),
+    )?;
+    fixture.observe_after_quiet()?;
+    assert_eq!(
+        fixture.library_text()?.trim(),
+        "# My way to review\n\nRead it twice."
+    );
+    assert_eq!(fixture.version_count()?, versions + 1);
+    Ok(())
+}
+
+#[test]
+fn an_edit_over_kitlings_own_bytes_is_kept_before_it_is_written_over() -> Result<(), Box<dyn Error>>
+{
+    let fixture = delivered_with_an_added_heading()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let target_id = fixture
+        .receipt(HarnessId::ClaudeCode)?
+        .ok_or("no receipt")?
+        .target_id
+        .to_string();
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let mut snapshot = store.authoritative_metadata_snapshot()?;
+    snapshot.installation_receipts.clear();
+    store.publish_authoritative_snapshot(&snapshot, "receipts-lost")?;
+    drop(store);
+    // The automatic pass takes in the copy it finds, then settles it.
+    let (_, found) = fixture.coordinator.observe_sources()?;
+    fixture.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: found
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.candidate)
+            .collect(),
+    })?;
+    let copy = fixture.home_copy(".claude/skills/code-review/SKILL.md");
+    let edited = fs::read_to_string(&copy)?.replace("Read it.", "Read it twice.");
+    let raced = Arc::new(AtomicBool::new(false));
+    fixture
+        .backend
+        .on_copy_sync(CopySyncHookPoint::BeforePlan, {
+            let (copy, edited, raced) = (copy, edited.clone(), Arc::clone(&raced));
+            move || raced.store(fs::write(&copy, &edited).is_ok(), Ordering::SeqCst)
+        });
+    fixture.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: vec![target_id],
+    })?;
+
+    assert!(raced.load(Ordering::SeqCst), "the copy was taken over");
+    assert!(
+        LibraryStore::open(fixture.library.path())?.revision_holds_file(
+            &resource_id,
+            &harnesses::fingerprint::sha256(edited.as_bytes()),
+        )?,
+        "the edit is in Version history"
+    );
+    Ok(())
+}

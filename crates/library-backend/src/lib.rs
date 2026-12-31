@@ -161,6 +161,7 @@ enum FailurePoint {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CopySyncHookPoint {
+    BeforePlan,
     AfterPlan,
     /// A removed Project's copies are gone, its receipts are not.
     ProjectCopiesRemoved,
@@ -951,7 +952,7 @@ impl SqliteLibraryBackend {
         committed: &mut bool,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
         let (admission, mut outcome) =
-            match self.apply_admitted_mutation(mutation, operation, committed)? {
+            match self.apply_admitted_mutation(library, mutation, operation, committed)? {
                 OperationResult::Completed(applied) => applied,
                 OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
             };
@@ -1011,6 +1012,7 @@ impl SqliteLibraryBackend {
 
     fn commit_step(
         &self,
+        library: &LibraryId,
         mutation: &LibraryMutation,
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationOutcome>, SqliteLibraryBackendError> {
@@ -1024,7 +1026,7 @@ impl SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
         let (admission, outcome) =
-            match self.apply_admitted_mutation(mutation, operation, &mut false)? {
+            match self.apply_admitted_mutation(library, mutation, operation, &mut false)? {
                 OperationResult::Completed(applied) => applied,
                 OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
             };
@@ -1066,6 +1068,7 @@ impl SqliteLibraryBackend {
     /// The admission returned must stay alive until the operation is recorded complete.
     fn apply_admitted_mutation(
         &self,
+        library: &LibraryId,
         mutation: &LibraryMutation,
         operation: &OperationContext,
         committed: &mut bool,
@@ -1099,7 +1102,7 @@ impl SqliteLibraryBackend {
 
         let approved_before = self.approved_permissions_before(mutation, operation);
         let written_before = self.harness_folders_written_by(mutation);
-        let mutation_result = self.apply_mutation(mutation, operation);
+        let mutation_result = self.apply_mutation(library, mutation, operation);
         let outcome = match mutation_result {
             Ok(outcome) => outcome,
             Err(error) => {

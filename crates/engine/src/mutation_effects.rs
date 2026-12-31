@@ -292,6 +292,7 @@ impl LibraryMutation {
             | Self::RemoveLink { .. }
             | Self::ReplaceInstructionFile { .. }
             | Self::SyncCopies { .. }
+            | Self::UseHarnessCopy { .. }
             | Self::InstallFromUpstream { .. }
             | Self::ResolveUpstream { .. }
             | Self::AddUpstreamMembers { .. }
@@ -311,7 +312,8 @@ impl LibraryMutation {
             | Self::CreateHarnessInstruction { .. }
             | Self::UpdateResource { .. }
             | Self::ImportResource { .. }
-            | Self::RestoreRevision { .. } => SettledApprovals::CarriedWhenUnchanged,
+            | Self::RestoreRevision { .. }
+            | Self::UseHarnessCopy { .. } => SettledApprovals::CarriedWhenUnchanged,
             Self::ResolveUpstream { .. } | Self::UseSourceVersion { .. } => {
                 SettledApprovals::Pruned
             }

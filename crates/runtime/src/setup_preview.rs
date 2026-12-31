@@ -505,7 +505,7 @@ fn question(
         version.edited_at_ms = version
             .paths
             .iter()
-            .filter_map(|path| edited_at(path))
+            .filter_map(|path| harnesses::folder_import::edited_at_ms(Path::new(path)))
             .max();
         if index > 0
             && let Some(first) = &first
@@ -585,30 +585,6 @@ fn copy_files(path: &str) -> Option<Vec<engine::read_models::RevisionFile>> {
         })
         .collect();
     Some(upstream_revision_files(files))
-}
-
-/// When a file of the copy at `path` was last changed.
-fn edited_at(path: &str) -> Option<i64> {
-    let copy = Path::new(path);
-    let modified = |file: &Path| {
-        let since = std::fs::metadata(file)
-            .ok()?
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?;
-        i64::try_from(since.as_millis()).ok()
-    };
-    if copy.is_file() {
-        return modified(copy);
-    }
-    harnesses::folder_import::read_copy(copy)
-        .ok()?
-        .iter()
-        .map(|file| Path::new(&file.manifest.relative_path))
-        .filter(|relative| !harnesses::leftovers::is_leftover(relative))
-        .filter_map(|relative| modified(&copy.join(relative)))
-        .max()
 }
 
 trait AddCopy {

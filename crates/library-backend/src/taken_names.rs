@@ -1,17 +1,17 @@
 //! The harnesses each Resource waits for because something else has its name there.
 //!
-//! Finding that out reads harness folders, so a list never does. Each delivery plan and each
-//! detail read keeps what it found here, and the lists read it as last observed.
+//! Finding that out reads harness folders, so a list never does. Each detail read, the app's and
+//! a delivery pass's alike, asks one rule about every user Target
+//! (`SqliteLibraryBackend::names_taken`) and keeps the whole answer here, so the lists never mix
+//! what two reads found.
 
 use domain::harness::HarnessId;
-use domain::resource::Scope;
-use engine::read_models::{ResourceDetail, TakenCopyReason};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The user Targets a name is taken at, with their harnesses.
-type TakenAt = BTreeMap<String, HarnessId>;
+pub(crate) type TakenAt = BTreeMap<String, HarnessId>;
 
 #[derive(Clone, Debug, Default)]
 pub struct TakenNames {
@@ -26,69 +26,20 @@ impl TakenNames {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn update(&self, resource_id: &str, change: impl FnOnce(&mut TakenAt)) {
+    /// Replaces what is known of `resource_id`: every Target something else has its name at now.
+    pub(crate) fn observed(&self, resource_id: &str, taken: TakenAt) {
         let mut by_resource = self.lock();
-        let before = by_resource.get(resource_id).cloned().unwrap_or_default();
-        let mut after = before.clone();
-        change(&mut after);
-        if after == before {
+        let known = by_resource.get(resource_id);
+        if known.map_or_else(|| taken.is_empty(), |known| *known == taken) {
             return;
         }
-        if after.is_empty() {
+        if taken.is_empty() {
             by_resource.remove(resource_id);
         } else {
-            by_resource.insert(resource_id.to_owned(), after);
+            by_resource.insert(resource_id.to_owned(), taken);
         }
         drop(by_resource);
         self.changed.store(true, Ordering::Release);
-    }
-
-    pub(crate) fn planned(
-        &self,
-        resource_id: &str,
-        (target_id, harness, scope): (&str, HarnessId, Scope),
-        taken: bool,
-    ) {
-        if scope != Scope::User {
-            return;
-        }
-        self.update(resource_id, |at| {
-            if taken {
-                at.insert(target_id.to_owned(), harness);
-            } else {
-                at.remove(target_id);
-            }
-        });
-    }
-
-    /// Takes what `detail`, read with its copies reviewed, says of every Target.
-    pub(crate) fn reviewed(&self, detail: &ResourceDetail) {
-        let taken = detail
-            .taken_copies
-            .iter()
-            .filter(|copy| {
-                matches!(
-                    copy.reason,
-                    TakenCopyReason::NameInUse(_) | TakenCopyReason::NameTaken { .. }
-                )
-            })
-            .flat_map(|copy| &copy.target_ids)
-            .filter_map(|id| {
-                detail
-                    .targets
-                    .iter()
-                    .find(|target| target.id == id.as_str() && target.scope == Scope::User)
-            })
-            .map(|target| (target.id.to_string(), target.harness))
-            .collect();
-        self.update(detail.resource.id.as_str(), |at| *at = taken);
-    }
-
-    /// Forgets the Targets `detail` is no longer delivered to: no plan will say they are free.
-    pub fn forget_excluded(&self, detail: &ResourceDetail) {
-        self.update(detail.resource.id.as_str(), |at| {
-            at.retain(|id, _| !detail.excluded_target_ids.contains(id));
-        });
     }
 
     /// Whether the lists show something else now. Clears it.

@@ -138,17 +138,11 @@ impl SqliteLibraryBackend {
                     .iter()
                     .find(|target| target.id == request.target_id.as_str())
                     .and_then(|target| {
-                        let taken = self.persons_copy_in_the_way(
+                        self.persons_copy_in_the_way(
                             &resource,
                             target,
                             &snapshot.installation_receipts,
-                        );
-                        self.taken_names.planned(
-                            &resource.id,
-                            (&target.id, target.harness, target.scope),
-                            taken.is_some(),
-                        );
-                        taken
+                        )
                     }))
             })
             .ok()
@@ -169,7 +163,7 @@ impl SqliteLibraryBackend {
 
     /// The folder or file of the person's own that delivery of `resource` to `target` would
     /// change: no receipt covers it, Kitling never delivered into it, and it holds something
-    /// other than a version of `resource`.
+    /// other than a version of `resource` or what Kitling writes for one.
     pub(super) fn persons_copy_in_the_way(
         &self,
         resource: &Resource,
@@ -185,10 +179,35 @@ impl SqliteLibraryBackend {
             || holds_kitlings_copy(resource, receipts, &path)
             // One that can't be read is a problem delivery itself reports.
             || self.holds_a_version(resource, &path).unwrap_or(true)
+            || self.holds_a_rendering(resource, target, &path)
         {
             return None;
         }
         Some(path)
+    }
+
+    /// The folder or file where `resource` goes at `target` when neither Kitling nor `resource`'s
+    /// own sources account for it, whatever it holds.
+    pub(super) fn unclaimed_copy(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+        receipts: &[InstallationReceipt],
+    ) -> Option<PathBuf> {
+        let path = self.delivery_location(resource, target)?;
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        let is_source = || {
+            resource.sources.iter().any(|source| {
+                source.status != SourceStatus::Missing
+                    && [&source.logical_path, &source.real_path]
+                        .into_iter()
+                        .any(|known| same_path(Path::new(known), &path))
+            })
+        };
+        (!metadata.file_type().is_symlink()
+            && !holds_kitlings_copy(resource, receipts, &path)
+            && !is_source())
+        .then_some(path)
     }
 
     /// The person's own copy that `target`'s harness loads from a folder Kitling doesn't deliver
@@ -210,25 +229,60 @@ impl SqliteLibraryBackend {
         let path = PathBuf::from(super::source_reconciliation::logical_artifact_path(
             &source.logical_path,
         ));
-        (self.holds_a_version(&detail.resource, &path) == Some(false)).then_some(path)
+        (self.holds_a_version(&detail.resource, &path) == Some(false)
+            && !self.holds_a_rendering(&detail.resource, target, &path))
+        .then_some(path)
+    }
+
+    /// Whether the copy at `path` is what Kitling writes for `resource`'s current version at
+    /// `target`, now or with the heading it once added above a Skill's own.
+    pub(super) fn holds_a_rendering(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+        path: &Path,
+    ) -> bool {
+        copy_manifest(resource, path)
+            .is_some_and(|copy| self.is_a_rendering(resource, target, &copy))
+    }
+
+    /// [`Self::holds_a_rendering`] for the files of a copy already read, as [`copy_manifest`]
+    /// names them.
+    pub(super) fn is_a_rendering(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+        copy: &[domain::resource::ResourceFile],
+    ) -> bool {
+        let Ok(Some(delivery)) = self.with_index_store(|store| {
+            store.delivery_resource_with_files(&crate::RULES, resource.id.as_str())
+        }) else {
+            return false;
+        };
+        let Ok(rendered) = harnesses::catalog::render(&delivery.resource, &delivery.bundle, target)
+        else {
+            return false;
+        };
+        let holds = |artifact: &harnesses::catalog::TargetArtifact| {
+            copy.len() == artifact.files.len()
+                && copy.iter().all(|file| {
+                    artifact.files.iter().any(|written| {
+                        // A single file's name is the Library's in `copy`.
+                        (!artifact.directory || written.target_relative_path == file.relative_path)
+                            && written.executable == file.executable
+                            && harnesses::fingerprint::sha256(&written.content) == file.digest
+                    })
+                })
+        };
+        holds(&rendered)
+            || harnesses::catalog::with_former_heading(&delivery.resource, &rendered)
+                .is_some_and(|former| holds(&former))
     }
 
     /// Whether the copy at `path` holds exactly a version of `resource` the Library has; `None`
     /// when it can't be read.
     fn holds_a_version(&self, resource: &Resource, path: &Path) -> Option<bool> {
-        let files = harnesses::folder_import::read_copy(path).ok()?;
-        let single_file = path.is_file();
-        let manifest = files
-            .into_iter()
-            .map(|file| file.manifest)
-            .filter(|file| !crate::edit_review::is_noise(&file.relative_path))
-            .map(|mut file| {
-                if single_file {
-                    file.relative_path.clone_from(&resource.entrypoint_path);
-                }
-                file
-            })
-            .collect::<Vec<_>>();
+        let manifest = copy_manifest(resource, path)?;
         // The Library may have taken the folder in with its leftovers.
         let without_leftovers = resource
             .files
@@ -289,6 +343,36 @@ impl SqliteLibraryBackend {
         .ok()
         .flatten()
     }
+}
+
+/// The files of the copy at `path` without leftovers, a single file under the name the Library
+/// gives it. `None` when it can't be read.
+pub(super) fn copy_manifest(
+    resource: &Resource,
+    path: &Path,
+) -> Option<Vec<domain::resource::ResourceFile>> {
+    let files = harnesses::folder_import::read_copy(path).ok()?;
+    Some(manifest_of(
+        resource,
+        files.into_iter().map(|file| file.manifest),
+        path.is_file(),
+    ))
+}
+
+pub(super) fn manifest_of(
+    resource: &Resource,
+    files: impl Iterator<Item = domain::resource::ResourceFile>,
+    single_file: bool,
+) -> Vec<domain::resource::ResourceFile> {
+    files
+        .filter(|file| !crate::edit_review::is_noise(&file.relative_path))
+        .map(|mut file| {
+            if single_file {
+                file.relative_path.clone_from(&resource.entrypoint_path);
+            }
+            file
+        })
+        .collect()
 }
 
 /// The copy of `resource` that `target`'s harness has: delivered there, or adopted from there.

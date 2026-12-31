@@ -256,6 +256,7 @@ fn edited_copy(target_id: &str) -> engine::read_models::TakenCopy {
         reason: engine::read_models::TakenCopyReason::Unreadable(
             "its frontmatter isn't valid".into(),
         ),
+        version: None,
     }
 }
 
@@ -1129,6 +1130,7 @@ fn taken_copies_detail() -> engine::read_models::ResourceDetail {
             reason: engine::read_models::TakenCopyReason::CouldntUpdate(
                 "the folder is read-only".into(),
             ),
+            version: None,
         },
         engine::read_models::TakenCopy {
             target_ids: vec!["claude-code:user:user".into()],
@@ -1136,6 +1138,7 @@ fn taken_copies_detail() -> engine::read_models::ResourceDetail {
             reason: engine::read_models::TakenCopyReason::Unreadable(
                 "its frontmatter isn't valid".into(),
             ),
+            version: None,
         },
     ];
     detail
@@ -1152,6 +1155,7 @@ fn an_edited_copy_beside_a_plugin_names_the_plugin_and_offers_keep_mine_and_move
             plugin: "cloudflare".into(),
             installation_id: "receipt-1".into(),
         },
+        version: None,
     }];
     assert_eq!(
         taken_copy_lines(&detail),
@@ -1191,6 +1195,7 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
             name: "fix-lint".into(),
             kind: domain::resource::ResourceKind::Skill,
         }),
+        version: None,
     });
     detail.taken_copies.push(TakenCopy {
         target_ids: vec!["cursor:user:user".into()],
@@ -1199,6 +1204,7 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
             project_id: "project-1".into(),
             project: "comfy-app".into(),
         },
+        version: None,
     });
     assert_eq!(
         taken_copy_lines(&detail),
@@ -1698,6 +1704,7 @@ fn link_lines_say_where_the_link_points_and_offer_only_removing_that_link() {
                 link: "~/.agents/skills/review".into(),
                 points_to: "~/dev/skills/gone".into(),
             },
+            version: None,
         },
         TakenCopy {
             target_ids: vec!["claude-code:user:user".into()],
@@ -1705,6 +1712,7 @@ fn link_lines_say_where_the_link_points_and_offer_only_removing_that_link() {
             reason: TakenCopyReason::LinkOutside {
                 points_to: "~/dev/skills/review".into(),
             },
+            version: None,
         },
     ];
     assert_eq!(
@@ -1745,6 +1753,7 @@ fn a_taken_name_names_the_persons_copy_and_replace_takes_every_harness_reading_i
         reason: TakenCopyReason::NameTaken {
             path: "~/.agents/skills/deploy".into(),
         },
+        version: None,
     }];
     assert_eq!(
         taken_copy_lines(&detail),
@@ -1795,4 +1804,112 @@ fn a_long_harness_list_names_two_and_counts_the_others() {
         super::some_harnesses(&["Codex", "Pi", "Cursor"]),
         "Codex, Pi and Cursor"
     );
+}
+
+fn copy_version(edited_at_ms: i64, library_changed_at_ms: i64) -> engine::read_models::CopyVersion {
+    engine::read_models::CopyVersion {
+        digest: "theirs".into(),
+        edited_at_ms: Some(edited_at_ms),
+        library_changed_at_ms: Some(library_changed_at_ms),
+        can_use: true,
+    }
+}
+
+#[test]
+fn a_harness_version_is_offered_for_the_library_by_the_harnesses_names() {
+    let mut detail = taken_copies_detail();
+    detail.taken_copies = vec![engine::read_models::TakenCopy {
+        target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+        path: "/home/.agents/skills/deploy".into(),
+        reason: engine::read_models::TakenCopyReason::NameTaken {
+            path: "~/.agents/skills/deploy".into(),
+        },
+        version: Some(copy_version(0, 0)),
+    }];
+    assert_eq!(
+        use_harness_version(&harness_list(&copy_harnesses(
+            &detail,
+            &detail.taken_copies[0]
+        ))),
+        "Use version from Codex and Cursor"
+    );
+    assert_eq!(
+        taken_copy_use_mutation(&detail, 0),
+        Some(engine::mutations::LibraryMutation::UseHarnessCopy {
+            resource_id: detail.resource.id.clone(),
+            target_id: "codex:user:user".into(),
+            digest: "theirs".into(),
+            expected_head_revision_id: detail.head_revision_id.clone(),
+        })
+    );
+    if let Some(version) = &mut detail.taken_copies[0].version {
+        version.can_use = false;
+    }
+    assert_eq!(
+        taken_copy_use_mutation(&detail, 0),
+        None,
+        "another file format can't become the Library's"
+    );
+}
+
+#[test]
+fn a_side_leads_the_review_only_when_it_is_clearly_newer() {
+    use domain::revision::RevisionOrigin;
+    let edited = RevisionOrigin::EditedInKitling;
+    let taken_in = RevisionOrigin::AdoptedFromSource { path: "~/x".into() };
+    let minutes = |minutes: i64| minutes * 60_000;
+    for (copy, library, origin, newer) in [
+        (22, 0, &edited, Some(VersionSide::Harness)),
+        (22, 0, &taken_in, Some(VersionSide::Harness)),
+        (0, 22, &edited, Some(VersionSide::Library)),
+        // Taken in then, from a file of unknown age.
+        (0, 22, &taken_in, None),
+        (5, 5, &edited, None),
+    ] {
+        assert_eq!(
+            newer_side(&copy_version(minutes(copy), minutes(library)), Some(origin)),
+            newer,
+            "{copy} {library} {origin:?}"
+        );
+    }
+    let mut unknown = copy_version(minutes(22), 0);
+    unknown.edited_at_ms = None;
+    assert_eq!(newer_side(&unknown, Some(&edited)), None);
+}
+
+#[test]
+fn both_sides_of_a_review_say_when_they_changed() -> Result<(), Box<dyn std::error::Error>> {
+    use chrono::TimeZone as _;
+    use domain::revision::RevisionOrigin;
+    let at = |hour, minute| {
+        chrono::Local
+            .with_ymd_and_hms(2026, 12, 31, hour, minute, 0)
+            .single()
+            .ok_or("no such time")
+    };
+    let version = copy_version(
+        at(14, 24)?.timestamp_millis(),
+        at(14, 2)?.timestamp_millis(),
+    );
+    let dates = |origin: RevisionOrigin| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(version_dates(&version, Some(&origin), at(18, 0)?).map(Option::unwrap_or_default))
+    };
+    assert_eq!(
+        dates(RevisionOrigin::EditedInKitling)?,
+        ["changed Dec 31, 14:02", "changed Dec 31, 14:24"]
+    );
+    assert_eq!(
+        dates(RevisionOrigin::AdoptedFromSource { path: "~/x".into() })?,
+        ["added Dec 31, 14:02", "changed Dec 31, 14:24"]
+    );
+    let ahead = copy_version(
+        at(14, 24)?.timestamp_millis(),
+        at(19, 0)?.timestamp_millis(),
+    );
+    assert_eq!(
+        version_dates(&ahead, None, at(18, 0)?)[0].as_deref(),
+        Some("changed Dec 31, 18:00"),
+        "a time ahead of the clock reads as now"
+    );
+    Ok(())
 }

@@ -246,12 +246,24 @@ fn write(path: &Path, content: &str) -> std::io::Result<()> {
 /// Moves the copy `receipt` records to `folder`, named `name` in its frontmatter, as an earlier
 /// Kitling delivered it.
 fn make_former(receipt: &mut InstallationReceipt, folder: &Path, name: &str) -> TestResult {
+    rewrite_delivered(receipt, folder, |entrypoint| {
+        entrypoint.replace("name: deploy\n", &format!("name: {name}\n"))
+    })
+}
+
+/// Puts the copy `receipt` records in `folder` with its `SKILL.md` rewritten, as an earlier
+/// Kitling delivered it.
+fn rewrite_delivered(
+    receipt: &mut InstallationReceipt,
+    folder: &Path,
+    rewrite: impl Fn(&str) -> String,
+) -> TestResult {
     let current = PathBuf::from(&receipt.artifact_root);
     let mut files = Vec::new();
     for file in &receipt.files {
         let mut content = std::fs::read_to_string(current.join(&file.relative_path))?;
         if file.relative_path == "SKILL.md" {
-            content = content.replace("name: deploy\n", &format!("name: {name}\n"));
+            content = rewrite(&content);
         }
         files.push((file.relative_path.clone(), content));
     }
@@ -2325,6 +2337,139 @@ fn adoption_names_no_item_it_removed_again() -> TestResult {
     Ok(())
 }
 
+const EVERY_READER: [HarnessId; 5] = [
+    HarnessId::ClaudeCode,
+    HarnessId::Codex,
+    HarnessId::Cursor,
+    HarnessId::Omp,
+    HarnessId::Antigravity,
+];
+const PERSONS_FOLDERS: [&str; 4] = [
+    ".agents/skills",
+    ".claude/skills",
+    ".cursor/skills",
+    ".gemini/config/skills",
+];
+/// [`EVERY_READER`] in the order lists name them.
+const EVERY_READER_LISTED: [HarnessId; 5] = [
+    HarnessId::ClaudeCode,
+    HarnessId::Codex,
+    HarnessId::Cursor,
+    HarnessId::Antigravity,
+    HarnessId::Omp,
+];
+
+/// The Library's `deploy` beside another version of it, the same in each of `folders`, which
+/// Kitling delivered into none of.
+fn home_with_another_version_in(folders: &[&str]) -> TestResult<PlainHome> {
+    let home = PlainHome::new(&EVERY_READER, |home| {
+        for folder in folders {
+            write(&home.join(folder).join("deploy/SKILL.md"), CODEX_DEPLOY)?;
+        }
+        Ok(())
+    })?;
+    home.create(ResourceKind::Skill, "deploy", DEPLOY)?;
+    home.settle()?;
+    Ok(home)
+}
+
+#[test]
+fn list_and_detail_name_the_same_harnesses_whichever_read_ran_last() -> TestResult {
+    for detail_first in [false, true] {
+        let home = home_with_another_version_in(&PERSONS_FOLDERS)?;
+        if detail_first {
+            home.detail(ResourceKind::Skill)?;
+            home.settle()?;
+        }
+        assert_eq!(
+            home.name_taken_in(ResourceKind::Skill)?,
+            EVERY_READER_LISTED,
+            "after a delivery pass, detail first: {detail_first}"
+        );
+        let detail = home.detail(ResourceKind::Skill)?;
+        assert_eq!(
+            home.name_taken_in(ResourceKind::Skill)?,
+            EVERY_READER_LISTED,
+            "after the detail, detail first: {detail_first}"
+        );
+        let [copy] = detail.taken_copies.as_slice() else {
+            return Err(format!("one difference, one line: {:#?}", detail.taken_copies).into());
+        };
+        let mut named = detail
+            .targets
+            .iter()
+            .filter(|target| copy.target_ids.contains(&target.id.to_string()))
+            .map(|target| target.harness)
+            .collect::<Vec<_>>();
+        named.sort_unstable();
+        assert_eq!(named, EVERY_READER_LISTED);
+    }
+    Ok(())
+}
+
+fn use_harness_copy(home: &PlainHome) -> TestResult<engine::mutations::LibraryMutation> {
+    let detail = home.detail(ResourceKind::Skill)?;
+    let copy = detail.taken_copies.first().ok_or("no copy differs")?;
+    let version = copy.version.as_ref().ok_or("the copy has no version")?;
+    assert!(version.can_use);
+    Ok(engine::mutations::LibraryMutation::UseHarnessCopy {
+        resource_id: detail.resource.id.clone(),
+        target_id: copy.target_ids[0].clone(),
+        digest: version.digest.clone(),
+        expected_head_revision_id: detail.head_revision_id.clone(),
+    })
+}
+
+#[test]
+fn using_the_harness_version_makes_it_the_librarys_everywhere() -> TestResult {
+    // Antigravity has the Library's version, for the new one to arrive in.
+    let home = home_with_another_version_in(&PERSONS_FOLDERS[..3])?;
+    let before = home.detail(ResourceKind::Skill)?;
+    mutate(&home.harness, use_harness_copy(&home)?)?;
+    home.settle()?;
+    home.settle()?;
+
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert_ne!(detail.head_revision_id, before.head_revision_id);
+    assert_eq!(detail.resource.entrypoint_content, CODEX_DEPLOY);
+    assert!(
+        home.versions("deploy")?
+            .iter()
+            .any(|version| version == DEPLOY),
+        "the earlier version is kept in Version history"
+    );
+    for folder in PERSONS_FOLDERS {
+        let copy = std::fs::read_to_string(home.home.join(folder).join("deploy/SKILL.md"))?;
+        assert!(copy.ends_with("\nAsk me first.\n"), "{folder}: {copy}");
+    }
+    assert!(detail.taken_copies.is_empty(), "{:#?}", detail.taken_copies);
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [] as [HarnessId; 0]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_harness_version_that_changed_since_it_was_compared_is_not_taken() -> TestResult {
+    let home = home_with_another_version_in_codexs_own_folder()?;
+    home.settle()?;
+    let reviewed = use_harness_copy(&home)?;
+    let before = home.detail(ResourceKind::Skill)?;
+    write(
+        &home.home.join(".codex/skills/deploy/SKILL.md"),
+        &CODEX_DEPLOY.replace("first", "twice"),
+    )?;
+    let refused = mutate(&home.harness, reviewed);
+    assert!(
+        matches!(&refused, Err(error) if error.to_string().contains("changed since it was compared")),
+        "{refused:?}"
+    );
+    let after = home.detail(ResourceKind::Skill)?;
+    assert_eq!(after.head_revision_id, before.head_revision_id);
+    Ok(())
+}
+
 /// Antigravity's own AGENTS.md, over which Claude Code's CLAUDE.md was then put: both items have
 /// a record of the one file.
 fn home_with_one_file_under_two_instructions() -> TestResult<PlainHome> {
@@ -2415,6 +2560,88 @@ fn one_file_under_two_instructions_counts_once_for_the_one_it_holds() -> TestRes
         home.instructions_in(HarnessId::Antigravity)?,
         only(&antigravitys)
     );
+    Ok(())
+}
+
+const OWN_HEADING: &str = "# How to deploy\n\nRun the script.\n";
+
+fn with_two_headings(entrypoint: &str) -> String {
+    entrypoint.replace("# How to deploy", "# deploy\n\n# How to deploy")
+}
+
+/// `deploy`, whose Library text starts with its own heading, delivered to two harnesses by an
+/// earlier Kitling with its name as another heading above that one.
+fn home_with_two_headings(receipts: bool) -> TestResult<PlainHome> {
+    let mut home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", OWN_HEADING)?;
+    home.reopen(|_, snapshot| {
+        assert_eq!(snapshot.installation_receipts.len(), 2);
+        for receipt in &mut snapshot.installation_receipts {
+            assert!(receipt.linked_alias.is_none(), "{receipt:?}");
+            let folder = PathBuf::from(&receipt.artifact_root);
+            rewrite_delivered(receipt, &folder, with_two_headings)?;
+        }
+        if !receipts {
+            snapshot.installation_receipts.clear();
+        }
+        Ok(())
+    })?;
+    Ok(home)
+}
+
+fn deployed_copies(home: &PlainHome) -> TestResult<Vec<String>> {
+    [".claude/skills", ".gemini/config/skills"]
+        .iter()
+        .map(|folder| {
+            Ok(std::fs::read_to_string(
+                home.home.join(folder).join("deploy/SKILL.md"),
+            )?)
+        })
+        .collect()
+}
+
+fn assert_no_attention(home: &PlainHome) -> TestResult {
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(detail.taken_copies.is_empty(), "{:#?}", detail.taken_copies);
+    for receipt in &detail.installation_receipts {
+        assert_eq!(
+            receipt.status,
+            domain::installation::InstallationStatus::InSync
+        );
+    }
+    assert_eq!(
+        home.name_taken_in(ResourceKind::Skill)?,
+        [] as [HarnessId; 0]
+    );
+    let status = home.harness.coordinator().read_model()?;
+    assert_eq!(status.attention_count, 0, "{:?}", status.attention_names);
+    Ok(())
+}
+
+#[test]
+fn a_copy_with_two_headings_is_rewritten_once_and_quietly() -> TestResult {
+    for receipts in [true, false] {
+        let home = home_with_two_headings(receipts)?;
+        for copy in deployed_copies(&home)? {
+            assert!(copy.contains("# deploy\n\n# How to deploy"), "{copy}");
+        }
+        let versions = home.versions("deploy")?;
+        assert_no_attention(&home)?;
+
+        home.settle()?;
+        for copy in deployed_copies(&home)? {
+            assert_eq!(copy.matches("\n# ").count(), 1, "{receipts}: {copy}");
+        }
+        assert_no_attention(&home)?;
+        let copies = tree(&home.home)?;
+        home.settle()?;
+        assert_eq!(tree(&home.home)?, copies, "nothing is written again");
+        assert_eq!(
+            home.versions("deploy")?,
+            versions,
+            "no version is added, receipts: {receipts}"
+        );
+    }
     Ok(())
 }
 

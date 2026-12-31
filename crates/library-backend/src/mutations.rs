@@ -1,6 +1,7 @@
 //! Mutation ledger encoding and execution for the `SQLite` backend.
 
 use domain::identifiers::ResourceId;
+use engine::ids::LibraryId;
 use engine::mutations::{LibraryMutation, RefusedResource, TagChange};
 use std::path::Path;
 use storage::library_store::agent_lookup::CreateIdempotencyRecord;
@@ -262,6 +263,13 @@ const fn mutation_meta(mutation: &LibraryMutation) -> (&'static str, MutationLed
             "sync_copies",
             Composite("a synced copy is recorded as its installs"),
         ),
+        LibraryMutation::UseHarnessCopy { .. } => (
+            "use_harness_copy",
+            Recorded {
+                kind: ok::UPDATE_RESOURCE,
+                evidence: ok::USE_HARNESS_COPY,
+            },
+        ),
         LibraryMutation::InstallFromUpstream { .. } => (
             "install_from_upstream",
             Recorded {
@@ -378,6 +386,18 @@ pub(crate) fn mutation_ledger_details(
             "mutation": evidence,
             "resourceId": resource_id.as_str(),
             "revisionId": revision_id.as_str(),
+            "expectedHeadRevisionId": expected_head_revision_id.as_str(),
+        }),
+        LibraryMutation::UseHarnessCopy {
+            resource_id,
+            target_id,
+            digest,
+            expected_head_revision_id,
+        } => serde_json::json!({
+            "mutation": evidence,
+            "resourceId": resource_id.as_str(),
+            "targetId": target_id,
+            "copyDigest": digest,
             "expectedHeadRevisionId": expected_head_revision_id.as_str(),
         }),
         LibraryMutation::SaveAttempt { input, .. } => serde_json::json!({
@@ -623,6 +643,7 @@ impl SqliteLibraryBackend {
     #[allow(clippy::too_many_lines)]
     pub(super) fn apply_mutation(
         &self,
+        library: &LibraryId,
         mutation: &LibraryMutation,
         operation: &OperationContext,
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
@@ -969,6 +990,18 @@ impl SqliteLibraryBackend {
                     "a synced copy is applied as its installs",
                 ));
             }
+            LibraryMutation::UseHarnessCopy {
+                resource_id,
+                target_id,
+                digest,
+                expected_head_revision_id,
+            } => self.take_harness_copy(
+                library,
+                resource_id,
+                (target_id, digest),
+                expected_head_revision_id,
+                operation,
+            )?,
             LibraryMutation::DeleteResources { .. } => {
                 return Err(SqliteLibraryBackendError::invalid(
                     "a deletion run is applied as each Resource's deletion",

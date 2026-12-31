@@ -138,6 +138,57 @@ impl SqliteLibraryBackend {
         Some(copy_files(&edit))
     }
 
+    /// The person's own copy at `target` as a version of `resource`: what it changes against what
+    /// delivery would write there now is taken, and what delivery can't hold there is kept.
+    pub(super) fn library_form_of_copy(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+        raw_files: &[DiscoveryFile],
+        single_file: bool,
+    ) -> Option<CopyFiles> {
+        let copy = copy_files_from_discovery(raw_files, single_file, resource).ok()?;
+        let head = self.library_files(resource)?;
+        let delivery = self
+            .with_index_store(|store| {
+                store.delivery_resource_with_files(&crate::RULES, resource.id.as_str())
+            })
+            .ok()??;
+        let artifact =
+            harnesses::catalog::render(&delivery.resource, &delivery.bundle, target).ok()?;
+        let rendered = rendered_files(&artifact, &delivery.resource.entrypoint_path, &head);
+        let copy = copy_in_library_paths(&copy, &rendered, resource, single_file);
+        let entrypoint = &resource.entrypoint_path;
+        let mut edit = edit_of(&head, &rendered, &copy, entrypoint)?;
+        // Merging can move blank lines; the person's own bytes are kept where they say the same.
+        if let (Some(merged), Some(copied)) = (edit.get(entrypoint), copy.get(entrypoint))
+            && says_the_same(&merged.content, &copied.content)
+        {
+            edit.insert(entrypoint.clone(), copied.clone());
+        }
+        Some(copy_files(&edit))
+    }
+
+    fn library_files(&self, resource: &Resource) -> Option<Files> {
+        let bundle = storage::load_resource_files(&self.data_root, resource).ok()?;
+        Some(
+            bundle
+                .files()
+                .iter()
+                .map(|file| {
+                    (
+                        file.relative_path.clone(),
+                        FileBytes {
+                            content: file.content.clone(),
+                            executable: file.executable,
+                            media_type: file.media_type.clone(),
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// The version `raw_files` make of `resource`: their edit to what was delivered, merged with
     /// any later Library version. `None` when it can't be read against its delivered version, or
     /// the two changed the same lines.
@@ -231,24 +282,7 @@ impl SqliteLibraryBackend {
         copy: &Files,
         single_file: bool,
     ) -> Option<(Files, Files, Files)> {
-        let head = storage::load_resource_files(&self.data_root, resource)
-            .map(|bundle| {
-                bundle
-                    .files()
-                    .iter()
-                    .map(|file| {
-                        (
-                            file.relative_path.clone(),
-                            FileBytes {
-                                content: file.content.clone(),
-                                executable: file.executable,
-                                media_type: file.media_type.clone(),
-                            },
-                        )
-                    })
-                    .collect::<Files>()
-            })
-            .ok()?;
+        let head = self.library_files(resource)?;
         let (base, rendered) = self
             .delivered_head(resource, receipt, target, &head)
             .or_else(|| self.delivered_version(resource, receipt, target))?;
@@ -269,9 +303,7 @@ impl SqliteLibraryBackend {
                 store.delivery_resource_with_files(&crate::RULES, resource.id.as_str())
             })
             .ok()??;
-        render_at(&delivery, target, receipt, head)
-            .filter(|rendered| rendered.recorded_by(receipt))
-            .map(|rendered| (head.clone(), rendered))
+        render_at(&delivery, target, receipt, head).map(|rendered| (head.clone(), rendered))
     }
 
     fn delivered_version(
@@ -372,15 +404,14 @@ impl SqliteLibraryBackend {
             .ok()?;
             let delivery =
                 harnesses::file_approvals::delivery_bundle(&version, &bundle, &approved).ok()?;
-            render_at(&delivery, target, receipt, &files)
-                .filter(|rendered| rendered.recorded_by(receipt))
-                .map(|rendered| (files, rendered))
+            render_at(&delivery, target, receipt, &files).map(|rendered| (files, rendered))
         })
     }
 }
 
-/// What delivery wrote for `receipt`: under the name its copy has, which for one an earlier
-/// Kitling delivered is not the one delivery uses now.
+/// What delivery of `delivery` wrote for `receipt`, `None` when the receipt records something
+/// else: under the name its copy has, which for one an earlier Kitling delivered is not the one
+/// delivery uses now, and with the heading an earlier Kitling added.
 fn render_at(
     delivery: &DeliveryBundle,
     target: &HarnessTarget,
@@ -416,13 +447,27 @@ fn render_at(
         )
         .ok()?;
     let entrypoint = &delivery.resource.entrypoint_path;
-    Some(Rendered {
+    std::iter::once(&artifact)
+        .chain(&harnesses::catalog::with_former_heading(
+            &delivery.resource,
+            &artifact,
+        ))
+        .map(|artifact| rendered_files(artifact, entrypoint, library))
+        .find(|rendered| rendered.recorded_by(receipt))
+}
+
+fn rendered_files(
+    artifact: &harnesses::catalog::TargetArtifact,
+    entrypoint: &str,
+    library: &Files,
+) -> Rendered {
+    Rendered {
         files: artifact
             .files
             .iter()
             .map(|file| {
                 let library_path = if !artifact.directory {
-                    entrypoint.clone()
+                    entrypoint.to_owned()
                 } else if library.contains_key(&file.relative_path) {
                     file.relative_path.clone()
                 } else {
@@ -439,7 +484,7 @@ fn render_at(
                 )
             })
             .collect(),
-    })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -656,6 +701,16 @@ fn split_frontmatter(text: &str) -> Option<(Vec<(String, String)>, &str)> {
     Some((entries, body))
 }
 
+/// Whether two documents have the same header fields and the same text after them, whatever
+/// blank lines stand around that text.
+fn says_the_same(left: &[u8], right: &[u8]) -> bool {
+    let parts = |content| {
+        let (fields, body) = split_frontmatter(std::str::from_utf8(content).ok()?)?;
+        Some((fields, body.trim()))
+    };
+    matches!((parts(left), parts(right)), (Some(left), Some(right)) if left == right)
+}
+
 fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> Option<String> {
     let (mut fields, library_body) = split_frontmatter(library)?;
     let (rendered_fields, rendered_body) = split_frontmatter(rendered)?;
@@ -696,10 +751,19 @@ fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> Option<String
         == without_carriage_returns(rendered_body.trim_end().as_bytes())
     {
         library_body.to_owned()
-    } else if fields.is_empty() || copy_body.starts_with(['\n', '\r']) {
-        copy_body.to_owned()
     } else {
-        format!("\n{copy_body}")
+        // A heading delivery put above the Library's text is not part of the edit.
+        let edited = rendered_body
+            .trim()
+            .strip_suffix(library_body.trim())
+            .filter(|added| !added.is_empty())
+            .and_then(|added| copy_body.trim_start().strip_prefix(added))
+            .unwrap_or(copy_body);
+        if fields.is_empty() || edited.starts_with(['\n', '\r']) {
+            edited.to_owned()
+        } else {
+            format!("\n{edited}")
+        }
     };
     if fields.is_empty() {
         return Some(body);
@@ -837,6 +901,16 @@ mod tests {
         ] {
             assert_eq!(merge_frontmatter(unmergeable, rendered, copy), None);
         }
+    }
+
+    #[test]
+    fn a_heading_delivery_added_is_not_taken_with_an_edit() {
+        let rendered = "---\nname: review\n---\n\n# review\n\n# My way\n\nRead it.\n";
+        let copy = rendered.replace("Read it.", "Read it twice.");
+        assert_eq!(
+            merge_frontmatter("# My way\n\nRead it.\n", rendered, &copy).as_deref(),
+            Some("# My way\n\nRead it twice.\n")
+        );
     }
 
     #[test]

@@ -457,6 +457,17 @@ pub enum LibraryMutation {
         resource_id: ResourceId,
         target_ids: Vec<String>,
     },
+    /// Use the harness's version: the person's own copy at `target_id` becomes the Library's new
+    /// version, which the harnesses without a version of their own then get. The version it
+    /// follows stays in Version history. Refused unless the copy still holds `digest`
+    /// ([`crate::read_models::CopyVersion`]) and the Library is still at
+    /// `expected_head_revision_id`: the two the person compared.
+    UseHarnessCopy {
+        resource_id: ResourceId,
+        target_id: String,
+        digest: String,
+        expected_head_revision_id: RevisionId,
+    },
     InstallFromUpstream {
         kind: domain::upstream::UpstreamSourceKind,
         snapshot: Box<domain::upstream::UpstreamSnapshot>,
@@ -547,6 +558,7 @@ impl LibraryMutation {
                 | Self::ExcludeTarget { .. }
                 | Self::ReplaceInstructionFile { .. }
                 | Self::SyncCopies { .. }
+                | Self::UseHarnessCopy { .. }
                 | Self::DeclineFiles { .. }
                 | Self::KeepResources { .. }
                 | Self::UnkeepResources { .. }

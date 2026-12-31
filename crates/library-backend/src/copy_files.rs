@@ -23,6 +23,15 @@ pub(super) struct RawFingerprintSnapshot {
 }
 
 impl RawCopyFiles {
+    /// The files as [`super::name_clash::copy_manifest`] names them.
+    pub(super) fn manifest(&self, resource: &Resource) -> Vec<ResourceFile> {
+        super::name_clash::manifest_of(
+            resource,
+            self.files.iter().map(|file| file.manifest.clone()),
+            self.single_file,
+        )
+    }
+
     pub(super) fn target_fingerprint(&self, artifact_root: &Path) -> Option<String> {
         target_fingerprint_for_manifests(
             self.single_file,

@@ -411,6 +411,8 @@ impl SqliteLibraryBackend {
         // Like the copy review above, only the app's detail view inspects the copies on disk and
         // scopes the returned detail to active harnesses (keeping durable receipts/sources for
         // disabled or uninstalled harnesses intact in SQLite for deletion and re-enable).
+        self.taken_names
+            .observed(detail.resource.id.as_str(), self.names_taken(&detail));
         if review_plugin_copies {
             let active_harnesses = self.active_harnesses();
             detail.taken_instruction_files =
@@ -418,7 +420,6 @@ impl SqliteLibraryBackend {
             detail.instruction_overrides =
                 super::taken_instruction::instruction_overrides(&detail, &active_harnesses);
             detail.taken_copies = self.taken_copies(&detail, &active_harnesses);
-            self.taken_names.reviewed(&detail);
             detail.linked_target_ids = self.linked_target_ids(&detail, &active_harnesses);
             detail.also_loaded = engine::target_application::also_loaded(
                 &detail,
@@ -426,21 +427,6 @@ impl SqliteLibraryBackend {
                 harnesses::inventory::skill_folder_readers,
             );
             scope_detail_to_active_harnesses(&mut detail, &active_harnesses);
-        } else {
-            // No plan is made where the person's own copy serves the harness, so this is where
-            // the lists learn that it holds another version.
-            for target in detail.targets.iter().filter(|target| {
-                detail
-                    .own_copy_targets
-                    .iter()
-                    .any(|own| own.as_str() == target.id.as_str())
-            }) {
-                self.taken_names.planned(
-                    detail.resource.id.as_str(),
-                    (target.id.as_str(), target.harness, target.scope),
-                    self.own_copy_that_differs(&detail, target).is_some(),
-                );
-            }
         }
         Ok(OperationResult::Completed(detail))
     }
@@ -848,7 +834,7 @@ impl LibraryResourcePort for SqliteLibraryBackend {
         #[cfg(feature = "test-hooks")]
         super::test_hooks::panic_if_armed();
         // Replace (`taken_instruction`) and SyncCopies (`copy_sync`) are applied as the
-        // `Install`s they plan.
+        // `Install`s they plan; UseHarnessCopy settles the copies it took its version from too.
         match mutation {
             LibraryMutation::ReplaceInstructionFile {
                 resource_id,
@@ -858,6 +844,11 @@ impl LibraryResourcePort for SqliteLibraryBackend {
                 resource_id,
                 target_ids,
             } => return self.sync_copies(library, resource_id, target_ids, operation),
+            LibraryMutation::UseHarnessCopy {
+                resource_id,
+                digest,
+                ..
+            } => return self.use_harness_copy(library, mutation, (resource_id, digest), operation),
             // Each Resource is its own durable operation; the run has no ledger row of its own.
             LibraryMutation::DeleteResources { plans } => {
                 let written = self
@@ -1570,14 +1561,6 @@ impl LibraryDeliveryPlanPort for SqliteLibraryBackend {
             self.sync_guard
                 .is_blocked(&resource.id, &plan.target.id, self.edit_flow.now());
         plan.hold = self.delivery_hold(&resource, &plan, request.targets.as_deref())?;
-        self.taken_names.planned(
-            &resource.id,
-            (&plan.target.id, plan.target.harness, plan.target.scope),
-            // An Instruction has a file, not a name, and an unsaved edit is in Kitling's own copy.
-            plan.hold
-                .is_some_and(|hold| hold != engine::target_application::DeliveryHold::UnsavedEdit)
-                && resource.kind != domain::resource::ResourceKind::Instruction,
-        );
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }

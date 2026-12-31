@@ -230,7 +230,6 @@ fn reconcile_resource(
         Ok(ReadAnswer::Cancelled) => return step(None),
         Err(error) => return reconciliation_read_failed(request, next, &error),
     };
-    scheduler.taken_names().forget_excluded(&detail);
     // Every plan of this step, and every later step of the pass, reuses the Targets the pass's
     // first read discovered.
     let discovered: std::sync::Arc<[HarnessTarget]> = request

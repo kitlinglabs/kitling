@@ -22,8 +22,8 @@ use engine::{
     mutations::{LibraryMutation, MutationOutcome},
     operation::OperationContext,
     read_models::{
-        InstructionOverride, OtherResource, ResourceDetail, TakenCopy, TakenCopyReason,
-        TakenInstructionFile,
+        CopyVersion, InstructionOverride, OtherResource, ResourceDetail, TakenCopy,
+        TakenCopyReason, TakenInstructionFile,
     },
     target_application::{TargetApplication, TargetApplicationError, TargetInstallPlan},
 };
@@ -334,12 +334,12 @@ pub(super) fn instruction_overrides(
         .filter_map(|target| {
             let file_name = harnesses::spec::spec(target.harness).instruction_user_override()?;
             // Codex skips an override with nothing but whitespace in it.
-            let content = std::fs::read(
-                target
-                    .install_root(ResourceKind::Instruction)
-                    .join(file_name),
-            )
-            .ok()?;
+            let path = target
+                .install_root(ResourceKind::Instruction)
+                .join(file_name);
+            let content = engine::folder_access::refuse_waiting(&path)
+                .and_then(|()| std::fs::read(&path))
+                .ok()?;
             content
                 .iter()
                 .any(|byte| !byte.is_ascii_whitespace())
@@ -353,7 +353,7 @@ pub(super) fn instruction_overrides(
 
 impl SqliteLibraryBackend {
     /// Copies of `detail`'s Resource that automatic sync left alone. Targets that write one
-    /// folder share one entry. Inspects the files on disk, so only the app's detail read asks.
+    /// folder share one entry, and so do folders that hold the same version. Inspects the files on disk, so only the app's detail read asks.
     pub(super) fn taken_copies(
         &self,
         detail: &ResourceDetail,
@@ -384,7 +384,122 @@ impl SqliteLibraryBackend {
             };
             push_grouped_copy(&mut copies, target, path, reason);
         }
-        copies
+        self.merge_same_differences(detail, copies)
+    }
+
+    /// One entry for each version the harnesses have and for each other item in the way, however
+    /// many folders hold it.
+    fn merge_same_differences(
+        &self,
+        detail: &ResourceDetail,
+        copies: Vec<TakenCopy>,
+    ) -> Vec<TakenCopy> {
+        let mut merged = Vec::<TakenCopy>::new();
+        for mut copy in copies {
+            if matches!(copy.reason, TakenCopyReason::NameTaken { .. }) {
+                copy.version = Self::copy_version(&detail.resource, Path::new(&copy.path));
+            }
+            let same = merged
+                .iter_mut()
+                .find(|known| match (&known.reason, &copy.reason) {
+                    (TakenCopyReason::NameInUse(known), TakenCopyReason::NameInUse(other)) => {
+                        known.resource_id == other.resource_id
+                    }
+                    (TakenCopyReason::NameTaken { .. }, TakenCopyReason::NameTaken { .. }) => {
+                        matches!((&known.version, &copy.version), (Some(known), Some(other))
+                            if known.digest == other.digest)
+                    }
+                    _ => false,
+                });
+            let Some(known) = same else {
+                merged.push(copy);
+                continue;
+            };
+            known.target_ids.append(&mut copy.target_ids);
+            if let (Some(known), Some(other)) = (&mut known.version, copy.version) {
+                known.edited_at_ms = known.edited_at_ms.max(other.edited_at_ms);
+            }
+        }
+        let library_changed_at_ms = merged
+            .iter()
+            .any(|copy| copy.version.is_some())
+            .then(|| self.version_made_at_ms(detail))
+            .flatten();
+        for copy in &mut merged {
+            if let Some(version) = &mut copy.version {
+                version.library_changed_at_ms = library_changed_at_ms;
+            }
+            copy.target_ids.sort_by_key(|id| {
+                detail
+                    .targets
+                    .iter()
+                    .position(|target| target.id.as_str() == id)
+            });
+        }
+        merged
+    }
+
+    fn version_made_at_ms(&self, detail: &ResourceDetail) -> Option<i64> {
+        let revisions = self
+            .with_index_store(|store| store.resource_revisions(detail.resource.id.as_str(), 1))
+            .ok()?;
+        chrono::DateTime::parse_from_rfc3339(&revisions.first()?.created_at)
+            .ok()
+            .map(|made| made.timestamp_millis())
+    }
+
+    /// `None` when the copy can't be read.
+    pub(super) fn copy_version(resource: &Resource, path: &Path) -> Option<CopyVersion> {
+        let manifest = super::name_clash::copy_manifest(resource, path)?;
+        Some(CopyVersion {
+            digest: harnesses::fingerprint::bundle_fingerprint(&manifest),
+            edited_at_ms: harnesses::folder_import::edited_at_ms(path),
+            library_changed_at_ms: None,
+            can_use: !path.is_file()
+                || path.extension() == Path::new(&resource.entrypoint_path).extension(),
+        })
+    }
+
+    /// The user Targets something else has the Resource's name at: the person's own copy with
+    /// other content, or another item. The one rule the lists, the detail and Review follow.
+    pub(super) fn names_taken(&self, detail: &ResourceDetail) -> super::taken_names::TakenAt {
+        if detail.resource.kind == ResourceKind::Instruction {
+            return super::taken_names::TakenAt::new();
+        }
+        detail
+            .targets
+            .iter()
+            .filter(|target| target.scope == Scope::User)
+            .filter(|target| self.name_waiting(detail, target).is_some())
+            .map(|target| (target.id.to_string(), target.harness))
+            .collect()
+    }
+
+    /// What has the Resource's name at `target`, unless something else keeps the Resource from
+    /// it: an edit to Kitling's own copy, a plugin, a link, or the person's choice.
+    fn name_waiting(
+        &self,
+        detail: &ResourceDetail,
+        target: &HarnessTarget,
+    ) -> Option<(String, TakenCopyReason)> {
+        let target_id = target.id.as_str();
+        if detail.permissions_unreadable
+            || edited_receipt(detail, target_id).is_some()
+            || !engine::target_application::automatic_target_is_eligible(detail, target)
+            || (detail.own_copy_targets.iter().any(|id| id == target_id)
+                && self.is_guard_blocked(detail, target))
+            || self
+                .target_link(target, &detail.resource, &detail.installation_receipts)
+                .is_some()
+        {
+            return None;
+        }
+        self.name_clash(detail, target)
+    }
+
+    fn is_guard_blocked(&self, detail: &ResourceDetail, target: &HarnessTarget) -> bool {
+        self.sync_guard
+            .is_blocked(&detail.resource.id, &target.id, self.edit_flow.now())
     }
 
     pub(super) fn settleable_copies(
@@ -461,10 +576,7 @@ impl SqliteLibraryBackend {
             if let Some(reason) = edits.residual_reason(receipt) {
                 return Some((receipt.artifact_root.clone(), reason.clone()));
             }
-            if self
-                .sync_guard
-                .is_blocked(&detail.resource.id, &target.id, self.edit_flow.now())
-            {
+            if self.is_guard_blocked(detail, target) {
                 return Some((
                     receipt.artifact_root.clone(),
                     TakenCopyReason::CouldntUpdate(SyncGuard::blocked_reason(target.harness)),
@@ -475,10 +587,7 @@ impl SqliteLibraryBackend {
         if !engine::target_application::automatic_target_is_eligible(detail, target) {
             return None;
         }
-        let guard_blocked = || {
-            self.sync_guard
-                .is_blocked(&detail.resource.id, &target.id, self.edit_flow.now())
-        };
+        let guard_blocked = || self.is_guard_blocked(detail, target);
         if detail.own_copy_targets.iter().any(|id| id == target_id) && guard_blocked() {
             return Some((
                 copy_path(),
@@ -493,8 +602,8 @@ impl SqliteLibraryBackend {
         if detail.permissions_unreadable {
             return None;
         }
-        if let Some((path, reason)) = self.name_clash(detail, target) {
-            return Some((path, reason));
+        if let Some(waiting) = self.name_waiting(detail, target) {
+            return Some(waiting);
         }
         match self.plain_install_plan(
             &detail.resource.id,
@@ -548,12 +657,16 @@ impl SqliteLibraryBackend {
         }
         let taken = self.own_copy_that_differs(detail, target).or_else(|| {
             self.persons_copy_in_the_way(&detail.resource, target, &detail.installation_receipts)
-        })?;
-        if let Some((path, other)) =
-            self.other_holder_for_paths(&detail.resource.id, &target.id, &[&taken])
+        });
+        let unclaimed =
+            || self.unclaimed_copy(&detail.resource, target, &detail.installation_receipts);
+        if let Some(path) = taken.clone().or_else(unclaimed)
+            && let Some((path, other)) =
+                self.other_holder_for_paths(&detail.resource.id, &target.id, &[&path])
         {
             return Some((path, TakenCopyReason::NameInUse(other)));
         }
+        let taken = taken?;
         Some((
             taken.display().to_string(),
             TakenCopyReason::NameTaken {
@@ -900,6 +1013,7 @@ fn push_grouped_copy(
             target_ids: vec![target.id.to_string()],
             path,
             reason,
+            version: None,
         });
     }
 }

@@ -69,7 +69,7 @@ impl SqliteLibraryBackend {
             generation = operation.generation().get(),
         )
         .entered();
-        let mut outcome = match self.commit_step(mutation, operation)? {
+        let mut outcome = match self.commit_step(library, mutation, operation)? {
             OperationResult::Completed(outcome) => outcome,
             OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
         };
