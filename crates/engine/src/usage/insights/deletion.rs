@@ -63,6 +63,14 @@ pub struct DeletionArtifactPlan {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeletedLink {
+    /// The link's own path, never the copy's.
+    pub display_path: String,
+    pub harnesses: Vec<HarnessId>,
+    pub project_ids: Vec<ProjectId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceDeletionPlan {
     pub resource_id: ResourceId,
     pub precondition: Precondition,
@@ -72,6 +80,9 @@ pub struct ResourceDeletionPlan {
     /// [`Self::artifacts`] still accounts for both, so deleting the Resource removes the link
     /// before the copy it points at; these entries are only for removing the link on its own.
     pub linked_aliases: Vec<DeletionArtifactPlan>,
+    /// Every link that leaves with the copy it leads to: a location of its own, though no copy.
+    /// Shown and counted only; [`Self::artifacts`] accounts for removing them.
+    pub links: Vec<DeletedLink>,
     /// Harnesses that load the Resource from one of their own plugins: deleting it leaves
     /// them loading it. Shown only; nothing is removed or checked through it.
     pub plugin_loads: Vec<crate::read_models::PluginLoad>,
@@ -135,6 +146,19 @@ pub enum ResourceDeletionPlanError {
 }
 
 impl ResourceDeletionPlan {
+    /// The copies the plan removes: one that is already missing is nowhere to remove.
+    pub fn present(&self) -> impl Iterator<Item = &DeletionArtifactPlan> {
+        self.artifacts
+            .iter()
+            .filter(|artifact| artifact.state != DeletionArtifactState::Missing)
+    }
+
+    /// How many places a delete removes something from: each copy, and each link beside it.
+    #[must_use]
+    pub fn location_count(&self) -> usize {
+        self.present().count() + self.links.len()
+    }
+
     pub fn validate_preview(&self) -> Result<(), ResourceDeletionPlanError> {
         self.validate_common(Review::Preview)
     }
@@ -453,6 +477,7 @@ mod tests {
                 expected_fingerprint: Some("fingerprint".into()),
             }],
             linked_aliases: Vec::new(),
+            links: Vec::new(),
             plugin_loads: Vec::new(),
             created_at_ms: 1_000,
         }

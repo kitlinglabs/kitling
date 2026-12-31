@@ -578,6 +578,18 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     assert_eq!(plan.artifacts.len(), 1);
     assert_eq!(plan.artifacts[0].source_ids.len(), 4);
     assert_eq!(plan.artifacts[0].source_paths.len(), 4);
+    let links = plan
+        .links
+        .iter()
+        .map(|link| link.display_path.as_str())
+        .collect::<Vec<_>>();
+    let claude_folder = home.path().join(".claude/skills").canonicalize()?;
+    assert_eq!(
+        links,
+        [claude_folder.join("delete-shared").to_string_lossy()],
+        "the link is a location of its own"
+    );
+    assert_eq!(plan.location_count(), 2);
     assert!(
         plan.is_executable(),
         "shared alias plan was blocked: {plan:?}"
@@ -635,7 +647,7 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
         deleted,
         CommandResult::Mutation {
             outcome: MutationOutcome::ResourceDeleted {
-                native_artifact_count: 1,
+                native_artifact_count: 2,
                 ..
             },
             ..

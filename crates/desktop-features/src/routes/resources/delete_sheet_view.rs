@@ -4,7 +4,7 @@
 
 use crate::routes::resources::delete_sheet_presenters::{
     CANCEL, CHANGED_SINCE_OPENED, CHECK_AGAIN, CHECKING, FolderRow, SHOW_IN_FINDER, SheetAction,
-    SheetBody, TRY_AGAIN, UNINSTALL_TAKES_ALL, show_folders,
+    SheetBody, TRY_AGAIN, UNINSTALL_TAKES_ALL, show_locations,
 };
 use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::resource_route::delete::sheet::DeleteSheet;
@@ -274,7 +274,7 @@ impl DeleteSheetView {
                                 .child(
                                     disclosure_button(
                                         "delete-sheet-show-folders",
-                                        show_folders(folders.len()),
+                                        show_locations(folders.len()),
                                         open,
                                         cx,
                                     )

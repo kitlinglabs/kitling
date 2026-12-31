@@ -149,6 +149,75 @@ const fn reviewed_status(
     }
 }
 
+/// The links that leave with the copies of `artifacts`, each path once: the ones Kitling made, and
+/// the person's own that led adoption to a copy. A link that is a harness's whole folder
+/// (`~/.claude/skills`) stays, and one that is an artifact itself is counted there.
+fn deleted_links(
+    resource: &domain::resource::Resource,
+    installations: &[domain::installation::InstallationReceipt],
+    artifacts: &[engine::insights::deletion::DeletionArtifactPlan],
+    linked_aliases: &[engine::insights::deletion::DeletionArtifactPlan],
+) -> Vec<engine::insights::deletion::DeletedLink> {
+    let is_whole_folder = |alias: &engine::insights::deletion::DeletionArtifactPlan| {
+        installations
+            .iter()
+            .filter(|receipt| {
+                alias
+                    .installation_ids
+                    .iter()
+                    .any(|id| *id == receipt.id.as_str())
+            })
+            .filter_map(|receipt| receipt.linked_alias.as_ref())
+            .any(|link| link.through_folder)
+    };
+    let made = linked_aliases
+        .iter()
+        .filter(|alias| alias.state != DeletionArtifactState::Missing && !is_whole_folder(alias))
+        .map(|alias| engine::insights::deletion::DeletedLink {
+            display_path: alias.display_path.clone(),
+            harnesses: alias.harnesses.clone(),
+            project_ids: alias.project_ids.clone(),
+        });
+    let own = resource.sources.iter().filter_map(|source| {
+        let path = alias_path(tracked_source_alias(source)?)
+            .to_string_lossy()
+            .into_owned();
+        let removed = artifacts.iter().any(|artifact| {
+            artifact.source_ids.contains(&source.id)
+                && artifact.state != DeletionArtifactState::Missing
+                && artifact.display_path != path
+        });
+        removed.then(|| engine::insights::deletion::DeletedLink {
+            display_path: path,
+            harnesses: vec![source.harness],
+            project_ids: source
+                .project_id
+                .as_deref()
+                .and_then(|id| domain::identifiers::ProjectId::try_new(id).ok())
+                .into_iter()
+                .collect(),
+        })
+    });
+    let mut links = Vec::<engine::insights::deletion::DeletedLink>::new();
+    for link in made.chain(own) {
+        match links
+            .iter_mut()
+            .find(|known| known.display_path == link.display_path)
+        {
+            Some(known) => {
+                for harness in link.harnesses {
+                    if !known.harnesses.contains(&harness) {
+                        known.harnesses.push(harness);
+                    }
+                }
+            }
+            None => links.push(link),
+        }
+    }
+    links.sort_by(|left, right| left.display_path.cmp(&right.display_path));
+    links
+}
+
 impl SqliteLibraryBackend {
     pub(super) fn load_resource_deletion_metadata(
         &self,
@@ -181,14 +250,19 @@ impl SqliteLibraryBackend {
             resource_id = %resource.id,
         )
         .entered();
+        let artifacts =
+            self.resource_deletion_artifacts(resource, projects, targets, installations);
+        let linked_aliases = self.linked_alias_artifacts(resource, targets, installations);
+        let links = deleted_links(resource, installations, &artifacts, &linked_aliases);
         ResourceDeletionPlan {
             resource_id: resource.id.clone(),
             precondition: domain::lineage::Precondition::HeadAndBundle {
                 head: head_revision_id,
                 bundle_digest: resource.bundle_digest.clone(),
             },
-            artifacts: self.resource_deletion_artifacts(resource, projects, targets, installations),
-            linked_aliases: self.linked_alias_artifacts(resource, targets, installations),
+            artifacts,
+            linked_aliases,
+            links,
             plugin_loads: Vec::new(),
             created_at_ms: Utc::now().timestamp_millis(),
         }
@@ -1262,7 +1336,7 @@ impl SqliteLibraryBackend {
         )?;
         Ok(MutationOutcome::ResourceDeleted {
             resource_id: plan.resource_id.clone(),
-            native_artifact_count: prepared.native_artifact_count(),
+            native_artifact_count: prepared.location_count(),
         })
     }
 
@@ -1715,18 +1789,26 @@ pub(super) struct PreparedDeletion {
 }
 
 impl PreparedDeletion {
-    fn native_artifact_count(&self) -> usize {
-        self.receipt_removals
-            .iter()
-            .filter(|(_, installation)| {
-                !installation
+    /// How many places it removes something from, as `ResourceDeletionPlan::location_count`
+    /// counts them, less a copy that went since the plan was made.
+    fn location_count(&self) -> usize {
+        let made = self
+            .linked_aliases()
+            .chain(&self.changed_copy_links)
+            .filter(|(_, receipt)| {
+                !receipt
                     .linked_alias
                     .as_ref()
                     .is_some_and(|link| link.through_folder)
             })
-            .count()
-            + self.source_removals.len()
+            .map(|(_, receipt)| alias_path(Path::new(&receipt.artifact_root)));
+        let own = self
+            .source_alias_removals
+            .iter()
+            .map(|(_, alias, _)| alias_path(alias));
+        self.copies().count()
             + self.trash_moves.len()
+            + made.chain(own).collect::<HashSet<_>>().len()
     }
 
     fn linked_aliases(
@@ -1895,7 +1977,7 @@ impl RunEnd<'_> {
                 .iter()
                 .map(|member| DeletedResource {
                     resource_id: member.plan.resource_id.clone(),
-                    native_artifact_count: member.prepared.native_artifact_count(),
+                    native_artifact_count: member.prepared.location_count(),
                 })
                 .collect(),
             skipped: skipped

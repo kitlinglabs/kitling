@@ -1,5 +1,4 @@
 use super::*;
-use domain::identifiers::ProjectId;
 use domain::resource::Scope;
 
 const HOME: Option<&str> = Some("/Users/ada");
@@ -52,6 +51,7 @@ fn plan(artifacts: Vec<DeletionArtifactPlan>) -> ResourceDeletionPlan {
         },
         artifacts,
         linked_aliases: Vec::new(),
+        links: Vec::new(),
         plugin_loads: Vec::new(),
         created_at_ms: 1,
     }
@@ -73,13 +73,13 @@ fn sentence(body: &SheetBody) -> &str {
 }
 
 #[test]
-fn a_delete_says_how_many_copies_went_with_it() {
+fn a_delete_says_how_many_places_it_left() {
     assert_eq!(
         [0, 1, 2].map(|copies| deleted_notice("Review", copies)),
         [
             "Deleted Review",
-            "Deleted Review and 1 copy in your AI harnesses",
-            "Deleted Review and 2 copies in your AI harnesses",
+            "Deleted Review from 1 location in your AI harnesses",
+            "Deleted Review from 2 locations in your AI harnesses",
         ]
     );
 }
@@ -254,7 +254,53 @@ fn harnesses_and_projects_are_named_and_counted() {
             .collect::<Vec<_>>(),
         ["Codex", "Claude Code in comfy-app", "Claude Code in web"]
     );
-    assert_eq!(show_folders(folders.len()), "Show 3 folders");
+    assert_eq!(show_locations(folders.len()), "Show 3 locations");
+}
+
+#[test]
+fn a_link_is_a_location_beside_its_copy_in_the_sheet_and_the_notice() {
+    let mut plan = plan(vec![
+        copy(
+            "/Users/ada/.agents/skills/review",
+            &[HarnessId::ClaudeCode, HarnessId::Codex],
+            &[],
+        ),
+        copy(
+            "/Users/ada/.cursor/skills/review",
+            &[HarnessId::Cursor],
+            &[],
+        ),
+    ]);
+    plan.links.push(engine::insights::deletion::DeletedLink {
+        display_path: "/Users/ada/.claude/skills/review".to_owned(),
+        harnesses: vec![HarnessId::ClaudeCode],
+        project_ids: Vec::new(),
+    });
+    let left = plan.location_count();
+    let members = [SheetMember {
+        name: "Review".to_owned(),
+        kind: ResourceKind::Skill,
+        review: MemberReview::Planned(plan),
+    }];
+    let SheetBody::Ready { folders, .. } = sheet_body(&members, &[], HOME) else {
+        unreachable!()
+    };
+    assert_eq!(
+        folders
+            .iter()
+            .map(|row| (row.path.as_str(), row.detail.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("~/.agents/skills/review", "Claude Code, Codex"),
+            ("~/.claude/skills/review", "Link for Claude Code"),
+            ("~/.cursor/skills/review", "Cursor"),
+        ]
+    );
+    assert_eq!(
+        folders.len(),
+        left,
+        "the notice counts what the sheet lists"
+    );
 }
 
 fn blocked(mut artifact: DeletionArtifactPlan) -> DeletionArtifactPlan {

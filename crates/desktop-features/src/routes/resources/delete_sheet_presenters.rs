@@ -6,10 +6,11 @@ use crate::presenters::{capitalised, counted, join_names};
 use crate::routes::discover::install::install_questions_presenters::kind_words;
 use crate::routes::resources::resource_presenters::home_shortened;
 use domain::harness::HarnessId;
+use domain::identifiers::ProjectId;
 use domain::library::Project;
 use domain::resource::ResourceKind;
 use engine::insights::deletion::{
-    DeletionArtifactPlan, DeletionArtifactState, DeletionBlock, ResourceDeletionPlan,
+    DeletedLink, DeletionArtifactPlan, DeletionArtifactState, DeletionBlock, ResourceDeletionPlan,
 };
 use engine::read_models::PluginLoad;
 
@@ -63,7 +64,8 @@ pub(crate) enum SheetBody {
         /// One line per bulk member that can't go yet.
         member_lines: Vec<String>,
         blocking: Vec<FolderRow>,
-        /// The other folders: inline when there is one, otherwise behind a disclosure.
+        /// The other locations, links among them: inline when there is one, otherwise behind a
+        /// disclosure.
         folders: Vec<FolderRow>,
     },
 }
@@ -445,13 +447,14 @@ pub(crate) fn uninstall_notice(offer: &UninstallOffer, failure: Option<&str>) ->
     }
 }
 
-/// Said once a Resource is deleted; `copies` is how many left the harnesses' folders with it.
-pub(crate) fn deleted_notice(name: &str, copies: usize) -> String {
-    if copies == 0 {
+/// Said once a Resource is deleted; `locations` is how many places in the harnesses' folders it
+/// left, the ones the sheet listed.
+pub(crate) fn deleted_notice(name: &str, locations: usize) -> String {
+    if locations == 0 {
         return format!("Deleted {name}");
     }
-    let copies = counted(copies, "copy", "copies");
-    format!("Deleted {name} and {copies} in your AI harnesses")
+    let locations = counted(locations, "location", "locations");
+    format!("Deleted {name} from {locations} in your AI harnesses")
 }
 
 fn row_reason(artifact: &DeletionArtifactPlan) -> String {
@@ -518,14 +521,10 @@ fn blocked_clause(plan: &ResourceDeletionPlan) -> String {
     }
 }
 
-fn folder_row(
-    artifact: &DeletionArtifactPlan,
-    projects: &[Project],
-    home: Option<&str>,
-) -> FolderRow {
-    let mut detail = harness_names(artifact.harnesses.iter().copied()).join(", ");
-    let project_names = artifact
-        .project_ids
+/// "Claude Code in comfy-app".
+fn whose(harnesses: &[HarnessId], project_ids: &[ProjectId], projects: &[Project]) -> String {
+    let mut detail = harness_names(harnesses.iter().copied()).join(", ");
+    let project_names = project_ids
         .iter()
         .filter_map(|id| projects.iter().find(|project| project.id == id.as_str()))
         .map(|project| project.name.as_str())
@@ -536,10 +535,30 @@ fn folder_row(
         }
         detail.push_str(&project_names.join(", "));
     }
+    detail
+}
+
+fn link_row(link: &DeletedLink, projects: &[Project], home: Option<&str>) -> FolderRow {
+    FolderRow {
+        path: home_shortened(&link.display_path, home),
+        full_path: link.display_path.clone(),
+        detail: format!(
+            "Link for {}",
+            whose(&link.harnesses, &link.project_ids, projects)
+        ),
+        reason: None,
+    }
+}
+
+fn folder_row(
+    artifact: &DeletionArtifactPlan,
+    projects: &[Project],
+    home: Option<&str>,
+) -> FolderRow {
     FolderRow {
         path: home_shortened(&artifact.display_path, home),
         full_path: artifact.display_path.clone(),
-        detail,
+        detail: whose(&artifact.harnesses, &artifact.project_ids, projects),
         reason: is_problem(artifact).then(|| row_reason(artifact)),
     }
 }
@@ -687,9 +706,15 @@ fn present_folders(
 ) -> Vec<FolderRow> {
     let mut rows = plans
         .iter()
-        .flat_map(|plan| plan.artifacts.iter())
-        .filter(|artifact| artifact.state != DeletionArtifactState::Missing)
-        .map(|artifact| folder_row(artifact, projects, home))
+        .flat_map(|plan| {
+            let mut rows = plan
+                .present()
+                .map(|artifact| folder_row(artifact, projects, home))
+                .chain(plan.links.iter().map(|link| link_row(link, projects, home)))
+                .collect::<Vec<_>>();
+            rows.sort_by(|left, right| left.full_path.cmp(&right.full_path));
+            rows
+        })
         .collect::<Vec<_>>();
     rows.dedup_by(|left, right| left.full_path == right.full_path);
     rows
@@ -745,8 +770,8 @@ pub(crate) fn sheet_action(members: &[SheetMember]) -> SheetAction {
     }
 }
 
-pub(crate) fn show_folders(count: usize) -> String {
-    format!("Show {count} folders")
+pub(crate) fn show_locations(count: usize) -> String {
+    format!("Show {count} locations")
 }
 
 #[cfg(test)]

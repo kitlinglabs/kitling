@@ -23,6 +23,7 @@ pub(crate) fn same_review(left: &ResourceDeletionPlan, right: &ResourceDeletionP
     left.precondition == right.precondition
         && left.artifacts == right.artifacts
         && left.linked_aliases == right.linked_aliases
+        && left.links == right.links
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
