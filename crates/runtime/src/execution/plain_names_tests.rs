@@ -2778,3 +2778,372 @@ fn an_edit_in_one_harness_reaches_the_others_by_itself() -> TestResult {
     assert!(std::fs::read_to_string(&other)?.contains("Run it twice."));
     assert_no_attention(&home)
 }
+
+/// One observation as the watcher asks for it, and whatever it queues.
+fn observe_alone(home: &PlainHome) {
+    assert!(home.harness.scheduler().enqueue_reconcile(
+        engine::library_runtime::ReconcileRequest::refresh_and_sources(
+            SourceRefreshRequest::full_scan(),
+        )
+    ));
+    home.harness.runtime.run_until_idle();
+}
+
+fn edit(path: &Path, from: &str, to: &str) -> TestResult {
+    let content = std::fs::read_to_string(path)?;
+    assert!(content.contains(from), "{content}");
+    std::fs::write(path, content.replace(from, to))?;
+    Ok(())
+}
+
+#[test]
+fn an_edit_to_a_found_skill_another_harness_links_to_reaches_every_harness() -> TestResult {
+    let home = PlainHome::new(
+        &[
+            HarnessId::Codex,
+            HarnessId::ClaudeCode,
+            HarnessId::Antigravity,
+        ],
+        |home| write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY),
+    )?;
+    home.settle()?;
+    home.settle()?;
+    let found = home.home.join(".agents/skills/deploy/SKILL.md");
+    let other = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+    let link = home.home.join(".claude/skills/deploy");
+    assert!(std::fs::symlink_metadata(&link)?.is_symlink());
+    for (from, to) in [
+        ("Run the script.", "Run it twice."),
+        ("Run it twice.", "Run it once more."),
+    ] {
+        edit(&found, from, to)?;
+        observe_alone(&home);
+        assert!(home.versions("deploy")?[0].contains(to));
+        assert!(std::fs::read_to_string(&other)?.contains(to));
+        assert!(std::fs::read_to_string(&found)?.contains(to));
+        assert!(std::fs::symlink_metadata(&link)?.is_symlink());
+        assert_no_attention(&home)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn an_edit_taken_in_from_a_folder_kitling_cannot_write_reaches_the_others() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", OWN_HEADING)?;
+    home.settle()?;
+    let folder = home.home.join(".gemini/config/skills/deploy");
+    let other = home.home.join(".claude/skills/deploy/SKILL.md");
+    // Delivery trims the blank lines, so it writes the edited copy again and can't.
+    edit(
+        &folder.join("SKILL.md"),
+        "Run the script.\n",
+        "Run it twice.\n\n\n\n",
+    )?;
+    let skills = home.home.join(".gemini/config/skills");
+    for folder in [&folder, &skills] {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555))?;
+    }
+    observe_alone(&home);
+    for folder in [&skills, &folder] {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))?;
+    }
+    assert!(home.versions("deploy")?[0].contains("Run it twice."));
+    assert!(std::fs::read_to_string(&other)?.contains("Run it twice."));
+    Ok(())
+}
+
+#[test]
+fn two_harnesses_rewriting_each_others_copy_stop_adding_versions() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", OWN_HEADING)?;
+    home.settle()?;
+    let copies = [
+        home.home.join(".claude/skills/deploy/SKILL.md"),
+        home.home.join(".gemini/config/skills/deploy/SKILL.md"),
+    ];
+    let mut versions = Vec::new();
+    for round in 0..12 {
+        let form = format!("As harness {} writes it.\n", round % 2);
+        let content = std::fs::read_to_string(&copies[round % 2])?;
+        // A tool puts back its own form, and leaves a copy that has it alone.
+        if !content.ends_with(&form) {
+            let content = content.split("As harness").next().unwrap_or_default();
+            std::fs::write(&copies[round % 2], format!("{content}{form}"))?;
+        }
+        observe_alone(&home);
+        versions.push(home.versions("deploy")?.len());
+    }
+    assert_eq!(versions[..7], [2, 3, 4, 5, 6, 7, 8], "a few are taken in");
+    assert_eq!(versions[7..], [8; 5], "then none: {versions:?}");
+    for (index, copy) in copies.iter().enumerate() {
+        let content = std::fs::read_to_string(copy)?;
+        assert!(
+            content.ends_with(&format!("As harness {index} writes it.\n")),
+            "it stays"
+        );
+    }
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(
+        detail.taken_copies.iter().any(|copy| matches!(
+            &copy.reason,
+            TakenCopyReason::CouldntUpdate(reason) if reason == "Antigravity keeps changing its copy"
+        )),
+        "{:?}",
+        detail.taken_copies
+    );
+    Ok(())
+}
+
+#[test]
+fn a_person_editing_one_harness_often_is_never_held_back() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", "Step 0.\n")?;
+    home.settle()?;
+    let edited = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+    for step in 0..10 {
+        edit(
+            &edited,
+            &format!("Step {step}."),
+            &format!("Step {}.", step + 1),
+        )?;
+        observe_alone(&home);
+    }
+    let other = std::fs::read_to_string(home.home.join(".claude/skills/deploy/SKILL.md"))?;
+    assert!(other.contains("Step 10."), "{other}");
+    assert_no_attention(&home)
+}
+
+#[test]
+fn edits_answering_each_other_never_hold_back_an_edit_in_kitling() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Antigravity], |_| Ok(()))?;
+    home.create(ResourceKind::Skill, "deploy", OWN_HEADING)?;
+    home.settle()?;
+    let copies = [
+        home.home.join(".claude/skills/deploy/SKILL.md"),
+        home.home.join(".gemini/config/skills/deploy/SKILL.md"),
+    ];
+    for round in 0..7 {
+        let content = std::fs::read_to_string(&copies[round % 2])?;
+        std::fs::write(&copies[round % 2], format!("{content}Round {round}.\n"))?;
+        observe_alone(&home);
+        for copy in &copies {
+            let content = std::fs::read_to_string(copy)?;
+            assert!(content.contains(&format!("Round {round}.")), "{content}");
+        }
+    }
+    home.edit_skill("# How to deploy\n\nSaid in Kitling.\n")?;
+    home.harness.runtime.run_until_idle();
+    for copy in &copies {
+        assert!(std::fs::read_to_string(copy)?.contains("Said in Kitling."));
+    }
+    assert_no_attention(&home)
+}
+
+const NO_FRONTMATTER: &str = "Just do it.\n";
+
+#[test]
+fn an_edit_to_a_found_skill_edited_in_kitling_before_is_taken_in() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::Codex, HarnessId::Antigravity], |home| {
+        write(&home.join(".agents/skills/deploy/SKILL.md"), NO_FRONTMATTER)
+    })?;
+    home.settle()?;
+    home.settle()?;
+    let found = home.home.join(".agents/skills/deploy/SKILL.md");
+    let other = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+    home.edit_skill("Just do it in Kitling.\n")?;
+    home.harness.runtime.run_until_idle();
+    assert!(std::fs::read_to_string(&found)?.contains("in Kitling"));
+    for (from, to) in [("in Kitling.", "outside."), ("outside.", "outside again.")] {
+        edit(&found, from, to)?;
+        observe_alone(&home);
+        for copy in [&found, &other] {
+            let content = std::fs::read_to_string(copy)?;
+            assert!(content.contains(to), "{}: {content}", copy.display());
+        }
+        assert_eq!(
+            home.versions("deploy")?[0].trim(),
+            format!("Just do it {to}")
+        );
+        assert_no_attention(&home)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn edits_to_one_of_two_found_folders_are_each_taken_in() -> TestResult {
+    let home = PlainHome::new(
+        &[
+            HarnessId::Codex,
+            HarnessId::ClaudeCode,
+            HarnessId::Antigravity,
+        ],
+        |home| {
+            write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY)?;
+            write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)
+        },
+    )?;
+    home.settle()?;
+    home.settle()?;
+    let copies = [".agents/skills", ".claude/skills", ".gemini/config/skills"]
+        .map(|folder| home.home.join(folder).join("deploy/SKILL.md"));
+    for (from, to) in [
+        ("the script.", "it once."),
+        ("it once.", "it twice."),
+        ("it twice.", "it again."),
+    ] {
+        edit(&copies[0], from, to)?;
+        observe_alone(&home);
+        observe_alone(&home);
+        for copy in &copies {
+            let content = std::fs::read_to_string(copy)?;
+            assert!(content.contains(to), "{}: {content}", copy.display());
+        }
+        assert_no_attention(&home)?;
+    }
+    Ok(())
+}
+
+/// A skill Codex had without a header, which Kitling has written over in its own form since.
+fn home_with_a_rewritten_found_skill() -> TestResult<PlainHome> {
+    let home = PlainHome::new(&[HarnessId::Codex, HarnessId::Antigravity], |home| {
+        write(&home.join(".agents/skills/deploy/SKILL.md"), NO_FRONTMATTER)
+    })?;
+    home.settle()?;
+    home.edit_skill("Just do it in Kitling.\n")?;
+    Ok(home)
+}
+
+#[test]
+fn an_edit_to_an_excluded_found_copy_is_left_there() -> TestResult {
+    let rewritten = home_with_a_rewritten_found_skill()?;
+    let linked = PlainHome::new(
+        &[
+            HarnessId::Codex,
+            HarnessId::ClaudeCode,
+            HarnessId::Antigravity,
+        ],
+        |home| write(&home.join(".agents/skills/deploy/SKILL.md"), DEPLOY),
+    )?;
+    linked.settle()?;
+    linked.settle()?;
+    for (home, from) in [(rewritten, "in Kitling."), (linked, "Run the script.")] {
+        mutate(
+            &home.harness,
+            engine::mutations::LibraryMutation::ExcludeTarget {
+                resource_id: home.detail(ResourceKind::Skill)?.resource.id.clone(),
+                target_id: "codex:user:user".into(),
+            },
+        )?;
+        home.harness.runtime.run_until_idle();
+        let found = home.home.join(".agents/skills/deploy/SKILL.md");
+        let other = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+        let versions = home.versions("deploy")?;
+        edit(&found, from, "Mine alone.")?;
+        observe_alone(&home);
+        observe_alone(&home);
+        assert_eq!(home.versions("deploy")?[0], versions[0]);
+        assert!(!std::fs::read_to_string(&other)?.contains("Mine alone."));
+        assert!(std::fs::read_to_string(&found)?.contains("Mine alone."));
+    }
+    Ok(())
+}
+
+#[test]
+fn edits_after_a_change_to_a_found_skills_header_are_taken_in() -> TestResult {
+    for (from, to) in [
+        ("name: deploy\n", "name: deploy\nlicense: MIT\n"),
+        ("description: Ships it.\n", "description: Ships it all.\n"),
+        ("# deploy\n\n", ""),
+    ] {
+        let home = home_with_a_rewritten_found_skill()?;
+        let found = home.home.join(".agents/skills/deploy/SKILL.md");
+        let other = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+        edit(&found, from, to)?;
+        observe_alone(&home);
+        for (from, to) in [("in Kitling.", "outside."), ("outside.", "outside again.")] {
+            edit(&found, from, to)?;
+            observe_alone(&home);
+            for copy in [&found, &other] {
+                let content = std::fs::read_to_string(copy)?;
+                assert!(content.contains(to), "{}: {content}", copy.display());
+            }
+            assert_no_attention(&home)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn taking_out_what_kitling_added_to_a_found_skill_is_kept_as_a_version() -> TestResult {
+    let home = home_with_a_rewritten_found_skill()?;
+    let found = home.home.join(".agents/skills/deploy/SKILL.md");
+    edit(&found, "description: Ships it.\n", "")?;
+    let removed = std::fs::read_to_string(&found)?;
+    observe_alone(&home);
+    assert!(home.versions("deploy")?.contains(&removed));
+    home.edit_skill("Said in Kitling.\n")?;
+    assert!(std::fs::read_to_string(&found)?.contains("Said in Kitling."));
+    assert_no_attention(&home)
+}
+
+#[test]
+fn while_a_found_copy_waits_an_edit_elsewhere_stays_where_it_is() -> TestResult {
+    let home = home_with_a_rewritten_found_skill()?;
+    let found = home.home.join(".agents/skills/deploy/SKILL.md");
+    let other = home.home.join(".gemini/config/skills/deploy/SKILL.md");
+    let write_round = |copy: &Path, round: usize| -> TestResult {
+        let content = std::fs::read_to_string(copy)?;
+        let content = content.split("Just").next().unwrap_or_default();
+        std::fs::write(copy, format!("{content}Just round {round}.\n"))?;
+        observe_alone(&home);
+        Ok(())
+    };
+    for round in 0..8 {
+        write_round(if round % 2 == 0 { &other } else { &found }, round)?;
+    }
+    assert_eq!(home.versions("deploy")?[0].trim(), "Just round 6.");
+    write_round(&other, 8)?;
+    assert!(std::fs::read_to_string(&found)?.contains("Just round 7."));
+    assert!(std::fs::read_to_string(&other)?.contains("Just round 8."));
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(
+        detail.taken_copies.iter().any(|copy| matches!(
+            &copy.reason,
+            TakenCopyReason::CouldntUpdate(reason) if reason == "Codex keeps changing its copy"
+        )),
+        "{:?}",
+        detail.taken_copies
+    );
+    Ok(())
+}
+
+#[test]
+fn an_edit_to_a_found_copy_beside_the_plugins_own_is_left_there() -> TestResult {
+    let home = PlainHome::new(&[HarnessId::ClaudeCode, HarnessId::Codex], |home| {
+        bring_in_plugins(home, false)?;
+        write(&home.join(".claude/skills/deploy/SKILL.md"), DEPLOY)
+    })?;
+    home.settle()?;
+    home.settle()?;
+    write_deploy_plugin(&home.home, "ops")?;
+    home.harness.runtime.request_plugin_observation();
+    home.harness.runtime.run_until_idle();
+    observe_alone(&home);
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(detail.plugin_providing("claude-code:user:user").is_some());
+    assert!(!detail.resource.sources.is_empty());
+    let found = home.home.join(".claude/skills/deploy/SKILL.md");
+    edit(&found, "Run the script.", "Mine alone.")?;
+    observe_alone(&home);
+    observe_alone(&home);
+    let detail = home.detail(ResourceKind::Skill)?;
+    assert!(
+        !home.versions("deploy")?[0].contains("Mine alone."),
+        "{:?}",
+        detail.resource.sources
+    );
+    assert!(std::fs::read_to_string(&found)?.contains("Mine alone."));
+    Ok(())
+}

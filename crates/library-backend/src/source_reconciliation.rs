@@ -431,7 +431,17 @@ fn suppress_managed_installations(
                 .any(|target| target.id == receipt.target_id)
                 && !receipt_is_own_source(owners, receipt)
         })
-        .flat_map(|receipt| receipt_paths(&receipt.artifact_root))
+        .flat_map(|receipt| {
+            let [logical, physical] = receipt_paths(&receipt.artifact_root);
+            // A link to a copy the person already had: the link alone is Kitling's, and an edit to
+            // what it leads to is still read there.
+            let leads_to_own_source = receipt.linked_alias.as_ref().is_some_and(|link| {
+                owners
+                    .get(&logical_artifact_path(&link.owner_path))
+                    .is_some_and(|resources| resources.contains(receipt.resource_id.as_str()))
+            });
+            std::iter::once(logical).chain((!leads_to_own_source).then_some(physical))
+        })
         .collect::<HashSet<_>>();
     if managed.is_empty() {
         return;

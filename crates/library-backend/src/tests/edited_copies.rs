@@ -2104,3 +2104,65 @@ fn an_edit_over_kitlings_own_bytes_is_kept_before_it_is_written_over() -> Result
     );
     Ok(())
 }
+
+/// Edits the found copy and Claude Code's by turns, `apart` seconds after each other, and returns
+/// how many edits were taken in.
+fn edits_by_turns(fixture: &Delivered, rounds: usize, apart: u64) -> Result<usize, Box<dyn Error>> {
+    let copies = [
+        fixture.home_copy(AGENTS_COPY),
+        fixture.copy(HarnessId::ClaudeCode)?,
+    ]
+    .map(|copy| copy.join("SKILL.md"));
+    assert!(!fs::symlink_metadata(copies[1].parent().ok_or("no folder")?)?.is_symlink());
+    let mut taken = 0;
+    for round in 0..rounds {
+        let edited = LIBRARY_SKILL.trim_end().to_owned() + &format!("\n\nRound {round}.\n");
+        fs::write(&copies[round % 2], &edited)?;
+        fixture.wait(apart);
+        fixture.observe_after_quiet()?;
+        fixture.deliver()?;
+        taken += usize::from(fixture.library_text()? == edited);
+    }
+    Ok(taken)
+}
+
+#[test]
+fn edits_by_turns_at_a_persons_pace_are_all_taken_in() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::adopted(AGENTS_COPY, LIBRARY_SKILL)?;
+    assert_eq!(edits_by_turns(&fixture, 12, 120)?, 12);
+    Ok(())
+}
+
+#[test]
+fn an_edit_held_back_from_an_exchange_is_taken_in_once_it_is_over() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::adopted(AGENTS_COPY, LIBRARY_SKILL)?;
+    let start = fixture.version_count()?;
+    let found = fixture.home_copy(AGENTS_COPY).join("SKILL.md");
+    let claude = fixture.copy(HarnessId::ClaudeCode)?.join("SKILL.md");
+    let edited =
+        |round: usize| LIBRARY_SKILL.trim_end().to_owned() + &format!("\n\nAnswer {round}.\n");
+    // The first edit answers nothing; the seventh after it is the found copy's.
+    for round in 0..8 {
+        let path = if round % 2 == 0 { &claude } else { &found };
+        fs::write(path, edited(round))?;
+        fixture.observe_after_quiet()?;
+        fixture.deliver()?;
+    }
+    assert_eq!(
+        fixture.library_text()?,
+        edited(6),
+        "six answers are taken in"
+    );
+    assert_eq!(fixture.version_count()?, start + 7);
+    assert_eq!(fs::read_to_string(&found)?, edited(7), "the seventh stays");
+    let claims = fixture.detail()?.taken_copies;
+    assert!(!claims.is_empty(), "and is said to wait");
+
+    fixture.wait(3_600);
+    fixture.observe_after_quiet()?;
+    fixture.deliver()?;
+    assert_eq!(fixture.library_text()?, edited(7));
+    assert_eq!(fs::read_to_string(&claude)?, edited(7));
+    assert_eq!(fs::read_to_string(&found)?, edited(7));
+    Ok(())
+}

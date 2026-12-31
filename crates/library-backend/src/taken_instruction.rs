@@ -498,8 +498,12 @@ impl SqliteLibraryBackend {
     }
 
     fn is_guard_blocked(&self, detail: &ResourceDetail, target: &HarnessTarget) -> bool {
+        let now = self.edit_flow.now();
         self.sync_guard
-            .is_blocked(&detail.resource.id, &target.id, self.edit_flow.now())
+            .is_blocked(&detail.resource.id, &target.id, now)
+            || self
+                .sync_guard
+                .is_answering(&detail.resource.id, &target.id, now)
     }
 
     pub(super) fn settleable_copies(
@@ -548,6 +552,29 @@ impl SqliteLibraryBackend {
         })
     }
 
+    /// Whether the copy `target` had before Kitling holds something else than when it was last
+    /// read, other than what Kitling writes there.
+    fn found_copy_changed(&self, detail: &ResourceDetail, target: &HarnessTarget) -> bool {
+        detail
+            .resource
+            .sources
+            .iter()
+            .filter(|source| {
+                source.harness == target.harness
+                    && source.scope == target.scope
+                    && source.project_id == target.project_id
+            })
+            .any(|source| {
+                crate::copy_files::read_raw_copy(Path::new(&source.real_path)).is_ok_and(|copy| {
+                    let digest = copy.into_copy_files(&detail.resource).copy_digest;
+                    source.observed_digest.as_deref() != Some(digest.as_str())
+                        && self
+                            .rendered_head_digest(&detail.resource, target)
+                            .is_some_and(|written| written != digest)
+                })
+            })
+    }
+
     fn residual_taken_copy(
         &self,
         detail: &ResourceDetail,
@@ -588,7 +615,10 @@ impl SqliteLibraryBackend {
             return None;
         }
         let guard_blocked = || self.is_guard_blocked(detail, target);
-        if detail.own_copy_targets.iter().any(|id| id == target_id) && guard_blocked() {
+        if guard_blocked()
+            && (detail.own_copy_targets.iter().any(|id| id == target_id)
+                || self.found_copy_changed(detail, target))
+        {
             return Some((
                 copy_path(),
                 TakenCopyReason::CouldntUpdate(SyncGuard::blocked_reason(target.harness)),
@@ -701,7 +731,15 @@ impl SqliteLibraryBackend {
                 projects: &detail.projects,
                 trusted: &trusted,
                 withheld_by: withheld.first().map(String::as_str),
-                own_copy: crate::edited_copies::holds_own_copy(&detail.resource, &[]),
+                own_copy: crate::edited_copies::holds_own_copy(
+                    &detail.resource,
+                    &[],
+                    &self.sources_holding_a_rendering(
+                        &detail.resource,
+                        &detail.targets,
+                        &detail.installation_receipts,
+                    ),
+                ),
                 plugin_provided: &detail.plugin_provided,
             },
         ))

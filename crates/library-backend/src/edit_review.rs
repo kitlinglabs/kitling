@@ -189,6 +189,29 @@ impl SqliteLibraryBackend {
         Some(copy_files(&edit))
     }
 
+    /// The digest of a copy that holds exactly what Kitling writes at `target` for `resource`'s
+    /// current version.
+    pub(super) fn rendered_head_digest(
+        &self,
+        resource: &Resource,
+        target: &HarnessTarget,
+    ) -> Option<String> {
+        let head = self.library_files(resource)?;
+        let delivery = self
+            .with_index_store(|store| {
+                store.delivery_resource_with_files(&crate::RULES, resource.id.as_str())
+            })
+            .ok()??;
+        let artifact =
+            harnesses::catalog::render(&delivery.resource, &delivery.bundle, target).ok()?;
+        let written = rendered_files(&artifact, &delivery.resource.entrypoint_path, &head)
+            .files
+            .into_iter()
+            .map(|(path, _, file)| (path, file))
+            .collect::<Files>();
+        Some(copy_files(&written).copy_digest)
+    }
+
     fn library_files(&self, resource: &Resource) -> Option<Files> {
         let bundle = storage::load_resource_files(&self.data_root, resource).ok()?;
         Some(

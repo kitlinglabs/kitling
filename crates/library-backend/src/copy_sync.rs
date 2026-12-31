@@ -801,6 +801,40 @@ impl SqliteLibraryBackend {
         Ok(raw.target_fingerprint(path))
     }
 
+    /// Writes the head in Kitling's own form over `source`'s copy, whose edit was just taken in as
+    /// that head, so its next edit is told from what Kitling writes there. A copy that changed
+    /// since is left for the next observation.
+    pub(super) fn write_head_over_adopted(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        source: &NativeSourceRef,
+        snapshot: &LibrarySnapshot,
+        operation: &OperationContext,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
+        let Some(target) = snapshot.targets.iter().find(|target| {
+            target.harness == source.harness
+                && target.scope == source.scope
+                && target.project_id == source.project_id
+        }) else {
+            return Ok(());
+        };
+        let taken = resource
+            .sources
+            .iter()
+            .find(|current| current.id == source.id)
+            .map(|current| current.adopted_digest.clone());
+        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
+        let files = read_verified_copy(Path::new(&source.real_path), &plan, &resource)?
+            .into_copy_files(&resource);
+        if taken.as_deref() != Some(files.copy_digest.as_str()) {
+            return Ok(());
+        }
+        self.apply_planned_install(library, &resource, plan, operation)?;
+        Ok(())
+    }
+
     /// Records that `link`, which leads to the copy the head was just taken from, holds the head.
     /// Writes the link alone, never what it leads to; anything else found there stays.
     pub(super) fn record_link_to_head(
