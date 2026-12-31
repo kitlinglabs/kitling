@@ -31,6 +31,15 @@ pub(crate) fn update_notice(
     }
 }
 
+/// What the count of sources waiting for a decision says, after "Settings" or "Sources".
+pub(crate) fn waiting_label(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 source needs attention".to_owned()),
+        count => Some(format!("{count} sources need attention")),
+    }
+}
+
 pub(crate) const UPDATE: &str = "Update";
 /// What a busy Update says to `VoiceOver`.
 pub(crate) const UPDATING: &str = "Updating";

@@ -96,6 +96,17 @@ pub(crate) fn condition(status: &UpstreamSourceStatus, checking: bool) -> Source
     }
 }
 
+impl SourceCondition {
+    /// Whether it stays until the person decides something in Settings › Sources. An update
+    /// Kitling can bring in and a source it can't reach now are not decisions.
+    const fn waits_for_a_decision(&self) -> bool {
+        matches!(
+            self,
+            Self::NewMembers { .. } | Self::FolderMoved | Self::NotOffered | Self::Moved { .. }
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceActionFailure {
     StopUpdates,
@@ -152,6 +163,17 @@ impl SourcesState {
 
     pub(crate) fn shared_statuses(&self) -> Arc<Vec<UpstreamSourceStatus>> {
         Arc::clone(&self.statuses)
+    }
+
+    /// How many sources Settings › Sources asks something about. One being checked again still
+    /// counts, so the count doesn't blink.
+    pub(crate) fn waiting(&self) -> usize {
+        self.statuses
+            .iter()
+            .filter(|status| {
+                listed_in_settings(status) && condition(status, false).waits_for_a_decision()
+            })
+            .count()
     }
 
     /// The plugin sources from the marketplace `key` names ([`marketplace_key`] of each
@@ -700,6 +722,33 @@ pub(crate) mod tests {
             sources.condition_of(&status(Some(changed_too))),
             SourceCondition::UpdateAvailable
         );
+    }
+
+    #[test]
+    fn sources_wait_only_while_they_ask_for_a_decision() {
+        let mut new_skills = check(Some(pin('a')), None);
+        new_skills.changed_members.clear();
+        new_skills.new_members = vec![UpstreamPath::parse("skills/ship-it").ok()];
+        let gone = |kind| check(None, Some(kind));
+        for (check, waiting) in [
+            (Some(new_skills.clone()), 1),
+            (Some(gone(UpdateCheckErrorKind::FolderMissing)), 1),
+            (Some(gone(UpdateCheckErrorKind::Moved)), 1),
+            (Some(gone(UpdateCheckErrorKind::Offline)), 0),
+            (Some(gone(UpdateCheckErrorKind::Unavailable)), 0),
+            (Some(check(Some(pin('b')), None)), 0),
+            (Some(check(None, None)), 0),
+            (None, 0),
+        ] {
+            let sources = SourcesState::with_statuses(vec![status(check.clone())]);
+            assert_eq!(sources.waiting(), waiting, "{check:?}");
+        }
+        let two = SourcesState::with_statuses(vec![
+            status(Some(new_skills)),
+            status(Some(gone(UpdateCheckErrorKind::FolderMissing))),
+            status(None),
+        ]);
+        assert_eq!(two.waiting(), 2, "sources, not skills");
     }
 
     #[test]

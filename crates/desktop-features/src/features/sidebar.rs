@@ -1,5 +1,5 @@
 use gpui::{
-    App, ElementId, Hsla, IntoElement, Pixels, Role, SharedString, Stateful, div, prelude::*,
+    App, ElementId, Hsla, IntoElement, Pixels, Role, SharedString, Stateful, div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme,
@@ -29,6 +29,33 @@ pub fn sidebar_muted_foreground(cx: &App) -> Hsla {
 #[must_use]
 pub fn attention_dot(color: Hsla) -> gpui::Div {
     div().size_2().rounded_full().bg(color)
+}
+
+const COUNT_TEXT_SIZE: f32 = 10.;
+
+/// Small trailing count of what waits for a decision: quieter than [`attention_dot`], which says
+/// something is wrong.
+#[must_use]
+pub fn waiting_count(count: usize, cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(14.))
+        .min_w(px(14.))
+        .px(px(3.))
+        .rounded_full()
+        .bg(cx.theme().secondary)
+        .text_color(cx.theme().secondary_foreground)
+        .text_size(px(COUNT_TEXT_SIZE))
+        .line_height(gpui::relative(1.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(if count > 9 {
+            "9+".to_owned()
+        } else {
+            count.to_string()
+        })
 }
 
 /// Accessible suffix for a pending app update on navigation items.

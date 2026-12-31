@@ -8,9 +8,10 @@ use crate::features::resource_components::resource_kind_icon;
 use crate::features::sidebar::{
     EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH, attention_dot, sidebar_divided_section,
     sidebar_frame, sidebar_labeled_section, sidebar_menu_item, sidebar_muted_foreground,
-    sidebar_section, update_pending_label,
+    sidebar_section, update_pending_label, waiting_count,
 };
 use crate::presenters::{CHOOSE_HARNESSES, FINISH_SETUP};
+use crate::routes::discover::sources::source_presenters::waiting_label;
 use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_collection_view::page_offers_setup;
 use crate::routes::library::library_route::LibraryRoute;
@@ -46,6 +47,7 @@ use gpui::{
     Render, SharedString, Subscription, Svg, Task, TimedTransformation, Transformation, Window,
     div, prelude::*, px, svg,
 };
+use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, IconNamed as _, Placement, Sizable as _, h_flex,
     sidebar::{Sidebar, SidebarCollapsible, SidebarMenuItem},
@@ -59,6 +61,8 @@ use std::time::Duration;
 pub(crate) enum PrimarySidebarEvent {
     ShowProject(String),
     OpenAccount,
+    /// Settings › Sources, where a source waits for a decision.
+    OpenSources,
     OpenHarnesses,
     FinishSetup,
     AddSuggestedProject(PathBuf),
@@ -132,6 +136,15 @@ impl SidebarHarnesses {
         }
     }
 
+    /// What fits beside the marks: how many are missing leaves how many deliver to the name.
+    pub(crate) fn shown_label(&self) -> SharedString {
+        if self.needs_attention() {
+            format!("{} missing", self.missing.len()).into()
+        } else {
+            self.label()
+        }
+    }
+
     /// What is wrong, by name, and where to fix it.
     pub(crate) fn tooltip(&self) -> SharedString {
         let names: Vec<&str> = self
@@ -187,6 +200,15 @@ pub(crate) struct PrimarySidebarView {
 
 impl EventEmitter<PrimarySidebarEvent> for PrimarySidebarView {}
 
+fn account_attention(account: &Entity<AccountRuntime>, cx: &App) -> bool {
+    let account = account.read(cx);
+    account_needs_attention(
+        &account.state(),
+        account.session_expired(),
+        account.auth_error().is_some(),
+    )
+}
+
 impl PrimarySidebarView {
     pub(crate) fn new(
         shell_state: Entity<ShellState>,
@@ -201,6 +223,8 @@ impl PrimarySidebarView {
         // The Help icon shows only whether an update waits, not the download's progress.
         let mut pending = update_pending_label(updater.read(cx).status());
         let setup_route = library.read(cx).setup_route().clone();
+        let sources = library.read(cx).sources().clone();
+        let mut sources_waiting = sources.read(cx).waiting();
         let mut subscriptions = vec![
             cx.observe(&shell_state, move |this: &mut Self, state, cx| {
                 let state = state.read(cx);
@@ -225,25 +249,20 @@ impl PrimarySidebarView {
             }),
             cx.observe(&setup_route, |this, _, cx| this.follow_page_setup(cx)),
             cx.observe(&account_runtime, {
-                let mut attention = {
-                    let account = account_runtime.read(cx);
-                    account_needs_attention(
-                        &account.state(),
-                        account.session_expired(),
-                        account.auth_error().is_some(),
-                    )
-                };
+                let mut attention = account_attention(&account_runtime, cx);
                 move |_, account, cx| {
-                    let account = account.read(cx);
-                    let current = account_needs_attention(
-                        &account.state(),
-                        account.session_expired(),
-                        account.auth_error().is_some(),
-                    );
+                    let current = account_attention(&account, cx);
                     if current != attention {
                         attention = current;
                         cx.notify();
                     }
+                }
+            }),
+            cx.observe(&sources, move |_, sources, cx| {
+                let current = sources.read(cx).waiting();
+                if current != sources_waiting {
+                    sources_waiting = current;
+                    cx.notify();
                 }
             }),
             cx.observe(&updater, move |_, updater, cx| {
@@ -646,17 +665,20 @@ impl PrimarySidebarView {
                         "primary-nav-harness-stack",
                         Arc::<[HarnessId]>::from(harnesses.active.as_slice()),
                     )
+                    .limit(FOOTER_MARKS)
+                    .without_overflow_count()
                     .small()
-                    .limit(3)
                     .cutout(background),
                 )
             })
             .child(
                 div()
+                    .id("primary-nav-harnesses-label")
+                    .test_support()
                     .min_w_0()
                     .truncate()
                     .text_color(sidebar_muted_foreground(cx))
-                    .child(harnesses.label()),
+                    .child(harnesses.shown_label()),
             )
             .when(attention, |button| {
                 button.child(
@@ -695,16 +717,18 @@ impl PrimarySidebarView {
     }
 
     /// Settings, as an icon in the footer. While the account needs attention it carries a dot
-    /// and opens on the Account page, where the account says what to do; otherwise it opens
-    /// Settings as ⌘, does.
+    /// and opens on the Account page, where the account says what to do; while sources wait for a
+    /// decision it carries their count and opens on Sources; otherwise it opens Settings as ⌘,
+    /// does.
     fn render_settings_button(&self, root_focus: FocusHandle, cx: &Context<Self>) -> AnyElement {
-        let account = self.account_runtime.read(cx);
-        let needs_attention = account_needs_attention(
-            &account.state(),
-            account.session_expired(),
-            account.auth_error().is_some(),
-        );
+        let needs_attention = account_attention(&self.account_runtime, cx);
+        let waiting = self.library.read(cx).sources().read(cx).waiting();
         let sidebar = cx.weak_entity();
+        let label = std::iter::once("Settings".to_owned())
+            .chain(needs_attention.then(|| "account needs attention".to_owned()))
+            .chain(waiting_label(waiting))
+            .collect::<Vec<_>>()
+            .join(", ");
         let button = sidebar_icon_button(
             "primary-nav-settings",
             "Settings",
@@ -714,15 +738,20 @@ impl PrimarySidebarView {
         .on_click(move |_, window, cx| {
             if needs_attention {
                 let _ = sidebar.update(cx, |_, cx| cx.emit(PrimarySidebarEvent::OpenAccount));
+            } else if waiting > 0 {
+                let _ = sidebar.update(cx, |_, cx| cx.emit(PrimarySidebarEvent::OpenSources));
             } else {
                 root_focus.dispatch_action(&ShowSettings, window, cx);
             }
-        });
-        let button = if needs_attention {
-            button.accessibility_label("Settings, account needs attention")
-        } else {
-            button
-        };
+        })
+        .accessibility_label(label);
+        if waiting > 0 && !needs_attention {
+            return div()
+                .relative()
+                .child(button)
+                .child(waiting_count(waiting, cx).absolute().top_0().right_0())
+                .into_any_element();
+        }
         with_dot(button, needs_attention.then(|| cx.theme().warning))
     }
 
@@ -772,6 +801,8 @@ fn suggestion_labels(suggestion: &SidebarSuggestion, home: Option<&str>) -> Sugg
 pub(crate) const ADD_PROJECT_SIDEBAR_LABEL: &str = "Add project";
 pub(crate) const QUICK_OPEN_LABEL: &str = "Quick open";
 const SUGGESTED_ADD: &str = "Add";
+/// As many marks as leave the whole count its room at the sidebar's one width.
+const FOOTER_MARKS: usize = 2;
 const HARNESSES_TOOLTIP: &str = "Manage harnesses";
 const FINISH_SETUP_TOOLTIP: &str = "Choose the AI harnesses Kitling delivers your Library to.";
 
@@ -1082,6 +1113,49 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn settings_counts_the_sources_that_wait_and_opens_on_them(cx: &mut gpui::TestAppContext) {
+        use crate::routes::discover::sources::source_presenters::waiting_label;
+        use crate::routes::discover::sources::sources_state::tests::{check, status};
+        use engine::upstream::UpdateCheckErrorKind::FolderMissing;
+        let (view, cx) = shell_window(cx);
+        let receive = |statuses, cx: &mut gpui::VisualTestContext| {
+            let sources = view.read_with(cx, |view, cx| view.library.read(cx).sources().clone());
+            sources.update(cx, |sources, cx| sources.receive(Ok(statuses), cx));
+            settle(cx);
+        };
+        receive(vec![status(Some(check(None, Some(FolderMissing))))], cx);
+        let settings = settings_item(cx);
+        let waiting = waiting_label(1).unwrap_or_default();
+        assert_eq!(
+            settings.label(),
+            Some(format!("Settings, {waiting}").as_str())
+        );
+        cx.simulate_click(settings.bounds().center(), gpui::Modifiers::default());
+        settle(cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.route(cx), super::Route::Settings);
+            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::Sources);
+        });
+        let row = |cx: &mut gpui::VisualTestContext| {
+            redraw(cx);
+            cx.update(|window, _| {
+                gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|node| {
+                        node.path().ends_with(&[
+                            gpui::ElementId::from("settings-nav-sources"),
+                            gpui::ElementId::from("sidebar-item"),
+                        ])
+                    })
+                    .and_then(|node| node.label().map(str::to_owned))
+            })
+        };
+        assert_eq!(row(cx), Some(format!("Sources, {waiting}")));
+        receive(Vec::new(), cx);
+        assert_eq!(row(cx).as_deref(), Some("Sources"), "nothing waits now");
+    }
+
     #[test]
     fn an_enabled_harness_is_missing_only_once_detection_lands() {
         use super::{SetupStage, SidebarHarnesses};
@@ -1193,6 +1267,54 @@ mod tests {
         let all_missing = harnesses(&[], &[HarnessId::Cursor]);
         assert_eq!(all_missing.label().as_ref(), "No harnesses, 1 missing");
         assert!(all_missing.needs_attention());
+    }
+
+    /// Five harnesses delivering, then as many with one more turned on but gone.
+    #[gpui::test]
+    fn the_harnesses_label_fits_at_the_default_width(cx: &mut gpui::TestAppContext) {
+        use super::{SetupStage, SidebarHarnesses};
+        use domain::harness::HarnessId;
+        let (view, cx) = shell_window(cx);
+        settle(cx);
+        for missing in [&[][..], &[HarnessId::Pi]] {
+            let harnesses = SidebarHarnesses {
+                active: HarnessId::BUILT_IN[..5].to_vec(),
+                missing: missing.to_vec(),
+                stage: SetupStage::Delivering,
+            };
+            let shown = harnesses.shown_label();
+            view.update(cx, |view, cx| {
+                view.primary_sidebar.update(cx, |sidebar, cx| {
+                    sidebar.harnesses = harnesses.clone();
+                    sidebar.page_offers_setup = false;
+                    cx.notify();
+                });
+            });
+            settle(cx);
+            let drawn = footer_button("primary-nav-harnesses-label", cx)
+                .bounds()
+                .size
+                .width;
+            let whole = cx.update(|window, _| {
+                let style = window.text_style();
+                let run = style.to_run(shown.len());
+                window
+                    .text_system()
+                    .shape_line(shown.clone(), gpui::px(13.), &[run], None)
+                    .width
+            });
+            assert!(drawn >= whole, "{shown}: {drawn} of {whole}");
+            assert_eq!(
+                footer_button("primary-nav-harnesses", cx).label(),
+                Some(harnesses.accessible_label().as_ref()),
+                "the name says all of it"
+            );
+            assert_eq!(
+                footer_button("primary-nav-harness-stack", cx).label(),
+                Some("Claude Code, Codex, Cursor, OpenCode, DeepSeek"),
+                "the marks name every harness, drawn or not"
+            );
+        }
     }
 
     #[gpui::test]

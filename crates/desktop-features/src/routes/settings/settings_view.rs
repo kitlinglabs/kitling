@@ -12,10 +12,12 @@ use crate::features::settings_layout::{
 use crate::features::setup_undo::SetupUndoView;
 use crate::features::sidebar::{
     attention_dot, sidebar_bottom_divided_section, sidebar_frame, sidebar_labeled_section,
-    sidebar_menu_item, update_pending_label,
+    sidebar_menu_item, update_pending_label, waiting_count,
 };
 use crate::presenters::library_watch_error_message;
 use crate::presenters::{display_settings_scan_timestamp, settings_last_checked_label};
+use crate::routes::discover::sources::source_presenters::waiting_label;
+use crate::routes::discover::sources::sources_state::SourcesState;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resources::resource_route::ResourceRoute;
@@ -495,8 +497,16 @@ impl SettingsView {
         let account_runtime = settings_route.read(cx).account_runtime();
         let interrupted_changes = cx.new(|cx| InterruptedChangesView::new(library.clone(), cx));
         let parent = cx.weak_entity();
-        let sidebar =
-            cx.new(|cx| SettingsSidebarView::new(settings_route.clone(), parent, surface_mode, cx));
+        let sources_state = library.read(cx).sources().clone();
+        let sidebar = cx.new(|cx| {
+            SettingsSidebarView::new(
+                settings_route.clone(),
+                sources_state,
+                parent,
+                surface_mode,
+                cx,
+            )
+        });
         let requests = library.read(cx).requests().clone();
         let library_status = library_route.read(cx).status().clone();
         let setup_stage = desktop_app::setup_stage::SetupStageModel::get(cx);
@@ -1411,17 +1421,16 @@ impl SettingsView {
                     ),
             );
         let whats_new = super::whats_new::notes_for(super::whats_new::VERSION).map(|notes| {
-            SettingRow::new("about-whats-new", help::whats_new_row_title(notes.version))
-                .field(
-                    app_button("about-whats-new-show", ButtonRole::Neutral)
-                        .label(help::SHOW)
-                        .accessibility_label(format!(
-                            "{} {}",
-                            help::SHOW,
-                            help::whats_new_title(notes.version)
-                        ))
-                        .on_click(|_, window, cx| super::whats_new::show_current(window, cx)),
-                )
+            SettingRow::new("about-whats-new", help::whats_new_row_title(notes.version)).field(
+                app_button("about-whats-new-show", ButtonRole::Neutral)
+                    .label(help::SHOW)
+                    .accessibility_label(format!(
+                        "{} {}",
+                        help::SHOW,
+                        help::whats_new_title(notes.version)
+                    ))
+                    .on_click(|_, window, cx| super::whats_new::show_current(window, cx)),
+            )
         });
         v_flex()
             .gap_6()
@@ -1589,14 +1598,16 @@ fn account_attention(settings: &SettingsRoute, cx: &App) -> bool {
 
 pub(crate) struct SettingsSidebarView {
     settings_route: Entity<SettingsRoute>,
+    sources: Entity<SourcesState>,
     parent: WeakEntity<SettingsView>,
     surface_mode: SidebarSurfaceMode,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl SettingsSidebarView {
     fn new(
         settings_route: Entity<SettingsRoute>,
+        sources: Entity<SourcesState>,
         parent: WeakEntity<SettingsView>,
         surface_mode: SidebarSurfaceMode,
         cx: &mut Context<Self>,
@@ -1605,9 +1616,11 @@ impl SettingsSidebarView {
         let subscriptions = [
             cx.observe(&settings_route, |_, _, cx| cx.notify()),
             cx.observe(&account_runtime, |_, _, cx| cx.notify()),
+            cx.observe(&sources, |_, _, cx| cx.notify()),
         ];
         Self {
             settings_route,
+            sources,
             parent,
             surface_mode,
             _subscriptions: subscriptions,
@@ -1643,6 +1656,15 @@ impl SettingsSidebarView {
             SettingsPage::General if account_attention => item
                 .accessibility_label("General, account needs attention")
                 .suffix(|_, cx| attention_dot(cx.theme().warning)),
+            SettingsPage::Sources => {
+                let waiting = self.sources.read(cx).waiting();
+                match waiting_label(waiting) {
+                    Some(label) => item
+                        .accessibility_label(format!("{}, {label}", page.label()))
+                        .suffix(move |_, cx| waiting_count(waiting, cx)),
+                    None => item,
+                }
+            }
             SettingsPage::About => match update_pending {
                 Some(pending) => item
                     .accessibility_label(format!("About, {pending}"))
@@ -1910,9 +1932,11 @@ mod tests {
         cx.update(gpui_component::init);
         let account = cx.update(AccountRuntime::shared);
         let route = cx.new(|cx| SettingsRoute::new(account.clone(), cx));
+        let sources = cx.new(|_| super::SourcesState::default());
         let (_sidebar, cx) = cx.add_window_view(|_, cx| {
             SettingsSidebarView::new(
                 route,
+                sources,
                 WeakEntity::new_invalid(),
                 SidebarSurfaceMode::Solid,
                 cx,

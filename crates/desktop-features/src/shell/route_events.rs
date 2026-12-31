@@ -45,6 +45,9 @@ impl KitlingDesktop {
             PrimarySidebarEvent::OpenAccount => {
                 self.open_settings_page(SettingsPage::General, window, cx);
             }
+            PrimarySidebarEvent::OpenSources => {
+                self.open_settings_page(SettingsPage::Sources, window, cx);
+            }
             PrimarySidebarEvent::AddSuggestedProject(path) => {
                 self.library.update(cx, |library, cx| {
                     library.add_project_from_path(path, window, cx);

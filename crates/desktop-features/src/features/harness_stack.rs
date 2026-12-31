@@ -48,6 +48,7 @@ pub struct HarnessAvatarStack {
     id: ElementId,
     harnesses: Arc<[HarnessId]>,
     limit: usize,
+    counts_overflow: bool,
     size: DiscSize,
     cutout: Option<Hsla>,
     style: StyleRefinement,
@@ -60,6 +61,7 @@ impl HarnessAvatarStack {
             id: id.into(),
             harnesses: harnesses.into(),
             limit: DEFAULT_LIMIT,
+            counts_overflow: true,
             size: DETAIL_FACT_DISCS,
             cutout: None,
             style: StyleRefinement::default(),
@@ -86,6 +88,14 @@ impl HarnessAvatarStack {
         self.limit = limit;
         self
     }
+
+    /// Draws no `+N` disc, for a stack beside text that already says how many there are. The
+    /// group still names every harness.
+    #[must_use]
+    pub const fn without_overflow_count(mut self) -> Self {
+        self.counts_overflow = false;
+        self
+    }
 }
 
 impl Styled for HarnessAvatarStack {
@@ -100,8 +110,9 @@ impl RenderOnce for HarnessAvatarStack {
         let rtl = LayoutDirection::global(cx).is_rtl();
         let accessible_label = joined_names(&self.harnesses);
         let visible_count = self.harnesses.len().min(self.limit);
-        let overflow = (self.limit > 0 && self.harnesses.len() > self.limit)
-            .then(|| &self.harnesses[visible_count..]);
+        let overflow =
+            (self.counts_overflow && self.limit > 0 && self.harnesses.len() > self.limit)
+                .then(|| &self.harnesses[visible_count..]);
         let parent_id = Arc::new(self.id.clone());
         let disc = Disc {
             size: self.size,
