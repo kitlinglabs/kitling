@@ -132,6 +132,7 @@ impl SqliteLibraryBackend {
             .filter(|receipt| {
                 receipt.status == InstallationStatus::Modified
                     && active.contains(&receipt.harness)
+                    && !engine::folder_access::is_waiting(Path::new(&receipt.artifact_root))
                     && !reviewed
                         .iter()
                         .any(|reviewed| reviewed.receipt.id == receipt.id)

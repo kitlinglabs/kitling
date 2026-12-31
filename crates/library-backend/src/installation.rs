@@ -18,8 +18,9 @@ use storage::{
     library_store::{LibraryStore, OperationLedgerState},
 };
 
-/// `persisted` with the install folders of `observed`, when `observed` is the same Target at the
-/// same root; otherwise `persisted` unchanged.
+/// `persisted` with the install folders of `observed` and whether it can be written now, when
+/// `observed` is the same Target at the same root; otherwise `persisted` unchanged. A Target
+/// recorded while its Project waited for permission is written once the folder opens.
 pub(super) fn with_current_install_roots(
     mut persisted: domain::installation::HarnessTarget,
     observed: Option<&domain::installation::HarnessTarget>,
@@ -31,6 +32,7 @@ pub(super) fn with_current_install_roots(
             && observed.harness == persisted.harness
     }) {
         persisted.install_roots = observed.install_roots.clone();
+        persisted.available = observed.available;
     }
     persisted
 }

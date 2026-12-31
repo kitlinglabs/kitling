@@ -458,6 +458,7 @@ impl ContextView {
         let theme = cx.theme();
         let status = match row.status {
             Some(ContextFileStatus::Changed) => Some(("Changed", Tone::Warning)),
+            Some(ContextFileStatus::Waiting) => Some(("Waiting for permission", Tone::Neutral)),
             Some(ContextFileStatus::Missing) => Some(("Missing", Tone::Error)),
             Some(ContextFileStatus::NotText) => Some(("Not text", Tone::Neutral)),
             Some(ContextFileStatus::Current) | None => None,

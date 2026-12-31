@@ -1442,22 +1442,31 @@ pub(super) struct WatchRoots {
 }
 
 /// No discovery roots when automatic source checks are off; an untrusted Project's settings
-/// files are never watched. Can stat a Project's folders, so never on the foreground.
+/// files are never watched, nor is anything in a Project whose folder is waiting for permission.
+/// Can wait for a Project's folder and stats those in it, so never on the foreground.
 pub(super) fn derive_watch_roots(
     host: &HarnessHost,
     projects: &[(domain::library::Project, bool)],
     active_harnesses: &[HarnessId],
     automatic_source_checks: bool,
 ) -> WatchRoots {
-    let all = projects
-        .iter()
-        .map(|(project, _)| project.clone())
-        .collect::<Vec<_>>();
-    let trusted = projects
-        .iter()
-        .filter(|(_, trusted)| *trusted)
-        .map(|(project, _)| project.clone())
-        .collect::<Vec<_>>();
+    let folders = engine::folder_access::observe_all(
+        &projects
+            .iter()
+            .map(|(project, _)| Path::new(&project.path))
+            .collect::<Vec<_>>(),
+    );
+    let mut all = Vec::with_capacity(projects.len());
+    let mut trusted = Vec::new();
+    for ((project, is_trusted), folder) in projects.iter().zip(folders) {
+        if folder == engine::read_models::ProjectFolder::Waiting {
+            continue;
+        }
+        all.push(project.clone());
+        if *is_trusted {
+            trusted.push(project.clone());
+        }
+    }
     let sources = if automatic_source_checks {
         normalized_roots(&host.discovery_watch_roots(&all, active_harnesses.iter().copied()))
     } else {

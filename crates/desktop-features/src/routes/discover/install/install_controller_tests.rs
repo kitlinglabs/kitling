@@ -363,6 +363,42 @@ fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_picked_folder_that_waits_is_read_once_it_opens(cx: &mut gpui::TestAppContext) {
+    use crate::routes::discover::install::install_sheet::InstallPhase;
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let folder = skill_folder();
+    let (view, cx) = open_library(cx, &library);
+    settle_library(cx);
+    let held = engine::folder_access::hold(folder.path());
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.install().clone().update(cx, |flow, cx| {
+                flow.open_install_sheet(folder.path(), window, cx);
+            });
+        });
+    });
+    settle_library(cx);
+    let phase = |cx: &gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let install = view.library.read(cx).install().read(cx);
+            install
+                .install_sheet
+                .existing()
+                .map(|sheet| match sheet.read(cx).phase() {
+                    InstallPhase::Loading(_) => "loading",
+                    InstallPhase::Ready { .. } => "ready",
+                    _ => "another",
+                })
+        })
+    };
+    assert_eq!(phase(cx), Some("loading"));
+    held.answer();
+    settle_library(cx);
+    assert_eq!(phase(cx), Some("ready"));
+}
+
+#[gpui::test]
 fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui::TestAppContext) {
     use crate::routes::discover::install::install_sheet::{InstallPhase, SheetSource};
     use crate::test_harness::{TempLibrary, open_library, settle_library};

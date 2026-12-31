@@ -15,6 +15,7 @@ use crate::routes::library::library_projection::{
     GlobalInstructionSummary, global_instruction_summaries_from_read_model,
 };
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::library_session_controller::{LibrarySessionController, StatusLoad};
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::{
     ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode,
@@ -26,6 +27,7 @@ use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
 use desktop_ui::primitives::empty_state::EmptyState;
+use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_ROW_HEIGHT, WINDOW_TOOLBAR_HEIGHT};
@@ -59,6 +61,7 @@ const INSTRUCTION_PANES: PaneWidths = PaneWidths {
 };
 
 pub(crate) struct InstructionsView {
+    library: Entity<LibrarySessionController>,
     library_route: Entity<LibraryRoute>,
     settings_route: Entity<SettingsRoute>,
     instructions_route: Entity<InstructionsRoute>,
@@ -129,17 +132,20 @@ fn harnesses_without_instructions(
 
 impl InstructionsView {
     pub(crate) fn new(
-        library_route: Entity<LibraryRoute>,
+        library: Entity<LibrarySessionController>,
         settings_route: Entity<SettingsRoute>,
         instructions_route: Entity<InstructionsRoute>,
         shell_state: Entity<ShellState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let library_route = library.read(cx).library_route().clone();
         let panel_sizes = cx.new(|_| ResizableState::default());
         let setup_stage = desktop_app::setup_stage::SetupStageModel::get(cx);
         let subscriptions = vec![
             cx.observe(&setup_stage, |_, _, cx| cx.notify()),
+            // Whether the status is still on its way or could not be read.
+            cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe_in(&library_route, window, |this, _, window, cx| {
                 this.ensure_open(window, cx);
                 cx.notify();
@@ -157,6 +163,7 @@ impl InstructionsView {
             cx.observe(&panel_sizes, |_, _, cx| cx.notify()),
         ];
         Self {
+            library,
             library_route,
             settings_route,
             instructions_route,
@@ -592,6 +599,35 @@ impl InstructionsView {
             })
     }
 
+    /// In place of the page while the Library's status is not here: what it lists is unknown.
+    fn render_unread(load: StatusLoad, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let content = match load {
+            StatusLoad::Loaded => return None,
+            StatusLoad::Loading => {
+                loading_panel("instructions-loading", "Loading instructions", cx).into_any_element()
+            }
+            StatusLoad::Failed { .. } => load_failed(
+                "instructions-status-error",
+                INSTRUCTIONS_LOAD_FAILED,
+                "retry-instructions-status",
+                cx.listener(|this, _, window, cx| {
+                    this.library
+                        .update(cx, |library, cx| library.reload(window, cx));
+                }),
+            )
+            .into_any_element(),
+        };
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .p(px(PAGE_GUTTER))
+                .child(content)
+                .into_any_element(),
+        )
+    }
+
     fn render_empty(&self, missing: &[HarnessId], cx: &Context<Self>) -> impl IntoElement {
         let first = missing.first().copied();
         let page = div()
@@ -685,7 +721,10 @@ impl Render for InstructionsView {
                     .border_b_1()
                     .border_color(cx.theme().border),
                 )
-                .child(self.render_empty(&missing, cx))
+                .child(
+                    Self::render_unread(self.library.read(cx).status_load(cx), cx)
+                        .unwrap_or_else(|| self.render_empty(&missing, cx).into_any_element()),
+                )
                 .into_any_element();
         }
         if entries.is_empty() {

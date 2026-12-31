@@ -15,7 +15,7 @@ use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_collection_view::page_offers_setup;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
-    LibrarySessionController, LibrarySessionEvent,
+    LibrarySessionController, LibrarySessionEvent, StatusLoad,
 };
 use crate::routes::settings::account_view::account_needs_attention;
 use crate::shell::desktop_render::create_action;
@@ -65,6 +65,8 @@ pub(crate) enum PrimarySidebarEvent {
     /// Stop suggesting a repository ("Don't suggest").
     DismissSuggestion(PathBuf),
 }
+
+const PROJECTS_LOADING_LABEL: &str = "Loading projects";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SidebarProject {
@@ -170,6 +172,8 @@ pub(crate) struct PrimarySidebarView {
     updater: Entity<Updater>,
     workspace: WorkspaceSelection,
     projects: Vec<SidebarProject>,
+    /// The Library's status is on its way, so its Projects are not known.
+    projects_loading: bool,
     suggestions: Vec<SidebarSuggestion>,
     harnesses: SidebarHarnesses,
     library: Entity<LibrarySessionController>,
@@ -209,12 +213,16 @@ impl PrimarySidebarView {
             }),
             cx.observe(library_route, |this, route, cx| {
                 this.follow_page_setup(cx);
+                this.follow_projects_loading(cx);
                 if this.read_library_facts(route.read(cx)) {
                     cx.notify();
                 }
             }),
             // An empty page also waits for the open, the first scan and any failure to settle.
-            cx.observe(library, |this, _, cx| this.follow_page_setup(cx)),
+            cx.observe(library, |this, _, cx| {
+                this.follow_page_setup(cx);
+                this.follow_projects_loading(cx);
+            }),
             cx.observe(&setup_route, |this, _, cx| this.follow_page_setup(cx)),
             cx.observe(&account_runtime, {
                 let mut attention = {
@@ -272,6 +280,7 @@ impl PrimarySidebarView {
             updater,
             workspace: WorkspaceSelection::default(),
             projects: Vec::new(),
+            projects_loading: library.read(cx).status_load(cx) == StatusLoad::Loading,
             suggestions: Vec::new(),
             harnesses,
             library: library.clone(),
@@ -331,6 +340,14 @@ impl PrimarySidebarView {
                 }
             })
         });
+    }
+
+    fn follow_projects_loading(&mut self, cx: &mut Context<Self>) {
+        let loading = self.library.read(cx).status_load(cx) == StatusLoad::Loading;
+        if self.projects_loading != loading {
+            self.projects_loading = loading;
+            cx.notify();
+        }
     }
 
     fn read_library_facts(&mut self, route: &LibraryRoute) -> bool {
@@ -408,6 +425,16 @@ impl PrimarySidebarView {
                     })
             })
             .collect::<Vec<_>>();
+        if self.projects_loading && self.projects.is_empty() {
+            items.push(
+                sidebar_menu_item(PROJECTS_LOADING_LABEL, false, cx)
+                    .id("primary-nav-projects-loading")
+                    .label_style(
+                        gpui::StyleRefinement::default().text_color(sidebar_muted_foreground(cx)),
+                    )
+                    .disable(true),
+            );
+        }
         items.extend(self.render_suggestions(cx));
         items.push(Self::render_add_project(root_focus, cx));
         items

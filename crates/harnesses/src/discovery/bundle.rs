@@ -249,10 +249,13 @@ fn collect_files(
     paths: &mut Vec<DiscoveredBundlePath>,
     checks: &mut EntryChecks,
 ) -> Result<std::result::Result<(), Refused>> {
-    for entry in fs::read_dir(current).map_err(|source| HarnessError::Io {
-        path: current.to_path_buf(),
-        source,
-    })? {
+    let entries = engine::folder_access::refuse_waiting(current)
+        .and_then(|()| fs::read_dir(current))
+        .map_err(|source| HarnessError::Io {
+            path: current.to_path_buf(),
+            source,
+        })?;
+    for entry in entries {
         let entry = entry.map_err(|source| HarnessError::Io {
             path: current.to_path_buf(),
             source,

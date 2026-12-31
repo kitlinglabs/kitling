@@ -1326,6 +1326,137 @@ fn git_changes(repository: &Path) -> TestResult<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
+/// What the Library records about the Project's skill, and the state its folder was last seen in.
+type TrackedProject = (
+    Vec<domain::resource::NativeSourceRef>,
+    Vec<domain::installation::InstallationReceipt>,
+    engine::read_models::ProjectFolder,
+);
+
+fn tracked_project(fixture: &TrustFixture) -> TestResult<TrackedProject> {
+    let snapshot =
+        storage::library_store::LibraryStore::open(&fixture.library)?.authoritative_snapshot()?;
+    let sources = snapshot
+        .resources
+        .into_iter()
+        .flat_map(|resource| resource.sources.clone())
+        .collect();
+    let folder = fixture
+        .harness
+        .coordinator()
+        .read_model()?
+        .projects
+        .first()
+        .ok_or("the project is not in the status")?
+        .folder;
+    Ok((sources, project_skill_receipts(fixture)?, folder))
+}
+
+#[test]
+fn a_waiting_project_is_left_alone_until_its_folder_opens() -> TestResult {
+    use engine::read_models::ProjectFolder;
+    let fixture = trust_fixture()?;
+    trust(&fixture)?;
+    let delivered = codex_copy(&fixture).join("SKILL.md");
+    let written = || std::fs::metadata(&delivered).and_then(|metadata| metadata.modified());
+    let before_edit = written()?;
+    let (sources, receipts, _) = tracked_project(&fixture)?;
+    let receipt_count = receipts.len();
+
+    let held = engine::folder_access::hold(&fixture.project);
+    let generation = fixture.harness.coordinator().request_refresh()?;
+    fixture
+        .harness
+        .runtime
+        .execute(LibraryCommand::Refresh { generation })
+        .map_err(|failure| failure.detail)?;
+    let CommandResult::SourceRefresh { result, .. } = fixture
+        .harness
+        .runtime
+        .execute(LibraryCommand::ObserveSources {
+            generation: fixture.harness.coordinator().current_generation()?,
+            request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+        })
+        .map_err(|failure| failure.detail)?
+    else {
+        return Err("source observation returned another result".into());
+    };
+    assert_eq!(result.missing_sources, []);
+    assert_eq!(
+        tracked_project(&fixture)?,
+        (sources, receipts, ProjectFolder::Waiting)
+    );
+
+    edit_project_skill(&fixture, "# Deploy, edited while waiting\n")?;
+    assert_eq!(written()?, before_edit);
+    assert_eq!(project_skill_receipts(&fixture)?.len(), receipt_count);
+    // Its copies cannot be removed yet, so the project and what it tracks stay.
+    let removed = mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::RemoveProject {
+            project_id: fixture.project_id.clone(),
+        },
+    );
+    let refusal = removed.err().map(|error| error.to_string());
+    let reason = engine::folder_access::FolderWaiting.to_string();
+    assert!(
+        refusal
+            .as_ref()
+            .is_some_and(|refusal| refusal.contains(&reason)),
+        "{refusal:?}"
+    );
+    assert_eq!(project_skill_receipts(&fixture)?.len(), receipt_count);
+
+    held.answer();
+    fixture.harness.runtime.run_until_idle();
+    assert_eq!(tracked_project(&fixture)?.2, ProjectFolder::Present);
+    let after = std::fs::read_to_string(&delivered)?;
+    assert!(
+        after.ends_with("# Deploy, edited while waiting\n"),
+        "{after}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_answer_about_a_folder_this_library_does_not_have_reads_nothing_again() -> TestResult {
+    let fixture = trust_fixture()?;
+    fixture.harness.runtime.run_until_idle();
+    let elsewhere = tempfile::tempdir()?;
+    let answer = |held: engine::folder_access::HeldFolder| {
+        assert!(engine::folder_access::is_waiting(elsewhere.path()));
+        held.answer();
+        fixture
+            .harness
+            .scheduler()
+            .take_next_maintenance()
+            .is_some()
+    };
+    assert!(!answer(engine::folder_access::hold(elsewhere.path())));
+    assert!(
+        !answer(engine::folder_access::hold_linked(elsewhere.path())),
+        "no harness folder of this home leads there"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_answer_for_links_about_a_project_outside_the_home_is_caught_up_with() -> TestResult {
+    let fixture = trust_fixture()?;
+    fixture.harness.runtime.run_until_idle();
+    let held = engine::folder_access::hold_linked(&fixture.project);
+    assert!(engine::folder_access::is_waiting(&fixture.project));
+    held.answer();
+    assert!(
+        fixture
+            .harness
+            .scheduler()
+            .take_next_maintenance()
+            .is_some()
+    );
+    Ok(())
+}
+
 #[test]
 fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit() -> TestResult {
     let fixture = committed_trust_fixture()?;

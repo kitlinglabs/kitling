@@ -87,7 +87,9 @@ pub(crate) fn project_page_menu(menu: PopupMenu, selected: SelectedProjectMenu) 
 }
 
 pub(crate) fn project_attention(project: &engine::read_models::ProjectSummary) -> Option<String> {
-    if matches!(project.folder, engine::read_models::ProjectFolder::Missing) {
+    if matches!(project.folder, engine::read_models::ProjectFolder::Waiting) {
+        Some("waiting for permission to read folder".to_owned())
+    } else if matches!(project.folder, engine::read_models::ProjectFolder::Missing) {
         Some("folder not found".to_owned())
     } else if matches!(
         project.folder,
@@ -233,6 +235,11 @@ mod tests {
         assert_eq!(
             project_attention(&project).as_deref(),
             Some("folder not found")
+        );
+        project.folder = engine::read_models::ProjectFolder::Waiting;
+        assert_eq!(
+            project_attention(&project).as_deref(),
+            Some("waiting for permission to read folder")
         );
     }
 

@@ -111,6 +111,11 @@ impl SqliteLibraryBackend {
             }
             .ok_or_else(|| LibraryError::Invalid(format!("target {target_id} was not found")))?;
             if !target.available {
+                if engine::folder_access::is_waiting(std::path::Path::new(&target.root_path)) {
+                    return Err(LibraryError::Invalid(
+                        engine::folder_access::FolderWaiting.to_string(),
+                    ));
+                }
                 return Err(LibraryError::Invalid(format!(
                     "target {target_id} is unavailable"
                 )));

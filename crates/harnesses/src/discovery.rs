@@ -438,14 +438,19 @@ fn discover_with_reuse(
     let mut excluded_surfaces = Vec::new();
 
     let managed = environment.harness_managed_folders();
+    // A Project folder that is gone, unreadable or waiting for permission (macOS privacy
+    // settings) is reported on the Project's page, not as a discovery failure.
+    let folders = engine::folder_access::observe_all(
+        &projects
+            .iter()
+            .map(|project| Path::new(&project.path))
+            .collect::<Vec<_>>(),
+    );
     let readable_projects: Vec<(&Project, PathBuf)> = projects
         .iter()
-        .filter_map(|project| {
-            let root = PathBuf::from(&project.path);
-            // A Project folder that is gone or unreadable (macOS privacy settings) is reported
-            // on the Project's page, not as a discovery failure.
-            (root.is_dir() && std::fs::read_dir(&root).is_ok()).then_some((project, root))
-        })
+        .zip(folders)
+        .filter(|(_, folder)| folder.is_present())
+        .map(|(project, _)| (project, PathBuf::from(&project.path)))
         .collect();
 
     for harness in harnesses {

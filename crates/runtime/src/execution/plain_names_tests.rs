@@ -1969,3 +1969,91 @@ fn undoing_a_library_from_an_earlier_kitling_only_takes_its_copies_away() -> Tes
     assert!(home.versions("deploy")?[0].contains("Run the script."));
     Ok(())
 }
+
+/// A skill Claude Code takes through a link into `notes`, which no Project has, beside one of its
+/// own.
+fn home_with_a_linked_skill() -> TestResult<(PlainHome, PathBuf)> {
+    let mut notes = PathBuf::new();
+    let home = PlainHome::new(&[HarnessId::ClaudeCode], |home| {
+        notes = home.join("notes");
+        write(&notes.join("deploy/SKILL.md"), DEPLOY)?;
+        write(&home.join(".claude/skills/review/SKILL.md"), MY_REVIEW)?;
+        std::os::unix::fs::symlink(notes.join("deploy"), home.join(".claude/skills/deploy"))
+    })?;
+    Ok((home, notes))
+}
+
+fn slugs(home: &PlainHome) -> TestResult<Vec<String>> {
+    let mut slugs = home
+        .snapshot()?
+        .resources
+        .iter()
+        .map(|resource| resource.slug.to_string())
+        .collect::<Vec<_>>();
+    slugs.sort();
+    Ok(slugs)
+}
+
+#[test]
+fn a_linked_folder_that_waits_is_skipped_quietly_and_read_once_it_opens() -> TestResult {
+    let (home, notes) = home_with_a_linked_skill()?;
+    let held = engine::folder_access::hold_linked(&notes);
+    let scan = || -> TestResult<Vec<domain::discovery::DiscoveryDiagnostic>> {
+        let CommandResult::SourceRefresh { result, .. } =
+            home.harness
+                .coordinator()
+                .execute(LibraryCommand::ObserveSources {
+                    generation: home.harness.coordinator().current_generation()?,
+                    request: SourceRefreshRequest::full_scan(),
+                })?
+        else {
+            return Err("source observation returned another result".into());
+        };
+        Ok(result.report.diagnostics)
+    };
+    assert_eq!(scan()?, [], "nothing is wrong with the folder");
+    home.settle()?;
+    assert_eq!(slugs(&home)?, ["review"], "the rest is read meanwhile");
+
+    home.harness.runtime.run_until_idle();
+    held.answer();
+    let mut scans = 0;
+    while let Some(work) = home
+        .harness
+        .scheduler()
+        .take_next_scheduled(LibraryExecutionClass::Maintenance)
+    {
+        if let ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(request)) =
+            work
+        {
+            scans += usize::from(request.sources.is_some());
+        }
+    }
+    assert_eq!(scans, 1, "its folder is scanned once it opens");
+    home.settle()?;
+    assert_eq!(slugs(&home)?, ["deploy", "review"]);
+    Ok(())
+}
+
+#[test]
+fn a_tracked_skill_whose_linked_folder_waits_is_never_missing() -> TestResult {
+    let (home, notes) = home_with_a_linked_skill()?;
+    home.settle()?;
+    let source = || -> TestResult<domain::resource::SourceStatus> {
+        Ok(home
+            .snapshot()?
+            .resources
+            .iter()
+            .find(|resource| resource.slug.as_str() == "deploy")
+            .and_then(|resource| resource.sources.first())
+            .ok_or("the linked skill is not tracked")?
+            .status)
+    };
+    let before = source()?;
+    let held = engine::folder_access::hold_linked(&notes);
+    home.settle()?;
+    assert_eq!(source()?, before);
+    assert_eq!(slugs(&home)?, ["deploy", "review"]);
+    held.answer();
+    Ok(())
+}

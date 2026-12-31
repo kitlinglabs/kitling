@@ -119,6 +119,7 @@ pub(super) fn open_directory_without_following(
     expected_identity: DirectoryIdentity,
 ) -> Result<rustix::fd::OwnedFd> {
     let canonical = fs::canonicalize(path).at(path)?;
+    engine::folder_access::refuse_waiting(&canonical).at(path)?;
     if !canonical.is_absolute() {
         return Err(HarnessError::InvalidRoot(path.to_path_buf()));
     }

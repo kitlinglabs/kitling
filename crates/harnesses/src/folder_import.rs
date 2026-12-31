@@ -64,6 +64,12 @@ pub enum FolderImportError {
 }
 
 pub fn read_folder(path: &Path) -> Result<FolderBundle, FolderImportError> {
+    engine::folder_access::refuse_waiting_folder(path).map_err(|source| {
+        crate::error::HarnessError::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    })?;
     let (files, skipped) = read_checked_folder(path)?;
     let folder_name = path
         .file_name()

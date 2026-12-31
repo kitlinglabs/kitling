@@ -175,7 +175,36 @@ pub(crate) struct NewChange {
     pub(crate) change: domain::library::ProjectChange,
 }
 
+/// Whether the Library's status is here. Until it is, a page that shows what the status holds
+/// draws loading or the failure, never that the Library holds none of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StatusLoad {
+    Loading,
+    Loaded,
+    Failed { retryable: bool },
+}
+
 impl LibrarySessionController {
+    pub(crate) fn status_load(&self, cx: &gpui::App) -> StatusLoad {
+        if self
+            .library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .is_some()
+        {
+            return StatusLoad::Loaded;
+        }
+        match self.session.read(cx).status() {
+            status @ desktop_app::library_session::LibraryWatchStatus::Error(_) => {
+                StatusLoad::Failed {
+                    retryable: desktop_app::library_status::library_watch_needs_retry(status),
+                }
+            }
+            _ => StatusLoad::Loading,
+        }
+    }
+
     pub(crate) fn window_activated(&self, cx: &gpui::App) {
         if let Some(subscription) = self.session.read(cx).subscription() {
             subscription.window_activated(cx);

@@ -69,6 +69,8 @@ pub struct ContextDocumentSummary {
 string_enum!(ContextFileStatus {
     Current => "current",
     Changed => "changed",
+    // Not known yet: Kitling may not read the Project's folder until the person allows it.
+    Waiting => "waiting",
     Missing => "missing",
     NotText => "not-text",
 });

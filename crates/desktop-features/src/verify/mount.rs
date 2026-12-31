@@ -281,7 +281,18 @@ pub fn app_root(
             MountLibrary::Unbacked { resources } if resources > 0 => {
                 seed_resource_page(view, resources, cx)?;
             }
-            MountLibrary::Unbacked { .. } => {}
+            // Read and empty: without a status its pages would show it as still loading.
+            MountLibrary::Unbacked { .. } => {
+                crate::routes::library::library_route::LibraryRoute::mutate(
+                    &view.library_route,
+                    cx,
+                    |route| {
+                        route.accept_status(engine::read_models::LibraryStatusReadModel::empty(
+                            engine::ids::LibraryId::from_u128(1),
+                        ));
+                    },
+                );
+            }
             MountLibrary::Opened(_) => view
                 .library
                 .update(cx, |library, cx| library.start_library_watcher(window, cx)),

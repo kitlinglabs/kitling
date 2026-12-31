@@ -346,6 +346,7 @@ fn verify_paths(
         bail!("CFBundlePackageType is not APPL");
     }
     ensure_url_scheme(&info)?;
+    ensure_folder_usage_descriptions(&info)?;
     if plist_string(&info, "CFBundleShortVersionString")? != version {
         bail!(
             "bundle version does not match Cargo: expected {version} in {}",
@@ -609,6 +610,28 @@ fn ensure_url_scheme(document: &str) -> Result<()> {
     Ok(())
 }
 
+/// The folders macOS asks the person about before Kitling first reads a project in one; its
+/// prompt shows each description.
+const FOLDER_USAGE_DESCRIPTIONS: [&str; 3] = [
+    "NSDocumentsFolderUsageDescription",
+    "NSDesktopFolderUsageDescription",
+    "NSDownloadsFolderUsageDescription",
+];
+
+fn ensure_folder_usage_descriptions(document: &str) -> Result<()> {
+    for key in FOLDER_USAGE_DESCRIPTIONS {
+        let described = document
+            .split_once(&format!("<key>{key}</key>"))
+            .and_then(|(_, value)| value.trim_start().strip_prefix("<string>"))
+            .and_then(|value| value.split_once("</string>"))
+            .is_some_and(|(description, _)| !description.trim().is_empty());
+        if !described {
+            bail!("Info.plist does not say why Kitling reads the folder ({key})");
+        }
+    }
+    Ok(())
+}
+
 fn cf_bundle_build_version(version: &str) -> String {
     version
         .split(['-', '+'])
@@ -679,8 +702,9 @@ mod tests {
     use anyhow::Context as _;
 
     use super::{
-        BuildProfile, BundleIdentity, Signing, cargo_build_args, cf_bundle_build_version,
-        dmg_codesign_args, ensure_url_scheme, plist_url_schemes, replace_plist_string,
+        BuildProfile, BundleIdentity, FOLDER_USAGE_DESCRIPTIONS, Signing, cargo_build_args,
+        cf_bundle_build_version, dmg_codesign_args, ensure_folder_usage_descriptions,
+        ensure_url_scheme, plist_url_schemes, replace_plist_string,
     };
 
     #[test]
@@ -886,6 +910,34 @@ mod tests {
     fn build_version_drops_prerelease_and_build_metadata() {
         assert_eq!(cf_bundle_build_version("1.2.3"), "1.2.3");
         assert_eq!(cf_bundle_build_version("1.2.3-beta+build"), "1.2.3");
+    }
+
+    #[test]
+    fn the_bundle_says_why_it_reads_each_protected_folder() -> anyhow::Result<()> {
+        let source = include_str!("../../../../apps/desktop/macos/Info.plist");
+        ensure_folder_usage_descriptions(source)?;
+        for key in FOLDER_USAGE_DESCRIPTIONS {
+            let (before, after) = source
+                .split_once(&format!("<key>{key}</key>"))
+                .ok_or_else(|| anyhow::anyhow!("{key} is missing"))?;
+            let (_, rest) = after
+                .split_once("</string>")
+                .ok_or_else(|| anyhow::anyhow!("{key} has no value"))?;
+            for broken in [
+                format!("{before}{rest}"),
+                format!("{before}<key>{key}</key>\n<string> </string>{rest}"),
+            ] {
+                assert_eq!(
+                    ensure_folder_usage_descriptions(&broken)
+                        .err()
+                        .map(|error| error.to_string()),
+                    Some(format!(
+                        "Info.plist does not say why Kitling reads the folder ({key})"
+                    ))
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

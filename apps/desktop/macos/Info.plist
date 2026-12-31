@@ -58,5 +58,11 @@
   <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Kitling reads the skills and instructions of the projects you add from your Documents folder.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Kitling reads the skills and instructions of the projects you add from your Desktop folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Kitling reads the skills and instructions of the projects you add from your Downloads folder.</string>
 </dict>
 </plist>

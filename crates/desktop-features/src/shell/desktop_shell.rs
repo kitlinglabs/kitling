@@ -1070,14 +1070,14 @@ impl KitlingDesktop {
         if let Some(view) = &self.instructions_view {
             return view.clone();
         }
-        let library_route = self.library_route.clone();
+        let library = self.library.clone();
         let settings_route = self.settings_route.clone();
         let instructions_route = self.instructions_route.clone();
         let shell_state = self.shell_state.clone();
         let layout = self.pane_layout(window, cx);
         let view = cx.new(|cx| {
             let mut view = InstructionsView::new(
-                library_route,
+                library,
                 settings_route,
                 instructions_route,
                 shell_state,

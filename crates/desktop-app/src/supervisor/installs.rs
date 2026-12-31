@@ -31,6 +31,7 @@ impl SupervisorHandle {
             return SupervisorRequestError::not_open();
         };
         cx.background_spawn(async move {
+            engine::folder_access::opened(std::path::Path::new(&path)).await;
             match execute_direct(&reads, |generation| LibraryCommand::PreviewInstall {
                 generation,
                 source: InstallSource::Folder { path },

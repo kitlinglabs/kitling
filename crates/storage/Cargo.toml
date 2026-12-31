@@ -27,7 +27,7 @@ nix.workspace = true
 
 [features]
 # Fixtures for other crates' tests (the Library backend's).
-test-support = []
+test-support = ["engine/test-support"]
 
 [dev-dependencies]
 proptest.workspace = true

@@ -241,8 +241,15 @@ pub fn execute_context_command<B: ContextApplication>(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextFileRead {
-    Text { content: String, digest: String },
-    NotText { digest: String },
+    Text {
+        content: String,
+        digest: String,
+    },
+    NotText {
+        digest: String,
+    },
+    /// The Project's folder is not open to Kitling yet ([`crate::folder_access`]).
+    Waiting,
     Missing,
 }
 
@@ -251,7 +258,7 @@ impl ContextFileRead {
     pub fn digest(&self) -> Option<&str> {
         match self {
             Self::Text { digest, .. } | Self::NotText { digest } => Some(digest),
-            Self::Missing => None,
+            Self::Waiting | Self::Missing => None,
         }
     }
 
@@ -259,13 +266,14 @@ impl ContextFileRead {
     pub fn token_count(&self) -> u64 {
         match self {
             Self::Text { content, .. } => approximate_tokens(content),
-            Self::NotText { .. } | Self::Missing => 0,
+            Self::NotText { .. } | Self::Waiting | Self::Missing => 0,
         }
     }
 
     #[must_use]
     pub fn status(&self, recorded_digest: &str) -> ContextFileStatus {
         match self {
+            Self::Waiting => ContextFileStatus::Waiting,
             Self::Missing => ContextFileStatus::Missing,
             Self::NotText { .. } => ContextFileStatus::NotText,
             Self::Text { digest, .. } if digest == recorded_digest => ContextFileStatus::Current,
@@ -276,6 +284,9 @@ impl ContextFileRead {
 
 #[must_use]
 pub fn read_context_file(root: &Path, path: &str) -> ContextFileRead {
+    if crate::folder_access::project_waits(root) {
+        return ContextFileRead::Waiting;
+    }
     let Ok(root) = root.canonicalize() else {
         return ContextFileRead::Missing;
     };
@@ -385,6 +396,11 @@ pub fn render_context(
                 }
                 ContextFileRead::NotText { .. } => {
                     text.push_str("(Not text, so it was not loaded.)\n");
+                }
+                ContextFileRead::Waiting => {
+                    text.push_str("(Not loaded: ");
+                    text.push_str(&crate::folder_access::FolderWaiting.to_string());
+                    text.push_str(".)\n");
                 }
                 ContextFileRead::Missing => {
                     text.push_str("(Missing: this file was not found in the project folder.)\n");
@@ -542,6 +558,20 @@ mod tests {
         let reference = file("a.md", &read_context_file(root.path(), "a.md"))?;
         let rendered = render_context(&collection(vec![reference])?, &[], None);
         assert_eq!(rendered.files[0].status, ContextFileStatus::Missing);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_in_a_waiting_project_is_not_missing() -> Result<(), Box<dyn Error>> {
+        let root = tempfile::tempdir()?;
+        std::fs::write(root.path().join("a.md"), "a")?;
+        let reference = file("a.md", &read_context_file(root.path(), "a.md"))?;
+        let collection = collection(vec![reference])?;
+        let status = || render_context(&collection, &[], Some(root.path())).files[0].status;
+        let held = crate::folder_access::hold(root.path());
+        assert_eq!(status(), ContextFileStatus::Waiting);
+        held.answer();
+        assert_eq!(status(), ContextFileStatus::Current);
         Ok(())
     }
 

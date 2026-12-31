@@ -77,6 +77,8 @@ pub struct LibraryRuntime {
     harness_environment: HarnessEnvironment,
     source_references: Arc<crate::sources::SourceReferences>,
     plugins: library_backend::plugin_cache::PluginCache,
+    /// Reads the Library again when a folder that waited for permission opens.
+    _folder_answers: engine::folder_access::AnswerSubscription,
     /// The Evals overview's loaded heads, so a refresh doesn't read an unchanged head again.
     eval_heads: crate::evals::overview::HeadCache,
     /// Exclusive ownership of the Library, released only when the last reference to this
@@ -105,6 +107,54 @@ fn runtime_edit_flow(home: Option<&Path>) -> library_backend::edit_flow::EditFlo
     })
 }
 
+/// Everything skipped a Project while its folder waited: the status names it as it is now, its
+/// plugin settings are read, and what was not delivered there is. Its sources are read once the
+/// host watches them (it derives its roots after every refresh). What a link in a harness folder
+/// leads to was watched all along, so it is read here.
+fn catch_up_with_opened_folder(
+    scheduler: &LibraryScheduler,
+    answered: engine::folder_access::AnsweredFolder,
+) {
+    let refresh = match answered {
+        engine::folder_access::AnsweredFolder::Project => scheduler.enqueue_refresh(),
+        engine::folder_access::AnsweredFolder::Linked => scheduler.enqueue_reconcile(
+            engine::library_runtime::ReconcileRequest::refresh_and_sources(
+                engine::library_runtime::SourceRefreshRequest::full_scan(),
+            ),
+        ),
+    };
+    log_rejected_admission(refresh, "refresh");
+    log_rejected_admission(scheduler.enqueue_plugin_observation(), "plugin_observation");
+    log_rejected_admission(
+        scheduler.enqueue_all_harness_reconciliation(),
+        "harness_reconciliation",
+    );
+}
+
+/// Whether the Library at `root` skipped anything for `folder` while it waited: it is one of its
+/// Projects, or lies in the home whose harness folders it reads, where a link can lead to it.
+/// Reads the stored Projects, which name one from before its folder is first looked at.
+fn answer_concerns(
+    root: &Path,
+    home: Option<&Path>,
+    folder: &Path,
+    answered: engine::folder_access::AnsweredFolder,
+) -> bool {
+    let resolve = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let resolved = resolve(folder);
+    let is_a_project = || {
+        crate::harness_host::HarnessHost::stored_projects(root)
+            .iter()
+            .any(|(project, _)| resolve(Path::new(&project.path)) == resolved)
+    };
+    match answered {
+        engine::folder_access::AnsweredFolder::Project => is_a_project(),
+        engine::folder_access::AnsweredFolder::Linked => {
+            home.is_some_and(|home| resolved.starts_with(resolve(home))) || is_a_project()
+        }
+    }
+}
+
 impl LibraryRuntime {
     /// Opens the Library at `location` for automatic delivery into the Harnesses
     /// `harness_configuration` enables under `harness_environment`.
@@ -131,6 +181,16 @@ impl LibraryRuntime {
         // Kitling can't tell a person's edit to a harness copy from an agent's, so with agent
         // writes off (Settings › Agent access) an edit asks instead of being taken in.
         .with_edit_flow(runtime_edit_flow(harness_environment.home_dir()));
+        let folder_answers = engine::folder_access::on_answer({
+            let scheduler = scheduler.clone();
+            let root = location.root.clone();
+            let home = harness_environment.home_dir().map(Path::to_path_buf);
+            move |folder, answered| {
+                if answer_concerns(&root, home.as_deref(), folder, answered) {
+                    catch_up_with_opened_folder(&scheduler, answered);
+                }
+            }
+        });
         let plugins = backend.plugin_cache();
         let source_references = Arc::new(crate::sources::SourceReferences::default());
         let lane = || LaneRuntime {
@@ -173,6 +233,7 @@ impl LibraryRuntime {
             harness_environment,
             source_references,
             plugins,
+            _folder_answers: folder_answers,
             eval_heads: crate::evals::overview::HeadCache::default(),
             owner: None,
         })

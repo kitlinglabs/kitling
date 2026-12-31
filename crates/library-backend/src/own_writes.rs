@@ -134,7 +134,9 @@ fn fingerprint(root: &Path) -> Option<Fingerprint> {
             .and_then(|modified| modified.duration_since(SystemTime::UNIX_EPOCH).ok())
             .hash(&mut hasher);
         if metadata.file_type().is_dir() {
-            let mut entries = std::fs::read_dir(root.join(&relative))
+            let folder = root.join(&relative);
+            engine::folder_access::refuse_waiting(&folder).ok()?;
+            let mut entries = std::fs::read_dir(folder)
                 .ok()?
                 .map(|entry| {
                     let entry = entry.ok()?;

@@ -141,6 +141,7 @@ impl InspectBudget {
 /// Opens a regular file for reading without blocking on FIFOs and, unless `follow` is set,
 /// without following a final symlink. The opened descriptor is verified to be a regular file.
 pub(crate) fn open_regular_file(path: &Path, follow: bool) -> Result<fs::File> {
+    engine::folder_access::refuse_waiting(path).at(path)?;
     #[cfg(unix)]
     let file = {
         let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;

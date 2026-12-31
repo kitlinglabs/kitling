@@ -284,6 +284,7 @@ pub(crate) fn journal_paths(artifact: &Path) -> Result<Vec<PathBuf>> {
         .ok_or_else(|| HarnessError::TargetShape(artifact.to_path_buf()))?;
     let prefix = format!(".{artifact_name}.kitling-");
     let suffix = ".journal.json";
+    engine::folder_access::refuse_waiting(parent).at(parent)?;
     let entries = fs::read_dir(parent)
         .at(parent)?
         .collect::<std::io::Result<Vec<_>>>()

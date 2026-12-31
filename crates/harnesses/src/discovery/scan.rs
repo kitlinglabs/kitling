@@ -76,6 +76,11 @@ impl ScanSink<'_, '_> {
     /// Reports `path`, a bundle or folder that couldn't be read, and keeps what was last read at
     /// or below it, blocked, so its Resources don't read as removed.
     fn unreadable(&mut self, path: &Path, origin: ScanOrigin<'_>, error: &HarnessError) {
+        if matches!(error, HarnessError::Io { source, .. } if engine::folder_access::is_refusal(source))
+        {
+            tracing::debug!(path = %path.display(), "discovery skipped a link into a waiting folder");
+            return;
+        }
         // The diagnostic is logged by whoever reports the scan, once while it lasts.
         tracing::debug!(
             harness = %crate::spec::display_name(origin.harness),
@@ -103,6 +108,16 @@ impl ScanSink<'_, '_> {
             }
         }
     }
+}
+
+/// Whether macOS is still asking about the folder `path` is a link into. It is skipped until then,
+/// which is no failure, and what was found in it stays: its paths are still there.
+fn waits(path: &Path) -> bool {
+    let waits = engine::folder_access::refuse_waiting(path).is_err();
+    if waits {
+        tracing::debug!(path = %path.display(), "discovery skipped a waiting folder");
+    }
+    waits
 }
 
 pub(super) const MAX_SKILL_TREE_DEPTH: usize = 6;
@@ -144,6 +159,9 @@ pub(super) fn scan_user_harness(
     }
     // A folder Kitling may not list would otherwise read as empty, and the check would pass
     // without having seen anything in it.
+    if waits(root) {
+        return Ok(());
+    }
     fs::read_dir(root).at(root)?;
     let layout = spec(harness).user_layout(environment, root);
     let origin = ScanOrigin {
@@ -295,6 +313,9 @@ fn scan_skill_tree(
         return Ok(());
     }
     let logical_root = walk.logical_root;
+    if waits(root) {
+        return Ok(());
+    }
     let entries = fs::read_dir(root).at(root)?;
     sink.reuse.surface_directories_scanned += 1;
     for entry in entries {
@@ -434,6 +455,9 @@ fn scan_flat_dir(
 ) -> Result<()> {
     let root = dir.root;
     if !root.is_dir() {
+        return Ok(());
+    }
+    if waits(root) {
         return Ok(());
     }
     let entries = fs::read_dir(root).at(root)?;

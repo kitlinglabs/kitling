@@ -188,6 +188,47 @@ fn editor_transition_resumes_when_saving_finishes_without_polling(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn a_library_status_that_has_not_arrived_is_drawn_as_loading_never_as_empty(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = shell_window(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.show_route(Route::Instructions, window, cx);
+    });
+    settle(cx);
+    let drawn = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let nodes = gpui_base::test_support::snapshots(window);
+            [
+                "primary-nav-projects-loading",
+                "instructions-loading",
+                "instructions-empty",
+            ]
+            .map(|id| {
+                let id = gpui::ElementId::from(id);
+                nodes.iter().any(|node| node.path().contains(&id))
+            })
+        })
+    };
+    assert_eq!(drawn(cx), [true, true, false]);
+
+    view.update_in(cx, |view, _, cx| {
+        crate::routes::library::library_route::LibraryRoute::mutate(
+            &view.library_route,
+            cx,
+            |route| {
+                route.accept_status(engine::read_models::LibraryStatusReadModel::empty(
+                    engine::ids::LibraryId::from_u128(1),
+                ));
+            },
+        );
+    });
+    settle(cx);
+    assert_eq!(drawn(cx), [false, false, true]);
+}
+
+#[gpui::test]
 fn settings_rerenders_only_when_the_library_status_it_shows_changes(cx: &mut gpui::TestAppContext) {
     let (view, cx) = shell_window(cx);
     let (library_route, settings_view) = view.update_in(cx, |view, window, cx| {

@@ -17,6 +17,11 @@ thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[features]
+# Lets another crate's tests hold a Project folder as macOS does while it asks for permission
+# (`folder_access::hold`).
+test-support = []
+
 [dev-dependencies]
 proptest.workspace = true
 tempfile.workspace = true

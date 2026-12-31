@@ -52,7 +52,9 @@ pub(crate) fn holds_rendered_copy(
     };
     let copy = Path::new(&source.real_path);
     if !artifact.directory {
-        return fs::read(copy).is_ok_and(|held| held == artifact.files[0].content);
+        return engine::folder_access::refuse_waiting(copy)
+            .and_then(|()| fs::read(copy))
+            .is_ok_and(|held| held == artifact.files[0].content);
     }
     let Ok(folder) = harnesses::folder_import::read_folder(copy) else {
         return false;
@@ -455,6 +457,7 @@ fn copy_matches_apart_from_invocation_keys(
     let Some(copy) = current
         .iter()
         .map(|entry| {
+            engine::folder_access::refuse_waiting(Path::new(&entry.path)).ok()?;
             let content = fs::read(&entry.path).ok()?;
             if sha256(&content) != entry.digest {
                 return None;

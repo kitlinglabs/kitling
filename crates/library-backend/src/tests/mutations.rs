@@ -229,6 +229,60 @@ fn project_mutation_publishes_bounded_catalogue_entry_and_refresh_tracks_availab
 }
 
 #[test]
+fn a_project_folder_that_does_not_open_never_holds_up_a_refresh() -> Result<(), Box<dyn Error>> {
+    let root = tempdir()?;
+    let waiting = tempdir()?;
+    let ordinary = tempdir()?;
+    ResourceAuthoring::default()
+        .create_resource(root.path(), skill_input("Ordinary skill", "# Ordinary"))?;
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        installed_home_environment(root.path().join("home")),
+    ));
+    for (name, path) in [("Ordinary", ordinary.path()), ("Waiting", waiting.path())] {
+        coordinator.mutate(LibraryMutation::AddProject {
+            input: domain::inputs::AddProjectInput {
+                name: name.into(),
+                path: path.display().to_string(),
+            },
+        })?;
+    }
+    let folders = || -> Result<Vec<(String, ProjectFolder)>, Box<dyn Error>> {
+        let refresh = coordinator.execute(LibraryCommand::Refresh {
+            generation: coordinator.request_refresh()?,
+        })?;
+        let CommandResult::Completed { read_model, .. } = refresh else {
+            return Err("the refresh did not complete".into());
+        };
+        let mut folders = read_model
+            .projects
+            .into_iter()
+            .map(|project| (project.name, project.folder))
+            .collect::<Vec<_>>();
+        folders.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(folders)
+    };
+
+    let held = engine::folder_access::hold(&fs::canonicalize(waiting.path())?);
+    assert_eq!(
+        folders()?,
+        [
+            ("Ordinary".to_owned(), ProjectFolder::Present),
+            ("Waiting".to_owned(), ProjectFolder::Waiting),
+        ]
+    );
+    held.answer();
+    assert_eq!(
+        folders()?,
+        [
+            ("Ordinary".to_owned(), ProjectFolder::Present),
+            ("Waiting".to_owned(), ProjectFolder::Present),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn library_file_commands_cross_the_typed_engine_boundary() -> Result<(), Box<dyn Error>> {
     let parent = tempdir()?;
     let source = parent.path().join("source-library");

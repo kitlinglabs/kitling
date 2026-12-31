@@ -9,7 +9,7 @@ use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
 use crate::features::settings_layout::{SettingsGroup, settings_group};
 use crate::routes::discover::install::harness_plugins::HarnessPlugins;
-use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::library::library_session_controller::{LibrarySessionController, StatusLoad};
 use crate::routes::paged_query_collection::LOAD_FAILED_DESCRIPTION;
 use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};
 use crate::routes::settings::harness_presenters::{
@@ -18,8 +18,6 @@ use crate::routes::settings::harness_presenters::{
 };
 use crate::routes::settings::help_presenters::SHOW_IN_FINDER;
 use crate::routes::settings::settings_route::SettingsRoute;
-use desktop_app::library_session::LibraryWatchStatus;
-use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, quiet_button, quiet_open_button,
@@ -57,13 +55,6 @@ const LOAD_FAILED: &str = "Couldn’t check your harnesses";
 const USE_NEW_FOLDER: &str = "Use new folder";
 
 const KEEP_PREVIOUS_FOLDER: &str = "Keep previous";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum StatusLoad {
-    Loading,
-    Loaded,
-    Failed { retryable: bool },
-}
 
 const fn spec_status(detected: bool, enabled: bool) -> &'static str {
     match (detected, enabled) {
@@ -130,7 +121,7 @@ impl HarnessesView {
             cx.notify();
         }));
         let mut view = Self {
-            status: Self::status_load(library, cx),
+            status: library.read(cx).status_load(cx),
             instruction_files: Self::read_instruction_files(library, cx),
             library: library.clone(),
             harness_availability,
@@ -364,31 +355,12 @@ impl HarnessesView {
     }
 
     fn observe_status(&mut self, cx: &mut Context<Self>) {
-        let status = Self::status_load(&self.library, cx);
+        let status = self.library.read(cx).status_load(cx);
         let instruction_files = Self::read_instruction_files(&self.library, cx);
         if self.status != status || self.instruction_files != instruction_files {
             self.status = status;
             self.instruction_files = instruction_files;
             cx.notify();
-        }
-    }
-
-    fn status_load(library: &Entity<LibrarySessionController>, cx: &gpui::App) -> StatusLoad {
-        let library = library.read(cx);
-        if library
-            .library_route()
-            .read(cx)
-            .model()
-            .library_status_read_model
-            .is_some()
-        {
-            return StatusLoad::Loaded;
-        }
-        match library.session().read(cx).status() {
-            status @ LibraryWatchStatus::Error(_) => StatusLoad::Failed {
-                retryable: library_watch_needs_retry(status),
-            },
-            _ => StatusLoad::Loading,
         }
     }
 

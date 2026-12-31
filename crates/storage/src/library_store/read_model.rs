@@ -13,7 +13,7 @@ use crate::LibraryError;
 use domain::{harness::HarnessId, resource::SourceStatus};
 use engine::{
     queries::ResourcePageRequest,
-    read_models::{MAX_PROJECT_SUMMARIES, ProjectFolder, ProjectSummary},
+    read_models::{MAX_PROJECT_SUMMARIES, ProjectSummary},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -101,15 +101,19 @@ impl LibraryStore {
         }
         let needing_trust = self.projects_needing_trust()?;
         let trusted = self.trusted_project_ids()?;
+        let folders = engine::folder_access::observe_all(
+            &projects
+                .iter()
+                .map(|project| Path::new(&project.path))
+                .collect::<Vec<_>>(),
+        );
         Ok(projects
             .iter()
-            .map(|project| ProjectSummary {
+            .zip(folders)
+            .map(|(project, folder)| ProjectSummary {
                 needs_trust: needing_trust.contains(&project.id),
                 trusted: trusted.contains(&project.id),
-                ..ProjectSummary::from_project(
-                    project,
-                    ProjectFolder::observe(Path::new(&project.path)),
-                )
+                ..ProjectSummary::from_project(project, folder)
             })
             .collect())
     }

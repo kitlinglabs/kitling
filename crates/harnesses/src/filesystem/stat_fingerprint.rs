@@ -102,7 +102,9 @@ impl StatFingerprint {
         if !kind.is_dir() {
             return false;
         }
-        let Ok(entries) = fs::read_dir(path) else {
+        let Ok(entries) =
+            engine::folder_access::refuse_waiting(path).and_then(|()| fs::read_dir(path))
+        else {
             return false;
         };
         entries

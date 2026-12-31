@@ -37,6 +37,15 @@ const COLLECTION_SUMMARY_COLUMNS: &str = "collection.id, collection.title, colle
     + (SELECT COALESCE(SUM(file.token_count), 0) FROM context_files AS file
        WHERE file.collection_id = collection.id)";
 
+/// Why `read`, of `path` in a Project, has no digest to record.
+pub(super) fn unread_context_file(read: &ContextFileRead, path: &str) -> LibraryError {
+    if matches!(read, ContextFileRead::Waiting) {
+        LibraryError::Invalid(engine::folder_access::FolderWaiting.to_string())
+    } else {
+        LibraryError::NotFound(format!("{path} was not found in the project folder."))
+    }
+}
+
 impl LibraryStore {
     /// Lists local Context Collections without hydrating document bodies. A query matches each of
     /// its words against the collection's title, slug, and description and its notes' names,
@@ -584,9 +593,7 @@ impl LibraryStore {
         }
         let read = read_context_file(&root, &path);
         let Some(digest) = read.digest() else {
-            return Err(LibraryError::NotFound(format!(
-                "{path} was not found in the project folder."
-            )));
+            return Err(unread_context_file(&read, &path));
         };
         let file = ContextFile::try_new(
             ContextFileId::try_new(format!("file-{}", Uuid::new_v4()))
@@ -653,10 +660,7 @@ impl LibraryStore {
                 read_context_file(&root, &file.path)
             });
         let Some(digest) = read.digest() else {
-            return Err(LibraryError::NotFound(format!(
-                "{} was not found in the project folder.",
-                file.path
-            )));
+            return Err(unread_context_file(&read, file.path.as_str()));
         };
         let transaction = self
             .connection

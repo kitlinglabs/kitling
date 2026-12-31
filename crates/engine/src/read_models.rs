@@ -117,11 +117,16 @@ pub enum ProjectFolder {
     /// The folder is there but Kitling may not read it (for example macOS privacy settings
     /// for `~/Documents`), so what it holds is unknown.
     Unreadable,
+    /// macOS is asking the person whether Kitling may read the folder, so nothing is known about
+    /// it yet ([`crate::folder_access`]).
+    Waiting,
 }
 
 impl ProjectFolder {
+    /// Opens the folder, which does not return while macOS asks for permission: everyone but
+    /// [`crate::folder_access`] asks there.
     #[must_use]
-    pub fn observe(path: &std::path::Path) -> Self {
+    pub(crate) fn read(path: &std::path::Path) -> Self {
         let missing = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
         match std::fs::metadata(path) {
             Ok(metadata) if !metadata.is_dir() => Self::Missing,

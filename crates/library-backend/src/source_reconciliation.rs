@@ -711,6 +711,7 @@ pub(crate) fn refresh_snapshot_resources(
                     active_harnesses.contains(&source.harness)
                         && source.status != SourceStatus::Missing
                         && !managed.holds_source(source)
+                        && !engine::folder_access::is_waiting(Path::new(&source.logical_path))
                         && (!source_path_exists(source)
                             || !source_is_active(source, harness_environment))
                 })

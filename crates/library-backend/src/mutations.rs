@@ -1075,7 +1075,7 @@ impl SqliteLibraryBackend {
                 project_id: project.id.clone(),
                 project: Box::new(engine::read_models::ProjectSummary::from_project(
                     project,
-                    engine::read_models::ProjectFolder::observe(Path::new(&project.path)),
+                    engine::folder_access::observe(Path::new(&project.path)),
                 )),
             })
             .ok_or_else(|| {

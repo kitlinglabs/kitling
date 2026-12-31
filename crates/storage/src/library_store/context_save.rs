@@ -78,9 +78,7 @@ impl LibraryStore {
                     read_context_file(root, path)
                 });
             let Some(digest) = read.digest().map(str::to_owned) else {
-                return Err(LibraryError::NotFound(format!(
-                    "{path} was not found in the project folder."
-                )));
+                return Err(super::context_documents::unread_context_file(&read, path));
             };
             file_reads.push((path, digest, read.token_count()));
         }

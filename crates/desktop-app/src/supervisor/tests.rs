@@ -69,6 +69,31 @@ fn plugin_roots_are_watched_with_automatic_checks_off() {
 }
 
 #[test]
+fn a_project_waiting_for_permission_is_watched_once_its_folder_opens()
+-> Result<(), Box<dyn std::error::Error>> {
+    let environment = HarnessHost::at_home("/nonexistent/kitling-unit-test-home", false, []);
+    let folder = tempfile::tempdir()?;
+    let mut waiting = watch_project("waiting");
+    waiting.path = folder.path().display().to_string();
+    let projects = [(waiting, true)];
+    let watched = || {
+        let roots = registry::derive_watch_roots(
+            &environment,
+            &projects,
+            &[domain::harness::HarnessId::ClaudeCode],
+            true,
+        );
+        let inside = |roots: &[PathBuf]| roots.iter().any(|root| root.starts_with(folder.path()));
+        (inside(&roots.sources), inside(&roots.plugins))
+    };
+    let held = engine::folder_access::hold(folder.path());
+    assert_eq!(watched(), (false, false));
+    held.answer();
+    assert_eq!(watched(), (true, true));
+    Ok(())
+}
+
+#[test]
 fn an_untrusted_projects_settings_file_is_not_watched() {
     let environment = HarnessHost::at_home("/nonexistent/kitling-unit-test-home", false, []);
     let trusted = watch_project("trusted");

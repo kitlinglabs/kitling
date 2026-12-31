@@ -42,6 +42,11 @@ pub(crate) const PROJECT_REVIEW_AND_SYNC: &str = "Review and sync";
 pub(crate) const PROJECT_MISSING_TITLE: &str = "Folder not found";
 pub(crate) const PROJECT_MISSING_BODY: &str =
     "If the project moved, remove it here and add its new folder.";
+/// The banner over a Project whose folder macOS is asking the person about. Only macOS's prompt
+/// can be answered, so the banner has no button.
+pub(crate) const PROJECT_WAITING_TITLE: &str = "Waiting for permission to read this folder";
+pub(crate) const PROJECT_WAITING_BODY: &str =
+    "Allow Kitling when macOS asks. This page updates once you answer.";
 /// The banner over a Project whose folder is there but Kitling may not read, which on macOS
 /// is the Files and Folders privacy setting (`~/Documents`, `~/Desktop`).
 pub(crate) const PROJECT_UNREADABLE_TITLE: &str = "Can’t read folder";
@@ -55,11 +60,13 @@ pub(crate) const PROJECT_SHOW_IN_FINDER: &str = "Show in Finder";
 const MAX_NAMED_CHANGES: usize = 3;
 pub(crate) const PROJECT_MORE_ACTIONS: &str = "More project actions";
 
-/// The banner a Project's page shows, if any. A missing or unreadable folder comes first:
-/// nothing can be committed or synced from a folder Kitling cannot read. Changes waiting in git
+/// The banner a Project's page shows, if any. A folder that is waiting for permission, missing
+/// or unreadable comes first: nothing can be committed or synced from a folder Kitling cannot
+/// read. Changes waiting in git
 /// come before syncing, since they are the person's own work to finish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectBanner {
+    WaitingFolder,
     MissingFolder,
     UnreadableFolder,
     ChangesToCommit,
@@ -68,7 +75,9 @@ pub(crate) enum ProjectBanner {
 
 impl ProjectBanner {
     pub(crate) fn of(project: &ProjectSummary) -> Option<Self> {
-        if matches!(project.folder, ProjectFolder::Missing) {
+        if matches!(project.folder, ProjectFolder::Waiting) {
+            Some(Self::WaitingFolder)
+        } else if matches!(project.folder, ProjectFolder::Missing) {
             Some(Self::MissingFolder)
         } else if matches!(project.folder, ProjectFolder::Unreadable) {
             Some(Self::UnreadableFolder)
@@ -252,61 +261,74 @@ pub(crate) fn render_project_canvas(
 }
 
 fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement {
-    let (title, body, action): (String, Option<String>, AnyElement) = match banner {
+    let (title, body, action): (String, Option<String>, Option<AnyElement>) = match banner {
         ProjectBanner::ChangesToCommit => {
             let folder = std::path::PathBuf::from(&project.path);
             (
                 changes_to_commit_label(project.known_changes().len()),
                 Some(changes_body(project)),
-                app_button("project-show-in-finder", ButtonRole::Neutral)
-                    .label(PROJECT_SHOW_IN_FINDER)
-                    .on_click(move |_, _, cx| cx.reveal_path(&folder))
-                    .into_any_element(),
+                Some(
+                    app_button("project-show-in-finder", ButtonRole::Neutral)
+                        .label(PROJECT_SHOW_IN_FINDER)
+                        .on_click(move |_, _, cx| cx.reveal_path(&folder))
+                        .into_any_element(),
+                ),
             )
         }
         ProjectBanner::NotSynced => (
             PROJECT_NOT_SYNCED_TITLE.to_owned(),
             None,
-            app_button("project-review-and-sync", ButtonRole::Primary)
-                .label(PROJECT_REVIEW_AND_SYNC)
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(ReviewProjectTrust), cx);
-                })
-                .into_any_element(),
+            Some(
+                app_button("project-review-and-sync", ButtonRole::Primary)
+                    .label(PROJECT_REVIEW_AND_SYNC)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ReviewProjectTrust), cx);
+                    })
+                    .into_any_element(),
+            ),
+        ),
+        ProjectBanner::WaitingFolder => (
+            PROJECT_WAITING_TITLE.to_owned(),
+            Some(PROJECT_WAITING_BODY.to_owned()),
+            None,
         ),
         ProjectBanner::MissingFolder => (
             PROJECT_MISSING_TITLE.to_owned(),
             Some(PROJECT_MISSING_BODY.to_owned()),
-            app_button("project-remove-missing", ButtonRole::Neutral)
-                .label(REMOVE_PROJECT_MENU_LABEL)
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(RemoveSelectedProject), cx);
-                })
-                .into_any_element(),
+            Some(
+                app_button("project-remove-missing", ButtonRole::Neutral)
+                    .label(REMOVE_PROJECT_MENU_LABEL)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(RemoveSelectedProject), cx);
+                    })
+                    .into_any_element(),
+            ),
         ),
         ProjectBanner::UnreadableFolder => (
             PROJECT_UNREADABLE_TITLE.to_owned(),
             Some(PROJECT_UNREADABLE_BODY.to_owned()),
-            h_flex()
-                .gap_2()
-                .child(
-                    app_button("project-open-privacy-settings", ButtonRole::Primary)
-                        .label(PROJECT_OPEN_PRIVACY_SETTINGS)
-                        .on_click(|_, _, cx| cx.open_url(PRIVACY_FILES_AND_FOLDERS_URL)),
-                )
-                .child(
-                    app_button("project-check-again", ButtonRole::Neutral)
-                        .label(PROJECT_CHECK_AGAIN)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(RefreshStatus), cx);
-                        }),
-                )
-                .into_any_element(),
+            Some(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        app_button("project-open-privacy-settings", ButtonRole::Primary)
+                            .label(PROJECT_OPEN_PRIVACY_SETTINGS)
+                            .on_click(|_, _, cx| cx.open_url(PRIVACY_FILES_AND_FOLDERS_URL)),
+                    )
+                    .child(
+                        app_button("project-check-again", ButtonRole::Neutral)
+                            .label(PROJECT_CHECK_AGAIN)
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(RefreshStatus), cx);
+                            }),
+                    )
+                    .into_any_element(),
+            ),
         ),
     };
     Notice::new("project-page-banner", title)
         .when_some(body, Notice::body)
-        .action(action)
+        .when_some(action, Notice::action)
         .slim()
         .into_any_element()
 }
@@ -528,6 +550,19 @@ mod tests {
         assert_eq!(
             ProjectBanner::of(&project),
             Some(ProjectBanner::MissingFolder)
+        );
+    }
+
+    #[test]
+    fn a_waiting_folder_says_so_before_anything_else() {
+        let project = ProjectSummary {
+            folder: ProjectFolder::Waiting,
+            needs_trust: true,
+            ..project()
+        };
+        assert_eq!(
+            ProjectBanner::of(&project),
+            Some(ProjectBanner::WaitingFolder)
         );
     }
 

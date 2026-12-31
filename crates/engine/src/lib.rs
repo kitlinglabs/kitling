@@ -15,6 +15,7 @@ pub mod commands;
 pub mod config;
 pub mod coordinator;
 pub mod errors;
+pub mod folder_access;
 pub mod ids;
 pub mod library_runtime;
 pub mod mutation_effects;

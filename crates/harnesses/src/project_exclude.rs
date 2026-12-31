@@ -149,6 +149,17 @@ fn with_pattern(current: &[u8], pattern: &str, change: Change) -> Vec<u8> {
 }
 
 pub(crate) fn repository(project: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
+    // Only looked at: asking to open it would make macOS ask about a folder that was only
+    // suggested as a Project.
+    if engine::folder_access::is_waiting(project) {
+        return Err(HarnessError::Io {
+            path: project.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                engine::folder_access::FolderWaiting,
+            ),
+        });
+    }
     for folder in project.ancestors() {
         let dot_git = folder.join(".git");
         let metadata = match fs::symlink_metadata(&dot_git) {
@@ -207,7 +218,9 @@ fn checkouts(common: &Path) -> Vec<PathBuf> {
     let main = (common.file_name() == Some(std::ffi::OsStr::new(".git")))
         .then(|| common.parent().map(Path::to_path_buf))
         .flatten();
-    let linked = fs::read_dir(common.join("worktrees"))
+    let worktrees = common.join("worktrees");
+    let linked = engine::folder_access::refuse_waiting(&worktrees)
+        .and_then(|()| fs::read_dir(&worktrees))
         .into_iter()
         .flatten()
         .filter_map(|entry| {
@@ -255,6 +268,28 @@ mod tests {
 
     fn exclude_file(project: &Path) -> TestResult<String> {
         Ok(fs::read_to_string(project.join(".git/info/exclude"))?)
+    }
+
+    /// A session in a worktree kept elsewhere suggests its repository as a Project.
+    #[test]
+    fn a_worktree_of_a_repository_that_waits_names_no_checkout_until_it_opens() -> TestResult {
+        let project = repository()?;
+        let root = fs::canonicalize(project.path())?;
+        let worktree_git = root.join(".git/worktrees/feature");
+        fs::create_dir_all(&worktree_git)?;
+        fs::write(worktree_git.join("commondir"), "../..\n")?;
+        let worktree = tempfile::tempdir()?;
+        fs::write(
+            worktree.path().join(".git"),
+            format!("gitdir: {}\n", worktree_git.display()),
+        )?;
+
+        let held = engine::folder_access::hold_linked(&root);
+        assert_eq!(main_checkout(worktree.path()), None);
+        assert_eq!(checkouts(&root.join(".git")), std::slice::from_ref(&root));
+        held.answer();
+        assert_eq!(main_checkout(worktree.path()), Some(root));
+        Ok(())
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::{
 };
 
 use domain::library::ProjectChange;
-use engine::read_models::ProjectSummary;
+use engine::read_models::{ProjectFolder, ProjectSummary};
 use harnesses::inventory::supported_harnesses;
 
 /// What git last said, by Project path; `None` until a host keeps the answers.
@@ -34,8 +34,11 @@ impl ProjectChanges {
     }
 
     pub(crate) fn of(&self, project: &ProjectSummary) -> Option<Vec<ProjectChange>> {
-        if !project.folder.is_present() {
-            return Some(Vec::new());
+        match project.folder {
+            ProjectFolder::Present => {}
+            // Git was not asked, and is once the folder opens.
+            ProjectFolder::Waiting => return None,
+            ProjectFolder::Missing | ProjectFolder::Unreadable => return Some(Vec::new()),
         }
         if let Some(kept) = &*self.lock() {
             return kept.get(&project.path).cloned();

@@ -678,29 +678,33 @@ pub fn discover_targets(
     yield_shared_install_folders(&mut user_targets);
     let user_targets = user_targets.into_iter().map(|(target, _)| target);
     let project_targets = projects.iter().flat_map(|project| {
-        supported_harnesses().into_iter().filter_map(|harness| {
-            let install_roots = spec(harness).project_install_roots(Path::new(&project.path));
-            // A harness with no Project folder of its own (Amp) has no Project Target: empty
-            // roots would read as legacy data that takes every kind at the Project root.
-            if install_roots.is_empty() {
-                return None;
-            }
-            let mut project_target = target(
-                harness,
-                Scope::Project,
-                Path::new(&project.path),
-                install_roots,
-                format!("{} in {}", crate::spec::display_name(harness), project.name),
-                Some(project.id.clone()),
-            )?;
-            let has_supported_surface = PROJECT_TARGET_KINDS.into_iter().any(|kind| {
-                spec(harness).supports_kind(kind) && project_target.supports_kind(kind)
-            });
-            let harness_is_available = environment.user_configuration_exists(harness)
-                || project_configuration_exists(project, harness);
-            project_target.available = harness_is_available && has_supported_surface;
-            Some(project_target)
-        })
+        // Nothing is written into, or removed from, a folder macOS has not let Kitling open yet.
+        let waits = engine::folder_access::project_waits(Path::new(&project.path));
+        supported_harnesses()
+            .into_iter()
+            .filter_map(move |harness| {
+                let install_roots = spec(harness).project_install_roots(Path::new(&project.path));
+                // A harness with no Project folder of its own (Amp) has no Project Target: empty
+                // roots would read as legacy data that takes every kind at the Project root.
+                if install_roots.is_empty() {
+                    return None;
+                }
+                let mut project_target = target(
+                    harness,
+                    Scope::Project,
+                    Path::new(&project.path),
+                    install_roots,
+                    format!("{} in {}", crate::spec::display_name(harness), project.name),
+                    Some(project.id.clone()),
+                )?;
+                let has_supported_surface = PROJECT_TARGET_KINDS.into_iter().any(|kind| {
+                    spec(harness).supports_kind(kind) && project_target.supports_kind(kind)
+                });
+                let harness_is_available = environment.user_configuration_exists(harness)
+                    || project_configuration_exists(project, harness);
+                project_target.available = harness_is_available && has_supported_surface && !waits;
+                Some(project_target)
+            })
     });
     user_targets.chain(project_targets).collect()
 }
