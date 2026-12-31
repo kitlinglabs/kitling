@@ -310,3 +310,76 @@ fn a_status_notification_waits_while_setup_shows_under_a_key_sheet(cx: &mut Test
     assert_eq!(setup.read_with(cx, |shell, _| shell.held_notices.len()), 1);
     assert!(resources.read_with(cx, |shell, _| shell.held_notices.is_empty()));
 }
+
+#[test]
+fn a_notice_goes_once_another_takes_its_place_or_it_no_longer_holds() {
+    use crate::shell::menu_bar::ShownNotices;
+    let status = |item: Option<&str>, interrupted: usize| {
+        let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
+        status.attention_count = interrupted;
+        status.recovery_operations = (0..interrupted).map(interrupted_change).collect();
+        if let Some(item) = item {
+            status.attention_count += 1;
+            status.attention_resource_count = 1;
+            status.attention_names = vec![item.to_owned()];
+            status.attention_resource =
+                domain::identifiers::ResourceId::try_new(item.to_owned()).ok();
+        }
+        LibraryStatusUpdate::Updated(std::sync::Arc::new(status))
+    };
+    let mut snapshot = None;
+    let mut shown = ShownNotices::default();
+    let mut step = |item, interrupted| {
+        let update = status(item, interrupted);
+        let posted = status_notification(&mut snapshot, &update);
+        let gone = shown.outdated(posted.as_ref(), &update);
+        (
+            posted.map(|posted| posted.tag.to_string()),
+            gone.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        )
+    };
+    let tag = |item: &str| format!("kitling-attention-item-{item}");
+    let nothing = Vec::<String>::new;
+    let interrupted = || "kitling-interrupted".to_owned();
+    assert_eq!(step(None, 0), (None, nothing()));
+    assert_eq!(step(Some("first"), 0), (Some(tag("first")), nothing()));
+    assert_eq!(step(Some("first"), 0), (None, nothing()), "it still holds");
+    assert_eq!(step(None, 0), (None, vec![tag("first")]), "fixed");
+    assert_eq!(step(Some("second"), 0), (Some(tag("second")), nothing()));
+    assert_eq!(
+        step(Some("third"), 0),
+        (None, vec![tag("second")]),
+        "one was fixed as another broke"
+    );
+    assert_eq!(step(None, 0), (None, nothing()));
+    assert_eq!(step(None, 1), (Some(interrupted()), nothing()));
+    let (posted, gone) = step(Some("fourth"), 1);
+    assert_eq!(
+        (posted, gone),
+        (Some(tag("fourth")), nothing()),
+        "both hold"
+    );
+    assert_eq!(step(None, 1), (None, vec![tag("fourth")]));
+    assert_eq!(step(None, 0), (None, vec![interrupted()]));
+}
+
+#[gpui::test]
+fn dismissing_a_notice_takes_its_toast_away(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let notification = attention_notification();
+    cx.update(|_, cx| super::show(notification.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(notice_count(cx), 1);
+    cx.update(|window, cx| {
+        let tag = notification.tag.clone();
+        window.defer(cx, move |_, cx| {
+            cx.defer(move |cx| super::dismiss(&tag, cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(notice_count(cx), 0);
+    assert_eq!(cx.dismissed_system_notifications(), [notification.tag]);
+}
