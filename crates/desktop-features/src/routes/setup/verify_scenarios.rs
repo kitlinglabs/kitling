@@ -57,6 +57,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::List)).with_id("setup-review-files"),
         ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).with_id("setup-review-changing"),
+        ))
         .expect(Expectation::Present(Query::button(SKIP_FOR_NOW)))
         .expect(Expectation::Absent(Query::name(CHOICES_SAVED)));
 

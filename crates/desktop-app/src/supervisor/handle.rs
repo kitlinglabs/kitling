@@ -14,6 +14,16 @@ use runtime::errors::SupervisorError;
 use runtime::scheduling::SubscriberId;
 use std::path::{Path, PathBuf};
 
+fn detected(
+    read_model: &engine::harness_catalog::HarnessConfigurationReadModel,
+) -> impl Iterator<Item = HarnessId> + '_ {
+    read_model
+        .harnesses
+        .iter()
+        .filter(|state| state.detected)
+        .map(|state| state.harness)
+}
+
 impl SupervisorHandle {
     /// Windows re-render only when it changed.
     pub(super) fn publish_harness_availability(&self, cx: &mut App) {
@@ -40,6 +50,37 @@ impl SupervisorHandle {
                 cx.notify();
             }
         });
+    }
+
+    /// Looks now for harnesses installed or removed since the last detection, off the foreground
+    /// and whatever the Mac's energy state: a person is waiting to see them. When the ones found
+    /// are the ones known, nothing else is read again.
+    pub fn look_for_harnesses(&self, cx: &App) -> Task<()> {
+        let (detector, host) = {
+            let state = self.state.borrow();
+            (
+                std::sync::Arc::clone(&state.harness_detector),
+                state.harness_host.clone(),
+            )
+        };
+        let state = std::rc::Rc::downgrade(&self.state);
+        cx.spawn(async move |cx| {
+            let found = cx.background_spawn(async move { detector(&host) }).await;
+            cx.update(|cx| {
+                let Some(state) = state.upgrade() else {
+                    return;
+                };
+                let handle = Self { state };
+                let mut registry = handle.state.borrow_mut();
+                let known = registry.current_harness_read_model();
+                // A pass already under way reports what changed itself.
+                if registry.harness_detection_pass.is_none()
+                    && detected(&found).ne(detected(&known))
+                {
+                    registry.detect_harnesses(&handle, cx, Some(known.active()));
+                }
+            });
+        })
     }
 
     pub fn use_new_harness_folder(&self, harness: HarnessId, cx: &mut App) {

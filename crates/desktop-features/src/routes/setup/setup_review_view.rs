@@ -93,12 +93,12 @@ struct VersionLabel {
 struct FileRow {
     raw: String,
     path: SharedString,
-    outcome: &'static str,
+    outcome: Outcome,
 }
 
 impl Shown {
     /// What happens at `row` with the versions chosen now.
-    fn outcome(&self, row: &FileRow, answers: &[Answer]) -> &'static str {
+    fn outcome(&self, row: &FileRow, answers: &[Answer]) -> Outcome {
         let Some((question, version)) =
             self.questions.iter().enumerate().find_map(|(index, it)| {
                 let version = it
@@ -114,7 +114,81 @@ impl Shown {
             Answer::KeepAll => true,
             Answer::Version(chosen) => version == chosen,
         };
-        if stays { "Stays" } else { "Replaced" }
+        if stays {
+            Outcome::Stays
+        } else {
+            Outcome::Replaced
+        }
+    }
+
+    /// The locations with the versions chosen now: those that change, then those that stay, each
+    /// under its label.
+    fn rows(&self, answers: &[Answer]) -> Vec<Row> {
+        let (changed, stay): (Vec<_>, Vec<_>) = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| (index, self.outcome(file, answers)))
+            .partition(|(_, outcome)| outcome.changes());
+        [
+            (
+                "setup-review-changing",
+                changed_label(changed.len()),
+                changed,
+            ),
+            ("setup-review-staying", stay_label(stay.len()), stay),
+        ]
+        .into_iter()
+        .filter(|(_, _, files)| !files.is_empty())
+        .flat_map(|(id, label, files)| {
+            std::iter::once(Row::Label(id, label.into())).chain(
+                files
+                    .into_iter()
+                    .map(|(index, outcome)| Row::File(index, outcome)),
+            )
+        })
+        .collect()
+    }
+}
+
+/// A line of the locations list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Row {
+    Label(&'static str, SharedString),
+    /// The file at this place in [`Shown::files`].
+    File(usize, Outcome),
+}
+
+/// What Setup does to one location.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Outcome {
+    Stays,
+    New,
+    /// The person's own file has the name, so it stays and nothing is delivered there yet.
+    NameTaken,
+    Replaced,
+}
+
+impl Outcome {
+    const fn of(outcome: SetupOutcome) -> Self {
+        match outcome {
+            SetupOutcome::Kept => Self::Stays,
+            SetupOutcome::Added => Self::New,
+            SetupOutcome::Waits => Self::NameTaken,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Stays => "Stays",
+            Self::New => "New",
+            Self::NameTaken => "Name already used",
+            Self::Replaced => "Replaced",
+        }
+    }
+
+    const fn changes(self) -> bool {
+        matches!(self, Self::New | Self::Replaced)
     }
 }
 
@@ -261,7 +335,7 @@ impl SetupReviewView {
             .into_iter()
             .map(|file| FileRow {
                 path: from_home(&file.path, home).into(),
-                outcome: outcome_label(file.outcome),
+                outcome: Outcome::of(file.outcome),
                 raw: file.path,
             })
             .collect();
@@ -511,9 +585,9 @@ impl SetupReviewView {
     }
 
     fn render_files(&self, shown: &Rc<Shown>, cx: &Context<Self>) -> AnyElement {
-        let rows = Rc::clone(shown);
-        let answers = self.answers.clone();
-        let count = rows.files.len();
+        let shown = Rc::clone(shown);
+        let rows = shown.rows(&self.answers);
+        let count = rows.len();
         #[expect(clippy::cast_precision_loss, reason = "at most a dozen rows' height")]
         let height = px(FILE_ROW * count.min(FILES_SHOWN) as f32);
         div()
@@ -532,31 +606,49 @@ impl SetupReviewView {
                     count,
                     move |range: Range<usize>, _, cx| {
                         range
-                            .filter_map(|index| Some((index, rows.files.get(index)?)))
-                            .map(|(index, file)| {
-                                let outcome = rows.outcome(file, &answers);
-                                h_flex()
-                                    .id(("setup-review-file", index))
-                                    .test_support()
-                                    .role(Role::ListItem)
-                                    .aria_label(SharedString::from(format!(
-                                        "{}, {}",
-                                        file.path, outcome
-                                    )))
-                                    .h(px(FILE_ROW))
-                                    .w_full()
-                                    .px_4()
-                                    .gap_4()
-                                    .text_sm()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(div().min_w_0().truncate().child(file.path.clone()))
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(outcome),
+                            .filter_map(|row| match rows.get(row)? {
+                                Row::Label(id, label) => Some(
+                                    heading(*id, label.clone(), 2)
+                                        .h(px(FILE_ROW))
+                                        .w_full()
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .text_sm()
+                                        .font_medium()
+                                        .into_any_element(),
+                                ),
+                                Row::File(index, outcome) => {
+                                    let (index, outcome) = (*index, outcome.label());
+                                    let file = shown.files.get(index)?;
+                                    Some(
+                                        h_flex()
+                                            .id(("setup-review-file", index))
+                                            .test_support()
+                                            .role(Role::ListItem)
+                                            .aria_label(SharedString::from(format!(
+                                                "{}, {}",
+                                                file.path, outcome
+                                            )))
+                                            .h(px(FILE_ROW))
+                                            .w_full()
+                                            .px_4()
+                                            .gap_4()
+                                            .text_sm()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div().min_w_0().truncate().child(file.path.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(outcome),
+                                            )
+                                            .into_any_element(),
                                     )
+                                }
                             })
                             .collect::<Vec<_>>()
                     },
@@ -624,20 +716,28 @@ impl Render for SetupReviewView {
     }
 }
 
-const fn outcome_label(outcome: SetupOutcome) -> &'static str {
-    match outcome {
-        SetupOutcome::Kept => "Stays",
-        SetupOutcome::Added => "New",
-        SetupOutcome::Waits => "Name already used",
-    }
-}
-
 /// "See all 6 locations": one item can be in several places, so this is not the item count.
 fn locations_label(count: usize) -> String {
     if count == 1 {
         "See 1 location".to_owned()
     } else {
         format!("See all {count} locations")
+    }
+}
+
+fn changed_label(count: usize) -> String {
+    if count == 1 {
+        "1 location changes".to_owned()
+    } else {
+        format!("{count} locations change")
+    }
+}
+
+fn stay_label(count: usize) -> String {
+    if count == 1 {
+        "1 location stays as it is".to_owned()
+    } else {
+        format!("{count} locations stay as they are")
     }
 }
 
@@ -955,6 +1055,56 @@ mod tests {
             path: path.to_owned(),
             outcome,
         }
+    }
+
+    #[test]
+    fn locations_that_change_come_first_under_their_own_count() {
+        let question = review_question();
+        let [stays, taken, added] = [
+            ("/h/a", SetupOutcome::Kept),
+            ("/h/b", SetupOutcome::Waits),
+            ("/h/c", SetupOutcome::Added),
+        ]
+        .map(|(path, outcome)| FileRow {
+            raw: path.to_owned(),
+            path: path.into(),
+            outcome: Outcome::of(outcome),
+        });
+        let asked = FileRow {
+            raw: "/h/.claude/skills/review".to_owned(),
+            path: "~/.claude/skills/review".into(),
+            outcome: Outcome::NameTaken,
+        };
+        let shown = Shown {
+            questions: vec![question],
+            summary: Vec::new(),
+            files: vec![asked, stays, taken, added],
+            versions: Vec::new(),
+            changes: Vec::new(),
+        };
+        assert_eq!(
+            shown.rows(&[Answer::Version(1)]),
+            [
+                Row::Label("setup-review-changing", "2 locations change".into()),
+                Row::File(0, Outcome::Replaced),
+                Row::File(3, Outcome::New),
+                Row::Label(
+                    "setup-review-staying",
+                    "2 locations stay as they are".into()
+                ),
+                Row::File(1, Outcome::Stays),
+                Row::File(2, Outcome::NameTaken),
+            ]
+        );
+        assert_eq!(
+            shown.rows(&[Answer::Version(0)])[..2],
+            [
+                Row::Label("setup-review-changing", "1 location changes".into()),
+                Row::File(3, Outcome::New),
+            ],
+            "the answer moves the file to what stays"
+        );
+        assert_eq!(stay_label(1), "1 location stays as it is");
     }
 
     #[test]
@@ -1302,8 +1452,14 @@ mod tests {
             Some("~/.agents/skills/review, Stays"),
             "both are kept"
         );
+        let label = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            crate::test_harness::label_of(id, cx)
+        };
+        assert!(!crate::test_harness::drawn("setup-review-changing", cx));
+        assert_eq!(label("setup-review-staying", cx), Some(stay_label(1)));
         click("setup-review-version-0-0", cx);
         settle(cx);
+        assert_eq!(label("setup-review-changing", cx), Some(changed_label(1)));
         assert_eq!(
             row(cx).as_deref(),
             Some("~/.agents/skills/review, Replaced"),

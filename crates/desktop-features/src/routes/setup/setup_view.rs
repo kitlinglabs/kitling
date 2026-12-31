@@ -70,6 +70,9 @@ const NONE_FOUND_DETAIL: &str =
     "Install one and open it once. Kitling will offer to deliver your Library to it.";
 /// The harnesses offered first when none is installed; the rest wait behind a disclosure.
 const INSTALLABLE_SHOWN: usize = 4;
+/// How often the first step looks for harnesses while it shows: someone sent to install one comes
+/// back to see it here.
+pub(crate) const HARNESS_LOOK: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const SKIP_FOR_NOW: &str = "Skip for now";
 pub(crate) const CONTINUE_WITHOUT_ONE: &str = "Continue without a harness";
 
@@ -100,6 +103,41 @@ const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
             "Claude Code and the others can find, use and improve your skills while they work.",
         ),
         SetupStep::Ready => ("", ""),
+    }
+}
+
+/// Kept while the first step is drawn, which it looks for harnesses for.
+struct HarnessLook {
+    _looks: Task<()>,
+    _activation: Subscription,
+}
+
+impl HarnessLook {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let look = |cx: &App| {
+            cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+                .map_or_else(
+                    || Task::ready(()),
+                    |supervisor| supervisor.handle().look_for_harnesses(cx),
+                )
+        };
+        Self {
+            _looks: cx.spawn(async move |this, cx| {
+                loop {
+                    // One at a time, however long the folders take to answer.
+                    let Ok(looked) = this.update(cx, |_, cx| look(cx)) else {
+                        return;
+                    };
+                    looked.await;
+                    cx.background_executor().timer(HARNESS_LOOK).await;
+                }
+            }),
+            _activation: cx.observe_window_activation(window, move |_, window, cx| {
+                if window.is_window_active() {
+                    look(cx).detach();
+                }
+            }),
+        }
     }
 }
 
@@ -552,10 +590,11 @@ impl SetupView {
         desktop_app::preference_writer::change_setup(change, cx)
     }
 
-    fn render_tools(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
         let choices = ToolChoices::current(chosen.as_deref(), cx);
         let finds_none = Self::finds_none(cx);
+        window.use_keyed_state("setup-harness-look", cx, HarnessLook::new);
         // Arriving at the step puts focus on the first harness, so Space chooses it at once. It
         // moves once this frame is drawn: the route takes focus as it is shown, and the first
         // harness only tracks its handle from this frame on.
